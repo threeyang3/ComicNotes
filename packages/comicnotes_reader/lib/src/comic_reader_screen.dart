@@ -1,5 +1,6 @@
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -37,6 +38,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   late PageController _pageController = PageController(
     initialPage: _positionForPage(_page),
   );
+  late final ScrollController _continuousController = ScrollController();
   late Future<List<Uint8List>> _spreadBytes = _loadSpreadBytes(_page);
   late final List<Annotation> _annotations = [...widget.annotations];
   bool _annotationMode = false;
@@ -45,6 +47,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   ReadingDirection _direction = ReadingDirection.leftToRight;
   bool _doublePage = false;
   bool _splitWidePages = false;
+  bool _currentPageIsWide = false;
+  int _splitHalf = 0;
   late final FocusNode _focusNode = FocusNode(debugLabel: 'comic-reader');
   late final List<GlobalKey> _continuousPageKeys = List.generate(
     widget.document.pages.length,
@@ -52,11 +56,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   );
   int? _scrubPage;
 
-  void _setPage(int page) {
+  void _setPage(int page, {int initialSplitHalf = 0}) {
     if (page < 0 || page >= widget.document.pages.length || page == _page)
       return;
+    final previousPage = _page;
     setState(() {
       _page = page;
+      _splitHalf = initialSplitHalf;
+      _currentPageIsWide = false;
       _spreadBytes = _loadSpreadBytes(page);
     });
     if (_pageController.hasClients) {
@@ -67,15 +74,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       );
     }
     if (_layout == ReaderLayout.continuous) {
-      final pageContext = _continuousPageKeys[page].currentContext;
-      if (pageContext != null) {
-        Scrollable.ensureVisible(
-          pageContext,
-          alignment: .04,
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOut,
-        );
-      }
+      unawaited(_jumpContinuousToPage(page, previousPage));
     }
     widget.onPageChanged?.call(page);
   }
@@ -84,6 +83,27 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     final next = _positionForPage(_page) + delta;
     if (next < 0 || next >= _displayCount) return;
     _setPage(_pageAtPosition(next));
+  }
+
+  void _nextReadingStep() {
+    if (_splitWidePages && _currentPageIsWide && _splitHalf == 0) {
+      setState(() => _splitHalf = 1);
+      return;
+    }
+    _splitHalf = 0;
+    _currentPageIsWide = false;
+    _moveSpread(1);
+  }
+
+  void _previousReadingStep() {
+    if (_splitWidePages && _currentPageIsWide && _splitHalf == 1) {
+      setState(() => _splitHalf = 0);
+      return;
+    }
+    _currentPageIsWide = false;
+    final previous = _positionForPage(_page) - 1;
+    if (previous < 0) return;
+    _setPage(_pageAtPosition(previous), initialSplitHalf: 1);
   }
 
   Future<List<Uint8List>> _loadSpreadBytes(int page) =>
@@ -131,6 +151,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   int _positionForPage(int page) =>
       !_usesSpreads || page == 0 ? page : (page + 1) ~/ 2;
 
+  bool get _atFirstStep =>
+      _positionForPage(_page) == 0 && (!_currentPageIsWide || _splitHalf == 0);
+
+  bool get _atLastStep =>
+      _positionForPage(_page) == _displayCount - 1 &&
+      (!_currentPageIsWide || _splitHalf == 1);
+
   void _handleKey(KeyEvent event) {
     if (event is! KeyDownEvent) return;
     final key = event.logicalKey;
@@ -141,11 +168,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         ? LogicalKeyboardKey.arrowRight
         : LogicalKeyboardKey.arrowLeft;
     if (key == previousKey || key == LogicalKeyboardKey.pageUp) {
-      _moveSpread(-1);
+      _previousReadingStep();
     } else if (key == nextKey ||
         key == LogicalKeyboardKey.pageDown ||
         key == LogicalKeyboardKey.space) {
-      _moveSpread(1);
+      _nextReadingStep();
     } else if (key == LogicalKeyboardKey.home) {
       _setPage(0);
     } else if (key == LogicalKeyboardKey.end) {
@@ -157,6 +184,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   void dispose() {
     _focusNode.dispose();
     _pageController.dispose();
+    _continuousController.dispose();
     widget.document.close();
     super.dispose();
   }
@@ -199,10 +227,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
           actions: [
             IconButton(
               tooltip: 'Previous page',
-              onPressed: _positionForPage(_page) == 0
-                  ? null
-                  : () =>
-                        _setPage(_pageAtPosition(_positionForPage(_page) - 1)),
+              onPressed: _atFirstStep ? null : _previousReadingStep,
               icon: Icon(
                 _direction == ReadingDirection.leftToRight
                     ? Icons.chevron_left
@@ -219,10 +244,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
             ),
             IconButton(
               tooltip: 'Next page',
-              onPressed: _positionForPage(_page) == _displayCount - 1
-                  ? null
-                  : () =>
-                        _setPage(_pageAtPosition(_positionForPage(_page) + 1)),
+              onPressed: _atLastStep ? null : _nextReadingStep,
               icon: Icon(
                 _direction == ReadingDirection.leftToRight
                     ? Icons.chevron_right
@@ -254,6 +276,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                     _spreadBytes = _loadSpreadBytes(_page);
                   case 'split':
                     _splitWidePages = !_splitWidePages;
+                    _currentPageIsWide = false;
+                    _splitHalf = 0;
                 }
                 _resetPageController();
               }),
@@ -357,6 +381,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                         return false;
                       },
                       child: ListView.builder(
+                        controller: _continuousController,
                         itemCount: widget.document.pages.length,
                         itemBuilder: (context, index) => KeyedSubtree(
                           key: _continuousPageKeys[index],
@@ -390,6 +415,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                         ? Axis.horizontal
                         : Axis.vertical,
                     reverse: _direction == ReadingDirection.rightToLeft,
+                    physics: _splitWidePages && _currentPageIsWide
+                        ? const NeverScrollableScrollPhysics()
+                        : null,
                     onPageChanged: (position) =>
                         _setPage(_pageAtPosition(position)),
                     itemBuilder: (context, position) {
@@ -433,7 +461,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
               onChangeEnd: (page) {
                 setState(() => _scrubPage = null);
                 _setPage(
-                  _doublePage && page > 0 && page.isEven ? page - 1 : page,
+                  _usesSpreads && page > 0 && page.isEven ? page - 1 : page,
                 );
               },
             ),
@@ -443,10 +471,48 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     );
   }
 
+  void _ensureContinuousPageVisible(BuildContext pageContext) {
+    Scrollable.ensureVisible(
+      pageContext,
+      alignment: .04,
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOut,
+    );
+  }
+
+  Future<void> _jumpContinuousToPage(int page, int previousPage) async {
+    final direction = page.compareTo(previousPage);
+    for (var attempt = 0; attempt <= widget.document.pages.length; attempt++) {
+      if (!mounted || !_continuousController.hasClients) return;
+      final targetContext = _continuousPageKeys[page].currentContext;
+      if (targetContext != null) {
+        _ensureContinuousPageVisible(targetContext);
+        return;
+      }
+      final position = _continuousController.position;
+      final target =
+          (_continuousController.offset +
+                  direction * position.viewportDimension * .8)
+              .clamp(0.0, position.maxScrollExtent)
+              .toDouble();
+      if (target != _continuousController.offset) {
+        await _continuousController.animateTo(
+          target,
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOut,
+        );
+      }
+      await WidgetsBinding.instance.endOfFrame;
+    }
+  }
+
   String get _pageLabel {
     final pages = _pagesFor(_page);
     final first = pages.reduce((a, b) => a < b ? a : b);
     final last = pages.reduce((a, b) => a > b ? a : b);
+    if (_splitWidePages && _currentPageIsWide && pages.length == 1) {
+      return '${pages.first + 1}${_splitHalf == 0 ? 'a' : 'b'} / ${widget.document.pages.length}';
+    }
     return pages.length == 1
         ? '${pages.first + 1} / ${widget.document.pages.length}'
         : '${first + 1}-${last + 1} / ${widget.document.pages.length}';
@@ -497,15 +563,18 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
           child: Stack(
             fit: StackFit.passthrough,
             children: [
-              _pageVisual(bytes[index], pages.length),
+              _pageVisual(bytes[index], pages.length, pages[index]),
               Positioned.fill(
                 child: AnnotationCanvas(
                   enabled: _annotationMode,
-                  regions: pageRegions[pages[index]] ?? const [],
+                  regions: _displayRegions(
+                    pageRegions[pages[index]] ?? const [],
+                  ),
                   onRegionCreated: (region) async {
+                    final pageRegion = _regionOnSourcePage(region);
                     final annotation = await widget.onRegionCreated?.call(
                       pages[index],
-                      region,
+                      pageRegion,
                     );
                     if (annotation != null && mounted) {
                       setState(() {
@@ -524,14 +593,60 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     ],
   );
 
-  Widget _pageVisual(Uint8List bytes, int pageCount) {
+  List<NormalizedRect> _displayRegions(List<NormalizedRect> regions) {
+    if (!_splitWidePages || !_currentPageIsWide) return regions;
+    final start = _splitSourceStart;
+    final end = start + .5;
+    return [
+      for (final region in regions)
+        if (region.left < end && region.right > start)
+          NormalizedRect(
+            ((region.left > start ? region.left : start) - start) * 2,
+            region.top,
+            ((region.right < end ? region.right : end) - start) * 2,
+            region.bottom,
+          ),
+    ];
+  }
+
+  NormalizedRect _regionOnSourcePage(NormalizedRect region) {
+    if (!_splitWidePages || !_currentPageIsWide) return region;
+    final start = _splitSourceStart;
+    return NormalizedRect(
+      start + region.left / 2,
+      region.top,
+      start + region.right / 2,
+      region.bottom,
+    );
+  }
+
+  double get _splitSourceStart {
+    final firstIsLeft = _direction == ReadingDirection.leftToRight;
+    final halfIsLeft = _splitHalf == 0 ? firstIsLeft : !firstIsLeft;
+    return halfIsLeft ? 0 : .5;
+  }
+
+  void _onPageWidthDetected(int page, bool isWide) {
+    if (!mounted || page != _page || _layout == ReaderLayout.continuous) return;
+    if (_currentPageIsWide == isWide) return;
+    setState(() {
+      _currentPageIsWide = isWide;
+      if (!isWide) _splitHalf = 0;
+    });
+  }
+
+  Widget _pageVisual(Uint8List bytes, int pageCount, int pageIndex) {
     final cacheWidth = _cacheWidth(context) ~/ pageCount;
-    if (_splitWidePages && pageCount == 1) {
+    if (_splitWidePages &&
+        pageCount == 1 &&
+        _layout != ReaderLayout.continuous) {
       return _SplitWidePageImage(
         bytes: bytes,
         cacheWidth: cacheWidth,
         fit: _fit.boxFit,
         direction: _direction,
+        half: _splitHalf,
+        onWideChanged: (isWide) => _onPageWidthDetected(pageIndex, isWide),
       );
     }
     return Image.memory(
@@ -553,7 +668,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         constraints: const BoxConstraints(maxWidth: 1100),
         child: Stack(
           children: [
-            SizedBox(width: double.infinity, child: _pageVisual(bytes, 1)),
+            Image.memory(
+              bytes,
+              fit: BoxFit.fitWidth,
+              width: double.infinity,
+              cacheWidth: _cacheWidth(context),
+              filterQuality: FilterQuality.medium,
+            ),
             Positioned.fill(
               child: AnnotationCanvas(
                 enabled: _annotationMode,
@@ -606,12 +727,16 @@ class _SplitWidePageImage extends StatefulWidget {
     required this.cacheWidth,
     required this.fit,
     required this.direction,
+    required this.half,
+    required this.onWideChanged,
   });
 
   final Uint8List bytes;
   final int cacheWidth;
   final BoxFit fit;
   final ReadingDirection direction;
+  final int half;
+  final ValueChanged<bool> onWideChanged;
 
   @override
   State<_SplitWidePageImage> createState() => _SplitWidePageImageState();
@@ -628,6 +753,9 @@ class _SplitWidePageImageState extends State<_SplitWidePageImage> {
       final oldImage = _image;
       if (mounted) setState(() => _image = image);
       oldImage?.dispose();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onWideChanged(image.width > image.height);
+      });
     },
     onError: (Object error, StackTrace? stackTrace) {
       if (mounted) setState(() => _failed = true);
@@ -686,22 +814,15 @@ class _SplitWidePageImageState extends State<_SplitWidePageImage> {
     return FittedBox(
       fit: widget.fit,
       child: SizedBox(
-        width: image.width.toDouble(),
+        width: image.width / 2,
         height: image.height.toDouble(),
-        child: Row(
-          textDirection: widget.direction == ReadingDirection.leftToRight
-              ? TextDirection.ltr
-              : TextDirection.rtl,
-          children: [
-            for (var half = 0; half < 2; half++)
-              SizedBox(
-                width: image.width / 2,
-                height: image.height.toDouble(),
-                child: CustomPaint(
-                  painter: _SplitHalfPainter(image: image, half: half),
-                ),
-              ),
-          ],
+        child: CustomPaint(
+          painter: _SplitHalfPainter(
+            image: image,
+            half: widget.direction == ReadingDirection.leftToRight
+                ? widget.half
+                : 1 - widget.half,
+          ),
         ),
       ),
     );

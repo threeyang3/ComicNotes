@@ -1,9 +1,8 @@
-import 'dart:convert';
-import 'dart:typed_data';
-
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:image/image.dart' as img;
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -65,14 +64,51 @@ void main() {
   testWidgets('supports a lazy vertical continuous stream', (tester) async {
     await _setViewport(tester);
     final document = _TestDocument(5);
+    var currentPage = 0;
     await tester.pumpWidget(
-      MaterialApp(home: ComicReaderScreen(document: document)),
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: document,
+          onPageChanged: (page) => currentPage = page,
+        ),
+      ),
     );
     await tester.pumpAndSettle();
     await _choose(tester, 'Vertical continuous');
 
     expect(find.byType(ListView), findsOneWidget);
     expect(document.readPages, contains(0));
+    await tester.drag(find.byType(ListView), const Offset(0, -480));
+    await tester.pumpAndSettle();
+    expect(currentPage, greaterThan(0));
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.pumpAndSettle();
+    expect(currentPage, 4);
+  });
+
+  testWidgets('splits a wide page into two reading steps', (tester) async {
+    await _setViewport(tester);
+    final document = _TestDocument(3);
+    await tester.pumpWidget(
+      MaterialApp(home: ComicReaderScreen(document: document)),
+    );
+    await tester.pumpAndSettle();
+    await _choose(tester, 'Split wide pages');
+    await tester.pumpAndSettle();
+
+    expect(find.text('1a / 3'), findsOneWidget);
+    await tester.tap(find.byTooltip('Next page'));
+    await tester.pumpAndSettle();
+    expect(find.text('1b / 3'), findsOneWidget);
+    await tester.tap(find.byTooltip('Next page'));
+    await tester.pumpAndSettle();
+    expect(find.text('2a / 3'), findsOneWidget);
+    await tester.tap(find.byTooltip('Previous page'));
+    await tester.pumpAndSettle();
+    expect(find.text('1b / 3'), findsOneWidget);
+    await tester.tap(find.byTooltip('Previous page'));
+    await tester.pumpAndSettle();
+    expect(find.text('1a / 3'), findsOneWidget);
   });
 }
 
@@ -100,9 +136,7 @@ class _TestDocument implements ComicDocument {
       );
 
   static final _png = Uint8List.fromList(
-    base64Decode(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p3sAAAAASUVORK5CYII=',
-    ),
+    img.encodePng(img.Image(width: 4, height: 2)),
   );
   final List<int> readPages = [];
 
