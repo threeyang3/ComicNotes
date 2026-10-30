@@ -42,6 +42,9 @@ Reader 也没有批量预取所有页面的逻辑。
 - 批注层与图片共用 Stack 的自然宽高比例，保持归一化选区与显示图像对齐。
 - Reader 增加 Fit page、Fit height、Fit width；支持方向键、PageUp/PageDown、空格、
   Home/End 和页码滑杆。拖动滑杆只更新页码，释放后才读取目标页，避免连续解码。
+- 阅读布局增加水平分页、垂直分页和垂直连续流；支持单页/双页、LTR/RTL 方向、
+  封面单页规则，以及宽页左右切分/合并显示。页面和批注按原始页索引关联，双页模式
+  不会复制批注数据；连续流和邻页使用惰性读取。
 
 Reader、app widget 测试和 `flutter analyze` 均已通过。`flutter build macos --release`
 在 Flutter 3.41.4 的 `release_unpack_macos` 阶段误判 universal FlutterMacOS 架构

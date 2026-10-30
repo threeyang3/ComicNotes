@@ -2,7 +2,8 @@
 
 ComicNotes is an independent desktop comic library and reader with page-region
 notes. The current milestone supports CBZ import, reading progress, SQLite
-catalog storage, and region note persistence.
+catalog storage, region note persistence, and configurable single-page, spread,
+RTL, split-page, paged, and continuous reading modes.
 
 ## Run
 
