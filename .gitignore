@@ -1,0 +1,16 @@
+.DS_Store
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+build/
+coverage/
+logs/
+**/Pods/
+**/.idea/
+**/.vscode/
+*.iml
+*.log
+*.pyc
+*.swp
