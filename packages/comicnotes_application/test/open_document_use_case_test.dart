@@ -7,7 +7,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('closes the opened source when document creation fails', () async {
+  test('factory owns the source after document creation starts', () async {
     final document = Document(
       id: const DocumentId('document'),
       format: DocumentFormat.cbz,
@@ -17,7 +17,7 @@ void main() {
       id: const DocumentReplicaId('replica'),
       documentId: document.id,
       sourceId: const SourceId('tracked'),
-      location: '/book.cbz',
+      locator: SourceLocator('/book.cbz'),
       kind: DocumentReplicaKind.local,
     );
     final storage = _TrackingStorageSource();
@@ -34,7 +34,52 @@ void main() {
 
     await expectLater(useCase.execute(document.id), throwsStateError);
     expect(storage.opened.closed, isTrue);
+    expect(storage.opened.closeCount, 1);
   });
+
+  test(
+    'closes the source when cancelled before factory ownership transfer',
+    () async {
+      final document = Document(
+        id: const DocumentId('document'),
+        format: DocumentFormat.cbz,
+        pageCount: 1,
+      );
+      final replica = DocumentReplica(
+        id: const DocumentReplicaId('replica'),
+        documentId: document.id,
+        sourceId: const SourceId('tracked'),
+        locator: SourceLocator('/book.cbz'),
+        kind: DocumentReplicaKind.local,
+      );
+      final storage = _TrackingStorageSource();
+      final cancellation = CancellationController();
+      storage.cancelOnOpen = cancellation;
+      final store = MemoryDocumentStore(
+        documents: [document],
+        replicas: [replica],
+      );
+      final useCase = OpenDocumentUseCase(
+        documents: store,
+        replicas: store,
+        pageMaps: MemoryLibraryCatalog(),
+        sources: SourceRegistry([storage]),
+        factory: const _ThrowingDocumentFactory(),
+      );
+
+      await expectLater(
+        useCase.execute(document.id, cancellation: cancellation.token),
+        throwsA(
+          isA<SourceException>().having(
+            (error) => error.kind,
+            'kind',
+            SourceErrorKind.cancelled,
+          ),
+        ),
+      );
+      expect(storage.opened.closeCount, 1);
+    },
+  );
 }
 
 final class _ThrowingDocumentFactory implements DocumentFactory {
@@ -46,6 +91,7 @@ final class _ThrowingDocumentFactory implements DocumentFactory {
     required RandomAccessDataSource source,
     required List<DocumentPage> pageMap,
   }) async {
+    await source.close();
     throw StateError('document creation failed');
   }
 }
@@ -65,6 +111,7 @@ final class _TrackingStorageSource implements StorageSource {
   );
 
   final _TrackingDataSource opened;
+  CancellationController? cancelOnOpen;
 
   @override
   Future<List<SourceEntry>> list(
@@ -84,11 +131,15 @@ final class _TrackingStorageSource implements StorageSource {
   Future<RandomAccessDataSource> openRandomAccess(
     SourceLocator locator, {
     CancellationToken? cancellation,
-  }) async => opened;
+  }) async {
+    cancelOnOpen?.cancel();
+    return opened;
+  }
 }
 
 final class _TrackingDataSource implements RandomAccessDataSource {
   bool closed = false;
+  int closeCount = 0;
 
   @override
   String get identifier => 'tracked';
@@ -103,5 +154,8 @@ final class _TrackingDataSource implements RandomAccessDataSource {
   Future<Uint8List> read(int offset, int maxLength) async => Uint8List(1);
 
   @override
-  Future<void> close() async => closed = true;
+  Future<void> close() async {
+    closeCount++;
+    closed = true;
+  }
 }

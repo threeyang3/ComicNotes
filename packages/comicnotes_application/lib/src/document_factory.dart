@@ -4,8 +4,9 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 abstract interface class DocumentFactory {
   /// Opens [document] from [source].
   ///
-  /// On success the returned [ComicDocument] owns [source]. Implementations
-  /// must close [source] before throwing if opening fails.
+  /// Ownership transfers when this method is called. On success the returned
+  /// [ComicDocument] owns [source]; implementations must close it before
+  /// throwing if opening fails.
   Future<ComicDocument> open({
     required Document document,
     required RandomAccessDataSource source,

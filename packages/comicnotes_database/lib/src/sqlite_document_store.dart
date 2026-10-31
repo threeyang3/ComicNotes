@@ -86,7 +86,7 @@ final class SqliteDocumentStore implements DocumentStore, DocumentReplicaStore {
     id: DocumentReplicaId(row['id'] as String),
     documentId: DocumentId(row['document_id'] as String),
     sourceId: SourceId(row['source_id'] as String),
-    location: row['location'] as String,
+    locator: SourceLocator(row['location'] as String),
     kind: DocumentReplicaKind.values.byName(row['kind'] as String),
     availability: DocumentAvailability.values.byName(
       row['availability'] as String,

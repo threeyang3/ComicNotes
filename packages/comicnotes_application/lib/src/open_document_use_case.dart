@@ -57,26 +57,28 @@ final class OpenDocumentUseCase {
       replica.locator,
       cancellation: cancellation,
     );
-    final input = replica.kind == DocumentReplicaKind.remote
-        ? CachedRandomAccessDataSource(
-            raw,
-            blockSize: remoteCacheBlockSize,
-            maxCachedBytes: remoteCacheMaxBytes,
-          )
-        : raw;
-
+    var input = raw;
     try {
+      if (replica.kind == DocumentReplicaKind.remote) {
+        input = CachedRandomAccessDataSource(
+          raw,
+          blockSize: remoteCacheBlockSize,
+          maxCachedBytes: remoteCacheMaxBytes,
+        );
+      }
       cancellation?.throwIfCancelled();
-      return await factory.open(
-        document: document,
-        source: input,
-        pageMap: pageMaps.pagesForDocument(documentId),
-      );
     } catch (_) {
       try {
         await input.close();
       } catch (_) {}
       rethrow;
     }
+    // Calling the factory transfers source ownership to the returned document
+    // or to the factory's failure path.
+    return factory.open(
+      document: document,
+      source: input,
+      pageMap: pageMaps.pagesForDocument(documentId),
+    );
   }
 }

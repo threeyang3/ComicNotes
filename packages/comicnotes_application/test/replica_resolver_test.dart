@@ -15,7 +15,7 @@ void main() {
     id: DocumentReplicaId(id),
     documentId: documentId,
     sourceId: SourceId('source-$id'),
-    location: '/$id.cbz',
+    locator: SourceLocator('/$id.cbz'),
     kind: kind,
     availability: availability,
     updatedAt: DateTime.utc(2026),

@@ -49,7 +49,7 @@ void main() {
             id: const DocumentReplicaId('remote-replica'),
             documentId: document.id,
             sourceId: const SourceId('remote'),
-            location: '/books/remote.cbz',
+            locator: SourceLocator('/books/remote.cbz'),
             kind: DocumentReplicaKind.remote,
           ),
         ],

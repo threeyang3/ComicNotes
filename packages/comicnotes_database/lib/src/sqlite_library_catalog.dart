@@ -82,7 +82,7 @@ class SqliteLibraryCatalog implements LibraryCatalog {
                   id: DocumentReplicaId(row['replica_id'] as String),
                   documentId: DocumentId(row['document_id'] as String),
                   sourceId: SourceId(row['source_id'] as String),
-                  location: row['replica_location'] as String,
+                  locator: SourceLocator(row['replica_location'] as String),
                   kind: DocumentReplicaKind.values.byName(
                     row['replica_kind'] as String,
                   ),
