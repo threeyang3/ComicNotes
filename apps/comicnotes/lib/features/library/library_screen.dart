@@ -675,22 +675,29 @@ class _PublicationGrid extends StatelessWidget {
           .floor()
           .clamp(1, 8);
       final cardWidth =
-          (constraints.maxWidth -
-              CNLayout.contentPadding * 2 -
-              CNSpace.lg * (columns - 1)) /
-          columns;
+          ((constraints.maxWidth -
+                      CNLayout.contentPadding * 2 -
+                      CNSpace.lg * (columns - 1)) /
+                  columns)
+              .clamp(0, CNLayout.posterMaxWidth);
+      final boundedCardWidth = cardWidth.toDouble();
       return GridView.builder(
         padding: const EdgeInsets.all(CNLayout.contentPadding),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: columns,
           crossAxisSpacing: CNSpace.lg,
           mainAxisSpacing: CNSpace.xl,
-          mainAxisExtent: cardWidth / CNLayout.posterAspectRatio + 152,
+          mainAxisExtent: boundedCardWidth / CNLayout.posterAspectRatio + 152,
         ),
         itemCount: series.length,
-        itemBuilder: (context, index) => _PublicationTile(
-          summary: series[index],
-          onOpen: () => onOpen(series[index]),
+        itemBuilder: (context, index) => Center(
+          child: SizedBox(
+            width: boundedCardWidth,
+            child: _PublicationTile(
+              summary: series[index],
+              onOpen: () => onOpen(series[index]),
+            ),
+          ),
         ),
       );
     },
@@ -709,9 +716,8 @@ class _PublicationTile extends StatelessWidget {
     final progress = summary.lastRead?.progress;
     return CNPosterCard(
       title: summary.series.title,
-      subtitle: summary.publicationCount == 1
-          ? primary.publication.title
-          : '${summary.publicationCount} publications · ${summary.unreadCount} unread',
+      subtitle:
+          '${summary.publicationCount} ${summary.publicationCount == 1 ? 'publication' : 'publications'} · ${summary.unreadCount} unread',
       progress: summary.progress,
       progressLabel: progress == null
           ? summary.publicationCount == 1
@@ -759,119 +765,132 @@ class _SeriesDetailScreen extends StatelessWidget {
     final selectedShelves = seriesShelves.toSet();
     return Scaffold(
       appBar: AppBar(title: Text(summary.series.title)),
-      body: ListView(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              CNLayout.contentPadding,
-              CNSpace.xl,
-              CNLayout.contentPadding,
-              CNSpace.sm,
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      body: LayoutBuilder(
+        builder: (context, constraints) => Align(
+          alignment: Alignment.topCenter,
+          child: SizedBox(
+            width: constraints.maxWidth.clamp(0, CNLayout.detailMaxWidth),
+            height: constraints.maxHeight,
+            child: ListView(
               children: [
-                SizedBox(
-                  width: 150,
-                  child: AspectRatio(
-                    aspectRatio: CNLayout.posterAspectRatio,
-                    child: CNPosterPlaceholder(
-                      title: summary.series.title,
-                      seed: summary.series.id.value,
-                      showTitle: false,
-                    ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    CNLayout.contentPadding,
+                    CNSpace.xl,
+                    CNLayout.contentPadding,
+                    CNSpace.sm,
                   ),
-                ),
-                const SizedBox(width: CNSpace.xl),
-                Expanded(
-                  child: Column(
+                  child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(summary.series.title, style: CNTypography.display),
-                      if (summary.series.author != null) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          summary.series.author!,
-                          style: CNTypography.bodySecondary,
-                        ),
-                      ],
-                      if (summary.series.description != null) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          summary.series.description!,
-                          style: CNTypography.body,
-                        ),
-                      ],
-                      const SizedBox(height: 14),
-                      Text(
-                        '${summary.publicationCount} publications · ${summary.unreadCount} unread',
-                        style: CNTypography.bodySecondary,
-                      ),
-                      if (onContinue != null) ...[
-                        const SizedBox(height: 18),
-                        FilledButton.icon(
-                          onPressed: onContinue,
-                          icon: const Icon(Icons.play_arrow),
-                          label: Text(
-                            'Continue ${summary.lastRead!.publication.title}',
+                      SizedBox(
+                        width: 150,
+                        child: AspectRatio(
+                          aspectRatio: CNLayout.posterAspectRatio,
+                          child: CNPosterPlaceholder(
+                            title: summary.series.title,
+                            seed: summary.series.id.value,
+                            showTitle: false,
                           ),
                         ),
-                      ],
-                      if (shelves.isNotEmpty) ...[
-                        const SizedBox(height: 16),
-                        StatefulBuilder(
-                          builder: (context, setState) {
-                            return Wrap(
-                              spacing: 8,
-                              children: [
-                                for (final shelf in shelves)
-                                  FilterChip(
-                                    label: Text(shelf.title),
-                                    selected: selectedShelves.contains(
-                                      shelf.id,
-                                    ),
-                                    onSelected: (value) {
-                                      if (value) {
-                                        selectedShelves.add(shelf.id);
-                                      } else {
-                                        selectedShelves.remove(shelf.id);
-                                      }
-                                      onShelvesChanged(selectedShelves);
-                                      setState(() {});
-                                    },
-                                  ),
-                              ],
-                            );
-                          },
+                      ),
+                      const SizedBox(width: CNSpace.xl),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              summary.series.title,
+                              style: CNTypography.display,
+                            ),
+                            if (summary.series.author != null) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                summary.series.author!,
+                                style: CNTypography.bodySecondary,
+                              ),
+                            ],
+                            if (summary.series.description != null) ...[
+                              const SizedBox(height: 12),
+                              Text(
+                                summary.series.description!,
+                                style: CNTypography.body,
+                              ),
+                            ],
+                            const SizedBox(height: 14),
+                            Text(
+                              '${summary.publicationCount} publications · ${summary.unreadCount} unread',
+                              style: CNTypography.bodySecondary,
+                            ),
+                            if (onContinue != null) ...[
+                              const SizedBox(height: 18),
+                              FilledButton.icon(
+                                onPressed: onContinue,
+                                icon: const Icon(Icons.play_arrow),
+                                label: Text(
+                                  'Continue ${summary.lastRead!.publication.title}',
+                                ),
+                              ),
+                            ],
+                            if (shelves.isNotEmpty) ...[
+                              const SizedBox(height: 16),
+                              StatefulBuilder(
+                                builder: (context, setState) {
+                                  return Wrap(
+                                    spacing: 8,
+                                    children: [
+                                      for (final shelf in shelves)
+                                        FilterChip(
+                                          label: Text(shelf.title),
+                                          selected: selectedShelves.contains(
+                                            shelf.id,
+                                          ),
+                                          onSelected: (value) {
+                                            if (value) {
+                                              selectedShelves.add(shelf.id);
+                                            } else {
+                                              selectedShelves.remove(shelf.id);
+                                            }
+                                            onShelvesChanged(selectedShelves);
+                                            setState(() {});
+                                          },
+                                        ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            ],
+                          ],
                         ),
-                      ],
+                      ),
                     ],
                   ),
                 ),
+                const _LibraryHeaderLabel('Publications'),
+                for (final entry in documents)
+                  CNMediaRow(
+                    title: entry.document.title ?? entry.publication.title,
+                    subtitle:
+                        summary.documents
+                                .where(
+                                  (document) =>
+                                      document.publication.id ==
+                                      entry.publication.id,
+                                )
+                                .length >
+                            1
+                        ? entry.publication.title
+                        : null,
+                    metadata: entry.progress == null
+                        ? '${entry.document.pageCount} pages · unread'
+                        : 'Page ${entry.progress!.pageIndex + 1} of ${entry.document.pageCount}',
+                    status: entry.document.format.name.toUpperCase(),
+                    onTap: () => onOpen(entry),
+                  ),
               ],
             ),
           ),
-          const _LibraryHeaderLabel('Publications'),
-          for (final entry in documents)
-            CNMediaRow(
-              title: entry.document.title ?? entry.publication.title,
-              subtitle:
-                  summary.documents
-                          .where(
-                            (document) =>
-                                document.publication.id == entry.publication.id,
-                          )
-                          .length >
-                      1
-                  ? entry.publication.title
-                  : null,
-              metadata: entry.progress == null
-                  ? '${entry.document.pageCount} pages · unread'
-                  : 'Page ${entry.progress!.pageIndex + 1} of ${entry.document.pageCount}',
-              status: entry.document.format.name.toUpperCase(),
-              onTap: () => onOpen(entry),
-            ),
-        ],
+        ),
       ),
     );
   }

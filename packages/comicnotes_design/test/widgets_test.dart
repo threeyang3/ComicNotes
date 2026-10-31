@@ -107,6 +107,28 @@ void main() {
     expect(find.text('Add a publication to begin.'), findsOneWidget);
   });
 
+  testWidgets('media row hides disclosure when it is not actionable', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        const CNMediaRow(title: 'Cached volume', metadata: 'Available offline'),
+      ),
+    );
+
+    expect(find.byIcon(Icons.chevron_right), findsNothing);
+  });
+
+  testWidgets('progress bar accepts a domain-specific semantic label', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(const CNProgressBar(value: .5, semanticLabel: 'Download progress')),
+    );
+
+    expect(find.bySemanticsLabel('Download progress'), findsOneWidget);
+  });
+
   test('poster placeholder hashing is stable for the same series id', () {
     expect(
       CNPosterPlaceholder.stableHash('series-shared'),

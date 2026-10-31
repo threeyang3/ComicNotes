@@ -187,8 +187,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(catalog.entries.single.series.title, 'Blue Period');
-    expect(find.text('Volume 1'), findsWidgets);
-    await tester.tap(find.text('Volume 1').first);
+    expect(find.text('1 publication · 1 unread'), findsOneWidget);
+    await tester.tap(find.text('Blue Period').first);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, 'Volume 1'));
     await tester.pumpAndSettle();

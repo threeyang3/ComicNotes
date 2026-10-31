@@ -310,6 +310,7 @@ class CNMediaRow extends StatelessWidget {
     this.trailing,
     this.status,
     this.onTap,
+    this.showsDisclosureIndicator,
   });
   final String title;
   final String? subtitle;
@@ -318,6 +319,7 @@ class CNMediaRow extends StatelessWidget {
   final Widget? trailing;
   final String? status;
   final VoidCallback? onTap;
+  final bool? showsDisclosureIndicator;
 
   @override
   Widget build(BuildContext context) => ListTile(
@@ -337,9 +339,11 @@ class CNMediaRow extends StatelessWidget {
           ),
     trailing:
         trailing ??
-        (status == null
+        (status != null
+            ? CNBadge(label: status!)
+            : (showsDisclosureIndicator ?? onTap != null)
             ? const Icon(Icons.chevron_right, size: 18)
-            : CNBadge(label: status!)),
+            : null),
     onTap: onTap,
   );
 }
@@ -369,13 +373,19 @@ class CNBadge extends StatelessWidget {
 }
 
 class CNProgressBar extends StatelessWidget {
-  const CNProgressBar({super.key, required this.value, this.height = 3});
+  const CNProgressBar({
+    super.key,
+    required this.value,
+    this.height = 3,
+    this.semanticLabel = 'Progress',
+  });
   final double value;
   final double height;
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) => Semantics(
-    label: 'Reading progress',
+    label: semanticLabel,
     value: '${(value.clamp(0, 1) * 100).round()}%',
     child: ClipRRect(
       borderRadius: CNRadius.pill,
