@@ -26,6 +26,19 @@ Verify refresh-token exchange separately:
 python3 tools/baidu_probe/baidu_open_api_probe.py --refresh
 ```
 
+For first-time local authorization, set `BAIDU_CLIENT_ID` and
+`BAIDU_CLIENT_SECRET`, then run:
+
+```sh
+python3 tools/baidu_probe/baidu_open_api_probe.py --device-auth
+```
+
+The command prints a verification URL and user code, waits for you to approve
+the device, then polls the official device-token endpoint. It reports only
+`has_access_token`, `has_refresh_token`, and `expires_in`; token values are
+never printed or written to disk. The returned refresh token must be placed in
+`BAIDU_REFRESH_TOKEN` manually for later `--refresh` runs.
+
 The script prints sanitized JSON by default. It records status, response
 headers, redirect hosts, byte counts, and a derived `range_honored` verdict;
 it never prints access tokens or dlinks. The optional

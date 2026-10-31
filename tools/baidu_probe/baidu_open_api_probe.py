@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -17,6 +18,7 @@ from typing import Any
 
 META_URL = "https://pan.baidu.com/rest/2.0/xpan/multimedia"
 TOKEN_URL = "https://openapi.baidu.com/oauth/2.0/token"
+DEVICE_CODE_URL = "https://openapi.baidu.com/oauth/2.0/device/code"
 USER_AGENT = "pan.baidu.com"
 
 
@@ -93,6 +95,80 @@ def refresh_access_token() -> dict[str, Any]:
         },
         method="POST",
     )
+
+
+def request_device_code(scope: str) -> dict[str, Any]:
+    client_id = env("BAIDU_CLIENT_ID")
+    payload = json_request(
+        DEVICE_CODE_URL,
+        params={
+            "response_type": "device_code",
+            "client_id": client_id or "",
+            "scope": scope,
+        },
+    )
+    if not payload.get("device_code"):
+        raise RuntimeError(
+            f"device code request failed: {payload.get('error_description') or payload.get('error') or payload}"
+        )
+    return payload
+
+
+def request_device_token(device_code: str) -> dict[str, Any]:
+    client_id = env("BAIDU_CLIENT_ID")
+    client_secret = env("BAIDU_CLIENT_SECRET")
+    return json_request(
+        TOKEN_URL,
+        params={
+            "grant_type": "device_token",
+            "code": device_code,
+            "client_id": client_id or "",
+            "client_secret": client_secret or "",
+        },
+    )
+
+
+def device_auth(scope: str) -> dict[str, Any]:
+    device = request_device_code(scope)
+    verification_url = device.get("verification_url") or device.get("verification_uri")
+    print(
+        json.dumps(
+            {
+                "device_auth": {
+                    "verification_url": verification_url,
+                    "user_code": device.get("user_code"),
+                    "expires_in": device.get("expires_in"),
+                    "interval": device.get("interval"),
+                }
+            },
+            ensure_ascii=False,
+        ),
+        flush=True,
+    )
+    input("Open the verification URL, authorize the device, then press Enter: ")
+
+    interval = max(1, int(device.get("interval") or 5))
+    expires_in = int(device.get("expires_in") or 600)
+    deadline = time.monotonic() + expires_in
+    while time.monotonic() < deadline:
+        token = request_device_token(device["device_code"])
+        error = token.get("error")
+        if not error and token.get("access_token"):
+            return {
+                "has_access_token": True,
+                "has_refresh_token": bool(token.get("refresh_token")),
+                "expires_in": token.get("expires_in"),
+            }
+        if error in {"authorization_pending", "authorization_pending_error"}:
+            time.sleep(interval)
+            continue
+        if error == "slow_down":
+            interval += 5
+            time.sleep(interval)
+            continue
+        detail = token.get("error_description") or error or token
+        raise RuntimeError(f"device token request failed: {detail}")
+    raise RuntimeError("device authorization expired before approval")
 
 
 def fetch_meta(access_token: str, fsid: str) -> dict[str, Any]:
@@ -199,6 +275,8 @@ def ranges_for(file_size: int) -> list[tuple[int, int]]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--refresh", action="store_true")
+    parser.add_argument("--device-auth", action="store_true")
+    parser.add_argument("--scope", default="basic,netdisk")
     parser.add_argument("--fsid")
     parser.add_argument("--probe-range", action="store_true")
     parser.add_argument(
@@ -211,6 +289,8 @@ def main() -> int:
     try:
         output: dict[str, Any] = {}
         access_token = os.environ.get("BAIDU_ACCESS_TOKEN")
+        if args.device_auth:
+            output["device_auth_result"] = device_auth(args.scope)
         if args.refresh:
             refreshed = refresh_access_token()
             output["refresh"] = {
