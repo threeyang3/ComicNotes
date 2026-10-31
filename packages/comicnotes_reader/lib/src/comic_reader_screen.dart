@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'annotation_canvas.dart';
+import 'reader_core.dart';
 
 class ComicReaderScreen extends StatefulWidget {
   const ComicReaderScreen({
@@ -59,6 +60,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     widget.document.pages.length,
     (_) => GlobalKey(),
   );
+  late final List<PageReference> _pageReferences = [
+    for (var index = 0; index < widget.document.pageCount; index++)
+      PageReference(
+        documentId: widget.document.id,
+        pageId: _pageIdAt(index),
+        pageIndex: index,
+      ),
+  ];
   int? _scrubPage;
 
   void _setPage(int page, {int initialSplitHalf = 0}) {
@@ -136,25 +145,29 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
 
   bool get _usesSpreads => _doublePage && _layout != ReaderLayout.continuous;
 
+  ReaderLayoutEngine get _layoutEngine => ReaderLayoutEngine(
+    direction: _direction == ComicReadingDirection.leftToRight
+        ? ReadingDirection.ltr
+        : ReadingDirection.rtl,
+    mode: _usesSpreads ? ReaderPageMode.double : ReaderPageMode.single,
+  );
+
   List<int> _pagesFor(int page) {
-    if (!_usesSpreads || page == 0) return [page];
-    final first = page.isEven ? page - 1 : page;
-    final second = first + 1;
-    final pages = [first, if (second < widget.document.pages.length) second];
-    return _direction == ComicReadingDirection.leftToRight
-        ? pages
-        : pages.reversed.toList();
+    return [
+      for (final reference in _layoutEngine.pagesFor(
+        _pageReferences,
+        ReaderPosition(page),
+      ))
+        reference.pageIndex,
+    ];
   }
 
-  int get _displayCount => _usesSpreads
-      ? 1 + ((widget.document.pages.length - 1 + 1) ~/ 2)
-      : widget.document.pages.length;
+  int get _displayCount =>
+      _layoutEngine.displayCount(widget.document.pageCount);
 
-  int _pageAtPosition(int position) =>
-      !_usesSpreads || position == 0 ? position : 1 + (position - 1) * 2;
+  int _pageAtPosition(int position) => _layoutEngine.pageAtPosition(position);
 
-  int _positionForPage(int page) =>
-      !_usesSpreads || page == 0 ? page : (page + 1) ~/ 2;
+  int _positionForPage(int page) => _layoutEngine.positionForPage(page);
 
   bool get _atFirstStep =>
       _positionForPage(_page) == 0 && (!_currentPageIsWide || _splitHalf == 0);

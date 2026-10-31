@@ -31,11 +31,22 @@ void main() {
       engine
           .pagesFor(pages, const ReaderPosition(0))
           .map((page) => page.pageId),
-      [const PageId('p1'), const PageId('p0')],
+      [const PageId('p0')],
     );
     expect(
-      engine.pagesFor(pages, const ReaderPosition(4)).single.pageId,
-      const PageId('p4'),
+      engine
+          .pagesFor(pages, const ReaderPosition(1))
+          .map((page) => page.pageId),
+      [const PageId('p2'), const PageId('p1')],
     );
+    expect(
+      engine
+          .pagesFor(pages, const ReaderPosition(3))
+          .map((page) => page.pageId),
+      [const PageId('p4'), const PageId('p3')],
+    );
+    expect(engine.displayCount(pages.length), 3);
+    expect(engine.pageAtPosition(2), 3);
+    expect(engine.positionForPage(4), 2);
   });
 }
