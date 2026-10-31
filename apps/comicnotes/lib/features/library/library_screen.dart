@@ -99,7 +99,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _LibraryHeader(
-                  count: _catalog.entries.length,
+                  count: visibleSeries.length,
                   onAdd: _addPublication,
                   onImport: _importCbz,
                 ),
@@ -498,13 +498,7 @@ class _LibraryRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const sections = ['All titles', 'In progress', 'Unread'];
-    return Container(
-      width: 228,
-      decoration: const BoxDecoration(
-        color: Color(0xFF171A1C),
-        border: Border(right: BorderSide(color: Color(0xFF303639))),
-      ),
-      padding: const EdgeInsets.fromLTRB(18, 27, 14, 18),
+    return CNSidebar(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -513,14 +507,14 @@ class _LibraryRail extends StatelessWidget {
               Container(
                 width: 31,
                 height: 36,
-                decoration: BoxDecoration(
-                  color: ComicNotesTheme.red,
-                  borderRadius: BorderRadius.circular(4),
+                decoration: const BoxDecoration(
+                  color: CNColors.accent,
+                  borderRadius: CNRadius.control,
                 ),
                 child: const Icon(
                   Icons.bookmark,
                   size: 19,
-                  color: Color(0xFFFFF9F2),
+                  color: CNColors.canvas,
                 ),
               ),
               const SizedBox(width: 11),
@@ -528,61 +522,47 @@ class _LibraryRail extends StatelessWidget {
                 child: Text(
                   'ComicNotes',
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                  style: CNTypography.title,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 34),
-          const Padding(
-            padding: EdgeInsets.only(left: 10, bottom: 8),
-            child: Text(
-              'LIBRARY',
-              style: TextStyle(
-                color: Color(0xFF859093),
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1.1,
-              ),
-            ),
+          const SizedBox(height: CNSpace.lg),
+          CNSidebarSection(
+            title: 'LIBRARY',
+            children: [
+              for (final section in sections)
+                CNSidebarItem(
+                  label: section,
+                  icon: switch (section) {
+                    'In progress' => Icons.menu_book_outlined,
+                    'Unread' => Icons.fiber_new_outlined,
+                    _ => Icons.grid_view_rounded,
+                  },
+                  selected: selected == section,
+                  onTap: () => onSelected(section),
+                ),
+            ],
           ),
-          for (final section in sections)
-            _RailItem(
-              label: section,
-              icon: switch (section) {
-                'In progress' => Icons.menu_book_outlined,
-                'Unread' => Icons.fiber_new_outlined,
-                _ => Icons.grid_view_rounded,
-              },
-              selected: selected == section,
-              onTap: () => onSelected(section),
-            ),
           if (shelves.isNotEmpty) ...[
-            const Padding(
-              padding: EdgeInsets.only(left: 10, top: 18, bottom: 8),
-              child: Text(
-                'SHELVES',
-                style: TextStyle(
-                  color: Color(0xFF859093),
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.1,
-                ),
-              ),
+            CNSidebarSection(
+              title: 'SHELVES',
+              children: [
+                for (final shelf in shelves)
+                  CNSidebarItem(
+                    label: shelf.title,
+                    icon: Icons.bookmarks_outlined,
+                    selected: selected == 'shelf:${shelf.id.value}',
+                    onTap: () => onSelected('shelf:${shelf.id.value}'),
+                    trailing: IconButton(
+                      tooltip: 'Delete shelf',
+                      onPressed: () => onDeleteShelf(shelf),
+                      icon: const Icon(Icons.delete_outline, size: 16),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+              ],
             ),
-            for (final shelf in shelves)
-              _RailItem(
-                label: shelf.title,
-                icon: Icons.bookmarks_outlined,
-                selected: selected == 'shelf:${shelf.id.value}',
-                onTap: () => onSelected('shelf:${shelf.id.value}'),
-                trailing: IconButton(
-                  tooltip: 'Delete shelf',
-                  onPressed: () => onDeleteShelf(shelf),
-                  icon: const Icon(Icons.delete_outline, size: 16),
-                  visualDensity: VisualDensity.compact,
-                ),
-              ),
           ],
           TextButton.icon(
             onPressed: onCreateShelf,
@@ -590,7 +570,7 @@ class _LibraryRail extends StatelessWidget {
             label: const Text('New shelf'),
             style: TextButton.styleFrom(
               alignment: Alignment.centerLeft,
-              foregroundColor: const Color(0xFFB6C7C1),
+              foregroundColor: CNColors.textSecondary,
             ),
           ),
           const Spacer(),
@@ -599,13 +579,11 @@ class _LibraryRail extends StatelessWidget {
             icon: const Icon(Icons.add, size: 18),
             label: const Text('Add publication'),
             style: OutlinedButton.styleFrom(
-              foregroundColor: const Color(0xFFE8ECE9),
-              side: const BorderSide(color: Color(0xFF4A5558)),
+              foregroundColor: CNColors.textPrimary,
+              side: const BorderSide(color: CNColors.separatorStrong),
               alignment: Alignment.centerLeft,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 15),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(5),
-              ),
+              shape: RoundedRectangleBorder(borderRadius: CNRadius.control),
             ),
           ),
           const SizedBox(height: 8),
@@ -614,7 +592,7 @@ class _LibraryRail extends StatelessWidget {
             icon: const Icon(Icons.file_open_outlined, size: 17),
             label: const Text('Import CBZ'),
             style: TextButton.styleFrom(
-              foregroundColor: const Color(0xFFB6C7C1),
+              foregroundColor: CNColors.textSecondary,
               alignment: Alignment.centerLeft,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
             ),
@@ -623,49 +601,6 @@ class _LibraryRail extends StatelessWidget {
       ),
     );
   }
-}
-
-class _RailItem extends StatelessWidget {
-  const _RailItem({
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-    this.trailing,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-  final Widget? trailing;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 3),
-    child: ListTile(
-      dense: true,
-      minLeadingWidth: 24,
-      visualDensity: const VisualDensity(vertical: -2),
-      selected: selected,
-      selectedTileColor: const Color(0xFF293235),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
-      leading: Icon(
-        icon,
-        size: 18,
-        color: selected ? ComicNotesTheme.mint : const Color(0xFF9AA4A5),
-      ),
-      title: Text(
-        label,
-        style: TextStyle(
-          fontSize: 13,
-          color: selected ? const Color(0xFFF0F2EF) : const Color(0xFFB7BFBE),
-        ),
-      ),
-      onTap: onTap,
-      trailing: trailing,
-    ),
-  );
 }
 
 class _LibraryHeader extends StatelessWidget {
@@ -680,36 +615,21 @@ class _LibraryHeader extends StatelessWidget {
   final VoidCallback onImport;
 
   @override
-  Widget build(BuildContext context) => Container(
-    height: 88,
-    padding: const EdgeInsets.symmetric(horizontal: 34),
-    decoration: const BoxDecoration(
-      border: Border(bottom: BorderSide(color: Color(0xFF303639))),
-    ),
-    child: Row(
-      children: [
-        const Text(
-          'Library',
-          style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(width: 12),
-        Text(
-          '$count ${count == 1 ? 'title' : 'titles'}',
-          style: const TextStyle(color: Color(0xFF929C9C), fontSize: 13),
-        ),
-        const Spacer(),
-        IconButton(
-          tooltip: 'Add publication',
-          onPressed: onAdd,
-          icon: const Icon(Icons.add_box_outlined),
-        ),
-        IconButton(
-          tooltip: 'Import CBZ',
-          onPressed: onImport,
-          icon: const Icon(Icons.file_open_outlined),
-        ),
-      ],
-    ),
+  Widget build(BuildContext context) => CNToolbar(
+    title: 'Library',
+    subtitle: '$count Series',
+    actions: [
+      IconButton(
+        tooltip: 'Add publication',
+        onPressed: onAdd,
+        icon: const Icon(Icons.add_box_outlined),
+      ),
+      IconButton(
+        tooltip: 'Import CBZ',
+        onPressed: onImport,
+        icon: const Icon(Icons.file_open_outlined),
+      ),
+    ],
   );
 }
 
@@ -720,47 +640,24 @@ class _EmptyLibrary extends StatelessWidget {
   final VoidCallback onImport;
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 400),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(
-            Icons.auto_stories_outlined,
-            size: 38,
-            color: ComicNotesTheme.mint,
-          ),
-          const SizedBox(height: 18),
-          const Text(
-            'Your reading shelf starts here',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 21, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Add a publication to keep its details and reading progress together.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              height: 1.5,
-              color: Color(0xFF9DA7A6),
-              fontSize: 14,
-            ),
-          ),
-          const SizedBox(height: 22),
-          OutlinedButton.icon(
-            onPressed: onImport,
-            icon: const Icon(Icons.file_open_outlined, size: 18),
-            label: const Text('Import CBZ'),
-          ),
-          const SizedBox(height: 8),
-          FilledButton.icon(
-            onPressed: onAdd,
-            icon: const Icon(Icons.add, size: 18),
-            label: const Text('Add publication'),
-          ),
-        ],
-      ),
+  Widget build(BuildContext context) => CNEmptyState(
+    icon: const Icon(
+      Icons.auto_stories_outlined,
+      size: 38,
+      color: CNColors.accent,
+    ),
+    title: 'Your reading shelf starts here',
+    description:
+        'Add a publication to keep its details and reading progress together.',
+    primaryAction: FilledButton.icon(
+      onPressed: onAdd,
+      icon: const Icon(Icons.add, size: 18),
+      label: const Text('Add publication'),
+    ),
+    secondaryAction: OutlinedButton.icon(
+      onPressed: onImport,
+      icon: const Icon(Icons.file_open_outlined, size: 18),
+      label: const Text('Import CBZ'),
     ),
   );
 }
@@ -774,14 +671,21 @@ class _PublicationGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      final columns = ((constraints.maxWidth - 68) / 220).floor().clamp(1, 7);
+      final columns = ((constraints.maxWidth - 56) / CNLayout.posterMinWidth)
+          .floor()
+          .clamp(1, 8);
+      final cardWidth =
+          (constraints.maxWidth -
+              CNLayout.contentPadding * 2 -
+              CNSpace.lg * (columns - 1)) /
+          columns;
       return GridView.builder(
-        padding: const EdgeInsets.fromLTRB(34, 28, 34, 36),
+        padding: const EdgeInsets.all(CNLayout.contentPadding),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: columns,
-          crossAxisSpacing: 22,
-          mainAxisSpacing: 26,
-          childAspectRatio: .72,
+          crossAxisSpacing: CNSpace.lg,
+          mainAxisSpacing: CNSpace.xl,
+          mainAxisExtent: cardWidth / CNLayout.posterAspectRatio + 152,
         ),
         itemCount: series.length,
         itemBuilder: (context, index) => _PublicationTile(
@@ -802,94 +706,23 @@ class _PublicationTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final primary = summary.publications.first;
-    final color =
-        ComicNotesTheme.coverColors[summary.series.title.hashCode.abs() %
-            ComicNotesTheme.coverColors.length];
-    return InkWell(
-      onTap: onOpen,
-      borderRadius: BorderRadius.circular(5),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(15),
-              decoration: BoxDecoration(
-                color: color,
-                borderRadius: BorderRadius.circular(5),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${summary.publicationCount} ${summary.publicationCount == 1 ? 'publication' : 'publications'}',
-                    style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 9,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const Spacer(),
-                  Text(
-                    summary.series.title,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 19,
-                      fontWeight: FontWeight.w700,
-                      height: 1.1,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    primary.publication.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white70, fontSize: 12),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            primary.publication.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            summary.publicationCount == 1 && primary.progress == null
+    final progress = summary.lastRead?.progress;
+    return CNPosterCard(
+      title: summary.series.title,
+      subtitle: summary.publicationCount == 1
+          ? primary.publication.title
+          : '${summary.publicationCount} publications · ${summary.unreadCount} unread',
+      progress: summary.progress,
+      progressLabel: progress == null
+          ? summary.publicationCount == 1
                 ? '${primary.document.pageCount} pages · unread'
-                : '${summary.unreadCount} unread · ${summary.publicationCount} total',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Color(0xFF9DA7A6), fontSize: 11),
-          ),
-          const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(2),
-            child: LinearProgressIndicator(
-              minHeight: 3,
-              value: summary.progress,
-              backgroundColor: const Color(0xFF353C3E),
-              color: ComicNotesTheme.mint,
-            ),
-          ),
-          const SizedBox(height: 5),
-          Text(
-            summary.lastRead == null
-                ? 'Not started'
-                : summary.publicationCount == 1
-                ? 'Page ${summary.lastRead!.progress!.pageIndex + 1} of ${summary.lastRead!.document.pageCount}'
-                : 'Continue ${summary.lastRead!.publication.title}',
-            style: const TextStyle(color: Color(0xFF9DA7A6), fontSize: 10),
-          ),
-        ],
-      ),
+                : 'Not started'
+          : 'Page ${progress.pageIndex + 1} of ${summary.lastRead!.document.pageCount}',
+      status: summary.unreadCount > 0 ? 'Unread' : null,
+      placeholderSeed: summary.series.id.value,
+      semanticLabel:
+          '${summary.series.title}, ${summary.publicationCount} publications',
+      onTap: onOpen,
     );
   }
 }
@@ -929,64 +762,50 @@ class _SeriesDetailScreen extends StatelessWidget {
       body: ListView(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(28, 24, 28, 12),
+            padding: const EdgeInsets.fromLTRB(
+              CNLayout.contentPadding,
+              CNSpace.xl,
+              CNLayout.contentPadding,
+              CNSpace.sm,
+            ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
+                SizedBox(
                   width: 150,
-                  height: 205,
-                  alignment: Alignment.bottomLeft,
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color:
-                        ComicNotesTheme.coverColors[summary
-                                .series
-                                .title
-                                .hashCode
-                                .abs() %
-                            ComicNotesTheme.coverColors.length],
-                    borderRadius: BorderRadius.circular(5),
-                  ),
-                  child: Text(
-                    summary.series.title,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
+                  child: AspectRatio(
+                    aspectRatio: CNLayout.posterAspectRatio,
+                    child: CNPosterPlaceholder(
+                      title: summary.series.title,
+                      seed: summary.series.id.value,
+                      showTitle: false,
                     ),
                   ),
                 ),
-                const SizedBox(width: 24),
+                const SizedBox(width: CNSpace.xl),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        summary.series.title,
-                        style: const TextStyle(
-                          fontSize: 26,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
+                      Text(summary.series.title, style: CNTypography.display),
                       if (summary.series.author != null) ...[
                         const SizedBox(height: 6),
                         Text(
                           summary.series.author!,
-                          style: const TextStyle(color: Color(0xFF9DA7A6)),
+                          style: CNTypography.bodySecondary,
                         ),
                       ],
                       if (summary.series.description != null) ...[
                         const SizedBox(height: 12),
                         Text(
                           summary.series.description!,
-                          style: const TextStyle(height: 1.45),
+                          style: CNTypography.body,
                         ),
                       ],
                       const SizedBox(height: 14),
                       Text(
                         '${summary.publicationCount} publications · ${summary.unreadCount} unread',
-                        style: const TextStyle(color: Color(0xFF9DA7A6)),
+                        style: CNTypography.bodySecondary,
                       ),
                       if (onContinue != null) ...[
                         const SizedBox(height: 18),
@@ -1034,24 +853,22 @@ class _SeriesDetailScreen extends StatelessWidget {
           ),
           const _LibraryHeaderLabel('Publications'),
           for (final entry in documents)
-            ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 28),
-              title: Text(entry.document.title ?? entry.publication.title),
-              subtitle: Text(
-                summary.documents
-                            .where(
-                              (document) =>
-                                  document.publication.id ==
-                                  entry.publication.id,
-                            )
-                            .length >
-                        1
-                    ? '${entry.publication.title} · ${entry.progress == null ? '${entry.document.pageCount} pages · unread' : 'Page ${entry.progress!.pageIndex + 1} of ${entry.document.pageCount}'}'
-                    : entry.progress == null
-                    ? '${entry.document.pageCount} pages · unread'
-                    : 'Page ${entry.progress!.pageIndex + 1} of ${entry.document.pageCount}',
-              ),
-              trailing: const Icon(Icons.chevron_right),
+            CNMediaRow(
+              title: entry.document.title ?? entry.publication.title,
+              subtitle:
+                  summary.documents
+                          .where(
+                            (document) =>
+                                document.publication.id == entry.publication.id,
+                          )
+                          .length >
+                      1
+                  ? entry.publication.title
+                  : null,
+              metadata: entry.progress == null
+                  ? '${entry.document.pageCount} pages · unread'
+                  : 'Page ${entry.progress!.pageIndex + 1} of ${entry.document.pageCount}',
+              status: entry.document.format.name.toUpperCase(),
               onTap: () => onOpen(entry),
             ),
         ],
@@ -1065,11 +882,13 @@ class _LibraryHeaderLabel extends StatelessWidget {
   final String label;
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(28, 24, 28, 8),
-    child: Text(
-      label,
-      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+    padding: const EdgeInsets.fromLTRB(
+      CNLayout.contentPadding,
+      CNSpace.xl,
+      CNLayout.contentPadding,
+      CNSpace.xs,
     ),
+    child: Text(label, style: CNTypography.title),
   );
 }
 
@@ -1242,38 +1061,5 @@ class _AnnotationBodyDialogState extends State<_AnnotationBodyDialog> {
         child: const Text('Save note'),
       ),
     ],
-  );
-}
-
-class ComicNotesTheme {
-  static const red = Color(0xFFC34D3E);
-  static const mint = CNColors.accent;
-  static const coverColors = [
-    Color(0xFF245C5A),
-    Color(0xFF804F3C),
-    Color(0xFF4F5C83),
-    Color(0xFF8B6741),
-    Color(0xFF486C58),
-  ];
-
-  static final dark = ThemeData(
-    brightness: Brightness.dark,
-    scaffoldBackgroundColor: const Color(0xFF202426),
-    colorScheme: const ColorScheme.dark(
-      primary: mint,
-      onPrimary: Color(0xFF10221D),
-      secondary: red,
-      surface: Color(0xFF292F31),
-      onSurface: Color(0xFFE9EDE9),
-    ),
-    inputDecorationTheme: const InputDecorationTheme(
-      filled: true,
-      fillColor: Color(0xFF202426),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.all(Radius.circular(5)),
-      ),
-    ),
-    dialogTheme: const DialogThemeData(backgroundColor: Color(0xFF292F31)),
-    useMaterial3: true,
   );
 }

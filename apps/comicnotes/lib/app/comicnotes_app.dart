@@ -1,6 +1,7 @@
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -35,7 +36,7 @@ class ComicNotesApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: 'ComicNotes',
     debugShowCheckedModeBanner: false,
-    theme: ComicNotesTheme.dark,
+    theme: CNTheme.dark(),
     home: LibraryScreen(
       catalog: catalog,
       annotationStore: annotationStore,
