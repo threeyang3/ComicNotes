@@ -8,9 +8,8 @@ real authenticated account. No files were downloaded or modified.
 
 ## Account And API Probe
 
-The authenticated account probe succeeded:
+The authenticated test-account probe succeeded:
 
-- Baidu account: `threeyang9`
 - `user_info`: success (`errno: 0`)
 - Root listing: success (`errno: 0`)
 - Nested directory listing: success (`errno: 0`)
@@ -22,17 +21,19 @@ metadata containing `fsid`, `path`, `size`, and `md5`.
 
 ## Capability Matrix
 
-| Capability | Result | Evidence |
+| Capability | Platform/API | This probe |
 | --- | --- | --- |
-| OAuth/account context | Available | Authenticated `user_info` returned `threeyang9`. |
-| Browse/list | Yes | Root and nested directory listings returned successfully. |
-| File metadata/stat | Yes | CBZ metadata returned name, size, fsid, path, and md5. |
-| Opaque file identity | Yes | `fsid` is available and is suitable for an adapter-owned locator. |
-| Download link (`dlink`) | Unverified | The current official connector exposes metadata but no dlink/download operation. |
-| HTTP Range / `206 Partial Content` | Unverified | No dlink was available for a real HTTP request. |
-| Redirect behavior | Unverified | No dlink was available for a redirect-chain probe. |
-| Cancellation | Unverified | No adapter HTTP request was made. |
-| dlink expiry/refresh | Unverified | No dlink lifecycle was exposed by the connector. |
+| Authenticated API access | Available | Verified with `user_info`. |
+| OAuth authorization flow | Available in the official SDK/API | Unverified by this probe. |
+| Refresh-token lifecycle | Available in the official SDK/API | Unverified by this probe. |
+| Browse/list | Available | Verified for root and nested directories. |
+| File metadata/stat | Available | Verified for CBZ metadata. |
+| Download link (`dlink`) | Available through the official download/meta flow | Unverified; the current connector does not expose it. |
+| Download | Available through the official download flow | Unverified. |
+| HTTP Range / `206 Partial Content` | Undocumented/unknown | Unverified; no dlink was available. |
+| Redirect behavior | Depends on the CDN response | Unverified; no dlink was available. |
+| Cancellation | Adapter/client behavior | Unverified; no HTTP request was made. |
+| dlink expiry/refresh | Temporary-link lifecycle | Unverified; no dlink was available. |
 
 ## Decision
 
@@ -64,22 +65,25 @@ download     = not yet enabled by this adapter
 
 ## Locator Recommendation
 
-The adapter should represent a file with an opaque `SourceLocator` containing
-the Baidu `fsid`, for example:
+The adapter should represent a file with an opaque `SourceLocator` using the
+Baidu `fsid` as the preferred identity candidate, for example:
 
 ```text
 file:<fs_id>
 ```
 
-The path and display name remain listing metadata. They must not be the sole
-replica identity because a user can rename or move a file without changing its
-`fsid`. The Baidu `md5` or other revision-like metadata may be retained as a
-source revision, but it must not replace ComicNotes document fingerprints.
+The path and display name remain listing metadata. They should not be the sole
+replica identity. This report has not yet verified that rename and move
+preserve `fsid`, so that stability remains an explicit F3A.1 probe. The Baidu
+`md5` or other revision-like metadata may be retained as a source revision,
+but it must not replace ComicNotes document fingerprints.
 
 ## Next Gate
 
 Before F3B implements `BaiduRandomAccessDataSource`, obtain an official dlink
-through the approved Baidu API/authentication flow and rerun the Range probe.
+through the approved Baidu API/authentication flow and run the disposable-file
+identity probe plus the Range probe. The probe tooling lives under
+`tools/baidu_probe/` and reads credentials only from environment variables.
 If the probe reliably returns `206` with a valid `Content-Range`, implement
 `BaiduNetdiskStorageSource` with random access and the existing range cache.
 If it does not, implement browse/stat plus an explicit download capability and
