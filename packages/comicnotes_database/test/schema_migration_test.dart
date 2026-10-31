@@ -71,9 +71,29 @@ void main() {
     db.dispose();
   });
 
-  test('upgrades schema version 2 page mappings to locator storage', () {
+  test('runs every migration from a real schema v2 database', () {
     final db = sqlite3.openInMemory();
     migrateComicNotesDatabase(db);
+    db.execute('ALTER TABLE document_pages DROP COLUMN locator_json');
+    db.execute('DROP TABLE unresolved_annotation_anchors');
+    db.execute(
+      '''INSERT INTO series
+      (id, title, created_at, updated_at) VALUES ('s', 'Series', 'now', 'now')''',
+    );
+    db.execute('''INSERT INTO publications
+      (id, series_id, type, title, sort_order)
+      VALUES ('p', 's', 'volume', 'Volume', 0)''');
+    db.execute('''INSERT INTO documents
+      (id, format, title, page_count, created_at, updated_at)
+      VALUES ('d', 'cbz', 'Volume', 3, 'now', 'now')''');
+    db.execute('''INSERT INTO publication_documents
+      (publication_id, document_id) VALUES ('p', 'd')''');
+    db.execute(
+      '''INSERT INTO annotations
+      (id, publication_id, page_index, kind, body, style_json, tags_json,
+       created_at, updated_at)
+      VALUES ('legacy', 'p', 2, 'pageNote', 'note', '{}', '[]', 'now', 'now')''',
+    );
     db.execute('PRAGMA user_version = 2');
 
     migrateComicNotesDatabase(db);
@@ -83,12 +103,22 @@ void main() {
       db.select('PRAGMA table_info(document_pages)').map((row) => row['name']),
       contains('locator_json'),
     );
+    expect(
+      db
+          .select(
+            "SELECT document_id, page_id FROM annotations WHERE id = 'legacy'",
+          )
+          .single,
+      {'document_id': 'd', 'page_id': 'legacy-2'},
+    );
+    expect(db.select('SELECT id FROM unresolved_annotation_anchors'), isEmpty);
     db.dispose();
   });
 
   test('binds unique legacy annotation anchors and parks ambiguous ones', () {
     final db = sqlite3.openInMemory();
     migrateComicNotesDatabase(db);
+    db.execute('DROP TABLE unresolved_annotation_anchors');
     db.execute('PRAGMA user_version = 3');
     db.execute(
       '''INSERT INTO series

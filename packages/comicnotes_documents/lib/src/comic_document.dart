@@ -51,3 +51,13 @@ class ComicDocumentException implements Exception {
   @override
   String toString() => 'ComicDocumentException: $message';
 }
+
+class ComicDocumentFingerprintMismatch extends ComicDocumentException {
+  const ComicDocumentFingerprintMismatch({
+    required this.expected,
+    required this.actual,
+  }) : super('The CBZ source changed since it was added to the library');
+
+  final String expected;
+  final String actual;
+}

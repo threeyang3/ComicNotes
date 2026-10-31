@@ -100,6 +100,7 @@ void main() {
       _MemoryDataSource(bytes),
       id: const DocumentId('document-stable'),
       pageMap: pageMap,
+      expectedFingerprint: first.fingerprint,
     );
     expect(
       reopened.pages.map((page) => page.id),
@@ -107,6 +108,35 @@ void main() {
     );
     await reopened.close();
   });
+
+  test(
+    'rejects a replaced archive when its expected fingerprint changed',
+    () async {
+      Uint8List archiveWithPage(List<int> contents) => Uint8List.fromList(
+        ZipEncoder().encode(
+          Archive()..addFile(ArchiveFile.bytes('page.png', contents)),
+        ),
+      );
+
+      final original = await CbzDocument.openSource(
+        _MemoryDataSource(archiveWithPage([1, 2, 3])),
+        id: const DocumentId('document-changed'),
+      );
+      final expectedFingerprint = original.fingerprint;
+      await original.close();
+
+      final changedSource = _MemoryDataSource(archiveWithPage([3, 2, 1, 0]));
+      await expectLater(
+        CbzDocument.openSource(
+          changedSource,
+          id: const DocumentId('document-changed'),
+          expectedFingerprint: expectedFingerprint,
+        ),
+        throwsA(isA<ComicDocumentFingerprintMismatch>()),
+      );
+      expect(changedSource.closed, isTrue);
+    },
+  );
 
   test('rejects a non-CBZ file before copying', () async {
     final source = '${temporaryDirectory.path}/sample.pdf';

@@ -50,7 +50,7 @@ class CbzDocument implements ComicDocument {
     String path, {
     required DocumentId id,
     List<DocumentPage> pageMap = const [],
-    String? fingerprint,
+    String? expectedFingerprint,
   }) async {
     if (!await File(path).exists()) {
       throw ComicDocumentException('File does not exist: $path');
@@ -67,7 +67,7 @@ class CbzDocument implements ComicDocument {
         source,
         id: id,
         pageMap: pageMap,
-        fingerprint: fingerprint,
+        expectedFingerprint: expectedFingerprint,
       );
     } catch (_) {
       await source.close();
@@ -79,7 +79,7 @@ class CbzDocument implements ComicDocument {
     RandomAccessDataSource source, {
     required DocumentId id,
     List<DocumentPage> pageMap = const [],
-    String? fingerprint,
+    String? expectedFingerprint,
   }) async {
     try {
       final entries = await _readEntries(source);
@@ -118,6 +118,14 @@ class CbzDocument implements ComicDocument {
           'The CBZ archive contains no comic pages',
         );
       }
+      final actualFingerprint = _fingerprint(pages);
+      if (expectedFingerprint != null &&
+          expectedFingerprint != actualFingerprint) {
+        throw ComicDocumentFingerprintMismatch(
+          expected: expectedFingerprint,
+          actual: actualFingerprint,
+        );
+      }
       final persisted = {for (final page in pageMap) page.locator.key: page.id};
       final pageIds = [
         for (var index = 0; index < pages.length; index++)
@@ -126,7 +134,7 @@ class CbzDocument implements ComicDocument {
       return CbzDocument._(
         source: source,
         id: id,
-        fingerprint: fingerprint ?? _fingerprint(pages),
+        fingerprint: actualFingerprint,
         pageEntries: pages,
         pageIds: pageIds,
       );

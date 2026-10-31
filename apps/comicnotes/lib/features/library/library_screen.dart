@@ -341,7 +341,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               replica.location,
               id: entry.document.id,
               pageMap: _catalog.pagesForDocument(entry.document.id),
-              fingerprint: entry.document.fingerprint,
+              expectedFingerprint: entry.document.fingerprint,
             )
           : await widget.openDocument!(
               replica.location,

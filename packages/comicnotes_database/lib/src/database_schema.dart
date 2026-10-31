@@ -14,13 +14,23 @@ void migrateComicNotesDatabase(Database database) {
   database.execute('BEGIN IMMEDIATE');
   try {
     var version = current;
-    if (version == 0 || version == 1) {
-      _migrateLegacyToV2(database);
-      version = 2;
+    while (version < comicNotesSchemaVersion) {
+      switch (version) {
+        case 0:
+        case 1:
+          _migrateLegacyToV2(database);
+          version = 2;
+        case 2:
+          _migrateV2ToV3(database);
+          version = 3;
+        case 3:
+          _migrateV3ToV4(database);
+          version = 4;
+        default:
+          throw StateError('No migration registered for schema $version');
+      }
     }
-    if (version == 2) _migrateV2ToV3(database);
-    if (version == 3) _migrateV3ToV4(database);
-    database.execute('PRAGMA user_version = $comicNotesSchemaVersion');
+    database.execute('PRAGMA user_version = $version');
     database.execute('COMMIT');
   } catch (_) {
     database.execute('ROLLBACK');
@@ -48,7 +58,7 @@ void _migrateV3ToV4(Database db) {
       AND (document_id IS NULL OR page_id IS NULL)
       AND (SELECT COUNT(*) FROM publication_documents
            WHERE publication_id = a.publication_id) = 1''');
-  db.execute('''CREATE TABLE unresolved_annotation_anchors (
+  db.execute('''CREATE TABLE IF NOT EXISTS unresolved_annotation_anchors (
     id TEXT PRIMARY KEY, document_id TEXT, page_id TEXT, publication_id TEXT,
     page_index INTEGER, kind TEXT NOT NULL, body TEXT NOT NULL,
     region_left REAL, region_top REAL, region_right REAL, region_bottom REAL,
