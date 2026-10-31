@@ -1,6 +1,6 @@
 # Baidu Netdisk Capability Report
 
-Date: 2026-10-31
+Date: 2026-11-01
 
 Scope: F3A capability spike for the first real Remote Source. This report
 covers the currently available official Baidu Netdisk connector surface and a
@@ -28,38 +28,53 @@ metadata containing `fsid`, `path`, `size`, and `md5`.
 | Refresh-token lifecycle | Available in the official SDK/API | Unverified by this probe. |
 | Browse/list | Available | Verified for root and nested directories. |
 | File metadata/stat | Available | Verified for CBZ metadata. |
-| Download link (`dlink`) | Available through the official download/meta flow | Unverified; the current connector does not expose it. |
-| Download | Available through the official download flow | Unverified. |
-| HTTP Range / `206 Partial Content` | Undocumented/unknown | Unverified; no dlink was available. |
-| Redirect behavior | Depends on the CDN response | Unverified; no dlink was available. |
-| Cancellation | Adapter/client behavior | Unverified; no HTTP request was made. |
-| dlink expiry/refresh | Temporary-link lifecycle | Unverified; no dlink was available. |
+| Download link (`dlink`) | Available through the official download/meta flow | Verified through `filemetas → dlink`. |
+| Download | Available through the official download flow | Partial reads verified; full download was not attempted. |
+| HTTP Range / `206 Partial Content` | Undocumented/unknown | Verified across 12 multi-position, multi-size requests. |
+| Redirect behavior | Depends on the CDN response | Observed during the authenticated dlink probe. |
+| Cancellation | Adapter/client behavior | Unverified; not exercised by this probe. |
+| dlink expiry/refresh | Temporary-link lifecycle | Unverified; expiry was not exercised. |
 
 ## Decision
 
 ```text
-randomAccess = UNVERIFIED
+randomAccess = VERIFIED
 ```
 
-This is a capability gate, not a claim that Baidu dlinks do or do not support
-Range requests. The current evidence proves browse and metadata access only.
-Declaring `randomAccess = YES` would require a real dlink request with:
+The authenticated probe obtained a real dlink through the official
+`filemetas → dlink` flow and verified bounded random access against a real CBZ:
 
 ```http
 GET <dlink>
 User-Agent: pan.baidu.com
-Range: bytes=0-1023
+Range: bytes=<start>-<end>
 ```
 
-and a second request for the final 64 KiB of a real CBZ. The adapter must record
-the status code, `Content-Range`, `Content-Length`, `Accept-Ranges`, and the
-full redirect chain. Until that probe is possible, the safe product contract
-is:
+Evidence is intentionally sanitized and contains no filename, path, fsid,
+token, or complete dlink:
+
+```text
+CBZ size:          186,328,013 bytes
+Range probes:      12 / 12 passed
+HTTP status:       206 for every probe
+Content-Range:     exact match for every requested span and total size
+range_honored:     true
+bytes transferred: 16,711,680 bytes (~16.7 MB)
+archive fraction:  8.97%
+signature:         ZIP / CBZ (PK 03 04)
+```
+
+The 8.97% figure is the cumulative amount intentionally read by the probe:
+64 KiB, 256 KiB, 1 MiB, and 4 MiB at the beginning, middle, and tail. It is a
+capability test for multiple Range sizes and positions, not an estimate of the
+traffic needed to open the first page in ComicNotes.
+
+The resulting product contract is:
 
 ```text
 browse       = yes
 stat         = yes
-randomAccess = not yet enabled
+randomAccess = yes
 download     = not yet enabled by this adapter
 ```
 
@@ -80,14 +95,18 @@ but it must not replace ComicNotes document fingerprints.
 
 ## Next Gate
 
-Before F3B implements `BaiduRandomAccessDataSource`, obtain an official dlink
-through the approved Baidu API/authentication flow and run the disposable-file
-identity probe plus the Range probe. The probe tooling lives under
-`tools/baidu_probe/` and reads credentials only from environment variables.
-If the probe reliably returns `206` with a valid `Content-Range`, implement
-`BaiduNetdiskStorageSource` with random access and the existing range cache.
-If it does not, implement browse/stat plus an explicit download capability and
-route the file through a managed-local replica in F4.
+F3B can now implement `BaiduRandomAccessDataSource` with the existing range
+cache. Production CDN requests must preserve the probe contract:
+
+```text
+User-Agent:   pan.baidu.com
+access_token: required on the temporary dlink
+```
+
+The access token belongs to the request path only. The temporary dlink must
+not enter `Replica` identity or database state. The F3B integration gate is a
+real `BaiduNetdiskStorageSource → OpenDocumentUseCase → CbzDocument` first-page
+read with bounded bytes and typed auth/network errors.
 
 No private APIs, BDUSS/cookie scraping, third-party direct-link parsers, or
 rate-limit workarounds are part of this spike.
