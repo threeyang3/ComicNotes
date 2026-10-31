@@ -22,7 +22,7 @@ jobs:
           packages/comicnotes_documents/lib packages/comicnotes_documents/test
           packages/comicnotes_database/lib packages/comicnotes_database/test
           packages/comicnotes_reader/lib packages/comicnotes_reader/test
-          packages/comicnotes_design/lib
+          packages/comicnotes_design/lib packages/comicnotes_design/test
           apps/comicnotes/lib apps/comicnotes/test
       - run: >-
           flutter analyze
@@ -35,6 +35,7 @@ jobs:
             (cd packages/comicnotes_$package && dart test)
           done
       - run: flutter test packages/comicnotes_reader
+      - run: flutter test packages/comicnotes_design
       - run: flutter test apps/comicnotes
       - run: flutter build macos --debug
         working-directory: apps/comicnotes

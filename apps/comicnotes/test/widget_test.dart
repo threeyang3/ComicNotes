@@ -3,6 +3,7 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'dart:typed_data';
@@ -111,6 +112,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump();
     expect(find.text('2 / 2'), findsOneWidget);
+    expect(
+      Theme.of(
+        tester.element(find.byType(ComicReaderScreen)),
+      ).colorScheme.primary,
+      CNColors.accent,
+    );
   });
 
   testWidgets('creates a shelf, adds a series, filters, and deletes it', (
@@ -180,8 +187,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(catalog.entries.single.series.title, 'Blue Period');
-    expect(find.text('Volume 1'), findsWidgets);
-    await tester.tap(find.text('Volume 1').first);
+    expect(find.text('1 publication · 1 unread'), findsOneWidget);
+    await tester.tap(find.text('Blue Period').first);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, 'Volume 1'));
     await tester.pumpAndSettle();

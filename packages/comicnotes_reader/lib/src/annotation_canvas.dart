@@ -1,4 +1,5 @@
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
 class AnnotationCanvas extends StatefulWidget {
@@ -86,9 +87,9 @@ class _AnnotationPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final fill = Paint()..color = const Color(0x332F9E85);
+    final fill = Paint()..color = CNColors.accent.withValues(alpha: .2);
     final stroke = Paint()
-      ..color = const Color(0xFF63B69D)
+      ..color = CNColors.accent
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2;
     for (final region in regions) {
@@ -97,9 +98,9 @@ class _AnnotationPainter extends CustomPainter {
       canvas.drawRect(rect, stroke);
     }
     if (enabled && draft != null) {
-      final draftFill = Paint()..color = const Color(0x444D87C7);
+      final draftFill = Paint()..color = CNColors.accent.withValues(alpha: .28);
       final draftStroke = Paint()
-        ..color = const Color(0xFF8AB7E8)
+        ..color = CNColors.accent
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2;
       final rect = _rect(draft!, size);

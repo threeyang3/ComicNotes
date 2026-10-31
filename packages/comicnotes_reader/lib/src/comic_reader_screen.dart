@@ -1,6 +1,7 @@
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -229,10 +230,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       autofocus: true,
       onKeyEvent: _handleKey,
       child: Scaffold(
-        backgroundColor: const Color(0xFF101314),
+        backgroundColor: CNColors.readerCanvas,
         appBar: AppBar(
-          backgroundColor: const Color(0xFF171A1C),
-          foregroundColor: const Color(0xFFE8ECE9),
+          backgroundColor: CNColors.readerChrome,
+          foregroundColor: CNColors.textPrimary,
           titleSpacing: 20,
           title: SizedBox(
             width: 220,
@@ -240,7 +241,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
               current.name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+              style: CNTypography.bodySecondary.copyWith(
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ),
           actions: [
@@ -256,7 +259,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
             Center(
               child: Text(
                 _pageLabel,
-                style: const TextStyle(
+                style: CNTypography.label.copyWith(
                   fontFeatures: [FontFeature.tabularFigures()],
                 ),
               ),
@@ -365,7 +368,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                   : 'Select a region for a note',
               onPressed: () =>
                   setState(() => _annotationMode = !_annotationMode),
-              color: _annotationMode ? const Color(0xFF63B69D) : null,
+              color: _annotationMode ? CNColors.accent : null,
+              style: IconButton.styleFrom(
+                backgroundColor: _annotationMode ? CNColors.selected : null,
+              ),
               icon: const Icon(Icons.edit_note_outlined),
             ),
             const SizedBox(width: 12),
@@ -382,7 +388,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                       child: Text(
                         'Could not load this page\n${snapshot.error}',
                         textAlign: TextAlign.center,
-                        style: const TextStyle(color: Color(0xFFE7A094)),
+                        style: CNTypography.body.copyWith(
+                          color: CNColors.destructive,
+                        ),
                       ),
                     );
                   }
@@ -905,7 +913,7 @@ class _PageScrubber extends StatelessWidget {
           const SizedBox(width: 20),
           Text(
             '${page + 1}',
-            style: const TextStyle(
+            style: CNTypography.label.copyWith(
               fontFeatures: [FontFeature.tabularFigures()],
             ),
           ),
@@ -922,7 +930,7 @@ class _PageScrubber extends StatelessWidget {
           ),
           Text(
             '$pageCount',
-            style: const TextStyle(
+            style: CNTypography.label.copyWith(
               fontFeatures: [FontFeature.tabularFigures()],
             ),
           ),
