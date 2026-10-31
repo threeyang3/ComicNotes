@@ -1,0 +1,267 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:comicnotes_sources/comicnotes_sources.dart';
+
+import 'baidu_error_mapper.dart';
+
+final class BaiduHttpResponse {
+  const BaiduHttpResponse({
+    required this.statusCode,
+    required this.headers,
+    required this.body,
+  });
+
+  final int statusCode;
+  final Map<String, String> headers;
+  final Uint8List body;
+
+  String? header(String name) => headers[name.toLowerCase()];
+}
+
+abstract interface class BaiduHttpTransport {
+  Future<BaiduHttpResponse> getJson(
+    Uri uri, {
+    Map<String, String> headers,
+    CancellationToken? cancellation,
+  });
+
+  Future<BaiduHttpResponse> getRange(
+    Uri uri, {
+    required Map<String, String> headers,
+    required int maxBytes,
+    CancellationToken? cancellation,
+  });
+}
+
+/// Owns only clients it creates. Dispose at adapter lifetime, never per document.
+final class HttpBaiduHttpTransport implements BaiduHttpTransport {
+  HttpBaiduHttpTransport({
+    HttpClient? client,
+    this.timeout = const Duration(seconds: 60),
+    this.bodyIdleTimeout = const Duration(seconds: 30),
+    this.totalTimeout = const Duration(minutes: 2),
+    this.maxJsonBytes = 4 * 1024 * 1024,
+  }) : _client = client ?? HttpClient(),
+       _ownsClient = client == null {
+    if (timeout <= Duration.zero ||
+        bodyIdleTimeout <= Duration.zero ||
+        totalTimeout <= Duration.zero ||
+        maxJsonBytes <= 0) {
+      throw ArgumentError('HTTP limits must be positive');
+    }
+  }
+
+  final HttpClient _client;
+  final bool _ownsClient;
+
+  /// Per connection and response-header wait; does not reset total budget.
+  final Duration timeout;
+
+  /// Maximum silence between body chunks (including the first).
+  final Duration bodyIdleTimeout;
+
+  /// One deadline for the entire operation, including every redirect.
+  final Duration totalTimeout;
+  final int maxJsonBytes;
+  final Set<_HttpOperation> _active = {};
+  bool _disposed = false;
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    for (final operation in _active.toList()) {
+      operation.stop(
+        const SourceException(
+          kind: SourceErrorKind.cancelled,
+          message: 'HTTP transport disposed',
+          retryable: false,
+        ),
+      );
+    }
+    if (_ownsClient) _client.close(force: true);
+  }
+
+  @override
+  Future<BaiduHttpResponse> getJson(
+    Uri uri, {
+    Map<String, String> headers = const {},
+    CancellationToken? cancellation,
+  }) => _get(uri, headers, maxJsonBytes, false, cancellation);
+
+  @override
+  Future<BaiduHttpResponse> getRange(
+    Uri uri, {
+    required Map<String, String> headers,
+    required int maxBytes,
+    CancellationToken? cancellation,
+  }) {
+    if (maxBytes < 0) throw ArgumentError.value(maxBytes, 'maxBytes');
+    return _get(uri, headers, maxBytes, true, cancellation);
+  }
+
+  Future<BaiduHttpResponse> _get(
+    Uri uri,
+    Map<String, String> headers,
+    int limit,
+    bool range,
+    CancellationToken? cancellation,
+  ) async {
+    cancellation?.throwIfCancelled();
+    if (_disposed) throw StateError('HTTP transport is disposed');
+    final operation = _HttpOperation();
+    _active.add(operation);
+    final timer = Timer(
+      totalTimeout,
+      () => operation.stop(TimeoutException('HTTP total deadline')),
+    );
+    final remove = cancellation?.onCancel(
+      () => operation.stop(
+        const SourceException(
+          kind: SourceErrorKind.cancelled,
+          message: 'Operation cancelled',
+          retryable: false,
+        ),
+      ),
+    );
+    try {
+      var current = uri;
+      for (var redirect = 0; ; redirect++) {
+        final pending = _client.getUrl(current).then((request) {
+          if (operation.ended) request.abort();
+          return request;
+        });
+        final request = await operation.wait(pending, timeout);
+        operation.request = request;
+        request.followRedirects = false;
+        headers.forEach(request.headers.set);
+        final response = await operation.wait(
+          request.close().then((response) {
+            if (operation.ended) _discard(response);
+            return response;
+          }),
+          timeout,
+        );
+        if (response.statusCode >= 300 && response.statusCode < 400) {
+          final location = response.headers.value(HttpHeaders.locationHeader);
+          // Redirect bodies are never consumed: cancel the subscription and
+          // abort this request, so even an endless body has a zero-byte budget.
+          _discard(response);
+          request.abort();
+          operation.request = null;
+          if (location == null || redirect == 5) {
+            throw const SourceException(
+              kind: SourceErrorKind.protocol,
+              message: 'Invalid or excessive HTTP redirects',
+              retryable: false,
+            );
+          }
+          current = current.resolve(location);
+          continue;
+        }
+        final responseHeaders = <String, String>{};
+        response.headers.forEach((name, values) {
+          responseHeaders[name.toLowerCase()] = values.join(', ');
+        });
+        if (range && response.statusCode != 206) {
+          _discard(response);
+          request.abort();
+          if (response.statusCode == 200) {
+            throw const SourceException(
+              kind: SourceErrorKind.rangeUnsupported,
+              message: 'Baidu CDN ignored the Range request',
+              retryable: false,
+            );
+          }
+          return BaiduHttpResponse(
+            statusCode: response.statusCode,
+            headers: responseHeaders,
+            body: Uint8List(0),
+          );
+        }
+        final iterator = StreamIterator<List<int>>(response);
+        operation.iterator = iterator;
+        final builder = BytesBuilder(copy: false);
+        while (await operation.wait(iterator.moveNext(), bodyIdleTimeout)) {
+          final chunk = iterator.current;
+          if (chunk.length > limit - builder.length) {
+            throw const SourceException(
+              kind: SourceErrorKind.protocol,
+              message: 'HTTP response exceeds byte limit',
+              retryable: false,
+            );
+          }
+          builder.add(chunk);
+        }
+        return BaiduHttpResponse(
+          statusCode: response.statusCode,
+          headers: responseHeaders,
+          body: builder.takeBytes(),
+        );
+      }
+    } catch (error) {
+      throw BaiduErrorMapper.fromException(error, 'HTTP request');
+    } finally {
+      timer.cancel();
+      remove?.call();
+      operation.cleanup();
+      _active.remove(operation);
+    }
+  }
+}
+
+void _discard(HttpClientResponse response) {
+  // HttpClientResponse cancellation destroys the socket. Observe cleanup errors
+  // without replacing the original timeout/cancellation/protocol error.
+  unawaited(
+    response
+        .listen(null, onError: (Object _) {})
+        .cancel()
+        .catchError((Object _) {}),
+  );
+}
+
+final class _HttpOperation {
+  _HttpOperation() {
+    // A stop can occur between waits; always install an error observer.
+    unawaited(_stopped.future.catchError((Object _) {}));
+  }
+  final Completer<void> _stopped = Completer<void>();
+  HttpClientRequest? request;
+  StreamIterator<List<int>>? iterator;
+  bool ended = false;
+
+  Future<T> wait<T>(Future<T> future, Duration timeout) async {
+    final timer = Timer(
+      timeout,
+      () => stop(TimeoutException('HTTP idle deadline')),
+    );
+    try {
+      return await Future.any([
+        future,
+        _stopped.future.then<T>((_) => throw StateError('Unreachable')),
+      ]);
+    } finally {
+      timer.cancel();
+    }
+  }
+
+  void stop(Object error) {
+    if (ended) return;
+    _stopped.completeError(error);
+    cleanup();
+  }
+
+  void cleanup() {
+    ended = true;
+    try {
+      request?.abort();
+    } catch (_) {}
+    final current = iterator;
+    iterator = null;
+    if (current != null) {
+      unawaited(current.cancel().catchError((Object _) {}));
+    }
+  }
+}

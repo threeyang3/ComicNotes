@@ -1,0 +1,385 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:sqlite3/sqlite3.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
+import 'package:test/test.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'fixtures.dart';
+import 'package:image/image.dart' as img;
+import 'package:comicnotes_application/comicnotes_application.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+
+void main() {
+  test('maps Baidu list and stat entries to opaque source locators', () async {
+    final bytes = Uint8List(128);
+    final transport = _FakeTransport(bytes);
+    final credentials = StaticBaiduCredentialProvider('access-token');
+    final source = BaiduNetdiskStorageSource(
+      credentials: credentials,
+      transport: transport,
+    );
+
+    final entries = await source.list(BaiduLocator.directory('/library'));
+    final stat = await source.stat(BaiduLocator.file('123'));
+
+    expect(entries.single.locator, BaiduLocator.file('123'));
+    expect(entries.single.kind, SourceEntryKind.file);
+    expect(stat.size, bytes.length);
+    expect(
+      transport.lastJsonUri?.queryParameters['access_token'],
+      'access-token',
+    );
+    expect(source.capabilities.randomAccess, isTrue);
+    expect(source.capabilities.download, isFalse);
+  });
+
+  test(
+    'reads an exact authorized range and appends the access token',
+    () async {
+      final bytes = Uint8List.fromList(
+        List<int>.generate(64, (index) => index),
+      );
+      final transport = _FakeTransport(bytes);
+      final dataSource = BaiduRandomAccessDataSource(
+        sourceId: const SourceId('baidu'),
+        fsid: '123',
+        credentials: StaticBaiduCredentialProvider('access-token'),
+        downloadLinks: _FakeLinkProvider(bytes.length),
+        transport: transport,
+      );
+
+      expect(await dataSource.read(7, 12), bytes.sublist(7, 19));
+      expect(transport.rangeRequests, 1);
+      expect(
+        transport.lastUri?.queryParameters['access_token'],
+        'access-token',
+      );
+      expect(transport.lastHeaders['user-agent'], 'pan.baidu.com');
+      expect(transport.lastHeaders['range'], 'bytes=7-18');
+    },
+  );
+
+  test('refreshes the dlink once after a temporary-link rejection', () async {
+    final bytes = Uint8List.fromList(List<int>.generate(32, (index) => index));
+    final transport = _FakeTransport(bytes)..rejectFirstRange = true;
+    final links = _FakeLinkProvider(bytes.length);
+    final dataSource = BaiduRandomAccessDataSource(
+      sourceId: const SourceId('baidu'),
+      fsid: '123',
+      credentials: StaticBaiduCredentialProvider('access-token'),
+      downloadLinks: links,
+      transport: transport,
+    );
+
+    expect(await dataSource.read(0, 4), bytes.sublist(0, 4));
+    expect(transport.rangeRequests, 2);
+    expect(links.invalidations, 1);
+  });
+
+  test('rejects a CDN response that ignores Range', () async {
+    final bytes = Uint8List.fromList(List<int>.generate(32, (index) => index));
+    final transport = _FakeTransport(bytes)..ignoreRange = true;
+    final dataSource = BaiduRandomAccessDataSource(
+      sourceId: const SourceId('baidu'),
+      fsid: '123',
+      credentials: StaticBaiduCredentialProvider('access-token'),
+      downloadLinks: _FakeLinkProvider(bytes.length),
+      transport: transport,
+    );
+
+    await expectLater(
+      dataSource.read(0, 4),
+      throwsA(
+        isA<SourceException>().having(
+          (error) => error.kind,
+          'kind',
+          SourceErrorKind.rangeUnsupported,
+        ),
+      ),
+    );
+  });
+
+  for (final variant in [
+    'wrong bounds',
+    'wrong total',
+    'short',
+    'long',
+    'forbidden',
+  ]) {
+    test('rejects protocol negative $variant with bounded retries', () async {
+      final transport = _FakeTransport(Uint8List(32))..variant = variant;
+      final data = BaiduRandomAccessDataSource(
+        sourceId: const SourceId('baidu'),
+        fsid: '123',
+        credentials: StaticBaiduCredentialProvider('synthetic'),
+        downloadLinks: _FakeLinkProvider(32),
+        transport: transport,
+      );
+      addTearDown(data.close);
+      await expectLater(
+        data.read(0, 4),
+        throwsA(
+          isA<SourceException>().having(
+            (e) => e.kind,
+            'kind',
+            variant == 'short'
+                ? SourceErrorKind.integrity
+                : variant == 'forbidden'
+                ? SourceErrorKind.forbidden
+                : SourceErrorKind.protocol,
+          ),
+        ),
+      );
+      expect(transport.rangeRequests, variant == 'forbidden' ? 2 : 1);
+    });
+  }
+  test('closing one datasource does not close shared transport', () async {
+    final transport = _FakeTransport(Uint8List(32));
+    final source = BaiduNetdiskStorageSource(
+      credentials: StaticBaiduCredentialProvider('synthetic'),
+      transport: transport,
+      downloadLinks: _FakeLinkProvider(32),
+    );
+    final first = await source.openRandomAccess(BaiduLocator.file('123'));
+    final second = await source.openRandomAccess(BaiduLocator.file('124'));
+    await first.close();
+    expect(await second.read(0, 4), hasLength(4));
+    await second.close();
+  });
+
+  test(
+    'Application opens, decodes and reopens saved page map via Baidu cache CBZ',
+    () async {
+      final pages = [
+        for (var pageIndex = 0; pageIndex < 8; pageIndex++)
+          fixturePage(pageIndex),
+      ];
+      final archive = Archive()
+        ..addFile(ArchiveFile.bytes('001.png', pages.first))
+        ..addFile(ArchiveFile.bytes('002.png', pages[1]))
+        ..addFile(ArchiveFile.bytes('003.png', pages[2]))
+        ..addFile(ArchiveFile.bytes('004.png', pages[3]))
+        ..addFile(ArchiveFile.bytes('005.png', pages[4]))
+        ..addFile(ArchiveFile.bytes('006.png', pages[5]))
+        ..addFile(ArchiveFile.bytes('007.png', pages[6]))
+        ..addFile(ArchiveFile.bytes('008.png', pages[7]));
+      final archiveBytes = Uint8List.fromList(ZipEncoder().encode(archive));
+      final transport = _FakeTransport(archiveBytes);
+      final credentials = StaticBaiduCredentialProvider('access-token');
+      final source = BaiduNetdiskStorageSource(
+        credentials: credentials,
+        transport: transport,
+        api: BaiduApiClient(credentials: credentials, transport: transport),
+        downloadLinks: _FakeLinkProvider(archiveBytes.length),
+      );
+
+      const id = DocumentId('document');
+      final replica = DocumentReplica(
+        id: const DocumentReplicaId('replica'),
+        documentId: id,
+        sourceId: source.id,
+        locator: BaiduLocator.file('123'),
+        kind: DocumentReplicaKind.remote,
+      );
+      final temporary = await Directory.systemTemp.createTemp('f3b-page-map-');
+      addTearDown(() => temporary.delete(recursive: true));
+      final databasePath = '${temporary.path}/catalog.sqlite';
+      var database = sqlite3.open(databasePath);
+      addTearDown(() => database.dispose());
+      final catalog = SqliteLibraryCatalog(database);
+      const seriesId = SeriesId('series');
+      catalog.add(
+        LibraryEntry(
+          series: Series(id: seriesId, title: 'Synthetic'),
+          publication: Publication(
+            id: const PublicationId('volume'),
+            seriesId: seriesId,
+            title: 'Synthetic',
+          ),
+          document: Document(
+            id: id,
+            format: DocumentFormat.cbz,
+            pageCount: pages.length,
+          ),
+          replica: replica,
+        ),
+      );
+      final store = SqliteDocumentStore(database);
+      final useCase = OpenDocumentUseCase(
+        documents: store,
+        replicas: store,
+        pageMaps: catalog,
+        sources: SourceRegistry([source]),
+        remoteCacheBlockSize: 64 * 1024,
+        remoteCacheMaxBytes: 256 * 1024,
+      );
+      final document = await useCase.execute(id);
+      addTearDown(document.close);
+
+      expect(document.pageCount, pages.length);
+      expect(await document.readPage(0), pages.first);
+      expect(transport.bytesRead, lessThan(archiveBytes.length));
+      expect(transport.rangeRequests, greaterThan(1));
+      final decoded = img.decodePng(await document.readPage(0));
+      expect(decoded?.width, 256);
+      expect(decoded?.height, 128);
+      print(
+        'synthetic CBZ: archive=${archiveBytes.length}, '
+        'bytes=${transport.bytesRead}, requests=${transport.rangeRequests}',
+      );
+      catalog.saveDocumentPages(id, document.documentPages);
+      final pageIds = document.pages.map((p) => p.id).toList();
+      await document.close();
+      database.dispose();
+      database = sqlite3.open(databasePath);
+      final restoredStore = SqliteDocumentStore(database);
+      final reopened = await OpenDocumentUseCase(
+        documents: restoredStore,
+        replicas: restoredStore,
+        pageMaps: SqliteLibraryCatalog(database),
+        sources: SourceRegistry([source]),
+        remoteCacheBlockSize: 64 * 1024,
+        remoteCacheMaxBytes: 256 * 1024,
+      ).execute(id);
+      addTearDown(reopened.close);
+      expect(reopened.id, id);
+      expect(reopened.pages.map((p) => p.id), pageIds);
+      expect(img.decodePng(await reopened.readPage(0))?.width, 256);
+    },
+  );
+}
+
+final class _FakeLinkProvider implements BaiduDownloadLinkProvider {
+  _FakeLinkProvider(this.size);
+
+  final int size;
+  int invalidations = 0;
+
+  @override
+  Future<BaiduDownloadLink> link(
+    String fsid, {
+    CancellationToken? cancellation,
+  }) async {
+    cancellation?.throwIfCancelled();
+    return BaiduDownloadLink(
+      fsid: fsid,
+      uri: Uri.parse('https://cdn.example.test/file'),
+      size: size,
+    );
+  }
+
+  @override
+  Future<void> invalidate(String fsid) async => invalidations++;
+}
+
+final class _FakeTransport implements BaiduHttpTransport {
+  _FakeTransport(this.bytes);
+
+  final Uint8List bytes;
+  bool rejectFirstRange = false;
+  bool ignoreRange = false;
+  String? variant;
+  int rangeRequests = 0;
+  int bytesRead = 0;
+  Uri? lastUri;
+  Uri? lastJsonUri;
+  Map<String, String> lastHeaders = const {};
+
+  @override
+  Future<BaiduHttpResponse> getJson(
+    Uri uri, {
+    Map<String, String> headers = const {},
+    CancellationToken? cancellation,
+  }) async {
+    lastJsonUri = uri;
+    final payload = uri.path.endsWith('/file')
+        ? {
+            'errno': 0,
+            'list': [
+              {
+                'fsid': 123,
+                'filename': 'fixture.cbz',
+                'path': '/library/fixture.cbz',
+                'isdir': 0,
+                'size': bytes.length,
+              },
+            ],
+          }
+        : {
+            'errno': 0,
+            'list': [
+              {
+                'fsid': 123,
+                'filename': 'fixture.cbz',
+                'path': '/library/fixture.cbz',
+                'size': bytes.length,
+              },
+            ],
+          };
+    return BaiduHttpResponse(
+      statusCode: 200,
+      headers: const {},
+      body: Uint8List.fromList(utf8.encode(jsonEncode(payload))),
+    );
+  }
+
+  @override
+  Future<BaiduHttpResponse> getRange(
+    Uri uri, {
+    required Map<String, String> headers,
+    required int maxBytes,
+    CancellationToken? cancellation,
+  }) async {
+    cancellation?.throwIfCancelled();
+    rangeRequests++;
+    lastUri = uri;
+    lastHeaders = headers.map(
+      (key, value) => MapEntry(key.toLowerCase(), value),
+    );
+    if (variant == 'forbidden' || (rejectFirstRange && rangeRequests == 1)) {
+      return BaiduHttpResponse(
+        statusCode: 403,
+        headers: {},
+        body: Uint8List(0),
+      );
+    }
+    if (ignoreRange) {
+      final body = bytes.length > maxBytes
+          ? Uint8List.sublistView(bytes, 0, maxBytes)
+          : bytes;
+      bytesRead += body.length;
+      return BaiduHttpResponse(statusCode: 200, headers: const {}, body: body);
+    }
+    final match = RegExp(
+      r'^bytes=(\d+)-(\d+)$',
+    ).firstMatch(headers['Range'] ?? '');
+    if (match == null) throw StateError('Missing Range header');
+    final start = int.parse(match.group(1)!);
+    final end = int.parse(match.group(2)!);
+    final body = Uint8List.sublistView(
+      bytes,
+      start,
+      end +
+          1 +
+          (variant == 'short'
+              ? -1
+              : variant == 'long'
+              ? 1
+              : 0),
+    );
+    bytesRead += body.length;
+    return BaiduHttpResponse(
+      statusCode: 206,
+      headers: {
+        'content-range':
+            'bytes ${variant == 'wrong bounds' ? start + 1 : start}-$end/${variant == 'wrong total' ? bytes.length + 1 : bytes.length}',
+      },
+      body: body,
+    );
+  }
+}
