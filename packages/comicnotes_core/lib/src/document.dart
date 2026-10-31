@@ -1,4 +1,5 @@
 import 'ids.dart';
+import 'source_locator.dart';
 
 enum DocumentFormat { cbz, cbr, pdf, epub, folder, imageSequence, remotePages }
 
@@ -13,6 +14,8 @@ enum DocumentAvailability {
   downloading,
   unavailable,
 }
+
+enum DownloadState { queued, downloading, completed, failed, cancelled }
 
 class Publication {
   const Publication({
@@ -156,7 +159,14 @@ class DocumentReplica {
   final DocumentReplicaId id;
   final DocumentId documentId;
   final SourceId sourceId;
+
+  /// Persisted opaque source-relative locator value.
+  ///
+  /// The field name remains `location` for schema compatibility. New code
+  /// should prefer [locator] so source-specific semantics do not leak into core.
   final String location;
+  SourceLocator get locator => SourceLocator(location);
+
   final DocumentReplicaKind kind;
   final DocumentAvailability availability;
   final String? fingerprint;
