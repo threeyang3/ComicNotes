@@ -65,11 +65,18 @@ final class OpenDocumentUseCase {
           )
         : raw;
 
-    cancellation?.throwIfCancelled();
-    return factory.open(
-      document: document,
-      source: input,
-      pageMap: pageMaps.pagesForDocument(documentId),
-    );
+    try {
+      cancellation?.throwIfCancelled();
+      return await factory.open(
+        document: document,
+        source: input,
+        pageMap: pageMaps.pagesForDocument(documentId),
+      );
+    } catch (_) {
+      try {
+        await input.close();
+      } catch (_) {}
+      rethrow;
+    }
   }
 }

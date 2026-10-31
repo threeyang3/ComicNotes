@@ -17,6 +17,7 @@ jobs:
           dart format --output=none --set-exit-if-changed
           packages/comicnotes_core/lib packages/comicnotes_core/test
           packages/comicnotes_sources/lib packages/comicnotes_sources/test
+          packages/comicnotes_application/lib packages/comicnotes_application/test
           packages/comicnotes_annotations/lib packages/comicnotes_annotations/test
           packages/comicnotes_library/lib packages/comicnotes_library/test
           packages/comicnotes_documents/lib packages/comicnotes_documents/test
@@ -27,11 +28,12 @@ jobs:
       - run: >-
           flutter analyze
           packages/comicnotes_core packages/comicnotes_sources
-          packages/comicnotes_annotations packages/comicnotes_library
-          packages/comicnotes_documents packages/comicnotes_database
-          packages/comicnotes_reader packages/comicnotes_design apps/comicnotes
+          packages/comicnotes_application packages/comicnotes_annotations
+          packages/comicnotes_library packages/comicnotes_documents
+          packages/comicnotes_database packages/comicnotes_reader
+          packages/comicnotes_design apps/comicnotes
       - run: |
-          for package in core sources annotations library documents database; do
+          for package in core sources application annotations library documents database; do
             (cd packages/comicnotes_$package && dart test)
           done
       - run: flutter test packages/comicnotes_reader
