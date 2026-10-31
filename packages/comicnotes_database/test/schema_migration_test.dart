@@ -3,7 +3,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('migrates the publication-file schema to documents and replicas', () {
+  test('migrates schema version 1 to documents and replicas', () {
     final db = sqlite3.openInMemory();
     db.execute('''CREATE TABLE series (
       id TEXT PRIMARY KEY, title TEXT NOT NULL, author TEXT, cover_uri TEXT, description TEXT
@@ -31,6 +31,7 @@ void main() {
     db.execute(
       "INSERT INTO annotations VALUES ('a', 'p', 4, 'pageNote', 'note', NULL, NULL, NULL, NULL, '[]', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z')",
     );
+    db.execute('PRAGMA user_version = 1');
 
     migrateComicNotesDatabase(db);
 
@@ -54,6 +55,19 @@ void main() {
     });
     migrateComicNotesDatabase(db);
     expect(db.select('SELECT COUNT(*) AS n FROM documents').single['n'], 1);
+    db.dispose();
+  });
+
+  test('initializes a new database at the current schema version', () {
+    final db = sqlite3.openInMemory();
+
+    migrateComicNotesDatabase(db);
+
+    expect(db.select('PRAGMA user_version').single['user_version'], 2);
+    expect(
+      db.select("SELECT name FROM sqlite_master WHERE name = 'documents'"),
+      hasLength(1),
+    );
     db.dispose();
   });
 }

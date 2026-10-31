@@ -13,7 +13,7 @@ void migrateComicNotesDatabase(Database database) {
   database.execute('PRAGMA foreign_keys = OFF');
   database.execute('BEGIN IMMEDIATE');
   try {
-    if (current == 0) _migrateVersionZero(database);
+    if (current == 0 || current == 1) _migrateLegacyToV2(database);
     database.execute('PRAGMA user_version = $comicNotesSchemaVersion');
     database.execute('COMMIT');
   } catch (_) {
@@ -24,7 +24,7 @@ void migrateComicNotesDatabase(Database database) {
   }
 }
 
-void _migrateVersionZero(Database db) {
+void _migrateLegacyToV2(Database db) {
   final hasSeries = _tableExists(db, 'series');
   final hasPublications = _tableExists(db, 'publications');
   final hasProgress = _tableExists(db, 'reading_progress');
