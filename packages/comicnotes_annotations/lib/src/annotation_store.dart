@@ -28,7 +28,7 @@ class MemoryAnnotationStore implements AnnotationStore {
   List<Annotation> forDocument(Object documentId) => List.unmodifiable(
     _annotations.where(
       (annotation) =>
-          annotation.documentId?.value == asDocumentId(documentId).value,
+          annotation.documentId.value == asDocumentId(documentId).value,
     ),
   );
 

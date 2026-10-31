@@ -11,6 +11,8 @@ void main() {
     final created = DateTime.utc(2026, 10, 30, 10);
     final annotation = Annotation(
       id: 'note-1',
+      documentId: 'document-1',
+      pageId: 'page-4',
       publicationId: 'publication-1',
       pageIndex: 4,
       kind: AnnotationKind.region,
@@ -50,6 +52,8 @@ void main() {
     store.save(
       Annotation(
         id: 'one',
+        documentId: 'document-a',
+        pageId: 'page-a',
         publicationId: 'a',
         pageIndex: 0,
         kind: AnnotationKind.pageNote,
@@ -61,6 +65,8 @@ void main() {
     store.save(
       Annotation(
         id: 'two',
+        documentId: 'document-b',
+        pageId: 'page-b',
         publicationId: 'b',
         pageIndex: 0,
         kind: AnnotationKind.pageNote,

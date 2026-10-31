@@ -1,4 +1,5 @@
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
@@ -20,8 +21,15 @@ class ComicNotesApp extends StatelessWidget {
   final AnnotationStore annotationStore;
   final String? documentsDirectory;
   final Future<String?> Function()? selectCbzPath;
-  final Future<ImportedComicDocument> Function(String, String)? importCbz;
-  final Future<ComicDocument> Function(String)? openDocument;
+  final Future<ImportedComicDocument> Function(String, String, DocumentId)?
+  importCbz;
+  final Future<ComicDocument> Function(
+    String,
+    DocumentId,
+    List<DocumentPage>,
+    String?,
+  )?
+  openDocument;
 
   @override
   Widget build(BuildContext context) => MaterialApp(

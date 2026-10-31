@@ -10,6 +10,8 @@ class LocalFileDataSource implements SynchronousRandomAccessDataSource {
   final RandomAccessFile _handle;
   final int _length;
   bool _closed = false;
+  bool _closing = false;
+  Future<void> _readQueue = Future<void>.value();
 
   static Future<LocalFileDataSource> open(String path) async {
     final file = File(path);
@@ -39,12 +41,36 @@ class LocalFileDataSource implements SynchronousRandomAccessDataSource {
   }
 
   @override
-  Future<Uint8List> read(int offset, int length) async =>
-      readSync(offset, length);
+  Future<Uint8List> read(int offset, int length) {
+    if (_closing || _closed) throw StateError('Data source is closed');
+    _validateRange(offset, length);
+    final operation = _readQueue.then((_) async {
+      _ensureOpen();
+      await _handle.setPosition(offset);
+      return _handle.read(length);
+    });
+    _readQueue = operation.then<void>((_) {}, onError: (_) {});
+    return operation;
+  }
 
   @override
   Uint8List readSync(int offset, int length) {
     _ensureOpen();
+    _validateRange(offset, length);
+    _handle.setPositionSync(offset);
+    return _handle.readSync(length);
+  }
+
+  @override
+  Future<void> close() async {
+    if (_closed || _closing) return;
+    _closing = true;
+    await _readQueue;
+    _closed = true;
+    await _handle.close();
+  }
+
+  void _validateRange(int offset, int length) {
     if (offset < 0 ||
         length < 0 ||
         offset > _length ||
@@ -53,15 +79,6 @@ class LocalFileDataSource implements SynchronousRandomAccessDataSource {
         'Read range [$offset, ${offset + length}) exceeds $_length bytes',
       );
     }
-    _handle.setPositionSync(offset);
-    return _handle.readSync(length);
-  }
-
-  @override
-  Future<void> close() async {
-    if (_closed) return;
-    _closed = true;
-    await _handle.close();
   }
 
   void _ensureOpen() {

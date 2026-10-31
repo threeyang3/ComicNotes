@@ -78,7 +78,13 @@ void main() {
     await tester.pumpWidget(
       ComicNotesApp(
         catalog: catalog,
-        openDocument: (path) async => _TestDocument(path),
+        openDocument:
+            (
+              path,
+              DocumentId id,
+              List<DocumentPage> pages,
+              fingerprint,
+            ) async => _TestDocument(path, id: id),
       ),
     );
 
@@ -165,6 +171,8 @@ void main() {
     expect(find.text('Volume 1'), findsWidgets);
     await tester.tap(find.text('Volume 1').first);
     await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'Volume 1'));
+    await tester.pumpAndSettle();
 
     expect(catalog.entries.single.progress?.pageIndex, 0);
     expect(find.text('Page 1 of 180'), findsOneWidget);
@@ -189,11 +197,18 @@ void main() {
           pickerCalls++;
           return cbzPath;
         },
-        importCbz: (source, managed) async => ImportedComicDocument(
-          document: _TestDocument('$managed/imported.cbz'),
-          replicaLocation: '$managed/imported.cbz',
-        ),
-        openDocument: (path) async => _TestDocument(path),
+        importCbz: (source, managed, DocumentId id) async =>
+            ImportedComicDocument(
+              document: _TestDocument('$managed/imported.cbz', id: id),
+              replicaLocation: '$managed/imported.cbz',
+            ),
+        openDocument:
+            (
+              path,
+              DocumentId id,
+              List<DocumentPage> pages,
+              fingerprint,
+            ) async => _TestDocument(path, id: id),
       ),
     );
 
@@ -212,6 +227,8 @@ void main() {
     expect(find.text('2 pages · unread'), findsOneWidget);
 
     await tester.tap(find.text('sample').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'sample'));
     await tester.pumpAndSettle();
     await tester.pump();
     await tester.runAsync(
@@ -243,7 +260,10 @@ void main() {
     );
     await tester.pump();
     expect(catalog.entries, hasLength(2));
-    expect(catalog.entries.map((entry) => entry.series.id).toSet(), hasLength(1));
+    expect(
+      catalog.entries.map((entry) => entry.series.id).toSet(),
+      hasLength(1),
+    );
     expect(catalog.seriesSummaries, hasLength(1));
     expect(catalog.seriesSummaries.single.publicationCount, 2);
   });
@@ -265,16 +285,23 @@ void main() {
         annotationStore: annotationStore,
         documentsDirectory: '/managed',
         selectCbzPath: () async => '/fixtures/notes.cbz',
-        importCbz: (source, managed) async => ImportedComicDocument(
-          document: _TestDocument(
-            '$managed/notes.cbz',
-            width: 800,
-            height: 1000,
-          ),
-          replicaLocation: '$managed/notes.cbz',
-        ),
-        openDocument: (path) async =>
-            _TestDocument(path, width: 800, height: 1000),
+        importCbz: (source, managed, DocumentId id) async =>
+            ImportedComicDocument(
+              document: _TestDocument(
+                '$managed/notes.cbz',
+                id: id,
+                width: 800,
+                height: 1000,
+              ),
+              replicaLocation: '$managed/notes.cbz',
+            ),
+        openDocument:
+            (
+              path,
+              DocumentId id,
+              List<DocumentPage> pages,
+              fingerprint,
+            ) async => _TestDocument(path, id: id, width: 800, height: 1000),
       ),
     );
 
@@ -285,6 +312,8 @@ void main() {
     );
     await tester.pump();
     await tester.tap(find.text('notes').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'notes'));
     await tester.pumpAndSettle();
     await tester.pump();
     await tester.runAsync(
@@ -330,6 +359,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('notes').first);
     await tester.pump();
+    await tester.tap(find.widgetWithText(ListTile, 'notes'));
+    await tester.pumpAndSettle();
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 250)),
     );
@@ -350,15 +381,75 @@ void main() {
 }
 
 class _TestDocument extends ComicDocument {
-  _TestDocument(String _, {this.width = 2, this.height = 2});
+  _TestDocument(String _, {DocumentId? id, this.width = 2, this.height = 2})
+    : _id = id ?? const DocumentId('test-document');
 
+  final DocumentId _id;
   final int width;
   final int height;
 
   @override
+  DocumentId get id => _id;
+
+  @override
+  String get fingerprint => 'test-fingerprint';
+
+  @override
+  List<DocumentPage> get documentPages => const [
+    DocumentPage(
+      id: PageId('test-page-1'),
+      pageIndex: 0,
+      sourceName: 'page1.png',
+      locator: SourcePageLocator(
+        entryName: 'page1.png',
+        entryOccurrence: 0,
+        archiveOrder: 0,
+        uncompressedSize: 4,
+        crc32: 0,
+      ),
+    ),
+    DocumentPage(
+      id: PageId('test-page-2'),
+      pageIndex: 1,
+      sourceName: 'page2.png',
+      locator: SourcePageLocator(
+        entryName: 'page2.png',
+        entryOccurrence: 0,
+        archiveOrder: 1,
+        uncompressedSize: 4,
+        crc32: 0,
+      ),
+    ),
+  ];
+
+  @override
   List<ComicPage> get pages => const [
-    ComicPage(index: 0, name: 'page1.png', size: 4),
-    ComicPage(index: 1, name: 'page2.png', size: 4),
+    ComicPage(
+      id: PageId('test-page-1'),
+      index: 0,
+      name: 'page1.png',
+      size: 4,
+      locator: SourcePageLocator(
+        entryName: 'page1.png',
+        entryOccurrence: 0,
+        archiveOrder: 0,
+        uncompressedSize: 4,
+        crc32: 0,
+      ),
+    ),
+    ComicPage(
+      id: PageId('test-page-2'),
+      index: 1,
+      name: 'page2.png',
+      size: 4,
+      locator: SourcePageLocator(
+        entryName: 'page2.png',
+        entryOccurrence: 0,
+        archiveOrder: 1,
+        uncompressedSize: 4,
+        crc32: 0,
+      ),
+    ),
   ];
 
   @override

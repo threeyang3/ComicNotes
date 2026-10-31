@@ -35,7 +35,7 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 2);
+    expect(db.select('PRAGMA user_version').single['user_version'], 3);
     expect(db.select('SELECT id, format, page_count FROM documents').single, {
       'id': 'p',
       'format': 'cbz',
@@ -63,10 +63,25 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 2);
+    expect(db.select('PRAGMA user_version').single['user_version'], 3);
     expect(
       db.select("SELECT name FROM sqlite_master WHERE name = 'documents'"),
       hasLength(1),
+    );
+    db.dispose();
+  });
+
+  test('upgrades schema version 2 page mappings to locator storage', () {
+    final db = sqlite3.openInMemory();
+    migrateComicNotesDatabase(db);
+    db.execute('PRAGMA user_version = 2');
+
+    migrateComicNotesDatabase(db);
+
+    expect(db.select('PRAGMA user_version').single['user_version'], 3);
+    expect(
+      db.select('PRAGMA table_info(document_pages)').map((row) => row['name']),
+      contains('locator_json'),
     );
     db.dispose();
   });

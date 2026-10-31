@@ -1,6 +1,6 @@
 import 'package:sqlite3/sqlite3.dart';
 
-const comicNotesSchemaVersion = 2;
+const comicNotesSchemaVersion = 3;
 
 void migrateComicNotesDatabase(Database database) {
   final current =
@@ -13,7 +13,12 @@ void migrateComicNotesDatabase(Database database) {
   database.execute('PRAGMA foreign_keys = OFF');
   database.execute('BEGIN IMMEDIATE');
   try {
-    if (current == 0 || current == 1) _migrateLegacyToV2(database);
+    var version = current;
+    if (version == 0 || version == 1) {
+      _migrateLegacyToV2(database);
+      version = 2;
+    }
+    if (version == 2) _migrateV2ToV3(database);
     database.execute('PRAGMA user_version = $comicNotesSchemaVersion');
     database.execute('COMMIT');
   } catch (_) {
@@ -21,6 +26,13 @@ void migrateComicNotesDatabase(Database database) {
     rethrow;
   } finally {
     database.execute('PRAGMA foreign_keys = ON');
+  }
+}
+
+void _migrateV2ToV3(Database db) {
+  final columns = db.select('PRAGMA table_info(document_pages)');
+  if (!columns.any((row) => row['name'] == 'locator_json')) {
+    db.execute('ALTER TABLE document_pages ADD COLUMN locator_json TEXT');
   }
 }
 

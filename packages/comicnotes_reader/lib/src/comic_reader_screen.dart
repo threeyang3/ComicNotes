@@ -491,20 +491,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   }
 
   bool _annotationMatchesPage(Annotation annotation, int pageIndex) {
-    if (annotation.documentId != null && annotation.pageId != null) {
-      // The app scopes annotations by document before opening the reader. A
-      // reopened replica may have a different runtime document ID, so the
-      // stable page identity is the page-level discriminator here.
-      final page = widget.document.pageAt(pageIndex);
-      return page.id == null
-          ? annotation.pageIndex == pageIndex
-          : annotation.pageId == page.id;
-    }
-    return annotation.pageIndex == pageIndex;
+    // The app scopes annotations by document before opening the reader. A
+    // reopened replica may have a different runtime document ID, so the
+    // stable page identity is the page-level discriminator here.
+    final page = widget.document.pageAt(pageIndex);
+    return annotation.pageId == page.id;
   }
 
-  PageId _pageIdAt(int pageIndex) =>
-      widget.document.pageAt(pageIndex).id ?? PageId('page-${pageIndex + 1}');
+  PageId _pageIdAt(int pageIndex) => widget.document.pageAt(pageIndex).id;
 
   void _ensureContinuousPageVisible(BuildContext pageContext) {
     Scrollable.ensureVisible(

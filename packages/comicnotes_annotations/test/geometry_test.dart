@@ -16,6 +16,8 @@ void main() {
     expect(
       () => Annotation(
         id: 'a',
+        documentId: 'doc',
+        pageId: 'page-0',
         publicationId: 'p',
         pageIndex: 0,
         kind: AnnotationKind.region,

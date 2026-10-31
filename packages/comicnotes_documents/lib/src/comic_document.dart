@@ -4,10 +4,12 @@ import 'dart:typed_data';
 import 'package:comicnotes_core/comicnotes_core.dart';
 
 abstract class ComicDocument {
-  DocumentId get id => const DocumentId('legacy-document');
+  DocumentId get id;
+  String get fingerprint;
   int get pageCount => pages.length;
   ComicPage pageAt(int index) => pages[index];
   List<ComicPage> get pages;
+  List<DocumentPage> get documentPages;
   Future<Uint8List> readPage(int index);
   FutureOr<void> close();
 }
@@ -24,15 +26,17 @@ class ImportedComicDocument {
 
 class ComicPage {
   const ComicPage({
-    this.id,
+    required this.id,
     required this.index,
+    required this.locator,
     String? sourceName,
     String? name,
     required this.size,
   }) : sourceName = sourceName ?? name ?? 'page-$index';
 
-  final PageId? id;
+  final PageId id;
   final int index;
+  final SourcePageLocator locator;
   final String sourceName;
   final int size;
 

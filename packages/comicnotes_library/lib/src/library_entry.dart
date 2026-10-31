@@ -5,6 +5,7 @@ class LibraryEntry {
     required this.series,
     required this.publication,
     required this.document,
+    this.documentPages = const [],
     this.progress,
     this.replica,
   });
@@ -12,6 +13,7 @@ class LibraryEntry {
   final Series series;
   final Publication publication;
   final Document document;
+  final List<DocumentPage> documentPages;
   final DocumentReplica? replica;
   final DocumentProgress? progress;
 

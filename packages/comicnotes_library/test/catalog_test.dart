@@ -62,6 +62,7 @@ void main() {
 
       expect(catalog.entries, hasLength(2));
       expect(catalog.seriesSummaries.single.publicationCount, 1);
+      expect(catalog.seriesSummaries.single.documentCount, 2);
     },
   );
 }

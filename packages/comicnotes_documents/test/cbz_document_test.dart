@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:test/test.dart';
 
@@ -25,7 +26,10 @@ void main() {
   tearDown(() async => temporaryDirectory.delete(recursive: true));
 
   test('selects image entries and sorts them by natural page order', () async {
-    final document = await CbzDocument.open(sourcePath);
+    final document = await CbzDocument.open(
+      sourcePath,
+      id: const DocumentId('document-test'),
+    );
     addTearDown(document.close);
 
     expect(document.pages.map((page) => page.name), [
@@ -38,7 +42,11 @@ void main() {
 
   test('copies a validated CBZ into managed storage', () async {
     final managed = '${temporaryDirectory.path}/managed';
-    final imported = await CbzDocument.importCopy(sourcePath, managed);
+    final imported = await CbzDocument.importCopy(
+      sourcePath,
+      managed,
+      id: const DocumentId('document-imported'),
+    );
     final document = imported.document;
     addTearDown(document.close);
 
@@ -54,11 +62,43 @@ void main() {
       ),
     );
     final source = _MemoryDataSource(bytes);
-    final document = await CbzDocument.openSource(source);
+    final document = await CbzDocument.openSource(
+      source,
+      id: const DocumentId('document-memory'),
+    );
 
     expect(await document.readPage(0), [4, 5, 6]);
     await document.close();
     expect(source.closed, isTrue);
+  });
+
+  test('reuses persisted page IDs and separates duplicate entries', () async {
+    final bytes = Uint8List.fromList(
+      ZipEncoder().encode(
+        Archive()
+          ..addFile(ArchiveFile.bytes('page.png', [4, 5, 6]))
+          ..addFile(ArchiveFile.bytes('page-copy.png', [4, 5, 6])),
+      ),
+    );
+    final first = await CbzDocument.openSource(
+      _MemoryDataSource(bytes),
+      id: const DocumentId('document-stable'),
+    );
+    final pageMap = first.documentPages;
+    final firstIds = pageMap.map((page) => page.id).toSet();
+    expect(firstIds, hasLength(2));
+    await first.close();
+
+    final reopened = await CbzDocument.openSource(
+      _MemoryDataSource(bytes),
+      id: const DocumentId('document-stable'),
+      pageMap: pageMap,
+    );
+    expect(
+      reopened.pages.map((page) => page.id),
+      pageMap.map((page) => page.id),
+    );
+    await reopened.close();
   });
 
   test('rejects a non-CBZ file before copying', () async {
@@ -66,13 +106,17 @@ void main() {
     await File(source).writeAsBytes([1, 2, 3]);
 
     expect(
-      CbzDocument.importCopy(source, '${temporaryDirectory.path}/managed'),
+      CbzDocument.importCopy(
+        source,
+        '${temporaryDirectory.path}/managed',
+        id: const DocumentId('document-invalid'),
+      ),
       throwsA(isA<ComicDocumentException>()),
     );
   });
 }
 
-class _MemoryDataSource implements SynchronousRandomAccessDataSource {
+class _MemoryDataSource implements RandomAccessDataSource {
   _MemoryDataSource(this._bytes);
   final Uint8List _bytes;
   bool closed = false;
@@ -82,18 +126,14 @@ class _MemoryDataSource implements SynchronousRandomAccessDataSource {
   @override
   bool get supportsRandomAccess => true;
   @override
-  int get lengthSync => _bytes.length;
+  Future<int> length() async => _bytes.length;
   @override
-  Future<int> length() async => lengthSync;
-  @override
-  Future<Uint8List> read(int offset, int length) async =>
-      readSync(offset, length);
-  @override
-  Uint8List readSync(int offset, int length) {
+  Future<Uint8List> read(int offset, int length) async {
     if (closed) throw StateError('Source closed');
     if (offset < 0 || length < 0 || offset + length > _bytes.length) {
       throw RangeError('Invalid source range');
     }
+    await Future<void>.delayed(Duration.zero);
     return Uint8List.sublistView(_bytes, offset, offset + length);
   }
 

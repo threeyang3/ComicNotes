@@ -132,8 +132,19 @@ class _TestDocument implements ComicDocument {
   _TestDocument(int count)
     : pages = List.generate(
         count,
-        (index) =>
-            ComicPage(index: index, name: 'page${index + 1}.png', size: 68),
+        (index) => ComicPage(
+          id: PageId('page-${index + 1}'),
+          index: index,
+          name: 'page${index + 1}.png',
+          size: 68,
+          locator: SourcePageLocator(
+            entryName: 'page${index + 1}.png',
+            entryOccurrence: 0,
+            archiveOrder: index,
+            uncompressedSize: 68,
+            crc32: 0,
+          ),
+        ),
       );
 
   static final _png = Uint8List.fromList(
@@ -143,6 +154,20 @@ class _TestDocument implements ComicDocument {
 
   @override
   DocumentId get id => const DocumentId('memory-document');
+
+  @override
+  String get fingerprint => 'memory-fingerprint';
+
+  @override
+  List<DocumentPage> get documentPages => [
+    for (final page in pages)
+      DocumentPage(
+        id: page.id,
+        pageIndex: page.index,
+        sourceName: page.name,
+        locator: page.locator,
+      ),
+  ];
 
   @override
   int get pageCount => pages.length;

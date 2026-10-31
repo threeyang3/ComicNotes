@@ -61,8 +61,8 @@ class SqliteAnnotationStore implements AnnotationStore {
       tags_json=excluded.tags_json, updated_at=excluded.updated_at''',
       [
         annotation.id.value,
-        annotation.documentId?.value,
-        annotation.pageId?.value,
+        annotation.documentId.value,
+        annotation.pageId.value,
         annotation.publicationId?.value,
         annotation.pageIndex,
         annotation.kind.name,

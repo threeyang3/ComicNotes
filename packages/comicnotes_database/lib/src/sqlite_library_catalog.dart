@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -71,7 +73,9 @@ class SqliteLibraryCatalog implements LibraryCatalog {
             fingerprint: row['fingerprint'] as String?,
             createdAt: DateTime.parse(row['document_created_at'] as String),
             updatedAt: DateTime.parse(row['document_updated_at'] as String),
+            pages: _pagesForDocument(row['document_id'] as String),
           ),
+          documentPages: _pagesForDocument(row['document_id'] as String),
           replica: row['replica_id'] == null
               ? null
               : DocumentReplica(
@@ -110,6 +114,49 @@ class SqliteLibraryCatalog implements LibraryCatalog {
 
   @override
   List<SeriesSummary> get seriesSummaries => summarizeSeries(entries);
+
+  @override
+  DocumentId allocateDocumentId() => DocumentId(generateUuidV4());
+
+  @override
+  void saveDocumentPages(DocumentId documentId, Iterable<DocumentPage> pages) {
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      _replaceDocumentPages(documentId, pages);
+      _database.execute('COMMIT');
+    } catch (_) {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  void _replaceDocumentPages(
+    DocumentId documentId,
+    Iterable<DocumentPage> pages,
+  ) {
+    _database.execute('DELETE FROM document_pages WHERE document_id = ?', [
+      documentId.value,
+    ]);
+    for (final page in pages) {
+      _database.execute(
+        '''INSERT INTO document_pages
+        (document_id, page_id, page_index, source_name, fingerprint, locator_json)
+        VALUES (?, ?, ?, ?, ?, ?)''',
+        [
+          documentId.value,
+          page.id.value,
+          page.pageIndex,
+          page.sourceName,
+          page.fingerprint,
+          jsonEncode(page.locator.toJson()),
+        ],
+      );
+    }
+  }
+
+  @override
+  List<DocumentPage> pagesForDocument(DocumentId documentId) =>
+      _pagesForDocument(documentId.value);
 
   @override
   List<Shelf> get shelves => [
@@ -231,14 +278,16 @@ class SqliteLibraryCatalog implements LibraryCatalog {
       _database.execute(
         '''INSERT INTO documents
         (id, format, title, page_count, fingerprint, created_at, updated_at)
-        VALUES (?, ?, ?, ?, NULL, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET format=excluded.format, title=excluded.title,
-          page_count=excluded.page_count, updated_at=excluded.updated_at''',
+          page_count=excluded.page_count, fingerprint=excluded.fingerprint,
+          updated_at=excluded.updated_at''',
         [
           documentId,
           document.format.name,
           document.title ?? publication.title,
           document.pageCount,
+          document.fingerprint,
           importedAt,
           document.updatedAt.toUtc().toIso8601String(),
         ],
@@ -247,6 +296,10 @@ class SqliteLibraryCatalog implements LibraryCatalog {
         '''INSERT INTO publication_documents (publication_id, document_id)
         VALUES (?, ?) ON CONFLICT(publication_id, document_id) DO NOTHING''',
         [id, documentId],
+      );
+      _replaceDocumentPages(
+        DocumentId(documentId),
+        entry.documentPages.isNotEmpty ? entry.documentPages : document.pages,
       );
       if (entry.replica case final replica?) {
         _database.execute(
@@ -298,4 +351,23 @@ class SqliteLibraryCatalog implements LibraryCatalog {
       value == null ? null : Uri.tryParse(value);
   static DateTime? _dateOrNull(String? value) =>
       value == null ? null : DateTime.tryParse(value);
+
+  List<DocumentPage> _pagesForDocument(String documentId) => [
+    for (final row in _database.select(
+      '''SELECT * FROM document_pages WHERE document_id = ?
+      AND locator_json IS NOT NULL ORDER BY page_index''',
+      [documentId],
+    ))
+      DocumentPage(
+        id: PageId(row['page_id'] as String),
+        pageIndex: row['page_index'] as int,
+        sourceName: row['source_name'] as String,
+        fingerprint: row['fingerprint'] as String?,
+        locator: SourcePageLocator.fromJson(
+          Map<String, Object?>.from(
+            jsonDecode(row['locator_json'] as String) as Map,
+          ),
+        ),
+      ),
+  ];
 }

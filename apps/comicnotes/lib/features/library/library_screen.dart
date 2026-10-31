@@ -25,8 +25,15 @@ class LibraryScreen extends StatefulWidget {
   final AnnotationStore annotationStore;
   final String? documentsDirectory;
   final Future<String?> Function()? selectCbzPath;
-  final Future<ImportedComicDocument> Function(String, String)? importCbz;
-  final Future<ComicDocument> Function(String)? openDocument;
+  final Future<ImportedComicDocument> Function(String, String, DocumentId)?
+  importCbz;
+  final Future<ComicDocument> Function(
+    String,
+    DocumentId,
+    List<DocumentPage>,
+    String?,
+  )?
+  openDocument;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -61,6 +68,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           (summary) => SeriesSummary(
             series: summary.series,
             publications: summary.publications.where(entries.contains).toList(),
+            documents: summary.documents.where(entries.contains).toList(),
             lastRead: summary.lastRead,
           ),
         )
@@ -115,10 +123,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _showSeries(SeriesSummary summary) async {
-    if (summary.publicationCount == 1) {
-      await _openEntry(summary.publications.first);
-      return;
-    }
     final selected = await Navigator.of(context).push<LibraryEntry>(
       PageRouteBuilder<LibraryEntry>(
         transitionDuration: Duration.zero,
@@ -254,15 +258,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
       return;
     }
     try {
-      final imported = await (widget.importCbz ?? CbzDocument.importCopy)(
-        selectedPath,
-        managedDirectory,
-      );
+      final documentId = _catalog.allocateDocumentId();
+      final imported = widget.importCbz == null
+          ? await CbzDocument.importCopy(
+              selectedPath,
+              managedDirectory,
+              id: documentId,
+            )
+          : await widget.importCbz!(selectedPath, managedDirectory, documentId);
       final document = imported.document;
+      if (document.id != documentId) {
+        await document.close();
+        throw StateError('Imported document identity does not match Catalog');
+      }
       final now = DateTime.now().toUtc();
       final basename = p.basenameWithoutExtension(selectedPath);
       final existing = _catalog.entries.where(
-        (entry) => entry.series.title.trim().toLowerCase() == basename.trim().toLowerCase(),
+        (entry) =>
+            entry.series.title.trim().toLowerCase() ==
+            basename.trim().toLowerCase(),
       );
       final series = existing.isEmpty
           ? Series(
@@ -278,7 +292,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         seriesId: series.id,
         title: basename,
       );
-      final documentId = DocumentId('document-${now.microsecondsSinceEpoch}');
+      final documentPages = document.documentPages;
+      final documentFingerprint = document.fingerprint;
       _catalog.add(
         LibraryEntry(
           series: series,
@@ -288,8 +303,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
             format: DocumentFormat.cbz,
             title: basename,
             pageCount: pageCount,
+            fingerprint: documentFingerprint,
+            pages: documentPages,
             createdAt: now,
           ),
+          documentPages: documentPages,
           replica: DocumentReplica(
             id: DocumentReplicaId('replica-${now.microsecondsSinceEpoch}'),
             documentId: documentId,
@@ -318,9 +336,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
       return;
     }
     try {
-      final document = await (widget.openDocument ?? CbzDocument.open)(
-        replica.location,
-      );
+      final document = widget.openDocument == null
+          ? await CbzDocument.open(
+              replica.location,
+              id: entry.document.id,
+              pageMap: _catalog.pagesForDocument(entry.document.id),
+              fingerprint: entry.document.fingerprint,
+            )
+          : await widget.openDocument!(
+              replica.location,
+              entry.document.id,
+              _catalog.pagesForDocument(entry.document.id),
+              entry.document.fingerprint,
+            );
+      if (document.id != entry.document.id) {
+        await document.close();
+        throw StateError('Opened document identity does not match Catalog');
+      }
       if (!mounted) return;
       final page = entry.progress?.pageIndex ?? 0;
       final annotations = widget.annotationStore.forDocument(

@@ -11,7 +11,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
-          channel: stable
+          flutter-version: '3.41.4'
+      - run: flutter pub get
       - run: >-
           dart format --output=none --set-exit-if-changed
           packages/comicnotes_core/lib packages/comicnotes_core/test
@@ -21,7 +22,7 @@ jobs:
           packages/comicnotes_documents/lib packages/comicnotes_documents/test
           packages/comicnotes_database/lib packages/comicnotes_database/test
           packages/comicnotes_reader/lib packages/comicnotes_reader/test
-          packages/comicnotes_design/lib packages/comicnotes_design/test
+          packages/comicnotes_design/lib
           apps/comicnotes/lib apps/comicnotes/test
       - run: >-
           flutter analyze

@@ -43,10 +43,12 @@ class Document {
     required this.pageCount,
     this.title,
     this.fingerprint,
+    Iterable<DocumentPage> pages = const [],
     DateTime? createdAt,
     DateTime? updatedAt,
   }) : createdAt = createdAt ?? DateTime.now().toUtc(),
        updatedAt = updatedAt ?? DateTime.now().toUtc(),
+       pages = List.unmodifiable(pages),
        assert(pageCount > 0, 'A document must contain at least one page');
 
   final DocumentId id;
@@ -56,6 +58,60 @@ class Document {
   final String? fingerprint;
   final DateTime createdAt;
   final DateTime updatedAt;
+  final List<DocumentPage> pages;
+}
+
+class SourcePageLocator {
+  const SourcePageLocator({
+    required this.entryName,
+    required this.entryOccurrence,
+    required this.archiveOrder,
+    required this.uncompressedSize,
+    required this.crc32,
+  });
+
+  final String entryName;
+  final int entryOccurrence;
+  final int archiveOrder;
+  final int uncompressedSize;
+  final int crc32;
+
+  Map<String, Object> toJson() => {
+    'entryName': entryName,
+    'entryOccurrence': entryOccurrence,
+    'archiveOrder': archiveOrder,
+    'uncompressedSize': uncompressedSize,
+    'crc32': crc32,
+  };
+
+  factory SourcePageLocator.fromJson(Map<String, Object?> json) =>
+      SourcePageLocator(
+        entryName: json['entryName'] as String,
+        entryOccurrence: (json['entryOccurrence'] as num).toInt(),
+        archiveOrder: (json['archiveOrder'] as num).toInt(),
+        uncompressedSize: (json['uncompressedSize'] as num).toInt(),
+        crc32: (json['crc32'] as num).toInt(),
+      );
+
+  String get key =>
+      '$entryName\u0000$entryOccurrence\u0000$archiveOrder\u0000'
+      '$uncompressedSize\u0000$crc32';
+}
+
+class DocumentPage {
+  const DocumentPage({
+    required this.id,
+    required this.pageIndex,
+    required this.sourceName,
+    required this.locator,
+    this.fingerprint,
+  }) : assert(pageIndex >= 0);
+
+  final PageId id;
+  final int pageIndex;
+  final String sourceName;
+  final SourcePageLocator locator;
+  final String? fingerprint;
 }
 
 class PublicationDocument {

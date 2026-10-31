@@ -4,7 +4,10 @@ import 'library_entry.dart';
 abstract interface class LibraryCatalog {
   List<LibraryEntry> get entries;
   List<SeriesSummary> get seriesSummaries;
+  DocumentId allocateDocumentId();
   void add(LibraryEntry entry);
+  void saveDocumentPages(DocumentId documentId, Iterable<DocumentPage> pages);
+  List<DocumentPage> pagesForDocument(DocumentId documentId);
   void updateProgress(DocumentProgress progress);
   List<Shelf> get shelves;
   void saveShelf(Shelf shelf);
@@ -20,9 +23,13 @@ class MemoryLibraryCatalog implements LibraryCatalog {
   final List<LibraryEntry> _entries;
   final List<Shelf> _shelves = [];
   final Map<ShelfId, Set<SeriesId>> _shelfMembers = {};
+  final Map<DocumentId, List<DocumentPage>> _documentPages = {};
 
   @override
   List<LibraryEntry> get entries => List.unmodifiable(_entries);
+
+  @override
+  DocumentId allocateDocumentId() => DocumentId(generateUuidV4());
 
   @override
   List<SeriesSummary> get seriesSummaries => summarizeSeries(_entries);
@@ -38,7 +45,19 @@ class MemoryLibraryCatalog implements LibraryCatalog {
           current.document.id == entry.document.id,
     );
     _entries.add(entry);
+    if (entry.documentPages.isNotEmpty) {
+      saveDocumentPages(entry.document.id, entry.documentPages);
+    }
   }
+
+  @override
+  void saveDocumentPages(DocumentId documentId, Iterable<DocumentPage> pages) {
+    _documentPages[documentId] = List.unmodifiable(pages);
+  }
+
+  @override
+  List<DocumentPage> pagesForDocument(DocumentId documentId) =>
+      _documentPages[documentId] ?? const [];
 
   @override
   void updateProgress(DocumentProgress progress) {
@@ -51,6 +70,7 @@ class MemoryLibraryCatalog implements LibraryCatalog {
       series: entry.series,
       publication: entry.publication,
       document: entry.document,
+      documentPages: entry.documentPages,
       replica: entry.replica,
       progress: progress,
     );
@@ -95,12 +115,19 @@ class SeriesSummary {
   const SeriesSummary({
     required this.series,
     required this.publications,
+    required this.documents,
     this.lastRead,
   });
   final Series series;
+
+  /// One preferred entry per publication for poster/detail actions.
   final List<LibraryEntry> publications;
+
+  /// Every document remains available, including alternate editions or parts.
+  final List<LibraryEntry> documents;
   final LibraryEntry? lastRead;
   int get publicationCount => publications.length;
+  int get documentCount => documents.length;
   int get unreadCount =>
       publications.where((entry) => entry.progress == null).length;
   double get progress => publications.isEmpty
@@ -153,6 +180,7 @@ SeriesSummary _summarizeGroup(List<LibraryEntry> group) {
   return SeriesSummary(
     series: group.first.series,
     publications: List.unmodifiable(publications),
+    documents: List.unmodifiable(group),
     lastRead: lastRead,
   );
 }

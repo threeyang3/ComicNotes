@@ -30,8 +30,8 @@ class AnnotationStyle {
 class Annotation {
   Annotation({
     required Object id,
-    Object? documentId,
-    Object? pageId,
+    required Object documentId,
+    required Object pageId,
     Object? publicationId,
     this.pageIndex,
     required this.kind,
@@ -43,8 +43,8 @@ class Annotation {
     Iterable<String> tags = const [],
     this.coordinateSpaceVersion = 1,
   }) : id = asAnnotationId(id),
-       documentId = documentId == null ? null : asDocumentId(documentId),
-       pageId = pageId == null ? null : asPageId(pageId),
+       documentId = asDocumentId(documentId),
+       pageId = asPageId(pageId),
        publicationId = publicationId == null
            ? null
            : asPublicationId(publicationId),
@@ -58,16 +58,11 @@ class Annotation {
         'coordinateSpaceVersion',
       );
     }
-    if (this.documentId == null || this.pageId == null) {
-      if (publicationId == null || pageIndex == null) {
-        throw ArgumentError('documentId and pageId are required');
-      }
-    }
   }
 
   final AnnotationId id;
-  final DocumentId? documentId;
-  final PageId? pageId;
+  final DocumentId documentId;
+  final PageId pageId;
   final PublicationId? publicationId;
   final int? pageIndex;
   final AnnotationKind kind;
@@ -81,8 +76,8 @@ class Annotation {
 
   factory Annotation.fromJson(Map<String, Object?> json) => Annotation(
     id: json['id']!,
-    documentId: json['documentId'],
-    pageId: json['pageId'],
+    documentId: json['documentId']!,
+    pageId: json['pageId']!,
     publicationId: json['publicationId'],
     pageIndex: (json['pageIndex'] as num?)?.toInt(),
     kind: AnnotationKind.values.byName(json['kind'] as String),
@@ -123,8 +118,8 @@ class Annotation {
 
   Map<String, Object?> toJson() => {
     'id': id.value,
-    'documentId': documentId?.value,
-    'pageId': pageId?.value,
+    'documentId': documentId.value,
+    'pageId': pageId.value,
     'publicationId': publicationId?.value,
     'pageIndex': pageIndex,
     'kind': kind.name,

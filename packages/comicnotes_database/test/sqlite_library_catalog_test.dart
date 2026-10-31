@@ -18,6 +18,21 @@ void main() {
       id: const DocumentId('doc-1'),
       format: DocumentFormat.cbz,
       pageCount: 180,
+      fingerprint: 'sha256:archive',
+      pages: const [
+        DocumentPage(
+          id: PageId('stable-page-1'),
+          pageIndex: 0,
+          sourceName: '001.jpg',
+          locator: SourcePageLocator(
+            entryName: '001.jpg',
+            entryOccurrence: 0,
+            archiveOrder: 4,
+            uncompressedSize: 200,
+            crc32: 17,
+          ),
+        ),
+      ],
       createdAt: DateTime.utc(2026, 1, 1),
     );
     final replica = DocumentReplica(
@@ -47,6 +62,16 @@ void main() {
 
     final entry = catalog.entries.single;
     expect(entry.document.id, document.id);
+    expect(entry.document.fingerprint, 'sha256:archive');
+    expect(catalog.pagesForDocument(document.id), hasLength(1));
+    expect(
+      catalog.pagesForDocument(document.id).single.id,
+      const PageId('stable-page-1'),
+    );
+    expect(
+      catalog.pagesForDocument(document.id).single.locator.archiveOrder,
+      4,
+    );
     expect(entry.replica?.location, '/library/volume-1.cbz');
     expect(entry.progress?.pageIndex, 24);
     expect(entry.progress?.pageId, const PageId('page-24'));
@@ -142,6 +167,7 @@ void main() {
         'document-2',
       });
       expect(catalog.seriesSummaries.single.publicationCount, 1);
+      expect(catalog.seriesSummaries.single.documentCount, 2);
       expect(
         catalog.seriesSummaries.single.publications.single.publication.id,
         publication.id,
