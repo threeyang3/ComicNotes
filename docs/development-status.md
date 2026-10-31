@@ -1,18 +1,19 @@
 # ComicNotes 开发状态表
 
-版本：v3｜更新日期：2026-11-01｜维护路径：`docs/development-status.md`
+版本：v4｜更新日期：2026-11-01｜维护路径：`docs/development-status.md`
 
 ## 基线与证据口径
 
-- 已合并基线：`main`，`19849b3545e8622ab3367cbd8624fad057f0afcf`。
-- 本次复审：PR #5，`codex/baidu-adapter-core`，远端快照 `fbc29df12bc053a32a7fe50fc06c6e0228797384`；PR 仍 open、未合并。
+- 已合并基线：`main`，PR #5 的实际 merge SHA `c774cebddf02936ab2802cba1de019e4b7a58fcb`（2026-11-01）。F3B Adapter Core 已收口；合并前基线为 `19849b3545e8622ab3367cbd8624fad057f0afcf`。
+- 本次复审：PR #5，`codex/baidu-adapter-core`，远端快照 `fbc29df12bc053a32a7fe50fc06c6e0228797384`；复审后连同 v3 文档提交 `3190a3f05fc81693fc59e98b91b739c927f1b282` 一起合并。
 - hardening 源码提交：`fbc17d0fd2b26c164a852bfe593faadebe5eeb16`。与 fbc29df 的差异仅为状态表和验证文档，源码与本机验证记录对应。此前 v2 的“未 push”是本地执行时记录，现已由远端 PR 状态更新。
-- 本次独立工作是远端源码、测试实现、验证记录和 CI 元数据复审；审查环境无 Dart/Flutter，未独立执行测试、macOS 构建或真实百度请求。
+- v3 独立复审工作是远端源码、测试实现、验证记录和 CI 元数据复审；审查环境无 Dart/Flutter，未独立执行测试、macOS 构建或真实百度请求。
 - 维护者在 [F3B Hardening 验证记录](validation/f3b-hardening.md) 中报告：format/analyze 通过，**131 passed / 0 failed / 0 skipped**，macOS Debug build 成功；百度包为 59 项。此处标明证据来源，不把报告视为本次独立复跑。
 - 131 项分布：core 4、sources 11、application 8、annotations 3、library 4、documents 7、database 12、source_baidu 59、reader 9、design 7、app 7。
 - 历史账号报告：192 页、186,328,013 字节、10 次 Range、2,565,069 字节（约 1.38%）；hardening 与本次复审均未重跑真实账号。合成 PNG 实验为 789,358 字节 archive、4 次 Range、199,534 字节（约 25.28%），不作为通用性能阈值。
-- 本次读取 Actions run #51（41225087603）：failure、steps=[]、runner_id=0。没有实际测试步骤证据，不能称 CI 通过，也不能认定代码测试失败；确切阻塞原因未由当前响应确认。本次未 rerun/dispatch。
-- 复审结论：**R1–R4/Q1 原阻塞项关闭；F3B Adapter Core 范围内 Approve with nits，建议可合并，不自动合并。** 产品账号、安全持久化、来源 UI、下载和完整 UI 取消仍未完成。
+- v3 复审读取 Actions run #51（41225087603）：failure、steps=[]、runner_id=0。没有实际测试步骤证据，不能称 CI 通过，也不能认定代码测试失败；确切阻塞原因未由当前响应确认。本次未 rerun/dispatch。
+- 复审结论：**R1–R4/Q1 原阻塞项关闭；F3B Adapter Core 范围内 Approve with nits，已按用户本轮指示合并 PR #5。** 产品账号、安全持久化、来源 UI、下载和完整 UI 取消仍未完成。
+- 合并收尾仅更新状态表，提交使用 `[skip ci]`；没有重跑测试、构建、真实账号或手动 rerun/dispatch。合并可能触发 main 自动 workflow，其结果未在本次核验，仍不称 CI 通过。
 - F0/F1/F1.5/F2 的“已合并”沿用历史已合并 PR，不等于本次重新测试或最终产品验收。
 - **仅以 ComicNotes 仓库为准。旧 Venera-Next PoC 的导出、深链、PDF/EPUB 等实现不计入当前完成度。**
 
@@ -49,7 +50,7 @@
 | REMOTE-01 | Source/Replica/Application 打开链路 | 基础 | 已合并基础版 | F2；Local + Fake Remote | 真实 provider 通过同一 use case 验收 |
 | REMOTE-02 | 有界内存块缓存、LRU、同块请求去重 | 基础 | 已合并基础版 | F2；非磁盘离线缓存 | 真实网络异常与取消回归 |
 | BAIDU-01 | 官方 dlink 与多位置 Range 可行性 | 百度优先 | 仅实验验证 | F3A/PR #4 已合并，12/12 探测成功 | 结论限于已测账号/文件/条件，不是全服务保证 |
-| BAIDU-02 | Dart list/stat 与随机读取 adapter | 百度优先 | 分支复审通过 / 待合并 | fbc17d0 修复；fbc29df 为复审快照；R1–R4/Q1 源码及测试内容复核通过，维护者报告百度包 59 项通过 | 用户合并 PR #5 后再标已合并；不等于账号/UI 可用 |
+| BAIDU-02 | Dart list/stat 与随机读取 adapter | 百度优先 | 已合并基础版 | fbc17d0 修复；fbc29df 为复审快照；R1–R4/Q1 源码及测试内容复核通过，维护者报告百度包 59 项通过 | 已合并于 c774ceb；F3C 接入授权与来源持久化，不等于账号/UI 可用 |
 | BAIDU-03 | 真实 CBZ 首页面读取/解码 | 百度优先 | 仅实验验证 | 历史账号 192 页/约 1.38% 为维护者报告；hardening 使用合成 PNG、完整 use case、SQLite 重开，未复测真实账号 | 后续授权 smoke 分开记录；不把合成测试当账号复测 |
 | BAIDU-04 | 首次授权、自动刷新、Keychain | 百度优先 | 部分实现 | CLI 探针存在；生产仅 StaticBaiduCredentialProvider | F3C：账号状态、刷新互斥、安全存储、注销 |
 | BAIDU-05 | Source 配置持久化及重启恢复 | 百度优先 | 计划中 | App 目前仅注册 LocalStorageSource | F3C：来源记录、credential 引用与恢复 |
@@ -66,13 +67,13 @@
 | PLATFORM-02 | iPad 触控/Pencil/文件系统适配 | 第二平台 | 计划中 | 尚无产品验收 | 共享核心，独立触控与安全文件访问体验 |
 | PLATFORM-03 | Windows / Android | 后续平台 | 计划中 | Flutter 工程支持不等于平台功能验收 | 构建、存储、输入、凭据与 UI 分别验收 |
 | RELEASE-01 | 签名、公证、安装包、更新与许可审计 | 发布前 | 计划中 | Debug 成功不等于发行就绪 | 各目标平台发布清单与依赖来源审计 |
-| QUALITY-01 | 本地回归与 CI 覆盖 | 持续 | 分支复审通过 / 待合并 | source_baidu 已进 format/analyze/test，循环 fail-fast；维护者记录 131/0/0；CI #51 无 runner/steps，未验证 | 保留本机证据；CI 恢复后安排验证，不反复 rerun |
+| QUALITY-01 | 本地回归与 CI 覆盖 | 持续 | 已合并基础版 | source_baidu 已进 format/analyze/test，循环 fail-fast；维护者记录 131/0/0；CI #51 无 runner/steps，未验证 | 保留本机证据；CI 恢复后安排验证，不反复 rerun |
 | OPTIONAL-01 | OCR / AI 辅助笔记 / 图床同步 | 可选后置 | 可选后置 | 不影响核心阅读、批注、本地导出 | 核心闭环稳定后再评估隐私与成本 |
 | OPTIONAL-02 | 漫画编辑/制作工作台 | 可选后置 | 可选后置 | 用户明确非强求范围 | 独立模块，不扩大 Reader 核心 |
 
 ## F3B 审查项关闭状态
 
-**基于 fbc29df 的静态复审，原 R1–R4/Q1 可关闭，建议合并当前 Adapter Core。此结论不是独立运行测试、CI 绿灯或面向用户的百度功能完整验收。**
+**基于 fbc29df 的静态复审，原 R1–R4/Q1 已关闭，当前 Adapter Core 已通过 PR #5 合并于 c774ceb。此结论不是独立运行测试、CI 绿灯或面向用户的百度功能完整验收。**
 
 | 编号 | 复审状态 | 实现与测试证据 | 保留边界 |
 | --- | --- | --- | --- |
@@ -93,7 +94,7 @@
 
 ## 下一阶段顺序
 
-1. **F3B**：本轮复审通过、建议合并；由用户操作。合并后再将 BAIDU-02 与 QUALITY-01 改为“已合并基础版”并记录实际 merge SHA。
+1. **F3B**：已合并并冻结本轮范围，merge SHA `c774cebddf02936ab2802cba1de019e4b7a58fcb`。BAIDU-02 与 QUALITY-01 已标为“已合并基础版”；N1/N2 保留为后续非阻塞增量，本次未开始 F3C。
 2. **F3C**：应用账号授权、凭据安全保存/刷新、注销、Source 持久化与恢复；不在发布客户端硬编码 Secret。包含账号隔离和重定向凭据策略的接入验收。
 3. **F3D**：最小来源界面和添加到系列闭环，复用 CN 组件；验证真实远端阅读、笔记与重启恢复。
 4. **F4**：下载与离线；与 Inspector、笔记回源跳转、Markdown/截图导出协调安排，避免长期只做网盘底层。
@@ -117,7 +118,7 @@
 - 当前测试目录：[百度 adapter tests](https://github.com/threeyang3/ComicNotes/tree/fbc29df12bc053a32a7fe50fc06c6e0228797384/packages/comicnotes_source_baidu/test)。
 - 当前实现目录：[百度 adapter source](https://github.com/threeyang3/ComicNotes/tree/fbc29df12bc053a32a7fe50fc06c6e0228797384/packages/comicnotes_source_baidu/lib/src)。
 - CBZ 边界：[源码](https://github.com/threeyang3/ComicNotes/blob/fbc29df12bc053a32a7fe50fc06c6e0228797384/packages/comicnotes_documents/lib/src/cbz_document.dart)。
-- 当前 CI [run #51](https://github.com/threeyang3/ComicNotes/actions/runs/41225087603)：无 runner/steps，未完成测试验证。
+- 复审时 CI [run #51](https://github.com/threeyang3/ComicNotes/actions/runs/41225087603)：无 runner/steps，未完成测试验证。
 - 历史首次审查源码：`03017f741016c9452892bbd88fbdf8741f4c83d8`，原 R1–R4/Q1 问题保留在历史版本中。
 - 分页依据与 Dart 生命周期资料见验证记录及源码注释；本次未增加平台能力保证。
 
@@ -128,3 +129,4 @@
 | 2026-11-01 | v1 | 建立功能台账；分离 main/PR #5；记录 R1–R4/Q1。 |
 | 2026-11-01 | v2 | 本机 hardening 完成；记录131项测试及macOS Debug build；CI/账号未复测。 |
 | 2026-11-01 | v3 | 核对远端 fbc29df；源码复审关闭R1–R4/Q1，建议合并；状态仍为分支通过未合并；记录CI #51、N1/N2与F3C边界；未重跑测试或真实请求。 |
+| 2026-11-01 | v4 | PR #5 已合并，记录实际 merge SHA c774ceb；BAIDU-02/QUALITY-01 改为已合并基础版；保留 N1/N2、CI 未验证及 F3C/F3D/F4 边界；仅文档收尾。 |
