@@ -1,9 +1,13 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'cancellation.dart';
 import 'random_access_data_source.dart';
 
-class LocalFileDataSource implements SynchronousRandomAccessDataSource {
+class LocalFileDataSource
+    implements
+        SynchronousRandomAccessDataSource,
+        CancellableRandomAccessDataSource {
   LocalFileDataSource._(this._file, this._handle, this._length);
 
   final File _file;
@@ -41,13 +45,26 @@ class LocalFileDataSource implements SynchronousRandomAccessDataSource {
   }
 
   @override
-  Future<Uint8List> read(int offset, int length) {
+  Future<Uint8List> read(int offset, int maxLength) =>
+      readCancellable(offset, maxLength);
+
+  @override
+  Future<Uint8List> readCancellable(
+    int offset,
+    int maxLength, {
+    CancellationToken? cancellation,
+  }) {
     if (_closing || _closed) throw StateError('Data source is closed');
-    _validateRange(offset, length);
+    cancellation?.throwIfCancelled();
+    _validateRange(offset, maxLength);
     final operation = _readQueue.then((_) async {
+      cancellation?.throwIfCancelled();
       _ensureOpen();
+      if (offset == _length || maxLength == 0) return Uint8List(0);
       await _handle.setPosition(offset);
-      return _handle.read(length);
+      final bytes = await _handle.read(maxLength);
+      cancellation?.throwIfCancelled();
+      return bytes;
     });
     _readQueue = operation.then<void>((_) {}, onError: (_) {});
     return operation;
@@ -57,6 +74,7 @@ class LocalFileDataSource implements SynchronousRandomAccessDataSource {
   Uint8List readSync(int offset, int length) {
     _ensureOpen();
     _validateRange(offset, length);
+    if (offset == _length || length == 0) return Uint8List(0);
     _handle.setPositionSync(offset);
     return _handle.readSync(length);
   }
@@ -71,10 +89,7 @@ class LocalFileDataSource implements SynchronousRandomAccessDataSource {
   }
 
   void _validateRange(int offset, int length) {
-    if (offset < 0 ||
-        length < 0 ||
-        offset > _length ||
-        length > _length - offset) {
+    if (offset < 0 || length < 0 || offset > _length) {
       throw RangeError(
         'Read range [$offset, ${offset + length}) exceeds $_length bytes',
       );

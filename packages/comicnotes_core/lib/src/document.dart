@@ -1,4 +1,5 @@
 import 'ids.dart';
+import 'source_locator.dart';
 
 enum DocumentFormat { cbz, cbr, pdf, epub, folder, imageSequence, remotePages }
 
@@ -13,6 +14,8 @@ enum DocumentAvailability {
   downloading,
   unavailable,
 }
+
+enum DownloadState { queued, downloading, completed, failed, cancelled }
 
 class Publication {
   const Publication({
@@ -146,22 +149,43 @@ class DocumentReplica {
     required this.id,
     required this.documentId,
     required this.sourceId,
-    required this.location,
+    String? location,
+    SourceLocator? locator,
     this.kind = DocumentReplicaKind.local,
     this.availability = DocumentAvailability.available,
     this.fingerprint,
     this.cachedAt,
     DateTime? updatedAt,
-  }) : updatedAt = updatedAt ?? DateTime.now().toUtc();
+  }) : locator = _resolveLocator(location: location, locator: locator),
+       updatedAt = updatedAt ?? DateTime.now().toUtc();
   final DocumentReplicaId id;
   final DocumentId documentId;
   final SourceId sourceId;
-  final String location;
+
+  /// Persisted opaque source-relative locator value.
+  ///
+  /// The field name remains `location` for schema compatibility. New code
+  /// should pass [locator] so source-specific semantics do not leak into core.
+  String get location => locator.value;
+  final SourceLocator locator;
+
   final DocumentReplicaKind kind;
   final DocumentAvailability availability;
   final String? fingerprint;
   final DateTime? cachedAt;
   final DateTime updatedAt;
+
+  static SourceLocator _resolveLocator({
+    required String? location,
+    required SourceLocator? locator,
+  }) {
+    if (location != null && locator != null) {
+      throw ArgumentError('Provide either location or locator, not both');
+    }
+    if (locator != null) return locator;
+    if (location != null) return SourceLocator(location);
+    throw ArgumentError('A replica requires a location or locator');
+  }
 }
 
 class PageReference {

@@ -35,7 +35,7 @@ class _CountingDataSource implements RandomAccessDataSource {
   String get identifier => _source.identifier;
 
   @override
-  bool get supportsRandomAccess => _source.supportsRandomAccess;
+  bool get supportsRandomAccess => true;
 
   @override
   Future<int> length() => _source.length();

@@ -312,7 +312,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             id: DocumentReplicaId('replica-${now.microsecondsSinceEpoch}'),
             documentId: documentId,
             sourceId: const SourceId('local'),
-            location: documentPath,
+            locator: SourceLocator(documentPath),
             kind: DocumentReplicaKind.managedLocal,
             updatedAt: now,
           ),

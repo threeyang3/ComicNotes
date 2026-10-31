@@ -13,6 +13,8 @@ Future<void> main() async {
       catalog: dependencies.catalog,
       annotationStore: dependencies.annotationStore,
       documentsDirectory: dependencies.documentsDirectory,
+      openDocument: (location, documentId, pageMap, fingerprint) =>
+          dependencies.openDocument.execute(documentId),
     ),
   );
 }

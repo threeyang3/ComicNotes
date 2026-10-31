@@ -15,7 +15,7 @@ void main() {
     expect(source.lengthSync, 64);
     expect(source.readSync(10, 4), [10, 11, 12, 13]);
     expect(source.read(60, 4), completion([60, 61, 62, 63]));
-    expect(() => source.readSync(63, 2), throwsRangeError);
+    expect(source.readSync(63, 2), [63]);
     await source.close();
     expect(() => source.lengthSync, throwsStateError);
   });
