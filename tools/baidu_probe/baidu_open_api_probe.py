@@ -272,6 +272,7 @@ def parse_content_range(value: str | None) -> tuple[int, int, int] | None:
 
 def range_probe(
     dlink: str,
+    access_token: str,
     file_size: int,
     start: int,
     end: int,
@@ -280,8 +281,20 @@ def range_probe(
 ) -> dict[str, Any]:
     trace = RedirectTrace([])
     opener = urllib.request.build_opener(TraceRedirectHandler(trace))
+    parsed_dlink = urllib.parse.urlsplit(dlink)
+    dlink_query = urllib.parse.parse_qsl(parsed_dlink.query, keep_blank_values=True)
+    dlink_query.append(("access_token", access_token))
+    authorized_dlink = urllib.parse.urlunsplit(
+        (
+            parsed_dlink.scheme,
+            parsed_dlink.netloc,
+            parsed_dlink.path,
+            urllib.parse.urlencode(dlink_query),
+            parsed_dlink.fragment,
+        )
+    )
     request = urllib.request.Request(
-        dlink,
+        authorized_dlink,
         headers={"User-Agent": USER_AGENT, "Range": f"bytes={start}-{end}"},
         method="GET",
     )
@@ -396,6 +409,7 @@ def main() -> int:
                 range_results = [
                     range_probe(
                         dlink,
+                        access_token or "",
                         size,
                         start,
                         end,
