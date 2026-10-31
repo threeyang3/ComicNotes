@@ -83,7 +83,12 @@ final class BaiduRandomAccessDataSource
       cancellation?.throwIfCancelled();
       if ((response.statusCode == 401 || response.statusCode == 403) &&
           attempt == 0) {
-        await downloadLinks.invalidate(fsid);
+        final provider = downloadLinks;
+        if (provider is ApiBaiduDownloadLinkProvider) {
+          await provider.invalidateRejected(fsid, link);
+        } else {
+          await provider.invalidate(fsid);
+        }
         continue;
       }
       if (response.statusCode != 206) {

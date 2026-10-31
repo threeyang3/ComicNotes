@@ -13,6 +13,14 @@ dependencies:
     path: ../comicnotes_sources
 
 dev_dependencies:
+  comicnotes_database:
+    path: ../comicnotes_database
+  sqlite3: ^2.9.4
+  image: ^4.5.4
+  comicnotes_application:
+    path: ../comicnotes_application
+  comicnotes_library:
+    path: ../comicnotes_library
   archive: ^4.2.0
   comicnotes_documents:
     path: ../comicnotes_documents

@@ -37,7 +37,9 @@ final class DefaultDocumentFactory implements DocumentFactory {
       case DocumentFormat.folder:
       case DocumentFormat.imageSequence:
       case DocumentFormat.remotePages:
-        await source.close();
+        try {
+          await source.close();
+        } catch (_) {}
         throw UnsupportedDocumentFormatException(document.format);
     }
   }

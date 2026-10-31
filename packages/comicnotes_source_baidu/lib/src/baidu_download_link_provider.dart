@@ -39,24 +39,40 @@ final class ApiBaiduDownloadLinkProvider implements BaiduDownloadLinkProvider {
     String fsid, {
     CancellationToken? cancellation,
   }) async {
+    cancellation?.throwIfCancelled();
     final cached = _cached[fsid];
     if (cached != null) return cached;
-    final existing = _inFlight[fsid];
-    if (existing != null) return existing;
-    final future = _load(fsid, cancellation: cancellation);
-    _inFlight[fsid] = future;
-    try {
-      final result = await future;
-      _cached[fsid] = result;
-      return result;
-    } finally {
-      _inFlight.remove(fsid);
+    var future = _inFlight[fsid];
+    if (future == null) {
+      // Future identity is the generation: invalidation detaches it immediately.
+      late final Future<BaiduDownloadLink> created;
+      created = _load(fsid, cancellation: null)
+          .then((result) {
+            if (identical(_inFlight[fsid], created)) _cached[fsid] = result;
+            return result;
+          })
+          .whenComplete(() {
+            if (identical(_inFlight[fsid], created)) _inFlight.remove(fsid);
+          });
+      _inFlight[fsid] = future = created;
     }
+    return cancellation == null
+        ? await future
+        : await cancellation.wait(future);
   }
 
   @override
   Future<void> invalidate(String fsid) async {
     _cached.remove(fsid);
+    _inFlight.remove(fsid);
+  }
+
+  /// Concurrent rejections of the same link invalidate only that generation.
+  Future<void> invalidateRejected(
+    String fsid,
+    BaiduDownloadLink rejected,
+  ) async {
+    if (identical(_cached[fsid], rejected)) await invalidate(fsid);
   }
 
   Future<BaiduDownloadLink> _load(

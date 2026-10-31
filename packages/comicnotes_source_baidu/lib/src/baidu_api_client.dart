@@ -53,34 +53,99 @@ final class BaiduApiClient {
     required this.credentials,
     required this.transport,
     Uri? apiBase,
+    this.pageSize = 1000,
+    this.maxPages = 1000,
   }) : apiBase = apiBase ?? Uri(scheme: 'https', host: 'pan.baidu.com');
 
   final BaiduCredentialProvider credentials;
   final BaiduHttpTransport transport;
   final Uri apiBase;
+  final int pageSize;
+  final int maxPages;
 
   Future<List<BaiduFileEntry>> listDirectory(
     String directory, {
     CancellationToken? cancellation,
   }) async {
+    if (pageSize <= 0 || maxPages <= 0) {
+      throw ArgumentError('Pagination limits must be positive');
+    }
+    final result = <String, BaiduFileEntry>{};
+    for (var page = 0; page < maxPages; page++) {
+      cancellation?.throwIfCancelled();
+      final entries = await _directoryPage(
+        directory,
+        page * pageSize,
+        pageSize,
+        cancellation,
+      );
+      cancellation?.throwIfCancelled();
+      final previousCount = result.length;
+      for (final entry in entries) {
+        result.putIfAbsent(entry.fsid, () => entry);
+      }
+      if (entries.isNotEmpty && result.length == previousCount) {
+        throw _listProtocol('Directory pagination made no progress');
+      }
+      if (entries.length < pageSize) return result.values.toList();
+    }
+    throw _listProtocol('Directory pagination exceeded page budget');
+  }
+
+  /// A directory existence check must not enumerate the entire directory.
+  Future<void> checkDirectory(
+    String directory, {
+    CancellationToken? cancellation,
+  }) async {
+    await _directoryPage(directory, 0, 1, cancellation);
+  }
+
+  // Official ListParams: start is an entry offset, limit is a count.
+  // https://pkg.go.dev/github.com/baidu-netdisk/baidu-drive-sdk-go/baidudriver/api#ListParams
+  // There is no continuation field; a short (including empty) page ends listing.
+  Future<List<BaiduFileEntry>> _directoryPage(
+    String directory,
+    int start,
+    int limit,
+    CancellationToken? cancellation,
+  ) async {
     final payload = await _getJson(
       Uri(
         scheme: apiBase.scheme,
         host: apiBase.host,
         port: apiBase.port,
         path: '/rest/2.0/xpan/file',
-        queryParameters: {'method': 'list', 'dir': directory},
+        queryParameters: {
+          'method': 'list',
+          'dir': directory,
+          'start': '$start',
+          'limit': '$limit',
+          'order': 'name',
+          'desc': '0',
+        },
       ),
       cancellation: cancellation,
       operation: 'list',
     );
     final entries = payload['list'];
-    if (entries is! List) return const [];
+    if (entries is! List || entries.length > limit) {
+      throw _listProtocol('Invalid directory list field');
+    }
     return [
       for (final raw in entries)
-        if (raw is Map<String, dynamic>) _entryFromJson(raw),
+        if (raw is Map<String, dynamic> &&
+            '${raw['fsid'] ?? raw['fs_id'] ?? ''}'.isNotEmpty)
+          _entryFromJson(raw)
+        else
+          throw _listProtocol('Invalid directory entry'),
     ];
   }
+
+  static SourceException _listProtocol(String message) => SourceException(
+    kind: SourceErrorKind.protocol,
+    message: message,
+    retryable: false,
+  );
 
   Future<BaiduFileMetadata> fileMetadata(
     String fsid, {
@@ -132,12 +197,11 @@ final class BaiduApiClient {
     dynamic decoded;
     try {
       decoded = jsonDecode(utf8.decode(response.body));
-    } on FormatException catch (error) {
+    } on FormatException {
       throw SourceException(
         kind: SourceErrorKind.protocol,
         message: 'Baidu API returned invalid JSON',
         retryable: false,
-        cause: error,
       );
     }
     if (decoded is! Map<String, dynamic>) {

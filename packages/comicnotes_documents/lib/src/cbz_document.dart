@@ -62,17 +62,12 @@ class CbzDocument implements ComicDocument {
     }
 
     final source = await LocalFileDataSource.open(path);
-    try {
-      return await openSource(
-        source,
-        id: id,
-        pageMap: pageMap,
-        expectedFingerprint: expectedFingerprint,
-      );
-    } catch (_) {
-      await source.close();
-      rethrow;
-    }
+    return openSource(
+      source,
+      id: id,
+      pageMap: pageMap,
+      expectedFingerprint: expectedFingerprint,
+    );
   }
 
   static Future<CbzDocument> openSource(
@@ -146,8 +141,10 @@ class CbzDocument implements ComicDocument {
         pageIds: pageIds,
       );
     } catch (error) {
-      await source.close();
-      if (error is ComicDocumentException) rethrow;
+      try {
+        await source.close();
+      } catch (_) {}
+      if (error is SourceException || error is ComicDocumentException) rethrow;
       throw ComicDocumentException('Could not read CBZ archive: $error');
     }
   }
@@ -263,6 +260,8 @@ class CbzDocument implements ComicDocument {
         );
       }
       return bytes;
+    } on SourceException {
+      rethrow;
     } on ComicDocumentException {
       rethrow;
     } catch (error) {

@@ -38,9 +38,7 @@ final class BaiduErrorMapper {
     };
     return SourceException(
       kind: kind,
-      message:
-          'Baidu $operation failed${code == null ? '' : ' ($code)'}'
-          '${message == null || message.isEmpty ? '' : ': $message'}',
+      message: 'Baidu $operation failed${code == null ? '' : ' ($code)'}',
       retryable:
           kind == SourceErrorKind.timeout ||
           kind == SourceErrorKind.unavailable,
@@ -54,7 +52,6 @@ final class BaiduErrorMapper {
         kind: SourceErrorKind.timeout,
         message: 'Baidu $operation timed out',
         retryable: true,
-        cause: error,
       );
     }
     if (error is SocketException) {
@@ -62,14 +59,12 @@ final class BaiduErrorMapper {
         kind: SourceErrorKind.offline,
         message: 'Baidu $operation could not reach the network',
         retryable: true,
-        cause: error,
       );
     }
     return SourceException(
       kind: SourceErrorKind.unknown,
       message: 'Baidu $operation failed',
       retryable: false,
-      cause: error,
     );
   }
 }

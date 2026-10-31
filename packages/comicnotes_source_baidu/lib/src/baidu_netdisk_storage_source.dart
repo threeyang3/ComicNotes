@@ -17,6 +17,7 @@ final class BaiduNetdiskStorageSource implements StorageSource {
     BaiduApiClient? api,
     BaiduDownloadLinkProvider? downloadLinks,
   }) {
+    _ownsTransport = transport == null;
     _transport = transport ?? HttpBaiduHttpTransport();
     _api =
         api ?? BaiduApiClient(credentials: credentials, transport: _transport);
@@ -29,7 +30,14 @@ final class BaiduNetdiskStorageSource implements StorageSource {
   @override
   final String displayName;
 
+  late final bool _ownsTransport;
   late final BaiduHttpTransport _transport;
+
+  /// Releases the adapter-owned transport; individual documents never do this.
+  void dispose() {
+    if (_ownsTransport) (_transport as HttpBaiduHttpTransport).dispose();
+  }
+
   late final BaiduApiClient _api;
   late final BaiduDownloadLinkProvider _downloadLinks;
 
@@ -71,7 +79,7 @@ final class BaiduNetdiskStorageSource implements StorageSource {
   }) async {
     cancellation?.throwIfCancelled();
     if (!BaiduLocator.isFile(locator)) {
-      await _api.listDirectory(
+      await _api.checkDirectory(
         BaiduLocator.directoryPath(locator),
         cancellation: cancellation,
       );
