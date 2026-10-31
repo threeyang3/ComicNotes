@@ -5,7 +5,9 @@ import 'cancellation.dart';
 import 'random_access_data_source.dart';
 
 class LocalFileDataSource
-    implements SynchronousRandomAccessDataSource, CancellableRandomAccessDataSource {
+    implements
+        SynchronousRandomAccessDataSource,
+        CancellableRandomAccessDataSource {
   LocalFileDataSource._(this._file, this._handle, this._length);
 
   final File _file;

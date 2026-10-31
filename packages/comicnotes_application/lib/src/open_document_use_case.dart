@@ -1,7 +1,6 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
-import 'package:comicnotes_sources/comicnotes_sources.dart';
 
 import 'document_factory.dart';
 import 'replica_resolver.dart';
@@ -47,7 +46,8 @@ final class OpenDocumentUseCase {
     if (!storage.capabilities.randomAccess) {
       throw SourceException(
         kind: SourceErrorKind.rangeUnsupported,
-        message: 'Source does not support random access: ${storage.displayName}',
+        message:
+            'Source does not support random access: ${storage.displayName}',
         retryable: false,
       );
     }

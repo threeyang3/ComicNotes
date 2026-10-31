@@ -17,11 +17,8 @@ final class LocalStorageSource implements StorageSource {
   String get displayName => 'Local';
 
   @override
-  SourceCapabilities get capabilities => const SourceCapabilities(
-    browse: true,
-    stat: true,
-    randomAccess: true,
-  );
+  SourceCapabilities get capabilities =>
+      const SourceCapabilities(browse: true, stat: true, randomAccess: true);
 
   @override
   Future<List<SourceEntry>> list(

@@ -52,27 +52,30 @@ void main() {
     expect(remote.requestCount, 1);
   });
 
-  test('evicts least recently used blocks when bounded cache is full', () async {
-    final remote = FakeRemoteStorageSource();
-    final locator = SourceLocator('/cache.bin');
-    remote.addFile(locator, List<int>.generate(12, (index) => index));
-    final upstream = await remote.openRandomAccess(locator);
-    final cache = CachedRandomAccessDataSource(
-      upstream,
-      blockSize: 4,
-      maxCachedBytes: 8,
-    );
-    addTearDown(cache.close);
+  test(
+    'evicts least recently used blocks when bounded cache is full',
+    () async {
+      final remote = FakeRemoteStorageSource();
+      final locator = SourceLocator('/cache.bin');
+      remote.addFile(locator, List<int>.generate(12, (index) => index));
+      final upstream = await remote.openRandomAccess(locator);
+      final cache = CachedRandomAccessDataSource(
+        upstream,
+        blockSize: 4,
+        maxCachedBytes: 8,
+      );
+      addTearDown(cache.close);
 
-    await cache.read(0, 1);
-    await cache.read(4, 1);
-    await cache.read(0, 1);
-    await cache.read(8, 1);
-    expect(remote.requestCount, 3);
+      await cache.read(0, 1);
+      await cache.read(4, 1);
+      await cache.read(0, 1);
+      await cache.read(8, 1);
+      expect(remote.requestCount, 3);
 
-    await cache.read(4, 1);
-    expect(remote.requestCount, 4);
-  });
+      await cache.read(4, 1);
+      expect(remote.requestCount, 4);
+    },
+  );
 
   test('fills cache blocks correctly when upstream uses short reads', () async {
     final remote = FakeRemoteStorageSource(maxBytesPerRead: 2);
@@ -90,41 +93,44 @@ void main() {
     expect(remote.requestCount, 4);
   });
 
-  test('caller cancellation does not poison a shared in-flight block', () async {
-    final remote = FakeRemoteStorageSource(
-      latency: const Duration(milliseconds: 30),
-    );
-    final locator = SourceLocator('/cache.bin');
-    remote.addFile(locator, List<int>.generate(8, (index) => index));
-    final upstream = await remote.openRandomAccess(locator);
-    final cache = CachedRandomAccessDataSource(
-      upstream,
-      blockSize: 8,
-      maxCachedBytes: 8,
-    );
-    addTearDown(cache.close);
-    final controller = CancellationController();
+  test(
+    'caller cancellation does not poison a shared in-flight block',
+    () async {
+      final remote = FakeRemoteStorageSource(
+        latency: const Duration(milliseconds: 30),
+      );
+      final locator = SourceLocator('/cache.bin');
+      remote.addFile(locator, List<int>.generate(8, (index) => index));
+      final upstream = await remote.openRandomAccess(locator);
+      final cache = CachedRandomAccessDataSource(
+        upstream,
+        blockSize: 8,
+        maxCachedBytes: 8,
+      );
+      addTearDown(cache.close);
+      final controller = CancellationController();
 
-    final cancelled = cache.readCancellable(
-      0,
-      4,
-      cancellation: controller.token,
-    );
-    final surviving = cache.read(2, 4);
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-    controller.cancel();
+      final cancelled = cache.readCancellable(
+        0,
+        4,
+        cancellation: controller.token,
+      );
+      final surviving = cache.read(2, 4);
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      controller.cancel();
 
-    await expectLater(
-      cancelled,
-      throwsA(
-        isA<SourceException>().having(
-          (error) => error.kind,
-          'kind',
-          SourceErrorKind.cancelled,
+      await expectLater(
+        cancelled,
+        throwsA(
+          isA<SourceException>().having(
+            (error) => error.kind,
+            'kind',
+            SourceErrorKind.cancelled,
+          ),
         ),
-      ),
-    );
-    expect(await surviving, [2, 3, 4, 5]);
-    expect(remote.requestCount, 1);
-  });
+      );
+      expect(await surviving, [2, 3, 4, 5]);
+      expect(remote.requestCount, 1);
+    },
+  );
 }

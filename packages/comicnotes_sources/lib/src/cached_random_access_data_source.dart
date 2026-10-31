@@ -66,7 +66,9 @@ final class CachedRandomAccessDataSource
     }
     final sourceLength = await length();
     if (offset > sourceLength) {
-      throw RangeError('Read offset $offset exceeds source length $sourceLength');
+      throw RangeError(
+        'Read offset $offset exceeds source length $sourceLength',
+      );
     }
     if (maxLength == 0 || offset == sourceLength) return Uint8List(0);
 

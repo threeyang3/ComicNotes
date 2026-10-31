@@ -1,6 +1,5 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
-import 'package:comicnotes_sources/comicnotes_sources.dart';
 
 abstract interface class DocumentFactory {
   /// Opens [document] from [source].
