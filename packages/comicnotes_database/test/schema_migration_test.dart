@@ -35,7 +35,7 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 3);
+    expect(db.select('PRAGMA user_version').single['user_version'], 4);
     expect(db.select('SELECT id, format, page_count FROM documents').single, {
       'id': 'p',
       'format': 'cbz',
@@ -63,7 +63,7 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 3);
+    expect(db.select('PRAGMA user_version').single['user_version'], 4);
     expect(
       db.select("SELECT name FROM sqlite_master WHERE name = 'documents'"),
       hasLength(1),
@@ -78,10 +78,71 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 3);
+    expect(db.select('PRAGMA user_version').single['user_version'], 4);
     expect(
       db.select('PRAGMA table_info(document_pages)').map((row) => row['name']),
       contains('locator_json'),
+    );
+    db.dispose();
+  });
+
+  test('binds unique legacy annotation anchors and parks ambiguous ones', () {
+    final db = sqlite3.openInMemory();
+    migrateComicNotesDatabase(db);
+    db.execute('PRAGMA user_version = 3');
+    db.execute(
+      '''INSERT INTO series
+      (id, title, created_at, updated_at) VALUES ('s', 'Series', 'now', 'now')''',
+    );
+    db.execute('''INSERT INTO publications
+      (id, series_id, type, title, sort_order)
+      VALUES ('p', 's', 'volume', 'Volume', 0)''');
+    db.execute('''INSERT INTO documents
+      (id, format, title, page_count, created_at, updated_at)
+      VALUES ('d1', 'cbz', 'Volume', 3, 'now', 'now')''');
+    db.execute('''INSERT INTO publication_documents
+      (publication_id, document_id) VALUES ('p', 'd1')''');
+    db.execute(
+      '''INSERT INTO annotations
+      (id, publication_id, page_index, kind, body, style_json, tags_json,
+       created_at, updated_at)
+      VALUES ('unique', 'p', 2, 'pageNote', 'note', '{}', '[]', 'now', 'now')''',
+    );
+    db.execute('''INSERT INTO publications
+      (id, series_id, type, title, sort_order)
+      VALUES ('p2', 's', 'volume', 'Volume 2', 1)''');
+    db.execute('''INSERT INTO documents
+      (id, format, title, page_count, created_at, updated_at)
+      VALUES ('d2', 'cbz', 'Volume 2', 3, 'now', 'now')''');
+    db.execute('''INSERT INTO publication_documents
+      (publication_id, document_id) VALUES ('p2', 'd2')''');
+    db.execute(
+      '''INSERT INTO annotations
+      (id, publication_id, page_index, kind, body, style_json, tags_json,
+       created_at, updated_at)
+      VALUES ('ambiguous', 'p2', 1, 'pageNote', 'note', '{}', '[]', 'now', 'now')''',
+    );
+    db.execute('''INSERT INTO publication_documents
+      (publication_id, document_id) VALUES ('p2', 'd1')''');
+
+    migrateComicNotesDatabase(db);
+
+    expect(db.select('PRAGMA user_version').single['user_version'], 4);
+    expect(
+      db
+          .select(
+            "SELECT document_id, page_id FROM annotations WHERE id = 'unique'",
+          )
+          .single,
+      {'document_id': 'd1', 'page_id': 'legacy-2'},
+    );
+    expect(
+      db.select('SELECT id FROM annotations WHERE id = \'ambiguous\''),
+      isEmpty,
+    );
+    expect(
+      db.select('SELECT id FROM unresolved_annotation_anchors'),
+      hasLength(1),
     );
     db.dispose();
   });

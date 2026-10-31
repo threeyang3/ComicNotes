@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -73,20 +74,26 @@ void main() {
   });
 
   test('reuses persisted page IDs and separates duplicate entries', () async {
-    final bytes = Uint8List.fromList(
-      ZipEncoder().encode(
-        Archive()
-          ..addFile(ArchiveFile.bytes('page.png', [4, 5, 6]))
-          ..addFile(ArchiveFile.bytes('page-copy.png', [4, 5, 6])),
-      ),
+    final random = Random(42);
+    final pageBytes = List<int>.generate(
+      128 * 1024,
+      (_) => random.nextInt(256),
     );
+    final archive = Archive()
+      ..addFile(ArchiveFile.bytes('page.png', pageBytes))
+      ..addFile(ArchiveFile.bytes('page-copy.png', pageBytes));
+    archive.modifyAtIndex(1, ArchiveFile.bytes('page.png', pageBytes));
+    final bytes = Uint8List.fromList(ZipEncoder().encode(archive));
+    final firstSource = _MemoryDataSource(bytes);
     final first = await CbzDocument.openSource(
-      _MemoryDataSource(bytes),
+      firstSource,
       id: const DocumentId('document-stable'),
     );
     final pageMap = first.documentPages;
     final firstIds = pageMap.map((page) => page.id).toSet();
     expect(firstIds, hasLength(2));
+    expect(pageMap.map((page) => page.locator.entryOccurrence), [0, 1]);
+    expect(firstSource.bytesRead, lessThan(bytes.length));
     await first.close();
 
     final reopened = await CbzDocument.openSource(
@@ -127,6 +134,7 @@ class _MemoryDataSource implements RandomAccessDataSource {
   bool get supportsRandomAccess => true;
   @override
   Future<int> length() async => _bytes.length;
+  int bytesRead = 0;
   @override
   Future<Uint8List> read(int offset, int length) async {
     if (closed) throw StateError('Source closed');
@@ -134,6 +142,7 @@ class _MemoryDataSource implements RandomAccessDataSource {
       throw RangeError('Invalid source range');
     }
     await Future<void>.delayed(Duration.zero);
+    bytesRead += length;
     return Uint8List.sublistView(_bytes, offset, offset + length);
   }
 

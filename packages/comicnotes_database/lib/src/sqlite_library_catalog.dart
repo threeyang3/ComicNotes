@@ -280,7 +280,8 @@ class SqliteLibraryCatalog implements LibraryCatalog {
         (id, format, title, page_count, fingerprint, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET format=excluded.format, title=excluded.title,
-          page_count=excluded.page_count, fingerprint=excluded.fingerprint,
+          page_count=excluded.page_count,
+          fingerprint=COALESCE(excluded.fingerprint, documents.fingerprint),
           updated_at=excluded.updated_at''',
         [
           documentId,
@@ -297,10 +298,12 @@ class SqliteLibraryCatalog implements LibraryCatalog {
         VALUES (?, ?) ON CONFLICT(publication_id, document_id) DO NOTHING''',
         [id, documentId],
       );
-      _replaceDocumentPages(
-        DocumentId(documentId),
-        entry.documentPages.isNotEmpty ? entry.documentPages : document.pages,
-      );
+      final pages = entry.documentPages.isNotEmpty
+          ? entry.documentPages
+          : document.pages;
+      if (pages.isNotEmpty) {
+        _replaceDocumentPages(DocumentId(documentId), pages);
+      }
       if (entry.replica case final replica?) {
         _database.execute(
           '''INSERT INTO document_replicas

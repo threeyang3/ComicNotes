@@ -353,11 +353,53 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await document.close();
         throw StateError('Opened document identity does not match Catalog');
       }
+      _catalog.saveDocumentPages(entry.document.id, document.documentPages);
       if (!mounted) return;
-      final page = entry.progress?.pageIndex ?? 0;
-      final annotations = widget.annotationStore.forDocument(
+      final page = (entry.progress?.pageIndex ?? 0)
+          .clamp(0, document.pageCount - 1)
+          .toInt();
+      final storedAnnotations = widget.annotationStore.forDocument(
         entry.document.id.value,
       );
+      final annotations = <Annotation>[];
+      for (final annotation in storedAnnotations) {
+        final index = annotation.pageIndex;
+        if (index != null &&
+            index >= 0 &&
+            index < document.pageCount &&
+            annotation.pageId.value == 'legacy-$index') {
+          final resolved = Annotation(
+            id: annotation.id,
+            documentId: annotation.documentId,
+            pageId: document.pageAt(index).id,
+            publicationId: annotation.publicationId,
+            pageIndex: index,
+            kind: annotation.kind,
+            body: annotation.body,
+            createdAt: annotation.createdAt,
+            updatedAt: annotation.updatedAt,
+            region: annotation.region,
+            style: annotation.style,
+            tags: annotation.tags,
+            coordinateSpaceVersion: annotation.coordinateSpaceVersion,
+          );
+          widget.annotationStore.save(resolved);
+          annotations.add(resolved);
+        } else {
+          annotations.add(annotation);
+        }
+      }
+      if (entry.progress case final progress? when progress.pageId == null) {
+        _catalog.updateProgress(
+          DocumentProgress(
+            documentId: progress.documentId,
+            pageId: document.pageAt(page).id,
+            pageIndex: page,
+            updatedAt: progress.updatedAt,
+            completed: progress.completed,
+          ),
+        );
+      }
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => ComicReaderScreen(
@@ -871,10 +913,16 @@ class _SeriesDetailScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final publications = [...summary.publications]
-      ..sort(
-        (a, b) => a.publication.sortOrder.compareTo(b.publication.sortOrder),
-      );
+    final documents = [...summary.documents]
+      ..sort((a, b) {
+        final publicationOrder = a.publication.sortOrder.compareTo(
+          b.publication.sortOrder,
+        );
+        if (publicationOrder != 0) return publicationOrder;
+        return (a.document.title ?? a.publication.title).compareTo(
+          b.document.title ?? b.publication.title,
+        );
+      });
     final selectedShelves = seriesShelves.toSet();
     return Scaffold(
       appBar: AppBar(title: Text(summary.series.title)),
@@ -985,12 +1033,21 @@ class _SeriesDetailScreen extends StatelessWidget {
             ),
           ),
           const _LibraryHeaderLabel('Publications'),
-          for (final entry in publications)
+          for (final entry in documents)
             ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 28),
-              title: Text(entry.publication.title),
+              title: Text(entry.document.title ?? entry.publication.title),
               subtitle: Text(
-                entry.progress == null
+                summary.documents
+                            .where(
+                              (document) =>
+                                  document.publication.id ==
+                                  entry.publication.id,
+                            )
+                            .length >
+                        1
+                    ? '${entry.publication.title} · ${entry.progress == null ? '${entry.document.pageCount} pages · unread' : 'Page ${entry.progress!.pageIndex + 1} of ${entry.document.pageCount}'}'
+                    : entry.progress == null
                     ? '${entry.document.pageCount} pages · unread'
                     : 'Page ${entry.progress!.pageIndex + 1} of ${entry.document.pageCount}',
               ),

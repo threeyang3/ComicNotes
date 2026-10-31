@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -133,6 +136,211 @@ void main() {
     );
     catalog.close();
   });
+
+  test('adding a replica preserves document identity and page mappings', () {
+    final database = sqlite3.openInMemory();
+    final catalog = SqliteLibraryCatalog(database);
+    final series = Series(
+      id: const SeriesId('series-replicas'),
+      title: 'Replicas',
+    );
+    final publication = Publication(
+      id: const PublicationId('publication-replicas'),
+      seriesId: series.id,
+      title: 'Volume 1',
+    );
+    const documentId = DocumentId('document-replicas');
+    const pageId = PageId('page-replicas');
+    const pages = [
+      DocumentPage(
+        id: pageId,
+        pageIndex: 0,
+        sourceName: '001.jpg',
+        locator: SourcePageLocator(
+          entryName: '001.jpg',
+          entryOccurrence: 0,
+          archiveOrder: 0,
+          uncompressedSize: 8,
+          crc32: 7,
+        ),
+      ),
+    ];
+    final document = Document(
+      id: documentId,
+      format: DocumentFormat.cbz,
+      pageCount: 1,
+      fingerprint: 'archive-fingerprint',
+      pages: pages,
+    );
+    final progress = DocumentProgress(
+      documentId: documentId,
+      pageId: pageId,
+      pageIndex: 0,
+      updatedAt: DateTime.utc(2026),
+    );
+    final annotations = SqliteAnnotationStore(database);
+    annotations.save(
+      Annotation(
+        id: 'annotation-replicas',
+        documentId: documentId,
+        pageId: pageId,
+        pageIndex: 0,
+        kind: AnnotationKind.pageNote,
+        body: 'Keep this anchor',
+        createdAt: DateTime.utc(2026),
+        updatedAt: DateTime.utc(2026),
+      ),
+    );
+    catalog.add(
+      LibraryEntry(
+        series: series,
+        publication: publication,
+        document: document,
+        documentPages: pages,
+        progress: progress,
+        replica: DocumentReplica(
+          id: const DocumentReplicaId('replica-primary'),
+          documentId: documentId,
+          sourceId: const SourceId('local'),
+          location: '/books/volume-1.cbz',
+          kind: DocumentReplicaKind.managedLocal,
+        ),
+      ),
+    );
+    catalog.add(
+      LibraryEntry(
+        series: series,
+        publication: publication,
+        document: Document(
+          id: documentId,
+          format: DocumentFormat.cbz,
+          pageCount: 1,
+        ),
+        replica: DocumentReplica(
+          id: const DocumentReplicaId('replica-copy'),
+          documentId: documentId,
+          sourceId: const SourceId('local-copy'),
+          location: '/offline/volume-1.cbz',
+          kind: DocumentReplicaKind.local,
+        ),
+      ),
+    );
+
+    final entry = catalog.entries.single;
+    expect(entry.document.id, documentId);
+    expect(entry.document.fingerprint, 'archive-fingerprint');
+    expect(catalog.pagesForDocument(documentId).single.id, pageId);
+    expect(entry.progress?.pageId, pageId);
+    expect(annotations.forDocument(documentId).single.pageId, pageId);
+    expect(
+      database
+          .select('SELECT COUNT(*) AS n FROM document_replicas')
+          .single['n'],
+      2,
+    );
+    catalog.close();
+  });
+
+  test(
+    'reopening the catalog preserves document and page identities',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'comicnotes-catalog-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final path = '${directory.path}/catalog.sqlite';
+      const documentId = DocumentId('document-reopened');
+      const pageId = PageId('page-reopened');
+      const locator = SourcePageLocator(
+        entryName: '001.jpg',
+        entryOccurrence: 0,
+        archiveOrder: 0,
+        uncompressedSize: 32,
+        crc32: 19,
+      );
+      final firstDatabase = sqlite3.open(path);
+      final firstCatalog = SqliteLibraryCatalog(firstDatabase);
+      final series = Series(
+        id: const SeriesId('series-reopened'),
+        title: 'Reopened',
+      );
+      final publication = Publication(
+        id: const PublicationId('publication-reopened'),
+        seriesId: series.id,
+        title: 'Volume 1',
+      );
+      final document = Document(
+        id: documentId,
+        format: DocumentFormat.cbz,
+        pageCount: 1,
+        fingerprint: 'persisted-fingerprint',
+        pages: const [
+          DocumentPage(
+            id: pageId,
+            pageIndex: 0,
+            sourceName: '001.jpg',
+            locator: locator,
+          ),
+        ],
+      );
+      firstCatalog.add(
+        LibraryEntry(
+          series: series,
+          publication: publication,
+          document: document,
+          replica: DocumentReplica(
+            id: const DocumentReplicaId('replica-before-move'),
+            documentId: documentId,
+            sourceId: const SourceId('local'),
+            location: '/before/move.cbz',
+            kind: DocumentReplicaKind.managedLocal,
+          ),
+        ),
+      );
+      firstCatalog.updateProgress(
+        DocumentProgress(
+          documentId: documentId,
+          pageId: pageId,
+          pageIndex: 0,
+          updatedAt: DateTime.utc(2026),
+        ),
+      );
+      firstCatalog.close();
+
+      final reopened = SqliteLibraryCatalog(sqlite3.open(path));
+      final entry = reopened.entries.single;
+      expect(entry.document.id, documentId);
+      expect(entry.document.fingerprint, 'persisted-fingerprint');
+      expect(entry.replica?.location, '/before/move.cbz');
+      expect(reopened.pagesForDocument(documentId).single.id, pageId);
+      expect(reopened.pagesForDocument(documentId).single.locator, isNotNull);
+      expect(entry.progress?.pageId, pageId);
+      reopened.add(
+        LibraryEntry(
+          series: entry.series,
+          publication: entry.publication,
+          document: entry.document,
+          documentPages: reopened.pagesForDocument(documentId),
+          progress: entry.progress,
+          replica: DocumentReplica(
+            id: const DocumentReplicaId('replica-after-move'),
+            documentId: documentId,
+            sourceId: const SourceId('local'),
+            location: '/after/move.cbz',
+            kind: DocumentReplicaKind.managedLocal,
+          ),
+        ),
+      );
+      expect(reopened.entries.single.document.id, documentId);
+      expect(reopened.pagesForDocument(documentId).single.id, pageId);
+      expect(reopened.entries.single.progress?.pageId, pageId);
+      expect(
+        reopened.entries.single.document.fingerprint,
+        'persisted-fingerprint',
+      );
+      reopened.close();
+    },
+  );
 
   test(
     'keeps multiple documents under one publication in one series summary',

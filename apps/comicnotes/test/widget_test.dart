@@ -50,6 +50,12 @@ void main() {
       format: DocumentFormat.cbz,
       pageCount: 2,
     );
+    final alternateDocument = Document(
+      id: const DocumentId('document-1-japanese'),
+      format: DocumentFormat.cbz,
+      title: 'Volume 1 Japanese edition',
+      pageCount: 2,
+    );
     final catalog = MemoryLibraryCatalog([
       LibraryEntry(
         series: series,
@@ -74,6 +80,11 @@ void main() {
           updatedAt: DateTime.utc(2026),
         ),
       ),
+      LibraryEntry(
+        series: series,
+        publication: firstPublication,
+        document: alternateDocument,
+      ),
     ]);
     await tester.pumpWidget(
       ComicNotesApp(
@@ -93,6 +104,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Volume 1'), findsOneWidget);
     expect(find.text('Volume 2'), findsOneWidget);
+    expect(find.text('Volume 1 Japanese edition'), findsOneWidget);
     expect(find.text('Continue Volume 2'), findsOneWidget);
 
     await tester.tap(find.text('Continue Volume 2'));
@@ -176,6 +188,84 @@ void main() {
 
     expect(catalog.entries.single.progress?.pageIndex, 0);
     expect(find.text('Page 1 of 180'), findsOneWidget);
+  });
+
+  testWidgets('resolves legacy annotation page indices on first open', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const documentId = DocumentId('legacy-document');
+    const publicationId = PublicationId('legacy-publication');
+    final series = Series(
+      id: const SeriesId('legacy-series'),
+      title: 'Legacy Series',
+    );
+    final publication = Publication(
+      id: publicationId,
+      seriesId: series.id,
+      title: 'Volume 1',
+    );
+    final catalog = MemoryLibraryCatalog([
+      LibraryEntry(
+        series: series,
+        publication: publication,
+        document: Document(
+          id: documentId,
+          format: DocumentFormat.cbz,
+          pageCount: 2,
+        ),
+        replica: DocumentReplica(
+          id: const DocumentReplicaId('legacy-replica'),
+          documentId: documentId,
+          sourceId: const SourceId('local'),
+          location: '/legacy.cbz',
+          kind: DocumentReplicaKind.managedLocal,
+        ),
+      ),
+    ]);
+    final annotationStore = MemoryAnnotationStore([
+      Annotation(
+        id: 'legacy-annotation',
+        documentId: documentId,
+        pageId: const PageId('legacy-0'),
+        publicationId: publicationId,
+        pageIndex: 0,
+        kind: AnnotationKind.pageNote,
+        body: 'Existing note',
+        createdAt: DateTime.utc(2026),
+        updatedAt: DateTime.utc(2026),
+      ),
+    ]);
+    await tester.pumpWidget(
+      ComicNotesApp(
+        catalog: catalog,
+        annotationStore: annotationStore,
+        openDocument:
+            (
+              path,
+              DocumentId id,
+              List<DocumentPage> pages,
+              fingerprint,
+            ) async => _TestDocument(path, id: id),
+      ),
+    );
+
+    await tester.tap(find.text('Legacy Series'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'Volume 1'));
+    await tester.pumpAndSettle();
+
+    expect(
+      annotationStore.forDocument(documentId).single.pageId,
+      const PageId('test-page-1'),
+    );
+    expect(
+      catalog.pagesForDocument(documentId).first.id,
+      const PageId('test-page-1'),
+    );
   });
 
   testWidgets('imports CBZ pages, opens the reader, and saves progress', (

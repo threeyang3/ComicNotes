@@ -1,6 +1,6 @@
 import 'package:sqlite3/sqlite3.dart';
 
-const comicNotesSchemaVersion = 3;
+const comicNotesSchemaVersion = 4;
 
 void migrateComicNotesDatabase(Database database) {
   final current =
@@ -19,6 +19,7 @@ void migrateComicNotesDatabase(Database database) {
       version = 2;
     }
     if (version == 2) _migrateV2ToV3(database);
+    if (version == 3) _migrateV3ToV4(database);
     database.execute('PRAGMA user_version = $comicNotesSchemaVersion');
     database.execute('COMMIT');
   } catch (_) {
@@ -34,6 +35,31 @@ void _migrateV2ToV3(Database db) {
   if (!columns.any((row) => row['name'] == 'locator_json')) {
     db.execute('ALTER TABLE document_pages ADD COLUMN locator_json TEXT');
   }
+}
+
+void _migrateV3ToV4(Database db) {
+  db.execute('''UPDATE annotations AS a
+    SET document_id = COALESCE(document_id, (
+          SELECT document_id FROM publication_documents
+          WHERE publication_id = a.publication_id LIMIT 1
+        )),
+        page_id = COALESCE(page_id, 'legacy-' || page_index)
+    WHERE publication_id IS NOT NULL AND page_index IS NOT NULL
+      AND (document_id IS NULL OR page_id IS NULL)
+      AND (SELECT COUNT(*) FROM publication_documents
+           WHERE publication_id = a.publication_id) = 1''');
+  db.execute('''CREATE TABLE unresolved_annotation_anchors (
+    id TEXT PRIMARY KEY, document_id TEXT, page_id TEXT, publication_id TEXT,
+    page_index INTEGER, kind TEXT NOT NULL, body TEXT NOT NULL,
+    region_left REAL, region_top REAL, region_right REAL, region_bottom REAL,
+    style_json TEXT NOT NULL, coordinate_space_version INTEGER NOT NULL,
+    tags_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  )''');
+  db.execute('''INSERT INTO unresolved_annotation_anchors
+    SELECT * FROM annotations WHERE document_id IS NULL OR page_id IS NULL''');
+  db.execute(
+    'DELETE FROM annotations WHERE document_id IS NULL OR page_id IS NULL',
+  );
 }
 
 void _migrateLegacyToV2(Database db) {

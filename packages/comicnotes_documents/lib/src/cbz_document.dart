@@ -121,9 +121,7 @@ class CbzDocument implements ComicDocument {
       final persisted = {for (final page in pageMap) page.locator.key: page.id};
       final pageIds = [
         for (var index = 0; index < pages.length; index++)
-          persisted[pages[index].locator.key] ??
-              _matchPersistedPage(pages[index], index, pageMap) ??
-              PageId(generateUuidV4()),
+          persisted[pages[index].locator.key] ?? PageId(generateUuidV4()),
       ];
       return CbzDocument._(
         source: source,
@@ -518,22 +516,6 @@ class CbzDocument implements ComicDocument {
     (value >> 16) & 0xff,
     (value >> 24) & 0xff,
   ];
-
-  static PageId? _matchPersistedPage(
-    _ZipEntry entry,
-    int index,
-    List<DocumentPage> pages,
-  ) {
-    for (final page in pages) {
-      if (page.pageIndex == index &&
-          page.locator.entryName == entry.name &&
-          page.locator.uncompressedSize == entry.uncompressedSize &&
-          page.locator.crc32 == entry.crc32) {
-        return page.id;
-      }
-    }
-    return null;
-  }
 }
 
 class _ZipEntry {
