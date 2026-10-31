@@ -126,11 +126,18 @@ class CbzDocument implements ComicDocument {
           actual: actualFingerprint,
         );
       }
-      final persisted = {for (final page in pageMap) page.locator.key: page.id};
-      final pageIds = [
-        for (var index = 0; index < pages.length; index++)
-          persisted[pages[index].locator.key] ?? PageId(generateUuidV4()),
-      ];
+      final persisted = _pageIdsByMatchSignature(pageMap);
+      final matchOccurrences = <String, int>{};
+      final pageIds = <PageId>[];
+      for (final page in pages) {
+        final duplicateOccurrence = matchOccurrences.update(
+          page.locator.matchBaseKey,
+          (value) => value + 1,
+          ifAbsent: () => 0,
+        );
+        final key = _pageMatchSignature(page.locator, duplicateOccurrence).key;
+        pageIds.add(persisted[key] ?? PageId(generateUuidV4()));
+      }
       return CbzDocument._(
         source: source,
         id: id,
@@ -517,6 +524,35 @@ class CbzDocument implements ComicDocument {
     }
     return crypto.sha256.convert(metadata.takeBytes()).toString();
   }
+
+  static Map<String, PageId> _pageIdsByMatchSignature(
+    List<DocumentPage> pages,
+  ) {
+    final result = <String, PageId>{};
+    final occurrences = <String, int>{};
+    final orderedPages = [...pages]
+      ..sort((a, b) => a.pageIndex.compareTo(b.pageIndex));
+    for (final page in orderedPages) {
+      final locator = page.locator;
+      final duplicateOccurrence = occurrences.update(
+        locator.matchBaseKey,
+        (value) => value + 1,
+        ifAbsent: () => 0,
+      );
+      result[_pageMatchSignature(locator, duplicateOccurrence).key] = page.id;
+    }
+    return result;
+  }
+
+  static PageMatchSignature _pageMatchSignature(
+    SourcePageLocator locator,
+    int duplicateOccurrence,
+  ) => PageMatchSignature(
+    entryName: locator.entryName,
+    uncompressedSize: locator.uncompressedSize,
+    crc32: locator.crc32,
+    duplicateOccurrence: duplicateOccurrence,
+  );
 
   static List<int> _littleEndian32(int value) => [
     value & 0xff,

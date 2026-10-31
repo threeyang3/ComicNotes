@@ -109,6 +109,49 @@ void main() {
     await reopened.close();
   });
 
+  test('preserves page IDs when the ZIP entry order changes', () async {
+    Uint8List archiveInOrder(List<String> names) {
+      const contents = {
+        '1.png': [1, 2, 3],
+        '2.png': [4, 5, 6, 7],
+        '3.png': [8, 9],
+      };
+      final archive = Archive();
+      for (final name in names) {
+        archive.addFile(ArchiveFile.bytes(name, contents[name]!));
+      }
+      return Uint8List.fromList(ZipEncoder().encode(archive));
+    }
+
+    final firstBytes = archiveInOrder(['1.png', '2.png', '3.png']);
+    final secondBytes = archiveInOrder(['3.png', '1.png', '2.png']);
+    final first = await CbzDocument.openSource(
+      _MemoryDataSource(firstBytes),
+      id: const DocumentId('document-repacked'),
+    );
+    final pageMap = first.documentPages;
+    final expectedIds = pageMap.map((page) => page.id).toList();
+    final fingerprint = first.fingerprint;
+    await first.close();
+
+    final reopened = await CbzDocument.openSource(
+      _MemoryDataSource(secondBytes),
+      id: const DocumentId('document-repacked'),
+      pageMap: pageMap,
+      expectedFingerprint: fingerprint,
+    );
+
+    expect(reopened.fingerprint, fingerprint);
+    expect(reopened.pages.map((page) => page.name), [
+      '1.png',
+      '2.png',
+      '3.png',
+    ]);
+    expect(reopened.pages.map((page) => page.id), expectedIds);
+    expect(reopened.pages.map((page) => page.locator.archiveOrder), [1, 2, 0]);
+    await reopened.close();
+  });
+
   test(
     'rejects a replaced archive when its expected fingerprint changed',
     () async {

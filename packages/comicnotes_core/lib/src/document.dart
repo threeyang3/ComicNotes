@@ -93,9 +93,25 @@ class SourcePageLocator {
         crc32: (json['crc32'] as num).toInt(),
       );
 
+  String get matchBaseKey => '$entryName\u0000$uncompressedSize\u0000$crc32';
+}
+
+class PageMatchSignature {
+  const PageMatchSignature({
+    required this.entryName,
+    required this.uncompressedSize,
+    required this.crc32,
+    required this.duplicateOccurrence,
+  });
+
+  final String entryName;
+  final int uncompressedSize;
+  final int crc32;
+  final int duplicateOccurrence;
+
   String get key =>
-      '$entryName\u0000$entryOccurrence\u0000$archiveOrder\u0000'
-      '$uncompressedSize\u0000$crc32';
+      '$entryName\u0000$uncompressedSize\u0000$crc32\u0000'
+      '$duplicateOccurrence';
 }
 
 class DocumentPage {
