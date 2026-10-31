@@ -114,12 +114,33 @@ def fetch_meta(access_token: str, fsid: str) -> dict[str, Any]:
     return entries[0]
 
 
-def safe_url(url: str) -> dict[str, str]:
+def safe_url(url: str, *, include_path: bool = False) -> dict[str, str]:
     parsed = urllib.parse.urlsplit(url)
-    return {"scheme": parsed.scheme, "host": parsed.netloc, "path": parsed.path}
+    result = {"scheme": parsed.scheme, "host": parsed.netloc}
+    if include_path:
+        result["path"] = parsed.path
+    return result
 
 
-def range_probe(dlink: str, file_size: int, start: int, end: int) -> dict[str, Any]:
+def parse_content_range(value: str | None) -> tuple[int, int, int] | None:
+    if not value or not value.startswith("bytes "):
+        return None
+    try:
+        span, total = value[6:].split("/", 1)
+        start, end = span.split("-", 1)
+        return int(start), int(end), int(total)
+    except (TypeError, ValueError):
+        return None
+
+
+def range_probe(
+    dlink: str,
+    file_size: int,
+    start: int,
+    end: int,
+    *,
+    include_sensitive_metadata: bool = False,
+) -> dict[str, Any]:
     trace = RedirectTrace([])
     opener = urllib.request.build_opener(TraceRedirectHandler(trace))
     request = urllib.request.Request(
@@ -132,24 +153,35 @@ def range_probe(dlink: str, file_size: int, start: int, end: int) -> dict[str, A
             requested_length = end - start + 1
             body = response.read(requested_length + 1)
             headers = response.headers
-            return {
+            content_range = headers.get("Content-Range")
+            parsed_range = parse_content_range(content_range)
+            result = {
                 "requested": {"start": start, "end": end, "length": requested_length},
                 "status": response.status,
-                "content_range": headers.get("Content-Range"),
+                "content_range": content_range,
                 "content_length": headers.get("Content-Length"),
                 "accept_ranges": headers.get("Accept-Ranges"),
                 "bytes_received": len(body),
-                "final_url": safe_url(response.geturl()),
+                "final_url": safe_url(
+                    response.geturl(), include_path=include_sensitive_metadata
+                ),
                 "redirect_hosts": trace.hosts,
                 "matches_requested_length": len(body) == end - start + 1,
                 "file_size": file_size,
             }
+            result["range_honored"] = (
+                response.status == 206
+                and parsed_range == (start, end, file_size)
+                and len(body) == requested_length
+            )
+            return result
     except urllib.error.HTTPError as error:
         return {
             "requested": {"start": start, "end": end, "length": end - start + 1},
             "status": error.code,
             "error": str(error.reason),
             "redirect_hosts": trace.hosts,
+            "range_honored": False,
         }
 
 
@@ -169,6 +201,11 @@ def main() -> int:
     parser.add_argument("--refresh", action="store_true")
     parser.add_argument("--fsid")
     parser.add_argument("--probe-range", action="store_true")
+    parser.add_argument(
+        "--include-sensitive-metadata",
+        action="store_true",
+        help="include filename/path/fsid/md5 and CDN URL paths for local debugging",
+    )
     args = parser.parse_args()
 
     try:
@@ -189,18 +226,34 @@ def main() -> int:
             access_token = access_token or env("BAIDU_ACCESS_TOKEN")
             meta = fetch_meta(access_token or "", args.fsid)
             output["meta"] = {
-                key: meta.get(key)
-                for key in ("fsid", "filename", "size", "md5", "path")
+                "has_fsid": bool(meta.get("fsid")),
+                "size": meta.get("size"),
+                "has_md5": bool(meta.get("md5")),
             }
+            if args.include_sensitive_metadata:
+                output["meta"]["sensitive_debug"] = {
+                    key: meta.get(key)
+                    for key in ("fsid", "filename", "md5", "path")
+                }
             if args.probe_range:
                 dlink = meta.get("dlink")
                 if not dlink:
                     raise RuntimeError("filemetas did not return a dlink")
                 size = int(meta["size"])
-                output["ranges"] = [
-                    range_probe(dlink, size, start, end)
+                range_results = [
+                    range_probe(
+                        dlink,
+                        size,
+                        start,
+                        end,
+                        include_sensitive_metadata=args.include_sensitive_metadata,
+                    )
                     for start, end in ranges_for(size)
                 ]
+                output["ranges"] = range_results
+                output["range_honored"] = bool(range_results) and all(
+                    result["range_honored"] for result in range_results
+                )
         print(json.dumps(output, ensure_ascii=False, indent=2))
         return 0
     except (RuntimeError, ValueError, urllib.error.URLError) as error:

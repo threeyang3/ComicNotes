@@ -26,8 +26,12 @@ Verify refresh-token exchange separately:
 python3 tools/baidu_probe/baidu_open_api_probe.py --refresh
 ```
 
-The script prints sanitized JSON only. It records status, response headers,
-redirect hosts, and byte counts; it never prints access tokens or dlinks.
+The script prints sanitized JSON by default. It records status, response
+headers, redirect hosts, byte counts, and a derived `range_honored` verdict;
+it never prints access tokens or dlinks. The optional
+`--include-sensitive-metadata` flag is for local debugging only. Do not paste
+that output into issues or pull requests because it includes filename/path,
+fsid, md5, and CDN URL paths.
 `--probe-range` uses the official metadata/dlink flow and sends
 `User-Agent: pan.baidu.com`. It tests the beginning, middle, and tail of the
 file at 64 KiB, 256 KiB, 1 MiB, and 4 MiB where the file is large enough.
