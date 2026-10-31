@@ -1,0 +1,19 @@
+name: comicnotes_source_baidu
+description: Baidu Netdisk storage adapter for ComicNotes.
+publish_to: 'none'
+version: 0.1.0
+resolution: workspace
+environment:
+  sdk: '>=3.8.0 <4.0.0'
+
+dependencies:
+  comicnotes_core:
+    path: ../comicnotes_core
+  comicnotes_sources:
+    path: ../comicnotes_sources
+
+dev_dependencies:
+  archive: ^4.2.0
+  comicnotes_documents:
+    path: ../comicnotes_documents
+  test: ^1.29.0

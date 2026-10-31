@@ -1,0 +1,110 @@
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
+
+import 'baidu_api_client.dart';
+import 'baidu_credentials.dart';
+import 'baidu_download_link_provider.dart';
+import 'baidu_http_transport.dart';
+import 'baidu_locator.dart';
+import 'baidu_random_access_data_source.dart';
+
+final class BaiduNetdiskStorageSource implements StorageSource {
+  BaiduNetdiskStorageSource({
+    required BaiduCredentialProvider credentials,
+    this.id = const SourceId('baidu-netdisk'),
+    this.displayName = 'Baidu Netdisk',
+    BaiduHttpTransport? transport,
+    BaiduApiClient? api,
+    BaiduDownloadLinkProvider? downloadLinks,
+  }) {
+    _transport = transport ?? HttpBaiduHttpTransport();
+    _api =
+        api ?? BaiduApiClient(credentials: credentials, transport: _transport);
+    _downloadLinks = downloadLinks ?? ApiBaiduDownloadLinkProvider(_api);
+  }
+
+  @override
+  final SourceId id;
+
+  @override
+  final String displayName;
+
+  late final BaiduHttpTransport _transport;
+  late final BaiduApiClient _api;
+  late final BaiduDownloadLinkProvider _downloadLinks;
+
+  @override
+  SourceCapabilities get capabilities =>
+      const SourceCapabilities(browse: true, stat: true, randomAccess: true);
+
+  @override
+  Future<List<SourceEntry>> list(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) async {
+    cancellation?.throwIfCancelled();
+    final entries = await _api.listDirectory(
+      BaiduLocator.directoryPath(locator),
+      cancellation: cancellation,
+    );
+    return [
+      for (final entry in entries)
+        SourceEntry(
+          locator: entry.isDirectory
+              ? BaiduLocator.directory(entry.path)
+              : BaiduLocator.file(entry.fsid),
+          name: entry.name,
+          kind: entry.isDirectory
+              ? SourceEntryKind.directory
+              : SourceEntryKind.file,
+          size: entry.size,
+          modifiedAt: entry.modifiedAt,
+          revision: entry.revision,
+        ),
+    ];
+  }
+
+  @override
+  Future<SourceStat> stat(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) async {
+    cancellation?.throwIfCancelled();
+    if (!BaiduLocator.isFile(locator)) {
+      await _api.listDirectory(
+        BaiduLocator.directoryPath(locator),
+        cancellation: cancellation,
+      );
+      return SourceStat(locator: locator, kind: SourceEntryKind.directory);
+    }
+    final metadata = await _api.fileMetadata(
+      BaiduLocator.fsid(locator),
+      cancellation: cancellation,
+    );
+    return SourceStat(
+      locator: locator,
+      kind: SourceEntryKind.file,
+      size: metadata.size,
+      modifiedAt: metadata.modifiedAt,
+      revision: metadata.revision,
+    );
+  }
+
+  @override
+  Future<BaiduRandomAccessDataSource> openRandomAccess(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) async {
+    cancellation?.throwIfCancelled();
+    final fsid = BaiduLocator.fsid(locator);
+    await _downloadLinks.link(fsid, cancellation: cancellation);
+    cancellation?.throwIfCancelled();
+    return BaiduRandomAccessDataSource(
+      sourceId: id,
+      fsid: fsid,
+      credentials: _api.credentials,
+      downloadLinks: _downloadLinks,
+      transport: _transport,
+    );
+  }
+}
