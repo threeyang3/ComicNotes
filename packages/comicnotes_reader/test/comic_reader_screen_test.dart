@@ -1,4 +1,5 @@
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:image/image.dart' as img;
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
@@ -141,7 +142,13 @@ class _TestDocument implements ComicDocument {
   final List<int> readPages = [];
 
   @override
-  String get path => 'memory.cbz';
+  DocumentId get id => const DocumentId('memory-document');
+
+  @override
+  int get pageCount => pages.length;
+
+  @override
+  ComicPage pageAt(int index) => pages[index];
 
   @override
   final List<ComicPage> pages;

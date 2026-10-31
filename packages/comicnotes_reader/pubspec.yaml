@@ -2,11 +2,14 @@ name: comicnotes_reader
 description: Flutter reading surface for ComicNotes documents.
 publish_to: 'none'
 version: 0.1.0
+resolution: workspace
 environment:
   sdk: '>=3.8.0 <4.0.0'
   flutter: '>=3.35.0'
 
 dependencies:
+  comicnotes_core:
+    path: ../comicnotes_core
   comicnotes_annotations:
     path: ../comicnotes_annotations
   comicnotes_documents:
@@ -15,6 +18,5 @@ dependencies:
     sdk: flutter
 
 dev_dependencies:
-  image: ^4.9.2
   flutter_test:
     sdk: flutter

@@ -1,5 +1,6 @@
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -22,7 +23,11 @@ class ComicReaderScreen extends StatefulWidget {
   final int initialPage;
   final ValueChanged<int>? onPageChanged;
   final List<Annotation> annotations;
-  final Future<Annotation?> Function(int pageIndex, NormalizedRect region)?
+  final Future<Annotation?> Function(
+    int pageIndex,
+    PageId pageId,
+    NormalizedRect region,
+  )?
   onRegionCreated;
 
   @override
@@ -44,7 +49,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   bool _annotationMode = false;
   ReaderFit _fit = ReaderFit.page;
   ReaderLayout _layout = ReaderLayout.horizontal;
-  ReadingDirection _direction = ReadingDirection.leftToRight;
+  ComicReadingDirection _direction = ComicReadingDirection.leftToRight;
   bool _doublePage = false;
   bool _splitWidePages = false;
   bool _currentPageIsWide = false;
@@ -136,7 +141,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     final first = page.isEven ? page - 1 : page;
     final second = first + 1;
     final pages = [first, if (second < widget.document.pages.length) second];
-    return _direction == ReadingDirection.leftToRight
+    return _direction == ComicReadingDirection.leftToRight
         ? pages
         : pages.reversed.toList();
   }
@@ -161,10 +166,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   void _handleKey(KeyEvent event) {
     if (event is! KeyDownEvent) return;
     final key = event.logicalKey;
-    final previousKey = _direction == ReadingDirection.leftToRight
+    final previousKey = _direction == ComicReadingDirection.leftToRight
         ? LogicalKeyboardKey.arrowLeft
         : LogicalKeyboardKey.arrowRight;
-    final nextKey = _direction == ReadingDirection.leftToRight
+    final nextKey = _direction == ComicReadingDirection.leftToRight
         ? LogicalKeyboardKey.arrowRight
         : LogicalKeyboardKey.arrowLeft;
     if (key == previousKey || key == LogicalKeyboardKey.pageUp) {
@@ -200,7 +205,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         page: _annotations
             .where(
               (annotation) =>
-                  annotation.pageIndex == page && annotation.region != null,
+                  _annotationMatchesPage(annotation, page) &&
+                  annotation.region != null,
             )
             .map((annotation) => annotation.region!)
             .toList(),
@@ -229,7 +235,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
               tooltip: 'Previous page',
               onPressed: _atFirstStep ? null : _previousReadingStep,
               icon: Icon(
-                _direction == ReadingDirection.leftToRight
+                _direction == ComicReadingDirection.leftToRight
                     ? Icons.chevron_left
                     : Icons.chevron_right,
               ),
@@ -246,7 +252,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
               tooltip: 'Next page',
               onPressed: _atLastStep ? null : _nextReadingStep,
               icon: Icon(
-                _direction == ReadingDirection.leftToRight
+                _direction == ComicReadingDirection.leftToRight
                     ? Icons.chevron_right
                     : Icons.chevron_left,
               ),
@@ -263,10 +269,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                   case 'continuous':
                     _layout = ReaderLayout.continuous;
                   case 'ltr':
-                    _direction = ReadingDirection.leftToRight;
+                    _direction = ComicReadingDirection.leftToRight;
                     _spreadBytes = _loadSpreadBytes(_page);
                   case 'rtl':
-                    _direction = ReadingDirection.rightToLeft;
+                    _direction = ComicReadingDirection.rightToLeft;
                     _spreadBytes = _loadSpreadBytes(_page);
                   case 'single':
                     _doublePage = false;
@@ -300,12 +306,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                 const PopupMenuDivider(),
                 CheckedPopupMenuItem(
                   value: 'ltr',
-                  checked: _direction == ReadingDirection.leftToRight,
+                  checked: _direction == ComicReadingDirection.leftToRight,
                   child: const Text('Left to right'),
                 ),
                 CheckedPopupMenuItem(
                   value: 'rtl',
-                  checked: _direction == ReadingDirection.rightToLeft,
+                  checked: _direction == ComicReadingDirection.rightToLeft,
                   child: const Text('Right to left'),
                 ),
                 const PopupMenuDivider(),
@@ -414,7 +420,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                     scrollDirection: _layout == ReaderLayout.horizontal
                         ? Axis.horizontal
                         : Axis.vertical,
-                    reverse: _direction == ReadingDirection.rightToLeft,
+                    reverse: _direction == ComicReadingDirection.rightToLeft,
                     physics: _splitWidePages && _currentPageIsWide
                         ? const NeverScrollableScrollPhysics()
                         : null,
@@ -470,6 +476,22 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       ),
     );
   }
+
+  bool _annotationMatchesPage(Annotation annotation, int pageIndex) {
+    if (annotation.documentId != null && annotation.pageId != null) {
+      // The app scopes annotations by document before opening the reader. A
+      // reopened replica may have a different runtime document ID, so the
+      // stable page identity is the page-level discriminator here.
+      final page = widget.document.pageAt(pageIndex);
+      return page.id == null
+          ? annotation.pageIndex == pageIndex
+          : annotation.pageId == page.id;
+    }
+    return annotation.pageIndex == pageIndex;
+  }
+
+  PageId _pageIdAt(int pageIndex) =>
+      widget.document.pageAt(pageIndex).id ?? PageId('page-${pageIndex + 1}');
 
   void _ensureContinuousPageVisible(BuildContext pageContext) {
     Scrollable.ensureVisible(
@@ -554,7 +576,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     Map<int, List<NormalizedRect>> pageRegions,
   ) => Row(
     mainAxisSize: MainAxisSize.min,
-    textDirection: _direction == ReadingDirection.leftToRight
+    textDirection: _direction == ComicReadingDirection.leftToRight
         ? TextDirection.ltr
         : TextDirection.rtl,
     children: [
@@ -574,6 +596,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                     final pageRegion = _regionOnSourcePage(region);
                     final annotation = await widget.onRegionCreated?.call(
                       pages[index],
+                      _pageIdAt(pages[index]),
                       pageRegion,
                     );
                     if (annotation != null && mounted) {
@@ -621,7 +644,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   }
 
   double get _splitSourceStart {
-    final firstIsLeft = _direction == ReadingDirection.leftToRight;
+    final firstIsLeft = _direction == ComicReadingDirection.leftToRight;
     final halfIsLeft = _splitHalf == 0 ? firstIsLeft : !firstIsLeft;
     return halfIsLeft ? 0 : .5;
   }
@@ -682,6 +705,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                 onRegionCreated: (region) async {
                   final annotation = await widget.onRegionCreated?.call(
                     page,
+                    _pageIdAt(page),
                     region,
                   );
                   if (annotation != null && mounted) {
@@ -719,7 +743,7 @@ enum ReaderFit {
 
 enum ReaderLayout { horizontal, vertical, continuous }
 
-enum ReadingDirection { leftToRight, rightToLeft }
+enum ComicReadingDirection { leftToRight, rightToLeft }
 
 class _SplitWidePageImage extends StatefulWidget {
   const _SplitWidePageImage({
@@ -734,7 +758,7 @@ class _SplitWidePageImage extends StatefulWidget {
   final Uint8List bytes;
   final int cacheWidth;
   final BoxFit fit;
-  final ReadingDirection direction;
+  final ComicReadingDirection direction;
   final int half;
   final ValueChanged<bool> onWideChanged;
 
@@ -819,7 +843,7 @@ class _SplitWidePageImageState extends State<_SplitWidePageImage> {
         child: CustomPaint(
           painter: _SplitHalfPainter(
             image: image,
-            half: widget.direction == ReadingDirection.leftToRight
+            half: widget.direction == ComicReadingDirection.leftToRight
                 ? widget.half
                 : 1 - widget.half,
           ),
