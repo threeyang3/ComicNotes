@@ -1,5 +1,6 @@
 import 'package:comicnotes/main.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -14,6 +15,136 @@ void main() {
   testWidgets('shows an empty library before the first import', (tester) async {
     await tester.pumpWidget(ComicNotesApp(catalog: MemoryLibraryCatalog()));
     expect(find.text('Your reading shelf starts here'), findsOneWidget);
+  });
+
+  testWidgets('shows one series poster with its publications in detail', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final series = Series(
+      id: const SeriesId('series-shared'),
+      title: 'Shared Series',
+    );
+    final firstPublication = Publication(
+      id: const PublicationId('publication-1'),
+      seriesId: series.id,
+      title: 'Volume 1',
+      sortOrder: 1,
+    );
+    final secondPublication = Publication(
+      id: const PublicationId('publication-2'),
+      seriesId: series.id,
+      title: 'Volume 2',
+      sortOrder: 2,
+    );
+    final firstDocument = Document(
+      id: const DocumentId('document-1'),
+      format: DocumentFormat.cbz,
+      pageCount: 2,
+    );
+    final secondDocument = Document(
+      id: const DocumentId('document-2'),
+      format: DocumentFormat.cbz,
+      pageCount: 2,
+    );
+    final catalog = MemoryLibraryCatalog([
+      LibraryEntry(
+        series: series,
+        publication: firstPublication,
+        document: firstDocument,
+      ),
+      LibraryEntry(
+        series: series,
+        publication: secondPublication,
+        document: secondDocument,
+        replica: DocumentReplica(
+          id: const DocumentReplicaId('replica-2'),
+          documentId: secondDocument.id,
+          sourceId: const SourceId('local'),
+          location: '/managed/volume-2.cbz',
+          kind: DocumentReplicaKind.managedLocal,
+        ),
+        progress: DocumentProgress(
+          documentId: secondDocument.id,
+          pageId: const PageId('test-page-1'),
+          pageIndex: 1,
+          updatedAt: DateTime.utc(2026),
+        ),
+      ),
+    ]);
+    await tester.pumpWidget(
+      ComicNotesApp(
+        catalog: catalog,
+        openDocument: (path) async => _TestDocument(path),
+      ),
+    );
+
+    expect(find.text('Shared Series'), findsOneWidget);
+    await tester.tap(find.text('Shared Series'));
+    await tester.pumpAndSettle();
+    expect(find.text('Volume 1'), findsOneWidget);
+    expect(find.text('Volume 2'), findsOneWidget);
+    expect(find.text('Continue Volume 2'), findsOneWidget);
+
+    await tester.tap(find.text('Continue Volume 2'));
+    await tester.pumpAndSettle();
+    await tester.pump();
+    expect(find.text('2 / 2'), findsOneWidget);
+  });
+
+  testWidgets('creates a shelf, adds a series, filters, and deletes it', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final series = Series(
+      id: const SeriesId('shelf-series'),
+      title: 'Shelf Series',
+    );
+    final catalog = MemoryLibraryCatalog([
+      for (var i = 1; i <= 2; i++)
+        LibraryEntry(
+          series: series,
+          publication: Publication(
+            id: PublicationId('shelf-publication-$i'),
+            seriesId: series.id,
+            title: 'Volume $i',
+            sortOrder: i,
+          ),
+          document: Document(
+            id: DocumentId('shelf-document-$i'),
+            format: DocumentFormat.cbz,
+            pageCount: 8,
+          ),
+        ),
+    ]);
+    await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+    await tester.tap(find.text('New shelf'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Favorites');
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+    expect(catalog.shelves.single.title, 'Favorites');
+
+    await tester.tap(find.text('All titles'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Shelf Series'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilterChip, 'Favorites'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Favorites'));
+    await tester.pumpAndSettle();
+    expect(find.text('Shelf Series'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Delete shelf'));
+    await tester.pumpAndSettle();
+    expect(catalog.shelves, isEmpty);
   });
 
   testWidgets('adds a publication and advances its reading position', (
@@ -58,8 +189,10 @@ void main() {
           pickerCalls++;
           return cbzPath;
         },
-        importCbz: (source, managed) async =>
-            _TestDocument('$managed/imported.cbz'),
+        importCbz: (source, managed) async => ImportedComicDocument(
+          document: _TestDocument('$managed/imported.cbz'),
+          replicaLocation: '$managed/imported.cbz',
+        ),
         openDocument: (path) async => _TestDocument(path),
       ),
     );
@@ -74,11 +207,12 @@ void main() {
     expect(pickerCalls, 1);
 
     final entry = catalog.entries.single;
-    expect(entry.publication.pageCount, 2);
-    expect(entry.publication.filePath, isNot(cbzPath));
+    expect(entry.document.pageCount, 2);
+    expect(entry.replica?.location, isNot(cbzPath));
     expect(find.text('2 pages · unread'), findsOneWidget);
 
     await tester.tap(find.text('sample').first);
+    await tester.pumpAndSettle();
     await tester.pump();
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 250)),
@@ -101,6 +235,17 @@ void main() {
     await tester.pageBack();
     await tester.pump();
     expect(find.text('Page 2 of 2'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Import CBZ'));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 250)),
+    );
+    await tester.pump();
+    expect(catalog.entries, hasLength(2));
+    expect(catalog.entries.map((entry) => entry.series.id).toSet(), hasLength(1));
+    expect(catalog.seriesSummaries, hasLength(1));
+    expect(catalog.seriesSummaries.single.publicationCount, 2);
   });
 
   testWidgets('creates and restores a region note on an imported CBZ page', (
@@ -120,8 +265,14 @@ void main() {
         annotationStore: annotationStore,
         documentsDirectory: '/managed',
         selectCbzPath: () async => '/fixtures/notes.cbz',
-        importCbz: (source, managed) async =>
-            _TestDocument('$managed/notes.cbz', width: 800, height: 1000),
+        importCbz: (source, managed) async => ImportedComicDocument(
+          document: _TestDocument(
+            '$managed/notes.cbz',
+            width: 800,
+            height: 1000,
+          ),
+          replicaLocation: '$managed/notes.cbz',
+        ),
         openDocument: (path) async =>
             _TestDocument(path, width: 800, height: 1000),
       ),
@@ -134,6 +285,7 @@ void main() {
     );
     await tester.pump();
     await tester.tap(find.text('notes').first);
+    await tester.pumpAndSettle();
     await tester.pump();
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 250)),
@@ -155,6 +307,7 @@ void main() {
     );
     final noteFuture = readerBeforeNote.onRegionCreated!.call(
       0,
+      const PageId('test-page-1'),
       NormalizedRect(.2, .2, .7, .65),
     );
     await tester.pump();
@@ -196,15 +349,11 @@ void main() {
   });
 }
 
-class _TestDocument implements ComicDocument {
-  _TestDocument(this._path, {this.width = 2, this.height = 2});
+class _TestDocument extends ComicDocument {
+  _TestDocument(String _, {this.width = 2, this.height = 2});
 
-  final String _path;
   final int width;
   final int height;
-
-  @override
-  String get path => _path;
 
   @override
   List<ComicPage> get pages => const [

@@ -27,5 +27,6 @@ and persists reading position. PDF and EPUB adapters are not implemented yet.
   depending on Flutter or the reader.
 - `apps/comicnotes` composes the application and owns platform startup.
 
-The distribution license has not been selected. This repository is private;
-choose and record a license before distributing the application.
+The current checkout is still under the repository's GPL-3.0 license. Decide
+and record the product license when this app tree is moved into its own Git
+repository, before distributing it under different terms.
