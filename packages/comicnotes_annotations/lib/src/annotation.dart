@@ -1,39 +1,85 @@
+import 'package:comicnotes_core/comicnotes_core.dart';
+
 import 'geometry.dart';
 
 enum AnnotationKind { region, pageNote, bookmark }
 
+class AnnotationStyle {
+  const AnnotationStyle({
+    this.color = 0xFF63B69D,
+    this.strokeWidth = 2,
+    this.opacity = 1,
+  });
+  final int color;
+  final double strokeWidth;
+  final double opacity;
+
+  Map<String, Object> toJson() => {
+    'color': color,
+    'strokeWidth': strokeWidth,
+    'opacity': opacity,
+  };
+  factory AnnotationStyle.fromJson(Map<String, Object?> json) =>
+      AnnotationStyle(
+        color: (json['color'] as num?)?.toInt() ?? 0xFF63B69D,
+        strokeWidth: (json['strokeWidth'] as num?)?.toDouble() ?? 2,
+        opacity: (json['opacity'] as num?)?.toDouble() ?? 1,
+      );
+}
+
 class Annotation {
   Annotation({
-    required this.id,
-    required this.publicationId,
-    required this.pageIndex,
+    required Object id,
+    required Object documentId,
+    required Object pageId,
+    Object? publicationId,
+    this.pageIndex,
     required this.kind,
     required this.body,
     required this.createdAt,
     required this.updatedAt,
     this.region,
+    this.style = const AnnotationStyle(),
     Iterable<String> tags = const [],
-  }) : tags = _normalizeTags(tags),
-       assert(pageIndex >= 0, 'Page index cannot be negative') {
+    this.coordinateSpaceVersion = 1,
+  }) : id = asAnnotationId(id),
+       documentId = asDocumentId(documentId),
+       pageId = asPageId(pageId),
+       publicationId = publicationId == null
+           ? null
+           : asPublicationId(publicationId),
+       tags = _normalizeTags(tags) {
     if ((kind == AnnotationKind.region) != (region != null)) {
       throw ArgumentError('Only region annotations can contain a rectangle');
     }
+    if (coordinateSpaceVersion < 1) {
+      throw ArgumentError.value(
+        coordinateSpaceVersion,
+        'coordinateSpaceVersion',
+      );
+    }
   }
 
-  final String id;
-  final String publicationId;
-  final int pageIndex;
+  final AnnotationId id;
+  final DocumentId documentId;
+  final PageId pageId;
+  final PublicationId? publicationId;
+  final int? pageIndex;
   final AnnotationKind kind;
   final String body;
   final DateTime createdAt;
   final DateTime updatedAt;
   final NormalizedRect? region;
+  final AnnotationStyle style;
   final List<String> tags;
+  final int coordinateSpaceVersion;
 
   factory Annotation.fromJson(Map<String, Object?> json) => Annotation(
-    id: json['id'] as String,
-    publicationId: json['publicationId'] as String,
-    pageIndex: json['pageIndex'] as int,
+    id: json['id']!,
+    documentId: json['documentId']!,
+    pageId: json['pageId']!,
+    publicationId: json['publicationId'],
+    pageIndex: (json['pageIndex'] as num?)?.toInt(),
     kind: AnnotationKind.values.byName(json['kind'] as String),
     body: json['body'] as String,
     region: json['region'] == null
@@ -41,7 +87,14 @@ class Annotation {
         : NormalizedRect.fromJson(
             Map<String, Object?>.from(json['region'] as Map),
           ),
+    style: json['style'] == null
+        ? const AnnotationStyle()
+        : AnnotationStyle.fromJson(
+            Map<String, Object?>.from(json['style'] as Map),
+          ),
     tags: (json['tags'] as List<Object?>?)?.cast<String>() ?? const [],
+    coordinateSpaceVersion:
+        (json['coordinateSpaceVersion'] as num?)?.toInt() ?? 1,
     createdAt: DateTime.parse(json['createdAt'] as String),
     updatedAt: DateTime.parse(json['updatedAt'] as String),
   );
@@ -64,13 +117,17 @@ class Annotation {
   }
 
   Map<String, Object?> toJson() => {
-    'id': id,
-    'publicationId': publicationId,
+    'id': id.value,
+    'documentId': documentId.value,
+    'pageId': pageId.value,
+    'publicationId': publicationId?.value,
     'pageIndex': pageIndex,
     'kind': kind.name,
     'body': body,
     'region': region?.toJson(),
+    'style': style.toJson(),
     'tags': tags,
+    'coordinateSpaceVersion': coordinateSpaceVersion,
     'createdAt': createdAt.toUtc().toIso8601String(),
     'updatedAt': updatedAt.toUtc().toIso8601String(),
   };

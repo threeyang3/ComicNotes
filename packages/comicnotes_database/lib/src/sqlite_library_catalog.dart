@@ -1,37 +1,15 @@
+import 'dart:convert';
+
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'database_schema.dart';
+
 class SqliteLibraryCatalog implements LibraryCatalog {
   SqliteLibraryCatalog(Database database) : _database = database {
+    migrateComicNotesDatabase(_database);
     _database.execute('PRAGMA foreign_keys = ON');
-    _database.execute('''
-      CREATE TABLE IF NOT EXISTS series (
-        id TEXT PRIMARY KEY,
-        title TEXT NOT NULL,
-        author TEXT,
-        cover_uri TEXT,
-        description TEXT
-      )
-    ''');
-    _database.execute('''
-      CREATE TABLE IF NOT EXISTS publications (
-        id TEXT PRIMARY KEY,
-        series_id TEXT NOT NULL REFERENCES series(id) ON DELETE CASCADE,
-        title TEXT NOT NULL,
-        format TEXT NOT NULL,
-        page_count INTEGER NOT NULL CHECK(page_count > 0),
-        imported_at TEXT NOT NULL,
-        file_path TEXT
-      )
-    ''');
-    _database.execute('''
-      CREATE TABLE IF NOT EXISTS reading_progress (
-        publication_id TEXT PRIMARY KEY REFERENCES publications(id) ON DELETE CASCADE,
-        page_index INTEGER NOT NULL CHECK(page_index >= 0),
-        updated_at TEXT NOT NULL
-      )
-    ''');
   }
 
   final Database _database;
@@ -39,79 +17,312 @@ class SqliteLibraryCatalog implements LibraryCatalog {
   @override
   List<LibraryEntry> get entries {
     final rows = _database.select('''
-      SELECT s.id AS series_id, s.title AS series_title, s.author,
-             s.cover_uri, s.description, p.id AS publication_id,
-             p.title AS publication_title, p.format, p.page_count,
-             p.imported_at, p.file_path, rp.page_index, rp.updated_at
+      SELECT s.*, p.id AS publication_id, p.title AS publication_title,
+             p.type AS publication_type, p.number AS publication_number,
+             p.sort_order AS publication_sort_order, p.release_date, p.cover_uri AS publication_cover,
+             d.id AS document_id, d.format, d.title AS document_title, d.page_count,
+             d.created_at AS document_created_at, d.updated_at AS document_updated_at,
+             d.fingerprint, r.id AS replica_id, r.source_id, r.location AS replica_location,
+             r.kind AS replica_kind, r.availability AS replica_availability,
+             r.fingerprint AS replica_fingerprint, r.cached_at AS replica_cached_at,
+             r.updated_at AS replica_updated_at, rp.page_id, rp.page_index,
+             rp.completed, rp.updated_at AS progress_updated_at
       FROM publications p
       JOIN series s ON s.id = p.series_id
-      LEFT JOIN reading_progress rp ON rp.publication_id = p.id
-      ORDER BY COALESCE(rp.updated_at, p.imported_at) DESC, p.title COLLATE NOCASE
+      JOIN publication_documents pd ON pd.publication_id = p.id
+      JOIN documents d ON d.id = pd.document_id
+      LEFT JOIN document_replicas r ON r.id = (
+        SELECT r2.id FROM document_replicas r2 WHERE r2.document_id = d.id
+        ORDER BY CASE r2.availability WHEN 'available' THEN 0 ELSE 1 END,
+                 r2.updated_at DESC LIMIT 1
+      )
+      LEFT JOIN reading_progress rp ON rp.document_id = d.id
+      ORDER BY COALESCE(rp.updated_at, d.created_at) DESC, p.sort_order, p.title COLLATE NOCASE
     ''');
     return [
       for (final row in rows)
         LibraryEntry(
           series: Series(
-            id: EntityId(row['series_id'] as String),
-            title: row['series_title'] as String,
+            id: SeriesId(row['id'] as String),
+            title: row['title'] as String,
+            sortTitle: row['sort_title'] as String?,
+            originalTitle: row['original_title'] as String?,
             author: row['author'] as String?,
             coverUri: _uriOrNull(row['cover_uri'] as String?),
             description: row['description'] as String?,
+            createdAt: DateTime.parse(row['created_at'] as String),
+            updatedAt: DateTime.parse(row['updated_at'] as String),
           ),
           publication: Publication(
-            id: EntityId(row['publication_id'] as String),
-            seriesId: EntityId(row['series_id'] as String),
+            id: PublicationId(row['publication_id'] as String),
+            seriesId: SeriesId(row['id'] as String),
             title: row['publication_title'] as String,
-            format: DocumentFormat.values.byName(row['format'] as String),
-            pageCount: row['page_count'] as int,
-            importedAt: DateTime.parse(row['imported_at'] as String),
-            filePath: row['file_path'] as String?,
+            type: PublicationType.values.byName(
+              row['publication_type'] as String,
+            ),
+            number: row['publication_number'] as int?,
+            sortOrder: row['publication_sort_order'] as int,
+            releaseDate: _dateOrNull(row['release_date'] as String?),
+            coverUri: _uriOrNull(row['publication_cover'] as String?),
           ),
+          document: Document(
+            id: DocumentId(row['document_id'] as String),
+            format: DocumentFormat.values.byName(row['format'] as String),
+            title: row['document_title'] as String?,
+            pageCount: row['page_count'] as int,
+            fingerprint: row['fingerprint'] as String?,
+            createdAt: DateTime.parse(row['document_created_at'] as String),
+            updatedAt: DateTime.parse(row['document_updated_at'] as String),
+            pages: _pagesForDocument(row['document_id'] as String),
+          ),
+          documentPages: _pagesForDocument(row['document_id'] as String),
+          replica: row['replica_id'] == null
+              ? null
+              : DocumentReplica(
+                  id: DocumentReplicaId(row['replica_id'] as String),
+                  documentId: DocumentId(row['document_id'] as String),
+                  sourceId: SourceId(row['source_id'] as String),
+                  location: row['replica_location'] as String,
+                  kind: DocumentReplicaKind.values.byName(
+                    row['replica_kind'] as String,
+                  ),
+                  availability: DocumentAvailability.values.byName(
+                    row['replica_availability'] as String,
+                  ),
+                  fingerprint: row['replica_fingerprint'] as String?,
+                  cachedAt: _dateOrNull(row['replica_cached_at'] as String?),
+                  updatedAt: DateTime.parse(
+                    row['replica_updated_at'] as String,
+                  ),
+                ),
           progress: row['page_index'] == null
               ? null
-              : ReadingProgress(
-                  publicationId: EntityId(row['publication_id'] as String),
+              : DocumentProgress(
+                  documentId: DocumentId(row['document_id'] as String),
+                  pageId: row['page_id'] == null
+                      ? null
+                      : PageId(row['page_id'] as String),
                   pageIndex: row['page_index'] as int,
-                  updatedAt: DateTime.parse(row['updated_at'] as String),
+                  updatedAt: DateTime.parse(
+                    row['progress_updated_at'] as String,
+                  ),
+                  completed: (row['completed'] as int) == 1,
                 ),
         ),
     ];
   }
 
   @override
+  List<SeriesSummary> get seriesSummaries => summarizeSeries(entries);
+
+  @override
+  DocumentId allocateDocumentId() => DocumentId(generateUuidV4());
+
+  @override
+  void saveDocumentPages(DocumentId documentId, Iterable<DocumentPage> pages) {
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      _replaceDocumentPages(documentId, pages);
+      _database.execute('COMMIT');
+    } catch (_) {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  void _replaceDocumentPages(
+    DocumentId documentId,
+    Iterable<DocumentPage> pages,
+  ) {
+    _database.execute('DELETE FROM document_pages WHERE document_id = ?', [
+      documentId.value,
+    ]);
+    for (final page in pages) {
+      _database.execute(
+        '''INSERT INTO document_pages
+        (document_id, page_id, page_index, source_name, fingerprint, locator_json)
+        VALUES (?, ?, ?, ?, ?, ?)''',
+        [
+          documentId.value,
+          page.id.value,
+          page.pageIndex,
+          page.sourceName,
+          page.fingerprint,
+          jsonEncode(page.locator.toJson()),
+        ],
+      );
+    }
+  }
+
+  @override
+  List<DocumentPage> pagesForDocument(DocumentId documentId) =>
+      _pagesForDocument(documentId.value);
+
+  @override
+  List<Shelf> get shelves => [
+    for (final row in _database.select(
+      'SELECT * FROM shelves ORDER BY sort_order, title COLLATE NOCASE',
+    ))
+      Shelf(
+        id: ShelfId(row['id'] as String),
+        title: row['title'] as String,
+        sortOrder: row['sort_order'] as int,
+        createdAt: DateTime.parse(row['created_at'] as String),
+      ),
+  ];
+
+  @override
+  void saveShelf(Shelf shelf) {
+    _database.execute(
+      '''INSERT INTO shelves (id, title, sort_order, created_at)
+      VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, sort_order=excluded.sort_order''',
+      [
+        shelf.id.value,
+        shelf.title,
+        shelf.sortOrder,
+        shelf.createdAt.toUtc().toIso8601String(),
+      ],
+    );
+  }
+
+  @override
+  void deleteShelf(ShelfId shelfId) {
+    _database.execute('DELETE FROM shelves WHERE id = ?', [shelfId.value]);
+  }
+
+  @override
+  void setSeriesOnShelf(ShelfId shelfId, SeriesId seriesId, bool included) {
+    if (included) {
+      _database.execute(
+        '''INSERT INTO shelf_series (shelf_id, series_id)
+        VALUES (?, ?) ON CONFLICT(shelf_id, series_id) DO NOTHING''',
+        [shelfId.value, seriesId.value],
+      );
+    } else {
+      _database.execute(
+        'DELETE FROM shelf_series WHERE shelf_id = ? AND series_id = ?',
+        [shelfId.value, seriesId.value],
+      );
+    }
+  }
+
+  @override
+  List<Series> seriesOnShelf(ShelfId shelfId) => [
+    for (final row in _database.select(
+      '''SELECT s.* FROM shelf_series ss
+          JOIN series s ON s.id = ss.series_id WHERE ss.shelf_id = ?
+          ORDER BY ss.sort_order, s.sort_title, s.title COLLATE NOCASE''',
+      [shelfId.value],
+    ))
+      Series(
+        id: SeriesId(row['id'] as String),
+        title: row['title'] as String,
+        sortTitle: row['sort_title'] as String?,
+        originalTitle: row['original_title'] as String?,
+        author: row['author'] as String?,
+        coverUri: _uriOrNull(row['cover_uri'] as String?),
+        description: row['description'] as String?,
+        createdAt: DateTime.parse(row['created_at'] as String),
+        updatedAt: DateTime.parse(row['updated_at'] as String),
+      ),
+  ];
+
+  @override
   void add(LibraryEntry entry) {
+    final publication = entry.publication;
+    final document = entry.document;
+    if (document.pageCount < 1) {
+      throw ArgumentError(
+        'A readable document is required when adding a library entry',
+      );
+    }
+    final importedAt = document.createdAt.toUtc().toIso8601String();
+    final id = publication.id.value;
+    final documentId = document.id.value;
     _database.execute('BEGIN IMMEDIATE');
     try {
       _database.execute(
-        '''INSERT INTO series (id, title, author, cover_uri, description)
-           VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET title=excluded.title, author=excluded.author,
-             cover_uri=excluded.cover_uri, description=excluded.description''',
+        '''INSERT INTO series
+        (id, title, author, cover_uri, description, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET title=excluded.title, author=excluded.author,
+          cover_uri=excluded.cover_uri, description=excluded.description, updated_at=excluded.updated_at''',
         [
           entry.series.id.value,
           entry.series.title,
           entry.series.author,
           entry.series.coverUri?.toString(),
           entry.series.description,
+          entry.series.createdAt.toUtc().toIso8601String(),
+          entry.series.updatedAt.toUtc().toIso8601String(),
         ],
       );
       _database.execute(
         '''INSERT INTO publications
-             (id, series_id, title, format, page_count, imported_at, file_path)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET series_id=excluded.series_id,
-             title=excluded.title, format=excluded.format,
-             page_count=excluded.page_count, file_path=excluded.file_path''',
+        (id, series_id, type, title, sort_order, number, release_date, cover_uri)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET series_id=excluded.series_id, type=excluded.type,
+          title=excluded.title, sort_order=excluded.sort_order, number=excluded.number,
+          release_date=excluded.release_date, cover_uri=excluded.cover_uri''',
         [
-          entry.publication.id.value,
-          entry.publication.seriesId.value,
-          entry.publication.title,
-          entry.publication.format.name,
-          entry.publication.pageCount,
-          entry.publication.importedAt.toUtc().toIso8601String(),
-          entry.publication.filePath,
+          id,
+          publication.seriesId.value,
+          publication.type.name,
+          publication.title,
+          publication.sortOrder,
+          publication.number,
+          publication.releaseDate?.toUtc().toIso8601String(),
+          publication.coverUri?.toString(),
         ],
       );
+      _database.execute(
+        '''INSERT INTO documents
+        (id, format, title, page_count, fingerprint, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET format=excluded.format, title=excluded.title,
+          page_count=excluded.page_count,
+          fingerprint=COALESCE(excluded.fingerprint, documents.fingerprint),
+          updated_at=excluded.updated_at''',
+        [
+          documentId,
+          document.format.name,
+          document.title ?? publication.title,
+          document.pageCount,
+          document.fingerprint,
+          importedAt,
+          document.updatedAt.toUtc().toIso8601String(),
+        ],
+      );
+      _database.execute(
+        '''INSERT INTO publication_documents (publication_id, document_id)
+        VALUES (?, ?) ON CONFLICT(publication_id, document_id) DO NOTHING''',
+        [id, documentId],
+      );
+      final pages = entry.documentPages.isNotEmpty
+          ? entry.documentPages
+          : document.pages;
+      if (pages.isNotEmpty) {
+        _replaceDocumentPages(DocumentId(documentId), pages);
+      }
+      if (entry.replica case final replica?) {
+        _database.execute(
+          '''INSERT INTO document_replicas
+          (id, document_id, source_id, location, kind, availability, fingerprint, cached_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET location=excluded.location, availability=excluded.availability, updated_at=excluded.updated_at''',
+          [
+            replica.id.value,
+            documentId,
+            replica.sourceId.value,
+            replica.location,
+            replica.kind.name,
+            replica.availability.name,
+            replica.fingerprint,
+            replica.cachedAt?.toUtc().toIso8601String(),
+            replica.updatedAt.toUtc().toIso8601String(),
+          ],
+        );
+      }
       if (entry.progress case final progress?) updateProgress(progress);
       _database.execute('COMMIT');
     } catch (_) {
@@ -121,16 +332,18 @@ class SqliteLibraryCatalog implements LibraryCatalog {
   }
 
   @override
-  void updateProgress(ReadingProgress progress) {
+  void updateProgress(DocumentProgress progress) {
     _database.execute(
-      '''INSERT INTO reading_progress (publication_id, page_index, updated_at)
-         VALUES (?, ?, ?)
-         ON CONFLICT(publication_id) DO UPDATE SET
-           page_index=excluded.page_index, updated_at=excluded.updated_at''',
+      '''INSERT INTO reading_progress (document_id, page_id, page_index, updated_at, completed)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(document_id) DO UPDATE SET page_id=excluded.page_id,
+        page_index=excluded.page_index, updated_at=excluded.updated_at, completed=excluded.completed''',
       [
-        progress.publicationId.value,
+        progress.documentId.value,
+        progress.pageId?.value,
         progress.pageIndex,
         progress.updatedAt.toUtc().toIso8601String(),
+        progress.completed ? 1 : 0,
       ],
     );
   }
@@ -139,4 +352,25 @@ class SqliteLibraryCatalog implements LibraryCatalog {
 
   static Uri? _uriOrNull(String? value) =>
       value == null ? null : Uri.tryParse(value);
+  static DateTime? _dateOrNull(String? value) =>
+      value == null ? null : DateTime.tryParse(value);
+
+  List<DocumentPage> _pagesForDocument(String documentId) => [
+    for (final row in _database.select(
+      '''SELECT * FROM document_pages WHERE document_id = ?
+      AND locator_json IS NOT NULL ORDER BY page_index''',
+      [documentId],
+    ))
+      DocumentPage(
+        id: PageId(row['page_id'] as String),
+        pageIndex: row['page_index'] as int,
+        sourceName: row['source_name'] as String,
+        fingerprint: row['fingerprint'] as String?,
+        locator: SourcePageLocator.fromJson(
+          Map<String, Object?>.from(
+            jsonDecode(row['locator_json'] as String) as Map,
+          ),
+        ),
+      ),
+  ];
 }

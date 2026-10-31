@@ -1,0 +1,40 @@
+name: ComicNotes quality
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  dart:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.4'
+      - run: flutter pub get
+      - run: >-
+          dart format --output=none --set-exit-if-changed
+          packages/comicnotes_core/lib packages/comicnotes_core/test
+          packages/comicnotes_sources/lib packages/comicnotes_sources/test
+          packages/comicnotes_annotations/lib packages/comicnotes_annotations/test
+          packages/comicnotes_library/lib packages/comicnotes_library/test
+          packages/comicnotes_documents/lib packages/comicnotes_documents/test
+          packages/comicnotes_database/lib packages/comicnotes_database/test
+          packages/comicnotes_reader/lib packages/comicnotes_reader/test
+          packages/comicnotes_design/lib
+          apps/comicnotes/lib apps/comicnotes/test
+      - run: >-
+          flutter analyze
+          packages/comicnotes_core packages/comicnotes_sources
+          packages/comicnotes_annotations packages/comicnotes_library
+          packages/comicnotes_documents packages/comicnotes_database
+          packages/comicnotes_reader packages/comicnotes_design apps/comicnotes
+      - run: |
+          for package in core sources annotations library documents database; do
+            (cd packages/comicnotes_$package && dart test)
+          done
+      - run: flutter test packages/comicnotes_reader
+      - run: flutter test apps/comicnotes
+      - run: flutter build macos --debug
+        working-directory: apps/comicnotes

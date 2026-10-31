@@ -1,4 +1,5 @@
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:image/image.dart' as img;
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
@@ -131,8 +132,19 @@ class _TestDocument implements ComicDocument {
   _TestDocument(int count)
     : pages = List.generate(
         count,
-        (index) =>
-            ComicPage(index: index, name: 'page${index + 1}.png', size: 68),
+        (index) => ComicPage(
+          id: PageId('page-${index + 1}'),
+          index: index,
+          name: 'page${index + 1}.png',
+          size: 68,
+          locator: SourcePageLocator(
+            entryName: 'page${index + 1}.png',
+            entryOccurrence: 0,
+            archiveOrder: index,
+            uncompressedSize: 68,
+            crc32: 0,
+          ),
+        ),
       );
 
   static final _png = Uint8List.fromList(
@@ -141,7 +153,27 @@ class _TestDocument implements ComicDocument {
   final List<int> readPages = [];
 
   @override
-  String get path => 'memory.cbz';
+  DocumentId get id => const DocumentId('memory-document');
+
+  @override
+  String get fingerprint => 'memory-fingerprint';
+
+  @override
+  List<DocumentPage> get documentPages => [
+    for (final page in pages)
+      DocumentPage(
+        id: page.id,
+        pageIndex: page.index,
+        sourceName: page.name,
+        locator: page.locator,
+      ),
+  ];
+
+  @override
+  int get pageCount => pages.length;
+
+  @override
+  ComicPage pageAt(int index) => pages[index];
 
   @override
   final List<ComicPage> pages;

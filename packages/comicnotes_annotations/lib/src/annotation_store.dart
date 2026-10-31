@@ -1,9 +1,12 @@
 import 'annotation.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
 
 abstract interface class AnnotationStore {
-  List<Annotation> forPublication(String publicationId);
+  List<Annotation> forPublication(Object publicationId);
+  List<Annotation> forDocument(Object documentId);
+  List<Annotation> forPage(Object documentId, Object pageId);
   void save(Annotation annotation);
-  void delete(String annotationId);
+  void delete(Object annotationId);
 }
 
 class MemoryAnnotationStore implements AnnotationStore {
@@ -13,11 +16,31 @@ class MemoryAnnotationStore implements AnnotationStore {
   final List<Annotation> _annotations;
 
   @override
-  List<Annotation> forPublication(String publicationId) => List.unmodifiable(
+  List<Annotation> forPublication(Object publicationId) => List.unmodifiable(
     _annotations.where(
-      (annotation) => annotation.publicationId == publicationId,
+      (annotation) =>
+          annotation.publicationId?.value ==
+          asPublicationId(publicationId).value,
     ),
   );
+
+  @override
+  List<Annotation> forDocument(Object documentId) => List.unmodifiable(
+    _annotations.where(
+      (annotation) =>
+          annotation.documentId.value == asDocumentId(documentId).value,
+    ),
+  );
+
+  @override
+  List<Annotation> forPage(Object documentId, Object pageId) =>
+      List.unmodifiable(
+        _annotations.where(
+          (annotation) =>
+              annotation.documentId == asDocumentId(documentId) &&
+              annotation.pageId == asPageId(pageId),
+        ),
+      );
 
   @override
   void save(Annotation annotation) {
@@ -26,7 +49,9 @@ class MemoryAnnotationStore implements AnnotationStore {
   }
 
   @override
-  void delete(String annotationId) {
-    _annotations.removeWhere((annotation) => annotation.id == annotationId);
+  void delete(Object annotationId) {
+    _annotations.removeWhere(
+      (annotation) => annotation.id == asAnnotationId(annotationId),
+    );
   }
 }

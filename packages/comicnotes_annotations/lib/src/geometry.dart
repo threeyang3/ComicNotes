@@ -28,6 +28,17 @@ class NormalizedRect {
   final double right;
   final double bottom;
 
+  @override
+  bool operator ==(Object other) =>
+      other is NormalizedRect &&
+      other.left == left &&
+      other.top == top &&
+      other.right == right &&
+      other.bottom == bottom;
+
+  @override
+  int get hashCode => Object.hash(left, top, right, bottom);
+
   static NormalizedRect? between(NormalizedPoint start, NormalizedPoint end) {
     final left = math.min(start.x, end.x).clamp(0.0, 1.0);
     final top = math.min(start.y, end.y).clamp(0.0, 1.0);

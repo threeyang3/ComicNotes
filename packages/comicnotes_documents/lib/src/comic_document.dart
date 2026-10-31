@@ -1,22 +1,46 @@
+import 'dart:async';
 import 'dart:typed_data';
 
-abstract interface class ComicDocument {
-  String get path;
+import 'package:comicnotes_core/comicnotes_core.dart';
+
+abstract class ComicDocument {
+  DocumentId get id;
+  String get fingerprint;
+  int get pageCount => pages.length;
+  ComicPage pageAt(int index) => pages[index];
   List<ComicPage> get pages;
+  List<DocumentPage> get documentPages;
   Future<Uint8List> readPage(int index);
-  void close();
+  FutureOr<void> close();
+}
+
+class ImportedComicDocument {
+  const ImportedComicDocument({
+    required this.document,
+    required this.replicaLocation,
+  });
+
+  final ComicDocument document;
+  final String replicaLocation;
 }
 
 class ComicPage {
   const ComicPage({
+    required this.id,
     required this.index,
-    required this.name,
+    required this.locator,
+    String? sourceName,
+    String? name,
     required this.size,
-  });
+  }) : sourceName = sourceName ?? name ?? 'page-$index';
 
+  final PageId id;
   final int index;
-  final String name;
+  final SourcePageLocator locator;
+  final String sourceName;
   final int size;
+
+  String get name => sourceName;
 }
 
 class ComicDocumentException implements Exception {
@@ -26,4 +50,14 @@ class ComicDocumentException implements Exception {
 
   @override
   String toString() => 'ComicDocumentException: $message';
+}
+
+class ComicDocumentFingerprintMismatch extends ComicDocumentException {
+  const ComicDocumentFingerprintMismatch({
+    required this.expected,
+    required this.actual,
+  }) : super('The CBZ source changed since it was added to the library');
+
+  final String expected;
+  final String actual;
 }

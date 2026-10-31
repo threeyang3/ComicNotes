@@ -2,11 +2,17 @@ name: comicnotes_documents
 description: Local comic document inspection and page access for ComicNotes.
 publish_to: 'none'
 version: 0.1.0
+resolution: workspace
 environment:
   sdk: '>=3.8.0 <4.0.0'
 
 dependencies:
+  comicnotes_core:
+    path: ../comicnotes_core
+  comicnotes_sources:
+    path: ../comicnotes_sources
   archive: ^4.2.0
+  crypto: ^3.0.3
   path: ^1.9.0
 
 dev_dependencies:

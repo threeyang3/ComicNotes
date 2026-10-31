@@ -3,6 +3,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:path/path.dart' as p;
 
 import 'comic_document.dart';
@@ -15,31 +18,41 @@ import 'comic_document.dart';
 /// library.
 class CbzDocument implements ComicDocument {
   CbzDocument._({
-    required String path,
-    required RandomAccessFile file,
+    required RandomAccessDataSource source,
+    required this.id,
+    required this.fingerprint,
     required List<_ZipEntry> pageEntries,
-  }) : _path = path,
-       _file = file,
+    required List<PageId> pageIds,
+  }) : _source = source,
        _pageEntries = List.unmodifiable(pageEntries),
        _pages = List.unmodifiable([
          for (var index = 0; index < pageEntries.length; index++)
            ComicPage(
+             id: pageIds[index],
              index: index,
              name: pageEntries[index].name,
              size: pageEntries[index].uncompressedSize,
+             locator: pageEntries[index].locator,
            ),
        ]);
 
-  final String _path;
-  final RandomAccessFile _file;
+  final RandomAccessDataSource _source;
+  @override
+  final DocumentId id;
+  @override
+  final String fingerprint;
   final List<_ZipEntry> _pageEntries;
   final List<ComicPage> _pages;
   bool _closed = false;
   Future<void> _readQueue = Future<void>.value();
 
-  static Future<CbzDocument> open(String path) async {
-    final source = File(path);
-    if (!await source.exists()) {
+  static Future<CbzDocument> open(
+    String path, {
+    required DocumentId id,
+    List<DocumentPage> pageMap = const [],
+    String? expectedFingerprint,
+  }) async {
+    if (!await File(path).exists()) {
       throw ComicDocumentException('File does not exist: $path');
     }
     if (p.extension(path).toLowerCase() != '.cbz') {
@@ -48,10 +61,43 @@ class CbzDocument implements ComicDocument {
       );
     }
 
-    RandomAccessFile? file;
+    final source = await LocalFileDataSource.open(path);
     try {
-      file = await source.open();
-      final entries = await _readEntries(file);
+      return await openSource(
+        source,
+        id: id,
+        pageMap: pageMap,
+        expectedFingerprint: expectedFingerprint,
+      );
+    } catch (_) {
+      await source.close();
+      rethrow;
+    }
+  }
+
+  static Future<CbzDocument> openSource(
+    RandomAccessDataSource source, {
+    required DocumentId id,
+    List<DocumentPage> pageMap = const [],
+    String? expectedFingerprint,
+  }) async {
+    try {
+      final entries = await _readEntries(source);
+      final occurrences = <String, int>{};
+      for (final entry in entries) {
+        final occurrence = occurrences.update(
+          entry.name,
+          (value) => value + 1,
+          ifAbsent: () => 0,
+        );
+        entry.locator = SourcePageLocator(
+          entryName: entry.name,
+          entryOccurrence: occurrence,
+          archiveOrder: entry.archiveOrder,
+          uncompressedSize: entry.uncompressedSize,
+          crc32: entry.crc32,
+        );
+      }
       final pages =
           entries
               .where((entry) => !entry.isDirectory && !entry.isSymbolicLink)
@@ -61,26 +107,56 @@ class CbzDocument implements ComicDocument {
                 ),
               )
               .toList()
-            ..sort((a, b) => _naturalCompare(a.name, b.name));
+            ..sort((a, b) {
+              final compared = _naturalCompare(a.name, b.name);
+              return compared == 0
+                  ? a.archiveOrder.compareTo(b.archiveOrder)
+                  : compared;
+            });
       if (pages.isEmpty) {
         throw const ComicDocumentException(
           'The CBZ archive contains no comic pages',
         );
       }
-      return CbzDocument._(path: path, file: file, pageEntries: pages);
-    } on ComicDocumentException {
-      await file?.close();
-      rethrow;
+      final actualFingerprint = _fingerprint(pages);
+      if (expectedFingerprint != null &&
+          expectedFingerprint != actualFingerprint) {
+        throw ComicDocumentFingerprintMismatch(
+          expected: expectedFingerprint,
+          actual: actualFingerprint,
+        );
+      }
+      final persisted = _pageIdsByMatchSignature(pageMap);
+      final matchOccurrences = <String, int>{};
+      final pageIds = <PageId>[];
+      for (final page in pages) {
+        final duplicateOccurrence = matchOccurrences.update(
+          page.locator.matchBaseKey,
+          (value) => value + 1,
+          ifAbsent: () => 0,
+        );
+        final key = _pageMatchSignature(page.locator, duplicateOccurrence).key;
+        pageIds.add(persisted[key] ?? PageId(generateUuidV4()));
+      }
+      return CbzDocument._(
+        source: source,
+        id: id,
+        fingerprint: actualFingerprint,
+        pageEntries: pages,
+        pageIds: pageIds,
+      );
     } catch (error) {
-      await file?.close();
+      await source.close();
+      if (error is ComicDocumentException) rethrow;
       throw ComicDocumentException('Could not read CBZ archive: $error');
     }
   }
 
-  static Future<CbzDocument> importCopy(
+  static Future<ImportedComicDocument> importCopy(
     String sourcePath,
-    String managedDirectory,
-  ) async {
+    String managedDirectory, {
+    required DocumentId id,
+  }) async {
     if (p.extension(sourcePath).toLowerCase() != '.cbz') {
       throw const ComicDocumentException('Choose a .cbz comic archive');
     }
@@ -98,7 +174,10 @@ class CbzDocument implements ComicDocument {
     );
     await source.copy(copyPath);
     try {
-      return await open(copyPath);
+      return ImportedComicDocument(
+        document: await open(copyPath, id: id),
+        replicaLocation: copyPath,
+      );
     } catch (_) {
       await File(copyPath).delete();
       rethrow;
@@ -106,10 +185,24 @@ class CbzDocument implements ComicDocument {
   }
 
   @override
-  String get path => _path;
+  int get pageCount => _pages.length;
+
+  @override
+  ComicPage pageAt(int index) => _pages[index];
 
   @override
   List<ComicPage> get pages => _pages;
+
+  @override
+  List<DocumentPage> get documentPages => [
+    for (final page in _pages)
+      DocumentPage(
+        id: page.id,
+        pageIndex: page.index,
+        sourceName: page.name,
+        locator: page.locator,
+      ),
+  ];
 
   @override
   Future<Uint8List> readPage(int index) async {
@@ -126,18 +219,33 @@ class CbzDocument implements ComicDocument {
   Future<Uint8List> _readPage(int index) async {
     final entry = _pageEntries[index];
     try {
-      await _file.setPosition(entry.localHeaderOffset);
-      final localHeader = await _readExact(_file, 30);
+      if ((entry.flags & 1) != 0) {
+        throw const ComicDocumentException(
+          'Encrypted CBZ entries are unsupported',
+        );
+      }
+      final localHeader = await _readExact(
+        _source,
+        entry.localHeaderOffset,
+        30,
+      );
       if (_u32(localHeader, 0) != _localFileHeaderSignature) {
         throw const ComicDocumentException('Invalid CBZ local file header');
       }
       final nameLength = _u16(localHeader, 26);
       final extraLength = _u16(localHeader, 28);
-      await _skip(_file, nameLength + extraLength);
-      final compressed = await _readExact(_file, entry.compressedSize);
+      final compressed = await _readExact(
+        _source,
+        entry.localHeaderOffset + 30 + nameLength + extraLength,
+        entry.compressedSize,
+      );
       final bytes = switch (entry.compressionMethod) {
         0 => Uint8List.fromList(compressed),
-        8 => ZLibDecoder().decodeBytes(compressed, raw: true),
+        8 => ZLibDecoder().decodeBytes(
+          compressed,
+          raw: true,
+          maxOutputSize: entry.uncompressedSize,
+        ),
         _ => throw ComicDocumentException(
           'Unsupported ZIP compression method ${entry.compressionMethod}',
         ),
@@ -149,6 +257,11 @@ class CbzDocument implements ComicDocument {
           bytes.length != entry.uncompressedSize) {
         throw ComicDocumentException('Page ${entry.name} has an invalid size');
       }
+      if (_crc32(bytes) != entry.crc32) {
+        throw ComicDocumentException(
+          'Page ${entry.name} failed CRC validation',
+        );
+      }
       return bytes;
     } on ComicDocumentException {
       rethrow;
@@ -158,10 +271,10 @@ class CbzDocument implements ComicDocument {
   }
 
   @override
-  void close() {
+  Future<void> close() async {
     if (_closed) return;
     _closed = true;
-    _file.closeSync();
+    await _source.close();
   }
 
   static const _imageExtensions = {
@@ -181,13 +294,14 @@ class CbzDocument implements ComicDocument {
   static const _maxEntries = 1_000_000;
   static const _maxPageSize = 256 * 1024 * 1024;
 
-  static Future<List<_ZipEntry>> _readEntries(RandomAccessFile file) async {
-    final length = await file.length();
+  static Future<List<_ZipEntry>> _readEntries(
+    RandomAccessDataSource source,
+  ) async {
+    final length = await source.length();
     if (length < 22) throw const ComicDocumentException('Invalid CBZ archive');
     final tailLength = length < 22 + 65535 ? length : 22 + 65535;
     final tailOffset = length - tailLength;
-    await file.setPosition(tailOffset);
-    final tail = await _readExact(file, tailLength);
+    final tail = await _readExact(source, tailOffset, tailLength);
     var eocd = -1;
     for (var i = tail.length - 22; i >= 0; i--) {
       if (_u32(tail, i) == _endOfCentralDirectorySignature &&
@@ -211,14 +325,12 @@ class CbzDocument implements ComicDocument {
       if (locatorOffset < 0) {
         throw const ComicDocumentException('Invalid ZIP64 locator position');
       }
-      await file.setPosition(locatorOffset);
-      final locator = await _readExact(file, 20);
+      final locator = await _readExact(source, locatorOffset, 20);
       if (_u32(locator, 0) != _zip64LocatorSignature) {
         throw const ComicDocumentException('ZIP64 locator not found');
       }
       final zip64Offset = _u64(locator, 8);
-      await file.setPosition(zip64Offset);
-      final header = await _readExact(file, 56);
+      final header = await _readExact(source, zip64Offset, 56);
       if (_u32(header, 0) != _zip64EndOfCentralDirectorySignature) {
         throw const ComicDocumentException('ZIP64 end record not found');
       }
@@ -232,8 +344,7 @@ class CbzDocument implements ComicDocument {
         directorySize > length - directoryOffset) {
       throw const ComicDocumentException('CBZ central directory is too large');
     }
-    await file.setPosition(directoryOffset);
-    final directory = await _readExact(file, directorySize);
+    final directory = await _readExact(source, directoryOffset, directorySize);
     final entries = <_ZipEntry>[];
     var offset = 0;
     for (var i = 0; i < entryCount; i++) {
@@ -280,7 +391,10 @@ class CbzDocument implements ComicDocument {
       entries.add(
         _ZipEntry(
           name: _decodeName(nameBytes, flags),
+          archiveOrder: i,
+          flags: flags,
           compressionMethod: method,
+          crc32: _u32(directory, offset + 16),
           compressedSize: compressedSize,
           uncompressedSize: uncompressedSize,
           localHeaderOffset: localHeaderOffset,
@@ -338,22 +452,23 @@ class CbzDocument implements ComicDocument {
     return latin1.decode(bytes);
   }
 
-  static Future<Uint8List> _readExact(RandomAccessFile file, int length) async {
+  static Future<Uint8List> _readExact(
+    RandomAccessDataSource source,
+    int offset,
+    int length,
+  ) async {
     if (length < 0) throw const ComicDocumentException('Invalid ZIP length');
+    if (offset < 0) throw const ComicDocumentException('Invalid ZIP offset');
     final result = Uint8List(length);
-    var offset = 0;
-    while (offset < length) {
-      final chunk = await file.read(length - offset);
+    var cursor = 0;
+    while (cursor < length) {
+      final chunk = await source.read(offset + cursor, length - cursor);
       if (chunk.isEmpty)
         throw const ComicDocumentException('Unexpected end of CBZ file');
-      result.setRange(offset, offset + chunk.length, chunk);
-      offset += chunk.length;
+      result.setRange(cursor, cursor + chunk.length, chunk);
+      cursor += chunk.length;
     }
     return result;
-  }
-
-  static Future<void> _skip(RandomAccessFile file, int length) async {
-    await file.setPosition(await file.position() + length);
   }
 
   static int _u16(List<int> bytes, int offset) =>
@@ -366,6 +481,17 @@ class CbzDocument implements ComicDocument {
     var value = 0;
     for (var i = 7; i >= 0; i--) value = (value << 8) | bytes[offset + i];
     return value;
+  }
+
+  static int _crc32(List<int> bytes) {
+    var crc = 0xffffffff;
+    for (final byte in bytes) {
+      crc ^= byte;
+      for (var bit = 0; bit < 8; bit++) {
+        crc = (crc & 1) == 1 ? (crc >> 1) ^ 0xedb88320 : crc >> 1;
+      }
+    }
+    return (crc ^ 0xffffffff) & 0xffffffff;
   }
 
   static int _naturalCompare(String left, String right) {
@@ -386,12 +512,63 @@ class CbzDocument implements ComicDocument {
       .allMatches(value.toLowerCase())
       .map((match) => int.tryParse(match.group(0)!) ?? match.group(0)!)
       .toList();
+
+  static String _fingerprint(List<_ZipEntry> entries) {
+    final metadata = BytesBuilder(copy: false);
+    for (final entry in entries) {
+      metadata
+        ..add(utf8.encode(entry.name))
+        ..addByte(0)
+        ..add(_littleEndian32(entry.uncompressedSize))
+        ..add(_littleEndian32(entry.crc32));
+    }
+    return crypto.sha256.convert(metadata.takeBytes()).toString();
+  }
+
+  static Map<String, PageId> _pageIdsByMatchSignature(
+    List<DocumentPage> pages,
+  ) {
+    final result = <String, PageId>{};
+    final occurrences = <String, int>{};
+    final orderedPages = [...pages]
+      ..sort((a, b) => a.pageIndex.compareTo(b.pageIndex));
+    for (final page in orderedPages) {
+      final locator = page.locator;
+      final duplicateOccurrence = occurrences.update(
+        locator.matchBaseKey,
+        (value) => value + 1,
+        ifAbsent: () => 0,
+      );
+      result[_pageMatchSignature(locator, duplicateOccurrence).key] = page.id;
+    }
+    return result;
+  }
+
+  static PageMatchSignature _pageMatchSignature(
+    SourcePageLocator locator,
+    int duplicateOccurrence,
+  ) => PageMatchSignature(
+    entryName: locator.entryName,
+    uncompressedSize: locator.uncompressedSize,
+    crc32: locator.crc32,
+    duplicateOccurrence: duplicateOccurrence,
+  );
+
+  static List<int> _littleEndian32(int value) => [
+    value & 0xff,
+    (value >> 8) & 0xff,
+    (value >> 16) & 0xff,
+    (value >> 24) & 0xff,
+  ];
 }
 
 class _ZipEntry {
-  const _ZipEntry({
+  _ZipEntry({
     required this.name,
+    required this.archiveOrder,
+    required this.flags,
     required this.compressionMethod,
+    required this.crc32,
     required this.compressedSize,
     required this.uncompressedSize,
     required this.localHeaderOffset,
@@ -399,11 +576,15 @@ class _ZipEntry {
   });
 
   final String name;
+  final int archiveOrder;
+  final int flags;
   final int compressionMethod;
   final int compressedSize;
   final int uncompressedSize;
   final int localHeaderOffset;
   final int externalAttributes;
+  final int crc32;
+  late SourcePageLocator locator;
 
   bool get isDirectory =>
       name.endsWith('/') || (externalAttributes & 0x10) != 0;

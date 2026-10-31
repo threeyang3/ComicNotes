@@ -1,0 +1,74 @@
+import 'package:comicnotes_core/comicnotes_core.dart';
+
+enum ReadingDirection { ltr, rtl }
+
+enum ReaderPageMode { single, double }
+
+class ReaderPosition {
+  const ReaderPosition(this.pageIndex, {this.half = 0})
+    : assert(pageIndex >= 0),
+      assert(half == 0 || half == 1);
+  final int pageIndex;
+  final int half;
+}
+
+class ReaderLayoutEngine {
+  const ReaderLayoutEngine({
+    this.direction = ReadingDirection.ltr,
+    this.mode = ReaderPageMode.single,
+  });
+  final ReadingDirection direction;
+  final ReaderPageMode mode;
+
+  List<PageReference> pagesFor(
+    List<PageReference> pages,
+    ReaderPosition position,
+  ) {
+    if (mode == ReaderPageMode.single || pages.length < 2) {
+      return [pages[position.pageIndex]];
+    }
+    // Keep the first page as a cover, then pair the remaining pages.
+    if (position.pageIndex == 0) return [pages.first];
+    final start = position.pageIndex.isEven
+        ? position.pageIndex - 1
+        : position.pageIndex;
+    final pair = [pages[start]];
+    if (start + 1 < pages.length) pair.add(pages[start + 1]);
+    return direction == ReadingDirection.rtl ? pair.reversed.toList() : pair;
+  }
+
+  int displayCount(int pageCount) {
+    if (mode == ReaderPageMode.single || pageCount < 2) return pageCount;
+    return 1 + (pageCount ~/ 2);
+  }
+
+  int pageAtPosition(int position) {
+    if (mode == ReaderPageMode.single || position == 0) return position;
+    return 1 + (position - 1) * 2;
+  }
+
+  int positionForPage(int pageIndex) {
+    if (mode == ReaderPageMode.single || pageIndex == 0) return pageIndex;
+    return (pageIndex + 1) ~/ 2;
+  }
+
+  ReaderPosition next(ReaderPosition position, int pageCount) {
+    if (mode == ReaderPageMode.single) {
+      return ReaderPosition((position.pageIndex + 1).clamp(0, pageCount - 1));
+    }
+    final nextPosition = position.pageIndex == 0
+        ? 1
+        : positionForPage(position.pageIndex) + 1;
+    final boundedPosition = nextPosition.clamp(0, displayCount(pageCount) - 1);
+    return ReaderPosition(pageAtPosition(boundedPosition));
+  }
+
+  ReaderPosition previous(ReaderPosition position) {
+    if (mode == ReaderPageMode.single) {
+      return ReaderPosition((position.pageIndex - 1).clamp(0, 0x7fffffff));
+    }
+    final currentPosition = positionForPage(position.pageIndex);
+    if (currentPosition == 0) return const ReaderPosition(0);
+    return ReaderPosition(pageAtPosition(currentPosition - 1));
+  }
+}

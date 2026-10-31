@@ -47,6 +47,18 @@ Reader 也没有批量预取所有页面的逻辑。
   选区会在显示半页与原始整页坐标之间转换。页面和批注按原始页索引关联，双页模式
   不会复制批注数据；连续流和邻页使用惰性读取。
 
+### F0.6 CBZ 随机读取复测（2026-10-31）
+
+对同一份 156 MiB / 198 页样本运行 `packages/comicnotes_documents/tool/inspect_cbz.dart`：
+索引阶段读取 83,180 字节；再读取第一页后累计读取 1,318,451 字节，第一页解压后
+1,270,663 字节。页面顺序仍为 `001.jpg` 到 `197.jpg`。索引和首屏只请求了文件中
+约 0.8% 的数据，直接确认没有顺序读取或解压整本 CBZ。
+
+同一 `/usr/bin/time -l dart run` 测量中，旧提交 `bdc0053` 最大 RSS 为
+253,984,768 字节，新实现最大 RSS 为 255,787,008 字节。该指标没有显示进程 RSS
+下降，因此不作为内存改善的证据；Dart/Flutter 工具运行时占用使这次单进程对比无法
+分离应用运行时基线。随机读取字节计数才是本次确认 CBZ 压缩内容没有整体驻留的依据。
+
 Reader、app widget 测试和 `flutter analyze` 均已通过。`flutter build macos --release`
 在 Flutter 3.41.4 的 `release_unpack_macos` 阶段误判 universal FlutterMacOS 架构
 （`lipo` 同时报告 `x86_64 arm64`），因此本轮没有得到可运行的 release 包或 idle CPU 结论。
