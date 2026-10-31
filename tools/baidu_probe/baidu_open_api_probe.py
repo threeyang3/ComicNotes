@@ -18,6 +18,7 @@ from typing import Any
 
 
 META_URL = "https://pan.baidu.com/rest/2.0/xpan/multimedia"
+FILE_LIST_URL = "https://pan.baidu.com/rest/2.0/xpan/file"
 TOKEN_URL = "https://openapi.baidu.com/oauth/2.0/token"
 DEVICE_CODE_URL = "https://openapi.baidu.com/oauth/2.0/device/code"
 USER_AGENT = "pan.baidu.com"
@@ -226,6 +227,30 @@ def fetch_meta(access_token: str, fsid: str) -> dict[str, Any]:
     return entries[0]
 
 
+def fetch_list(access_token: str, directory: str) -> list[dict[str, Any]]:
+    payload = json_request(
+        FILE_LIST_URL,
+        params={
+            "method": "list",
+            "access_token": access_token,
+            "dir": directory,
+        },
+    )
+    if payload.get("errno") not in (None, 0):
+        raise RuntimeError(f"file list failed with errno={payload['errno']}")
+    entries = payload.get("list", [])
+    return [
+        {
+            "fsid": entry.get("fsid", entry.get("fs_id")),
+            "name": entry.get("filename", entry.get("server_filename")),
+            "isdir": entry.get("isdir", 0),
+            "size": entry.get("size"),
+            "path": entry.get("path"),
+        }
+        for entry in entries
+    ]
+
+
 def safe_url(url: str, *, include_path: bool = False) -> dict[str, str]:
     parsed = urllib.parse.urlsplit(url)
     result = {"scheme": parsed.scheme, "host": parsed.netloc}
@@ -313,6 +338,7 @@ def main() -> int:
     parser.add_argument("--refresh", action="store_true")
     parser.add_argument("--device-auth", action="store_true")
     parser.add_argument("--scope", default="basic,netdisk")
+    parser.add_argument("--list-dir", help="list a Baidu directory and show fsids")
     parser.add_argument(
         "--token-file",
         help="local 0600 token file outside the repository",
@@ -331,6 +357,7 @@ def main() -> int:
         access_token = os.environ.get("BAIDU_ACCESS_TOKEN")
         token_file = Path(args.token_file).expanduser() if args.token_file else None
         stored_token = load_token_file(token_file) if token_file and token_file.exists() else None
+        access_token = access_token or (stored_token or {}).get("access_token")
         if args.device_auth:
             token = device_auth(args.scope)
             output["device_auth_result"] = token_summary(token)
@@ -380,6 +407,9 @@ def main() -> int:
                 output["range_honored"] = bool(range_results) and all(
                     result["range_honored"] for result in range_results
                 )
+        if args.list_dir:
+            access_token = access_token or env("BAIDU_ACCESS_TOKEN")
+            output["list"] = fetch_list(access_token or "", args.list_dir)
         print(json.dumps(output, ensure_ascii=False, indent=2))
         return 0
     except (RuntimeError, ValueError, urllib.error.URLError) as error:

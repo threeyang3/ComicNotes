@@ -26,6 +26,19 @@ Verify refresh-token exchange separately:
 python3 tools/baidu_probe/baidu_open_api_probe.py --refresh
 ```
 
+List a directory and print its file IDs without writing a request URL:
+
+```sh
+python3 tools/baidu_probe/baidu_open_api_probe.py \
+  --refresh \
+  --token-file "$HOME/.config/comicnotes/baidu-token.json" \
+  --list-dir '/动漫/葬送的芙莉莲'
+```
+
+Use the `fsid` of a non-directory CBZ entry from the returned JSON for the
+Range probe. Directory listings contain user file names and paths; keep that
+output local.
+
 For first-time local authorization, set `BAIDU_CLIENT_ID` and
 `BAIDU_CLIENT_SECRET`, then run:
 
