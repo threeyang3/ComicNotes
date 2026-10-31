@@ -1,0 +1,20 @@
+name: comicnotes_application
+description: Application services coordinating ComicNotes documents, replicas, and sources.
+publish_to: 'none'
+version: 0.1.0
+resolution: workspace
+environment:
+  sdk: '>=3.8.0 <4.0.0'
+
+dependencies:
+  comicnotes_core:
+    path: ../comicnotes_core
+  comicnotes_documents:
+    path: ../comicnotes_documents
+  comicnotes_library:
+    path: ../comicnotes_library
+  comicnotes_sources:
+    path: ../comicnotes_sources
+
+dev_dependencies:
+  test: ^1.29.0
