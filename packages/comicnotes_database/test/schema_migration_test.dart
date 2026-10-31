@@ -1,0 +1,59 @@
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:sqlite3/sqlite3.dart';
+import 'package:test/test.dart';
+
+void main() {
+  test('migrates the publication-file schema to documents and replicas', () {
+    final db = sqlite3.openInMemory();
+    db.execute('''CREATE TABLE series (
+      id TEXT PRIMARY KEY, title TEXT NOT NULL, author TEXT, cover_uri TEXT, description TEXT
+    )''');
+    db.execute('''CREATE TABLE publications (
+      id TEXT PRIMARY KEY, series_id TEXT NOT NULL, title TEXT NOT NULL, format TEXT NOT NULL,
+      page_count INTEGER NOT NULL, imported_at TEXT NOT NULL, file_path TEXT
+    )''');
+    db.execute('''CREATE TABLE reading_progress (
+      publication_id TEXT PRIMARY KEY, page_index INTEGER NOT NULL, updated_at TEXT NOT NULL
+    )''');
+    db.execute('''CREATE TABLE annotations (
+      id TEXT PRIMARY KEY, publication_id TEXT NOT NULL, page_index INTEGER NOT NULL,
+      kind TEXT NOT NULL, body TEXT NOT NULL, region_left REAL, region_top REAL,
+      region_right REAL, region_bottom REAL, tags_json TEXT NOT NULL,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    )''');
+    db.execute("INSERT INTO series VALUES ('s', 'Series', NULL, NULL, NULL)");
+    db.execute(
+      "INSERT INTO publications VALUES ('p', 's', 'Vol 1', 'cbz', 10, '2026-01-01T00:00:00Z', '/library/vol.cbz')",
+    );
+    db.execute(
+      "INSERT INTO reading_progress VALUES ('p', 4, '2026-01-02T00:00:00Z')",
+    );
+    db.execute(
+      "INSERT INTO annotations VALUES ('a', 'p', 4, 'pageNote', 'note', NULL, NULL, NULL, NULL, '[]', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z')",
+    );
+
+    migrateComicNotesDatabase(db);
+
+    expect(db.select('PRAGMA user_version').single['user_version'], 2);
+    expect(db.select('SELECT id, format, page_count FROM documents').single, {
+      'id': 'p',
+      'format': 'cbz',
+      'page_count': 10,
+    });
+    expect(
+      db.select('SELECT location FROM document_replicas').single['location'],
+      '/library/vol.cbz',
+    );
+    expect(
+      db.select('SELECT document_id, page_index FROM reading_progress').single,
+      {'document_id': 'p', 'page_index': 4},
+    );
+    expect(db.select('SELECT document_id, page_id FROM annotations').single, {
+      'document_id': 'p',
+      'page_id': 'legacy-4',
+    });
+    migrateComicNotesDatabase(db);
+    expect(db.select('SELECT COUNT(*) AS n FROM documents').single['n'], 1);
+    db.dispose();
+  });
+}

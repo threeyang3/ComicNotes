@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
@@ -37,12 +38,27 @@ void main() {
 
   test('copies a validated CBZ into managed storage', () async {
     final managed = '${temporaryDirectory.path}/managed';
-    final document = await CbzDocument.importCopy(sourcePath, managed);
+    final imported = await CbzDocument.importCopy(sourcePath, managed);
+    final document = imported.document;
     addTearDown(document.close);
 
-    expect(document.path, isNot(sourcePath));
-    expect(await File(document.path).exists(), isTrue);
+    expect(imported.replicaLocation, isNot(sourcePath));
+    expect(await File(imported.replicaLocation).exists(), isTrue);
     expect(document.pages, hasLength(3));
+  });
+
+  test('opens an archive through random access data source only', () async {
+    final bytes = Uint8List.fromList(
+      ZipEncoder().encode(
+        Archive()..addFile(ArchiveFile.bytes('page.png', [4, 5, 6])),
+      ),
+    );
+    final source = _MemoryDataSource(bytes);
+    final document = await CbzDocument.openSource(source);
+
+    expect(await document.readPage(0), [4, 5, 6]);
+    await document.close();
+    expect(source.closed, isTrue);
   });
 
   test('rejects a non-CBZ file before copying', () async {
@@ -54,4 +70,35 @@ void main() {
       throwsA(isA<ComicDocumentException>()),
     );
   });
+}
+
+class _MemoryDataSource implements SynchronousRandomAccessDataSource {
+  _MemoryDataSource(this._bytes);
+  final Uint8List _bytes;
+  bool closed = false;
+
+  @override
+  String get identifier => 'memory.cbz';
+  @override
+  bool get supportsRandomAccess => true;
+  @override
+  int get lengthSync => _bytes.length;
+  @override
+  Future<int> length() async => lengthSync;
+  @override
+  Future<Uint8List> read(int offset, int length) async =>
+      readSync(offset, length);
+  @override
+  Uint8List readSync(int offset, int length) {
+    if (closed) throw StateError('Source closed');
+    if (offset < 0 || length < 0 || offset + length > _bytes.length) {
+      throw RangeError('Invalid source range');
+    }
+    return Uint8List.sublistView(_bytes, offset, offset + length);
+  }
+
+  @override
+  Future<void> close() async {
+    closed = true;
+  }
 }

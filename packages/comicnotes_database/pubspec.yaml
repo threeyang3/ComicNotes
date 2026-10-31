@@ -2,6 +2,7 @@ name: comicnotes_database
 description: SQLite persistence adapters for ComicNotes.
 publish_to: 'none'
 version: 0.1.0
+resolution: workspace
 environment:
   sdk: '>=3.8.0 <4.0.0'
 

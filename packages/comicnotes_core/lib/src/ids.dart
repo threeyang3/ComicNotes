@@ -1,18 +1,78 @@
 import 'package:meta/meta.dart';
 
 @immutable
-class EntityId {
-  const EntityId(this.value)
-    : assert(value != '', 'Entity IDs cannot be empty');
-
+abstract base class ValueId {
+  const ValueId(this.value) : assert(value != '', 'IDs cannot be empty');
   final String value;
 
   @override
-  bool operator ==(Object other) => other is EntityId && other.value == value;
-
+  bool operator ==(Object other) =>
+      other.runtimeType == runtimeType &&
+      other is ValueId &&
+      other.value == value;
   @override
-  int get hashCode => value.hashCode;
-
+  int get hashCode => Object.hash(runtimeType, value);
   @override
   String toString() => value;
 }
+
+@immutable
+final class SeriesId extends ValueId {
+  const SeriesId(super.value);
+}
+
+@immutable
+final class PublicationId extends ValueId {
+  const PublicationId(super.value);
+}
+
+@immutable
+final class DocumentId extends ValueId {
+  const DocumentId(super.value);
+}
+
+@immutable
+final class DocumentReplicaId extends ValueId {
+  const DocumentReplicaId(super.value);
+}
+
+@immutable
+final class PageId extends ValueId {
+  const PageId(super.value);
+}
+
+@immutable
+final class ShelfId extends ValueId {
+  const ShelfId(super.value);
+}
+
+@immutable
+final class SourceId extends ValueId {
+  const SourceId(super.value);
+}
+
+@immutable
+final class AnnotationId extends ValueId {
+  const AnnotationId(super.value);
+}
+
+@Deprecated('Use a domain-specific ID')
+@immutable
+final class EntityId extends ValueId {
+  const EntityId(super.value);
+}
+
+SeriesId asSeriesId(Object id) => id is SeriesId ? id : SeriesId(_idValue(id));
+PublicationId asPublicationId(Object id) =>
+    id is PublicationId ? id : PublicationId(_idValue(id));
+DocumentId asDocumentId(Object id) =>
+    id is DocumentId ? id : DocumentId(_idValue(id));
+DocumentReplicaId asDocumentReplicaId(Object id) =>
+    id is DocumentReplicaId ? id : DocumentReplicaId(_idValue(id));
+PageId asPageId(Object id) => id is PageId ? id : PageId(_idValue(id));
+ShelfId asShelfId(Object id) => id is ShelfId ? id : ShelfId(_idValue(id));
+SourceId asSourceId(Object id) => id is SourceId ? id : SourceId(_idValue(id));
+AnnotationId asAnnotationId(Object id) =>
+    id is AnnotationId ? id : AnnotationId(_idValue(id));
+
+String _idValue(Object id) => id is ValueId ? id.value : id.toString();

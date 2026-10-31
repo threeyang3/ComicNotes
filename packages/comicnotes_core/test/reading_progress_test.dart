@@ -3,8 +3,9 @@ import 'package:test/test.dart';
 
 void main() {
   test('progress fraction is clamped to the document bounds', () {
-    final progress = ReadingProgress(
-      publicationId: const EntityId('one'),
+    final progress = DocumentProgress(
+      documentId: const DocumentId('one'),
+      pageId: const PageId('last'),
       pageIndex: 99,
       updatedAt: DateTime.utc(2026),
     );

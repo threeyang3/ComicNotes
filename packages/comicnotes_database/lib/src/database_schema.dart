@@ -1,0 +1,175 @@
+import 'package:sqlite3/sqlite3.dart';
+
+const comicNotesSchemaVersion = 2;
+
+void migrateComicNotesDatabase(Database database) {
+  final current =
+      database.select('PRAGMA user_version').single['user_version'] as int;
+  if (current > comicNotesSchemaVersion) {
+    throw StateError('Database schema $current is newer than this application');
+  }
+  if (current == comicNotesSchemaVersion) return;
+
+  database.execute('PRAGMA foreign_keys = OFF');
+  database.execute('BEGIN IMMEDIATE');
+  try {
+    if (current == 0) _migrateVersionZero(database);
+    database.execute('PRAGMA user_version = $comicNotesSchemaVersion');
+    database.execute('COMMIT');
+  } catch (_) {
+    database.execute('ROLLBACK');
+    rethrow;
+  } finally {
+    database.execute('PRAGMA foreign_keys = ON');
+  }
+}
+
+void _migrateVersionZero(Database db) {
+  final hasSeries = _tableExists(db, 'series');
+  final hasPublications = _tableExists(db, 'publications');
+  final hasProgress = _tableExists(db, 'reading_progress');
+  final hasAnnotations = _tableExists(db, 'annotations');
+  if (hasSeries) {
+    db.execute('ALTER TABLE series RENAME TO series_v1');
+  }
+  if (hasPublications) {
+    db.execute('ALTER TABLE publications RENAME TO publications_v1');
+  }
+  if (hasProgress) {
+    db.execute('ALTER TABLE reading_progress RENAME TO reading_progress_v1');
+  }
+  if (hasAnnotations) {
+    db.execute('ALTER TABLE annotations RENAME TO annotations_v1');
+  }
+
+  db.execute('''CREATE TABLE series (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, sort_title TEXT, original_title TEXT,
+    author TEXT, cover_uri TEXT, description TEXT,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  )''');
+  db.execute('''CREATE TABLE series_aliases (
+    series_id TEXT NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+    alias TEXT NOT NULL, PRIMARY KEY(series_id, alias)
+  )''');
+  db.execute('''CREATE TABLE publications (
+    id TEXT PRIMARY KEY, series_id TEXT NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+    type TEXT NOT NULL, title TEXT NOT NULL, number INTEGER, sort_order INTEGER NOT NULL,
+    release_date TEXT, cover_uri TEXT
+  )''');
+  db.execute('''CREATE TABLE documents (
+    id TEXT PRIMARY KEY, format TEXT NOT NULL, title TEXT, page_count INTEGER NOT NULL CHECK(page_count > 0),
+    fingerprint TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  )''');
+  db.execute('''CREATE TABLE publication_documents (
+    publication_id TEXT NOT NULL REFERENCES publications(id) ON DELETE CASCADE,
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    sort_order INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(publication_id, document_id)
+  )''');
+  db.execute('''CREATE TABLE document_replicas (
+    id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL, location TEXT NOT NULL, kind TEXT NOT NULL, availability TEXT NOT NULL,
+    fingerprint TEXT, cached_at TEXT, updated_at TEXT NOT NULL, UNIQUE(source_id, location)
+  )''');
+  db.execute('''CREATE TABLE document_pages (
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    page_id TEXT NOT NULL, page_index INTEGER NOT NULL CHECK(page_index >= 0),
+    source_name TEXT NOT NULL, fingerprint TEXT, PRIMARY KEY(document_id, page_id),
+    UNIQUE(document_id, page_index)
+  )''');
+  db.execute('''CREATE TABLE reading_progress (
+    document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    page_id TEXT, page_index INTEGER NOT NULL CHECK(page_index >= 0),
+    updated_at TEXT NOT NULL, completed INTEGER NOT NULL DEFAULT 0 CHECK(completed IN (0,1))
+  )''');
+  db.execute('''CREATE TABLE shelves (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  )''');
+  db.execute('''CREATE TABLE shelf_series (
+    shelf_id TEXT NOT NULL REFERENCES shelves(id) ON DELETE CASCADE,
+    series_id TEXT NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+    sort_order INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(shelf_id, series_id)
+  )''');
+  db.execute('''CREATE TABLE annotations (
+    id TEXT PRIMARY KEY, document_id TEXT,
+    page_id TEXT, publication_id TEXT,
+    page_index INTEGER CHECK(page_index IS NULL OR page_index >= 0), kind TEXT NOT NULL, body TEXT NOT NULL,
+    region_left REAL, region_top REAL, region_right REAL, region_bottom REAL,
+    style_json TEXT NOT NULL, coordinate_space_version INTEGER NOT NULL DEFAULT 1,
+    tags_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    CHECK ((kind = 'region') = (region_left IS NOT NULL))
+  )''');
+  db.execute(
+    'CREATE TABLE annotation_tags (annotation_id TEXT NOT NULL REFERENCES annotations(id) ON DELETE CASCADE, tag TEXT NOT NULL, PRIMARY KEY(annotation_id, tag))',
+  );
+
+  if (hasSeries && hasPublications) {
+    final now = DateTime.now().toUtc().toIso8601String();
+    db.execute(
+      '''INSERT INTO series (id, title, author, cover_uri, description, created_at, updated_at)
+      SELECT id, title, author, cover_uri, description, ?, ? FROM series_v1''',
+      [now, now],
+    );
+    final rows = db.select('SELECT * FROM publications_v1');
+    for (final row in rows) {
+      final id = row['id'] as String;
+      final importedAt = row['imported_at'] as String;
+      final format = row['format'] as String;
+      final pages = row['page_count'] as int;
+      db.execute(
+        '''INSERT INTO publications (id, series_id, type, title, sort_order)
+        VALUES (?, ?, 'volume', ?, 0)''',
+        [id, row['series_id'], row['title']],
+      );
+      db.execute(
+        '''INSERT INTO documents (id, format, title, page_count, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)''',
+        [id, format, row['title'], pages, importedAt, importedAt],
+      );
+      db.execute(
+        'INSERT INTO publication_documents (publication_id, document_id) VALUES (?, ?)',
+        [id, id],
+      );
+      final path = row['file_path'] as String?;
+      if (path != null) {
+        db.execute(
+          '''INSERT INTO document_replicas
+          (id, document_id, source_id, location, kind, availability, updated_at)
+          VALUES (?, ?, 'local', ?, 'managedLocal', 'available', ?)''',
+          ['$id-local', id, path, importedAt],
+        );
+      }
+    }
+    if (hasProgress) {
+      db.execute(
+        '''INSERT INTO reading_progress (document_id, page_index, updated_at)
+        SELECT rp.publication_id, rp.page_index, rp.updated_at FROM reading_progress_v1 rp
+        JOIN documents d ON d.id = rp.publication_id''',
+      );
+    }
+    if (hasAnnotations) {
+      db.execute('''INSERT INTO annotations
+        (id, document_id, page_id, publication_id, page_index, kind, body,
+         region_left, region_top, region_right, region_bottom, style_json,
+         coordinate_space_version, tags_json, created_at, updated_at)
+        SELECT id, publication_id, 'legacy-' || page_index, publication_id, page_index, kind, body,
+          region_left, region_top, region_right, region_bottom, '{"color":4284718749,"strokeWidth":2,"opacity":1}', 1,
+          tags_json, created_at, updated_at FROM annotations_v1''');
+    }
+  }
+  if (hasAnnotations) db.execute('DROP TABLE annotations_v1');
+  if (hasProgress) db.execute('DROP TABLE reading_progress_v1');
+  if (hasPublications) db.execute('DROP TABLE publications_v1');
+  if (hasSeries) db.execute('DROP TABLE series_v1');
+  db.execute(
+    'CREATE INDEX annotations_document_page ON annotations(document_id, page_id)',
+  );
+  db.execute(
+    'CREATE INDEX publications_series_order ON publications(series_id, sort_order)',
+  );
+}
+
+bool _tableExists(Database db, String name) => db.select(
+  "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+  [name],
+).isNotEmpty;

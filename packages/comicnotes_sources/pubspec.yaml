@@ -1,0 +1,14 @@
+name: comicnotes_sources
+description: Random-access storage adapters for ComicNotes documents.
+publish_to: 'none'
+version: 0.1.0
+resolution: workspace
+environment:
+  sdk: '>=3.8.0 <4.0.0'
+
+dependencies:
+  comicnotes_core:
+    path: ../comicnotes_core
+
+dev_dependencies:
+  test: ^1.29.0
