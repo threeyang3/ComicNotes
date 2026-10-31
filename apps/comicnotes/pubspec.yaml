@@ -8,6 +8,8 @@ environment:
   sdk: ^3.11.1
 
 dependencies:
+  comicnotes_source_baidu:
+    path: ../../packages/comicnotes_source_baidu
   comicnotes_annotations:
     path: ../../packages/comicnotes_annotations
   comicnotes_application:
@@ -36,6 +38,8 @@ dependencies:
   sqlite3_flutter_libs: ^0.5.42
 
 dev_dependencies:
+  integration_test:
+    sdk: flutter
   flutter_lints: ^6.0.0
   flutter_test:
     sdk: flutter

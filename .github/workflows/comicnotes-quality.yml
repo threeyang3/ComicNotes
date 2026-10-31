@@ -3,43 +3,72 @@ name: ComicNotes quality
 on:
   push:
     branches: [main]
+    paths: ['apps/comicnotes/**', 'packages/comicnotes_*/**', 'pubspec.*', 'analysis_options.yaml', 'tools/check_comicnotes.sh', 'tools/keychain_smoke/**', '.github/workflows/comicnotes-quality.yml', '!**/*.md']
   pull_request:
+    paths: ['apps/comicnotes/**', 'packages/comicnotes_*/**', 'pubspec.*', 'analysis_options.yaml', 'tools/check_comicnotes.sh', 'tools/keychain_smoke/**', '.github/workflows/comicnotes-quality.yml', '!**/*.md']
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: 'Include macOS build and synthetic Keychain host validation'
+        type: boolean
+        default: false
+
+# Validation only; no deployment/release jobs are cancelled.
+concurrency:
+  group: comicnotes-quality-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.scope.outputs.macos }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          MANUAL_MACOS: ${{ inputs.macos }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT" == workflow_dispatch ]]; then
+            echo "macos=${MANUAL_MACOS:-false}" >> "$GITHUB_OUTPUT"
+          else
+            git diff --name-only "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/comicnotes-changes"
+            if grep -Eq '(^apps/comicnotes/(macos/|integration_test/|lib/platform/)|^tools/keychain_smoke/|(^|/)pubspec\.|^\.github/workflows/comicnotes-quality.yml$)' "$RUNNER_TEMP/comicnotes-changes"; then
+              echo 'macos=true' >> "$GITHUB_OUTPUT"
+            else
+              echo 'macos=false' >> "$GITHUB_OUTPUT"
+            fi
+          fi
   dart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.4'
+          cache: true
+      - run: bash tools/check_comicnotes.sh
+  macos:
+    needs: scope
+    if: needs.scope.outputs.macos == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.41.4'
+          cache: true
+      - uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: pods-${{ runner.os }}-${{ hashFiles('apps/comicnotes/macos/Podfile*', '**/pubspec.yaml', 'pubspec.lock') }}
       - run: flutter pub get
-      - run: >-
-          dart format --output=none --set-exit-if-changed
-          packages/comicnotes_source_baidu/lib packages/comicnotes_source_baidu/test
-          packages/comicnotes_core/lib packages/comicnotes_core/test
-          packages/comicnotes_sources/lib packages/comicnotes_sources/test
-          packages/comicnotes_application/lib packages/comicnotes_application/test
-          packages/comicnotes_annotations/lib packages/comicnotes_annotations/test
-          packages/comicnotes_library/lib packages/comicnotes_library/test
-          packages/comicnotes_documents/lib packages/comicnotes_documents/test
-          packages/comicnotes_database/lib packages/comicnotes_database/test
-          packages/comicnotes_reader/lib packages/comicnotes_reader/test
-          packages/comicnotes_design/lib packages/comicnotes_design/test
-          apps/comicnotes/lib apps/comicnotes/test
-      - run: >-
-          flutter analyze packages/comicnotes_source_baidu
-          packages/comicnotes_core packages/comicnotes_sources
-          packages/comicnotes_application packages/comicnotes_annotations
-          packages/comicnotes_library packages/comicnotes_documents
-          packages/comicnotes_database packages/comicnotes_reader
-          packages/comicnotes_design apps/comicnotes
-      - run: |
-          for package in core sources application annotations library documents database source_baidu; do
-            (cd packages/comicnotes_$package && dart test) || exit 1
-          done
-      - run: flutter test packages/comicnotes_reader
-      - run: flutter test packages/comicnotes_design
-      - run: flutter test apps/comicnotes
       - run: flutter build macos --debug
+        working-directory: apps/comicnotes
+      - run: flutter test integration_test/keychain_smoke_test.dart -d macos --reporter expanded
         working-directory: apps/comicnotes

@@ -19,8 +19,10 @@ class LibraryScreen extends StatefulWidget {
     this.selectCbzPath,
     this.importCbz,
     this.openDocument,
+    this.onAccounts,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
+  final VoidCallback? onAccounts;
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final String? documentsDirectory;
@@ -76,6 +78,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
         .toList();
 
     return Scaffold(
+      floatingActionButton: widget.onAccounts == null
+          ? null
+          : FloatingActionButton.small(
+              tooltip: '来源账号',
+              onPressed: widget.onAccounts,
+              child: const Icon(Icons.manage_accounts),
+            ),
       body: Row(
         children: [
           _LibraryRail(

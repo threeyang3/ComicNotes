@@ -6,6 +6,8 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
 import '../features/library/library_screen.dart';
+import '../features/accounts/account_model.dart';
+import '../features/accounts/account_sheet.dart';
 
 class ComicNotesApp extends StatelessWidget {
   ComicNotesApp({
@@ -16,8 +18,10 @@ class ComicNotesApp extends StatelessWidget {
     this.selectCbzPath,
     this.importCbz,
     this.openDocument,
+    this.accounts,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
+  final AccountModel? accounts;
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final String? documentsDirectory;
@@ -37,13 +41,21 @@ class ComicNotesApp extends StatelessWidget {
     title: 'ComicNotes',
     debugShowCheckedModeBanner: false,
     theme: CNTheme.dark(),
-    home: LibraryScreen(
-      catalog: catalog,
-      annotationStore: annotationStore,
-      documentsDirectory: documentsDirectory,
-      selectCbzPath: selectCbzPath,
-      importCbz: importCbz,
-      openDocument: openDocument,
+    home: Builder(
+      builder: (context) => LibraryScreen(
+        onAccounts: accounts == null
+            ? null
+            : () => showDialog<void>(
+                context: context,
+                builder: (_) => AccountSheet(model: accounts!),
+              ),
+        catalog: catalog,
+        annotationStore: annotationStore,
+        documentsDirectory: documentsDirectory,
+        selectCbzPath: selectCbzPath,
+        importCbz: importCbz,
+        openDocument: openDocument,
+      ),
     ),
   );
 }

@@ -5,6 +5,8 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'baidu_credentials.dart';
 import 'baidu_error_mapper.dart';
 import 'baidu_http_transport.dart';
+import 'baidu_read_budget.dart';
+import 'refreshing_baidu_credentials.dart';
 
 final class BaiduFileEntry {
   const BaiduFileEntry({
@@ -183,9 +185,17 @@ final class BaiduApiClient {
     Uri uri, {
     required CancellationToken? cancellation,
     required String operation,
+    bool allowRefresh = true,
   }) async {
-    final token = await credentials.accessToken(cancellation: cancellation);
+    final provider = credentials;
+    final lease = provider is RevisionBaiduCredentialProvider
+        ? await provider.lease(cancellation: cancellation)
+        : null;
+    final token =
+        lease?.token ??
+        await credentials.accessToken(cancellation: cancellation);
     final authorized = _withAccessToken(uri, token);
+    BaiduReadBudget.current?.request();
     final response = await transport.getJson(
       authorized,
       headers: const {'User-Agent': 'pan.baidu.com'},
@@ -212,6 +222,18 @@ final class BaiduApiClient {
       );
     }
     final errno = decoded['errno'];
+    if (allowRefresh &&
+        (errno == 110 || errno == 111) &&
+        provider is RevisionBaiduCredentialProvider &&
+        lease != null) {
+      await provider.rejectRevision(lease.revision, cancellation: cancellation);
+      return _getJson(
+        uri,
+        cancellation: cancellation,
+        operation: operation,
+        allowRefresh: false,
+      );
+    }
     if (errno != null && errno != 0) {
       throw BaiduErrorMapper.fromBaiduError(
         errno,

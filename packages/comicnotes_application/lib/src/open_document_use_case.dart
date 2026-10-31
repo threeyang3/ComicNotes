@@ -5,6 +5,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'document_factory.dart';
 import 'replica_resolver.dart';
 import 'source_registry.dart';
+import 'session_document.dart';
 
 final class OpenDocumentUseCase {
   const OpenDocumentUseCase({
@@ -75,10 +76,21 @@ final class OpenDocumentUseCase {
     }
     // Calling the factory transfers source ownership to the returned document
     // or to the factory's failure path.
-    return factory.open(
+    final opened = await factory.open(
       document: document,
       source: input,
       pageMap: pageMaps.pagesForDocument(documentId),
     );
+    if (storage is SessionBoundSource) {
+      final session = (storage as SessionBoundSource).session;
+      if (!session.active) {
+        try {
+          await opened.close();
+        } catch (_) {}
+        session.check();
+      }
+      return SessionDocument(opened, session);
+    }
+    return opened;
   }
 }

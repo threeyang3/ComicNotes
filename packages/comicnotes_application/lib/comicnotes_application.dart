@@ -4,3 +4,4 @@ export 'src/document_factory.dart';
 export 'src/open_document_use_case.dart';
 export 'src/replica_resolver.dart';
 export 'src/source_registry.dart';
+export 'src/source_accounts.dart';

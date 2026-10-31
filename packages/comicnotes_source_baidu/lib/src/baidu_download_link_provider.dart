@@ -25,6 +25,9 @@ abstract interface class BaiduDownloadLinkProvider {
   });
 
   Future<void> invalidate(String fsid);
+  void dispose();
+
+  Future<void> invalidateRejected(String fsid, BaiduDownloadLink rejected);
 }
 
 final class ApiBaiduDownloadLinkProvider implements BaiduDownloadLinkProvider {
@@ -67,7 +70,14 @@ final class ApiBaiduDownloadLinkProvider implements BaiduDownloadLinkProvider {
     _inFlight.remove(fsid);
   }
 
+  @override
+  void dispose() {
+    _cached.clear();
+    _inFlight.clear();
+  }
+
   /// Concurrent rejections of the same link invalidate only that generation.
+  @override
   Future<void> invalidateRejected(
     String fsid,
     BaiduDownloadLink rejected,

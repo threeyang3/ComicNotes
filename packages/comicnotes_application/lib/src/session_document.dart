@@ -1,0 +1,27 @@
+import 'dart:typed_data';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
+
+/// Guard outside CBZ and its block cache: even cache hits cannot bypass revoke.
+class SessionDocument implements ComicDocument {
+  SessionDocument(this.inner, this.session);
+  final ComicDocument inner;
+  final SourceSession session;
+  @override
+  DocumentId get id => inner.id;
+  @override
+  String get fingerprint => inner.fingerprint;
+  @override
+  int get pageCount => inner.pageCount;
+  @override
+  List<ComicPage> get pages => inner.pages;
+  @override
+  ComicPage pageAt(int index) => inner.pageAt(index);
+  @override
+  List<DocumentPage> get documentPages => inner.documentPages;
+  @override
+  Future<Uint8List> readPage(int index) =>
+      session.protect(() => inner.readPage(index));
+  @override
+  Future<void> close() async => await inner.close();
+}

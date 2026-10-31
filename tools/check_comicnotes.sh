@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Pure checks never require a browser or platform Keychain. Native smoke is explicit.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+paths=(packages/comicnotes_{core,sources,application,annotations,library,documents,database,reader,design,source_baidu} apps/comicnotes)
+format_paths=()
+for item in "${paths[@]}"; do format_paths+=("$item/lib" "$item/test"); done
+flutter pub get
+dart format --output=none --set-exit-if-changed "${format_paths[@]}" apps/comicnotes/integration_test
+flutter analyze "${paths[@]}"
+for package in core sources application annotations library documents database source_baidu; do
+  (cd "packages/comicnotes_${package}" && dart test --reporter expanded) || exit 1
+done
+flutter test packages/comicnotes_reader/test --reporter expanded
+flutter test packages/comicnotes_design/test --reporter expanded
+flutter test apps/comicnotes/test --reporter expanded
+if [[ "${1:-}" == "--macos" ]]; then
+  (cd apps/comicnotes && flutter build macos --debug)
+  (cd apps/comicnotes && flutter test integration_test/keychain_smoke_test.dart -d macos --reporter expanded)
+fi
+git diff --check

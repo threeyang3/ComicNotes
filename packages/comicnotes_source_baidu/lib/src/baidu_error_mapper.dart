@@ -31,7 +31,13 @@ final class BaiduErrorMapper {
   ) {
     final code = errno is num ? errno.toInt() : int.tryParse('$errno');
     final kind = switch (code) {
-      -6 || 2 || 31023 || 31024 || 31045 => SourceErrorKind.unauthorized,
+      110 ||
+      111 ||
+      -6 ||
+      2 ||
+      31023 ||
+      31024 ||
+      31045 => SourceErrorKind.unauthorized,
       404 || 31066 => SourceErrorKind.notFound,
       120 || 31326 => SourceErrorKind.timeout,
       _ => SourceErrorKind.unavailable,

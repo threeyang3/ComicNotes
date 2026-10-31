@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'account_controller.dart';
+import '../platform/keychain_credential_store.dart';
+
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -14,6 +18,7 @@ class AppDependencies {
     required this.documentsDirectory,
     required this.database,
     required this.openDocument,
+    required this.accounts,
   });
 
   final LibraryCatalog catalog;
@@ -21,6 +26,7 @@ class AppDependencies {
   final String documentsDirectory;
   final Database database;
   final OpenDocumentUseCase openDocument;
+  final AccountController accounts;
 }
 
 Future<AppDependencies> openAppDependencies() async {
@@ -29,7 +35,14 @@ Future<AppDependencies> openAppDependencies() async {
   final catalog = SqliteLibraryCatalog(database);
   final documents = SqliteDocumentStore(database);
   final sources = SourceRegistry([const LocalStorageSource()]);
+  final accounts = AccountController(
+    records: SqliteSourceAccountStore(database),
+    credentials: const KeychainCredentialStore(),
+    registry: sources,
+  );
+  unawaited(accounts.restore());
   return AppDependencies(
+    accounts: accounts,
     catalog: catalog,
     annotationStore: SqliteAnnotationStore(database),
     documentsDirectory: p.join(directory.path, 'documents'),

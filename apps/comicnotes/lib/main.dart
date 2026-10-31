@@ -11,6 +11,7 @@ Future<void> main() async {
   runApp(
     ComicNotesApp(
       catalog: dependencies.catalog,
+      accounts: dependencies.accounts,
       annotationStore: dependencies.annotationStore,
       documentsDirectory: dependencies.documentsDirectory,
       openDocument: (location, documentId, pageMap, fingerprint) =>

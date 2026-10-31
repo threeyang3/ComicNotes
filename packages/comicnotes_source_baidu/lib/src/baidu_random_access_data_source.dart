@@ -7,6 +7,7 @@ import 'baidu_credentials.dart';
 import 'baidu_download_link_provider.dart';
 import 'baidu_error_mapper.dart';
 import 'baidu_http_transport.dart';
+import 'baidu_read_budget.dart';
 
 final class BaiduRandomAccessDataSource
     implements CancellableRandomAccessDataSource {
@@ -50,6 +51,14 @@ final class BaiduRandomAccessDataSource
     int offset,
     int maxLength, {
     CancellationToken? cancellation,
+  }) => BaiduReadBudget.run(
+    () => _readCancellable(offset, maxLength, cancellation: cancellation),
+  );
+
+  Future<Uint8List> _readCancellable(
+    int offset,
+    int maxLength, {
+    CancellationToken? cancellation,
   }) async {
     _ensureOpen();
     cancellation?.throwIfCancelled();
@@ -71,6 +80,7 @@ final class BaiduRandomAccessDataSource
       cancellation?.throwIfCancelled();
       final link = await downloadLinks.link(fsid, cancellation: cancellation);
       final token = await credentials.accessToken(cancellation: cancellation);
+      BaiduReadBudget.current?.request();
       final response = await transport.getRange(
         _authorizedDlink(link, token),
         headers: {
@@ -83,12 +93,8 @@ final class BaiduRandomAccessDataSource
       cancellation?.throwIfCancelled();
       if ((response.statusCode == 401 || response.statusCode == 403) &&
           attempt == 0) {
-        final provider = downloadLinks;
-        if (provider is ApiBaiduDownloadLinkProvider) {
-          await provider.invalidateRejected(fsid, link);
-        } else {
-          await provider.invalidate(fsid);
-        }
+        BaiduReadBudget.current?.link();
+        await downloadLinks.invalidateRejected(fsid, link);
         continue;
       }
       if (response.statusCode != 206) {
@@ -143,6 +149,14 @@ final class BaiduRandomAccessDataSource
 
   static Uri _authorizedDlink(BaiduDownloadLink link, String accessToken) {
     final rawDlink = link.rawUrl ?? link.uri.toString();
+    if (link.uri.hasFragment ||
+        link.uri.queryParametersAll.containsKey('access_token')) {
+      throw const SourceException(
+        kind: SourceErrorKind.protocol,
+        message: 'Ambiguous download credentials',
+        retryable: false,
+      );
+    }
     final separator = rawDlink.contains('?') ? '&' : '?';
     return Uri.parse(
       '$rawDlink$separator'
