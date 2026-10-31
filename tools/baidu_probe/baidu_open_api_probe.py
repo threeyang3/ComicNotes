@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from pathlib import Path
 import sys
 import time
 import urllib.error
@@ -81,15 +82,15 @@ def json_request(
     return payload
 
 
-def refresh_access_token() -> dict[str, Any]:
+def refresh_access_token(refresh_token: str | None = None) -> dict[str, Any]:
     client_id = env("BAIDU_CLIENT_ID")
     client_secret = env("BAIDU_CLIENT_SECRET")
-    refresh_token = env("BAIDU_REFRESH_TOKEN")
+    refresh_token = refresh_token or env("BAIDU_REFRESH_TOKEN")
     return json_request(
         TOKEN_URL,
         params={
             "grant_type": "refresh_token",
-            "refresh_token": refresh_token or "",
+                "refresh_token": refresh_token or "",
             "client_id": client_id or "",
             "client_secret": client_secret or "",
         },
@@ -154,11 +155,7 @@ def device_auth(scope: str) -> dict[str, Any]:
         token = request_device_token(device["device_code"])
         error = token.get("error")
         if not error and token.get("access_token"):
-            return {
-                "has_access_token": True,
-                "has_refresh_token": bool(token.get("refresh_token")),
-                "expires_in": token.get("expires_in"),
-            }
+            return token
         if error in {"authorization_pending", "authorization_pending_error"}:
             time.sleep(interval)
             continue
@@ -169,6 +166,45 @@ def device_auth(scope: str) -> dict[str, Any]:
         detail = token.get("error_description") or error or token
         raise RuntimeError(f"device token request failed: {detail}")
     raise RuntimeError("device authorization expired before approval")
+
+
+def load_token_file(path: Path) -> dict[str, Any]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise RuntimeError(f"could not read token file: {path}") from error
+    if not isinstance(payload, dict) or not payload.get("refresh_token"):
+        raise RuntimeError(f"token file has no refresh_token: {path}")
+    return payload
+
+
+def save_token_file(path: Path, token: dict[str, Any]) -> None:
+    refresh_token = token.get("refresh_token")
+    if not refresh_token:
+        raise RuntimeError("token response did not contain a refresh_token")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "access_token": token.get("access_token"),
+                "refresh_token": refresh_token,
+                "expires_in": token.get("expires_in"),
+                "token_type": token.get("token_type"),
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    path.chmod(0o600)
+
+
+def token_summary(token: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "has_access_token": bool(token.get("access_token")),
+        "has_refresh_token": bool(token.get("refresh_token")),
+        "expires_in": token.get("expires_in"),
+    }
 
 
 def fetch_meta(access_token: str, fsid: str) -> dict[str, Any]:
@@ -277,6 +313,10 @@ def main() -> int:
     parser.add_argument("--refresh", action="store_true")
     parser.add_argument("--device-auth", action="store_true")
     parser.add_argument("--scope", default="basic,netdisk")
+    parser.add_argument(
+        "--token-file",
+        help="local 0600 token file outside the repository",
+    )
     parser.add_argument("--fsid")
     parser.add_argument("--probe-range", action="store_true")
     parser.add_argument(
@@ -289,16 +329,22 @@ def main() -> int:
     try:
         output: dict[str, Any] = {}
         access_token = os.environ.get("BAIDU_ACCESS_TOKEN")
+        token_file = Path(args.token_file).expanduser() if args.token_file else None
+        stored_token = load_token_file(token_file) if token_file and token_file.exists() else None
         if args.device_auth:
-            output["device_auth_result"] = device_auth(args.scope)
+            token = device_auth(args.scope)
+            output["device_auth_result"] = token_summary(token)
+            if token_file:
+                save_token_file(token_file, token)
+                output["token_file"] = {"saved": True, "path": str(token_file)}
+            access_token = token.get("access_token")
         if args.refresh:
-            refreshed = refresh_access_token()
-            output["refresh"] = {
-                "error": refreshed.get("error"),
-                "expires_in": refreshed.get("expires_in"),
-                "has_access_token": bool(refreshed.get("access_token")),
-                "has_refresh_token": bool(refreshed.get("refresh_token")),
-            }
+            refresh_token = stored_token.get("refresh_token") if stored_token else None
+            refreshed = refresh_access_token(refresh_token)
+            output["refresh"] = token_summary(refreshed)
+            if token_file:
+                save_token_file(token_file, refreshed)
+                output["token_file"] = {"saved": True, "path": str(token_file)}
             access_token = refreshed.get("access_token") or access_token
         if args.probe_range and not args.fsid:
             raise RuntimeError("--probe-range requires --fsid")

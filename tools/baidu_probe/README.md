@@ -36,8 +36,25 @@ python3 tools/baidu_probe/baidu_open_api_probe.py --device-auth
 The command prints a verification URL and user code, waits for you to approve
 the device, then polls the official device-token endpoint. It reports only
 `has_access_token`, `has_refresh_token`, and `expires_in`; token values are
-never printed or written to disk. The returned refresh token must be placed in
-`BAIDU_REFRESH_TOKEN` manually for later `--refresh` runs.
+never printed. Without `--token-file`, the token is available only to the
+current command invocation; use `--token-file` below when it must be reused for
+later `--refresh` runs.
+
+Alternatively, explicitly save the result outside the repository with a
+user-only token file:
+
+```sh
+python3 tools/baidu_probe/baidu_open_api_probe.py \
+  --device-auth \
+  --token-file "$HOME/.config/comicnotes/baidu-token.json"
+
+python3 tools/baidu_probe/baidu_open_api_probe.py \
+  --refresh \
+  --token-file "$HOME/.config/comicnotes/baidu-token.json"
+```
+
+The file is created with mode `0600`; do not paste it into an issue or commit
+it to Git.
 
 The script prints sanitized JSON by default. It records status, response
 headers, redirect hosts, byte counts, and a derived `range_honored` verdict;
