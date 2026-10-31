@@ -1,8 +1,15 @@
 # ComicNotes 开发状态表
 
-版本：v4｜更新日期：2026-11-01｜维护路径：`docs/development-status.md`
+版本：v5｜更新日期：2026-11-01｜维护路径：`docs/development-status.md`
 
-## 基线与证据口径
+## F3C 当前进展（本地分支，待复审）
+
+- 基线 `4d5231b78e83335dd995012d05e810f388f068b3`；分支 `codex/baidu-auth-sources`；源码提交 `077a0dcab0c5bb789d925d66551220091b8287de`。目标 remote 为 `comicnotes`（threeyang3/ComicNotes），未 push、未创建 PR、未触发 Actions。
+- 自动化链路已验证，真实账号验收待完成。201 项单元/组件测试通过，另有 1 项真实 macOS Keychain bridge 测试及六步跨进程合成烟测通过；format/analyze/Debug build 通过。Release 构建因 Flutter framework 架构校验失败，未通过发行验收。
+- Debug＋显式运行时启用才读取开发配置；Release/Profile 默认不读取 Secret 配置，公开发行认证仍未完成。Keychain、刷新、SQLite v5、重启恢复、缓存外会话撤销与最小账号页已接入 App。
+- N1/N2 在本地源码中落实，待复审；F3D 来源浏览与 F4 下载仍未开始。完整证据见 [F3C 验证记录](validation/f3c-auth-sources.md) 和 [ADR 0007](adr/0007-development-auth-and-source-lifecycle.md)。
+
+## F3B 历史基线与证据口径
 
 - 已合并基线：`main`，PR #5 的实际 merge SHA `c774cebddf02936ab2802cba1de019e4b7a58fcb`（2026-11-01）。F3B Adapter Core 已收口；合并前基线为 `19849b3545e8622ab3367cbd8624fad057f0afcf`。
 - 本次复审：PR #5，`codex/baidu-adapter-core`，远端快照 `fbc29df12bc053a32a7fe50fc06c6e0228797384`；复审后连同 v3 文档提交 `3190a3f05fc81693fc59e98b91b739c927f1b282` 一起合并。
@@ -17,7 +24,7 @@
 - F0/F1/F1.5/F2 的“已合并”沿用历史已合并 PR，不等于本次重新测试或最终产品验收。
 - **仅以 ComicNotes 仓库为准。旧 Venera-Next PoC 的导出、深链、PDF/EPUB 等实现不计入当前完成度。**
 
-状态定义：**已合并基础版**＝基础代码进入 main；**分支实现待修**＝存在审查阻塞；**分支已修复 / 待复审**＝本机验证完成、待审查；**分支复审通过 / 待合并**＝源码审查通过但未进入 main；**仅实验验证**＝探针/测试可行、尚未产品接入；**部分实现**＝模型或局部功能存在；**计划中**＝未验收实现；**可选后置**＝非近期必要范围。
+状态定义：**已合并基础版**＝基础代码进入 main；**分支已实现 / 待复审**＝本地实现与验证完成、尚未审查合并；**分支实现待修**＝存在审查阻塞；**分支已修复 / 待复审**＝本机验证完成、待审查；**分支复审通过 / 待合并**＝源码审查通过但未进入 main；**仅实验验证**＝探针/测试可行、尚未产品接入；**部分实现**＝模型或局部功能存在；**计划中**＝未验收实现；**可选后置**＝非近期必要范围。
 
 ## 功能总表
 
@@ -52,9 +59,9 @@
 | BAIDU-01 | 官方 dlink 与多位置 Range 可行性 | 百度优先 | 仅实验验证 | F3A/PR #4 已合并，12/12 探测成功 | 结论限于已测账号/文件/条件，不是全服务保证 |
 | BAIDU-02 | Dart list/stat 与随机读取 adapter | 百度优先 | 已合并基础版 | fbc17d0 修复；fbc29df 为复审快照；R1–R4/Q1 源码及测试内容复核通过，维护者报告百度包 59 项通过 | 已合并于 c774ceb；F3C 接入授权与来源持久化，不等于账号/UI 可用 |
 | BAIDU-03 | 真实 CBZ 首页面读取/解码 | 百度优先 | 仅实验验证 | 历史账号 192 页/约 1.38% 为维护者报告；hardening 使用合成 PNG、完整 use case、SQLite 重开，未复测真实账号 | 后续授权 smoke 分开记录；不把合成测试当账号复测 |
-| BAIDU-04 | 首次授权、自动刷新、Keychain | 百度优先 | 部分实现 | CLI 探针存在；生产仅 StaticBaiduCredentialProvider | F3C：账号状态、刷新互斥、安全存储、注销 |
-| BAIDU-05 | Source 配置持久化及重启恢复 | 百度优先 | 计划中 | App 目前仅注册 LocalStorageSource | F3C：来源记录、credential 引用与恢复 |
-| BAIDU-06 | 来源浏览器、添加漫画到资料库 | 百度优先 | 计划中 | F3B 明确无 Sources UI | F3D：授权→浏览→加入系列→阅读→批注 |
+| BAIDU-04 | 首次授权、自动刷新、Keychain | 百度优先 | 分支已实现 / 待复审 | 开发设备授权、最小账号 UI、刷新互斥、原生 Keychain 已装配；自动化及合成宿主通过 | 真实账号 smoke 待授权执行；公开发行认证待定，不计完成 |
+| BAIDU-05 | Source 配置持久化及重启恢复 | 百度优先 | 分支已实现 / 待复审 | schema 4→5，稳定身份、双存储恢复、断开防复活及缓存外 guard；Local 优先 | F3C 复审、真实账号端到端验收；尚未合并 |
+| BAIDU-06 | 来源浏览器、添加漫画到资料库 | 百度优先 | 计划中 | 仅有 F3C 账号 sheet，没有来源文件浏览 UI | F3D：授权→浏览→加入系列→阅读→批注 |
 | BAIDU-07 | fsid 移动/改名后的稳定性与重新关联 | 百度优先 | 计划中 | fsid 为 locator 候选，稳定性实验未结案 | 授权的临时文件实验与失联恢复设计 |
 | OFFLINE-01 | 网盘下载队列、暂停/重试、离线副本 | 核心 | 计划中 | 下载状态模型不等于完整 Download Manager | F4：原子下载发布、校验、本地副本、同一 DocumentId |
 | OFFLINE-02 | 磁盘缓存、空间预算与清理 | 后续 | 计划中 | 当前 F2 只有内存块缓存 | 区分可驱逐缓存与用户主动保留的下载 |
@@ -67,7 +74,7 @@
 | PLATFORM-02 | iPad 触控/Pencil/文件系统适配 | 第二平台 | 计划中 | 尚无产品验收 | 共享核心，独立触控与安全文件访问体验 |
 | PLATFORM-03 | Windows / Android | 后续平台 | 计划中 | Flutter 工程支持不等于平台功能验收 | 构建、存储、输入、凭据与 UI 分别验收 |
 | RELEASE-01 | 签名、公证、安装包、更新与许可审计 | 发布前 | 计划中 | Debug 成功不等于发行就绪 | 各目标平台发布清单与依赖来源审计 |
-| QUALITY-01 | 本地回归与 CI 覆盖 | 持续 | 已合并基础版 | source_baidu 已进 format/analyze/test，循环 fail-fast；维护者记录 131/0/0；CI #51 无 runner/steps，未验证 | 保留本机证据；CI 恢复后安排验证，不反复 rerun |
+| QUALITY-01 | 本地回归与 CI 覆盖 | 持续 | 已合并基础版；F3C 增量待复审 | 本轮201/0/0，另1项原生宿主测试；新增本地脚本、CI 路径过滤/缓存/按需 macOS；远端未运行 | 本机结果不能替代 CI；获授权后再推送并验证 |
 | OPTIONAL-01 | OCR / AI 辅助笔记 / 图床同步 | 可选后置 | 可选后置 | 不影响核心阅读、批注、本地导出 | 核心闭环稳定后再评估隐私与成本 |
 | OPTIONAL-02 | 漫画编辑/制作工作台 | 可选后置 | 可选后置 | 用户明确非强求范围 | 独立模块，不扩大 Reader 核心 |
 
@@ -87,15 +94,15 @@
 
 ### 非阻塞收尾与下一阶段边界
 
-- **N1（P2，测试 helper）**：`http_transport_test.dart` 的 `serve()` 对整个 handler 使用 `catch (_) {}`；建议仅容忍预期的连接关闭/重置异常，把断言失败与意外异常传回测试。当前部分 handler 断言后仍需返回成功正文，失败通常会导致客户端超时，不能因此断言现有测试全部“假通过”；问题主要是根因可见性和未来误吞失败的风险。
-- **N2（P2，API 可替换性）**：RandomAccessDataSource 通过 `provider is ApiBaiduDownloadLinkProvider` 调用 `invalidateRejected`。现有生产路径可用；后续可将“按被拒绝链接条件失效”收进 provider contract，避免新 provider 丢失同等并发语义。不要求本轮重构。
-- 下一阶段继续保留：临时 dlink 缓存容量/生命周期、账号隔离、重新取链后的 revision/size 检查、可信 HTTPS/重定向与凭据边界。它们须在账号和用户资源接入前评估，不能把本次合并建议理解为公开发行安全验收。
-- 生产 token 自动刷新、Keychain、Source 持久化仍属 F3C；真实 Sources UI 属 F3D；下载/离线属 F4。没有观察到实际凭据泄漏，不把策略缺口描述成已发生事件。
+- **N1**：F3C 分支 helper 只过滤预期连接关闭 SocketException；断言和其他异常传播，负例已验证，待复审。
+- **N2**：F3C 分支将 `invalidateRejected` 与释放操作纳入 provider contract，fake 和实际 provider 均迁移并测试，待复审。
+- F3C 已补账号隔离、HTTPS/origin/redirect、credential revision 与读取总预算。真实账号兼容性、CDN allowlist 完整性及公开发行认证仍需独立验收；不宣称发生过凭据泄漏。
+- 最小账号页不等于 F3D 来源浏览；F4 下载和完整 Reader 主动取消仍不在本轮交付范围。
 
 ## 下一阶段顺序
 
-1. **F3B**：已合并并冻结本轮范围，merge SHA `c774cebddf02936ab2802cba1de019e4b7a58fcb`。BAIDU-02 与 QUALITY-01 已标为“已合并基础版”；N1/N2 保留为后续非阻塞增量，本次未开始 F3C。
-2. **F3C**：应用账号授权、凭据安全保存/刷新、注销、Source 持久化与恢复；不在发布客户端硬编码 Secret。包含账号隔离和重定向凭据策略的接入验收。
+1. **F3B**：已合并并冻结本轮范围，merge SHA `c774cebddf02936ab2802cba1de019e4b7a58fcb`。BAIDU-02 与 QUALITY-01 已标为“已合并基础版”；N1/N2 已在 F3C 本地增量处理、待复审。
+2. **F3C**：本地实现及自动化验证完成，停在复审交付；真实账号验收未执行，公开发行认证未就绪，不提前进入 F3D/F4。
 3. **F3D**：最小来源界面和添加到系列闭环，复用 CN 组件；验证真实远端阅读、笔记与重启恢复。
 4. **F4**：下载与离线；与 Inspector、笔记回源跳转、Markdown/截图导出协调安排，避免长期只做网盘底层。
 5. 多格式、真实封面、iPad 与后续来源按体验缺口推进；Windows/Android、在线源、编辑器后置。
@@ -130,3 +137,5 @@
 | 2026-11-01 | v2 | 本机 hardening 完成；记录131项测试及macOS Debug build；CI/账号未复测。 |
 | 2026-11-01 | v3 | 核对远端 fbc29df；源码复审关闭R1–R4/Q1，建议合并；状态仍为分支通过未合并；记录CI #51、N1/N2与F3C边界；未重跑测试或真实请求。 |
 | 2026-11-01 | v4 | PR #5 已合并，记录实际 merge SHA c774ceb；BAIDU-02/QUALITY-01 改为已合并基础版；保留 N1/N2、CI 未验证及 F3C/F3D/F4 边界；仅文档收尾。 |
+
+| 2026-11-01 | v5 | F3C 本地实现与验证；更新 BAIDU-04/05、QUALITY-01，记录201项回归与原生 Keychain；保留真实账号、Release、发行认证和远端 CI 未验收边界。 |
