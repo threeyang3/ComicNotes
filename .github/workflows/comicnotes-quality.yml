@@ -3,16 +3,98 @@ name: ComicNotes quality
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.scope.outputs.code }}
+      full: ${{ steps.scope.outputs.full }}
+      docs: ${{ steps.scope.outputs.docs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Test CI scope rules
+        run: python3 .github/test_ci_scope.py
+      - id: scope
+        name: Select checks from the complete change set
+        run: python3 .github/ci_scope.py
+        env:
+          CI_EVENT: ${{ github.event_name }}
+          CI_REF: ${{ github.ref }}
+          CI_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
   dart:
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SQLite library for native database tests
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.4'
+          cache: true
+      - uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-3.41.4-${{ hashFiles('pubspec.lock', '**/pubspec.yaml') }}
+          restore-keys: pub-${{ runner.os }}-3.41.4-
+      - run: flutter pub get
+      - run: >-
+          dart format --output=none --set-exit-if-changed
+          packages/comicnotes_source_baidu/lib packages/comicnotes_source_baidu/test
+          packages/comicnotes_core/lib packages/comicnotes_core/test
+          packages/comicnotes_sources/lib packages/comicnotes_sources/test
+          packages/comicnotes_application/lib packages/comicnotes_application/test
+          packages/comicnotes_annotations/lib packages/comicnotes_annotations/test
+          packages/comicnotes_library/lib packages/comicnotes_library/test
+          packages/comicnotes_documents/lib packages/comicnotes_documents/test
+          packages/comicnotes_database/lib packages/comicnotes_database/test
+          packages/comicnotes_reader/lib packages/comicnotes_reader/test
+          packages/comicnotes_design/lib packages/comicnotes_design/test
+          apps/comicnotes/lib apps/comicnotes/test
+      - run: >-
+          flutter analyze packages/comicnotes_source_baidu
+          packages/comicnotes_core packages/comicnotes_sources
+          packages/comicnotes_application packages/comicnotes_annotations
+          packages/comicnotes_library packages/comicnotes_documents
+          packages/comicnotes_database packages/comicnotes_reader
+          packages/comicnotes_design apps/comicnotes
+      - run: |
+          for package in core sources application annotations library documents database source_baidu; do
+            (cd packages/comicnotes_$package && dart test) || exit 1
+          done
+      - run: flutter test packages/comicnotes_reader
+      - run: flutter test packages/comicnotes_design
+      - run: flutter test apps/comicnotes
+  macos:
+    needs: [scope, dart]
+    if: needs.scope.outputs.full == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.41.4'
+          cache: true
+      - uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-3.41.4-${{ hashFiles('pubspec.lock', '**/pubspec.yaml') }}
+          restore-keys: pub-${{ runner.os }}-3.41.4-
       - run: flutter pub get
       - run: >-
           dart format --output=none --set-exit-if-changed

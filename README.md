@@ -38,3 +38,9 @@ This repository is private while the distribution license is being decided.
 See [docs/performance-analysis.zh.md](docs/performance-analysis.zh.md) for the
 measured CBZ memory cost, identified hot paths, current mitigations, and the
 next profiling steps.
+
+## CI
+
+See [CI scope and pre-release checks](docs/ci.md). Routine Dart validation runs
+on Linux; native/dependency changes and manual/release validation retain macOS
+tests and the existing Debug build gate.
