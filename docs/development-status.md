@@ -1,16 +1,15 @@
 # ComicNotes 开发状态表
 
-版本：v8｜更新日期：2026-11-01｜维护路径：`docs/development-status.md`
+版本：v9｜更新日期：2026-11-01｜维护路径：`docs/development-status.md`
 
-## F3C 聚焦复审与 R2 入队窗口补丁（PR #6，待复审）
+## F3C 已合并基础版（开发模式）
 
-- 已核对快照 `a6d327c`（实现 `9ac8aec`）；R1、N1、Q1 经用户聚焦复审关闭，不重新打开。PR #6 尚未合并。
-- [CI #54](https://github.com/threeyang3/ComicNotes/actions/runs/41270079784) 已确认全绿：Linux 207项（纯Dart173、Reader9、Design7、App18），format/analyze通过；macOS Debug及原生Keychain测试通过。此前 #53 Reader 失败保留为历史事实。
-- 用户发现 R2 批次快照仍在队列回调内建立，遗漏“restore入队→disconnect→restore才开始”的窗口。本次先加前置写入屏障回归，旧实现得到 `Expected false / Actual true`，确实观察到中间窗口重新注册。
-- 本补丁在 `restore()` 调用时、进入提交队列之前复制 epoch map；逐行开始和读取完成后继续核对，原运行中批次回归保留。没有新增撤销状态或修改 CommitQueue/SourceSession。
-- 清理失败仍依靠已有 disabled/disconnecting 持久化意图禁止自动恢复；显式同账号重新授权可恢复并复用 SourceId。新增回归验证删除失败后重授、再次恢复均可用，没有永久锁死。
-- 本机完整质量脚本209项通过（百度126），format/analyze/diff check通过；新CI尚待本次推送后检查，不把#54当作新源码的运行证据。代码、测试和台账合并为一次提交推送。
-- 仅剩 R2 补丁待复审；真实账号、Release、公开发行认证边界不变。CI平台策略、R1/N1/Q1、F3D/F4不在本补丁范围。
+- [PR #6](https://github.com/threeyang3/ComicNotes/pull/6) 已合并，实际 merge SHA `69b578bd24a4e081194c42eab6c272b02a29b72a`；最终复审 head `35cd86ddca65f44e95c71218ce5fb3966fbcd16d`。F3C 开发版基础实现冻结，不再扩大本分支功能。
+- 最后聚焦复审结论 Approve：R1、R2、N1、Q1 均关闭。R2 在 restore 调用时、入队前独立复制 epoch map，覆盖排队中与运行中的恢复；原回归保留，删除失败后显式同账号重授可恢复使用。
+- [CI #56](https://github.com/threeyang3/ComicNotes/actions/runs/41271283350) 对应最终 head，scope/dart/macos 全部成功：format/analyze、纯 Dart 175、Reader 9、Design 7、App 18，合计209项；macOS Debug构建及额外1项原生Keychain集成测试通过。原生测试不重复计入209项。
+- 本次合并收尾仅同步文档，复用上述源码验证结果，未重跑本机测试、真实百度请求或手动触发Actions。合并触发的main自动检查与PR #56分开，不将后者冒充merge SHA的新运行结果。
+- **真实百度授权、真实token轮换及账号重启链路仍未验收；Release框架架构问题和公开发行认证仍未解决。** 已合并开发版不等于百度网盘用户功能全部完成。
+- 下一功能阶段为F3D，但本次不开始来源浏览或下载。F4仍后置；当前CI平台配置未改动。
 
 ## v6 固定快照复审记录（75a037c，历史事实）
 
@@ -24,13 +23,13 @@
 - Debug＋显式运行时启用的开发模式、原生Keychain、SQLite v5、缓存外会话guard和最小账号UI已有实现；公开发行认证仍未就绪。真实百度/Release与自动化结果保持分开。
 - 本次维护只更新本文件，使用 `[skip ci]`，不改产品源码，不合并或手动触发/重跑 Actions。
 
-## F3C 审查项
+## F3C 审查项（历史问题与最终关闭证据）
 
 | 编号 | 优先级 / 状态 | 发现与触发条件 | 修复方向与验收 |
 | --- | --- | --- | --- |
 | F3C-R1 | P1 / 复审关闭 | `RefreshingBaiduCredentialProvider.lease()` 检查 `_uncertain`，但 `rejectRevision()` 直接进入 `_shared()`/`_refresh()`。两个请求使用同一旧revision：A触发刷新后超时或invalid_grant并进入不确定状态；B随后返回旧token拒绝，revision仍匹配，可再次提交旧refresh token。现有测试只覆盖lease再次调用及刷新成功后的迟到拒绝，未覆盖此组合。 | 所有刷新入口共享相同的终止/不确定状态门禁。新增A失败后B迟到拒绝测试，assert exchange.refreshes仍为1，存储/会话状态一致。不要为恢复体验移除轮换保护；区分明确未发送的可重试故障与结果不确定。 |
-| F3C-R2 | P1 / 入队窗口已补丁，待复审 | a6d327c只修复运行中的恢复批次；前置Keychain写入阻塞队列时，restore入队后disconnect仍可能短暂重新注册B。 | 快照在restore调用时、入队前建立；前置写屏障→restore入队→断开B→放行写→C读屏障，中间窗口B保持未注册；原批次回归及删除失败后重授均保留/通过。 |
-| F3C-Q1 | P1 / 复审关闭，CI #54通过 | CI #53 Linux Reader widget test真实失败，`pumpAndSettle timed out`。此前纯Dart测试均通过，macOS原生job成功；design/app因fail-fast尚未执行。 | 在固定Flutter3.41.4的Linux环境定位调度帧、异步图片/布局状态与测试等待策略；必要时同环境对比main。补稳定回归，不skip、不吞断言、不只放宽timeout；修复后一次性验证。 |
+| F3C-R2 | P1 / 复审关闭 | a6d327c只修复运行中的恢复批次；前置Keychain写入阻塞队列时，restore入队后disconnect仍可能短暂重新注册B。 | 快照在restore调用时、入队前建立；前置写屏障→restore入队→断开B→放行写→C读屏障，中间窗口B保持未注册；原批次回归及删除失败后重授均保留/通过；CI #56通过，合并于69b578b。 |
+| F3C-Q1 | P1 / 复审关闭，CI #54/#56通过 | CI #53 Linux Reader widget test真实失败，`pumpAndSettle timed out`。此前纯Dart测试均通过，macOS原生job成功；design/app因fail-fast尚未执行。 | 在固定Flutter3.41.4的Linux环境定位调度帧、异步图片/布局状态与测试等待策略；必要时同环境对比main。补稳定回归，不skip、不吞断言、不只放宽timeout；修复后一次性验证。 |
 | F3C-N1 | P2 / 复审关闭 | 已配置来源Keychain内容损坏时，`restore()`标corrupt，但`connect()`为保存回滚快照先读旧bundle；同一读错误会在新凭据写入前再次抛出，UI建议“重新授权”却仍失败。先断开再连接可作为现有绕行，但不等于重授恢复可用。 | 仅在旧bundle有效可用时保留回滚快照；将corrupt与locked/denied分开。验证损坏记录经同账号新授权可覆盖且SourceId不变，错误账号仍不可覆盖。 |
 
 ### 通过部分与保留边界
@@ -85,8 +84,8 @@
 | BAIDU-01 | 官方 dlink 与多位置 Range 可行性 | 百度优先 | 仅实验验证 | F3A/PR #4 已合并，12/12 探测成功 | 结论限于已测账号/文件/条件，不是全服务保证 |
 | BAIDU-02 | Dart list/stat 与随机读取 adapter | 百度优先 | 已合并基础版 | F3B/PR #5 已合并于 c774ceb，R1–R4/Q1 已关闭 | F3C 增量独立验收，不等于来源浏览与账号已全部完成 |
 | BAIDU-03 | 真实 CBZ 首页面读取/解码 | 百度优先 | 仅实验验证 | 历史账号 192 页/约 1.38% 为维护者报告；hardening 使用合成 PNG、完整 use case、SQLite 重开，未复测真实账号 | 后续授权 smoke 分开记录；不把合成测试当账号复测 |
-| BAIDU-04 | 首次授权、自动刷新、Keychain | 百度优先 | 分支已实现/待复审 | R1/N1复审关闭；CI #54原生宿主通过 | 随R2补丁等待PR收尾；真实账号未测；发行认证仍关闭 |
-| BAIDU-05 | Source 配置持久化及重启恢复 | 百度优先 | R2入队窗口已补丁/待复审 | 调用时epoch快照；排队中及执行中的恢复均有中间状态回归 | 只复核R2新补丁；未合并 |
+| BAIDU-04 | 首次授权、自动刷新、Keychain | 百度优先 | 已合并基础版（开发模式） | R1/N1复审关闭；PR #6合并69b578b；CI #56原生宿主通过 | 真实账号验收与公开发行认证单独完成 |
+| BAIDU-05 | Source 配置持久化及重启恢复 | 百度优先 | 已合并基础版 | R2运行中/入队窗口均复审关闭，合并69b578b；209项及原生测试通过 | 真实账号重启链路验收；不等于F3D来源浏览完成 |
 | BAIDU-06 | 来源浏览器、添加漫画到资料库 | 百度优先 | 计划中 | PR #6 仅有账号 sheet，没有来源文件浏览、加入系列或下载 | F3D：授权→浏览→加入系列→阅读→批注 |
 | BAIDU-07 | fsid 移动/改名后的稳定性与重新关联 | 百度优先 | 计划中 | fsid 为 locator 候选，稳定性实验未结案 | 授权的临时文件实验与失联恢复设计 |
 | OFFLINE-01 | 网盘下载队列、暂停/重试、离线副本 | 核心 | 计划中 | 下载状态模型不等于完整 Download Manager | F4：原子下载发布、校验、本地副本、同一 DocumentId |
@@ -100,7 +99,7 @@
 | PLATFORM-02 | iPad 触控/Pencil/文件系统适配 | 第二平台 | 计划中 | 尚无产品验收 | 共享核心，独立触控与安全文件访问体验 |
 | PLATFORM-03 | Windows / Android | 后续平台 | 计划中 | Flutter 工程支持不等于平台功能验收 | 构建、存储、输入、凭据与 UI 分别验收 |
 | RELEASE-01 | 签名、公证、安装包、更新与许可审计 | 发布前 | 计划中 | F3C 本机记录 Release framework 架构校验失败；未由本轮复测；公开发行认证未解决 | 发行前独立处理；不通过嵌入 Secret 或关闭安全检查绕过 |
-| QUALITY-01 | 本地回归与 CI 覆盖 | 持续 | CI #54通过；新补丁待CI | 已审快照207项及macOS构建/Keychain远端通过；新R2补丁本机209项通过 | 新推送检查另行确认；不重开Q1 |
+| QUALITY-01 | 本地回归与 CI 覆盖 | 持续 | 已合并基础版 | CI #56最终head35cd86d全绿：209项、macOS Debug及额外1项Keychain；合并69b578b | 新功能按范围验证，不重复rerun已验收revision |
 | OPTIONAL-01 | OCR / AI 辅助笔记 / 图床同步 | 可选后置 | 可选后置 | 不影响核心阅读、批注、本地导出 | 核心闭环稳定后再评估隐私与成本 |
 | OPTIONAL-02 | 漫画编辑/制作工作台 | 可选后置 | 可选后置 | 用户明确非强求范围 | 独立模块，不扩大 Reader 核心 |
 
@@ -121,12 +120,12 @@
 
 ### F3B 非阻塞增量与后续范围
 
-N1/N2在F3C分支已有实现和测试，尚未随PR #6合并。账号与dlink隔离、可信HTTPS/重定向、credential revision及总预算已编码，但应继续通过真实账号兼容性验证。最小账号sheet不等于来源浏览器，也不等于下载与离线。
+N1/N2已随PR #6合并，并有实现和测试。账号与dlink隔离、可信HTTPS/重定向、credential revision及总预算已编码，但应继续通过真实账号兼容性验证。最小账号sheet不等于来源浏览器，也不等于下载与离线。
 
 ## 下一阶段顺序
 
-1. **F3C收尾**：先修F3C-R1/R2/Q1，补确定性回归，核对远端结果，再复审；N1可同时小修。不扩功能，不反复rerun代替定位。
-2. **F3D**：F3C通过后做最小来源浏览、加入系列、真实远端阅读/批注/重启闭环，复用CN组件。
+1. **F3C已冻结**：PR #6合并于69b578b，R1/R2/N1/Q1关闭；真实账号、Release和发行认证单独保留。
+2. **F3D**：后续从合并后的新基线开展最小来源浏览、加入系列、真实远端阅读/批注/重启闭环，复用CN组件；本次未开始。
 3. **F4**：下载与离线副本，保持Document/Page身份；与Inspector、回源跳转、Markdown/截图导出协调排期。
 4. 多格式、真实封面、iPad与后续来源按体验缺口推进；Windows/Android、在线漫画源、编辑器后置。
 
@@ -142,13 +141,13 @@ N1/N2在F3C分支已有实现和测试，尚未随PR #6合并。账号与dlink�
 ## 证据索引
 
 - 已合并基础：[PR #1](https://github.com/threeyang3/ComicNotes/pull/1)、[PR #2](https://github.com/threeyang3/ComicNotes/pull/2)、[PR #3](https://github.com/threeyang3/ComicNotes/pull/3)、[PR #4](https://github.com/threeyang3/ComicNotes/pull/4)、[PR #5](https://github.com/threeyang3/ComicNotes/pull/5)。
-- 当前 [PR #6](https://github.com/threeyang3/ComicNotes/pull/6)，审查快照 `75a037c67bb7cf14a3b44456ad158ea0bdbc666d`；源码 `077a0dcab0c5bb789d925d66551220091b8287de`。
+- 已合并 [PR #6](https://github.com/threeyang3/ComicNotes/pull/6)，merge `69b578bd24a4e081194c42eab6c272b02a29b72a`；最终复审head `35cd86ddca65f44e95c71218ce5fb3966fbcd16d`。
 - [F3C本机验证](validation/f3c-auth-sources.md)、[认证ADR](adr/0007-development-auth-and-source-lifecycle.md)、[F3B历史验证](validation/f3b-hardening.md)。
-- [Refresh provider](https://github.com/threeyang3/ComicNotes/blob/75a037c67bb7cf14a3b44456ad158ea0bdbc666d/packages/comicnotes_source_baidu/lib/src/refreshing_baidu_credentials.dart)。
-- [SourceAccounts](https://github.com/threeyang3/ComicNotes/blob/75a037c67bb7cf14a3b44456ad158ea0bdbc666d/packages/comicnotes_application/lib/src/source_accounts.dart)。
-- [账号控制器](https://github.com/threeyang3/ComicNotes/blob/75a037c67bb7cf14a3b44456ad158ea0bdbc666d/apps/comicnotes/lib/app/account_controller.dart)。
+- [Refresh provider](https://github.com/threeyang3/ComicNotes/blob/69b578bd24a4e081194c42eab6c272b02a29b72a/packages/comicnotes_source_baidu/lib/src/refreshing_baidu_credentials.dart)。
+- [SourceAccounts](https://github.com/threeyang3/ComicNotes/blob/69b578bd24a4e081194c42eab6c272b02a29b72a/packages/comicnotes_application/lib/src/source_accounts.dart)。
+- [账号控制器](https://github.com/threeyang3/ComicNotes/blob/69b578bd24a4e081194c42eab6c272b02a29b72a/apps/comicnotes/lib/app/account_controller.dart)。
 - [CI #53](https://github.com/threeyang3/ComicNotes/actions/runs/41268501152)：Linux dart job `124736219463`失败、macos job `124736248320`成功。本轮只读日志，未触发重跑。
-- [Reader失败测试](https://github.com/threeyang3/ComicNotes/blob/75a037c67bb7cf14a3b44456ad158ea0bdbc666d/packages/comicnotes_reader/test/comic_reader_screen_test.dart)，[Flutter pumpAndSettle文档](https://api.flutter.dev/flutter/flutter_test/WidgetTester/pumpAndSettle.html)。
+- [Reader失败测试](https://github.com/threeyang3/ComicNotes/blob/69b578bd24a4e081194c42eab6c272b02a29b72a/packages/comicnotes_reader/test/comic_reader_screen_test.dart)，[Flutter pumpAndSettle文档](https://api.flutter.dev/flutter/flutter_test/WidgetTester/pumpAndSettle.html)。
 
 ## 更新记录
 
@@ -160,7 +159,6 @@ N1/N2在F3C分支已有实现和测试，尚未随PR #6合并。账号与dlink�
 | 2026-11-01 | v4 | PR #5合并c774ceb；BAIDU-02/QUALITY-01标已合并，文档收口4d5231b。 |
 | 2026-11-01 | v5 | F3C本地实现、201项与Keychain合成宿主验证；真实账号/Release/发行认证未完成。 |
 | 2026-11-01 | v6 | 核对已推送PR #6/75a037c；记录F3C-R1/R2/Q1及P2 N1；CI #53真实Reader失败和macOS成功分开；状态改分支待修，未合并，未触发CI。 |
-
 | 2026-11-01 | v7 | R1/R2/N1先复现后修复；Q1明确等待引擎解码及拆页状态；本机207项通过，准备同PR一次推送，远端结果待检查。 |
-
 | 2026-11-01 | v8 | 同步聚焦复审关闭R1/N1/Q1及CI #54成功；记录R2入队窗口红测与最小修复，本机209项通过；仅R2待复审。 |
+| 2026-11-01 | v9 | PR #6合并69b578b；R1/R2/N1/Q1关闭，记录CI #56的209项及独立原生测试；F3C开发版冻结，保留真实账号/Release/发行边界。 |

@@ -1,6 +1,6 @@
 # ADR 0007: Development authorization and durable source lifecycle
 
-Date: 2026-11-01. Status: implemented on F3C branch, pending review.
+Date: 2026-11-01. Status: accepted; merged in PR #6 (`69b578bd24a4e081194c42eab6c272b02a29b72a`).
 
 ## Decision
 

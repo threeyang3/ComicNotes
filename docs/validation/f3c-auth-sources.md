@@ -1,6 +1,16 @@
 # F3C 账号生命周期与来源持久化验证
 
-日期：2026-11-01。本机实施记录，非独立复审或 CI 结果。
+日期：2026-11-01。下文保留各次本机实施记录的原始时点；最新结论如下。
+
+## 最终合并验收
+
+PR #6 已合并，merge SHA `69b578bd24a4e081194c42eab6c272b02a29b72a`，最终复审head `35cd86ddca65f44e95c71218ce5fb3966fbcd16d`。用户最终聚焦复审Approve，R1/R2/N1/Q1全部关闭。
+
+[CI #56](https://github.com/threeyang3/ComicNotes/actions/runs/41271283350) 实际验证最终head：format/analyze通过，八个纯Dart包175项（百度126）、Reader9、Design7、App18，合计209项通过；macOS Debug构建及额外1项原生Keychain集成测试通过。已读取对应实际日志，不沿用旧CI结果。
+
+合并收尾不改变产品源码，不重跑本机或真实账号测试，不手动dispatch/rerun。main合并事件可能自动运行CI；该运行不与#56混称。F3C仅冻结开发版基础实现，真实授权/轮换/账号重启链路、Release及公开发行认证仍未验收；F3D/F4未开始。
+
+## 历史本机实施记录
 
 ## 基线、环境与范围
 
