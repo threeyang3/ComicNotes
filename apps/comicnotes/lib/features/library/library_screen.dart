@@ -1,3 +1,4 @@
+import '../notes/note_attachments.dart';
 import '../sources/remote_preparation_controller.dart';
 import 'series_editor.dart';
 import 'package:flutter/services.dart';
@@ -231,6 +232,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ? NotesGallery(
                     catalog: _catalog,
                     store: widget.annotationStore,
+                    attachments: _noteAttachments,
                     openDocument: widget.openDocument,
                     onRead: (entry, note) =>
                         _openEntry(entry, targetAnnotation: note),
@@ -556,6 +558,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  NoteAttachments? get _noteAttachments => widget.documentsDirectory == null
+      ? null
+      : NoteAttachments(
+          p.join(p.dirname(widget.documentsDirectory!), 'note-attachments'),
+        );
+
   Future<void> _openEntry(
     LibraryEntry entry, {
     Annotation? targetAnnotation,
@@ -565,6 +573,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       preferences: _readerPreferences,
       catalog: _catalog,
       annotationStore: widget.annotationStore,
+      attachments: _noteAttachments,
       openDocument: widget.openDocument,
     ).open(
       context,

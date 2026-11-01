@@ -81,7 +81,11 @@ All four formats support explicit offline downloads. See the
 [acceptance evidence](docs/validation/manjian-next-stage.md).
 
 Notes can be edited/tagged, deleted with undo, and exported from the gallery as
-Markdown + cropped PNG assets + a manifest. The exporter adapts the earlier
+Markdown + cropped PNG assets + a manifest. New region notes persist their crops
+and source anchors independently of the original file; gallery previews and exports
+prefer these attachments. Existing notes acquire attachments when their source is
+read for preview/export. The gallery still navigates back to the original page.
+Attachments are included in library backups. The exporter adapts the earlier
 VeneraNext implementation to stable Manjian document/page identities. Legacy
 VeneraNext deep links and backup files are not automatically compatible.
 

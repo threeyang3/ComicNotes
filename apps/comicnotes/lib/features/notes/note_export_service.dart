@@ -150,7 +150,7 @@ class AnnotationExportService {
             warning ??= '来源为导入或渲染缓存，尚未关联原始文件';
           }
           if (warning != null) warnings.add(warning);
-          final pixels = await _cropInWorker(note, resolved);
+          final pixels = await cropAnnotationImage(note, resolved);
           check();
           assetName = '${note.id.value}.png';
           await File(
@@ -244,7 +244,7 @@ class AnnotationExportService {
       .replaceAllMapped(RegExp(r'[\\`*_[\]<>#]'), (m) => '\\${m[0]}');
 }
 
-Future<Uint8List> _cropInWorker(
+Future<Uint8List> cropAnnotationImage(
   Annotation note,
   ResolvedAnnotationImage resolved,
 ) => Isolate.run(() => _crop(note, resolved));

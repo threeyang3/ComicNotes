@@ -1,3 +1,4 @@
+import 'note_attachments.dart';
 import 'dart:typed_data';
 import 'package:file_selector/file_selector.dart';
 import 'note_export_service.dart';
@@ -54,7 +55,8 @@ int notePageIndex(ComicDocument document, Annotation note) {
 
 /// Serial, bounded thumbnail work. Only visible cards request source pages.
 class NoteThumbnails {
-  NoteThumbnails(this.openDocument);
+  NoteThumbnails(this.openDocument, {this.attachments});
+  final NoteAttachments? attachments;
   final Future<ComicDocument> Function(DocumentId) openDocument;
   final _cache = <String, Future<Uint8List?>>{};
   Future<void> _queue = Future.value();
@@ -74,9 +76,29 @@ class NoteThumbnails {
     if (_closed) return null;
     ComicDocument? document;
     try {
+      final saved = await attachments?.read(item.note);
+      if (saved != null) return saved.bytes;
       document = await openDocument(item.note.documentId);
       if (_closed) return null;
       final bytes = await document.readPage(notePageIndex(document, item.note));
+      if (attachments != null) {
+        final saved = await attachments!.save(
+          item.note,
+          ResolvedAnnotationImage(
+            bytes: bytes,
+            quality: item.entry.document.format == DocumentFormat.pdf
+                ? AnnotationImageQuality.displayCache
+                : AnnotationImageQuality.original,
+            provenance: {
+              'seriesTitle': item.entry.series.title,
+              'publicationTitle': item.entry.publication.title,
+              'fingerprint': document.fingerprint,
+              'pageIndex': notePageIndex(document, item.note),
+            },
+          ),
+        );
+        return saved.bytes;
+      }
       final codec = await ui.instantiateImageCodec(
         bytes,
         targetWidth: 900,
@@ -154,7 +176,9 @@ class NotesGallery extends StatefulWidget {
     required this.store,
     required this.openDocument,
     required this.onRead,
+    this.attachments,
   });
+  final NoteAttachments? attachments;
   final LibraryCatalog catalog;
   final AnnotationStore store;
   final Future<ComicDocument> Function(DocumentId) openDocument;
@@ -164,7 +188,10 @@ class NotesGallery extends StatefulWidget {
 }
 
 class _NotesGalleryState extends State<NotesGallery> {
-  late final _thumbnails = NoteThumbnails(widget.openDocument);
+  late final _thumbnails = NoteThumbnails(
+    widget.openDocument,
+    attachments: widget.attachments,
+  );
   String _query = '';
   bool _exporting = false, _cancelExport = false;
   @override
@@ -285,10 +312,12 @@ class _NotesGalleryState extends State<NotesGallery> {
       final result =
           await AnnotationExportService(
             resolveImage: (note) async {
+              final saved = await widget.attachments?.read(note);
+              if (saved != null) return saved;
               final document = await widget.openDocument(note.documentId);
               try {
                 final page = notePageIndex(document, note);
-                return ResolvedAnnotationImage(
+                final resolved = ResolvedAnnotationImage(
                   bytes: await document.readPage(page),
                   quality:
                       items.any(
@@ -313,6 +342,9 @@ class _NotesGalleryState extends State<NotesGallery> {
                     'fingerprint': document.fingerprint,
                   },
                 );
+                return widget.attachments == null
+                    ? resolved
+                    : await widget.attachments!.save(note, resolved);
               } finally {
                 await document.close();
               }
@@ -359,7 +391,11 @@ class _NotesGalleryState extends State<NotesGallery> {
     future: _thumbnails.load(item),
     builder: (context, snapshot) {
       if (snapshot.data != null) {
-        return Image.memory(snapshot.data!, fit: BoxFit.contain);
+        return Image.memory(
+          snapshot.data!,
+          fit: BoxFit.contain,
+          cacheWidth: 800,
+        );
       }
       return Center(
         child: Column(

@@ -33,6 +33,10 @@ void main() {
       ),
     );
 
+    Directory('${data.path}/note-attachments/note').createSync(recursive: true);
+    File(
+      '${data.path}/note-attachments/note/image.png',
+    ).writeAsStringSync('saved crop');
     Directory('${data.path}/documents').createSync();
     File('${data.path}/documents/book.cbz').writeAsStringSync('comic data');
     File(
@@ -62,6 +66,10 @@ void main() {
       ).writeAsStringSync('new comic data');
       database.dispose();
       final previous = await service.applyPendingRestore();
+      expect(
+        File('${data.path}/note-attachments/note/image.png').readAsStringSync(),
+        'saved crop',
+      );
       database = sqlite3.open('${data.path}/comicnotes.sqlite');
       expect(
         database.select('SELECT value FROM backup_probe').single['value'],

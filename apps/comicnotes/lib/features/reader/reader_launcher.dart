@@ -1,3 +1,5 @@
+import '../notes/note_attachments.dart';
+import '../notes/note_export_service.dart';
 import 'package:flutter/services.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
@@ -16,8 +18,10 @@ class ReaderLauncher {
     required this.annotationStore,
     required this.openDocument,
     this.preferences,
+    this.attachments,
   });
   final ReaderPreferencesStore? preferences;
+  final NoteAttachments? attachments;
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final Future<ComicDocument> Function(DocumentId) openDocument;
@@ -187,8 +191,14 @@ class ReaderLauncher {
               subtitle: entry.publication.title,
               initialPage: page,
               annotations: annotations,
-              onRegionCreated: (pageIndex, pageId, region) =>
-                  _createAnnotation(context, entry, pageIndex, pageId, region),
+              onRegionCreated: (pageIndex, pageId, region) => _createAnnotation(
+                context,
+                entry,
+                pageIndex,
+                pageId,
+                region,
+                opened,
+              ),
               onPageChanged: (pageIndex) {
                 catalog.updateProgress(
                   DocumentProgress(
@@ -233,6 +243,7 @@ class ReaderLauncher {
     int pageIndex,
     PageId pageId,
     NormalizedRect region,
+    ComicDocument document,
   ) async {
     final pendingBody = CNNativeGlass.available
         ? const MethodChannel('comicnotes/note-editor').invokeMethod<String>(
@@ -258,8 +269,37 @@ class ReaderLauncher {
       createdAt: now,
       updatedAt: now,
     );
-    annotationStore.save(annotation);
-    return annotation;
+    try {
+      if (attachments != null) {
+        await attachments!.save(
+          annotation,
+          ResolvedAnnotationImage(
+            bytes: await document.readPage(pageIndex),
+            quality: entry.document.format == DocumentFormat.pdf
+                ? AnnotationImageQuality.displayCache
+                : AnnotationImageQuality.original,
+            warning: entry.document.format == DocumentFormat.pdf
+                ? '图片来自 PDF 页面渲染'
+                : null,
+            provenance: {
+              'seriesTitle': entry.series.title,
+              'publicationTitle': entry.publication.title,
+              'fingerprint': document.fingerprint,
+              'pageIndex': pageIndex,
+            },
+          ),
+        );
+      }
+      annotationStore.save(annotation);
+      return annotation;
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('笔记未保存：无法保存图片或笔记，请检查存储空间后重试。')),
+        );
+      }
+      return null;
+    }
   }
 }
 
