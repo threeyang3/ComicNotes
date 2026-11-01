@@ -125,6 +125,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Still readable'), findsOneWidget);
     expect(find.text('预览暂不可用'), findsOneWidget);
+    await tester.tap(find.text('Still readable'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('编辑'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Still readable'),
+      'Edited note',
+    );
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edited note'), findsOneWidget);
+    await tester.tap(find.text('Edited note'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除笔记'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edited note'), findsNothing);
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edited note'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

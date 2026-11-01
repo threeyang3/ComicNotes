@@ -78,11 +78,18 @@ PDFKit rendering. Remote reading/download remains CBZ-only. See the
 [format boundaries and test guide](docs/manjian-internal-test.md) and
 [acceptance evidence](docs/validation/manjian-next-stage.md).
 
-Library search and tags, text reflow, note editing/export, and integrated backup/restore
-remain follow-up work. The older VeneraNext annotation prototype already had export
-and annotation-only backup/restore; these services have not yet been adapted to
-the independent app model. See `docs/comicnotes-mvp-audit.zh.md` for the product
-requirements carried into this repository.
+Notes can be edited/tagged, deleted with undo, and exported from the gallery as
+Markdown + cropped PNG assets + a manifest. The exporter adapts the earlier
+VeneraNext implementation to stable Manjian document/page identities. Legacy
+VeneraNext deep links and backup files are not automatically compatible.
+
+The sidebar backup tool snapshots SQLite (including WAL), managed documents,
+offline files and reader preferences. Restore validates hashes and stages a
+same-Mac replacement for next launch, retaining the complete pre-restore directory.
+Keychain credentials, external originals and regenerable caches are excluded.
+
+Library-wide search/tags, text reflow, public distribution, iPad and first-open
+remote performance remain follow-up work. See the current user guide for limits.
 
 This repository is private while the distribution license is being decided.
 

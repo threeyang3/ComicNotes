@@ -1,14 +1,21 @@
 # ComicNotes 开发状态表
 
-版本：v38｜更新日期：2026-11-02｜维护路径：`docs/development-status.md`
+版本：v39｜更新日期：2026-11-02｜维护路径：`docs/development-status.md`
 
 ## 当前交付基线与后续顺序
 
 截至 2026-11-02：独立 Mac 个人测试版已具备品牌、系列书库、本地多格式漫画、真实百度登录/浏览/快速导入、单本下载离线、阅读缓存及工具、系列设置、卷册切换、分半裁剪/配对修正和笔记图库。下方按时间记录的“未推送/未验收”仅适用于对应阶段，不覆盖后续证据。
 
-最近阅读与图库改动在本地安装，准备集中 PR 验证与同步。随后适配旧 VeneraNext 的图文 Markdown 导出与备份经验，补齐笔记编辑/删除，再做独立漫笺的备份恢复、远程首开性能；公开发行和 iPad 需后续专门验收。
+阅读与图库改动已随 PR #12 合并 feab881，CI #68 通过。图文 Markdown 导出、笔记编辑/删除、独立资料库备份恢复已适配并本地验证；远程首开性能为下一阶段，公开发行和 iPad 仍需专门验收。
 
-旧分支 `fork/feat/annotation-poc` 的 `annotation_export_service.dart` 已实现 Markdown、PNG 选区、manifest、取消及 staging 发布；`annotation_backup.dart` / restore 服务针对旧 `annotations.db`。当前独立版没有继承服务入口与旧数据模型，不能将“独立版未接入”表述成“从未做过”。跨应用深链和旧备份格式也不能直接当作兼容。
+旧分支 `fork/feat/annotation-poc` 的 `annotation_export_service.dart` 已实现 Markdown、PNG 选区、manifest、取消及 staging 发布；`annotation_backup.dart` / restore 服务针对旧 `annotations.db`。此前独立版没有继承服务入口与旧数据模型；本轮已适配导出服务，不能将历史“独立版未接入”表述成“从未做过”。跨应用深链和旧备份格式也不能直接当作兼容。
+
+## 笔记导出迁移及资料备份恢复（本地）
+
+- 旧分支图文导出规则已适配当前 Annotation/Document/Page：Markdown + PNG + v2 manifest，取消/失败清理，重复导出新目录，来源不可用不伪造图文成功。图库支持编辑正文/标签、删除确认和撤销。旧深链与旧 annotations.db 不冒充兼容。
+- 主侧栏备份工具用 SQLite backup API、文件校验清单和受管漫画/阅读设置副本；同机恢复下次启动执行，保留恢复前全目录，含中断恢复逻辑。Keychain 不导出。用户选择目录的 sandbox entitlement 改为 read-write，以支持所选目录导出；不授予全磁盘权限。
+- 完整本地检查 359 项测试、格式、静态分析通过，Debug 构建通过。独立复制的日常库备份恢复演练 1 项通过：5 文档/801 页面/3 进度/3 系列/5 卷册/1 账号记录保留，原库只读；实际笔记数为 0，笔记数据由合成测试覆盖。UI 实际点击与外部文件夹权限待用户确认。
+- 已固定签名安装本机版，凭据组件未变；准备通过独立 PR 同步。首开性能、公开发行、iPad 未计完成。
 
 ## 主界面笔记图库（本地）
 
