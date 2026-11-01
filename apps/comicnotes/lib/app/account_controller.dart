@@ -116,6 +116,7 @@ class AccountController extends AccountModel {
     if (_alive) notifyListeners();
   }
 
+  bool restoring = true;
   bool _busy = false;
   String _status = '未连接';
   AuthorizationDisplay? _display;
@@ -168,6 +169,7 @@ class AccountController extends AccountModel {
           _ => '来源暂不可用，请重试',
         };
   Future<void> restore() async {
+    restoring = true;
     _status = '正在恢复来源';
     _notify();
     try {
@@ -176,6 +178,7 @@ class AccountController extends AccountModel {
     } catch (_) {
       _status = '来源恢复暂不可用，本地资料库可继续使用';
     }
+    restoring = false;
     _notify();
   }
 

@@ -1,0 +1,392 @@
+import 'package:flutter/services.dart';
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/app/app_dependencies.dart' show validatePageImage;
+import 'package:comicnotes/features/sources/sources_controller.dart';
+import 'package:comicnotes/features/reader/reader_launcher.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:sqlite3/sqlite3.dart';
+import 'remote_fixture.dart';
+
+Future<void> pumpReal(WidgetTester tester) async {
+  // Finish genuine image-engine work, not a fake-clock spinner wait.
+  await tester.runAsync(
+    () => Future<void>.delayed(const Duration(milliseconds: 150)),
+  );
+  await tester.pump();
+  final images = tester.elementList(find.byType(Image)).toList();
+  await tester.runAsync(() async {
+    for (final element in images) {
+      Object? error;
+      await precacheImage(
+        (element.widget as Image).image,
+        element,
+        onError: (e, _) => error = e,
+      ).timeout(const Duration(seconds: 5));
+      if (error != null) throw StateError('Image failed to decode');
+    }
+  });
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets(
+    'D01 distinguishes restoring, no account and unavailable account without opening files',
+    (tester) async {
+      final remote = RemoteFixture(remoteArchive(count: 1));
+      final registry = SourceRegistry();
+      final catalog = MemoryLibraryCatalog();
+      var restoring = true;
+      final status = ValueNotifier<int>(0);
+      final descriptors = <BrowseSourceInfo>[];
+      final sources = SourcesController(
+        registry: registry,
+        catalog: catalog,
+        importer: AddRemotePublication(
+          catalog: catalog,
+          validateFirstPage: checkImage,
+        ),
+        describeSources: () => descriptors,
+        isRestoring: () => restoring,
+        accountChanges: status,
+      );
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: catalog, sources: sources),
+      );
+      await tester.tap(find.text('Sources'));
+      await tester.pumpAndSettle();
+      expect(find.text('正在恢复来源，请稍候…'), findsOneWidget);
+      restoring = false;
+      status.value++;
+      await tester.pump();
+      expect(find.text('尚无来源，请打开账号管理连接。'), findsOneWidget);
+      descriptors.add(
+        BrowseSourceInfo(
+          remote.id,
+          'Unavailable',
+          SourceLocator('opaque-root'),
+          '需要重新授权',
+        ),
+      );
+      status.value++;
+      await tester.pump();
+      await tester.tap(find.text('Unavailable · 需要重新授权'));
+      await tester.pumpAndSettle();
+      expect(find.text('需要重新授权'), findsOneWidget);
+      expect(remote.opens, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+      sources.dispose();
+      status.dispose();
+    },
+  );
+  testWidgets(
+    'D02 long names resize safely and Escape cancels add confirmation',
+    (tester) async {
+      tester.view.physicalSize = const Size(1100, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final remote = RemoteFixture(remoteArchive(count: 1));
+      final longName = '${List.filled(12, 'Long title ').join()}.cbz';
+      remote.directories[SourceLocator('opaque-root')] = [
+        SourceEntry(
+          locator: candidate.locator,
+          name: longName,
+          kind: SourceEntryKind.file,
+        ),
+      ];
+      final catalog = MemoryLibraryCatalog(),
+          registry = SourceRegistry([remote]);
+      final sources = SourcesController(
+        registry: registry,
+        catalog: catalog,
+        importer: AddRemotePublication(
+          catalog: catalog,
+          validateFirstPage: checkImage,
+        ),
+        describeSources: () => [
+          BrowseSourceInfo(
+            remote.id,
+            'Synthetic',
+            SourceLocator('opaque-root'),
+            'configured',
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: catalog, sources: sources),
+      );
+      await tester.tap(find.text('Sources'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Synthetic · 可浏览'));
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(760, 700);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('加入资料库'));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('检查并添加'), findsNothing);
+      expect(catalog.entries, isEmpty);
+      expect(remote.opens, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+      sources.dispose();
+    },
+  );
+
+  testWidgets(
+    'D01 D14 D15 D17 production browse-confirm-add-reader-note and SQLite restart',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final dir = Directory.systemTemp.createTempSync('comicnotes-ui-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final dbPath = '${dir.path}/library.sqlite';
+      var db = sqlite3.open(dbPath);
+      var catalog = SqliteLibraryCatalog(db);
+      final remote = RemoteFixture(remoteArchive(count: 3));
+      var session = SourceSession();
+      var registry = SourceRegistry([SessionStorageSource(remote, session)]);
+      SourcesController controller() => SourcesController(
+        registry: registry,
+        catalog: catalog,
+        importer: AddRemotePublication(
+          catalog: catalog,
+          validateFirstPage: validatePageImage,
+          cacheBlockSize: 32768,
+        ),
+        describeSources: () => [
+          BrowseSourceInfo(
+            remote.id,
+            'Synthetic',
+            SourceLocator('opaque-root'),
+            '已断开',
+          ),
+        ],
+      );
+      var sources = controller();
+      Future<ComicDocument> open(DocumentId id) {
+        final store = SqliteDocumentStore(db);
+        return OpenDocumentUseCase(
+          documents: store,
+          replicas: store,
+          pageMaps: catalog,
+          sources: registry,
+        ).execute(id);
+      }
+
+      Widget app() => ComicNotesApp(
+        catalog: catalog,
+        annotationStore: SqliteAnnotationStore(db),
+        sources: sources,
+        openDocument: open,
+      );
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sources'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Synthetic · 可浏览'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Folder'));
+      await tester.pumpAndSettle();
+      expect(catalog.entries, isEmpty);
+      expect(remote.opens, 0);
+      await tester.tap(find.text('Volume.cbz'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextFormField, '新系列标题'),
+        'Remote Series',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, '卷册标题'),
+        'Remote Volume',
+      );
+      await tester.tap(find.text('检查并添加'));
+      await tester.pump();
+      await pumpReal(tester);
+      expect(catalog.entries, hasLength(1));
+      expect(find.text('Remote Series'), findsWidgets);
+      expect(find.widgetWithText(ListTile, 'Remote Volume'), findsOneWidget);
+      final entry = catalog.entries.single;
+      expect(entry.progress, isNull);
+      await tester.tap(find.widgetWithText(ListTile, 'Remote Volume'));
+      await tester.pump();
+      await pumpReal(tester);
+      expect(find.byType(ComicReaderScreen), findsOneWidget);
+      await tester.tap(find.byTooltip('Next page'));
+      await pumpReal(tester);
+      expect(
+        catalog.entries.single.progress!.pageId,
+        entry.documentPages[1].id,
+      );
+      await tester.tap(find.byTooltip('Select a region for a note'));
+      await tester.pumpAndSettle();
+      await pumpReal(tester);
+      final canvas = find.byType(AnnotationCanvas).hitTestable().first;
+      final rect = tester.getRect(canvas);
+      expect(rect.width, greaterThan(0));
+      final gesture = await tester.startGesture(
+        rect.topLeft + Offset(rect.width * .2, rect.height * .2),
+      );
+      await gesture.moveTo(
+        rect.topLeft + Offset(rect.width * .4, rect.height * .4),
+      );
+      await gesture.moveTo(
+        rect.topLeft + Offset(rect.width * .7, rect.height * .7),
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'Remote note');
+      await tester.tap(find.text('Save note'));
+      await tester.pumpAndSettle();
+      expect(
+        SqliteAnnotationStore(db).forDocument(entry.document.id),
+        hasLength(1),
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Remote Series'), findsWidgets);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      sources.dispose();
+      session.revoke();
+      db.dispose();
+      db = sqlite3.open(dbPath);
+      catalog = SqliteLibraryCatalog(db);
+      session = SourceSession();
+      registry = SourceRegistry([SessionStorageSource(remote, session)]);
+      sources = controller();
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      // Real SQLite returns different LibraryEntry instances on every query.
+      expect(find.text('Remote Series'), findsOneWidget);
+      await tester.tap(find.text('Remote Series'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'Remote Volume'));
+      await tester.pump();
+      await pumpReal(tester);
+      expect(find.text('2 / 3'), findsOneWidget);
+      expect(
+        SqliteAnnotationStore(db).forDocument(entry.document.id).single.pageId,
+        entry.documentPages[1].id,
+      );
+      expect(
+        SqliteAnnotationStore(db).forDocument(entry.document.id).single.body,
+        'Remote note',
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      sources.dispose();
+      db.dispose();
+    },
+  );
+
+  testWidgets(
+    'D17 SQLite two volumes show one series card and both detail rows',
+    (tester) async {
+      tester.view.physicalSize = const Size(1000, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final db = sqlite3.openInMemory();
+      final catalog = SqliteLibraryCatalog(db);
+      final remote = RemoteFixture(remoteArchive(count: 1));
+      final registry = SourceRegistry([remote]);
+      final importer = AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      );
+      final first = await importer.execute(
+        binding: SourceBinding(registry, remote),
+        entry: candidate,
+        title: 'First',
+        newSeriesTitle: 'One Series',
+        cancellation: CancellationController().token,
+      );
+      await importer.execute(
+        binding: SourceBinding(registry, remote),
+        entry: SourceEntry(
+          locator: SourceLocator('another'),
+          name: 'Same.cbz',
+          kind: SourceEntryKind.file,
+        ),
+        title: 'Second',
+        seriesId: first.entry.series.id,
+        cancellation: CancellationController().token,
+      );
+      await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.pumpAndSettle();
+      expect(find.text('One Series'), findsOneWidget);
+      expect(find.text('2 publications · 2 unread'), findsOneWidget);
+      await tester.tap(find.text('One Series'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(ListTile, 'First'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'Second'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      db.dispose();
+    },
+  );
+
+  testWidgets(
+    'D13 document completing after launcher context disposal closes exactly once',
+    (tester) async {
+      final remote = RemoteFixture(remoteArchive(count: 1));
+      final registry = SourceRegistry([remote]);
+      final catalog = MemoryLibraryCatalog();
+      final result =
+          await AddRemotePublication(
+            catalog: catalog,
+            validateFirstPage: checkImage,
+          ).execute(
+            binding: SourceBinding(registry, remote),
+            entry: candidate,
+            title: 'V',
+            newSeriesTitle: 'S',
+            cancellation: CancellationController().token,
+          );
+      final opened = await const DefaultDocumentFactory().inspect(
+        id: result.entry.document.id,
+        format: DocumentFormat.cbz,
+        source: await remote.openRandomAccess(candidate.locator),
+      );
+      final pending = Completer<ComicDocument>();
+      Future<void>? launching;
+      final launcher = ReaderLauncher(
+        catalog: catalog,
+        annotationStore: MemoryAnnotationStore(),
+        openDocument: (_) => pending.future,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () {
+                launching = launcher.open(context, result.entry.document.id);
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpWidget(const SizedBox.shrink());
+      pending.complete(opened);
+      await tester.pump();
+      await launching;
+      expect(remote.closes, 2);
+      expect(find.byType(ComicReaderScreen), findsNothing);
+    },
+  );
+}

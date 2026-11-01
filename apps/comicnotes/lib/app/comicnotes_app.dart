@@ -1,3 +1,5 @@
+import 'package:comicnotes_application/comicnotes_application.dart';
+import '../features/sources/sources_controller.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
@@ -19,6 +21,7 @@ class ComicNotesApp extends StatelessWidget {
     this.importCbz,
     this.openDocument,
     this.accounts,
+    this.sources,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
   final AccountModel? accounts;
@@ -28,13 +31,24 @@ class ComicNotesApp extends StatelessWidget {
   final Future<String?> Function()? selectCbzPath;
   final Future<ImportedComicDocument> Function(String, String, DocumentId)?
   importCbz;
-  final Future<ComicDocument> Function(
-    String,
-    DocumentId,
-    List<DocumentPage>,
-    String?,
-  )?
-  openDocument;
+  final Future<ComicDocument> Function(DocumentId)? openDocument;
+  final SourcesController? sources;
+
+  Future<ComicDocument> _open(DocumentId id) {
+    if (openDocument != null) return openDocument!(id);
+    final store = MemoryDocumentStore(
+      documents: catalog.entries.map((e) => e.document),
+      replicas: catalog.entries
+          .map((e) => e.replica)
+          .whereType<DocumentReplica>(),
+    );
+    return OpenDocumentUseCase(
+      documents: store,
+      replicas: store,
+      pageMaps: catalog,
+      sources: SourceRegistry([const LocalStorageSource()]),
+    ).execute(id);
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -54,7 +68,8 @@ class ComicNotesApp extends StatelessWidget {
         documentsDirectory: documentsDirectory,
         selectCbzPath: selectCbzPath,
         importCbz: importCbz,
-        openDocument: openDocument,
+        openDocument: _open,
+        sources: sources,
       ),
     ),
   );

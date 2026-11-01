@@ -1,8 +1,14 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'library_entry.dart';
+import 'remote_import.dart';
 
 abstract interface class LibraryCatalog {
   List<LibraryEntry> get entries;
+  LibraryEntry? findRemote(SourceId sourceId, SourceLocator locator);
+  RemoteImportResult importRemote(
+    RemoteImport data, {
+    required void Function() beforeCommit,
+  });
   List<SeriesSummary> get seriesSummaries;
   DocumentId allocateDocumentId();
   void add(LibraryEntry entry);
@@ -21,12 +27,58 @@ class MemoryLibraryCatalog implements LibraryCatalog {
     : _entries = [...seed];
 
   final List<LibraryEntry> _entries;
+  final Map<DocumentReplicaId, DocumentReplica> _extraReplicas = {};
   final List<Shelf> _shelves = [];
   final Map<ShelfId, Set<SeriesId>> _shelfMembers = {};
   final Map<DocumentId, List<DocumentPage>> _documentPages = {};
 
   @override
   List<LibraryEntry> get entries => List.unmodifiable(_entries);
+
+  @override
+  LibraryEntry? findRemote(SourceId sourceId, SourceLocator locator) {
+    final ids = {
+      for (final replica in [
+        ..._entries.map((e) => e.replica).whereType<DocumentReplica>(),
+        ..._extraReplicas.values,
+      ])
+        if (replica.sourceId == sourceId && replica.locator == locator)
+          replica.documentId,
+    };
+    final matches = _entries.where((e) => ids.contains(e.document.id)).toList();
+    if (matches.length > 1) throw const RemoteImportException('ambiguous');
+    return matches.isEmpty ? null : matches.single;
+  }
+
+  @override
+  RemoteImportResult importRemote(
+    RemoteImport data, {
+    required void Function() beforeCommit,
+  }) {
+    data.validate();
+    final existing = findRemote(data.replica.sourceId, data.replica.locator);
+    if (existing != null) {
+      if (existing.document.fingerprint != data.document.fingerprint) {
+        throw const RemoteImportException('versionChanged');
+      }
+      beforeCommit();
+      return RemoteImportResult(existing, created: false);
+    }
+    final series = data.seriesId == null
+        ? Series(
+            id: SeriesId(generateUuidV4()),
+            title: data.newSeriesTitle!.trim(),
+          )
+        : _entries
+              .where((e) => e.series.id == data.seriesId)
+              .firstOrNull
+              ?.series;
+    if (series == null) throw const RemoteImportException('seriesMissing');
+    final entry = data.entry(series);
+    beforeCommit();
+    add(entry);
+    return RemoteImportResult(entry, created: true);
+  }
 
   @override
   DocumentId allocateDocumentId() => DocumentId(generateUuidV4());
@@ -39,6 +91,7 @@ class MemoryLibraryCatalog implements LibraryCatalog {
 
   @override
   void add(LibraryEntry entry) {
+    if (entry.replica case final replica?) _extraReplicas[replica.id] = replica;
     _entries.removeWhere(
       (current) =>
           current.publication.id == entry.publication.id &&

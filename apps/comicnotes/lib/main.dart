@@ -14,8 +14,9 @@ Future<void> main() async {
       accounts: dependencies.accounts,
       annotationStore: dependencies.annotationStore,
       documentsDirectory: dependencies.documentsDirectory,
-      openDocument: (location, documentId, pageMap, fingerprint) =>
+      openDocument: (documentId) =>
           dependencies.openDocument.execute(documentId),
+      sources: dependencies.sources,
     ),
   );
 }

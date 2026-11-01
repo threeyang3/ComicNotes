@@ -90,13 +90,8 @@ void main() {
     await tester.pumpWidget(
       ComicNotesApp(
         catalog: catalog,
-        openDocument:
-            (
-              path,
-              DocumentId id,
-              List<DocumentPage> pages,
-              fingerprint,
-            ) async => _TestDocument(path, id: id),
+        openDocument: (DocumentId id) async =>
+            _TestDocument('synthetic', id: id),
       ),
     );
 
@@ -111,7 +106,8 @@ void main() {
     await tester.tap(find.text('Continue Volume 2'));
     await tester.pumpAndSettle();
     await tester.pump();
-    expect(find.text('2 / 2'), findsOneWidget);
+    // Stable PageId wins over the stale persisted index.
+    expect(find.text('1 / 2'), findsOneWidget);
     expect(
       Theme.of(
         tester.element(find.byType(ComicReaderScreen)),
@@ -172,7 +168,7 @@ void main() {
     expect(catalog.shelves, isEmpty);
   });
 
-  testWidgets('adds a publication and advances its reading position', (
+  testWidgets('metadata-only publication does not fake reading progress', (
     tester,
   ) async {
     final catalog = MemoryLibraryCatalog();
@@ -193,8 +189,8 @@ void main() {
     await tester.tap(find.widgetWithText(ListTile, 'Volume 1'));
     await tester.pumpAndSettle();
 
-    expect(catalog.entries.single.progress?.pageIndex, 0);
-    expect(find.text('Page 1 of 180'), findsOneWidget);
+    expect(catalog.entries.single.progress, isNull);
+    expect(find.text('Page 1 of 180'), findsNothing);
   });
 
   testWidgets('resolves legacy annotation page indices on first open', (
@@ -250,13 +246,8 @@ void main() {
       ComicNotesApp(
         catalog: catalog,
         annotationStore: annotationStore,
-        openDocument:
-            (
-              path,
-              DocumentId id,
-              List<DocumentPage> pages,
-              fingerprint,
-            ) async => _TestDocument(path, id: id),
+        openDocument: (DocumentId id) async =>
+            _TestDocument('synthetic', id: id),
       ),
     );
 
@@ -299,13 +290,8 @@ void main() {
               document: _TestDocument('$managed/imported.cbz', id: id),
               replicaLocation: '$managed/imported.cbz',
             ),
-        openDocument:
-            (
-              path,
-              DocumentId id,
-              List<DocumentPage> pages,
-              fingerprint,
-            ) async => _TestDocument(path, id: id),
+        openDocument: (DocumentId id) async =>
+            _TestDocument('synthetic', id: id),
       ),
     );
 
@@ -392,13 +378,8 @@ void main() {
               ),
               replicaLocation: '$managed/notes.cbz',
             ),
-        openDocument:
-            (
-              path,
-              DocumentId id,
-              List<DocumentPage> pages,
-              fingerprint,
-            ) async => _TestDocument(path, id: id, width: 800, height: 1000),
+        openDocument: (DocumentId id) async =>
+            _TestDocument('synthetic', id: id, width: 800, height: 1000),
       ),
     );
 

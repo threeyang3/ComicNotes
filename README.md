@@ -7,7 +7,7 @@ RTL, split-page, paged, and continuous reading modes.
 
 ## Run
 
-Use Flutter 3.41.4 or newer, then run:
+Validated with Flutter 3.41.4 / Dart 3.11.1, then run:
 
 ```sh
 cd apps/comicnotes
@@ -15,8 +15,25 @@ flutter pub get
 flutter run -d macos
 ```
 
-Run app tests with `cd apps/comicnotes && flutter test`. Packages are kept in
+Run product checks with `bash tools/check_comicnotes.sh` (add `--macos` for
+Debug build and synthetic native Keychain validation). App-only tests use
+`cd apps/comicnotes && flutter test test`. Packages are kept in
 `packages/` and are wired into the app with local path dependencies.
+
+## Development source workflow
+
+The F3D branch adds Sources to the shared sidebar: browse a connected development
+Baidu source, select one CBZ, choose an existing or new series, and register it in
+the library. This registers a remote replica; it does not download the whole book
+or change the cloud file. Open the volume from its series, read, and create region
+notes. Progress and notes use stable DocumentId/PageId identities across restart.
+
+Account connection uses the existing development-only account sheet and F3C
+configuration gate. Release authorization is disabled. The offline automated
+workflow is verified; an authorized single-CBZ read-only Baidu smoke also passed,
+including native process restart. New authorization and live token refresh remain unverified. See
+[development status](docs/development-status.md) and
+[F3D validation](docs/validation/f3d-source-library.md) for branch/acceptance scope.
 
 ## Packages
 

@@ -4,7 +4,9 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
-import 'package:comicnotes_reader/comicnotes_reader.dart';
+import '../reader/reader_launcher.dart';
+import '../sources/sources_controller.dart';
+import '../sources/sources_screen.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -18,7 +20,8 @@ class LibraryScreen extends StatefulWidget {
     this.documentsDirectory,
     this.selectCbzPath,
     this.importCbz,
-    this.openDocument,
+    required this.openDocument,
+    this.sources,
     this.onAccounts,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
@@ -29,13 +32,8 @@ class LibraryScreen extends StatefulWidget {
   final Future<String?> Function()? selectCbzPath;
   final Future<ImportedComicDocument> Function(String, String, DocumentId)?
   importCbz;
-  final Future<ComicDocument> Function(
-    String,
-    DocumentId,
-    List<DocumentPage>,
-    String?,
-  )?
-  openDocument;
+  final Future<ComicDocument> Function(DocumentId) openDocument;
+  final SourcesController? sources;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -44,9 +42,18 @@ class LibraryScreen extends StatefulWidget {
 class _LibraryScreenState extends State<LibraryScreen> {
   late final LibraryCatalog _catalog = widget.catalog;
   String _filter = 'All titles';
+  int _navigation = 0;
+
+  void _selectSection(String value) {
+    // Navigation intent is synchronous; disposal happens in a later frame.
+    ++_navigation;
+    if (_filter == 'Sources') widget.sources?.leave();
+    setState(() => _filter = value);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final navigation = _navigation;
     Shelf? selectedShelf;
     for (final shelf in _catalog.shelves) {
       if ('shelf:${shelf.id.value}' == _filter) selectedShelf = shelf;
@@ -65,12 +72,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
       return true;
     }).toList();
+    final visibleIds = entries
+        .map((e) => (e.publication.id, e.document.id))
+        .toSet();
     final visibleSeries = _catalog.seriesSummaries
         .map(
           (summary) => SeriesSummary(
             series: summary.series,
-            publications: summary.publications.where(entries.contains).toList(),
-            documents: summary.documents.where(entries.contains).toList(),
+            publications: summary.publications
+                .where(
+                  (e) => visibleIds.contains((e.publication.id, e.document.id)),
+                )
+                .toList(),
+            documents: summary.documents
+                .where(
+                  (e) => visibleIds.contains((e.publication.id, e.document.id)),
+                )
+                .toList(),
             lastRead: summary.lastRead,
           ),
         )
@@ -78,18 +96,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
         .toList();
 
     return Scaffold(
-      floatingActionButton: widget.onAccounts == null
-          ? null
-          : FloatingActionButton.small(
-              tooltip: '来源账号',
-              onPressed: widget.onAccounts,
-              child: const Icon(Icons.manage_accounts),
-            ),
       body: Row(
         children: [
           _LibraryRail(
             selected: _filter,
-            onSelected: (value) => setState(() => _filter = value),
+            onSelected: _selectSection,
+            onSources: widget.sources == null
+                ? null
+                : () => _selectSection('Sources'),
+            onAccounts: widget.onAccounts,
             onAdd: _addPublication,
             onImport: _importCbz,
             shelves: _catalog.shelves,
@@ -104,27 +119,44 @@ class _LibraryScreenState extends State<LibraryScreen> {
             },
           ),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _LibraryHeader(
-                  count: visibleSeries.length,
-                  onAdd: _addPublication,
-                  onImport: _importCbz,
-                ),
-                Expanded(
-                  child: entries.isEmpty
-                      ? _EmptyLibrary(
-                          onAdd: _addPublication,
-                          onImport: _importCbz,
-                        )
-                      : _PublicationGrid(
-                          series: visibleSeries,
-                          onOpen: _showSeries,
-                        ),
-                ),
-              ],
-            ),
+            child: _filter == 'Sources' && widget.sources != null
+                ? SourcesScreen(
+                    controller: widget.sources!,
+                    onAccounts: widget.onAccounts,
+                    onShow: (entry) {
+                      if (!mounted ||
+                          navigation != _navigation ||
+                          _filter != 'Sources') {
+                        return;
+                      }
+                      _selectSection('All titles');
+                      final summary = _catalog.seriesSummaries.firstWhere(
+                        (s) => s.series.id == entry.series.id,
+                      );
+                      _showSeries(summary);
+                    },
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _LibraryHeader(
+                        count: visibleSeries.length,
+                        onAdd: _addPublication,
+                        onImport: _importCbz,
+                      ),
+                      Expanded(
+                        child: entries.isEmpty
+                            ? _EmptyLibrary(
+                                onAdd: _addPublication,
+                                onImport: _importCbz,
+                              )
+                            : _PublicationGrid(
+                                series: visibleSeries,
+                                onOpen: _showSeries,
+                              ),
+                      ),
+                    ],
+                  ),
           ),
         ],
       ),
@@ -132,6 +164,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _showSeries(SeriesSummary summary) async {
+    final navigation = ++_navigation;
     final selected = await Navigator.of(context).push<LibraryEntry>(
       PageRouteBuilder<LibraryEntry>(
         transitionDuration: Duration.zero,
@@ -163,7 +196,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
       ),
     );
-    if (selected != null && mounted) await _openEntry(selected);
+    if (selected != null && mounted && navigation == _navigation) {
+      await _openEntry(selected);
+    }
     if (mounted) setState(() {});
   }
 
@@ -207,7 +242,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       createdAt: now,
     );
     _catalog.saveShelf(shelf);
-    setState(() => _filter = 'shelf:${shelf.id.value}');
+    _selectSection('shelf:${shelf.id.value}');
   }
 
   Future<void> _addPublication() async {
@@ -249,7 +284,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       ),
     );
-    setState(() => _filter = 'All titles');
+    _selectSection('All titles');
   }
 
   Future<void> _importCbz() async {
@@ -327,141 +362,30 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         ),
       );
-      setState(() => _filter = 'All titles');
+      if (!mounted) return;
+      _selectSection('All titles');
       _showMessage('Imported $pageCount pages');
     } on ComicDocumentException catch (error) {
       _showMessage(error.message);
     } on FileSystemException catch (error) {
       _showMessage('Could not copy the CBZ: ${error.message}');
     } catch (error) {
-      _showMessage('Could not import the CBZ: $error');
+      _showMessage('Could not import the CBZ. Please retry.');
     }
   }
 
   Future<void> _openEntry(LibraryEntry entry) async {
-    final replica = entry.replica;
-    if (replica == null || entry.document.format != DocumentFormat.cbz) {
-      _advanceProgress(entry);
-      return;
-    }
-    try {
-      final document = widget.openDocument == null
-          ? await CbzDocument.open(
-              replica.location,
-              id: entry.document.id,
-              pageMap: _catalog.pagesForDocument(entry.document.id),
-              expectedFingerprint: entry.document.fingerprint,
-            )
-          : await widget.openDocument!(
-              replica.location,
-              entry.document.id,
-              _catalog.pagesForDocument(entry.document.id),
-              entry.document.fingerprint,
-            );
-      if (document.id != entry.document.id) {
-        await document.close();
-        throw StateError('Opened document identity does not match Catalog');
-      }
-      _catalog.saveDocumentPages(entry.document.id, document.documentPages);
-      if (!mounted) return;
-      final page = (entry.progress?.pageIndex ?? 0)
-          .clamp(0, document.pageCount - 1)
-          .toInt();
-      final storedAnnotations = widget.annotationStore.forDocument(
-        entry.document.id.value,
-      );
-      final annotations = <Annotation>[];
-      for (final annotation in storedAnnotations) {
-        final index = annotation.pageIndex;
-        if (index != null &&
-            index >= 0 &&
-            index < document.pageCount &&
-            annotation.pageId.value == 'legacy-$index') {
-          final resolved = Annotation(
-            id: annotation.id,
-            documentId: annotation.documentId,
-            pageId: document.pageAt(index).id,
-            publicationId: annotation.publicationId,
-            pageIndex: index,
-            kind: annotation.kind,
-            body: annotation.body,
-            createdAt: annotation.createdAt,
-            updatedAt: annotation.updatedAt,
-            region: annotation.region,
-            style: annotation.style,
-            tags: annotation.tags,
-            coordinateSpaceVersion: annotation.coordinateSpaceVersion,
-          );
-          widget.annotationStore.save(resolved);
-          annotations.add(resolved);
-        } else {
-          annotations.add(annotation);
-        }
-      }
-      if (entry.progress case final progress? when progress.pageId == null) {
-        _catalog.updateProgress(
-          DocumentProgress(
-            documentId: progress.documentId,
-            pageId: document.pageAt(page).id,
-            pageIndex: page,
-            updatedAt: progress.updatedAt,
-            completed: progress.completed,
-          ),
-        );
-      }
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => ComicReaderScreen(
-            document: document,
-            initialPage: page,
-            annotations: annotations,
-            onRegionCreated: (pageIndex, pageId, region) =>
-                _createAnnotation(entry, pageIndex, pageId, region),
-            onPageChanged: (pageIndex) {
-              _catalog.updateProgress(
-                DocumentProgress(
-                  documentId: entry.document.id,
-                  pageId: document.pageAt(pageIndex).id,
-                  pageIndex: pageIndex,
-                  updatedAt: DateTime.now().toUtc(),
-                ),
-              );
-            },
-          ),
-        ),
-      );
-      if (mounted) setState(() {});
-    } on ComicDocumentException catch (error) {
-      _showMessage(error.message);
-    }
-  }
-
-  Future<Annotation?> _createAnnotation(
-    LibraryEntry entry,
-    int pageIndex,
-    PageId pageId,
-    NormalizedRect region,
-  ) async {
-    final body = await showDialog<String>(
-      context: context,
-      builder: (context) => const _AnnotationBodyDialog(),
+    final navigation = ++_navigation;
+    await ReaderLauncher(
+      catalog: _catalog,
+      annotationStore: widget.annotationStore,
+      openDocument: widget.openDocument,
+    ).open(
+      context,
+      entry.document.id,
+      isCurrent: () => mounted && navigation == _navigation,
     );
-    if (body == null || body.trim().isEmpty) return null;
-    final now = DateTime.now().toUtc();
-    final annotation = Annotation(
-      id: 'annotation-${now.microsecondsSinceEpoch}',
-      documentId: entry.document.id,
-      pageId: pageId,
-      publicationId: entry.publication.id,
-      pageIndex: pageIndex,
-      kind: AnnotationKind.region,
-      body: body.trim(),
-      region: region,
-      createdAt: now,
-      updatedAt: now,
-    );
-    widget.annotationStore.save(annotation);
-    return annotation;
+    if (mounted) setState(() {});
   }
 
   void _showMessage(String message) {
@@ -470,23 +394,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
   }
-
-  void _advanceProgress(LibraryEntry entry) {
-    final nextPage = (entry.progress?.pageIndex ?? -1) + 1;
-    _catalog.updateProgress(
-      DocumentProgress(
-        documentId: entry.document.id,
-        pageId: null,
-        pageIndex: nextPage.clamp(0, entry.document.pageCount - 1),
-        updatedAt: DateTime.now().toUtc(),
-      ),
-    );
-    setState(() {});
-  }
 }
 
 class _LibraryRail extends StatelessWidget {
   const _LibraryRail({
+    this.onSources,
+    this.onAccounts,
     required this.selected,
     required this.onSelected,
     required this.onAdd,
@@ -496,6 +409,7 @@ class _LibraryRail extends StatelessWidget {
     required this.onDeleteShelf,
   });
 
+  final VoidCallback? onSources, onAccounts;
   final String selected;
   final ValueChanged<String> onSelected;
   final VoidCallback onAdd;
@@ -553,6 +467,20 @@ class _LibraryRail extends StatelessWidget {
                 ),
             ],
           ),
+          if (onSources != null)
+            CNSidebarItem(
+              label: 'Sources',
+              icon: Icons.cloud_outlined,
+              selected: selected == 'Sources',
+              onTap: onSources!,
+            ),
+          if (onAccounts != null)
+            CNSidebarItem(
+              label: '来源账号',
+              icon: Icons.manage_accounts,
+              selected: false,
+              onTap: onAccounts!,
+            ),
           if (shelves.isNotEmpty) ...[
             CNSidebarSection(
               title: 'SHELVES',
@@ -1046,48 +974,4 @@ class _AddPublicationDialogState extends State<_AddPublicationDialog> {
       ),
     );
   }
-}
-
-class _AnnotationBodyDialog extends StatefulWidget {
-  const _AnnotationBodyDialog();
-
-  @override
-  State<_AnnotationBodyDialog> createState() => _AnnotationBodyDialogState();
-}
-
-class _AnnotationBodyDialogState extends State<_AnnotationBodyDialog> {
-  final _body = TextEditingController();
-
-  @override
-  void dispose() {
-    _body.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Add note'),
-    content: SizedBox(
-      width: 420,
-      child: TextField(
-        controller: _body,
-        autofocus: true,
-        minLines: 3,
-        maxLines: 8,
-        decoration: const InputDecoration(
-          hintText: 'Write a note about this region',
-        ),
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.pop(context, _body.text),
-        child: const Text('Save note'),
-      ),
-    ],
-  );
 }
