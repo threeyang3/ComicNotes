@@ -249,6 +249,7 @@ void main() {
       await gesture.up();
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, 'Remote note');
+      await tester.pump();
       await tester.tap(find.text('保存笔记'));
       await tester.pumpAndSettle();
       expect(

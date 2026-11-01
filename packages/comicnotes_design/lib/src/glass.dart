@@ -8,15 +8,19 @@ class CNGlass extends StatelessWidget {
     super.key,
     required this.child,
     this.radius = 22,
+    this.useNative = true,
     this.padding = EdgeInsets.zero,
   });
   final Widget child;
   final double radius;
+  final bool useNative;
   final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
-    final native = CNNativeGlass.surface(context, child, radius);
+    final native = useNative
+        ? CNNativeGlass.surface(context, child, radius)
+        : null;
     if (native != null) return native;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final opaque = MediaQuery.maybeOf(context)?.highContrast ?? false;
@@ -87,7 +91,7 @@ class CNGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
       ),
       title: child.title,
       titleSpacing: 14,
-      centerTitle: false,
+      centerTitle: child.centerTitle ?? false,
       actions: [
         if (child.actions?.isNotEmpty ?? false)
           Center(

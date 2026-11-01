@@ -1024,8 +1024,11 @@ class _SeriesDetailScreen extends StatelessWidget {
             ),
           ],
           title: Text(
-            summary.series.title,
-            style: Theme.of(context).textTheme.titleMedium,
+            '作品详情',
+            style: TextStyle(
+              fontSize: 13,
+              color: CNPalette.of(context).textSecondary,
+            ),
           ),
         ),
       ),
@@ -1033,7 +1036,7 @@ class _SeriesDetailScreen extends StatelessWidget {
         builder: (context, constraints) => Align(
           alignment: Alignment.topCenter,
           child: SizedBox(
-            width: constraints.maxWidth.clamp(0, CNLayout.detailMaxWidth),
+            width: constraints.maxWidth.clamp(0, 820),
             height: constraints.maxHeight,
             child: ListView(
               children: [
@@ -1048,7 +1051,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       SizedBox(
-                        width: 150,
+                        width: constraints.maxWidth < 600 ? 112 : 144,
                         child: AspectRatio(
                           aspectRatio: CNLayout.posterAspectRatio,
                           child: ComicCover(
@@ -1065,7 +1068,12 @@ class _SeriesDetailScreen extends StatelessWidget {
                           children: [
                             Text(
                               summary.series.title,
-                              style: Theme.of(context).textTheme.displaySmall!,
+                              style: TextStyle(
+                                fontSize: constraints.maxWidth < 600 ? 23 : 28,
+                                height: 1.2,
+                                fontWeight: FontWeight.w700,
+                                color: CNPalette.of(context).textPrimary,
+                              ),
                             ),
                             if (summary.series.author != null) ...[
                               const SizedBox(height: 6),
@@ -1074,23 +1082,29 @@ class _SeriesDetailScreen extends StatelessWidget {
                                 style: Theme.of(context).textTheme.bodyMedium!,
                               ),
                             ],
-                            if (summary.series.description != null) ...[
-                              const SizedBox(height: 12),
-                              Text(
-                                summary.series.description!,
-                                style: Theme.of(context).textTheme.bodyLarge!,
-                              ),
-                            ],
                             const SizedBox(height: 14),
                             Text(
                               '${summary.publicationCount} 卷 · ${summary.unreadCount} 卷未读',
-                              style: Theme.of(context).textTheme.bodyMedium!,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: CNPalette.of(context).textSecondary,
+                              ),
                             ),
                             if (onContinue != null) ...[
                               const SizedBox(height: 18),
                               FilledButton.icon(
                                 onPressed: onContinue,
-                                icon: const Icon(CupertinoIcons.play_fill),
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size(130, 34),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 18,
+                                  ),
+                                  textStyle: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                icon: const Icon(CupertinoIcons.book, size: 16),
                                 label: const Text('继续阅读'),
                               ),
                             ],
@@ -1128,41 +1142,138 @@ class _SeriesDetailScreen extends StatelessWidget {
                     ],
                   ),
                 ),
-                const _LibraryHeaderLabel('卷册'),
-                for (final entry in documents) ...[
-                  CNMediaRow(
-                    trailing: IconButton(
-                      tooltip: '更改所属系列',
-                      onPressed: () => onMove(entry),
-                      icon: const Icon(CupertinoIcons.folder),
+                if (summary.series.description?.trim().isNotEmpty ?? false)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(28, 26, 28, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          '作品简介',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        SelectableText(
+                          summary.series.description!,
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 1.65,
+                            color: CNPalette.of(context).textSecondary,
+                          ),
+                        ),
+                      ],
                     ),
-                    title: entry.document.title == null
-                        ? entry.publication.title
-                        : ImportTitle.parse(entry.document.title!).publication,
-                    subtitle:
-                        summary.documents
-                                .where(
-                                  (document) =>
-                                      document.publication.id ==
-                                      entry.publication.id,
-                                )
-                                .length >
-                            1
-                        ? entry.publication.title
-                        : null,
-                    metadata: entry.progress == null
-                        ? '${entry.document.pageCount} 页 · 未读'
-                        : '第 ${entry.progress!.pageIndex + 1} / ${entry.document.pageCount} 页',
-                    status: entry.document.format.name.toUpperCase(),
-                    onTap: () => onOpen(entry),
                   ),
-                  if (offline != null)
-                    OfflineActions(
-                      key: ValueKey(entry.document.id),
-                      coordinator: offline!,
-                      documentId: entry.document.id,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(28, 28, 28, 10),
+                  child: Row(
+                    children: [
+                      const Text(
+                        '卷册',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '${summary.publicationCount}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: CNPalette.of(context).textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                for (final entry in documents)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 28),
+                    child: Column(
+                      children: [
+                        Divider(
+                          height: 1,
+                          color: Theme.of(
+                            context,
+                          ).dividerColor.withValues(alpha: .15),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            minLeadingWidth: 42,
+                            horizontalTitleGap: 16,
+                            leading: SizedBox(
+                              width: 42,
+                              height: 63,
+                              child: ComicCover(
+                                title: entry.publication.title,
+                                document: entry.document,
+                                cache: covers,
+                              ),
+                            ),
+                            title: Text(
+                              entry.document.title == null
+                                  ? entry.publication.title
+                                  : ImportTitle.parse(
+                                      entry.document.title!,
+                                    ).publication,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            subtitle: Padding(
+                              padding: const EdgeInsets.only(top: 5),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    entry.progress == null
+                                        ? '${entry.document.pageCount} 页 · 未读'
+                                        : '第 ${entry.progress!.pageIndex + 1} / ${entry.document.pageCount} 页',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: CNPalette.of(
+                                        context,
+                                      ).textSecondary,
+                                    ),
+                                  ),
+                                  if (offline != null) ...[
+                                    const SizedBox(height: 3),
+                                    DefaultTextStyle(
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: CNPalette.of(
+                                          context,
+                                        ).textSecondary,
+                                      ),
+                                      child: OfflineActions(
+                                        key: ValueKey(entry.document.id),
+                                        coordinator: offline!,
+                                        documentId: entry.document.id,
+                                        compact: true,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            trailing: IconButton(
+                              tooltip: '更改所属系列',
+                              onPressed: () => onMove(entry),
+                              icon: const Icon(CupertinoIcons.folder, size: 18),
+                            ),
+                            onTap: () => onOpen(entry),
+                          ),
+                        ),
+                      ],
                     ),
-                ],
+                  ),
+                const SizedBox(height: 32),
               ],
             ),
           ),
@@ -1170,21 +1281,6 @@ class _SeriesDetailScreen extends StatelessWidget {
       ),
     );
   }
-}
-
-class _LibraryHeaderLabel extends StatelessWidget {
-  const _LibraryHeaderLabel(this.label);
-  final String label;
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(
-      CNLayout.contentPadding,
-      CNSpace.xl,
-      CNLayout.contentPadding,
-      CNSpace.xs,
-    ),
-    child: Text(label, style: Theme.of(context).textTheme.titleLarge!),
-  );
 }
 
 class _PublicationDraft {

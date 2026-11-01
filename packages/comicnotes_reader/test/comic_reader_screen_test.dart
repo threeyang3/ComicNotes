@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:image/image.dart' as img;
@@ -7,6 +8,51 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+    'progress preview reads target without committing until release',
+    (tester) async {
+      await _setViewport(tester);
+      final book = _TestDocument(5);
+      final changed = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(document: book, onPageChanged: changed.add),
+        ),
+      );
+      await tester.pumpAndSettle();
+      var slider = tester.widget<CNPreviewSlider>(find.byType(CNPreviewSlider));
+      await tester.runAsync(() async {
+        for (final page in [2, 3]) {
+          final bytes = await book.readPage(page);
+          await precacheImage(
+            ResizeImage(MemoryImage(bytes), width: 280),
+            tester.element(find.byType(ComicReaderScreen)),
+          );
+        }
+      });
+      slider.onPreview(3);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pumpAndSettle();
+      expect(find.text('第 4 / 5 页'), findsOneWidget);
+      expect(book.readPages, contains(3));
+      expect(changed, isEmpty);
+      expect(find.text('1 / 5'), findsOneWidget);
+      slider.onPreview(null);
+      await tester.pumpAndSettle();
+      expect(find.text('第 4 / 5 页'), findsNothing);
+      slider.onChanged!(2);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pumpAndSettle();
+      expect(changed, isEmpty);
+      slider = tester.widget<CNPreviewSlider>(find.byType(CNPreviewSlider));
+      slider.onChangeEnd!(2);
+      await tester.pumpAndSettle();
+      expect(changed, [2]);
+      expect(find.text('第 3 / 5 页'), findsNothing);
+      expect(find.text('3 / 5'), findsOneWidget);
+    },
+  );
+
   testWidgets('reader controls follow brightness without changing artwork', (
     tester,
   ) async {

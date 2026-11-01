@@ -4,6 +4,7 @@ import Security
 import PDFKit
 
 class MainFlutterWindow: NSWindow {
+  private var noteEditor: ManjianNoteEditor?
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -23,6 +24,23 @@ class MainFlutterWindow: NSWindow {
     seriesChannel.setMethodCallHandler { [weak self] call, result in
       guard let self = self, let args = call.arguments as? [String:Any], ["edit", "move"].contains(call.method) else { result(FlutterMethodNotImplemented); return }
       showManjianSeriesEditor(window: self, mode: call.method, args: args, result: result)
+    }
+
+    let noteChannel = FlutterMethodChannel(name: "comicnotes/note-editor", binaryMessenger: glassRegistrar.messenger)
+    noteChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self, call.method == "create", let args = call.arguments as? [String: Any] else {
+        result(FlutterMethodNotImplemented); return
+      }
+      guard self.noteEditor == nil else {
+        result(FlutterError(code: "editor_open", message: "笔记窗口已打开", details: nil)); return
+      }
+      let editor = ManjianNoteEditor(title: args["title"] as? String ?? "", page: args["page"] as? Int ?? 1)
+      self.noteEditor = editor
+      self.beginSheet(editor.panel) { [weak self] response in
+        result(response == .OK ? editor.text.string.trimmingCharacters(in: .whitespacesAndNewlines) : nil)
+        self?.noteEditor = nil
+      }
+      editor.panel.makeFirstResponder(editor.text)
     }
 
     let channel = FlutterMethodChannel(name: "comicnotes/platform",
@@ -306,4 +324,110 @@ private func showManjianSeriesEditor(window: NSWindow, mode: String, args: [Stri
     }
   }
   present()
+}
+
+// A document-attached editor: native text editing, keyboard commands and buttons.
+private final class ManjianNoteEditor: NSObject, NSTextViewDelegate {
+  let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 350),
+                      styleMask: [.titled], backing: .buffered, defer: false)
+  let text = NSTextView()
+  private let save = NSButton()
+
+  init(title: String, page: Int) {
+    super.init()
+    panel.title = "添加笔记"
+    panel.titleVisibility = .hidden
+    panel.titlebarAppearsTransparent = true
+    panel.isReleasedWhenClosed = false
+    let root = NSView()
+    panel.contentView = root
+    func label(_ value: String, size: CGFloat, weight: NSFont.Weight, color: NSColor) -> NSTextField {
+      let field = NSTextField(labelWithString: value)
+      field.font = .systemFont(ofSize: size, weight: weight)
+      field.textColor = color
+      field.lineBreakMode = .byTruncatingTail
+      field.translatesAutoresizingMaskIntoConstraints = false
+      root.addSubview(field)
+      return field
+    }
+    let heading = label("添加笔记", size: 18, weight: .semibold, color: .labelColor)
+    let context = label("\(title) · 第 \(page) 页", size: 12, weight: .regular, color: .secondaryLabelColor)
+    let hint = label("记录对选中区域的想法", size: 12, weight: .regular, color: .secondaryLabelColor)
+    let shortcut = label("⌘Return 保存", size: 11, weight: .regular, color: .tertiaryLabelColor)
+    let scroll = NSScrollView()
+    scroll.translatesAutoresizingMaskIntoConstraints = false
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.drawsBackground = true
+    scroll.backgroundColor = .textBackgroundColor
+    scroll.wantsLayer = true
+    scroll.layer?.cornerRadius = 10
+    scroll.layer?.borderWidth = 0.5
+    scroll.layer?.borderColor = NSColor.separatorColor.cgColor
+    text.isRichText = false
+    text.isAutomaticQuoteSubstitutionEnabled = false
+    text.font = .systemFont(ofSize: 14)
+    text.textColor = .textColor
+    text.backgroundColor = .textBackgroundColor
+    text.textContainerInset = NSSize(width: 12, height: 12)
+    text.isVerticallyResizable = true
+    text.isHorizontallyResizable = false
+    text.autoresizingMask = [.width]
+    text.textContainer?.widthTracksTextView = true
+    text.textContainer?.containerSize = NSSize(width: 408, height: CGFloat.greatestFiniteMagnitude)
+    text.frame = NSRect(x: 0, y: 0, width: 432, height: 170)
+    text.delegate = self
+    text.setAccessibilityLabel("笔记内容")
+    scroll.documentView = text
+    root.addSubview(scroll)
+    func button(_ title: String, action: Selector) -> NSButton {
+      let button = NSButton(title: title, target: self, action: action)
+      button.bezelStyle = .rounded
+      button.translatesAutoresizingMaskIntoConstraints = false
+      root.addSubview(button)
+      return button
+    }
+    let cancel = button("取消", action: #selector(cancelNote))
+    cancel.keyEquivalent = "\u{1b}"
+    save.title = "保存笔记"
+    save.target = self
+    save.action = #selector(saveNote)
+    save.bezelStyle = .rounded
+    save.keyEquivalent = "\r"
+    save.keyEquivalentModifierMask = [.command]
+    save.isEnabled = false
+    save.translatesAutoresizingMaskIntoConstraints = false
+    root.addSubview(save)
+    NSLayoutConstraint.activate([
+      heading.topAnchor.constraint(equalTo: root.topAnchor, constant: 22),
+      heading.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
+      context.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 6),
+      context.leadingAnchor.constraint(equalTo: heading.leadingAnchor),
+      context.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -24),
+      hint.topAnchor.constraint(equalTo: context.bottomAnchor, constant: 18),
+      hint.leadingAnchor.constraint(equalTo: heading.leadingAnchor),
+      scroll.topAnchor.constraint(equalTo: hint.bottomAnchor, constant: 8),
+      scroll.leadingAnchor.constraint(equalTo: heading.leadingAnchor),
+      scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
+      scroll.bottomAnchor.constraint(equalTo: save.topAnchor, constant: -18),
+      save.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+      save.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -20),
+      cancel.trailingAnchor.constraint(equalTo: save.leadingAnchor, constant: -8),
+      cancel.centerYAnchor.constraint(equalTo: save.centerYAnchor),
+      shortcut.leadingAnchor.constraint(equalTo: heading.leadingAnchor),
+      shortcut.centerYAnchor.constraint(equalTo: save.centerYAnchor),
+    ])
+  }
+  func textDidChange(_ notification: Notification) {
+    save.isEnabled = !text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+  func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+    if commandSelector == #selector(NSResponder.cancelOperation(_:)) { cancelNote(); return true }
+    return false
+  }
+  @objc private func cancelNote() { panel.sheetParent?.endSheet(panel, returnCode: .cancel) }
+  @objc private func saveNote() {
+    guard !text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    panel.sheetParent?.endSheet(panel, returnCode: .OK)
+  }
 }

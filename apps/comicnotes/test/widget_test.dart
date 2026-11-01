@@ -6,8 +6,8 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:sqlite3/sqlite3.dart';
@@ -416,109 +416,139 @@ void main() {
     expect(catalog.seriesSummaries.single.publicationCount, 2);
   });
 
-  testWidgets('creates and restores a region note on an imported CBZ page', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1200, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final database = sqlite3.openInMemory();
-    addTearDown(database.dispose);
-    final catalog = MemoryLibraryCatalog();
-    final annotationStore = SqliteAnnotationStore(database);
-    await tester.pumpWidget(
-      ComicNotesApp(
-        catalog: catalog,
-        annotationStore: annotationStore,
-        documentsDirectory: '/managed',
-        selectCbzPath: () async => '/fixtures/notes.cbz',
-        importCbz: (source, managed, DocumentId id) async =>
-            ImportedComicDocument(
-              document: _TestDocument(
-                '$managed/notes.cbz',
-                id: id,
-                width: 800,
-                height: 1000,
+  for (final nativeEditor in [false, true]) {
+    testWidgets('creates and restores a region note (native: $nativeEditor)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final database = sqlite3.openInMemory();
+      addTearDown(database.dispose);
+      final catalog = MemoryLibraryCatalog();
+      final annotationStore = SqliteAnnotationStore(database);
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: catalog,
+          annotationStore: annotationStore,
+          documentsDirectory: '/managed',
+          selectCbzPath: () async => '/fixtures/notes.cbz',
+          importCbz: (source, managed, DocumentId id) async =>
+              ImportedComicDocument(
+                document: _TestDocument(
+                  '$managed/notes.cbz',
+                  id: id,
+                  width: 800,
+                  height: 1000,
+                ),
+                replicaLocation: '$managed/notes.cbz',
               ),
-              replicaLocation: '$managed/notes.cbz',
-            ),
-        openDocument: (DocumentId id) async =>
-            _TestDocument('synthetic', id: id, width: 800, height: 1000),
-      ),
-    );
+          openDocument: (DocumentId id) async =>
+              _TestDocument('synthetic', id: id, width: 800, height: 1000),
+        ),
+      );
 
-    await tester.tap(find.widgetWithText(FilledButton, '导入漫画'));
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 250)),
-    );
-    await tester.pump();
-    await tester.tap(find.text('notes').first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ListTile, 'notes'));
-    await tester.pumpAndSettle();
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 250)),
-    );
-    await tester.pump();
-    expect(find.text('1 / 2'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, '导入漫画'));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 250)),
+      );
+      await tester.pump();
+      await tester.tap(find.text('notes').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'notes'));
+      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 250)),
+      );
+      await tester.pump();
+      expect(find.text('1 / 2'), findsOneWidget);
 
-    final noteModeButton = tester.widget<IconButton>(
-      find.byWidgetPredicate(
-        (widget) => widget is IconButton && widget.tooltip == '选择区域添加批注',
-      ),
-    );
-    noteModeButton.onPressed!.call();
-    await tester.pump();
-    final readerBeforeNote = tester.widget<ComicReaderScreen>(
-      find.byType(ComicReaderScreen),
-    );
-    final noteFuture = readerBeforeNote.onRegionCreated!.call(
-      0,
-      const PageId('test-page-1'),
-      NormalizedRect(.2, .2, .7, .65),
-    );
-    await tester.pump();
+      final noteModeButton = tester.widget<IconButton>(
+        find.byWidgetPredicate(
+          (widget) => widget is IconButton && widget.tooltip == '选择区域添加批注',
+        ),
+      );
+      noteModeButton.onPressed!.call();
+      await tester.pump();
+      final readerBeforeNote = tester.widget<ComicReaderScreen>(
+        find.byType(ComicReaderScreen),
+      );
+      if (nativeEditor) {
+        CNNativeGlass.available = true;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('comicnotes/note-editor'),
+          (call) async {
+            expect(call.method, 'create');
+            expect(call.arguments['page'], 1);
+            return 'Character reveal';
+          },
+        );
+        addTearDown(() {
+          CNNativeGlass.available = false;
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            const MethodChannel('comicnotes/note-editor'),
+            null,
+          );
+        });
+      }
+      final noteFuture = readerBeforeNote.onRegionCreated!.call(
+        0,
+        const PageId('test-page-1'),
+        NormalizedRect(.2, .2, .7, .65),
+      );
+      await tester.pump();
 
-    expect(find.text('添加笔记'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), 'Character reveal');
-    await tester.tap(find.text('保存笔记'));
-    await tester.pump();
-    await noteFuture;
+      if (!nativeEditor) {
+        expect(find.text('添加笔记'), findsOneWidget);
+        expect(
+          tester
+              .widget<FilledButton>(find.widgetWithText(FilledButton, '保存笔记'))
+              .onPressed,
+          isNull,
+        );
+        await tester.enterText(find.byType(TextField), 'Character reveal');
+        await tester.pump();
+        await tester.tap(find.text('保存笔记'));
+        await tester.pump();
+      }
+      await noteFuture;
+      CNNativeGlass.available = false;
 
-    final saved = annotationStore.forPublication(
-      catalog.entries.single.publication.id.value,
-    );
-    expect(saved, hasLength(1));
-    expect(saved.single.body, 'Character reveal');
-    expect(saved.single.pageIndex, 0);
-    expect(saved.single.region, isNotNull);
+      final saved = annotationStore.forPublication(
+        catalog.entries.single.publication.id.value,
+      );
+      expect(saved, hasLength(1));
+      expect(saved.single.body, 'Character reveal');
+      expect(saved.single.pageIndex, 0);
+      expect(saved.single.region, isNotNull);
 
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('notes').first);
-    await tester.pump();
-    await tester.tap(find.widgetWithText(ListTile, 'notes'));
-    await tester.pumpAndSettle();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 250)),
-    );
-    await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('notes').first);
+      await tester.pump();
+      await tester.tap(find.widgetWithText(ListTile, 'notes'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 250)),
+      );
+      await tester.pumpAndSettle();
 
-    final reader = tester.widget<ComicReaderScreen>(
-      find.byType(ComicReaderScreen),
-    );
-    expect(reader.annotations, hasLength(1));
-    expect(reader.annotations.single.body, 'Character reveal');
-    final canvas = tester.widget<AnnotationCanvas>(
-      find.byType(AnnotationCanvas),
-    );
-    expect(canvas.regions.map((region) => region.toJson()).toList(), [
-      saved.single.region!.toJson(),
-    ]);
-  });
+      final reader = tester.widget<ComicReaderScreen>(
+        find.byType(ComicReaderScreen),
+      );
+      expect(reader.annotations, hasLength(1));
+      expect(reader.annotations.single.body, 'Character reveal');
+      final canvas = tester.widget<AnnotationCanvas>(
+        find.byType(AnnotationCanvas),
+      );
+      expect(canvas.regions.map((region) => region.toJson()).toList(), [
+        saved.single.region!.toJson(),
+      ]);
+    });
+  }
 }
 
 class _TestDocument extends ComicDocument {

@@ -3,6 +3,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/services.dart';
 
+/// Slider with non-committing hover/drag preview notifications.
+class CNPreviewSlider extends Slider {
+  const CNPreviewSlider({
+    super.key,
+    required super.value,
+    required super.onChanged,
+    super.onChangeEnd,
+    super.min,
+    super.max,
+    super.divisions,
+    super.label,
+    required this.onPreview,
+  });
+  final ValueChanged<double?> onPreview;
+}
+
 /// Public AppKit platform views; enabled only after the host confirms macOS 26.
 abstract final class CNNativeGlass {
   static bool available = false;
@@ -129,6 +145,10 @@ abstract final class CNNativeGlass {
           'label': '阅读进度',
           'enabled': w.onChanged != null,
         });
+        if (w is CNPreviewSlider) {
+          callbacks['$id:preview'] = (v) =>
+              w.onPreview((v as num?)?.toDouble());
+        }
         callbacks[id] = (v) {
           final value = (v as num).toDouble();
           w.onChanged?.call(value);

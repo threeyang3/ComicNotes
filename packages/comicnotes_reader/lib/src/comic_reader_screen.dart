@@ -17,6 +17,7 @@ class ComicReaderScreen extends StatefulWidget {
     required this.document,
     this.initialPage = 0,
     this.title,
+    this.subtitle,
     this.onPageChanged,
     this.annotations = const [],
     this.onRegionCreated,
@@ -24,6 +25,7 @@ class ComicReaderScreen extends StatefulWidget {
 
   final ComicDocument document;
   final String? title;
+  final String? subtitle;
   final int initialPage;
   final ValueChanged<int>? onPageChanged;
   final List<Annotation> annotations;
@@ -234,51 +236,44 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       autofocus: true,
       onKeyEvent: _handleKey,
       child: Scaffold(
-        backgroundColor: CNColors.readerCanvas,
+        backgroundColor: Theme.of(context).brightness == Brightness.dark
+            ? const Color(0xff191919)
+            : const Color(0xffe9e9e7),
         appBar: CNGlassAppBar(
           child: AppBar(
             leading: const BackButton(),
             backgroundColor: Colors.transparent,
             foregroundColor: CNPalette.of(context).textPrimary,
             titleSpacing: 20,
-            title: SizedBox(
-              width: 220,
-              child: Text(
-                widget.title ?? current.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodyMedium!.copyWith(fontWeight: FontWeight.w500),
-              ),
-            ),
-            actions: [
-              IconButton(
-                tooltip: '上一页',
-                onPressed: _atFirstStep ? null : _previousReadingStep,
-                icon: Icon(
-                  _direction == ComicReadingDirection.leftToRight
-                      ? CupertinoIcons.chevron_left
-                      : CupertinoIcons.chevron_right,
-                ),
-              ),
-              Center(
-                child: Text(
-                  _pageLabel,
-                  style: Theme.of(context).textTheme.labelLarge!.copyWith(
-                    fontFeatures: [FontFeature.tabularFigures()],
+            centerTitle: true,
+            title: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  widget.title ?? current.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: CNPalette.of(context).textPrimary,
                   ),
                 ),
-              ),
-              IconButton(
-                tooltip: '下一页',
-                onPressed: _atLastStep ? null : _nextReadingStep,
-                icon: Icon(
-                  _direction == ComicReadingDirection.leftToRight
-                      ? CupertinoIcons.chevron_right
-                      : CupertinoIcons.chevron_left,
-                ),
-              ),
+                if (widget.subtitle?.isNotEmpty ?? false) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    widget.subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: CNPalette.of(context).textSecondary,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
               PopupMenuButton<String>(
                 tooltip: '阅读布局',
                 icon: const Icon(CupertinoIcons.book),
@@ -360,22 +355,17 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                 tooltip: '页面适配',
                 initialValue: _fit,
                 onSelected: (fit) => setState(() => _fit = fit),
-                itemBuilder: (context) => const [
-                  PopupMenuItem(
-                    height: 32,
-                    value: ReaderFit.page,
-                    child: Text('适合整页'),
-                  ),
-                  PopupMenuItem(
-                    height: 32,
-                    value: ReaderFit.height,
-                    child: Text('适合高度'),
-                  ),
-                  PopupMenuItem(
-                    height: 32,
-                    value: ReaderFit.width,
-                    child: Text('适合宽度'),
-                  ),
+                itemBuilder: (context) => [
+                  for (final entry in const {
+                    ReaderFit.page: '适合整页',
+                    ReaderFit.height: '适合高度',
+                    ReaderFit.width: '适合宽度',
+                  }.entries)
+                    CNCheckedMenuItem(
+                      value: entry.key,
+                      checked: _fit == entry.key,
+                      child: Text(entry.value),
+                    ),
                 ],
                 icon: const Icon(CupertinoIcons.arrow_up_left_arrow_down_right),
               ),
@@ -397,6 +387,17 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         ),
         body: Column(
           children: [
+            if (_annotationMode)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  '拖动框选漫画区域，记录批注 · 点击铅笔退出',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: CNPalette.of(context).textSecondary,
+                  ),
+                ),
+              ),
             Expanded(
               child: FutureBuilder<List<Uint8List>>(
                 future: _spreadBytes,
@@ -500,7 +501,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
               ),
             ),
             _PageScrubber(
+              loadPreview: _bytesForPage,
               page: _scrubPage ?? _page,
+              pageLabel: _scrubPage == null
+                  ? _pageLabel
+                  : '${_scrubPage! + 1} / ${widget.document.pages.length}',
+              direction: _direction,
+              onPrevious: _atFirstStep ? null : _previousReadingStep,
+              onNext: _atLastStep ? null : _nextReadingStep,
               pageCount: widget.document.pages.length,
               onChanged: (page) => setState(() => _scrubPage = page),
               onChangeEnd: (page) {
@@ -924,61 +932,256 @@ class _SplitHalfPainter extends CustomPainter {
       oldDelegate.image != image || oldDelegate.half != half;
 }
 
-class _PageScrubber extends StatelessWidget {
+class _PageScrubber extends StatefulWidget {
   const _PageScrubber({
+    required this.loadPreview,
     required this.page,
     required this.pageCount,
     required this.onChanged,
     required this.onChangeEnd,
+    required this.pageLabel,
+    required this.direction,
+    required this.onPrevious,
+    required this.onNext,
   });
 
+  final Future<Uint8List> Function(int) loadPreview;
+  final String pageLabel;
+  final ComicReadingDirection direction;
+  final VoidCallback? onPrevious, onNext;
   final int page;
   final int pageCount;
   final ValueChanged<int> onChanged;
   final ValueChanged<int> onChangeEnd;
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-    top: false,
-    child: Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 600),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 10, 24, 16),
-          child: CNGlass(
-            child: SizedBox(
-              height: 38,
-              child: Row(
+  State<_PageScrubber> createState() => _PageScrubberState();
+}
+
+class _PageScrubberState extends State<_PageScrubber> {
+  final _portal = OverlayPortalController();
+  final _anchor = GlobalKey();
+  final _slider = GlobalKey();
+  Timer? _debounce;
+  int? _previewPage;
+  Uint8List? _previewBytes;
+  bool _previewFailed = false;
+  bool _loading = false;
+  bool _dragging = false;
+
+  void _preview(double? value) {
+    final page = value?.round().clamp(0, widget.pageCount - 1);
+    if (_previewPage == page) return;
+    _debounce?.cancel();
+    setState(() {
+      _previewPage = page;
+      _previewBytes = null;
+      _previewFailed = false;
+    });
+    if (page == null) {
+      _portal.hide();
+      return;
+    }
+    _portal.show();
+    _debounce = Timer(const Duration(milliseconds: 100), _loadPreview);
+  }
+
+  Future<void> _loadPreview() async {
+    final page = _previewPage;
+    if (_loading || page == null || !mounted) return;
+    _loading = true;
+    try {
+      final bytes = await widget.loadPreview(page);
+      if (mounted && _previewPage == page)
+        setState(() => _previewBytes = bytes);
+    } catch (_) {
+      if (mounted && _previewPage == page)
+        setState(() => _previewFailed = true);
+    } finally {
+      _loading = false;
+      if (mounted && _previewPage != null && _previewPage != page) {
+        _debounce?.cancel();
+        _debounce = Timer(const Duration(milliseconds: 100), _loadPreview);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    super.dispose();
+  }
+
+  Widget _previewOverlay(BuildContext context) {
+    final box = _anchor.currentContext!.findRenderObject()! as RenderBox;
+    final origin = box.localToGlobal(Offset.zero);
+    final width = MediaQuery.sizeOf(context).width;
+    final fraction = widget.pageCount > 1
+        ? (_previewPage ?? 0) / (widget.pageCount - 1)
+        : 0.0;
+    final left = (origin.dx + 48 + fraction * (box.size.width - 160) - 70)
+        .clamp(8.0, (width - 148).clamp(8.0, double.infinity));
+    return Positioned(
+      left: left,
+      top: (origin.dy - 214).clamp(8.0, double.infinity),
+      child: IgnorePointer(
+        child: Material(
+          elevation: 10,
+          borderRadius: BorderRadius.circular(12),
+          color: Theme.of(context).colorScheme.surface,
+          child: SizedBox(
+            width: 140,
+            height: 202,
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(
                 children: [
-                  const SizedBox(width: 20),
-                  Text(
-                    '${page + 1}',
-                    style: Theme.of(context).textTheme.labelLarge!.copyWith(
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
                   Expanded(
-                    child: Slider(
-                      min: 0,
-                      max: (pageCount - 1).toDouble(),
-                      divisions: pageCount > 1 ? pageCount - 1 : null,
-                      value: page.toDouble().clamp(
-                        0,
-                        (pageCount - 1).toDouble(),
-                      ),
-                      label: '${page + 1} / $pageCount',
-                      onChanged: (value) => onChanged(value.round()),
-                      onChangeEnd: (value) => onChangeEnd(value.round()),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(5),
+                      child: _previewBytes != null
+                          ? Image.memory(
+                              _previewBytes!,
+                              key: ValueKey(_previewPage),
+                              cacheWidth: 280,
+                              frameBuilder: (_, child, frame, sync) =>
+                                  frame != null || sync
+                                  ? child
+                                  : const Center(
+                                      child: SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      ),
+                                    ),
+                              fit: BoxFit.contain,
+                              errorBuilder: (_, _, _) =>
+                                  const Icon(CupertinoIcons.photo),
+                            )
+                          : Center(
+                              child: _previewFailed
+                                  ? const Text(
+                                      '预览不可用',
+                                      style: TextStyle(fontSize: 11),
+                                    )
+                                  : const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                            ),
                     ),
                   ),
+                  const SizedBox(height: 6),
                   Text(
-                    '$pageCount',
-                    style: Theme.of(context).textTheme.labelLarge!.copyWith(
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
+                    '第 ${(_previewPage ?? 0) + 1} / ${widget.pageCount} 页',
+                    style: const TextStyle(fontSize: 11),
                   ),
-                  const SizedBox(width: 20),
                 ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => OverlayPortal(
+    controller: _portal,
+    overlayChildBuilder: _previewOverlay,
+    child: MouseRegion(
+      onExit: (_) {
+        if (!_dragging) _preview(null);
+      },
+      onHover: (event) {
+        if (_dragging) return;
+        final box = _slider.currentContext?.findRenderObject() as RenderBox?;
+        if (box == null) return;
+        final local = box.globalToLocal(event.position);
+        if (!box.size.contains(local)) {
+          _preview(null);
+          return;
+        }
+        _preview(
+          ((local.dx - 24) / (box.size.width - 48).clamp(1, double.infinity))
+                  .clamp(0, 1) *
+              (widget.pageCount - 1),
+        );
+      },
+      child: SafeArea(
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(24, 10, 24, 16),
+              child: CNGlass(
+                key: _anchor,
+                useNative: false,
+                child: SizedBox(
+                  height: 38,
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: '上一页',
+                        onPressed: widget.onPrevious,
+                        icon: Icon(
+                          widget.direction == ComicReadingDirection.leftToRight
+                              ? CupertinoIcons.chevron_left
+                              : CupertinoIcons.chevron_right,
+                        ),
+                      ),
+                      Expanded(
+                        child: CNPreviewSlider(
+                          key: _slider,
+                          onPreview: _preview,
+                          min: 0,
+                          max: (widget.pageCount - 1).toDouble(),
+                          divisions: widget.pageCount > 1
+                              ? widget.pageCount - 1
+                              : null,
+                          value: widget.page.toDouble().clamp(
+                            0,
+                            (widget.pageCount - 1).toDouble(),
+                          ),
+                          label: '${widget.page + 1} / ${widget.pageCount}',
+                          onChanged: (value) {
+                            _dragging = true;
+                            _preview(value);
+                            widget.onChanged(value.round());
+                          },
+                          onChangeEnd: (value) {
+                            _dragging = false;
+                            _preview(null);
+                            widget.onChangeEnd(value.round());
+                          },
+                        ),
+                      ),
+                      Text(
+                        widget.pageLabel,
+                        style: Theme.of(context).textTheme.labelMedium!
+                            .copyWith(
+                              fontFeatures: [FontFeature.tabularFigures()],
+                              color: CNPalette.of(context).textSecondary,
+                            ),
+                      ),
+                      IconButton(
+                        tooltip: '下一页',
+                        onPressed: widget.onNext,
+                        icon: Icon(
+                          widget.direction == ComicReadingDirection.leftToRight
+                              ? CupertinoIcons.chevron_right
+                              : CupertinoIcons.chevron_left,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
