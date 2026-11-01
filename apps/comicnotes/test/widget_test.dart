@@ -1,4 +1,7 @@
 import 'package:comicnotes/main.dart';
+import 'package:comicnotes/features/notes/notes_gallery.dart';
+import 'package:comicnotes/features/reader/reader_launcher.dart';
+import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -13,6 +16,202 @@ import 'package:image/image.dart' as img;
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  testWidgets(
+    'notes gallery searches, previews and opens the stable annotated page',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final series = Series(
+        id: const SeriesId('gallery-series'),
+        title: 'Gallery Comic',
+      );
+      final id = const DocumentId('gallery-doc');
+      final catalog = MemoryLibraryCatalog([
+        LibraryEntry(
+          series: series,
+          publication: Publication(
+            id: const PublicationId('gallery-volume'),
+            seriesId: series.id,
+            title: 'Volume 1',
+          ),
+          document: Document(id: id, format: DocumentFormat.cbz, pageCount: 2),
+          progress: DocumentProgress(
+            documentId: id,
+            pageId: const PageId('test-page-1'),
+            pageIndex: 0,
+            updatedAt: DateTime.utc(2026),
+          ),
+        ),
+      ]);
+      final note = Annotation(
+        id: 'gallery-note',
+        documentId: id,
+        pageId: const PageId('test-page-2'),
+        pageIndex: 0,
+        kind: AnnotationKind.region,
+        region: NormalizedRect(.1, .1, .8, .8),
+        body: 'An interesting composition',
+        createdAt: DateTime.utc(2026),
+        updatedAt: DateTime.utc(2026),
+      );
+      final store = MemoryAnnotationStore([note]);
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: catalog,
+          annotationStore: store,
+          openDocument: (id) async => _TestDocument('gallery', id: id),
+        ),
+      );
+      await tester.tap(find.text('笔记'));
+      await tester.pumpAndSettle();
+      expect(find.text('笔记图库'), findsOneWidget);
+      expect(find.text(note.body), findsOneWidget);
+      expect(catalog.entries.single.progress!.pageIndex, 0);
+      await tester.enterText(find.byType(TextField), 'missing');
+      await tester.pumpAndSettle();
+      expect(find.text('没有找到匹配的笔记'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Gallery Comic');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(note.body));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('回到漫画'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(store.forDocument(id).single.body, note.body);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('notes text survives unavailable remote previews', (
+    tester,
+  ) async {
+    final series = Series(id: const SeriesId('s'), title: 'Offline Comic');
+    final entry = LibraryEntry(
+      series: series,
+      publication: Publication(
+        id: const PublicationId('p'),
+        seriesId: series.id,
+        title: 'Volume',
+      ),
+      document: Document(
+        id: const DocumentId('d'),
+        format: DocumentFormat.cbz,
+        pageCount: 2,
+      ),
+    );
+    final note = Annotation(
+      id: 'n',
+      documentId: entry.document.id,
+      pageId: const PageId('test-page-1'),
+      kind: AnnotationKind.pageNote,
+      body: 'Still readable',
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: NotesGallery(
+            catalog: MemoryLibraryCatalog([entry]),
+            store: MemoryAnnotationStore([note]),
+            openDocument: (_) async => throw StateError('offline'),
+            onRead: (_, _) async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Still readable'), findsOneWidget);
+    expect(find.text('预览暂不可用'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'volume switching restores independent progress and series settings',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final series = Series(id: const SeriesId('s'), title: 'Series');
+      final catalog = MemoryLibraryCatalog([
+        for (final i in [2, 1])
+          LibraryEntry(
+            series: series,
+            publication: Publication(
+              id: PublicationId('v$i'),
+              seriesId: series.id,
+              title: 'Volume $i',
+              sortOrder: i,
+            ),
+            document: Document(
+              id: DocumentId('d$i'),
+              format: DocumentFormat.cbz,
+              pageCount: 2,
+            ),
+            progress: i == 2
+                ? DocumentProgress(
+                    documentId: const DocumentId('d2'),
+                    pageId: const PageId('test-page-2'),
+                    pageIndex: 1,
+                    updatedAt: DateTime.utc(2026),
+                  )
+                : null,
+          ),
+      ]);
+      final preferences = ReaderPreferencesStore();
+      final launcher = ReaderLauncher(
+        catalog: catalog,
+        annotationStore: MemoryAnnotationStore(),
+        preferences: preferences,
+        openDocument: (id) async => _TestDocument('test', id: id),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => launcher.open(context, const DocumentId('d1')),
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('阅读布局'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('垂直翻页'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('下一页'));
+      await tester.pumpAndSettle();
+      expect(find.text('本卷已读完 · 继续下一卷'), findsOneWidget);
+      await tester.tap(find.text('本卷已读完 · 继续下一卷'));
+      await tester.pumpAndSettle();
+      expect(find.text('Volume 2'), findsOneWidget);
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(
+        tester.widget<PageView>(find.byType(PageView)).scrollDirection,
+        Axis.vertical,
+      );
+      await tester.tap(find.byTooltip('切换卷册'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('上一卷'));
+      await tester.pumpAndSettle();
+      expect(find.text('Volume 1'), findsOneWidget);
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(
+        catalog.entries.map((e) => e.progress?.pageIndex),
+        everyElement(1),
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets(
     'two named volumes share a series and retain independent identities',
     (tester) async {

@@ -3,6 +3,51 @@ import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'both pairing offsets visit every page exactly once in both directions',
+    () {
+      for (final cover in [true, false]) {
+        for (final direction in ReadingDirection.values) {
+          for (var count = 1; count < 12; count++) {
+            final engine = ReaderLayoutEngine(
+              mode: ReaderPageMode.double,
+              coverAlone: cover,
+              direction: direction,
+            );
+            final pages = List.generate(
+              count,
+              (i) => PageReference(
+                documentId: const DocumentId('d'),
+                pageId: PageId('p$i'),
+                pageIndex: i,
+              ),
+            );
+            final seen = <int>[];
+            var position = const ReaderPosition(0);
+            for (
+              var spread = 0;
+              spread < engine.displayCount(count);
+              spread++
+            ) {
+              final pair = engine.pagesFor(pages, position);
+              seen.addAll(pair.map((p) => p.pageIndex));
+              for (final page in pair) {
+                expect(engine.positionForPage(page.pageIndex), spread);
+              }
+              if (spread > 0)
+                expect(
+                  engine.previous(position).pageIndex,
+                  engine.pageAtPosition(spread - 1),
+                );
+              position = engine.next(position, count);
+            }
+            expect(seen..sort(), List.generate(count, (i) => i));
+          }
+        }
+      }
+    },
+  );
+
   final pages = [
     for (var index = 0; index < 5; index++)
       PageReference(

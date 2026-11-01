@@ -1,0 +1,372 @@
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+import 'package:flutter/material.dart';
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+
+class NoteGalleryItem {
+  const NoteGalleryItem(this.entry, this.note);
+  final LibraryEntry entry;
+  final Annotation note;
+  String get source => '${entry.series.title} · ${entry.publication.title}';
+}
+
+List<NoteGalleryItem> galleryNotes(
+  LibraryCatalog catalog,
+  AnnotationStore store,
+  String query,
+) {
+  final result = <NoteGalleryItem>[];
+  final seen = <AnnotationId>{};
+  final needle = query.trim().toLowerCase();
+  for (final entry in catalog.entries) {
+    for (final note in store.forDocument(entry.document.id)) {
+      final item = NoteGalleryItem(entry, note);
+      if (seen.add(note.id) &&
+          '${item.source} ${note.body} ${note.tags.join(' ')}'
+              .toLowerCase()
+              .contains(needle)) {
+        result.add(item);
+      }
+    }
+  }
+  result.sort((a, b) => b.note.updatedAt.compareTo(a.note.updatedAt));
+  return result;
+}
+
+int notePageIndex(ComicDocument document, Annotation note) {
+  final stable = document.documentPages.indexWhere((p) => p.id == note.pageId);
+  if (stable >= 0) return stable;
+  final legacy = note.pageIndex;
+  if (legacy != null &&
+      legacy >= 0 &&
+      legacy < document.pageCount &&
+      note.pageId.value == 'legacy-$legacy') {
+    return legacy;
+  }
+  throw StateError('笔记对应页面已不可用');
+}
+
+/// Serial, bounded thumbnail work. Only visible cards request source pages.
+class NoteThumbnails {
+  NoteThumbnails(this.openDocument);
+  final Future<ComicDocument> Function(DocumentId) openDocument;
+  final _cache = <String, Future<Uint8List?>>{};
+  Future<void> _queue = Future.value();
+  bool _closed = false;
+  Future<Uint8List?> load(NoteGalleryItem item) {
+    final key =
+        '${item.note.id.value}:${item.note.updatedAt.microsecondsSinceEpoch}:${item.entry.document.fingerprint}';
+    return _cache.putIfAbsent(key, () {
+      if (_cache.length >= 60) _cache.remove(_cache.keys.first);
+      final task = _queue.then((_) => _render(item));
+      _queue = task.then<void>((_) {});
+      return task;
+    });
+  }
+
+  Future<Uint8List?> _render(NoteGalleryItem item) async {
+    if (_closed) return null;
+    ComicDocument? document;
+    try {
+      document = await openDocument(item.note.documentId);
+      if (_closed) return null;
+      final bytes = await document.readPage(notePageIndex(document, item.note));
+      final codec = await ui.instantiateImageCodec(
+        bytes,
+        targetWidth: 900,
+        allowUpscaling: false,
+      );
+      try {
+        final frame = await codec.getNextFrame();
+        final image = frame.image;
+        try {
+          final region = item.note.region;
+          final source = region == null
+              ? Rect.fromLTWH(
+                  0,
+                  0,
+                  image.width.toDouble(),
+                  image.height.toDouble(),
+                )
+              : Rect.fromLTRB(
+                  region.left * image.width,
+                  region.top * image.height,
+                  region.right * image.width,
+                  region.bottom * image.height,
+                );
+          final height = (400 * source.height / source.width).round().clamp(
+            1,
+            800,
+          );
+          final recorder = ui.PictureRecorder();
+          final canvas = Canvas(recorder);
+          canvas.drawImageRect(
+            image,
+            source,
+            Rect.fromLTWH(0, 0, 400, height.toDouble()),
+            Paint()..filterQuality = FilterQuality.medium,
+          );
+          final picture = recorder.endRecording();
+          try {
+            final thumbnail = await picture.toImage(400, height);
+            try {
+              final data = await thumbnail.toByteData(
+                format: ui.ImageByteFormat.png,
+              );
+              return _closed ? null : data?.buffer.asUint8List();
+            } finally {
+              thumbnail.dispose();
+            }
+          } finally {
+            picture.dispose();
+          }
+        } finally {
+          image.dispose();
+        }
+      } finally {
+        codec.dispose();
+      }
+    } catch (_) {
+      return null;
+    } finally {
+      try {
+        await document?.close();
+      } catch (_) {}
+    }
+  }
+
+  void dispose() {
+    _closed = true;
+    _cache.clear();
+  }
+}
+
+class NotesGallery extends StatefulWidget {
+  const NotesGallery({
+    super.key,
+    required this.catalog,
+    required this.store,
+    required this.openDocument,
+    required this.onRead,
+  });
+  final LibraryCatalog catalog;
+  final AnnotationStore store;
+  final Future<ComicDocument> Function(DocumentId) openDocument;
+  final Future<void> Function(LibraryEntry, Annotation) onRead;
+  @override
+  State<NotesGallery> createState() => _NotesGalleryState();
+}
+
+class _NotesGalleryState extends State<NotesGallery> {
+  late final _thumbnails = NoteThumbnails(widget.openDocument);
+  String _query = '';
+  @override
+  void dispose() {
+    _thumbnails.dispose();
+    super.dispose();
+  }
+
+  Future<void> _show(NoteGalleryItem item) async {
+    final read = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(item.entry.series.title),
+        content: SizedBox(
+          width: 560,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  height: 240,
+                  width: double.infinity,
+                  child: _preview(item),
+                ),
+                const SizedBox(height: 20),
+                SelectableText(
+                  item.note.body.isEmpty ? '书签' : item.note.body,
+                  style: const TextStyle(fontSize: 15, height: 1.6),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  _caption(item),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('关闭'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('回到漫画'),
+          ),
+        ],
+      ),
+    );
+    if (read == true && mounted) {
+      await widget.onRead(item.entry, item.note);
+      if (mounted) setState(() {});
+    }
+  }
+
+  String _caption(NoteGalleryItem item) =>
+      '${item.entry.publication.title}${item.note.pageIndex == null ? '' : ' · 第 ${item.note.pageIndex! + 1} 页'}';
+  Widget _preview(NoteGalleryItem item) => FutureBuilder<Uint8List?>(
+    future: _thumbnails.load(item),
+    builder: (context, snapshot) {
+      if (snapshot.data != null) {
+        return Image.memory(snapshot.data!, fit: BoxFit.contain);
+      }
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.notes_rounded,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              size: 30,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              snapshot.connectionState == ConnectionState.done
+                  ? '预览暂不可用'
+                  : '正在加载摘录',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+      );
+    },
+  );
+  @override
+  Widget build(BuildContext context) {
+    final items = galleryNotes(widget.catalog, widget.store, _query);
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(28, 28, 28, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '笔记图库',
+            style: Theme.of(
+              context,
+            ).textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '${items.length} 则笔记 · 最近更新',
+            style: TextStyle(color: colors.onSurfaceVariant),
+          ),
+          const SizedBox(height: 20),
+          SizedBox(
+            width: 380,
+            child: TextField(
+              onChanged: (value) => setState(() => _query = value),
+              decoration: InputDecoration(
+                hintText: '搜索笔记、漫画或标签',
+                prefixIcon: const Icon(Icons.search),
+                filled: true,
+                fillColor: colors.surfaceContainerHighest,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 24),
+          Expanded(
+            child: items.isEmpty
+                ? Center(
+                    child: Text(
+                      _query.isEmpty ? '还没有笔记\n阅读时框选画面，收藏你的想法。' : '没有找到匹配的笔记',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: colors.onSurfaceVariant,
+                        height: 1.8,
+                      ),
+                    ),
+                  )
+                : GridView.builder(
+                    gridDelegate:
+                        const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 300,
+                          mainAxisExtent: 310,
+                          crossAxisSpacing: 20,
+                          mainAxisSpacing: 24,
+                        ),
+                    itemCount: items.length,
+                    itemBuilder: (context, index) {
+                      final item = items[index];
+                      return Semantics(
+                        button: true,
+                        label: '查看笔记：${item.note.body}',
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => _show(item),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(12),
+                                child: ColoredBox(
+                                  color: colors.surfaceContainerHighest,
+                                  child: SizedBox(
+                                    height: 190,
+                                    width: double.infinity,
+                                    child: _preview(item),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                item.note.body.isEmpty ? '书签' : item.note.body,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  height: 1.4,
+                                ),
+                              ),
+                              const Spacer(),
+                              Text(
+                                item.entry.series.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                              Text(
+                                _caption(item),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}

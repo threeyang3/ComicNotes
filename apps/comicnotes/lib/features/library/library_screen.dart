@@ -14,6 +14,8 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import '../reader/reader_launcher.dart';
+import '../notes/notes_gallery.dart';
+import '../reader/reader_preferences_store.dart';
 import '../sources/sources_controller.dart';
 import '../sources/sources_screen.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -54,6 +56,16 @@ class LibraryScreen extends StatefulWidget {
 
 class _LibraryScreenState extends State<LibraryScreen> {
   late final LibraryCatalog _catalog = widget.catalog;
+  late final _readerPreferences = ReaderPreferencesStore(
+    file: widget.documentsDirectory == null
+        ? null
+        : File(
+            p.join(
+              p.dirname(widget.documentsDirectory!),
+              'reader-preferences.json',
+            ),
+          ),
+  );
   String _filter = '全部';
   bool _opening = false;
   bool _listView = false;
@@ -201,7 +213,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
             },
           ),
           Expanded(
-            child: _filter == '网盘来源' && widget.sources != null
+            child: _filter == '笔记'
+                ? NotesGallery(
+                    catalog: _catalog,
+                    store: widget.annotationStore,
+                    openDocument: widget.openDocument,
+                    onRead: (entry, note) =>
+                        _openEntry(entry, targetAnnotation: note),
+                  )
+                : _filter == '网盘来源' && widget.sources != null
                 ? SourcesScreen(
                     controller: widget.sources!,
                     onAccounts: widget.onAccounts,
@@ -522,15 +542,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  Future<void> _openEntry(LibraryEntry entry) async {
+  Future<void> _openEntry(
+    LibraryEntry entry, {
+    Annotation? targetAnnotation,
+  }) async {
     final navigation = ++_navigation;
     await ReaderLauncher(
+      preferences: _readerPreferences,
       catalog: _catalog,
       annotationStore: widget.annotationStore,
       openDocument: widget.openDocument,
     ).open(
       context,
       entry.document.id,
+      targetAnnotation: targetAnnotation,
       isCurrent: () => mounted && navigation == _navigation,
       onLoading: (loading) {
         if (mounted && navigation == _navigation) {
@@ -573,7 +598,7 @@ class _LibraryRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const sections = ['全部', '正在阅读', '未读'];
+    const sections = ['全部', '正在阅读', '未读', '笔记'];
     return CNSidebar(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -592,6 +617,7 @@ class _LibraryRail extends StatelessWidget {
                           icon: switch (section) {
                             '正在阅读' => CupertinoIcons.book,
                             '未读' => CupertinoIcons.bookmark,
+                            '笔记' => CupertinoIcons.square_grid_2x2,
                             _ => CupertinoIcons.square_stack_3d_up,
                           },
                           selected: selected == section,

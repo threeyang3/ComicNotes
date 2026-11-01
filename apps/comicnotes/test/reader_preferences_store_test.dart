@@ -1,0 +1,42 @@
+import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:comicnotes/features/reader/reader_preferences_store.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart';
+
+void main() {
+  test('restart retains defaults and isolates series overrides', () {
+    final dir = Directory.systemTemp.createTempSync('reader-settings-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/preferences.json');
+    final store = ReaderPreferencesStore(file: file);
+    store.setDefaults(
+      const ReaderPreferences(layout: 'vertical', brightness: .5),
+    );
+    store.save(
+      'a',
+      ReaderPreset.manga.apply(
+        const ReaderPreferences(
+          brightness: .6,
+          doublePage: true,
+          swapSplitHalves: true,
+        ),
+      ),
+    );
+    final restored = ReaderPreferencesStore(file: file);
+    expect(restored.forSeries('a').doublePage, isTrue);
+    expect(restored.forSeries('a').coverAlone, isTrue);
+    expect(ReaderPreset.manga.matches(restored.forSeries('a')), isTrue);
+    expect(restored.forSeries('a').brightness, .6);
+    expect(restored.forSeries('a').swapSplitHalves, isTrue);
+    expect(restored.forSeries('a').direction, 'rightToLeft');
+    expect(restored.forSeries('b').layout, 'vertical');
+    restored.reset('a');
+    expect(ReaderPreferencesStore(file: file).forSeries('a').brightness, .5);
+  });
+  test('invalid preference file does not block opening a comic', () {
+    final dir = Directory.systemTemp.createTempSync('reader-settings-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/preferences.json')..writeAsStringSync('{');
+    expect(ReaderPreferencesStore(file: file).forSeries('a').fit, 'page');
+  });
+}
