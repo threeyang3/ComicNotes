@@ -1,0 +1,114 @@
+import 'dart:async';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'package:comicnotes/features/sources/sources_controller.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'remote_fixture.dart';
+
+void main() {
+  late RemoteFixture remote;
+  late MemoryLibraryCatalog catalog;
+  late SourcesController controller;
+  final root = SourceLocator('opaque-root');
+  SourceEntry file(String id, String name) => SourceEntry(
+    locator: SourceLocator(id),
+    name: name,
+    kind: SourceEntryKind.file,
+  );
+  setUp(() async {
+    remote = RemoteFixture(remoteArchive(count: 1));
+    catalog = MemoryLibraryCatalog();
+    controller = SourcesController(
+      registry: SourceRegistry([remote]),
+      catalog: catalog,
+      importer: AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      ),
+      describeSources: () => [BrowseSourceInfo(remote.id, 'Test', root, '')],
+    );
+    await controller.select(controller.sources.single);
+  });
+  tearDown(() => controller.dispose());
+
+  test(
+    'batch shares one series, skips duplicates without remote reads, continues after failure',
+    () async {
+      final first = file('one', '我内心的糟糕念头 台版第一卷.cbz');
+      final second = file('two', '我内心的糟糕念头 台版第二卷.cbz');
+      final result = await controller.addBatch([
+        first,
+        file('unsupported', 'notes.pdf'),
+        second,
+      ], newSeriesTitle: '我内心的糟糕念头');
+      expect(result.map((r) => r.result?.created), [true, null, true]);
+      expect(result[1].error, contains('CBZ'));
+      expect(catalog.seriesSummaries, hasLength(1));
+      expect(
+        catalog.entries.map((e) => e.publication.title),
+        containsAll(['台版 · 第 1 卷', '台版 · 第 2 卷']),
+      );
+      final before = catalog.entries.toList();
+      final opens = remote.opens;
+      final repeated = await controller.addBatch([
+        first,
+        second,
+      ], newSeriesTitle: 'Wrong series');
+      expect(repeated.every((r) => r.result?.created == false), isTrue);
+      expect(remote.opens, opens);
+      expect(catalog.entries.toList(), before);
+      expect(catalog.seriesSummaries.single.series.title, '我内心的糟糕念头');
+    },
+  );
+
+  test(
+    'cancel retains completed books and never starts remaining files',
+    () async {
+      final gate = Completer<void>(), entered = Completer<void>();
+      remote.beforeStat = () async {
+        if (remote.stats == 3) {
+          entered.complete();
+          await gate.future;
+        }
+      };
+      final pending = controller.addBatch([
+        file('one', 'First.cbz'),
+        file('two', 'Second.cbz'),
+        file('three', 'Third.cbz'),
+      ], newSeriesTitle: 'Series');
+      await entered.future;
+      controller.cancelAdd();
+      gate.complete();
+      final result = await pending;
+      expect(result, hasLength(1));
+      expect(catalog.entries, hasLength(1));
+      expect(remote.stats, 3);
+      expect(controller.adding, isFalse);
+    },
+  );
+
+  test(
+    'leaving during pending batch cannot commit or pollute a new directory',
+    () async {
+      final gate = Completer<void>(), entered = Completer<void>();
+      remote.beforeStat = () async {
+        entered.complete();
+        await gate.future;
+      };
+      final pending = controller.addBatch([
+        file('one', 'First.cbz'),
+      ], newSeriesTitle: 'Series');
+      await entered.future;
+      controller.leave();
+      await controller.select(controller.sources.single);
+      gate.complete();
+      expect(await pending, isEmpty);
+      expect(catalog.entries, isEmpty);
+      expect(controller.batchTotal, 0);
+      expect(controller.error, isNull);
+      expect(controller.state, DirectoryState.ready);
+    },
+  );
+}

@@ -13,6 +13,8 @@ class UiModel extends AccountModel {
   @override
   bool canAuthorize = true;
   @override
+  bool needsRecovery = true;
+  @override
   bool busy = false;
   @override
   String mode = '开发授权模式';
@@ -38,6 +40,7 @@ class UiModel extends AccountModel {
     cancels++;
     busy = false;
     authorization = null;
+    notifyListeners();
   }
 
   @override
@@ -115,17 +118,28 @@ void main() {
       await tester.tap(find.text('重新授权'));
       await tester.pump();
       expect(model.connects, 1);
+      await tester.ensureVisible(find.text('取消授权'));
       await tester.tap(find.text('取消授权'));
       await tester.pump();
       expect(model.cancels, 1);
       await tester.tap(find.text('断开'));
       expect(model.disconnects, 1);
+      await tester.ensureVisible(find.byTooltip('关闭'));
       await tester.tap(find.byTooltip('关闭'));
       await tester.pumpAndSettle();
       expect(model.cancels, 2);
       model.dispose();
     },
   );
+  testWidgets('healthy account does not offer recovery', (tester) async {
+    final model = UiModel()
+      ..authorization = null
+      ..needsRecovery = false;
+    await tester.pumpWidget(MaterialApp(home: AccountSheet(model: model)));
+    expect(find.text('重试恢复 / 保存'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    model.dispose();
+  });
   testWidgets('C20 release mode explains disabled authorization', (
     tester,
   ) async {
@@ -139,6 +153,41 @@ void main() {
     );
     expect(button.onPressed, isNull);
     expect(find.textContaining('发行认证方案'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    model.dispose();
+  });
+  testWidgets('authorization code copy and expired actions', (tester) async {
+    final model = UiModel()..rows = [];
+    String? copied;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = call.arguments['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await tester.pumpWidget(MaterialApp(home: AccountSheet(model: model)));
+    await tester.tap(find.text('复制授权码'));
+    await tester.pump();
+    expect(copied, 'USER-CODE');
+    expect(find.text('已复制授权码'), findsOneWidget);
+    model.authorization = AuthorizationDisplay(
+      Uri.parse('https://openapi.baidu.com/device'),
+      'EXPIRED',
+      DateTime.now().subtract(const Duration(seconds: 1)),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('授权码已过期，请重新连接。'), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '打开授权页面'))
+          .onPressed,
+      isNull,
+    );
     await tester.pumpWidget(const SizedBox());
     model.dispose();
   });

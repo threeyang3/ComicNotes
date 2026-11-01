@@ -276,7 +276,7 @@ void main() {
       f.db.execute('PRAGMA user_version=5');
       f.db.dispose();
       f.openDb();
-      expect(f.db.select('PRAGMA user_version').single['user_version'], 6);
+      expect(f.db.select('PRAGMA user_version').single['user_version'], 7);
       expect(f.identity(), identity);
       f.db.dispose();
       f.openDb();

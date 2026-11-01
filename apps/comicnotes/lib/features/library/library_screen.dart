@@ -1,3 +1,4 @@
+import '../sources/remote_preparation_controller.dart';
 import 'series_editor.dart';
 import 'package:flutter/services.dart';
 import 'import_title.dart';
@@ -31,6 +32,7 @@ class LibraryScreen extends StatefulWidget {
     required this.openDocument,
     this.sources,
     this.offline,
+    this.preparations,
     this.onAccounts,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
@@ -44,6 +46,7 @@ class LibraryScreen extends StatefulWidget {
   final Future<ComicDocument> Function(DocumentId) openDocument;
   final SourcesController? sources;
   final OfflineCoordinator? offline;
+  final RemotePreparationController? preparations;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -52,21 +55,28 @@ class LibraryScreen extends StatefulWidget {
 class _LibraryScreenState extends State<LibraryScreen> {
   late final LibraryCatalog _catalog = widget.catalog;
   String _filter = '全部';
+  bool _opening = false;
   bool _listView = false;
   _LibrarySort _sort = _LibrarySort.recentRead;
   double _coverWidth = 160;
   int _navigation = 0;
-  late final CoverCache? _covers = widget.documentsDirectory == null
-      ? null
-      : CoverCache(
-          directory: p.join(p.dirname(widget.documentsDirectory!), 'covers'),
-          openDocument: widget.openDocument,
-        );
+  late final CoverCache? _covers =
+      widget.preparations?.covers ??
+      (widget.documentsDirectory == null
+          ? null
+          : CoverCache(
+              directory: p.join(
+                p.dirname(widget.documentsDirectory!),
+                'covers',
+              ),
+              openDocument: widget.openDocument,
+            ));
 
   static const _menu = MethodChannel('comicnotes/menu');
   @override
   void initState() {
     super.initState();
+    widget.preparations?.addListener(_refreshPreparation);
     _menu.setMethodCallHandler((call) async {
       if (!mounted) return;
       if (call.method == 'importComic') {
@@ -76,10 +86,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
     });
   }
 
+  void _refreshPreparation() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
     _menu.setMethodCallHandler(null);
-    _covers?.dispose();
+    widget.preparations?.removeListener(_refreshPreparation);
+    if (widget.preparations == null) _covers?.dispose();
     super.dispose();
   }
 
@@ -87,7 +102,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     // Navigation intent is synchronous; disposal happens in a later frame.
     ++_navigation;
     if (_filter == '网盘来源') widget.sources?.leave();
-    setState(() => _filter = value);
+    setState(() {
+      _filter = value;
+      _opening = false;
+    });
   }
 
   @override
@@ -217,6 +235,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onAdd: _addPublication,
                         onImport: _importCbz,
                       ),
+                      if (_opening)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 24,
+                            vertical: 6,
+                          ),
+                          child: Text(
+                            '正在准备漫画，请稍候…',
+                            style: TextStyle(fontSize: 13),
+                          ),
+                        ),
                       Expanded(
                         child: entries.isEmpty
                             ? _EmptyLibrary(
@@ -258,50 +287,53 @@ class _LibraryScreenState extends State<LibraryScreen> {
         reverseTransitionDuration: Duration.zero,
         pageBuilder: (context, animation, secondaryAnimation) =>
             StatefulBuilder(
-              builder: (context, refresh) => _SeriesDetailScreen(
-                summary:
-                    _catalog.seriesSummaries
-                        .where((s) => s.series.id == summary.series.id)
-                        .firstOrNull ??
-                    summary,
-                onEdit: () async {
-                  final current = _catalog.seriesSummaries
-                      .firstWhere((s) => s.series.id == summary.series.id)
-                      .series;
-                  if (await editSeries(context, _catalog, current) &&
-                      context.mounted) {
-                    refresh(() {});
-                  }
-                },
-                onMove: (entry) async {
-                  if (await moveToSeries(context, _catalog, entry) &&
-                      context.mounted) {
-                    Navigator.of(context).pop();
-                  }
-                },
-                covers: _covers,
-                offline: widget.offline,
-                onOpen: (entry) => Navigator.of(context).pop(entry),
-                onContinue: summary.lastRead == null
-                    ? null
-                    : () => Navigator.of(context).pop(summary.lastRead),
-                shelves: _catalog.shelves,
-                seriesShelves: [
-                  for (final shelf in _catalog.shelves)
-                    if (_catalog
-                        .seriesOnShelf(shelf.id)
-                        .any((series) => series.id == summary.series.id))
-                      shelf.id,
-                ],
-                onShelvesChanged: (selected) {
-                  for (final shelf in _catalog.shelves) {
-                    _catalog.setSeriesOnShelf(
-                      shelf.id,
-                      summary.series.id,
-                      selected.contains(shelf.id),
-                    );
-                  }
-                },
+              builder: (context, refresh) => ListenableBuilder(
+                listenable: widget.preparations ?? Listenable.merge(const []),
+                builder: (context, _) => _SeriesDetailScreen(
+                  summary:
+                      _catalog.seriesSummaries
+                          .where((s) => s.series.id == summary.series.id)
+                          .firstOrNull ??
+                      summary,
+                  onEdit: () async {
+                    final current = _catalog.seriesSummaries
+                        .firstWhere((s) => s.series.id == summary.series.id)
+                        .series;
+                    if (await editSeries(context, _catalog, current) &&
+                        context.mounted) {
+                      refresh(() {});
+                    }
+                  },
+                  onMove: (entry) async {
+                    if (await moveToSeries(context, _catalog, entry) &&
+                        context.mounted) {
+                      Navigator.of(context).pop();
+                    }
+                  },
+                  covers: _covers,
+                  offline: widget.offline,
+                  onOpen: (entry) => Navigator.of(context).pop(entry),
+                  onContinue: summary.lastRead == null
+                      ? null
+                      : () => Navigator.of(context).pop(summary.lastRead),
+                  shelves: _catalog.shelves,
+                  seriesShelves: [
+                    for (final shelf in _catalog.shelves)
+                      if (_catalog
+                          .seriesOnShelf(shelf.id)
+                          .any((series) => series.id == summary.series.id))
+                        shelf.id,
+                  ],
+                  onShelvesChanged: (selected) {
+                    for (final shelf in _catalog.shelves) {
+                      _catalog.setSeriesOnShelf(
+                        shelf.id,
+                        summary.series.id,
+                        selected.contains(shelf.id),
+                      );
+                    }
+                  },
+                ),
               ),
             ),
       ),
@@ -500,6 +532,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
       context,
       entry.document.id,
       isCurrent: () => mounted && navigation == _navigation,
+      onLoading: (loading) {
+        if (mounted && navigation == _navigation) {
+          setState(() => _opening = loading);
+        }
+      },
     );
     if (mounted) setState(() {});
   }
@@ -1232,7 +1269,12 @@ class _SeriesDetailScreen extends StatelessWidget {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    entry.progress == null
+                                    entry.document.needsPreparation
+                                        ? (entry.document.preparationError ==
+                                                  null
+                                              ? '准备页数与封面 · 点击优先打开'
+                                              : '解析失败 · 点击重试')
+                                        : entry.progress == null
                                         ? '${entry.document.pageCount} 页 · 未读'
                                         : '第 ${entry.progress!.pageIndex + 1} / ${entry.document.pageCount} 页',
                                     style: TextStyle(
@@ -1242,7 +1284,8 @@ class _SeriesDetailScreen extends StatelessWidget {
                                       ).textSecondary,
                                     ),
                                   ),
-                                  if (offline != null) ...[
+                                  if (offline != null &&
+                                      !entry.document.needsPreparation) ...[
                                     const SizedBox(height: 3),
                                     DefaultTextStyle(
                                       style: TextStyle(

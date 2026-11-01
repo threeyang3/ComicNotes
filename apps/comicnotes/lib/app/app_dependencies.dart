@@ -1,3 +1,5 @@
+import '../features/sources/remote_preparation_controller.dart';
+import '../features/covers/cover_cache.dart';
 import '../features/documents/local_document_factory.dart';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -6,6 +8,7 @@ import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import '../features/sources/sources_controller.dart';
 import 'dart:async';
 import 'account_controller.dart';
+import '../platform/personal_baidu_configuration.dart';
 import '../platform/keychain_credential_store.dart';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -26,8 +29,10 @@ class AppDependencies {
     required this.accounts,
     required this.sources,
     required this.offline,
+    required this.preparations,
   });
 
+  final RemotePreparationController preparations;
   final OfflineCoordinator offline;
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
@@ -44,32 +49,19 @@ Future<AppDependencies> openAppDependencies() async {
   final catalog = SqliteLibraryCatalog(database);
   final documents = SqliteDocumentStore(database);
   final sources = SourceRegistry([const LocalStorageSource()]);
+  PersonalBaiduConfiguration? personalConfiguration;
+  AccountProblem? configurationProblem;
+  try {
+    personalConfiguration = await PersonalBaiduConfiguration.load();
+  } on AccountException catch (e) {
+    configurationProblem = e.problem;
+  }
   final accounts = AccountController(
     records: SqliteSourceAccountStore(database),
     credentials: const KeychainCredentialStore(),
     registry: sources,
-  );
-  final browsing = SourcesController(
-    registry: sources,
-    catalog: catalog,
-    importer: AddRemotePublication(
-      catalog: catalog,
-      validateFirstPage: validatePageImage,
-    ),
-    accountChanges: accounts,
-    isRestoring: () => accounts.restoring,
-    describeSources: () => [
-      for (final row in accounts.accounts.records.all())
-        if (row.provider == 'baidu')
-          BrowseSourceInfo(
-            row.id,
-            row.displayName,
-            BaiduLocator.directory('/'),
-            accounts.restoring
-                ? '正在恢复来源'
-                : accounts.rows.firstWhere((r) => r.id == row.id.value).status,
-          ),
-    ],
+    personalConfiguration: personalConfiguration,
+    configurationProblem: configurationProblem,
   );
   final usage = ReplicaUsage();
   final offline = OfflineCoordinator(
@@ -82,8 +74,54 @@ Future<AppDependencies> openAppDependencies() async {
     validateImage: validatePageImage,
   );
   await offline.recover();
+  final opener = OpenDocumentUseCase(
+    factory: const LocalDocumentFactory(),
+    documents: documents,
+    replicas: documents,
+    pageMaps: catalog,
+    sources: sources,
+    usage: usage,
+    offline: offline.store,
+  );
+  final importer = AddRemotePublication(
+    catalog: catalog,
+    validateFirstPage: validatePageImage,
+  );
+  final covers = CoverCache(
+    directory: p.join(directory.path, 'covers'),
+    openDocument: opener.execute,
+  );
+  final preparations = RemotePreparationController(
+    catalog: catalog,
+    registry: sources,
+    importer: importer,
+    openRaw: opener.execute,
+    covers: covers,
+  );
+  final browsing = SourcesController(
+    registry: sources,
+    catalog: catalog,
+    importer: importer,
+    onRegistered: preparations.schedule,
+    deferredImport: true,
+    accountChanges: accounts,
+    isRestoring: () => accounts.restoring,
+    describeSources: () => [
+      for (final row in accounts.accounts.records.all())
+        if (row.provider == 'baidu')
+          BrowseSourceInfo(
+            row.id,
+            row.displayName.trim().isEmpty ? '百度网盘' : row.displayName,
+            BaiduLocator.directory('/'),
+            accounts.restoring
+                ? '正在恢复来源'
+                : accounts.rows.firstWhere((r) => r.id == row.id.value).status,
+          ),
+    ],
+  );
   unawaited(accounts.restore());
   return AppDependencies(
+    preparations: preparations,
     accounts: accounts,
     offline: offline,
     sources: browsing,
@@ -91,15 +129,7 @@ Future<AppDependencies> openAppDependencies() async {
     annotationStore: SqliteAnnotationStore(database),
     documentsDirectory: p.join(directory.path, 'documents'),
     database: database,
-    openDocument: OpenDocumentUseCase(
-      factory: const LocalDocumentFactory(),
-      documents: documents,
-      replicas: documents,
-      pageMaps: catalog,
-      sources: sources,
-      usage: usage,
-      offline: offline.store,
-    ),
+    openDocument: opener,
   );
 }
 

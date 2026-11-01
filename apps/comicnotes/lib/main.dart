@@ -16,9 +16,9 @@ Future<void> main() async {
       accounts: dependencies.accounts,
       annotationStore: dependencies.annotationStore,
       documentsDirectory: dependencies.documentsDirectory,
-      openDocument: (documentId) =>
-          dependencies.openDocument.execute(documentId),
+      openDocument: (documentId) => dependencies.preparations.open(documentId),
       sources: dependencies.sources,
+      preparations: dependencies.preparations,
       offline: dependencies.offline,
     ),
   );

@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -8,6 +10,183 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+    'page navigator validates input and opens without image fetches',
+    (tester) async {
+      await _setViewport(tester);
+      final document = _TestDocument(30);
+      final positions = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            onPageChanged: positions.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final reads = document.readPages.length;
+      await tester.tap(find.byTooltip('页面与笔记'));
+      await tester.pumpAndSettle();
+      expect(document.readPages.length, reads);
+      await tester.enterText(find.byType(TextField), '31');
+      await tester.tap(find.text('跳转'));
+      await tester.pumpAndSettle();
+      expect(find.text('请输入 1–30'), findsOneWidget);
+      expect(positions, isEmpty);
+      await tester.enterText(find.byType(TextField), '20');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.text('20 / 30'), findsOneWidget);
+      expect(positions, [19]);
+    },
+  );
+
+  testWidgets('notes navigate by stable page identity without editing notes', (
+    tester,
+  ) async {
+    await _setViewport(tester);
+    final document = _TestDocument(4);
+    final note = Annotation(
+      id: 'n',
+      documentId: document.id,
+      pageId: document.pageAt(2).id,
+      kind: AnnotationKind.pageNote,
+      body: '构图记录',
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(document: document, annotations: [note]),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('页面与笔记'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('笔记 1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('构图记录'));
+    await tester.pumpAndSettle();
+    expect(find.text('3 / 4'), findsOneWidget);
+    expect(note.body, '构图记录');
+  });
+
+  testWidgets(
+    'zoom, dimming and focus preserve progress; next page resets zoom',
+    (tester) async {
+      await _setViewport(tester);
+      final positions = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TestDocument(4),
+            onPageChanged: positions.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('阅读工具'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('放大'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+            .transformationController!
+            .value
+            .getMaxScaleOnAxis(),
+        1.25,
+      );
+      final dimmer = tester.widget<Slider>(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(Slider),
+        ),
+      );
+      dimmer.onChanged!(.5);
+      await tester.pump();
+      final shade = tester.widget<ColoredBox>(
+        find.byKey(const ValueKey('reader-dimming')),
+      );
+      expect(shade.color.a, closeTo(.5, .01));
+      expect(positions, isEmpty);
+      await tester.tap(find.text('专注阅读'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('下一页'), findsNothing);
+      expect(find.text('显示工具栏'), findsOneWidget);
+      await tester.tap(find.text('显示工具栏'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('下一页'));
+      await tester.pumpAndSettle();
+      expect(positions, [1]);
+      expect(
+        tester
+            .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+            .transformationController!
+            .value
+            .getMaxScaleOnAxis(),
+        1,
+      );
+    },
+  );
+
+  testWidgets(
+    'slow remote page never displays preceding page bytes under new page number',
+    (tester) async {
+      await _setViewport(tester);
+      final book = _DelayedDocument();
+      await tester.pumpWidget(
+        MaterialApp(home: ComicReaderScreen(document: book)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('下一页'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 20'), findsOneWidget);
+      final slider = tester.widget<CNPreviewSlider>(
+        find.byType(CNPreviewSlider),
+      );
+      slider.onChangeEnd!(10);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      // Read for page 11 is still pending; a previous page must not masquerade
+      // as its artwork. Image bytes, not just the label, are the assertion.
+      final pageView = find.byType(PageView);
+      final displayed = tester
+          .widgetList<Image>(
+            find.descendant(of: pageView, matching: find.byType(Image)),
+          )
+          .where((image) {
+            final provider = image.image;
+            final memory = provider is ResizeImage
+                ? provider.imageProvider
+                : provider;
+            return memory is MemoryImage &&
+                identical(memory.bytes, book.bytes[1]);
+          });
+      expect(displayed, isEmpty);
+      book.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('11 / 20'), findsOneWidget);
+      final images = tester.widgetList<Image>(
+        find.descendant(
+          of: find.byType(PageView),
+          matching: find.byType(Image),
+        ),
+      );
+      expect(
+        images.any((image) {
+          final provider = image.image;
+          final memory = provider is ResizeImage
+              ? provider.imageProvider
+              : provider;
+          return memory is MemoryImage &&
+              identical(memory.bytes, book.bytes[10]);
+        }),
+        isTrue,
+      );
+    },
+  );
   testWidgets(
     'progress preview reads target without committing until release',
     (tester) async {
@@ -283,4 +462,24 @@ class _TestDocument implements ComicDocument {
 
   @override
   void close() {}
+}
+
+class _DelayedDocument extends _TestDocument {
+  _DelayedDocument() : super(20);
+  final bytes = List.generate(
+    20,
+    (i) => Uint8List.fromList(
+      img.encodePng(
+        img.Image(width: 4, height: 2)..setPixelRgb(0, 0, i * 10, 0, 0),
+      ),
+    ),
+  );
+  final ready = Completer<void>();
+  void complete() => ready.complete();
+  @override
+  Future<Uint8List> readPage(int index) async {
+    readPages.add(index);
+    if (index >= 2) await ready.future;
+    return bytes[index];
+  }
 }

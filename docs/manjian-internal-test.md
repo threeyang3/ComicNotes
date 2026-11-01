@@ -13,26 +13,24 @@ cd apps/comicnotes
 flutter build macos --debug
 ```
 
-构建输出仍为 `build/macos/Build/Products/Debug/comicnotes.app`，这是保留的工程名称。先退出旧应用并备份数据，再使用 `ditto` 复制至安装位置。不要在应用运行中覆盖安装包。
-
-本次 Flutter Debug 产物的 App.framework 签名不完整；安装副本按以下命令重新做本机 ad-hoc 签名，保留 Debug 所需权限，并通过完整性检查。这不是 Developer ID 签名或公证：
+构建输出仍为 `build/macos/Build/Products/Debug/comicnotes.app`。个人本机版现使用固定自签名身份和不随日常构建重编译的凭据组件；先退出旧应用，再在仓库根目录执行：
 
 ```sh
-# 在仓库根目录执行；应用须已退出。
-ditto apps/comicnotes/build/macos/Build/Products/Debug/comicnotes.app "$HOME/Applications/Manjian-Test.app"
-codesign --force --sign - --preserve-metadata=identifier,entitlements,flags "$HOME/Applications/Manjian-Test.app/Contents/Frameworks/App.framework"
-codesign --force --sign - --entitlements apps/comicnotes/macos/Runner/DebugProfile.entitlements "$HOME/Applications/Manjian-Test.app"
-codesign --verify --deep --strict "$HOME/Applications/Manjian-Test.app"
+bash tools/install_manjian_local.sh
 ```
+
+脚本读取本机 `~/Library/Application Support/ManjianSigning/` 中的公开证书和已签名 `ManjianCredentials`，签名私钥在登录 Keychain 内。不要再用 `codesign --sign -` 覆盖这个安装版，也不要在每次应用构建时重新生成凭据组件；否则会再次改变 Keychain 访问身份。脚本先验证组件签名，完成临时副本签名与完整性检查后再安装。此签名仅用于本机，并非 Developer ID 或公证；不改变系统证书信任。组件建立和验收见 `tools/keychain_helper/README.md`。
 
 ## 第一轮体验
 
 1. 在「书库」右上角「导入漫画」选择本地 CBZ、PDF、EPUB 或 MOBI。封面自动生成；打开系列和卷，翻页后退出重开，核对阅读位置。
 2. 阅读器顶部显示书名与卷册，右侧依次为阅读布局、页面适配和批注。底部玻璃风格工具条集中提供上一页、进度滑块、页码和下一页。鼠标停在进度条上可预览目标页小图，拖动时更新预览，松开才跳转；预览不保存阅读进度。为保证悬停与拖动一致，底部使用 Flutter 控件，顶部继续采用原生 Liquid Glass。点击铅笔后拖动框选区域记录笔记，再次点击可退出；重开同一卷检查笔记。
-3. 在「网盘来源」浏览已连接的百度来源，选择 CBZ 入库，在系列详情中打开阅读或下载。
+3. 在「网盘来源」浏览已连接的百度来源。搜索框仅过滤当前目录；勾选 CBZ 或点「选择可导入漫画」，再点「导入所选」统一指定系列。确认后逐本检查入库，结果列出新增、已存在、失败和未处理项；取消保留已完成项，重复导入保留原系列、进度和笔记。随后可在系列详情中打开阅读或下载。
 4. 下载完成后关闭并重开应用，确认该卷可离线阅读。当前仅单任务；退出应用不继续下载，不支持暂停和断点续传。
 
-首次百度授权依赖开发配置，未配置时不会提供可用的授权入口；Debug 构建本身不等于已连接真实账号。已有有效凭据可恢复，新授权和令牌刷新仍需单独验收。独立下载验证库不自动成为日常资料库。
+点击「连接百度账号」会自动请求系统网页授权窗口，仍使用百度 device flow：可复制账号窗口中的授权码，按百度页面要求输入，完成后漫笺自动保存登录信息并收起授权窗口。正常启动从 Keychain 恢复账号，访问令牌临近到期时通过 refresh token 续期；已连接状态不显示恢复按钮。授权被撤回、令牌失效或不可确定的刷新失败仍可能需要重新授权。
+
+本机个人版读取机主预存的百度应用配置，无需环境变量。迁移到固定凭据组件时，在「来源账号」点击「允许读取本机登录信息」，对 macOS 的 ManjianCredentials 访问提示选择「始终允许」；可能分别确认应用配置和账号条目。无需重新导入或重建账号。配置与令牌仍在原 Keychain service，未写入安装包或数据库。其他未预配置的 Mac 仍需独立配置，这不是公开分发方案。真实账号登录、重启和导入此前已验证；新系统授权窗口与真实令牌轮换尚待实机验收。
 
 macOS 26+ 的书库和阅读器工具组采用原生 Liquid Glass、系统按钮/菜单/滑块；旧系统保留兼容控件。原生「文件 → 导入漫画…」（⌘O）可打开文件选择器。导入会拆分常见版本/卷号，并将同名作品的不同卷归入同一系列。书库跟随系统明暗，可切换网格/列表、调整封面大小、按最近阅读/最近加入/书名排序；右键或更多菜单可直接阅读。右上角「⋯ 书库选项」集中提供网格/列表切换、排序、封面尺寸及「手动添加条目…」；每本封面下的「⋯」可打开系列或继续阅读。视图偏好当前只保留在本次运行中。封面保持完整比例并持久缓存；损坏或不可用时显示占位，不阻止阅读。
 
@@ -76,3 +74,17 @@ Keychain 凭据独立于这些文件，不包含在普通文件备份中。迁�
 ## 品牌资源
 
 见 [品牌资源与颜色](../assets/brand/README.md)。名称接入保留 `com.example.comicnotes`、原 Keychain service 和 Dart package，不进行数据库身份迁移。
+
+### 阅读时的缓存与预加载
+
+打开漫画后，漫笺优先加载当前页，再沿翻页方向预读6页、反向预读2页；连续翻页与回看会复用已读图片，进度条小图也共用缓存。图片字节缓存上限为64 MiB或32页（先达到者），离开阅读器后释放。跳到远处时，新页面优先读取，旧位置尚未开始的预读会取消。首次打开或跳到尚未缓存的位置仍需等待网络。
+
+此缓存只在本次阅读期间有效。需要关闭应用后仍可离线阅读，请在卷册详情使用现有整本下载功能。
+
+### 网盘漫画快速加入书库
+
+确认「加入书库」后，只登记远端文件，不等待下载索引或首页。新卷册显示「正在准备」；后台逐本解析页数和生成封面。直接打开任意一卷会优先处理它，进入阅读后暂停启动新的后台解析任务。已经开始的请求可能继续收尾。
+
+退出应用后，尚未解析完成的记录会保留，下次账号恢复后继续。解析失败的卷册仍留在书库，点击即可重试；不会重复创建书目。准备完成前不提供整本下载操作。封面生成稍晚于页数更新，首次打开尚未准备完成的漫画仍需等待网络。
+
+此版本将数据库升级为v7；安装前备份见 `~/Library/Application Support/ManjianBackups/`。旧版不支持新schema，不能直接用旧可执行程序打开升级后的库。

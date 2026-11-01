@@ -22,7 +22,7 @@ class SqliteLibraryCatalog implements LibraryCatalog {
              p.sort_order AS publication_sort_order, p.release_date, p.cover_uri AS publication_cover,
              d.id AS document_id, d.format, d.title AS document_title, d.page_count,
              d.created_at AS document_created_at, d.updated_at AS document_updated_at,
-             d.fingerprint, r.id AS replica_id, r.source_id, r.location AS replica_location,
+             d.preparation_error, d.expected_remote_size, d.expected_remote_revision, d.fingerprint, r.id AS replica_id, r.source_id, r.location AS replica_location,
              r.kind AS replica_kind, r.availability AS replica_availability,
              r.fingerprint AS replica_fingerprint, r.cached_at AS replica_cached_at,
              r.updated_at AS replica_updated_at, rp.page_id, rp.page_index,
@@ -70,6 +70,9 @@ class SqliteLibraryCatalog implements LibraryCatalog {
             format: DocumentFormat.values.byName(row['format'] as String),
             title: row['document_title'] as String?,
             pageCount: row['page_count'] as int,
+            preparationError: row['preparation_error'] as String?,
+            expectedRemoteSize: row['expected_remote_size'] as int?,
+            expectedRemoteRevision: row['expected_remote_revision'] as String?,
             fingerprint: row['fingerprint'] as String?,
             createdAt: DateTime.parse(row['document_created_at'] as String),
             updatedAt: DateTime.parse(row['document_updated_at'] as String),
@@ -164,6 +167,45 @@ class SqliteLibraryCatalog implements LibraryCatalog {
       rethrow;
     }
   }
+
+  @override
+  void completePreparation(Document document, List<DocumentPage> pages) {
+    if (document.pageCount < 1 || pages.length != document.pageCount)
+      throw const RemoteImportException('invalidImport');
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      final pending = _database.select(
+        'SELECT id FROM documents WHERE id=? AND page_count=0',
+        [document.id.value],
+      );
+      if (pending.isNotEmpty) {
+        _replaceDocumentPages(document.id, pages);
+        _database.execute(
+          'UPDATE documents SET page_count=?, fingerprint=?, preparation_error=NULL, expected_remote_size=NULL, expected_remote_revision=NULL, updated_at=? WHERE id=?',
+          [
+            document.pageCount,
+            document.fingerprint,
+            DateTime.now().toUtc().toIso8601String(),
+            document.id.value,
+          ],
+        );
+        _database.execute(
+          "UPDATE document_replicas SET fingerprint=? WHERE document_id=? AND kind='remote'",
+          [document.fingerprint, document.id.value],
+        );
+      }
+      _database.execute('COMMIT');
+    } catch (_) {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  @override
+  void setPreparationError(DocumentId id, String? message) => _database.execute(
+    'UPDATE documents SET preparation_error=? WHERE id=? AND page_count=0',
+    [message, id.value],
+  );
 
   @override
   List<SeriesSummary> get seriesSummaries => summarizeSeries(entries);
@@ -344,7 +386,9 @@ class SqliteLibraryCatalog implements LibraryCatalog {
   void _writeEntry(LibraryEntry entry, {bool existingSeries = false}) {
     final publication = entry.publication;
     final document = entry.document;
-    if (document.pageCount < 1) {
+    if (document.pageCount < 0 ||
+        (document.pageCount == 0 &&
+            entry.replica?.kind != DocumentReplicaKind.remote)) {
       throw ArgumentError(
         'A readable document is required when adding a library entry',
       );
@@ -389,8 +433,8 @@ class SqliteLibraryCatalog implements LibraryCatalog {
     );
     _database.execute(
       '''INSERT INTO documents
-        (id, format, title, page_count, fingerprint, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        (id, format, title, page_count, fingerprint, created_at, updated_at, preparation_error, expected_remote_size, expected_remote_revision)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET format=excluded.format, title=excluded.title,
           page_count=excluded.page_count,
           fingerprint=COALESCE(excluded.fingerprint, documents.fingerprint),
@@ -403,6 +447,9 @@ class SqliteLibraryCatalog implements LibraryCatalog {
         document.fingerprint,
         importedAt,
         document.updatedAt.toUtc().toIso8601String(),
+        document.preparationError,
+        document.expectedRemoteSize,
+        document.expectedRemoteRevision,
       ],
     );
     _database.execute(

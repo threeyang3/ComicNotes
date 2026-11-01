@@ -16,6 +16,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'remote_fixture.dart';
+import 'package:comicnotes/features/sources/sources_screen.dart';
 
 Future<void> pumpReal(WidgetTester tester) async {
   // Finish genuine image-engine work, not a fake-clock spinner wait.
@@ -88,6 +89,75 @@ void main() {
       status.dispose();
     },
   );
+  testWidgets('search, select, confirm and report batch import', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1100, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final remote = RemoteFixture(remoteArchive(count: 1));
+    final root = SourceLocator('opaque-root');
+    remote.directories[root] = [
+      for (var i = 1; i <= 2; i++)
+        SourceEntry(
+          locator: SourceLocator('file-$i'),
+          name: '漫画 第$i卷.cbz',
+          kind: SourceEntryKind.file,
+        ),
+      SourceEntry(
+        locator: SourceLocator('pdf'),
+        name: '说明.pdf',
+        kind: SourceEntryKind.file,
+      ),
+    ];
+    final catalog = MemoryLibraryCatalog();
+    final sources = SourcesController(
+      registry: SourceRegistry([remote]),
+      catalog: catalog,
+      importer: AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      ),
+      describeSources: () => [
+        BrowseSourceInfo(remote.id, 'Synthetic', root, ''),
+      ],
+    );
+    await sources.select(sources.sources.single);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SourcesScreen(
+            controller: sources,
+            onAccounts: null,
+            onShow: (_) => fail('batch stays in browser'),
+          ),
+        ),
+      ),
+    );
+    await tester.enterText(find.byType(TextField), '漫画');
+    await tester.pump();
+    expect(find.text('说明.pdf'), findsNothing);
+    await tester.tap(find.text('选择可导入漫画'));
+    await tester.pump();
+    await tester.tap(find.text('导入所选 2 本'));
+    await tester.pumpAndSettle();
+    expect(find.text('导入 2 本漫画'), findsOneWidget);
+    expect(find.widgetWithText(TextFormField, '卷册标题'), findsNothing);
+    await tester.enterText(find.widgetWithText(TextFormField, '新系列标题'), '自选系列');
+    await tester.tap(find.text('加入书库'));
+    await tester.pumpAndSettle();
+    expect(find.text('导入结果'), findsOneWidget);
+    expect(find.textContaining('新增 2 本'), findsOneWidget);
+    expect(catalog.seriesSummaries.single.series.title, '自选系列');
+    expect(catalog.entries, hasLength(2));
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
+    expect(find.text('导入所选 2 本'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    sources.dispose();
+  });
+
   testWidgets(
     'D02 long names resize safely and Escape cancels add confirmation',
     (tester) async {
@@ -136,7 +206,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
-      expect(find.text('检查并添加'), findsNothing);
+      expect(find.text('加入书库'), findsNothing);
       expect(catalog.entries, isEmpty);
       expect(remote.opens, 0);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -213,7 +283,7 @@ void main() {
         find.widgetWithText(TextFormField, '卷册标题'),
         'Remote Volume',
       );
-      await tester.tap(find.text('检查并添加'));
+      await tester.tap(find.text('加入书库'));
       await tester.pump();
       await pumpReal(tester);
       expect(catalog.entries, hasLength(1));

@@ -9,6 +9,8 @@ abstract interface class LibraryCatalog {
     RemoteImport data, {
     required void Function() beforeCommit,
   });
+  void completePreparation(Document document, List<DocumentPage> pages);
+  void setPreparationError(DocumentId id, String? message);
   List<SeriesSummary> get seriesSummaries;
   DocumentId allocateDocumentId();
   void add(LibraryEntry entry);
@@ -80,6 +82,65 @@ class MemoryLibraryCatalog implements LibraryCatalog {
     beforeCommit();
     add(entry);
     return RemoteImportResult(entry, created: true);
+  }
+
+  @override
+  void completePreparation(Document document, List<DocumentPage> pages) {
+    if (document.pageCount < 1 || pages.length != document.pageCount)
+      throw const RemoteImportException('invalidImport');
+    final index = _entries.indexWhere((e) => e.document.id == document.id);
+    if (index < 0 || !_entries[index].document.needsPreparation) return;
+    final old = _entries[index];
+    final r = old.replica!;
+    final replica = DocumentReplica(
+      id: r.id,
+      documentId: r.documentId,
+      sourceId: r.sourceId,
+      locator: r.locator,
+      kind: r.kind,
+      fingerprint: document.fingerprint,
+    );
+    _extraReplicas[r.id] = replica;
+    _entries[index] = LibraryEntry(
+      series: old.series,
+      publication: old.publication,
+      document: Document(
+        id: document.id,
+        format: document.format,
+        title: old.document.title,
+        pageCount: document.pageCount,
+        fingerprint: document.fingerprint,
+        createdAt: old.document.createdAt,
+        pages: pages,
+      ),
+      documentPages: pages,
+      replica: replica,
+      progress: old.progress,
+    );
+    saveDocumentPages(document.id, pages);
+  }
+
+  @override
+  void setPreparationError(DocumentId id, String? message) {
+    final index = _entries.indexWhere((e) => e.document.id == id);
+    if (index < 0 || !_entries[index].document.needsPreparation) return;
+    final old = _entries[index], d = _entries[index].document;
+    _entries[index] = LibraryEntry(
+      series: old.series,
+      publication: old.publication,
+      replica: old.replica,
+      progress: old.progress,
+      document: Document(
+        id: d.id,
+        format: d.format,
+        title: d.title,
+        pageCount: 0,
+        createdAt: d.createdAt,
+        preparationError: message,
+        expectedRemoteSize: d.expectedRemoteSize,
+        expectedRemoteRevision: d.expectedRemoteRevision,
+      ),
+    );
   }
 
   @override

@@ -1,3 +1,4 @@
+import '../features/sources/remote_preparation_controller.dart';
 import '../features/documents/local_document_factory.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import '../features/sources/sources_controller.dart';
@@ -24,6 +25,7 @@ class ComicNotesApp extends StatelessWidget {
     this.accounts,
     this.sources,
     this.offline,
+    this.preparations,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
   final AccountModel? accounts;
@@ -36,6 +38,7 @@ class ComicNotesApp extends StatelessWidget {
   final Future<ComicDocument> Function(DocumentId)? openDocument;
   final SourcesController? sources;
   final OfflineCoordinator? offline;
+  final RemotePreparationController? preparations;
 
   Future<ComicDocument> _open(DocumentId id) {
     if (openDocument != null) return openDocument!(id);
@@ -77,6 +80,7 @@ class ComicNotesApp extends StatelessWidget {
         openDocument: _open,
         sources: sources,
         offline: offline,
+        preparations: preparations,
       ),
     ),
   );

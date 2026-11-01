@@ -86,8 +86,9 @@ abstract interface class BaiduTokenExchange {
   );
 }
 
-/// Only constructed by the Debug + explicit runtime opt-in composition root.
-/// Secrets live in memory, never compile-time defines or persistent settings.
+/// Direct exchange for explicit development mode or an owner-provisioned Mac.
+/// The latter reads the owner's app identity from Keychain; no shared Secret is
+/// bundled. The legacy class/profile names remain stable for stored accounts.
 class DevelopmentDirectTokenExchange implements BaiduTokenExchange {
   DevelopmentDirectTokenExchange({
     required this.clientId,

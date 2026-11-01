@@ -44,6 +44,29 @@ class _ComicCoverState extends State<ComicCover> {
       seed: widget.document.id.value,
       showTitle: false,
     );
+    if (widget.document.needsPreparation) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          placeholder,
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              color: Colors.black.withValues(alpha: .55),
+              child: Text(
+                widget.document.preparationError == null
+                    ? '正在准备'
+                    : '解析失败 · 点击重试',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white, fontSize: 11),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     return FutureBuilder<File?>(
       future: _image,
       builder: (context, snapshot) {
