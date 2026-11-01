@@ -210,49 +210,54 @@ class SourceAccounts {
   }
 
   /// No network or browser work. Failures are per source; Local remains ready.
-  Future<void> restore() => _commits.run(() async {
-    final rows = records.all();
-    // Capture the whole batch before the first asynchronous Keychain read.
-    // A disconnect of a later row must invalidate its snapshot too.
-    final epochs = {for (final row in rows) row.id: _epochs[row.id] ?? 0};
-    for (final row in rows) {
-      final epoch = epochs[row.id]!;
-      if ((_epochs[row.id] ?? 0) != epoch) continue;
-      _revoke(row.id);
-      try {
-        if (row.lifecycle == SourceLifecycle.disconnecting ||
-            row.lifecycle == SourceLifecycle.disconnected) {
-          await credentials.delete(row.credentialRef);
-          records.save(
-            row.change(lifecycle: SourceLifecycle.disconnected, enabled: false),
-          );
-          continue;
-        }
-        if (row.lifecycle == SourceLifecycle.repairRequired) {
-          problems[row.id] = AccountProblem.repairRequired;
-          continue; // Never replay an uncertain, possibly rotated refresh token.
-        }
-        final bundle = await credentials.read(row.credentialRef);
+  Future<void> restore() {
+    // Capture revocation epochs at invocation, before waiting for the commit
+    // queue. Disconnect must invalidate both queued and running restores.
+    final epochs = Map<SourceId, int>.of(_epochs);
+    return _commits.run(() async {
+      final rows = records.all();
+      for (final row in rows) {
+        final epoch = epochs[row.id] ?? 0;
         if ((_epochs[row.id] ?? 0) != epoch) continue;
-        if (bundle == null) {
-          problems[row.id] = AccountProblem.missing;
-          continue;
+        _revoke(row.id);
+        try {
+          if (row.lifecycle == SourceLifecycle.disconnecting ||
+              row.lifecycle == SourceLifecycle.disconnected) {
+            await credentials.delete(row.credentialRef);
+            records.save(
+              row.change(
+                lifecycle: SourceLifecycle.disconnected,
+                enabled: false,
+              ),
+            );
+            continue;
+          }
+          if (row.lifecycle == SourceLifecycle.repairRequired) {
+            problems[row.id] = AccountProblem.repairRequired;
+            continue; // Never replay an uncertain, possibly rotated refresh token.
+          }
+          final bundle = await credentials.read(row.credentialRef);
+          if ((_epochs[row.id] ?? 0) != epoch) continue;
+          if (bundle == null) {
+            problems[row.id] = AccountProblem.missing;
+            continue;
+          }
+          if (bundle.accountId != row.accountId ||
+              bundle.authProfileId != row.authProfileId) {
+            throw const AccountException(AccountProblem.corrupt);
+          }
+          final configured = row.change(
+            lifecycle: SourceLifecycle.configured,
+            enabled: true,
+          );
+          records.save(configured);
+          _register(configured, bundle);
+        } on AccountException catch (error) {
+          problems[row.id] = error.problem;
+        } catch (_) {
+          problems[row.id] = AccountProblem.unavailable;
         }
-        if (bundle.accountId != row.accountId ||
-            bundle.authProfileId != row.authProfileId) {
-          throw const AccountException(AccountProblem.corrupt);
-        }
-        final configured = row.change(
-          lifecycle: SourceLifecycle.configured,
-          enabled: true,
-        );
-        records.save(configured);
-        _register(configured, bundle);
-      } on AccountException catch (error) {
-        problems[row.id] = error.problem;
-      } catch (_) {
-        problems[row.id] = AccountProblem.unavailable;
       }
-    }
-  });
+    });
+  }
 }

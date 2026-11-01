@@ -187,6 +187,62 @@ void main() {
       expect(registry.contains(b.id), isFalse);
     },
   );
+  test(
+    'R2 queued restore cannot resurrect a source disconnected before it starts',
+    () async {
+      final a = await connect();
+      final saveA = save;
+      final b = await connect(
+        value: bundle(DateTime.utc(2026)).copyForTest('200'),
+      );
+      final c = await connect(
+        value: bundle(DateTime.utc(2026)).copyForTest('300'),
+      );
+      credentials.writing = Completer<void>();
+      credentials.continueWrite = Completer<void>();
+      final saving = saveA(credentials.values[a.credentialRef]!);
+      await credentials.writing!.future;
+      final readingC = Completer<void>(), releaseC = Completer<void>();
+      credentials.beforeRead = (key) async {
+        if (key == c.credentialRef) {
+          readingC.complete();
+          await releaseC.future;
+        }
+      };
+      final restoring = accounts.restore();
+      final disconnecting = accounts.disconnect(b.id);
+      expect(registry.contains(b.id), isFalse);
+      credentials.continueWrite!.complete();
+      await saving;
+      await readingC.future;
+      final resurrected = registry.contains(b.id);
+      releaseC.complete();
+      await restoring;
+      await disconnecting;
+      expect(resurrected, isFalse);
+      expect(registry.contains(b.id), isFalse);
+      expect(credentials.values.containsKey(b.credentialRef), isFalse);
+      expect(records.rows[b.id]!.lifecycle, SourceLifecycle.disconnected);
+    },
+  );
+  test(
+    'R2 failed disconnect cleanup does not block explicit reauthorization',
+    () async {
+      final original = await connect();
+      credentials.deleteError = AccountProblem.deleteFailed;
+      await expectLater(
+        accounts.disconnect(original.id),
+        problem(AccountProblem.deleteFailed),
+      );
+      await accounts.restore();
+      expect(registry.contains(original.id), isFalse);
+      final reauthorized = await connect(reconnect: original.id);
+      expect(reauthorized.id, original.id);
+      expect(reauthorized.lifecycle, SourceLifecycle.configured);
+      await accounts.restore();
+      expect(registry.contains(original.id), isTrue);
+    },
+  );
   for (final error in [
     AccountProblem.corrupt,
     AccountProblem.locked,

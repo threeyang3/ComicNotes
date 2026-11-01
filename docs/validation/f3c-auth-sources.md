@@ -131,3 +131,16 @@ done
 本机没有Linux容器运行时，未声称在本机Linux重现原超时；上述解码等待问题由调用链及CI失败位置定位，修复在macOS通过，新Linux结果仍须本次PR CI验证。仅本机绿色不足以关闭Q1。计划将代码和本记录一次性推送，不反复rerun旧失败；没有新的原生实现修改，不重复本机Keychain烟测，保留#53真实macOS成功证据。新CI结果以PR checks为准。
 
 Release框架架构失败、真实百度授权未验证、公开发行认证关闭均保持原边界；本次不扩大处理。
+
+
+## R2 入队等待窗口补丁（2026-11-01）
+
+基于 `a6d327c`。CI #54（https://github.com/threeyang3/ComicNotes/actions/runs/41270079784）已在上一轮实际通过：Linux207项、format/analyze、macOS Debug和1项原生Keychain测试；用户聚焦复审关闭R1/N1/Q1。本节只处理R2，不更改CI平台策略。
+
+新增确定性测试复用A的save回调占住提交队列：等待写入开始→restore入队（尚未执行）→disconnect(B)立即撤销→放行写→restore读取C暂停→记录B是否注册→放行C并完成清理。旧实现单跑此测试退出1，`Expected false / Actual true`；修复后通过。原“restore已经读取A时断开B”测试继续保留。
+
+修复只把epoch map的复制移到restore调用时、入队之前，行列表仍在队列内读取最新持久化状态。行开始和凭据读取后检查同一调用时快照。disconnect的同步epoch增量会失效所有先前已调用的restore，无论是否开始执行；之后调用的restore按FIFO排在禁用/删除后，遵守持久化生命周期。没有新增需要复位的revoking状态。
+
+删除失败依然保留disconnecting/disabled；后续restore仅重试清理而不注册。显式同账号新授权仍可覆盖凭据并配置，SourceId不变；新增第二条回归验证删除失败→restore仍禁用→显式重授→再次restore可用，避免永久锁死。未改CommitQueue、SourceSession或其他已关闭问题。
+
+`bash tools/check_comicnotes.sh`：退出0，209 passed / 0 failed / 0 skipped（百度126，其余83）；format/analyze/diff check均通过。临时日志 `/tmp/f3c-r2-queued-checks.log`。代码/两项回归/文档一起提交，同一PR一次推送；写此记录时新CI未执行，结果以PR checks后续记录为准。#54不冒充本补丁CI证据。
