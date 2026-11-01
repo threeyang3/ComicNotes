@@ -30,7 +30,8 @@ notes. Progress and notes use stable DocumentId/PageId identities across restart
 
 Account connection uses the existing development-only account sheet and F3C
 configuration gate. Release authorization is disabled. The offline automated
-workflow is verified; live Baidu compatibility remains unverified. See
+workflow is verified; an authorized single-CBZ read-only Baidu smoke also passed,
+including native process restart. New authorization and live token refresh remain unverified. See
 [development status](docs/development-status.md) and
 [F3D validation](docs/validation/f3d-source-library.md) for branch/acceptance scope.
 
