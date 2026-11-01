@@ -1,4 +1,7 @@
 import 'dart:typed_data';
+import 'package:file_selector/file_selector.dart';
+import 'note_export_service.dart';
+import 'note_editor.dart';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -163,6 +166,7 @@ class NotesGallery extends StatefulWidget {
 class _NotesGalleryState extends State<NotesGallery> {
   late final _thumbnails = NoteThumbnails(widget.openDocument);
   String _query = '';
+  bool _exporting = false, _cancelExport = false;
   @override
   void dispose() {
     _thumbnails.dispose();
@@ -170,7 +174,7 @@ class _NotesGalleryState extends State<NotesGallery> {
   }
 
   Future<void> _show(NoteGalleryItem item) async {
-    final read = await showDialog<bool>(
+    final action = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(item.entry.series.title),
@@ -202,19 +206,150 @@ class _NotesGalleryState extends State<NotesGallery> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => Navigator.pop(context, 'edit'),
+            child: const Text('编辑'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'delete'),
+            child: const Text('删除'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'close'),
             child: const Text('关闭'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () => Navigator.pop(context, 'read'),
             child: const Text('回到漫画'),
           ),
         ],
       ),
     );
-    if (read == true && mounted) {
+    if (!mounted) return;
+    if (action == 'edit') {
+      final edited = await showDialog<Annotation>(
+        context: context,
+        builder: (_) => NoteEditor(note: item.note),
+      );
+      if (edited != null && mounted) {
+        widget.store.save(edited);
+        setState(() {});
+      }
+    } else if (action == 'delete') {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('删除这则笔记？'),
+          content: const Text('不会删除漫画或阅读进度。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('删除笔记'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed == true && mounted) {
+        widget.store.delete(item.note.id);
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('已删除笔记'),
+            action: SnackBarAction(
+              label: '撤销',
+              onPressed: () {
+                widget.store.save(item.note);
+                if (mounted) setState(() {});
+              },
+            ),
+          ),
+        );
+      }
+    } else if (action == 'read') {
       await widget.onRead(item.entry, item.note);
       if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _export(List<NoteGalleryItem> items) async {
+    final destination = await getDirectoryPath(confirmButtonText: '导出到此文件夹');
+    if (destination == null || !mounted) return;
+    setState(() {
+      _exporting = true;
+      _cancelExport = false;
+    });
+    try {
+      final result =
+          await AnnotationExportService(
+            resolveImage: (note) async {
+              final document = await widget.openDocument(note.documentId);
+              try {
+                final page = notePageIndex(document, note);
+                return ResolvedAnnotationImage(
+                  bytes: await document.readPage(page),
+                  quality:
+                      items.any(
+                        (item) =>
+                            item.note.documentId == note.documentId &&
+                            item.entry.document.format == DocumentFormat.pdf,
+                      )
+                      ? AnnotationImageQuality.displayCache
+                      : AnnotationImageQuality.original,
+                  warning:
+                      items.any(
+                        (item) =>
+                            item.note.documentId == note.documentId &&
+                            item.entry.document.format == DocumentFormat.pdf,
+                      )
+                      ? '图片来自 PDF 页面渲染'
+                      : null,
+                  provenance: {
+                    'documentId': document.id.value,
+                    'pageId': note.pageId.value,
+                    'pageIndex': page,
+                    'fingerprint': document.fingerprint,
+                  },
+                );
+              } finally {
+                await document.close();
+              }
+            },
+          ).export(
+            destination: destination,
+            title: '漫笺笔记',
+            annotations: items.map((i) => i.note).toList(),
+            sourceTitles: {
+              for (final i in items) i.note.documentId.value: i.source,
+            },
+            isCancelled: () => !mounted || _cancelExport,
+          );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: SelectableText(
+              '已导出 ${result.annotationCount} 则笔记\n${result.directory}',
+            ),
+            duration: const Duration(seconds: 12),
+          ),
+        );
+      }
+    } on AnnotationExportCancelled {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('已取消导出')));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('导出未完成。请确认来源可读取及目标文件夹可写，然后重试。')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _exporting = false);
     }
   }
 
@@ -263,6 +398,22 @@ class _NotesGalleryState extends State<NotesGallery> {
             ).textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 6),
+          Row(
+            children: [
+              OutlinedButton.icon(
+                onPressed: _exporting || items.isEmpty
+                    ? null
+                    : () => _export(List.of(items)),
+                icon: const Icon(Icons.file_download_outlined),
+                label: Text(_exporting ? '正在导出…' : '导出当前结果（${items.length}）'),
+              ),
+              if (_exporting)
+                TextButton(
+                  onPressed: () => setState(() => _cancelExport = true),
+                  child: const Text('取消导出'),
+                ),
+            ],
+          ),
           Text(
             '${items.length} 则笔记 · 最近更新',
             style: TextStyle(color: colors.onSurfaceVariant),

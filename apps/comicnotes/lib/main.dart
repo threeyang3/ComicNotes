@@ -1,5 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 
 import 'app/app_dependencies.dart';
 import 'app/comicnotes_app.dart';
@@ -9,7 +9,26 @@ export 'app/comicnotes_app.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await CNNativeGlass.initialize();
-  final dependencies = await openAppDependencies();
+  late final AppDependencies dependencies;
+  try {
+    dependencies = await openAppDependencies();
+  } catch (_) {
+    runApp(
+      const MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: Padding(
+              padding: EdgeInsets.all(32),
+              child: SelectableText(
+                '资料库未能打开。若刚准备了恢复，原资料仍保留在应用支持目录旁的 Manjian-before-restore 文件夹中。请保留这些文件并检查恢复状态。',
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return;
+  }
   runApp(
     ComicNotesApp(
       catalog: dependencies.catalog,

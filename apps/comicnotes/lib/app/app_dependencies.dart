@@ -1,4 +1,5 @@
 import '../features/sources/remote_preparation_controller.dart';
+import '../features/backup/library_backup.dart';
 import '../features/covers/cover_cache.dart';
 import '../features/documents/local_document_factory.dart';
 import 'dart:typed_data';
@@ -45,6 +46,7 @@ class AppDependencies {
 
 Future<AppDependencies> openAppDependencies() async {
   final directory = await getApplicationSupportDirectory();
+  await LibraryBackup(directory.path).applyPendingRestore();
   final database = sqlite3.open(p.join(directory.path, 'comicnotes.sqlite'));
   final catalog = SqliteLibraryCatalog(database);
   final documents = SqliteDocumentStore(database);

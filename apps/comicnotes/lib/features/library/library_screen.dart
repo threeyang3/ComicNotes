@@ -15,6 +15,8 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import '../reader/reader_launcher.dart';
 import '../notes/notes_gallery.dart';
+import '../backup/backup_sheet.dart';
+import '../backup/library_backup.dart';
 import '../reader/reader_preferences_store.dart';
 import '../sources/sources_controller.dart';
 import '../sources/sources_screen.dart';
@@ -199,6 +201,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ? null
                 : () => _selectSection('网盘来源'),
             onAccounts: widget.onAccounts,
+            onBackup: widget.documentsDirectory == null
+                ? null
+                : () => showDialog<void>(
+                    context: context,
+                    barrierDismissible: false,
+                    builder: (_) => BackupSheet(
+                      backup: LibraryBackup(
+                        p.dirname(widget.documentsDirectory!),
+                      ),
+                      isDownloading: () => widget.offline?.active != null,
+                    ),
+                  ),
             onAdd: _addPublication,
             onImport: _importCbz,
             shelves: _catalog.shelves,
@@ -578,6 +592,7 @@ class _LibraryRail extends StatelessWidget {
   const _LibraryRail({
     this.onSources,
     this.onAccounts,
+    this.onBackup,
     required this.selected,
     required this.onSelected,
     required this.onAdd,
@@ -587,7 +602,7 @@ class _LibraryRail extends StatelessWidget {
     required this.onDeleteShelf,
   });
 
-  final VoidCallback? onSources, onAccounts;
+  final VoidCallback? onSources, onAccounts, onBackup;
   final String selected;
   final ValueChanged<String> onSelected;
   final VoidCallback onAdd;
@@ -663,6 +678,13 @@ class _LibraryRail extends StatelessWidget {
               ),
             ),
           ),
+          if (onBackup != null)
+            CNSidebarItem(
+              label: '备份与恢复',
+              icon: CupertinoIcons.arrow_clockwise,
+              selected: false,
+              onTap: onBackup!,
+            ),
           if (onAccounts != null) ...[
             const SizedBox(height: 12),
             CNSidebarItem(
