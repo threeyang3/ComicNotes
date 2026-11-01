@@ -69,6 +69,12 @@ class RefreshingBaiduCredentialProvider
   }
 
   Future<void> _shared(CancellationToken? cancellation) async {
+    session.check();
+    cancellation?.throwIfCancelled();
+    // Every refresh entry (including late API rejections) passes this gate.
+    if (_uncertain) {
+      throw AccountException(problem ?? AccountProblem.repairRequired);
+    }
     final future = _flight ??= _refresh().whenComplete(() => _flight = null);
     if (cancellation == null) {
       await future;

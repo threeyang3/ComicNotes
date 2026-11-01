@@ -81,9 +81,16 @@ class SourceAccounts {
           createdAt: now,
           updatedAt: now,
         );
-    final original = existing?.lifecycle == SourceLifecycle.configured
-        ? await credentials.read(existing!.credentialRef)
-        : null;
+    CredentialBundle? original;
+    if (existing?.lifecycle == SourceLifecycle.configured) {
+      try {
+        original = await credentials.read(existing!.credentialRef);
+      } on AccountException catch (error) {
+        // Corrupt data cannot serve as a rollback snapshot. A verified new
+        // authorization may replace it; locked/denied must still stop writes.
+        if (error.problem != AccountProblem.corrupt) rethrow;
+      }
+    }
     // Cancellation before confirmation leaves the old binding intact.
     operation.throwIfCancelled();
     _revoke(id);
@@ -204,7 +211,13 @@ class SourceAccounts {
 
   /// No network or browser work. Failures are per source; Local remains ready.
   Future<void> restore() => _commits.run(() async {
-    for (final row in records.all()) {
+    final rows = records.all();
+    // Capture the whole batch before the first asynchronous Keychain read.
+    // A disconnect of a later row must invalidate its snapshot too.
+    final epochs = {for (final row in rows) row.id: _epochs[row.id] ?? 0};
+    for (final row in rows) {
+      final epoch = epochs[row.id]!;
+      if ((_epochs[row.id] ?? 0) != epoch) continue;
       _revoke(row.id);
       try {
         if (row.lifecycle == SourceLifecycle.disconnecting ||
@@ -219,7 +232,6 @@ class SourceAccounts {
           problems[row.id] = AccountProblem.repairRequired;
           continue; // Never replay an uncertain, possibly rotated refresh token.
         }
-        final epoch = _epochs[row.id] ?? 0;
         final bundle = await credentials.read(row.credentialRef);
         if ((_epochs[row.id] ?? 0) != epoch) continue;
         if (bundle == null) {

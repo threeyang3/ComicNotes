@@ -29,8 +29,10 @@ class FakeCredentials implements CredentialStore {
   AccountProblem? readError, writeError, deleteError;
   Completer<void>? writing, continueWrite;
   int writes = 0, deletes = 0;
+  Future<void> Function(String)? beforeRead;
   @override
   Future<CredentialBundle?> read(String key) async {
+    await beforeRead?.call(key);
     if (readError != null) throw AccountException(readError!);
     return values[key];
   }
@@ -148,6 +150,64 @@ void main() {
     operation: (controller ?? CancellationController()).token,
     reconnect: reconnect,
   );
+  test(
+    'R2 disconnect of a later restore row never registers it again',
+    () async {
+      final a = await connect();
+      final b = await connect(
+        value: bundle(DateTime.utc(2026)).copyForTest('200'),
+      );
+      final c = await connect(
+        value: bundle(DateTime.utc(2026)).copyForTest('300'),
+      );
+      final readingA = Completer<void>(), releaseA = Completer<void>();
+      final readingC = Completer<void>(), releaseC = Completer<void>();
+      credentials.beforeRead = (key) async {
+        if (key == a.credentialRef) {
+          readingA.complete();
+          await releaseA.future;
+        }
+        if (key == c.credentialRef) {
+          readingC.complete();
+          await releaseC.future;
+        }
+      };
+      final restoring = accounts.restore();
+      await readingA.future;
+      final disconnecting = accounts.disconnect(b.id);
+      expect(registry.contains(b.id), isFalse);
+      releaseA.complete();
+      await readingC.future;
+      // Disconnect is still queued behind C: inspect the vulnerable window.
+      final resurrected = registry.contains(b.id);
+      releaseC.complete();
+      await restoring;
+      await disconnecting;
+      expect(resurrected, isFalse);
+      expect(registry.contains(b.id), isFalse);
+    },
+  );
+  for (final error in [
+    AccountProblem.corrupt,
+    AccountProblem.locked,
+    AccountProblem.denied,
+  ]) {
+    test('N1 same-account reauthorization handles $error explicitly', () async {
+      final original = await connect();
+      credentials.readError = error;
+      final writes = credentials.writes;
+      if (error == AccountProblem.corrupt) {
+        final restored = await connect(reconnect: original.id);
+        expect(restored.id, original.id);
+        expect(restored.lifecycle, SourceLifecycle.configured);
+        expect(credentials.writes, writes + 1);
+        expect(registry.contains(original.id), isTrue);
+      } else {
+        await expectLater(connect(reconnect: original.id), problem(error));
+        expect(credentials.writes, writes);
+      }
+    });
+  }
   test('C10 stable source identity and account/profile separation', () async {
     final first = await connect();
     final again = await connect();
@@ -435,4 +495,17 @@ void main() {
       expect(columns, isNot(contains(secret)));
     }
   });
+}
+
+extension on CredentialBundle {
+  CredentialBundle copyForTest(String account) => CredentialBundle(
+    accessToken: accessToken,
+    refreshToken: refreshToken,
+    scope: scope,
+    receivedAt: receivedAt,
+    expiresAt: expiresAt,
+    accountId: account,
+    authProfileId: authProfileId,
+    revision: revision,
+  );
 }

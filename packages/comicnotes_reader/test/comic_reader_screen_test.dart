@@ -60,6 +60,11 @@ void main() {
     expect(find.text('2 / 3'), findsOneWidget);
 
     await _choose(tester, 'Split wide pages');
+    expect(find.text('2a / 3'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.tap(find.byTooltip('Next page'));
+    await tester.pumpAndSettle();
+    expect(find.text('2b / 3'), findsOneWidget);
   });
 
   testWidgets('supports a lazy vertical continuous stream', (tester) async {
@@ -114,6 +119,24 @@ void main() {
 }
 
 Future<void> _choose(WidgetTester tester, String label) async {
+  // Image decoding runs in the engine, outside the fake test clock. In
+  // particular Image.memory -> split-page rendering reuses a resized provider;
+  // settling an indeterminate loading spinner does not await its decoded frame.
+  // Await the actual visible providers in real async time before changing layout.
+  final images = tester.elementList(find.byType(Image)).toList();
+  await tester.runAsync(() async {
+    for (final element in images) {
+      Object? failure;
+      await precacheImage(
+        (element.widget as Image).image,
+        element,
+        onError: (error, _) => failure = error,
+      ).timeout(const Duration(seconds: 5));
+      if (failure != null)
+        throw StateError('Fixture image decode failed: $failure');
+    }
+  });
+  await tester.pump();
   await tester.tap(find.byTooltip('Reading layout'));
   await tester.pumpAndSettle();
   await tester.ensureVisible(find.text(label));

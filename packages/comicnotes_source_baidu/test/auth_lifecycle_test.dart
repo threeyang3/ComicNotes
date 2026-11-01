@@ -277,6 +277,32 @@ void main() {
       },
     );
   }
+  for (final error in [AccountProblem.timeout, AccountProblem.needsReauth]) {
+    test('R1 late rejection cannot replay refresh after $error', () async {
+      exchange.refreshResult = Completer<TokenResult>();
+      final provider = RefreshingBaiduCredentialProvider(
+        initial: bundle(exchange.now),
+        exchange: exchange,
+        session: SourceSession(),
+        save: (_) async {},
+        markRepair: () async {},
+        clock: () => exchange.now,
+      );
+      final a = await provider.lease();
+      final b = await provider.lease();
+      final first = expectLater(
+        provider.rejectRevision(a.revision),
+        problem(error),
+      );
+      await Future<void>.delayed(Duration.zero);
+      exchange.refreshResult!.completeError(AccountException(error));
+      await first;
+      // The revision did not advance: another in-flight request now fails.
+      await expectLater(provider.rejectRevision(b.revision), problem(error));
+      await expectLater(provider.accessToken(), problem(error));
+      expect(exchange.refreshes, 1);
+    });
+  }
   test(
     'C08 rotated save failure retries only persistence, never old refresh',
     () async {
