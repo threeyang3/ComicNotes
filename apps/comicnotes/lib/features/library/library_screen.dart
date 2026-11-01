@@ -383,41 +383,57 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _createShelf() async {
     final formKey = GlobalKey<FormState>();
     var title = '';
-    await showDialog<void>(
-      context: context,
-      builder: (context) {
-        return CNDialog(
-          title: const Text('新建书架'),
-          content: Form(
-            key: formKey,
-            child: TextFormField(
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: '书架名称',
-                hintText: '例如：想读的漫画',
+    if (CNNativeForms.available) {
+      final values = await CNNativeForms.show(
+        title: '新建书架',
+        submit: '创建',
+        fields: [
+          {
+            'id': 'title',
+            'label': '书架名称',
+            'required': true,
+            'placeholder': '例如：想读的漫画',
+          },
+        ],
+      );
+      title = values?['title'] as String? ?? '';
+    } else {
+      await showDialog<void>(
+        context: context,
+        builder: (context) {
+          return CNDialog(
+            title: const Text('新建书架'),
+            content: Form(
+              key: formKey,
+              child: TextFormField(
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: '书架名称',
+                  hintText: '例如：想读的漫画',
+                ),
+                validator: (value) =>
+                    value == null || value.trim().isEmpty ? '请输入书架名称' : null,
+                onSaved: (value) => title = value?.trim() ?? '',
               ),
-              validator: (value) =>
-                  value == null || value.trim().isEmpty ? '请输入书架名称' : null,
-              onSaved: (value) => title = value?.trim() ?? '',
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (!formKey.currentState!.validate()) return;
-                formKey.currentState!.save();
-                Navigator.pop(context);
-              },
-              child: const Text('创建'),
-            ),
-          ],
-        );
-      },
-    );
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  if (!formKey.currentState!.validate()) return;
+                  formKey.currentState!.save();
+                  Navigator.pop(context);
+                },
+                child: const Text('创建'),
+              ),
+            ],
+          );
+        },
+      );
+    }
     if (title.isEmpty) return;
     final now = DateTime.now().toUtc();
     final shelf = Shelf(
@@ -430,10 +446,44 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _addPublication() async {
-    final values = await showDialog<_PublicationDraft>(
-      context: context,
-      builder: (_) => const _AddPublicationDialog(),
-    );
+    _PublicationDraft? draft;
+    if (CNNativeForms.available) {
+      final data = await CNNativeForms.show(
+        title: '添加条目',
+        submit: '添加到书库',
+        message: '建立书目信息；阅读漫画请使用“导入漫画”。',
+        fields: [
+          {'id': 'series', 'label': '系列名称', 'required': true},
+          {'id': 'title', 'label': '卷册名称', 'required': true},
+          {'id': 'author', 'label': '作者（可选）'},
+          {'id': 'pages', 'label': '页数', 'value': '1', 'positiveInteger': true},
+          {
+            'id': 'format',
+            'label': '格式',
+            'value': 'cbz',
+            'options': [
+              for (final format in DocumentFormat.values)
+                {'value': format.name, 'label': format.name.toUpperCase()},
+            ],
+          },
+        ],
+      );
+      if (data != null) {
+        draft = _PublicationDraft(
+          series: data['series'] as String,
+          title: data['title'] as String,
+          author: data['author'] as String,
+          pageCount: int.parse(data['pages'] as String),
+          format: DocumentFormat.values.byName(data['format'] as String),
+        );
+      }
+    } else {
+      draft = await showDialog<_PublicationDraft>(
+        context: context,
+        builder: (_) => const _AddPublicationDialog(),
+      );
+    }
+    final values = draft;
     if (values == null) return;
 
     final now = DateTime.now().toUtc();

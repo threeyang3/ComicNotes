@@ -24,6 +24,16 @@ class MainFlutterWindow: NSWindow, ASWebAuthenticationPresentationContextProvidi
       else { result(FlutterMethodNotImplemented) }
     }
 
+    let formsChannel = FlutterMethodChannel(name: "comicnotes/forms", binaryMessenger: glassRegistrar.messenger)
+    formsChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self, call.method == "show", let args = call.arguments as? [String:Any] else {
+        result(FlutterMethodNotImplemented); return
+      }
+      guard self.attachedSheet == nil else {
+        result(FlutterError(code: "sheet_open", message: "请先关闭当前窗口", details: nil)); return
+      }
+      showManjianForm(window: self, args: args, result: result)
+    }
     let seriesChannel = FlutterMethodChannel(name: "comicnotes/series-editor", binaryMessenger: glassRegistrar.messenger)
     seriesChannel.setMethodCallHandler { [weak self] call, result in
       guard let self = self, let args = call.arguments as? [String:Any], ["edit", "move"].contains(call.method) else { result(FlutterMethodNotImplemented); return }
@@ -485,4 +495,110 @@ private final class ManjianNoteEditor: NSObject, NSTextViewDelegate {
     guard !text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
     panel.sheetParent?.endSheet(panel, returnCode: .OK)
   }
+}
+
+
+/// Native AppKit sheets keep system typography, focus, menus and button behavior.
+private func showManjianForm(window: NSWindow, args: [String:Any], result: @escaping FlutterResult) {
+  let alert = NSAlert()
+  alert.messageText = args["title"] as? String ?? ""
+  let message = args["message"] as? String ?? ""
+  alert.informativeText = message
+  let submit = alert.addButton(withTitle: args["submit"] as? String ?? "保存")
+  alert.addButton(withTitle: "取消")
+  if #available(macOS 11.0, *), args["destructive"] as? Bool == true {
+    submit.hasDestructiveAction = true
+  }
+  let fields = args["fields"] as? [[String:Any]] ?? []
+  var readers: [String: () -> String] = [:]
+  var firstResponder: NSView?
+  if !fields.isEmpty {
+    let form = NSStackView()
+    form.orientation = .vertical
+    form.alignment = .leading
+    form.spacing = 7
+    var height: CGFloat = 0
+    for field in fields {
+      guard let id = field["id"] as? String else { continue }
+      let label = NSTextField(labelWithString: field["label"] as? String ?? "")
+      label.font = .systemFont(ofSize: 12)
+      label.textColor = .secondaryLabelColor
+      form.addArrangedSubview(label)
+      height += 24
+      let value = field["value"] as? String ?? ""
+      if let options = field["options"] as? [[String:String]] {
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        for option in options {
+          popup.addItem(withTitle: option["label"] ?? "")
+          popup.lastItem?.representedObject = option["value"] ?? ""
+        }
+        if let index = options.firstIndex(where: { $0["value"] == value }) { popup.selectItem(at: index) }
+        popup.widthAnchor.constraint(equalToConstant: 360).isActive = true
+        form.addArrangedSubview(popup)
+        readers[id] = { popup.selectedItem?.representedObject as? String ?? "" }
+        firstResponder = firstResponder ?? popup
+        height += 36
+      } else if field["multiline"] as? Bool == true {
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 360, height: 130))
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .bezelBorder
+        let text = NSTextView(frame: scroll.contentView.bounds)
+        text.isRichText = false
+        text.font = .systemFont(ofSize: 13)
+        text.string = value
+        text.textContainerInset = NSSize(width: 8, height: 8)
+        text.isVerticallyResizable = true
+        text.isHorizontallyResizable = false
+        text.autoresizingMask = [.width]
+        text.textContainer?.widthTracksTextView = true
+        text.setAccessibilityLabel(field["label"] as? String)
+        scroll.documentView = text
+        scroll.widthAnchor.constraint(equalToConstant: 360).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: 130).isActive = true
+        form.addArrangedSubview(scroll)
+        readers[id] = { text.string }
+        firstResponder = firstResponder ?? text
+        height += 140
+      } else {
+        let input = NSTextField(string: value)
+        input.font = .systemFont(ofSize: 13)
+        input.placeholderString = field["placeholder"] as? String
+        input.setAccessibilityLabel(field["label"] as? String)
+        input.widthAnchor.constraint(equalToConstant: 360).isActive = true
+        form.addArrangedSubview(input)
+        readers[id] = { input.stringValue }
+        firstResponder = firstResponder ?? input
+        height += 34
+      }
+      form.setCustomSpacing(14, after: form.arrangedSubviews.last!)
+    }
+    form.frame = NSRect(x: 0, y: 0, width: 360, height: height)
+    alert.accessoryView = form
+  }
+  func present() {
+    alert.beginSheetModal(for: window) { response in
+      guard response == .alertFirstButtonReturn else { result(nil); return }
+      let values = readers.mapValues { $0().trimmingCharacters(in: .whitespacesAndNewlines) }
+      for field in fields {
+        guard let id = field["id"] as? String else { continue }
+        if field["positiveInteger"] as? Bool == true, (Int(values[id] ?? "") ?? 0) < 1 {
+          alert.informativeText = "请输入大于零的页数。"
+          present()
+          return
+        }
+        let conditional = field["requiredWhen"] as? String
+        let required = field["required"] as? Bool == true ||
+          (conditional != nil && values[conditional!] == "")
+        if required && (values[id] ?? "").isEmpty {
+          alert.informativeText = "请填写" + (field["label"] as? String ?? "必填项") + "。"
+          present()
+          return
+        }
+      }
+      result(values)
+    }
+    if let firstResponder { alert.window.makeFirstResponder(firstResponder) }
+  }
+  present()
 }

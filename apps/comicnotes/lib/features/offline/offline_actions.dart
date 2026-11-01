@@ -90,28 +90,13 @@ class _OfflineActionsState extends State<OfflineActions> {
               r.availability == DocumentAvailability.available &&
               model.registry.contains(r.sourceId),
         );
-    final yes = await showDialog<bool>(
-      context: context,
-      builder: (context) => CNDialog(
-        title: const Text('删除下载？'),
-        content: Text(
-          '仅移除此设备上的下载文件，保留漫画条目、阅读进度和笔记。之后阅读需要可用的其他副本或网络。账号断开不会删除已完成下载。${others.isEmpty ? '\n这是最后一个可用副本，删除后暂时无法阅读。' : ''}',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-              foregroundColor: Theme.of(context).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('仅删除下载'),
-          ),
-        ],
-      ),
+    final yes = await cnConfirm(
+      context,
+      title: '删除下载？',
+      message:
+          '仅移除此设备上的下载文件，保留漫画条目、阅读进度和笔记。之后阅读需要可用的其他副本或网络。${others.isEmpty ? '\n这是最后一个可用副本，删除后暂时无法阅读。' : ''}',
+      confirm: '仅删除下载',
+      destructive: true,
     );
     if (yes == true) await model.remove(widget.documentId);
   });

@@ -1,6 +1,6 @@
 # ComicNotes 开发状态表
 
-版本：v42｜更新日期：2026-11-02｜维护路径：`docs/development-status.md`
+版本：v43｜更新日期：2026-11-02｜维护路径：`docs/development-status.md`
 
 ## 当前交付基线与后续顺序
 
@@ -9,6 +9,13 @@
 阅读与图库改动已随 PR #12 合并 feab881，CI #68 通过。图文 Markdown 导出、笔记编辑/删除、独立资料库备份恢复已随 PR #13 合并 dc6603c，CI #70 通过；远程首开性能为下一阶段，公开发行和 iPad 仍需专门验收。
 
 旧分支 `fork/feat/annotation-poc` 的 `annotation_export_service.dart` 已实现 Markdown、PNG 选区、manifest、取消及 staging 发布；`annotation_backup.dart` / restore 服务针对旧 `annotations.db`。此前独立版没有继承服务入口与旧数据模型；本轮已适配导出服务，不能将历史“独立版未接入”表述成“从未做过”。跨应用深链和旧备份格式也不能直接当作兼容。
+
+## 常用表单改为 AppKit 原生 Sheet（本地已安装）
+
+新建书架、手动条目、网盘导入、笔记编辑及删除/恢复确认已改走原生 NSAlert Sheet；
+不是仅更换 Flutter 配色。系统负责原生控件与窗口交互。账号详情、阅读工具、
+笔记预览等复杂面板尚未迁移。现有 163 项应用回归加 2 项原生通道测试通过，
+静态分析与 macOS 构建通过；CUA 启动后超时，实际弹窗逐项视觉验收仍未完成。
 
 ## UI 一致性巡检（本地已安装）
 

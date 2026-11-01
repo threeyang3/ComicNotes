@@ -56,24 +56,12 @@ class _BackupSheetState extends State<BackupSheet> {
     if (path == null) return;
     final info = await widget.backup.inspect(path);
     if (!mounted) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => CNDialog(
-        title: const Text('恢复这份资料库？'),
-        content: Text(
+    final confirmed = await cnConfirm(
+      context,
+      title: '恢复这份资料库？',
+      message:
           '备份时间：${info['createdAt']}\n下次启动将使用此备份。恢复前的完整资料会保留，可用于回退；凭据不变。仅支持同一 Mac 的资料目录。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('准备恢复'),
-          ),
-        ],
-      ),
+      confirm: '准备恢复',
     );
     if (confirmed != true) return;
     await widget.backup.prepareRestore(path);

@@ -254,31 +254,18 @@ class _NotesGalleryState extends State<NotesGallery> {
     );
     if (!mounted) return;
     if (action == 'edit') {
-      final edited = await showDialog<Annotation>(
-        context: context,
-        builder: (_) => NoteEditor(note: item.note),
-      );
+      final edited = await editNote(context, item.note);
       if (edited != null && mounted) {
         widget.store.save(edited);
         setState(() {});
       }
     } else if (action == 'delete') {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (context) => CNDialog(
-          title: const Text('删除这则笔记？'),
-          content: const Text('不会删除漫画或阅读进度。'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('删除笔记'),
-            ),
-          ],
-        ),
+      final confirmed = await cnConfirm(
+        context,
+        title: '删除这则笔记？',
+        message: '不会删除漫画或阅读进度。',
+        confirm: '删除笔记',
+        destructive: true,
       );
       if (confirmed == true && mounted) {
         widget.store.delete(item.note.id);

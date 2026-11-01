@@ -44,15 +44,60 @@ class _SourcesScreenState extends State<SourcesScreen> {
         caseSensitive: false,
       ).hasMatch(entry.name);
 
+  Future<_AddDraft?> _showRemoteDraft(_AddRemoteDialog dialog) async {
+    if (!CNNativeForms.available) {
+      return showDialog<_AddDraft>(context: context, builder: (_) => dialog);
+    }
+    final matches = dialog.catalog.seriesSummaries
+        .where((s) => s.series.title.trim() == dialog.suggestedSeries.trim())
+        .toList();
+    final selected = matches.length == 1 ? matches.single.series.id.value : '';
+    final title = dialog.entry.name.replaceFirst(
+      RegExp(r'\.(cbz|epub|mobi|pdf)$', caseSensitive: false),
+      '',
+    );
+    final values = await CNNativeForms.show(
+      title: dialog.count == null ? '加入资料库' : '导入 ${dialog.count} 本漫画',
+      message: '加入书库后后台准备页数和封面，打开时优先加载。',
+      submit: '加入书库',
+      fields: [
+        {
+          'id': 'series',
+          'label': '目标系列',
+          'value': selected,
+          'options': [
+            {'value': '', 'label': '新建系列'},
+            for (final s in dialog.catalog.seriesSummaries)
+              {'value': s.series.id.value, 'label': s.series.title},
+          ],
+        },
+        {
+          'id': 'newSeries',
+          'label': '新系列名称（仅新建时填写）',
+          'value': dialog.suggestedSeries,
+          'requiredWhen': 'series',
+        },
+        if (dialog.count == null)
+          {'id': 'title', 'label': '卷册名称', 'value': title, 'required': true},
+      ],
+    );
+    if (values == null) return null;
+    final series = values['series'] as String;
+    return _AddDraft(
+      values['title'] as String? ?? title,
+      series.isEmpty ? null : SeriesId(series),
+      values['newSeries'] as String,
+    );
+  }
+
   Future<void> _addSelected() async {
     final navigation = _navigation;
     final files = model.entries
         .where((e) => _selected.contains(e.locator))
         .toList();
     if (files.isEmpty) return;
-    final draft = await showDialog<_AddDraft>(
-      context: context,
-      builder: (_) => _AddRemoteDialog(
+    final draft = await _showRemoteDraft(
+      _AddRemoteDialog(
         entry: files.first,
         catalog: model.catalog,
         suggestedSeries: model.path.length > 1
@@ -123,9 +168,8 @@ class _SourcesScreenState extends State<SourcesScreen> {
   Future<void> _add(SourceEntry entry) async {
     final navigation = _navigation;
     final selection = model.selected;
-    final draft = await showDialog<_AddDraft>(
-      context: context,
-      builder: (_) => _AddRemoteDialog(
+    final draft = await _showRemoteDraft(
+      _AddRemoteDialog(
         entry: entry,
         catalog: model.catalog,
         suggestedSeries: ImportTitle.parse(entry.name).number == null
