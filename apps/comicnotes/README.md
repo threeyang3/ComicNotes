@@ -16,7 +16,7 @@ flutter run -d macos
 Local Import CBZ copies archives into app-managed storage. Sources instead
 registers a remote CBZ in a chosen series without copying the whole archive.
 Both enter the same DocumentId reader, progress and region-note flow. The F3D
-branch is locally validated and pending review. An authorized existing-account
+workflow was merged in PR #8. An authorized existing-account
 read-only smoke passed browsing, registration, reading and native process restart;
 new authorization, token refresh and public release authentication remain unverified. PDF and EPUB adapters remain unimplemented.
 
@@ -24,6 +24,16 @@ Run `bash tools/check_comicnotes.sh` from the repository root; `--macos` adds a
 Debug build and isolated synthetic Keychain smoke. Run widget tests with
 `flutter test test` so the native integration entry is not run as a widget test.
 See [the validation record](../../docs/validation/f3d-source-library.md).
+
+## Offline copies (F4A, local pending review)
+
+Volume details provide Download to this device, progress, cancel, retry and Delete
+Download. Downloading adds a validated local replica to the same Document; it does
+not import a second book. Page IDs, progress and notes survive offline reading and
+deletion of the download. A document being opened/read must close before deletion.
+Only one download runs, owned by the app rather than the page. There is no resume,
+background service or queue. Real full-file downloads remain untested and require
+separate authorization. See [F4A validation](../../docs/validation/f4a-offline-replica.md).
 
 ## Package boundaries
 
