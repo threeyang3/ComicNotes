@@ -201,57 +201,93 @@ class _NotesGalleryState extends State<NotesGallery> {
     super.dispose();
   }
 
+  Future<String?> _nativePreview(NoteGalleryItem item) async {
+    final image = await _thumbnails.load(item);
+    if (!mounted) return null;
+    late CNNativePanel panel;
+    panel = CNNativePanel(
+      title: item.entry.series.title,
+      items: [
+        {'label': _caption(item)},
+        if (image != null)
+          {'type': 'image', 'label': '笔记选区', 'bytes': image}
+        else
+          {'label': '暂时无法读取笔记图片，文字和出处仍保留。'},
+        {
+          'type': 'heading',
+          'label': item.note.body.isEmpty ? '书签' : item.note.body,
+        },
+        if (item.note.tags.isNotEmpty) {'label': item.note.tags.join('、')},
+        {'type': 'button', 'id': 'read', 'label': '回到漫画'},
+        {'type': 'button', 'id': 'edit', 'label': '编辑笔记'},
+        {
+          'type': 'button',
+          'id': 'delete',
+          'label': '删除笔记',
+          'destructive': true,
+        },
+      ],
+      onAction: (id, _) => panel.close(id),
+    );
+    return panel.show();
+  }
+
   Future<void> _show(NoteGalleryItem item) async {
-    final action = await showDialog<String>(
-      context: context,
-      builder: (context) => CNDialog(
-        title: Text(item.entry.series.title),
-        content: SizedBox(
-          width: 560,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  height: 240,
-                  width: double.infinity,
-                  child: _preview(item),
-                ),
-                const SizedBox(height: 20),
-                SelectableText(
-                  item.note.body.isEmpty ? '书签' : item.note.body,
-                  style: const TextStyle(fontSize: 15, height: 1.6),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  _caption(item),
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
+    String? action;
+    if (CNNativeForms.available) {
+      action = await _nativePreview(item);
+    } else {
+      action = await showDialog<String>(
+        context: context,
+        builder: (context) => CNDialog(
+          title: Text(item.entry.series.title),
+          content: SizedBox(
+            width: 560,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    height: 240,
+                    width: double.infinity,
+                    child: _preview(item),
+                  ),
+                  const SizedBox(height: 20),
+                  SelectableText(
+                    item.note.body.isEmpty ? '书签' : item.note.body,
+                    style: const TextStyle(fontSize: 15, height: 1.6),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    _caption(item),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'edit'),
+              child: const Text('编辑'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'delete'),
+              child: const Text('删除'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'close'),
+              child: const Text('关闭'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, 'read'),
+              child: const Text('回到漫画'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, 'edit'),
-            child: const Text('编辑'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, 'delete'),
-            child: const Text('删除'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, 'close'),
-            child: const Text('关闭'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, 'read'),
-            child: const Text('回到漫画'),
-          ),
-        ],
-      ),
-    );
+      );
+    }
     if (!mounted) return;
     if (action == 'edit') {
       final edited = await editNote(context, item.note);

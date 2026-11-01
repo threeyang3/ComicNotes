@@ -204,15 +204,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
             onAccounts: widget.onAccounts,
             onBackup: widget.documentsDirectory == null
                 ? null
-                : () => showDialog<void>(
-                    context: context,
-                    barrierDismissible: false,
-                    builder: (_) => BackupSheet(
-                      backup: LibraryBackup(
-                        p.dirname(widget.documentsDirectory!),
-                      ),
-                      isDownloading: () => widget.offline?.active != null,
-                    ),
+                : () => showBackupPanel(
+                    context,
+                    LibraryBackup(p.dirname(widget.documentsDirectory!)),
+                    () => widget.offline?.active != null,
                   ),
             onAdd: _addPublication,
             onImport: _importCbz,

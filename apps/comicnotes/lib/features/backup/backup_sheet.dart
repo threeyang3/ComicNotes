@@ -142,3 +142,91 @@ class _BackupSheetState extends State<BackupSheet> {
     ),
   );
 }
+
+Future<void> showBackupPanel(
+  BuildContext context,
+  LibraryBackup backup,
+  bool Function() isDownloading,
+) async {
+  if (!CNNativeForms.available) {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => BackupSheet(backup: backup, isDownloading: isDownloading),
+    );
+    return;
+  }
+  var busy = false;
+  var pending = backup.hasPendingRestore;
+  var status = pending ? '已有待恢复任务，请退出后重新打开漫笺。' : '';
+  late CNNativePanel panel;
+  List<Map<String, Object?>> content() => [
+    {'label': '备份书库、笔记图片、阅读进度、设置和已下载漫画。恢复适用于这台 Mac。登录信息和外部原文件不包含在备份中。'},
+    {
+      'type': 'button',
+      'id': 'backup',
+      'label': '创建备份',
+      'enabled': !busy && !pending,
+    },
+    {
+      'type': 'button',
+      'id': 'restore',
+      'label': '从备份恢复',
+      'enabled': !busy && !pending,
+    },
+    if (pending)
+      {'type': 'button', 'id': 'cancel', 'label': '取消待恢复任务', 'enabled': !busy},
+    if (busy) {'label': '正在处理，请稍候…', 'busy': true},
+    if (status.isNotEmpty) {'label': status},
+  ];
+  panel = CNNativePanel(
+    title: '备份与恢复',
+    items: content(),
+    onAction: (id, _) async {
+      if (busy) return;
+      if (isDownloading()) {
+        status = '请等待下载完成，或先取消下载。';
+        await panel.update(content());
+        return;
+      }
+      busy = true;
+      await panel.update(content());
+      try {
+        if (id == 'cancel') {
+          await backup.cancelRestore();
+          pending = false;
+          status = '已取消待恢复任务';
+        } else {
+          final path = await panel.directory(
+            id == 'backup' ? '保存备份' : '选择备份文件夹',
+          );
+          if (path != null) {
+            if (id == 'backup') {
+              status = '备份完成\n${await backup.create(path)}';
+            } else {
+              final info = await backup.inspect(path);
+              if (context.mounted &&
+                  await cnConfirm(
+                    context,
+                    title: '恢复这份资料库？',
+                    message:
+                        '备份时间：${info['createdAt']}\n下次启动使用此备份，当前资料将保留为恢复前副本。',
+                    confirm: '准备恢复',
+                  )) {
+                await backup.prepareRestore(path);
+                pending = true;
+                status = '已准备恢复。请退出漫笺，再重新打开。';
+              }
+            }
+          }
+        }
+      } catch (_) {
+        status = '操作未完成，请检查备份完整性、空间和文件夹权限。原资料未删除。';
+      } finally {
+        busy = false;
+        await panel.update(content());
+      }
+    },
+  );
+  await panel.show();
+}

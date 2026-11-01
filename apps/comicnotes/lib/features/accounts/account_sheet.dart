@@ -212,3 +212,112 @@ class _AccountSheetState extends State<AccountSheet> {
     },
   );
 }
+
+Future<void> showAccountPanel(BuildContext context, AccountModel model) async {
+  if (!CNNativeForms.available) {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => AccountSheet(model: model),
+    );
+    return;
+  }
+  String feedback = '';
+  late CNNativePanel panel;
+  List<Map<String, Object?>> content() {
+    final auth = model.authorization;
+    final active = auth != null && auth.deadline.isAfter(DateTime.now());
+    return [
+      {'type': 'heading', 'label': '百度网盘'},
+      {'label': model.status},
+      {'label': model.mode},
+      if (!model.canAuthorize) {'label': model.configurationHelp},
+      if (auth != null) ...[
+        {'type': 'heading', 'label': '授权码：${auth.code}'},
+        {'label': active ? '在百度授权页面输入授权码，完成后返回漫笺。' : '授权码已过期，请重新连接。'},
+        {
+          'type': 'button',
+          'id': 'browser',
+          'label': '打开授权页面',
+          'enabled': active,
+        },
+        {'type': 'button', 'id': 'copy', 'label': '复制授权码', 'enabled': active},
+      ],
+      for (final row in model.rows) ...[
+        {'type': 'heading', 'label': row.name},
+        {'label': row.status},
+        {
+          'type': 'button',
+          'id': 'connect:${row.id}',
+          'label': '重新授权',
+          'enabled': model.canAuthorize && !model.busy,
+        },
+        {
+          'type': 'button',
+          'id': 'disconnect:${row.id}',
+          'label': '断开此账号',
+          'enabled': !model.busy,
+        },
+      ],
+      {'label': '断开会保留漫画、进度和笔记，仅停止此账号的远程访问。'},
+      {
+        'type': 'button',
+        'id': 'connect',
+        'label': '连接百度账号',
+        'enabled': model.canAuthorize && !model.busy,
+      },
+      if (model.authorizing)
+        {'type': 'button', 'id': 'cancel', 'label': '取消授权'},
+      if (model.needsRecovery)
+        {
+          'type': 'button',
+          'id': 'retry',
+          'label': model.recoveryLabel,
+          'enabled': !model.busy,
+        },
+      if (feedback.isNotEmpty) {'label': feedback},
+    ];
+  }
+
+  void refresh() {
+    unawaited(panel.update(content()));
+  }
+
+  panel = CNNativePanel(
+    title: '来源账号',
+    items: content(),
+    onAction: (id, _) async {
+      try {
+        if (id == 'browser') await model.openBrowser();
+        if (id == 'copy' && model.authorization != null) {
+          await Clipboard.setData(
+            ClipboardData(text: model.authorization!.code),
+          );
+          feedback = '已复制授权码';
+        }
+        if (id == 'connect') await model.connect();
+        if (id.startsWith('connect:')) {
+          await model.connect(sourceId: id.substring(8));
+        }
+        if (id.startsWith('disconnect:')) {
+          await model.disconnect(id.substring(11));
+        }
+        if (id == 'cancel') model.cancel();
+        if (id == 'retry') await model.retry();
+      } catch (_) {
+        feedback = '操作未完成，请检查连接状态后重试。';
+      }
+      refresh();
+    },
+  );
+  model.addListener(refresh);
+  final timer = Timer.periodic(const Duration(seconds: 5), (_) {
+    if (model.authorization != null) refresh();
+  });
+  try {
+    await panel.show();
+  } finally {
+    timer.cancel();
+    model.removeListener(refresh);
+    model.cancel();
+  }
+}

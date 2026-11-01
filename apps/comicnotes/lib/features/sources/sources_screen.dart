@@ -121,6 +121,25 @@ class _SourcesScreenState extends State<SourcesScreen> {
     final added = results.where((r) => r.result?.created == true).length;
     final existing = results.where((r) => r.result?.created == false).length;
     final failed = results.where((r) => r.error != null).length;
+    if (CNNativeForms.available) {
+      await CNNativePanel(
+        title: '导入结果',
+        items: [
+          {
+            'type': 'heading',
+            'label':
+                '新增 $added 本，已在资料库 $existing 本，失败 $failed 本，未处理 ${files.length - results.length} 本。',
+          },
+          for (final item in results)
+            {
+              'label':
+                  '${item.file.name}\n${item.error ?? (item.result!.created ? '已加入书库' : '已在资料库，保留原有系列与进度')}',
+            },
+        ],
+        onAction: (_, _) async {},
+      ).show();
+      return;
+    }
     await showDialog<void>(
       context: context,
       builder: (context) => CNDialog(

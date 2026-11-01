@@ -159,14 +159,16 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   }
 
   Future<void> _openNavigator() async {
-    final target = await showDialog<int>(
-      context: context,
-      builder: (_) => ReaderNavigator(
-        document: widget.document,
-        page: _page,
-        annotations: _annotations,
-      ),
-    );
+    final target = CNNativeForms.available
+        ? await _nativeNavigator()
+        : await showDialog<int>(
+            context: context,
+            builder: (_) => ReaderNavigator(
+              document: widget.document,
+              page: _page,
+              annotations: _annotations,
+            ),
+          );
     if (target != null && mounted) {
       _setPage(_spreadStart(target));
       _focusNode.requestFocus();
@@ -200,223 +202,429 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     }
   }
 
-  Future<void> _openTools() => showDialog<void>(
-    context: context,
-    builder: (context) => StatefulBuilder(
-      builder: (context, refresh) => CNDialog(
-        title: const Text(
-          '阅读工具',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-        ),
-        content: SizedBox(
-          width: 400,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('阅读预设', style: TextStyle(fontSize: 13)),
-                DropdownButton<ReaderPreset>(
-                  isExpanded: true,
-                  underline: const SizedBox.shrink(),
-                  borderRadius: BorderRadius.circular(10),
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  value: ReaderPreset.values
-                      .where((p) => p.matches(_preferences))
-                      .firstOrNull,
-                  hint: const Text('自定义设置'),
-                  items: [
-                    for (final preset in ReaderPreset.values)
-                      DropdownMenuItem(
-                        value: preset,
-                        child: Text(preset.label),
+  Future<int?> _nativeNavigator() async {
+    late CNNativePanel panel;
+    panel = CNNativePanel(
+      title: '页面与笔记',
+      items: [
+        {
+          'type': 'choice',
+          'id': 'page',
+          'label': '跳转页面',
+          'value': '$_page',
+          'options': [
+            for (var i = 0; i < widget.document.pageCount; i++)
+              {'value': '$i', 'label': '第 ${i + 1} 页'},
+          ],
+        },
+        {
+          'type': 'choice',
+          'id': 'note',
+          'label': '笔记',
+          'value': '',
+          'options': [
+            {'value': '', 'label': '选择笔记…'},
+            for (final note in _annotations)
+              for (var i = 0; i < widget.document.pageCount; i++)
+                if (widget.document.pageAt(i).id == note.pageId)
+                  {
+                    'value': '$i',
+                    'label':
+                        '第 ${i + 1} 页 · ${note.body.isEmpty ? '书签' : note.body}',
+                  },
+          ],
+        },
+        {'label': '选择页面或笔记后直接跳转。'},
+      ],
+      onAction: (_, value) async {
+        if (value is String && value.isNotEmpty) await panel.close(value);
+      },
+    );
+    final result = await panel.show();
+    return result == null ? null : int.tryParse(result);
+  }
+
+  Future<void> _nativeTools() async {
+    late CNNativePanel panel;
+    List<Map<String, Object?>> items() => [
+      {
+        'type': 'choice',
+        'id': 'preset',
+        'label': '阅读预设',
+        'value':
+            ReaderPreset.values
+                .where((p) => p.matches(_preferences))
+                .firstOrNull
+                ?.name ??
+            '',
+        'options': [
+          {'value': '', 'label': '自定义'},
+          for (final preset in ReaderPreset.values)
+            {'value': preset.name, 'label': preset.label},
+        ],
+      },
+      {
+        'type': 'choice',
+        'id': 'direction',
+        'label': '阅读方向',
+        'value': _direction.name,
+        'options': [
+          {'value': 'rightToLeft', 'label': '从右往左'},
+          {'value': 'leftToRight', 'label': '从左往右'},
+        ],
+      },
+      {
+        'type': 'choice',
+        'id': 'layout',
+        'label': '翻页方式',
+        'value': _layout.name,
+        'options': [
+          {'value': 'horizontal', 'label': '横向翻页'},
+          {'value': 'vertical', 'label': '纵向翻页'},
+          {'value': 'continuous', 'label': '连续滚动'},
+        ],
+      },
+      {
+        'type': 'choice',
+        'id': 'fit',
+        'label': '适应画面',
+        'value': _fit.name,
+        'options': [
+          {'value': 'page', 'label': '整页'},
+          {'value': 'width', 'label': '宽度'},
+          {'value': 'height', 'label': '高度'},
+        ],
+      },
+      {
+        'type': 'toggle',
+        'id': 'doublePage',
+        'label': '双页显示（独立于预设）',
+        'value': _doublePage,
+      },
+      {
+        'type': 'toggle',
+        'id': 'coverAlone',
+        'label': '封面单独显示',
+        'value': _coverAlone,
+      },
+      {
+        'type': 'toggle',
+        'id': 'splitWide',
+        'label': '裁剪宽幅双页图',
+        'value': _splitWidePages,
+      },
+      {
+        'type': 'toggle',
+        'id': 'swapSplitHalves',
+        'label': '裁剪后左右调换',
+        'value': _swapSplitHalves,
+      },
+      {'label': '宽幅裁剪在单页翻页模式生效。连续滚动按单页显示，保留双页设置。'},
+      {'type': 'heading', 'label': '缩放 ${(_zoomScale * 100).round()}%'},
+      {
+        'type': 'slider',
+        'id': 'zoom',
+        'label': '缩放',
+        'min': 1.0,
+        'max': 4.0,
+        'value': _zoomScale,
+      },
+      {'type': 'button', 'id': 'resetZoom', 'label': '重置缩放'},
+      {'type': 'heading', 'label': '阅读亮度 ${(_brightness * 100).round()}%'},
+      {
+        'type': 'slider',
+        'id': 'brightness',
+        'label': '阅读亮度',
+        'min': .2,
+        'max': 1.0,
+        'value': _brightness,
+      },
+      {'label': '仅调整阅读画面，不改变系统亮度。'},
+      {'type': 'button', 'id': 'focus', 'label': _focusMode ? '显示工具栏' : '专注阅读'},
+      if (widget.onSetDefaults != null)
+        {'type': 'button', 'id': 'defaults', 'label': '将当前设置设为全局默认'},
+      if (widget.onResetPreferences != null)
+        {'type': 'button', 'id': 'reset', 'label': '本系列恢复全局默认'},
+      {'label': 'G 页面与笔记 · ＋ / － 缩放 · 0 重置 · F 专注模式'},
+    ];
+    panel = CNNativePanel(
+      title: '阅读工具',
+      items: items(),
+      onAction: (id, value) async {
+        if (!mounted) {
+          await panel.close();
+          return;
+        }
+        if (id == 'preset') {
+          if (value != '')
+            _selectPreset(ReaderPreset.values.byName(value as String));
+        } else if (id == 'zoom' || id == 'resetZoom') {
+          _zoom(id == 'resetZoom' ? 1 : (value as num).toDouble());
+        } else if (id == 'defaults') {
+          widget.onSetDefaults?.call(_preferences);
+        } else if (id == 'focus') {
+          setState(() => _focusMode = !_focusMode);
+        } else {
+          final preferences = id == 'reset'
+              ? widget.onResetPreferences!()
+              : ReaderPreferences.fromJson({
+                  ..._preferences.toJson(),
+                  id: value,
+                });
+          setState(() {
+            _applyPreferences(preferences);
+            if (id != 'brightness') {
+              _currentPageIsWide = false;
+              _splitHalf = 0;
+              _resetPageController();
+            }
+          });
+          _savePreferences();
+          _pageCache.focus(_pagesFor(_page));
+          if (_layout == ReaderLayout.continuous && id != 'brightness') {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) unawaited(_jumpContinuousToPage(_page, 0));
+            });
+          }
+        }
+        await panel.update(items());
+      },
+    );
+    await panel.show();
+    if (mounted) _focusNode.requestFocus();
+  }
+
+  Future<void> _openTools() => CNNativeForms.available
+      ? _nativeTools()
+      : showDialog<void>(
+          context: context,
+          builder: (context) => StatefulBuilder(
+            builder: (context, refresh) => CNDialog(
+              title: const Text(
+                '阅读工具',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+              ),
+              content: SizedBox(
+                width: 400,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('阅读预设', style: TextStyle(fontSize: 13)),
+                      DropdownButton<ReaderPreset>(
+                        isExpanded: true,
+                        underline: const SizedBox.shrink(),
+                        borderRadius: BorderRadius.circular(10),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        value: ReaderPreset.values
+                            .where((p) => p.matches(_preferences))
+                            .firstOrNull,
+                        hint: const Text('自定义设置'),
+                        items: [
+                          for (final preset in ReaderPreset.values)
+                            DropdownMenuItem(
+                              value: preset,
+                              child: Text(preset.label),
+                            ),
+                        ],
+                        onChanged: (preset) {
+                          if (preset == null) return;
+                          _selectPreset(preset);
+                          refresh(() {});
+                        },
                       ),
-                  ],
-                  onChanged: (preset) {
-                    if (preset == null) return;
-                    _selectPreset(preset);
-                    refresh(() {});
-                  },
-                ),
-                Text(
-                  ReaderPreset.values
-                          .where((p) => p.matches(_preferences))
-                          .firstOrNull
-                          ?.description ??
-                      '已微调，可从阅读布局继续调整',
-                  style: const TextStyle(fontSize: 12),
-                ),
-                const SizedBox(height: 6),
-                const Text('自动记住到本系列；亮度保持不变。', style: TextStyle(fontSize: 11)),
-                const Divider(height: 24),
-                const Text('页面显示（独立于预设）', style: TextStyle(fontSize: 13)),
-                const SizedBox(height: 10),
-                SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(value: false, label: Text('单页')),
-                    ButtonSegment(value: true, label: Text('双页')),
-                  ],
-                  selected: {_doublePage},
-                  onSelectionChanged: (value) {
-                    setState(() {
-                      _doublePage = value.single;
-                      _currentPageIsWide = false;
-                      _splitHalf = 0;
-                      _resetPageController();
-                    });
-                    _savePreferences();
-                    refresh(() {});
-                  },
-                ),
-                if (_layout == ReaderLayout.continuous)
-                  const Text(
-                    '连续滚动暂按单页显示；双页选择会保留。',
-                    style: TextStyle(fontSize: 11),
-                  ),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('裁剪宽幅双页图', style: TextStyle(fontSize: 13)),
-                  subtitle: const Text(
-                    '沿中线分成左右两半，单页翻页模式生效',
-                    style: TextStyle(fontSize: 11),
-                  ),
-                  value: _splitWidePages,
-                  onChanged: (value) {
-                    setState(() {
-                      _splitWidePages = value;
-                      _currentPageIsWide = false;
-                      _splitHalf = 0;
-                    });
-                    _savePreferences();
-                    refresh(() {});
-                  },
-                ),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('裁剪后左右调换', style: TextStyle(fontSize: 13)),
-                  subtitle: const Text(
-                    '交换两半的阅读先后，不镜像图片',
-                    style: TextStyle(fontSize: 11),
-                  ),
-                  value: _swapSplitHalves,
-                  onChanged: (value) {
-                    setState(() {
-                      _swapSplitHalves = value;
-                      _splitHalf = 0;
-                    });
-                    _savePreferences();
-                    refresh(() {});
-                  },
-                ),
-                const Divider(height: 24),
-                const Text('画面缩放', style: TextStyle(fontSize: 13)),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    IconButton(
-                      tooltip: '缩小',
-                      onPressed: _zoomScale <= 1
-                          ? null
-                          : () {
-                              _zoom(_zoomScale / 1.25);
+                      Text(
+                        ReaderPreset.values
+                                .where((p) => p.matches(_preferences))
+                                .firstOrNull
+                                ?.description ??
+                            '已微调，可从阅读布局继续调整',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        '自动记住到本系列；亮度保持不变。',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                      const Divider(height: 24),
+                      const Text('页面显示（独立于预设）', style: TextStyle(fontSize: 13)),
+                      const SizedBox(height: 10),
+                      SegmentedButton<bool>(
+                        segments: const [
+                          ButtonSegment(value: false, label: Text('单页')),
+                          ButtonSegment(value: true, label: Text('双页')),
+                        ],
+                        selected: {_doublePage},
+                        onSelectionChanged: (value) {
+                          setState(() {
+                            _doublePage = value.single;
+                            _currentPageIsWide = false;
+                            _splitHalf = 0;
+                            _resetPageController();
+                          });
+                          _savePreferences();
+                          refresh(() {});
+                        },
+                      ),
+                      if (_layout == ReaderLayout.continuous)
+                        const Text(
+                          '连续滚动暂按单页显示；双页选择会保留。',
+                          style: TextStyle(fontSize: 11),
+                        ),
+                      SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          '裁剪宽幅双页图',
+                          style: TextStyle(fontSize: 13),
+                        ),
+                        subtitle: const Text(
+                          '沿中线分成左右两半，单页翻页模式生效',
+                          style: TextStyle(fontSize: 11),
+                        ),
+                        value: _splitWidePages,
+                        onChanged: (value) {
+                          setState(() {
+                            _splitWidePages = value;
+                            _currentPageIsWide = false;
+                            _splitHalf = 0;
+                          });
+                          _savePreferences();
+                          refresh(() {});
+                        },
+                      ),
+                      SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          '裁剪后左右调换',
+                          style: TextStyle(fontSize: 13),
+                        ),
+                        subtitle: const Text(
+                          '交换两半的阅读先后，不镜像图片',
+                          style: TextStyle(fontSize: 11),
+                        ),
+                        value: _swapSplitHalves,
+                        onChanged: (value) {
+                          setState(() {
+                            _swapSplitHalves = value;
+                            _splitHalf = 0;
+                          });
+                          _savePreferences();
+                          refresh(() {});
+                        },
+                      ),
+                      const Divider(height: 24),
+                      const Text('画面缩放', style: TextStyle(fontSize: 13)),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          IconButton(
+                            tooltip: '缩小',
+                            onPressed: _zoomScale <= 1
+                                ? null
+                                : () {
+                                    _zoom(_zoomScale / 1.25);
+                                    refresh(() {});
+                                  },
+                            icon: const Icon(Icons.zoom_out),
+                          ),
+                          Text(
+                            '${(_zoomScale * 100).round()}%',
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                          IconButton(
+                            tooltip: '放大',
+                            onPressed: _zoomScale >= 4
+                                ? null
+                                : () {
+                                    _zoom(_zoomScale * 1.25);
+                                    refresh(() {});
+                                  },
+                            icon: const Icon(Icons.zoom_in),
+                          ),
+                          TextButton(
+                            onPressed: () {
+                              _zoom(1);
                               refresh(() {});
                             },
-                      icon: const Icon(Icons.zoom_out),
-                    ),
-                    Text(
-                      '${(_zoomScale * 100).round()}%',
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                    IconButton(
-                      tooltip: '放大',
-                      onPressed: _zoomScale >= 4
-                          ? null
-                          : () {
-                              _zoom(_zoomScale * 1.25);
-                              refresh(() {});
-                            },
-                      icon: const Icon(Icons.zoom_in),
-                    ),
-                    TextButton(
-                      onPressed: () {
-                        _zoom(1);
-                        refresh(() {});
-                      },
-                      child: const Text('重置缩放'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  '阅读亮度  ${(_brightness * 100).round()}%',
-                  style: const TextStyle(fontSize: 13),
-                ),
-                Slider(
-                  value: _brightness,
-                  min: .2,
-                  max: 1,
-                  divisions: 16,
-                  label: '${(_brightness * 100).round()}%',
-                  onChanged: (value) {
-                    setState(() => _brightness = value);
-                    _savePreferences();
-                    refresh(() {});
-                  },
-                ),
-                const Text('只调整阅读画面，不改变系统亮度。', style: TextStyle(fontSize: 11)),
-                const SizedBox(height: 16),
-                TextButton.icon(
-                  onPressed: () {
-                    setState(() => _focusMode = !_focusMode);
-                    Navigator.pop(context);
-                  },
-                  icon: const Icon(
-                    CupertinoIcons.arrow_up_left_arrow_down_right,
-                    size: 16,
-                  ),
-                  label: Text(_focusMode ? '显示工具栏' : '专注阅读'),
-                ),
-                if (widget.onSetDefaults != null)
-                  TextButton(
-                    onPressed: () {
-                      widget.onSetDefaults!(_preferences);
-                      ScaffoldMessenger.of(
-                        this.context,
-                      ).showSnackBar(const SnackBar(content: Text('已设为全局默认')));
-                    },
-                    child: const Text('将当前设置设为全局默认'),
-                  ),
-                if (widget.onResetPreferences != null)
-                  TextButton(
-                    onPressed: () {
-                      final defaults = widget.onResetPreferences!();
-                      setState(() {
-                        _applyPreferences(defaults);
-                        _resetPageController();
-                      });
-                      refresh(() {});
-                    },
-                    child: const Text('本系列恢复全局默认'),
-                  ),
-                const Divider(),
-                const Text('''G  页面与笔记
+                            child: const Text('重置缩放'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        '阅读亮度  ${(_brightness * 100).round()}%',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                      Slider(
+                        value: _brightness,
+                        min: .2,
+                        max: 1,
+                        divisions: 16,
+                        label: '${(_brightness * 100).round()}%',
+                        onChanged: (value) {
+                          setState(() => _brightness = value);
+                          _savePreferences();
+                          refresh(() {});
+                        },
+                      ),
+                      const Text(
+                        '只调整阅读画面，不改变系统亮度。',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                      const SizedBox(height: 16),
+                      TextButton.icon(
+                        onPressed: () {
+                          setState(() => _focusMode = !_focusMode);
+                          Navigator.pop(context);
+                        },
+                        icon: const Icon(
+                          CupertinoIcons.arrow_up_left_arrow_down_right,
+                          size: 16,
+                        ),
+                        label: Text(_focusMode ? '显示工具栏' : '专注阅读'),
+                      ),
+                      if (widget.onSetDefaults != null)
+                        TextButton(
+                          onPressed: () {
+                            widget.onSetDefaults!(_preferences);
+                            ScaffoldMessenger.of(this.context).showSnackBar(
+                              const SnackBar(content: Text('已设为全局默认')),
+                            );
+                          },
+                          child: const Text('将当前设置设为全局默认'),
+                        ),
+                      if (widget.onResetPreferences != null)
+                        TextButton(
+                          onPressed: () {
+                            final defaults = widget.onResetPreferences!();
+                            setState(() {
+                              _applyPreferences(defaults);
+                              _resetPageController();
+                            });
+                            refresh(() {});
+                          },
+                          child: const Text('本系列恢复全局默认'),
+                        ),
+                      const Divider(),
+                      const Text('''G  页面与笔记
 ＋ / －  缩放    0  重置
 F  专注模式    Esc  恢复工具栏
 方向键 / PgUp / PgDn  翻页
 双击画面放大，再双击恢复''', style: TextStyle(fontSize: 12, height: 1.8)),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('完成'),
+                ),
               ],
             ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('完成'),
-          ),
-        ],
-      ),
-    ),
-  );
+        );
 
   Widget _viewport(Widget child) => LayoutBuilder(
     builder: (context, constraints) {

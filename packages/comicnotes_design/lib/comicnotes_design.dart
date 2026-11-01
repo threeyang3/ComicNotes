@@ -11,3 +11,5 @@ export 'src/native_glass.dart';
 export 'src/dialog.dart';
 
 export 'src/native_forms.dart';
+
+export 'src/native_panel.dart';

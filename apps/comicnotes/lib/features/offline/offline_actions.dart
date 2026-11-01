@@ -46,35 +46,64 @@ class _OfflineActionsState extends State<OfflineActions> {
     final candidates = model.remoteCandidates(widget.documentId);
     DocumentReplicaId? source;
     if (candidates.length > 1) {
-      source = await showDialog<DocumentReplicaId>(
-        context: context,
-        builder: (context) => CNDialog(
-          title: const Text('选择下载来源'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final r in candidates)
-                ListTile(
-                  dense: true,
-                  leading: const Icon(CupertinoIcons.cloud, size: 20),
-                  trailing: const Icon(CupertinoIcons.chevron_right, size: 14),
-                  onTap: () => Navigator.pop(context, r.id),
-                  title: Text(
-                    model.registry.contains(r.sourceId)
+      if (CNNativeForms.available) {
+        final selected = await CNNativeForms.show(
+          title: '选择下载来源',
+          submit: '下载',
+          fields: [
+            {
+              'id': 'source',
+              'label': '来源账号',
+              'value': candidates.first.id.value,
+              'options': [
+                for (final r in candidates)
+                  {
+                    'value': r.id.value,
+                    'label': model.registry.contains(r.sourceId)
                         ? model.registry.require(r.sourceId).displayName
                         : '不可用来源',
+                  },
+              ],
+            },
+          ],
+        );
+        if (selected != null) {
+          source = DocumentReplicaId(selected['source'] as String);
+        }
+      } else {
+        source = await showDialog<DocumentReplicaId>(
+          context: context,
+          builder: (context) => CNDialog(
+            title: const Text('选择下载来源'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final r in candidates)
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(CupertinoIcons.cloud, size: 20),
+                    trailing: const Icon(
+                      CupertinoIcons.chevron_right,
+                      size: 14,
+                    ),
+                    onTap: () => Navigator.pop(context, r.id),
+                    title: Text(
+                      model.registry.contains(r.sourceId)
+                          ? model.registry.require(r.sourceId).displayName
+                          : '不可用来源',
+                    ),
                   ),
-                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('取消'),
+              ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
-            ),
-          ],
-        ),
-      );
+        );
+      }
       if (source == null || !mounted) return;
     }
     final pending = model.download(widget.documentId, sourceReplica: source);
