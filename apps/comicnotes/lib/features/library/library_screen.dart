@@ -42,9 +42,18 @@ class LibraryScreen extends StatefulWidget {
 class _LibraryScreenState extends State<LibraryScreen> {
   late final LibraryCatalog _catalog = widget.catalog;
   String _filter = 'All titles';
+  int _navigation = 0;
+
+  void _selectSection(String value) {
+    // Navigation intent is synchronous; disposal happens in a later frame.
+    ++_navigation;
+    if (_filter == 'Sources') widget.sources?.leave();
+    setState(() => _filter = value);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final navigation = _navigation;
     Shelf? selectedShelf;
     for (final shelf in _catalog.shelves) {
       if ('shelf:${shelf.id.value}' == _filter) selectedShelf = shelf;
@@ -91,10 +100,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         children: [
           _LibraryRail(
             selected: _filter,
-            onSelected: (value) => setState(() => _filter = value),
+            onSelected: _selectSection,
             onSources: widget.sources == null
                 ? null
-                : () => setState(() => _filter = 'Sources'),
+                : () => _selectSection('Sources'),
             onAccounts: widget.onAccounts,
             onAdd: _addPublication,
             onImport: _importCbz,
@@ -115,7 +124,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     controller: widget.sources!,
                     onAccounts: widget.onAccounts,
                     onShow: (entry) {
-                      setState(() => _filter = 'All titles');
+                      if (!mounted ||
+                          navigation != _navigation ||
+                          _filter != 'Sources') {
+                        return;
+                      }
+                      _selectSection('All titles');
                       final summary = _catalog.seriesSummaries.firstWhere(
                         (s) => s.series.id == entry.series.id,
                       );
@@ -150,6 +164,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _showSeries(SeriesSummary summary) async {
+    final navigation = ++_navigation;
     final selected = await Navigator.of(context).push<LibraryEntry>(
       PageRouteBuilder<LibraryEntry>(
         transitionDuration: Duration.zero,
@@ -181,7 +196,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
       ),
     );
-    if (selected != null && mounted) await _openEntry(selected);
+    if (selected != null && mounted && navigation == _navigation) {
+      await _openEntry(selected);
+    }
     if (mounted) setState(() {});
   }
 
@@ -225,7 +242,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       createdAt: now,
     );
     _catalog.saveShelf(shelf);
-    setState(() => _filter = 'shelf:${shelf.id.value}');
+    _selectSection('shelf:${shelf.id.value}');
   }
 
   Future<void> _addPublication() async {
@@ -267,7 +284,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       ),
     );
-    setState(() => _filter = 'All titles');
+    _selectSection('All titles');
   }
 
   Future<void> _importCbz() async {
@@ -346,7 +363,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       );
       if (!mounted) return;
-      setState(() => _filter = 'All titles');
+      _selectSection('All titles');
       _showMessage('Imported $pageCount pages');
     } on ComicDocumentException catch (error) {
       _showMessage(error.message);
@@ -358,11 +375,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _openEntry(LibraryEntry entry) async {
+    final navigation = ++_navigation;
     await ReaderLauncher(
       catalog: _catalog,
       annotationStore: widget.annotationStore,
       openDocument: widget.openDocument,
-    ).open(context, entry.document.id);
+    ).open(
+      context,
+      entry.document.id,
+      isCurrent: () => mounted && navigation == _navigation,
+    );
     if (mounted) setState(() {});
   }
 

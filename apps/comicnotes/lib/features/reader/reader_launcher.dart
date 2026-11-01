@@ -15,13 +15,19 @@ class ReaderLauncher {
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final Future<ComicDocument> Function(DocumentId) openDocument;
-  Future<void> open(BuildContext context, DocumentId id) async {
+  Future<void> open(
+    BuildContext context,
+    DocumentId id, {
+    bool Function()? isCurrent,
+  }) async {
+    bool active() => context.mounted && (isCurrent?.call() ?? true);
     final entry = catalog.entries.where((e) => e.document.id == id).firstOrNull;
     if (entry == null) return;
     ComicDocument? document;
     var handedToReader = false;
     try {
       document = await openDocument(id);
+      if (!active()) return;
       if (document.id != entry.document.id) {
         throw StateError('Opened document identity does not match Catalog');
       }
@@ -102,7 +108,7 @@ class ReaderLauncher {
         ),
       );
     } catch (error) {
-      if (context.mounted) {
+      if (context.mounted && active()) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(sourceMessage(error))));

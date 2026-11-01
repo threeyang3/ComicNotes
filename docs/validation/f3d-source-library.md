@@ -162,3 +162,21 @@ flutter test integration_test/baidu_readonly_smoke_test.dart -d macos --dart-def
 本地原始日志：`/tmp/f3d-real-import.log`、`/tmp/f3d-real-restart.log`、`/tmp/f3d-real-cleanup.log`；两次UI脚本失败分别保留在`/tmp/f3d-real-restart-first-attempt.log`与`/tmp/f3d-real-restart-scroll-attempt.log`。隔离库和无token的阶段JSON保留供复核；本次临时Keychain项和输入凭据副本在cleanup移除，原probe令牌文件未修改。没有触发Actions、推送、PR或合并。
 
 本次smoke脚本SHA-256：`d6653fb21944eeffd25645ee2d7fcb82c3e0b9caeaecc445008c13c21d9dbd78`。最终脚本format、定向analyze与diff check通过；未重跑不受影响的235项全量测试。
+
+
+## PR #8 导航生命周期补丁（2026-11-01，R1 / N1）
+
+审查基线为8e7b9a3，CI #58全绿有效。此次只修改LibraryScreen导航意图与ReaderLauncher迟到结果有效性，未重做账号、入库事务或Reader网络取消机制。N2全库查询成本作为后续项记录于状态表。
+
+- Library统一section切换入口同步递增navigation并对Sources调用leave，早于下一帧dispose；onShow检查捕获的navigation和当前section。
+- 新详情/新打开请求也递增generation。ReaderLauncher收到文档后检查mounted及请求有效性，然后才保存页映射和导航；过时结果走既有finally关闭路径。已交给Reader的文档仍由Reader释放。
+- 新增navigation_lifecycle_test.dart四项，全部通过真实ComicNotesApp→LibraryScreen事件进入：
+  1. 暂停最终stat→点击All titles→确认Sources仍mounted（未pump）→放行stat并idle排空微任务：不入库、不跳详情、只关闭一次。
+  2. 真实import事务已经提交后暂停结果交付→同样侧栏离开：条目保留、不跳详情、只关闭一次。
+  3. 系列详情打开A未完成→切到Sources，Library仍mounted→A迟到：不push Reader，关闭一次。
+  4. A/B依次打开、B先完成→A迟到：仍只有B的Reader，A关闭一次；卸载后全部资源关闭次数等于打开次数。
+- 在旧产品实现先执行，**0 passed / 4 failed**，失败分别为错误提交、旧详情导航和迟到文档未回收；修复后**4 passed / 0 failed**。日志 `/tmp/f3d-nav-before.log`、`/tmp/f3d-nav-after.log`。完整检查最初发现一个新增if缺少花括号的lint，修正后重跑。
+- 本轮没有再次访问真实百度账号；先前的限定只读结果仍只属于当时的源码/样本，不冒充补丁后真实复测。
+
+
+补丁最终本机完整验证：`bash tools/check_comicnotes.sh --macos` 退出0（`/tmp/f3d-navigation-validation.log`）。Format 116个文件0改动、analyze无问题；八个纯Dart包175、Reader9、Design7、App48，合计**239 passed / 0 failed / 0 skipped**；macOS Debug构建成功，另**1项原生Keychain测试通过**。保留既有CoreSimulator/foreground警告，不改变SDK/权限。补丁CI将在推送后由PR自动运行；#58仅为旧head结果，新head状态追加到PR描述，不做文档空推送。

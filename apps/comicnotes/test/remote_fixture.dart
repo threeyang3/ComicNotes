@@ -66,6 +66,7 @@ class RemoteFixture implements StorageSource {
     childDirectory.locator: [candidate],
   };
   Future<List<SourceEntry>> Function(SourceLocator)? listOverride;
+  Future<void> Function()? beforeStat;
   Future<void> Function()? beforeOpen;
   Future<void> Function()? beforeRead;
   Object? readError, closeError;
@@ -90,6 +91,7 @@ class RemoteFixture implements StorageSource {
     CancellationToken? cancellation,
   }) async {
     stats++;
+    await beforeStat?.call();
     return SourceStat(
       locator: locator,
       kind: SourceEntryKind.file,
