@@ -13,8 +13,16 @@ flutter pub get
 flutter run -d macos
 ```
 
-The library imports CBZ archives into app-managed storage, reads page images,
-and persists reading position. PDF and EPUB adapters are not implemented yet.
+Local Import CBZ copies archives into app-managed storage. Sources instead
+registers a remote CBZ in a chosen series without copying the whole archive.
+Both enter the same DocumentId reader, progress and region-note flow. The F3D
+branch is locally validated and pending review; real Baidu acceptance and public
+release authentication are not complete. PDF and EPUB adapters remain unimplemented.
+
+Run `bash tools/check_comicnotes.sh` from the repository root; `--macos` adds a
+Debug build and isolated synthetic Keychain smoke. Run widget tests with
+`flutter test test` so the native integration entry is not run as a widget test.
+See [the validation record](../../docs/validation/f3d-source-library.md).
 
 ## Package boundaries
 
