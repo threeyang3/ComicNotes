@@ -1,3 +1,8 @@
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
+import '../features/sources/sources_controller.dart';
 import 'dart:async';
 import 'account_controller.dart';
 import '../platform/keychain_credential_store.dart';
@@ -6,7 +11,6 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
-import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart' show Database, sqlite3;
@@ -19,6 +23,7 @@ class AppDependencies {
     required this.database,
     required this.openDocument,
     required this.accounts,
+    required this.sources,
   });
 
   final LibraryCatalog catalog;
@@ -27,6 +32,7 @@ class AppDependencies {
   final Database database;
   final OpenDocumentUseCase openDocument;
   final AccountController accounts;
+  final SourcesController sources;
 }
 
 Future<AppDependencies> openAppDependencies() async {
@@ -40,9 +46,32 @@ Future<AppDependencies> openAppDependencies() async {
     credentials: const KeychainCredentialStore(),
     registry: sources,
   );
+  final browsing = SourcesController(
+    registry: sources,
+    catalog: catalog,
+    importer: AddRemotePublication(
+      catalog: catalog,
+      validateFirstPage: validatePageImage,
+    ),
+    accountChanges: accounts,
+    isRestoring: () => accounts.restoring,
+    describeSources: () => [
+      for (final row in accounts.accounts.records.all())
+        if (row.provider == 'baidu')
+          BrowseSourceInfo(
+            row.id,
+            row.displayName,
+            BaiduLocator.directory('/'),
+            accounts.restoring
+                ? '正在恢复来源'
+                : accounts.rows.firstWhere((r) => r.id == row.id.value).status,
+          ),
+    ],
+  );
   unawaited(accounts.restore());
   return AppDependencies(
     accounts: accounts,
+    sources: browsing,
     catalog: catalog,
     annotationStore: SqliteAnnotationStore(database),
     documentsDirectory: p.join(directory.path, 'documents'),
@@ -54,4 +83,17 @@ Future<AppDependencies> openAppDependencies() async {
       sources: sources,
     ),
   );
+}
+
+Future<void> validatePageImage(Uint8List bytes) async {
+  ui.Codec? codec;
+  try {
+    codec = await ui.instantiateImageCodec(bytes);
+    final frame = await codec.getNextFrame();
+    frame.image.dispose();
+  } catch (_) {
+    throw const ComicDocumentException('First image cannot be decoded');
+  } finally {
+    codec?.dispose();
+  }
 }

@@ -386,7 +386,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                   if (snapshot.hasError) {
                     return Center(
                       child: Text(
-                        'Could not load this page\n${snapshot.error}',
+                        _pageError(snapshot.error),
                         textAlign: TextAlign.center,
                         style: CNTypography.body.copyWith(
                           color: CNColors.destructive,
@@ -739,6 +739,29 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       ),
     ),
   );
+
+  static String _pageError(Object? error) {
+    if (error is SourceException) {
+      return switch (error.kind) {
+        SourceErrorKind.cancelled =>
+          'Source disconnected or request cancelled. Reopen from the library.',
+        SourceErrorKind.offline =>
+          'Source is offline. Reopen this document to retry.',
+        SourceErrorKind.timeout =>
+          'Page request timed out. Reopen this document to retry.',
+        SourceErrorKind.unauthorized =>
+          'Source authorization is required. Check source accounts.',
+        SourceErrorKind.forbidden =>
+          'Access to this file was denied. Library data is preserved.',
+        SourceErrorKind.notFound =>
+          'This file is no longer available. Library data is preserved.',
+        _ => 'Source is unavailable. Check the source account and retry.',
+      };
+    }
+    if (error is AccountException)
+      return 'Source account needs attention. Check source accounts.';
+    return 'Could not read this page. The image or archive may be damaged.';
+  }
 
   static int _cacheWidth(BuildContext context) =>
       (MediaQuery.sizeOf(context).width * 2).round().clamp(1024, 4096);
