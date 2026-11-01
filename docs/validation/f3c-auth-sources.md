@@ -109,3 +109,25 @@ done
 - CI 配置保留完整 format/analyze/test 与 fail-fast；增加相关路径过滤、依赖缓存、同 ref 过时验证取消，macOS build/native smoke 仅平台/依赖等相关变更或显式手动请求。没有部署任务。配置已本地检查，但远端执行未验证，历史 #51 不作为本轮结果。
 - 真实百度授权 smoke：**未执行**。未获本轮外部授权请求许可；没有真实账号、真实权限兼容性或真实 CDN 范围的通过声明。
 - **自动化链路已验证，真实账号验收待完成。** 公开发行认证仍受控关闭。Source 浏览/加入系列为 F3D，下载离线为 F4；本轮到此停止。
+
+
+## 复审收尾补充（2026-11-01）
+
+本节补充前文的原始执行时点，不覆盖历史事实。PR #6 后已推送；CI #53（41268501152）实际执行：纯 Dart 167过，Reader 8过/1失败，后续Design/App因fail-fast未执行；macOS Debug及Keychain集成通过。旧文“未push/未CI”不代表当前状态。
+
+收尾基线为复审文档提交 `9205d1d`，源码为 `9ac8aec67b81771f07513def1caa6c8f1679b6b9`。
+
+| 问题 | 修复及回归证据 |
+| --- | --- |
+| R1 | `_shared()` 统一检查 session、调用者取消与 uncertain。两请求持同 revision；A 的受控 refresh Future 分别失败 timeout/needsReauth，B 随后拒绝旧 revision，均断言 exchange.refreshes=1。保留 lease 门禁与新 token 保存失败后的仅保存重试。 |
+| R2 | restore 在第一次 await 前保存整批 epoch；每行开始及读凭据后核对。A读取暂停→disconnect(B)→放行A→C读取暂停，断言中间窗口B未注册，而不是只检查最终删除。 |
+| N1 | 只对 AccountProblem.corrupt 放弃旧回滚快照；验证同账号新授权覆盖后 SourceId 不变；locked/denied 不被吞掉且不增加写入次数。 |
+| Q1 | #53栈指向布局 helper 的最后一次 pumpAndSettle。main与75a037c的Reader代码/测试完全相同。普通Image.memory无加载spinner，切换拆页的自定义图片使用spinner等待引擎解码；fake-clock settle不能替代引擎完成事件。helper现在用runAsync+precacheImage等待实际可见Image provider，解码错误显式失败、真实时间5秒有界，再切布局；新增2a→2b及无spinner断言。未改产品Reader、未增加settle超时、未skip。 |
+
+先只加 R1/R2/N1 回归，旧实现得到31过/4失败；实现修复后同组35项全部通过。再执行 `flutter test packages/comicnotes_reader/test --reporter expanded`：9过，退出0。
+
+最终 `bash tools/check_comicnotes.sh` 退出0；format/analyze/diff check通过；共207过/0失败/0跳过：core4、sources11、application8、annotations3、library4、documents7、database12、source_baidu124、reader9、design7、app18。完整日志暂存在 `/tmp/f3c-closeout-checks.log`。
+
+本机没有Linux容器运行时，未声称在本机Linux重现原超时；上述解码等待问题由调用链及CI失败位置定位，修复在macOS通过，新Linux结果仍须本次PR CI验证。仅本机绿色不足以关闭Q1。计划将代码和本记录一次性推送，不反复rerun旧失败；没有新的原生实现修改，不重复本机Keychain烟测，保留#53真实macOS成功证据。新CI结果以PR checks为准。
+
+Release框架架构失败、真实百度授权未验证、公开发行认证关闭均保持原边界；本次不扩大处理。
