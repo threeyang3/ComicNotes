@@ -228,7 +228,7 @@ void main() {
       await f.coordinator.recover();
       expect(
         f.store.latest(f.entry.document.id)!.phase,
-        OfflinePhase.cleanupRequired,
+        OfflinePhase.quarantined,
       );
       expect(
         f.documents

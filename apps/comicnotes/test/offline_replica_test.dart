@@ -94,8 +94,19 @@ class FaultFiles extends OfflineFiles {
   }
 
   @override
+  Future<int?> length(String relative) async {
+    if (fault == 'inspect' && relative.startsWith('objects/')) {
+      throw const FileSystemException('temporary inspection failure');
+    }
+    return super.length(relative);
+  }
+
+  @override
   Future<void> delete(String p) async {
-    if (fault == 'delete') throw const FileSystemException('synthetic');
+    if (fault == 'delete' ||
+        fault == 'deleteFinal' && p.startsWith('objects/')) {
+      throw const FileSystemException('synthetic');
+    }
     await super.delete(p);
   }
 }
@@ -553,6 +564,101 @@ void main() {
       },
     );
   }
+  test(
+    'R1 quarantined published file survives repeated restart recovery',
+    () async {
+      final identity = f.identity();
+      final r = await f.download();
+      final opens = f.remote.opens, stats = f.remote.stats;
+      f.files.fault = 'inspect';
+      await f.coordinator.recover();
+      expect(
+        f.documents
+            .replicasForDocument(f.entry.document.id)
+            .singleWhere((r) => r.kind == DocumentReplicaKind.managedLocal)
+            .availability,
+        DocumentAvailability.unavailable,
+      );
+      f.db.dispose();
+      f.openDb();
+      await f.coordinator.recover();
+      await f.coordinator.recover();
+      expect(
+        await File(await f.files.path(r.target)).readAsBytes(),
+        f.remote.bytes,
+      );
+      expect(f.remote.opens, opens);
+      expect(f.remote.stats, stats);
+      expect(f.identity(), identity);
+      await f.coordinator.remove(f.entry.document.id);
+      expect(await f.files.length(r.target), isNull);
+    },
+  );
+  test('N1 explicit deletion removes both owned publication links', () async {
+    final identity = f.identity();
+    f.files.fault = 'delete';
+    final r = await f.download();
+    expect(r.phase, OfflinePhase.cleanupRequired);
+    expect(r.ownsStage && r.ownsFinal, isTrue);
+    expect(await f.files.length(r.staging), r.size);
+    expect(await f.files.length(r.target), r.size);
+    f.files.fault = '';
+    await f.coordinator.remove(f.entry.document.id);
+    expect(await f.files.length(r.staging), isNull);
+    expect(await f.files.length(r.target), isNull);
+    f.db.dispose();
+    f.openDb();
+    await f.coordinator.recover();
+    expect(await f.files.length(r.staging), isNull);
+    expect(await f.files.length(r.target), isNull);
+    expect(f.store.latest(f.entry.document.id)!.phase, OfflinePhase.deleted);
+    expect(f.identity(), identity);
+  });
+  test(
+    'R1 legacy published cleanupRequired retains content on recovery',
+    () async {
+      final r = await f.download();
+      f.store.save(r.change(phase: OfflinePhase.cleanupRequired));
+      f.db.dispose();
+      f.openDb();
+      await f.coordinator.recover();
+      await f.coordinator.recover();
+      expect(
+        f.store.latest(f.entry.document.id)!.phase,
+        OfflinePhase.quarantined,
+      );
+      expect(
+        await File(await f.files.path(r.target)).readAsBytes(),
+        f.remote.bytes,
+      );
+    },
+  );
+  test(
+    'N1 partial explicit deletion retains intent until restart cleanup',
+    () async {
+      final identity = f.identity();
+      f.files.fault = 'delete';
+      final r = await f.download();
+      f.files.fault = 'deleteFinal';
+      await expectLater(
+        f.coordinator.remove(f.entry.document.id),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await f.files.length(r.staging), isNull);
+      expect(await f.files.length(r.target), r.size);
+      final pending = f.store.latest(f.entry.document.id)!;
+      expect(pending.phase, OfflinePhase.deleting);
+      expect(pending.ownsFinal, isTrue);
+      f.db.dispose();
+      f.openDb();
+      await f.coordinator.recover();
+      await f.coordinator.recover();
+      expect(await f.files.length(r.staging), isNull);
+      expect(await f.files.length(r.target), isNull);
+      expect(f.store.latest(f.entry.document.id)!.phase, OfflinePhase.deleted);
+      expect(f.identity(), identity);
+    },
+  );
   test('O13 linked final before SQL commit is cleaned on restart', () async {
     f.files.fault = 'delete';
     final r = await f.download();

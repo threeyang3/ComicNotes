@@ -125,6 +125,7 @@ class _OfflineActionsState extends State<OfflineActions> {
               OfflinePhase.interrupted => '下载已中断',
               OfflinePhase.cleanupRequired ||
               OfflinePhase.deleting => '待清理，请重启后重试',
+              OfflinePhase.quarantined => '下载文件待检查，已保留，可手动删除',
               OfflinePhase.missing => '下载文件丢失',
               _ => '尚未下载',
             };

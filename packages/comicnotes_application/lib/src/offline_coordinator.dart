@@ -384,6 +384,19 @@ class OfflineCoordinator {
             } else {
               usage.clearQuarantine(o.replicaId);
             }
+          } else if (o.phase == OfflinePhase.quarantined ||
+              o.phase == OfflinePhase.missing) {
+            // Published content is retained until the user explicitly deletes it.
+            // A length check alone cannot establish integrity after quarantine.
+            if (o.phase == OfflinePhase.quarantined)
+              usage.quarantine(o.replicaId);
+          } else if (o.phase == OfflinePhase.cleanupRequired &&
+              replicas
+                  .replicasForDocument(o.documentId)
+                  .any((r) => r.id == o.replicaId)) {
+            // Preserve published rows quarantined by the earlier F4A build.
+            usage.quarantine(o.replicaId);
+            store.quarantine(o);
           } else if (o.phase == OfflinePhase.deleting) {
             final unlock = usage.deleting(o.replicaId);
             try {
@@ -440,13 +453,14 @@ class OfflineCoordinator {
             OfflinePhase.missing,
             OfflinePhase.deleting,
             OfflinePhase.cleanupRequired,
+            OfflinePhase.quarantined,
           ].contains(o.phase))
         throw const OfflineException('notOwned');
       unlock = usage.deleting(o.replicaId);
       await files.path(o.target);
       store.beginDelete(o);
       _notify();
-      await files.delete(o.target);
+      await _clean(o);
       store.finishDelete(o);
       usage.clearQuarantine(o.replicaId);
       _notify();

@@ -11,6 +11,7 @@ enum OfflinePhase {
   failed,
   interrupted,
   cleanupRequired,
+  quarantined,
   deleting,
   deleted,
   missing,

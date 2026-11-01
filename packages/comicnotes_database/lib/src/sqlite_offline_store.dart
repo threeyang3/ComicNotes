@@ -147,9 +147,7 @@ class SqliteOfflineStore implements OfflineStore {
   @override
   void quarantine(OfflineOperation o) => _transaction(() {
     _unavailable(o, DocumentAvailability.unavailable);
-    save(
-      o.change(phase: OfflinePhase.cleanupRequired, error: 'cleanupRequired'),
-    );
+    save(o.change(phase: OfflinePhase.quarantined, error: 'inspectionFailed'));
   });
   @override
   void missing(OfflineOperation o) => _transaction(() {

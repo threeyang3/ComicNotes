@@ -101,9 +101,22 @@ Format 124文件0改动；Analyze无问题；macOS Debug build成功；git diff 
 ## 真实下载、CI和剩余边界
 
 - **真实完整下载未获单独许可，未执行。** 没读取真实凭据、没有百度请求，不沿用F3D的8 MiB只读授权。真实流量/重试流量/本地校验I/O实测未报告；合成离线打开的远端调用计数为0。
-- 本轮只本地提交，未push/创建PR/合并/dispatch/rerun Actions。CI未执行；合并前CI #59仅为F3D历史证据。
+- 初次本地交付时未push/CI；随后创建PR #9，head d9f7885的CI #61全部通过（285项与额外1项Keychain、Debug）。PR未合并；后续修复证据见下节。
 - 本地SHA证明写盘与本次读取字节一致；无可信远端预期hash，不独立证明服务器原始内容。stat/revision不提供并发修改快照。
 - 只保证应用中断与进程重建的协议语义，未验证任意断电（例如目录元数据持久化）或用户并发恶意改动受管目录的无竞态防护。
 - 单活动任务，退出即停止；失败从头重试。无暂停/续传/后台/队列/自动预取、无F3D-N2整库优化、无OFFLINE-02磁盘Reader缓存。
 - Release、首次设备授权、真实token轮换与公开发行认证不在本轮验收。未新增Windows/移动平台支持；非覆盖发布依赖POSIX，macOS已验证，Linux路径可用于既有CI纯测试。
 - 完成F4A本地实现后停止，交付复审；不开始F4B、封面或Notes Workspace。
+
+## PR #9 聚焦修复：F4A-R1 / N1（2026-11-01）
+
+在原head `d9f7885`上先新增回归并分别执行，均退出1：
+
+- `flutter test apps/comicnotes/test/offline_replica_test.dart --plain-name 'R1 quarantined' --reporter expanded`：一次最终文件检查错误后重开SQLite、恢复两次，读原文件报PathNotFoundException。日志`/tmp/f4a-r1-red.log`。
+- `flutter test apps/comicnotes/test/offline_replica_test.dart --plain-name 'N1 explicit' --reporter expanded`：删除成功后staging仍为591,589字节（期望不存在）。日志`/tmp/f4a-n1-red.log`。
+
+修复将已发布隔离状态持久化为quarantined；保留文件与不可读状态，不将长度正常误当成重新校验通过。当前处理方式为显式删除后重新下载，不新增修复/重校验功能。旧cleanupRequired记录若对应Replica已登记也保留。missing不自动删除后来出现的文件。phase列原为TEXT，无schema或索引变更，quarantined继续受现有活动任务唯一索引保护。
+
+显式删除清理所有确认归属的staging/final路径，只有两者删除成功或不存在才finishDelete；中途失败保留deleting和归属，重启幂等继续，不扫描目录。四项新增回归验证原内容保留、恢复零远端open/stat、身份/进度/笔记不变、旧隔离状态兼容，以及删除第二条路径失败后重启收尾。原有未完成清理、未知归属不删、租约与删除测试保留。
+
+本次最终本机命令`bash tools/check_comicnotes.sh`退出0，日志`/tmp/f4a-review-full.log`：format 124文件0改动、analyze无问题、八个纯Dart包175项、Reader9、Design7、App98，合计**289 passed / 0 failed / 0 skipped**。本次未改原生代码或依赖，未重复本机macOS构建/Keychain；初始285+1和CI #61仅为原head证据。新head Actions结果记录在PR描述，不冒充已执行。真实百度整本下载仍未执行。
