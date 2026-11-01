@@ -24,8 +24,10 @@ class AppDependencies {
     required this.openDocument,
     required this.accounts,
     required this.sources,
+    required this.offline,
   });
 
+  final OfflineCoordinator offline;
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final String documentsDirectory;
@@ -68,9 +70,21 @@ Future<AppDependencies> openAppDependencies() async {
           ),
     ],
   );
+  final usage = ReplicaUsage();
+  final offline = OfflineCoordinator(
+    store: SqliteOfflineStore(database),
+    documents: documents,
+    replicas: documents,
+    registry: sources,
+    files: OfflineFiles(p.join(directory.path, 'offline')),
+    usage: usage,
+    validateImage: validatePageImage,
+  );
+  await offline.recover();
   unawaited(accounts.restore());
   return AppDependencies(
     accounts: accounts,
+    offline: offline,
     sources: browsing,
     catalog: catalog,
     annotationStore: SqliteAnnotationStore(database),
@@ -81,6 +95,8 @@ Future<AppDependencies> openAppDependencies() async {
       replicas: documents,
       pageMaps: catalog,
       sources: sources,
+      usage: usage,
+      offline: offline.store,
     ),
   );
 }

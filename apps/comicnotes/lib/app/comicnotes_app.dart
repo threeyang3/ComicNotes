@@ -22,6 +22,7 @@ class ComicNotesApp extends StatelessWidget {
     this.openDocument,
     this.accounts,
     this.sources,
+    this.offline,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
   final AccountModel? accounts;
@@ -33,6 +34,7 @@ class ComicNotesApp extends StatelessWidget {
   importCbz;
   final Future<ComicDocument> Function(DocumentId)? openDocument;
   final SourcesController? sources;
+  final OfflineCoordinator? offline;
 
   Future<ComicDocument> _open(DocumentId id) {
     if (openDocument != null) return openDocument!(id);
@@ -70,6 +72,7 @@ class ComicNotesApp extends StatelessWidget {
         importCbz: importCbz,
         openDocument: _open,
         sources: sources,
+        offline: offline,
       ),
     ),
   );

@@ -1,6 +1,6 @@
 import 'package:sqlite3/sqlite3.dart';
 
-const comicNotesSchemaVersion = 5;
+const comicNotesSchemaVersion = 6;
 
 void migrateComicNotesDatabase(Database database) {
   final current =
@@ -36,6 +36,22 @@ void migrateComicNotesDatabase(Database database) {
             UNIQUE(provider, account_id, auth_profile_id)
           )''');
           version = 5;
+        case 5:
+          database.execute('''CREATE TABLE offline_operations (
+            id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id),
+            source_replica_id TEXT NOT NULL, source_id TEXT NOT NULL,
+            fingerprint TEXT NOT NULL, page_map TEXT NOT NULL, size INTEGER NOT NULL,
+            revision TEXT, phase TEXT NOT NULL, written INTEGER NOT NULL,
+            digest TEXT, owns_stage INTEGER NOT NULL, owns_final INTEGER NOT NULL,
+            error TEXT, updated_at TEXT NOT NULL
+          )''');
+          database.execute(
+            'CREATE INDEX offline_document ON offline_operations(document_id, updated_at)',
+          );
+          database.execute(
+            "CREATE UNIQUE INDEX offline_active ON offline_operations(document_id) WHERE phase NOT IN ('cancelled','failed','interrupted','deleted','missing')",
+          );
+          version = 6;
         default:
           throw StateError('No migration registered for schema $version');
       }

@@ -91,8 +91,10 @@ final class LocalStorageSource implements StorageSource {
       return source;
     } on FileSystemException catch (error) {
       throw SourceException(
-        kind: SourceErrorKind.notFound,
-        message: 'Could not open local file: ${locator.value}',
+        kind: error.osError?.errorCode == 2 || error.osError?.errorCode == 20
+            ? SourceErrorKind.notFound
+            : SourceErrorKind.unavailable,
+        message: 'Could not open local file',
         retryable: false,
         cause: error,
       );

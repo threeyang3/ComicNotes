@@ -9,3 +9,5 @@ export 'src/source_exception.dart';
 export 'src/storage_source.dart';
 export 'src/source_account.dart';
 export 'src/session_storage_source.dart';
+
+export 'src/offline_files.dart';

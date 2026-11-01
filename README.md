@@ -20,9 +20,22 @@ Debug build and synthetic native Keychain validation). App-only tests use
 `cd apps/comicnotes && flutter test test`. Packages are kept in
 `packages/` and are wired into the app with local path dependencies.
 
+## Offline replicas (F4A local branch)
+
+On macOS, an already registered CBZ can be downloaded from its volume details.
+One app-owned task copies bounded blocks, verifies the disk SHA-256 and every
+page, then publishes a managed local replica under the same DocumentId. Progress
+and notes stay attached to the same pages. Cancel, retry from the beginning,
+startup cleanup and deletion of only the owned download are supported. Closing a
+page does not cancel a download; closing the app stops it.
+
+The F4A branch is locally validated and pending review. Full real-account downloads
+were not authorized or executed. This is not a resumable/background/multi-task
+queue. See [F4A validation](docs/validation/f4a-offline-replica.md).
+
 ## Development source workflow
 
-The F3D branch adds Sources to the shared sidebar: browse a connected development
+F3D (merged in PR #8) adds Sources to the shared sidebar: browse a connected development
 Baidu source, select one CBZ, choose an existing or new series, and register it in
 the library. This registers a remote replica; it does not download the whole book
 or change the cloud file. Open the volume from its series, read, and create region

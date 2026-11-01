@@ -17,6 +17,7 @@ Future<void> main() async {
       openDocument: (documentId) =>
           dependencies.openDocument.execute(documentId),
       sources: dependencies.sources,
+      offline: dependencies.offline,
     ),
   );
 }

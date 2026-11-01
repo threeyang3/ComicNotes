@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'package:comicnotes_application/comicnotes_application.dart';
+import '../offline/offline_actions.dart';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -22,6 +24,7 @@ class LibraryScreen extends StatefulWidget {
     this.importCbz,
     required this.openDocument,
     this.sources,
+    this.offline,
     this.onAccounts,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
@@ -34,6 +37,7 @@ class LibraryScreen extends StatefulWidget {
   importCbz;
   final Future<ComicDocument> Function(DocumentId) openDocument;
   final SourcesController? sources;
+  final OfflineCoordinator? offline;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -172,6 +176,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         pageBuilder: (context, animation, secondaryAnimation) =>
             _SeriesDetailScreen(
               summary: summary,
+              offline: widget.offline,
               onOpen: (entry) => Navigator.of(context).pop(entry),
               onContinue: summary.lastRead == null
                   ? null
@@ -671,7 +676,9 @@ class _PublicationTile extends StatelessWidget {
 }
 
 class _SeriesDetailScreen extends StatelessWidget {
+  final OfflineCoordinator? offline;
   const _SeriesDetailScreen({
+    this.offline,
     required this.summary,
     required this.onOpen,
     this.onContinue,
@@ -804,7 +811,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                   ),
                 ),
                 const _LibraryHeaderLabel('Publications'),
-                for (final entry in documents)
+                for (final entry in documents) ...[
                   CNMediaRow(
                     title: entry.document.title ?? entry.publication.title,
                     subtitle:
@@ -824,6 +831,13 @@ class _SeriesDetailScreen extends StatelessWidget {
                     status: entry.document.format.name.toUpperCase(),
                     onTap: () => onOpen(entry),
                   ),
+                  if (offline != null)
+                    OfflineActions(
+                      key: ValueKey(entry.document.id),
+                      coordinator: offline!,
+                      documentId: entry.document.id,
+                    ),
+                ],
               ],
             ),
           ),

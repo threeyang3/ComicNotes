@@ -1,0 +1,473 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'document_factory.dart';
+import 'source_registry.dart';
+import 'remote_library.dart';
+import 'replica_usage.dart';
+
+class _DigestSink implements Sink<Digest> {
+  Digest? value;
+  @override
+  void add(Digest value) {
+    this.value = value;
+  }
+
+  @override
+  void close() {}
+}
+
+class OfflineCoordinator {
+  OfflineCoordinator({
+    required this.store,
+    required this.documents,
+    required this.replicas,
+    required this.registry,
+    required this.files,
+    required this.usage,
+    required this.validateImage,
+    this.blockSize = 1024 * 1024,
+    this.inspector = const DefaultDocumentFactory(),
+  }) {
+    if (blockSize <= 0) throw ArgumentError.value(blockSize);
+  }
+  final OfflineStore store;
+  final DocumentStore documents;
+  final DocumentReplicaStore replicas;
+  final SourceRegistry registry;
+  final OfflineFiles files;
+  final ReplicaUsage usage;
+  final Future<void> Function(Uint8List) validateImage;
+  final int blockSize;
+  final DocumentInspector inspector;
+  final _changes = StreamController<void>.broadcast(sync: true);
+  Stream<void> get changes => _changes.stream;
+  Future<OfflineOperation>? _running;
+  DocumentId? _active;
+  CancellationController? _cancellation;
+  bool _recovering = false;
+  final Set<DocumentId> _deleting = {};
+  DocumentId? get active => _active;
+  OfflineStatus? status(DocumentId id) => store.summary(id);
+  List<DocumentReplica> remoteCandidates(DocumentId id) => replicas
+      .replicasForDocument(id)
+      .where(
+        (r) =>
+            r.kind == DocumentReplicaKind.remote &&
+            r.availability == DocumentAvailability.available,
+      )
+      .toList();
+  void cancel(DocumentId id) {
+    if (_active == id) _cancellation?.cancel();
+  }
+
+  void _notify() {
+    _changes.add(null);
+  }
+
+  Future<OfflineOperation> download(
+    DocumentId id, {
+    DocumentReplicaId? sourceReplica,
+  }) {
+    if (_recovering || _deleting.contains(id))
+      throw const OfflineException('busy');
+    if (_running != null) {
+      if (_active == id) return _running!;
+      throw const OfflineException('busy');
+    }
+    final prior = status(id);
+    if (prior != null && !prior.terminal)
+      throw const OfflineException('cleanupRequired');
+    _active = id;
+    final cancel = _cancellation = CancellationController();
+    // Assign the future before starting work or notifying listeners.
+    final result = Completer<OfflineOperation>();
+    _running = result.future;
+    () async {
+      try {
+        result.complete(await _download(id, sourceReplica, cancel));
+      } catch (e, st) {
+        result.completeError(e, st);
+      } finally {
+        _running = null;
+        _active = null;
+        _cancellation = null;
+        _notify();
+      }
+    }();
+    return result.future;
+  }
+
+  Future<OfflineOperation> _download(
+    DocumentId id,
+    DocumentReplicaId? requested,
+    CancellationController cancel,
+  ) async {
+    final document = documents.documentById(id);
+    if (document == null ||
+        document.format != DocumentFormat.cbz ||
+        document.fingerprint == null ||
+        document.fingerprint!.isEmpty ||
+        document.pages.length != document.pageCount)
+      throw const OfflineException('needsInspection');
+    if (replicas
+        .replicasForDocument(id)
+        .any(
+          (r) =>
+              r.kind != DocumentReplicaKind.remote &&
+              r.availability == DocumentAvailability.available,
+        )) {
+      throw const OfflineException('alreadyLocal');
+    }
+    final candidates = remoteCandidates(id);
+    if (requested == null && candidates.length != 1)
+      throw const OfflineException('chooseSource');
+    final replica = candidates
+        .where((r) => requested == null || r.id == requested)
+        .firstOrNull;
+    if (replica == null) throw const OfflineException('sourceUnavailable');
+    final binding = SourceBinding(registry, registry.require(replica.sourceId));
+    if (!binding.source.capabilities.randomAccess)
+      throw const OfflineException('unsupported');
+    void check() => binding.check(cancel.token);
+    final subscription = registry.changes.listen((_) {
+      try {
+        binding.check();
+      } catch (_) {
+        cancel.cancel();
+      }
+    });
+    final runtime = binding.source;
+    final remove = runtime is SessionBoundSource
+        ? (runtime as SessionBoundSource).session.cancellation.onCancel(
+            cancel.cancel,
+          )
+        : () {};
+    OfflineOperation? operation;
+    RandomAccessDataSource? raw;
+    OfflineWriter? writer;
+    var committed = false;
+    void update(OfflineOperation next) {
+      store.save(next);
+      operation = next;
+      _notify();
+    }
+
+    try {
+      operation = OfflineOperation(
+        id: generateUuidV4(),
+        documentId: id,
+        sourceReplicaId: replica.id,
+        sourceId: replica.sourceId,
+        fingerprint: document.fingerprint!,
+        pageMap: pageMapSignature(document.pages),
+        size: 0,
+      );
+      update(operation!);
+      check();
+      final before = await binding.source.stat(
+        replica.locator,
+        cancellation: cancel.token,
+      );
+      check();
+      if (before.kind != SourceEntryKind.file ||
+          before.size == null ||
+          before.size! <= 0)
+        throw const OfflineException('invalidLength');
+      update(operation!.change(size: before.size!, revision: before.revision));
+      raw = await binding.source.openRandomAccess(
+        replica.locator,
+        cancellation: cancel.token,
+      );
+      check();
+      if (await raw.length() != operation!.size)
+        throw const OfflineException('versionChanged');
+      check();
+      writer = await files.create(operation!.staging);
+      // Remember ownership in memory before a possibly failing DB write.
+      operation = operation!.change(ownsStage: true);
+      update(operation!.change(phase: OfflinePhase.transferring));
+      check();
+      final digestResult = _DigestSink();
+      final hash = sha256.startChunkedConversion(digestResult);
+      while (operation!.written < operation!.size) {
+        check();
+        final length = min(blockSize, operation!.size - operation!.written);
+        final input = raw;
+        final chunk = input is CancellableRandomAccessDataSource
+            ? await input.readCancellable(
+                operation!.written,
+                length,
+                cancellation: cancel.token,
+              )
+            : await input.read(operation!.written, length);
+        check();
+        if (chunk.isEmpty || chunk.length > length)
+          throw const OfflineException('invalidRead');
+        await writer.write(chunk);
+        check();
+        hash.add(chunk);
+        update(operation!.change(written: operation!.written + chunk.length));
+      }
+      hash.close();
+      await writer.flush();
+      check();
+      final closing = writer;
+      writer = null;
+      await closing.close();
+      check();
+      final closingRaw = raw;
+      raw = null;
+      await closingRaw.close();
+      check();
+      update(
+        operation!.change(
+          phase: OfflinePhase.verifying,
+          digest: digestResult.value.toString(),
+        ),
+      );
+      if (await files.length(operation!.staging) != operation!.size)
+        throw const OfflineException('invalidLength');
+      check();
+      final diskResult = _DigestSink();
+      final diskHash = sha256.startChunkedConversion(diskResult);
+      await for (final chunk in files.read(
+        operation!.staging,
+        chunkSize: blockSize,
+      )) {
+        check();
+        diskHash.add(chunk);
+      }
+      diskHash.close();
+      check();
+      if (diskResult.value.toString() != operation!.digest)
+        throw const OfflineException('digestMismatch');
+      final local = await LocalFileDataSource.open(
+        await files.path(operation!.staging),
+      );
+      // The factory owns local from this call, including failure.
+      final checked = await inspector.inspect(
+        id: id,
+        format: DocumentFormat.cbz,
+        source: local,
+        pageMap: document.pages,
+        expectedFingerprint: document.fingerprint,
+      );
+      try {
+        check();
+        if (pageMapSignature(checked.documentPages) != operation!.pageMap)
+          throw const OfflineException('pageMapMismatch');
+        for (var i = 0; i < checked.pageCount; i++) {
+          check();
+          final bytes = await checked.readPage(i);
+          check();
+          if (i == 0) await validateImage(bytes);
+          await Future<void>.delayed(Duration.zero);
+          check();
+        }
+      } catch (_) {
+        try {
+          await checked.close();
+        } catch (_) {}
+        rethrow;
+      }
+      await checked.close();
+      check();
+      final after = await binding.source.stat(
+        replica.locator,
+        cancellation: cancel.token,
+      );
+      check();
+      if (after.kind != SourceEntryKind.file ||
+          after.size != operation!.size ||
+          (operation!.revision != null &&
+              after.revision != operation!.revision))
+        throw const OfflineException('versionChanged');
+      update(operation!.change(phase: OfflinePhase.publishing));
+      check();
+      await files.publish(operation!.staging, operation!.target);
+      operation = operation!.change(ownsFinal: true);
+      update(operation!);
+      check();
+      await files.delete(operation!.staging);
+      operation = operation!.change(ownsStage: false);
+      update(operation!);
+      check();
+      final path = await files.path(operation!.target);
+      check();
+      store.publish(operation!, path, check);
+      committed = true;
+      operation = operation!.change(phase: OfflinePhase.completed);
+      _notify();
+      return operation!;
+    } catch (error) {
+      if (raw != null) {
+        try {
+          await raw.close();
+        } catch (_) {}
+        raw = null;
+      }
+      if (writer != null) {
+        try {
+          await writer.close();
+        } catch (_) {}
+        writer = null;
+      }
+      if (committed) return operation!;
+      final o = operation;
+      if (o == null) rethrow;
+      var clean = true;
+      try {
+        await _clean(o);
+      } catch (_) {
+        clean = false;
+      }
+      final code = error is OfflineException
+          ? error.code
+          : error is SourceException
+          ? error.kind.name
+          : error is FileSystemException && error.osError?.errorCode == 28
+          ? 'diskFull'
+          : error is FileSystemException &&
+                [1, 13].contains(error.osError?.errorCode)
+          ? 'permissionDenied'
+          : 'ioOrValidation';
+      final ended = o.change(
+        phase: !clean
+            ? OfflinePhase.cleanupRequired
+            : cancel.token.isCancelled
+            ? OfflinePhase.cancelled
+            : OfflinePhase.failed,
+        ownsStage: clean ? false : o.ownsStage,
+        ownsFinal: clean ? false : o.ownsFinal,
+        error: code,
+      );
+      store.save(ended);
+      _notify();
+      return ended;
+    } finally {
+      remove();
+      await subscription.cancel();
+    }
+  }
+
+  Future<void> _clean(OfflineOperation o) async {
+    if (o.ownsStage) await files.delete(o.staging);
+    if (o.ownsFinal) await files.delete(o.target);
+    // A crash between file creation/link and ownership save is ambiguous.
+    if (!o.ownsStage && await files.length(o.staging) != null ||
+        !o.ownsFinal && await files.length(o.target) != null)
+      throw const OfflineException('unknownArtifact');
+  }
+
+  Future<void> recover() async {
+    if (_running != null || _deleting.isNotEmpty || _recovering)
+      throw const OfflineException('busy');
+    _recovering = true;
+    try {
+      for (final o in store.all()) {
+        try {
+          if (o.phase == OfflinePhase.completed) {
+            usage.quarantine(o.replicaId);
+            final length = await files.length(o.target);
+            if (length == null) {
+              store.missing(o);
+              usage.clearQuarantine(o.replicaId);
+            } else if (length != o.size) {
+              store.quarantine(o);
+            } else {
+              usage.clearQuarantine(o.replicaId);
+            }
+          } else if (o.phase == OfflinePhase.quarantined ||
+              o.phase == OfflinePhase.missing) {
+            // Published content is retained until the user explicitly deletes it.
+            // A length check alone cannot establish integrity after quarantine.
+            if (o.phase == OfflinePhase.quarantined)
+              usage.quarantine(o.replicaId);
+          } else if (o.phase == OfflinePhase.cleanupRequired &&
+              replicas
+                  .replicasForDocument(o.documentId)
+                  .any((r) => r.id == o.replicaId)) {
+            // Preserve published rows quarantined by the earlier F4A build.
+            usage.quarantine(o.replicaId);
+            store.quarantine(o);
+          } else if (o.phase == OfflinePhase.deleting) {
+            final unlock = usage.deleting(o.replicaId);
+            try {
+              await _clean(o);
+              store.finishDelete(o);
+            } finally {
+              unlock();
+            }
+          } else if (!o.terminal || o.ownsStage || o.ownsFinal) {
+            await _clean(o);
+            store.save(
+              o.change(
+                phase: OfflinePhase.interrupted,
+                ownsStage: false,
+                ownsFinal: false,
+              ),
+            );
+          }
+        } catch (_) {
+          // Keep deletion intent for idempotent removal; all other uncertainty
+          // remains non-readable and blocks a new attempt for this document.
+          try {
+            if (o.phase == OfflinePhase.completed) {
+              store.quarantine(o);
+              continue;
+            }
+            store.save(
+              o.change(
+                phase: o.phase == OfflinePhase.deleting
+                    ? OfflinePhase.deleting
+                    : OfflinePhase.cleanupRequired,
+                error: 'cleanupRequired',
+              ),
+            );
+          } catch (_) {}
+        }
+      }
+    } finally {
+      _recovering = false;
+      _notify();
+    }
+  }
+
+  Future<void> remove(DocumentId id) async {
+    if (_recovering || _active == id || !_deleting.add(id))
+      throw const OfflineException('busy');
+    void Function()? unlock;
+    try {
+      final o = store.latest(id);
+      if (o == null ||
+          !o.ownsFinal ||
+          ![
+            OfflinePhase.completed,
+            OfflinePhase.missing,
+            OfflinePhase.deleting,
+            OfflinePhase.cleanupRequired,
+            OfflinePhase.quarantined,
+          ].contains(o.phase))
+        throw const OfflineException('notOwned');
+      unlock = usage.deleting(o.replicaId);
+      await files.path(o.target);
+      store.beginDelete(o);
+      _notify();
+      await _clean(o);
+      store.finishDelete(o);
+      usage.clearQuarantine(o.replicaId);
+      _notify();
+    } finally {
+      unlock?.call();
+      _deleting.remove(id);
+      _notify();
+    }
+  }
+}

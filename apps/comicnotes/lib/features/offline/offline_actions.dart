@@ -1,0 +1,167 @@
+import 'package:flutter/material.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+
+class OfflineActions extends StatefulWidget {
+  const OfflineActions({
+    super.key,
+    required this.coordinator,
+    required this.documentId,
+  });
+  final OfflineCoordinator coordinator;
+  final DocumentId documentId;
+  @override
+  State<OfflineActions> createState() => _OfflineActionsState();
+}
+
+class _OfflineActionsState extends State<OfflineActions> {
+  String? message;
+  OfflineCoordinator get model => widget.coordinator;
+  Future<void> run(Future<void> Function() action) async {
+    try {
+      await action();
+      if (mounted) setState(() => message = null);
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => message = e is OfflineException
+              ? switch (e.code) {
+                  'busy' => '已有下载或清理操作，请稍后重试',
+                  'inUse' => '请先关闭正在打开或阅读的文档',
+                  'alreadyLocal' => '已有本地副本，可以本地阅读',
+                  'needsInspection' => '请先完成文档检查',
+                  _ => '操作未完成，请检查来源或本地文件',
+                }
+              : '操作未完成，请稍后重试',
+        );
+      }
+    }
+  }
+
+  Future<void> download() => run(() async {
+    final candidates = model.remoteCandidates(widget.documentId);
+    DocumentReplicaId? source;
+    if (candidates.length > 1) {
+      source = await showDialog<DocumentReplicaId>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('选择下载来源'),
+          children: [
+            for (final r in candidates)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, r.id),
+                child: Text(
+                  model.registry.contains(r.sourceId)
+                      ? model.registry.require(r.sourceId).displayName
+                      : '不可用来源',
+                ),
+              ),
+          ],
+        ),
+      );
+      if (source == null || !mounted) return;
+    }
+    final pending = model.download(widget.documentId, sourceReplica: source);
+    if (mounted) setState(() {});
+    await pending;
+  });
+  Future<void> remove() => run(() async {
+    final others = model.replicas
+        .replicasForDocument(widget.documentId)
+        .where(
+          (r) =>
+              r.id != model.status(widget.documentId)?.replicaId &&
+              r.availability == DocumentAvailability.available &&
+              model.registry.contains(r.sourceId),
+        );
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('删除下载？'),
+        content: Text(
+          '仅移除此设备上的下载文件，保留漫画条目、阅读进度和笔记。之后阅读需要可用的其他副本或网络。账号断开不会删除已完成下载。${others.isEmpty ? '\n这是最后一个可用副本，删除后暂时无法阅读。' : ''}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('仅删除下载'),
+          ),
+        ],
+      ),
+    );
+    if (yes == true) await model.remove(widget.documentId);
+  });
+  @override
+  Widget build(BuildContext context) => StreamBuilder<void>(
+    stream: model.changes,
+    builder: (context, _) {
+      final status = model.status(widget.documentId);
+      final active = model.active == widget.documentId;
+      final phase = status?.phase;
+      final label = active
+          ? switch (phase) {
+              OfflinePhase.transferring =>
+                '下载中 ${status!.written} / ${status.size} bytes',
+              OfflinePhase.verifying => '校验中',
+              OfflinePhase.publishing => '保存中',
+              _ => '准备下载',
+            }
+          : switch (phase) {
+              OfflinePhase.completed => '已下载 · 离线可读',
+              OfflinePhase.cancelled => '已取消',
+              OfflinePhase.failed =>
+                '下载失败 · ${switch (status!.error) {
+                  'diskFull' => '磁盘空间不足',
+                  'permissionDenied' => '没有文件写入权限',
+                  'versionChanged' || 'pageMapMismatch' => '文件版本或页面映射已改变',
+                  'invalidRead' || 'invalidLength' => '来源返回的长度不正确',
+                  _ => '读取、写入或校验未完成',
+                }}',
+              OfflinePhase.interrupted => '下载已中断',
+              OfflinePhase.cleanupRequired ||
+              OfflinePhase.deleting => '待清理，请重启后重试',
+              OfflinePhase.quarantined => '下载文件待检查，已保留，可手动删除',
+              OfflinePhase.missing => '下载文件丢失',
+              _ => '尚未下载',
+            };
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(message ?? label),
+            if (active && phase == OfflinePhase.transferring)
+              LinearProgressIndicator(value: status!.written / status.size),
+            Wrap(
+              children: [
+                if (active)
+                  TextButton(
+                    onPressed: () => model.cancel(widget.documentId),
+                    child: const Text('取消下载'),
+                  )
+                else if (phase == OfflinePhase.completed ||
+                    status?.ownsFinal == true)
+                  TextButton(onPressed: remove, child: const Text('删除下载'))
+                else if (phase != OfflinePhase.cleanupRequired &&
+                    phase != OfflinePhase.deleting)
+                  TextButton(
+                    onPressed: download,
+                    child: Text(
+                      status == null || phase == OfflinePhase.deleted
+                          ? '下载到此设备'
+                          : '从头重试',
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
