@@ -14,7 +14,19 @@ abstract interface class DocumentFactory {
   });
 }
 
-final class DefaultDocumentFactory implements DocumentFactory {
+abstract interface class DocumentInspector {
+  /// Ownership transfers on invocation, as with DocumentFactory.open.
+  Future<ComicDocument> inspect({
+    required DocumentId id,
+    required DocumentFormat format,
+    required RandomAccessDataSource source,
+    List<DocumentPage> pageMap = const [],
+    String? expectedFingerprint,
+  });
+}
+
+final class DefaultDocumentFactory
+    implements DocumentFactory, DocumentInspector {
   const DefaultDocumentFactory();
 
   @override
@@ -22,14 +34,29 @@ final class DefaultDocumentFactory implements DocumentFactory {
     required Document document,
     required RandomAccessDataSource source,
     required List<DocumentPage> pageMap,
+  }) => inspect(
+    id: document.id,
+    format: document.format,
+    source: source,
+    pageMap: pageMap,
+    expectedFingerprint: document.fingerprint,
+  );
+
+  @override
+  Future<ComicDocument> inspect({
+    required DocumentId id,
+    required DocumentFormat format,
+    required RandomAccessDataSource source,
+    List<DocumentPage> pageMap = const [],
+    String? expectedFingerprint,
   }) async {
-    switch (document.format) {
+    switch (format) {
       case DocumentFormat.cbz:
         return CbzDocument.openSource(
           source,
-          id: document.id,
+          id: id,
           pageMap: pageMap,
-          expectedFingerprint: document.fingerprint,
+          expectedFingerprint: expectedFingerprint,
         );
       case DocumentFormat.cbr:
       case DocumentFormat.pdf:
@@ -40,7 +67,7 @@ final class DefaultDocumentFactory implements DocumentFactory {
         try {
           await source.close();
         } catch (_) {}
-        throw UnsupportedDocumentFormatException(document.format);
+        throw UnsupportedDocumentFormatException(format);
     }
   }
 }

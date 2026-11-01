@@ -113,6 +113,59 @@ class SqliteLibraryCatalog implements LibraryCatalog {
   }
 
   @override
+  LibraryEntry? findRemote(SourceId sourceId, SourceLocator locator) {
+    final rows = _database.select(
+      'SELECT DISTINCT document_id FROM document_replicas WHERE source_id = ? AND location = ?',
+      [sourceId.value, locator.value],
+    );
+    final ids = rows.map((r) => DocumentId(r['document_id'] as String)).toSet();
+    final matches = entries.where((e) => ids.contains(e.document.id)).toList();
+    if (matches.length > 1 || ids.length > 1)
+      throw const RemoteImportException('ambiguous');
+    if (ids.isNotEmpty && matches.isEmpty)
+      throw const RemoteImportException('ambiguous');
+    return matches.isEmpty ? null : matches.single;
+  }
+
+  @override
+  RemoteImportResult importRemote(
+    RemoteImport data, {
+    required void Function() beforeCommit,
+  }) {
+    data.validate();
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      final existing = findRemote(data.replica.sourceId, data.replica.locator);
+      if (existing != null) {
+        if (existing.document.fingerprint != data.document.fingerprint) {
+          throw const RemoteImportException('versionChanged');
+        }
+        beforeCommit();
+        _database.execute('COMMIT');
+        return RemoteImportResult(existing, created: false);
+      }
+      final series = data.seriesId == null
+          ? Series(
+              id: SeriesId(generateUuidV4()),
+              title: data.newSeriesTitle!.trim(),
+            )
+          : entries
+                .where((e) => e.series.id == data.seriesId)
+                .firstOrNull
+                ?.series;
+      if (series == null) throw const RemoteImportException('seriesMissing');
+      final entry = data.entry(series);
+      _writeEntry(entry, existingSeries: data.seriesId != null);
+      beforeCommit();
+      _database.execute('COMMIT');
+      return RemoteImportResult(entry, created: true);
+    } catch (_) {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  @override
   List<SeriesSummary> get seriesSummaries => summarizeSeries(entries);
 
   @override
@@ -229,6 +282,17 @@ class SqliteLibraryCatalog implements LibraryCatalog {
 
   @override
   void add(LibraryEntry entry) {
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      _writeEntry(entry);
+      _database.execute('COMMIT');
+    } catch (_) {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  void _writeEntry(LibraryEntry entry, {bool existingSeries = false}) {
     final publication = entry.publication;
     final document = entry.document;
     if (document.pageCount < 1) {
@@ -239,8 +303,7 @@ class SqliteLibraryCatalog implements LibraryCatalog {
     final importedAt = document.createdAt.toUtc().toIso8601String();
     final id = publication.id.value;
     final documentId = document.id.value;
-    _database.execute('BEGIN IMMEDIATE');
-    try {
+    if (!existingSeries)
       _database.execute(
         '''INSERT INTO series
         (id, title, author, cover_uri, description, created_at, updated_at)
@@ -257,78 +320,73 @@ class SqliteLibraryCatalog implements LibraryCatalog {
           entry.series.updatedAt.toUtc().toIso8601String(),
         ],
       );
-      _database.execute(
-        '''INSERT INTO publications
+    _database.execute(
+      '''INSERT INTO publications
         (id, series_id, type, title, sort_order, number, release_date, cover_uri)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET series_id=excluded.series_id, type=excluded.type,
           title=excluded.title, sort_order=excluded.sort_order, number=excluded.number,
           release_date=excluded.release_date, cover_uri=excluded.cover_uri''',
-        [
-          id,
-          publication.seriesId.value,
-          publication.type.name,
-          publication.title,
-          publication.sortOrder,
-          publication.number,
-          publication.releaseDate?.toUtc().toIso8601String(),
-          publication.coverUri?.toString(),
-        ],
-      );
-      _database.execute(
-        '''INSERT INTO documents
+      [
+        id,
+        publication.seriesId.value,
+        publication.type.name,
+        publication.title,
+        publication.sortOrder,
+        publication.number,
+        publication.releaseDate?.toUtc().toIso8601String(),
+        publication.coverUri?.toString(),
+      ],
+    );
+    _database.execute(
+      '''INSERT INTO documents
         (id, format, title, page_count, fingerprint, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET format=excluded.format, title=excluded.title,
           page_count=excluded.page_count,
           fingerprint=COALESCE(excluded.fingerprint, documents.fingerprint),
           updated_at=excluded.updated_at''',
-        [
-          documentId,
-          document.format.name,
-          document.title ?? publication.title,
-          document.pageCount,
-          document.fingerprint,
-          importedAt,
-          document.updatedAt.toUtc().toIso8601String(),
-        ],
-      );
-      _database.execute(
-        '''INSERT INTO publication_documents (publication_id, document_id)
+      [
+        documentId,
+        document.format.name,
+        document.title ?? publication.title,
+        document.pageCount,
+        document.fingerprint,
+        importedAt,
+        document.updatedAt.toUtc().toIso8601String(),
+      ],
+    );
+    _database.execute(
+      '''INSERT INTO publication_documents (publication_id, document_id)
         VALUES (?, ?) ON CONFLICT(publication_id, document_id) DO NOTHING''',
-        [id, documentId],
-      );
-      final pages = entry.documentPages.isNotEmpty
-          ? entry.documentPages
-          : document.pages;
-      if (pages.isNotEmpty) {
-        _replaceDocumentPages(DocumentId(documentId), pages);
-      }
-      if (entry.replica case final replica?) {
-        _database.execute(
-          '''INSERT INTO document_replicas
+      [id, documentId],
+    );
+    final pages = entry.documentPages.isNotEmpty
+        ? entry.documentPages
+        : document.pages;
+    if (pages.isNotEmpty) {
+      _replaceDocumentPages(DocumentId(documentId), pages);
+    }
+    if (entry.replica case final replica?) {
+      _database.execute(
+        '''INSERT INTO document_replicas
           (id, document_id, source_id, location, kind, availability, fingerprint, cached_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET location=excluded.location, availability=excluded.availability, updated_at=excluded.updated_at''',
-          [
-            replica.id.value,
-            documentId,
-            replica.sourceId.value,
-            replica.location,
-            replica.kind.name,
-            replica.availability.name,
-            replica.fingerprint,
-            replica.cachedAt?.toUtc().toIso8601String(),
-            replica.updatedAt.toUtc().toIso8601String(),
-          ],
-        );
-      }
-      if (entry.progress case final progress?) updateProgress(progress);
-      _database.execute('COMMIT');
-    } catch (_) {
-      _database.execute('ROLLBACK');
-      rethrow;
+        [
+          replica.id.value,
+          documentId,
+          replica.sourceId.value,
+          replica.location,
+          replica.kind.name,
+          replica.availability.name,
+          replica.fingerprint,
+          replica.cachedAt?.toUtc().toIso8601String(),
+          replica.updatedAt.toUtc().toIso8601String(),
+        ],
+      );
     }
+    if (entry.progress case final progress?) updateProgress(progress);
   }
 
   @override
