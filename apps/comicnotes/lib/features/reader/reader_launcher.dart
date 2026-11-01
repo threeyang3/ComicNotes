@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -89,6 +91,8 @@ class ReaderLauncher {
             handedToReader = true;
             return ComicReaderScreen(
               document: opened,
+              title: entry.series.title,
+              subtitle: entry.publication.title,
               initialPage: page,
               annotations: annotations,
               onRegionCreated: (pageIndex, pageId, region) =>
@@ -129,10 +133,16 @@ class ReaderLauncher {
     PageId pageId,
     NormalizedRect region,
   ) async {
-    final body = await showDialog<String>(
-      context: context,
-      builder: (context) => const _AnnotationBodyDialog(),
-    );
+    final pendingBody = CNNativeGlass.available
+        ? const MethodChannel('comicnotes/note-editor').invokeMethod<String>(
+            'create',
+            {'title': entry.series.title, 'page': pageIndex + 1},
+          )
+        : showDialog<String>(
+            context: context,
+            builder: (context) => const _AnnotationBodyDialog(),
+          );
+    final body = await pendingBody;
     if (body == null || body.trim().isEmpty) return null;
     final now = DateTime.now().toUtc();
     final annotation = Annotation(
@@ -170,27 +180,33 @@ class _AnnotationBodyDialogState extends State<_AnnotationBodyDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Add note'),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    title: const Text(
+      '添加笔记',
+      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+    ),
     content: SizedBox(
       width: 420,
       child: TextField(
         controller: _body,
+        onChanged: (_) => setState(() {}),
         autofocus: true,
-        minLines: 3,
+        style: const TextStyle(fontSize: 14, height: 1.5),
+        minLines: 4,
         maxLines: 8,
-        decoration: const InputDecoration(
-          hintText: 'Write a note about this region',
-        ),
+        decoration: const InputDecoration(hintText: '记录你对这一区域的想法'),
       ),
     ),
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
+        child: const Text('取消'),
       ),
       FilledButton(
-        onPressed: () => Navigator.pop(context, _body.text),
-        child: const Text('Save note'),
+        onPressed: _body.text.trim().isEmpty
+            ? null
+            : () => Navigator.pop(context, _body.text),
+        child: const Text('保存笔记'),
       ),
     ],
   );

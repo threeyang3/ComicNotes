@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:image/image.dart' as img;
@@ -7,6 +8,79 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+    'progress preview reads target without committing until release',
+    (tester) async {
+      await _setViewport(tester);
+      final book = _TestDocument(5);
+      final changed = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(document: book, onPageChanged: changed.add),
+        ),
+      );
+      await tester.pumpAndSettle();
+      var slider = tester.widget<CNPreviewSlider>(find.byType(CNPreviewSlider));
+      await tester.runAsync(() async {
+        for (final page in [2, 3]) {
+          final bytes = await book.readPage(page);
+          await precacheImage(
+            ResizeImage(MemoryImage(bytes), width: 280),
+            tester.element(find.byType(ComicReaderScreen)),
+          );
+        }
+      });
+      slider.onPreview(3);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pumpAndSettle();
+      expect(find.text('第 4 / 5 页'), findsOneWidget);
+      expect(book.readPages, contains(3));
+      expect(changed, isEmpty);
+      expect(find.text('1 / 5'), findsOneWidget);
+      slider.onPreview(null);
+      await tester.pumpAndSettle();
+      expect(find.text('第 4 / 5 页'), findsNothing);
+      slider.onChanged!(2);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pumpAndSettle();
+      expect(changed, isEmpty);
+      slider = tester.widget<CNPreviewSlider>(find.byType(CNPreviewSlider));
+      slider.onChangeEnd!(2);
+      await tester.pumpAndSettle();
+      expect(changed, [2]);
+      expect(find.text('第 3 / 5 页'), findsNothing);
+      expect(find.text('3 / 5'), findsOneWidget);
+    },
+  );
+
+  testWidgets('reader controls follow brightness without changing artwork', (
+    tester,
+  ) async {
+    await _setViewport(tester);
+    final document = _TestDocument(2);
+    for (final brightness in [Brightness.light, Brightness.dark]) {
+      final theme = ThemeData(brightness: brightness);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: ComicReaderScreen(document: document),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final bar = tester.widget<AppBar>(find.byType(AppBar));
+      expect(bar.backgroundColor, Colors.transparent);
+      final ink = bar.foregroundColor!.computeLuminance();
+      expect(
+        ink,
+        brightness == Brightness.light ? lessThan(.1) : greaterThan(.8),
+      );
+      expect(find.byTooltip('阅读布局'), findsOneWidget);
+      expect(find.byType(Image), findsWidgets);
+      expect(tester.takeException(), isNull);
+    }
+    expect(document.readPages.where((page) => page == 0).length, 1);
+  });
+
   testWidgets('double page mode keeps the cover alone and pairs later pages', (
     tester,
   ) async {
@@ -17,10 +91,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await _choose(tester, 'Double page');
+    await _choose(tester, '双页');
     expect(find.text('1 / 4'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Next page'));
+    await tester.tap(find.byTooltip('下一页'));
     await tester.pumpAndSettle();
     expect(find.text('2-3 / 4'), findsOneWidget);
     expect(document.readPages, containsAll([0, 1, 2]));
@@ -36,10 +110,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await _choose(tester, 'Double page');
-    await _choose(tester, 'Right to left');
+    await _choose(tester, '双页');
+    await _choose(tester, '从右向左');
 
-    await tester.tap(find.byTooltip('Next page'));
+    await tester.tap(find.byTooltip('下一页'));
     await tester.pumpAndSettle();
     expect(find.text('2-3 / 4'), findsOneWidget);
   });
@@ -53,16 +127,16 @@ void main() {
       MaterialApp(home: ComicReaderScreen(document: document)),
     );
     await tester.pumpAndSettle();
-    await _choose(tester, 'Vertical paging');
+    await _choose(tester, '垂直翻页');
 
     await tester.drag(find.byType(PageView), const Offset(0, -500));
     await tester.pumpAndSettle();
     expect(find.text('2 / 3'), findsOneWidget);
 
-    await _choose(tester, 'Split wide pages');
+    await _choose(tester, '宽页分半阅读');
     expect(find.text('2a / 3'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
-    await tester.tap(find.byTooltip('Next page'));
+    await tester.tap(find.byTooltip('下一页'));
     await tester.pumpAndSettle();
     expect(find.text('2b / 3'), findsOneWidget);
   });
@@ -80,7 +154,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await _choose(tester, 'Vertical continuous');
+    await _choose(tester, '连续滚动');
 
     expect(find.byType(ListView), findsOneWidget);
     expect(document.readPages, contains(0));
@@ -99,20 +173,20 @@ void main() {
       MaterialApp(home: ComicReaderScreen(document: document)),
     );
     await tester.pumpAndSettle();
-    await _choose(tester, 'Split wide pages');
+    await _choose(tester, '宽页分半阅读');
     await tester.pumpAndSettle();
 
     expect(find.text('1a / 3'), findsOneWidget);
-    await tester.tap(find.byTooltip('Next page'));
+    await tester.tap(find.byTooltip('下一页'));
     await tester.pumpAndSettle();
     expect(find.text('1b / 3'), findsOneWidget);
-    await tester.tap(find.byTooltip('Next page'));
+    await tester.tap(find.byTooltip('下一页'));
     await tester.pumpAndSettle();
     expect(find.text('2a / 3'), findsOneWidget);
-    await tester.tap(find.byTooltip('Previous page'));
+    await tester.tap(find.byTooltip('上一页'));
     await tester.pumpAndSettle();
     expect(find.text('1b / 3'), findsOneWidget);
-    await tester.tap(find.byTooltip('Previous page'));
+    await tester.tap(find.byTooltip('上一页'));
     await tester.pumpAndSettle();
     expect(find.text('1a / 3'), findsOneWidget);
   });
@@ -137,7 +211,7 @@ Future<void> _choose(WidgetTester tester, String label) async {
     }
   });
   await tester.pump();
-  await tester.tap(find.byTooltip('Reading layout'));
+  await tester.tap(find.byTooltip('阅读布局'));
   await tester.pumpAndSettle();
   await tester.ensureVisible(find.text(label));
   await tester.tap(find.text(label), warnIfMissed: false);

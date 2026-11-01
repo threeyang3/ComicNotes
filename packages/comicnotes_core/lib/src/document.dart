@@ -1,7 +1,16 @@
 import 'ids.dart';
 import 'source_locator.dart';
 
-enum DocumentFormat { cbz, cbr, pdf, epub, folder, imageSequence, remotePages }
+enum DocumentFormat {
+  cbz,
+  cbr,
+  pdf,
+  epub,
+  folder,
+  imageSequence,
+  remotePages,
+  mobi,
+}
 
 enum PublicationType { volume, chapter, special, fanbook, artbook, other }
 

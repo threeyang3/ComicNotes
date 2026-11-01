@@ -1,3 +1,4 @@
+import '../features/documents/local_document_factory.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import '../features/sources/sources_controller.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -45,6 +46,7 @@ class ComicNotesApp extends StatelessWidget {
           .whereType<DocumentReplica>(),
     );
     return OpenDocumentUseCase(
+      factory: const LocalDocumentFactory(),
       documents: store,
       replicas: store,
       pageMaps: catalog,
@@ -54,9 +56,11 @@ class ComicNotesApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'ComicNotes',
+    title: '漫笺',
     debugShowCheckedModeBanner: false,
-    theme: CNTheme.dark(),
+    theme: CNTheme.light(),
+    darkTheme: CNTheme.dark(),
+    themeMode: ThemeMode.system,
     home: Builder(
       builder: (context) => LibraryScreen(
         onAccounts: accounts == null

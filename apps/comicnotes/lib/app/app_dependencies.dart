@@ -1,3 +1,4 @@
+import '../features/documents/local_document_factory.dart';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:comicnotes_documents/comicnotes_documents.dart';
@@ -91,6 +92,7 @@ Future<AppDependencies> openAppDependencies() async {
     documentsDirectory: p.join(directory.path, 'documents'),
     database: database,
     openDocument: OpenDocumentUseCase(
+      factory: const LocalDocumentFactory(),
       documents: documents,
       replicas: documents,
       pageMaps: catalog,

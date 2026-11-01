@@ -7,6 +7,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:path/path.dart' as p;
+import 'package:xml/xml.dart';
 
 import 'comic_document.dart';
 
@@ -16,14 +17,17 @@ import 'comic_document.dart';
 /// page data is read from disk when [readPage] is called, which keeps large
 /// archives from occupying memory merely because they are displayed in the
 /// library.
-class CbzDocument implements ComicDocument {
+class CbzDocument implements ComicDocument, ComicPresentation {
   CbzDocument._({
     required RandomAccessDataSource source,
     required this.id,
     required this.fingerprint,
+    required this.rightToLeft,
+    required int coverIndex,
     required List<_ZipEntry> pageEntries,
     required List<PageId> pageIds,
   }) : _source = source,
+       _coverIndex = coverIndex,
        _pageEntries = List.unmodifiable(pageEntries),
        _pages = List.unmodifiable([
          for (var index = 0; index < pageEntries.length; index++)
@@ -37,6 +41,11 @@ class CbzDocument implements ComicDocument {
        ]);
 
   final RandomAccessDataSource _source;
+  final int _coverIndex;
+  @override
+  final bool rightToLeft;
+  @override
+  Future<Uint8List> readCover() => readPage(_coverIndex);
   @override
   final DocumentId id;
   @override
@@ -133,10 +142,13 @@ class CbzDocument implements ComicDocument {
         final key = _pageMatchSignature(page.locator, duplicateOccurrence).key;
         pageIds.add(persisted[key] ?? PageId(generateUuidV4()));
       }
+      final presentation = await _presentation(source, entries, pages.length);
       return CbzDocument._(
         source: source,
         id: id,
         fingerprint: actualFingerprint,
+        coverIndex: presentation.$1,
+        rightToLeft: presentation.$2,
         pageEntries: pages,
         pageIds: pageIds,
       );
@@ -146,6 +158,47 @@ class CbzDocument implements ComicDocument {
       } catch (_) {}
       if (error is SourceException || error is ComicDocumentException) rethrow;
       throw ComicDocumentException('Could not read CBZ archive: $error');
+    }
+  }
+
+  // ComicInfo affects presentation only: do not change established fingerprints
+  // or page IDs when adding metadata support to an existing library.
+  static Future<(int, bool)> _presentation(
+    RandomAccessDataSource source,
+    List<_ZipEntry> entries,
+    int count,
+  ) async {
+    final candidates = entries
+        .where(
+          (entry) =>
+              !entry.isDirectory &&
+              !entry.isSymbolicLink &&
+              entry.name.toLowerCase() == 'comicinfo.xml' &&
+              entry.uncompressedSize <= 1024 * 1024,
+        )
+        .toList();
+    if (candidates.length != 1) return (0, false);
+    try {
+      final xml = XmlDocument.parse(
+        utf8.decode(await _readZipEntry(source, candidates.single)),
+      );
+      var cover = 0;
+      for (final page in xml.findAllElements('Page')) {
+        if (page.getAttribute('Type') != 'FrontCover') continue;
+        final index = int.tryParse(page.getAttribute('Image') ?? '');
+        if (index != null && index >= 0 && index < count) {
+          cover = index;
+          break;
+        }
+      }
+      final rtl = xml
+          .findAllElements('Manga')
+          .any((element) => element.innerText.trim() == 'YesAndRightToLeft');
+      return (cover, rtl);
+    } on SourceException {
+      rethrow;
+    } catch (_) {
+      return (0, false);
     }
   }
 
@@ -214,25 +267,27 @@ class CbzDocument implements ComicDocument {
   }
 
   Future<Uint8List> _readPage(int index) async {
-    final entry = _pageEntries[index];
+    return _readZipEntry(_source, _pageEntries[index]);
+  }
+
+  static Future<Uint8List> _readZipEntry(
+    RandomAccessDataSource source,
+    _ZipEntry entry,
+  ) async {
     try {
       if ((entry.flags & 1) != 0) {
         throw const ComicDocumentException(
           'Encrypted CBZ entries are unsupported',
         );
       }
-      final localHeader = await _readExact(
-        _source,
-        entry.localHeaderOffset,
-        30,
-      );
+      final localHeader = await _readExact(source, entry.localHeaderOffset, 30);
       if (_u32(localHeader, 0) != _localFileHeaderSignature) {
         throw const ComicDocumentException('Invalid CBZ local file header');
       }
       final nameLength = _u16(localHeader, 26);
       final extraLength = _u16(localHeader, 28);
       final compressed = await _readExact(
-        _source,
+        source,
         entry.localHeaderOffset + 30 + nameLength + extraLength,
         entry.compressedSize,
       );
@@ -601,4 +656,66 @@ class _Zip64Values {
   final int uncompressedSize;
   final int compressedSize;
   final int localHeaderOffset;
+}
+
+/// Internal ZIP resource access shared by EPUB and the established CBZ parser.
+/// No extraction to disk and no eager decompression of image resources.
+class ZipResourceArchive {
+  ZipResourceArchive._(this._source, this._entries);
+  final RandomAccessDataSource _source;
+  final Map<String, _ZipEntry> _entries;
+  Future<void> _queue = Future.value();
+  bool _closed = false;
+
+  static Future<ZipResourceArchive> open(RandomAccessDataSource source) async {
+    try {
+      final entries = await CbzDocument._readEntries(source);
+      final map = <String, _ZipEntry>{};
+      for (final entry in entries) {
+        if (entry.isDirectory || entry.isSymbolicLink) continue;
+        if (map.containsKey(entry.name)) {
+          throw const ComicDocumentException('EPUB 包含重复资源路径。');
+        }
+        entry.locator = SourcePageLocator(
+          entryName: entry.name,
+          entryOccurrence: 0,
+          archiveOrder: entry.archiveOrder,
+          uncompressedSize: entry.uncompressedSize,
+          crc32: entry.crc32,
+        );
+        map[entry.name] = entry;
+      }
+      return ZipResourceArchive._(source, map);
+    } catch (_) {
+      await source.close();
+      rethrow;
+    }
+  }
+
+  SourcePageLocator locator(String path) {
+    final entry = _entries[path];
+    if (entry == null) throw ComicDocumentException('EPUB 缺少资源：$path');
+    return entry.locator;
+  }
+
+  bool contains(String path) => _entries.containsKey(path);
+  Future<Uint8List> read(String path, {int maxBytes = 256 * 1024 * 1024}) {
+    if (_closed) throw StateError('Archive is closed');
+    final entry = _entries[path];
+    if (entry == null || entry.uncompressedSize > maxBytes) {
+      throw ComicDocumentException('EPUB 资源缺失或过大：$path');
+    }
+    final operation = _queue.then(
+      (_) => CbzDocument._readZipEntry(_source, entry),
+    );
+    _queue = operation.then<void>((_) {}, onError: (_) {});
+    return operation;
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    await _queue;
+    await _source.close();
+  }
 }

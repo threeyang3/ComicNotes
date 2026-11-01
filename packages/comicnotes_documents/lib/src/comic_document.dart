@@ -61,3 +61,18 @@ class ComicDocumentFingerprintMismatch extends ComicDocumentException {
   final String expected;
   final String actual;
 }
+
+/// Optional presentation hints; identity and reading pages remain independent
+/// of a dedicated cover resource.
+abstract interface class ComicPresentation {
+  bool get rightToLeft;
+  Future<Uint8List> readCover();
+}
+
+extension ComicPresentationAccess on ComicDocument {
+  bool get prefersRightToLeft =>
+      this is ComicPresentation && (this as ComicPresentation).rightToLeft;
+  Future<Uint8List> coverBytes() => this is ComicPresentation
+      ? (this as ComicPresentation).readCover()
+      : readPage(0);
+}

@@ -1,3 +1,4 @@
+import '../library/import_title.dart';
 import 'package:flutter/material.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
@@ -38,7 +39,9 @@ class _SourcesScreenState extends State<SourcesScreen> {
       builder: (_) => _AddRemoteDialog(
         entry: entry,
         catalog: model.catalog,
-        suggestedSeries: model.path.last.name,
+        suggestedSeries: ImportTitle.parse(entry.name).number == null
+            ? model.path.last.name
+            : ImportTitle.parse(entry.name).series,
       ),
     );
     if (draft == null ||
@@ -69,7 +72,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         CNToolbar(
-          title: 'Sources',
+          title: '网盘来源',
           subtitle: '远程来源',
           actions: [
             IconButton(
@@ -78,7 +81,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
               icon: const Icon(Icons.manage_accounts),
             ),
             IconButton(
-              tooltip: 'Refresh directory',
+              tooltip: '刷新目录',
               onPressed: model.selected == null
                   ? null
                   : () {

@@ -236,7 +236,7 @@ class AccountController extends AccountModel {
     cancel();
     try {
       await accounts.disconnect(SourceId(sourceId));
-      _status = '已从 ComicNotes 本地断开，资料保留';
+      _status = '已从漫笺本地断开，资料保留';
     } on AccountException catch (e) {
       _status = _problem(e.problem)!;
     } catch (_) {

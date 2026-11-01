@@ -8,9 +8,11 @@ class OfflineActions extends StatefulWidget {
     super.key,
     required this.coordinator,
     required this.documentId,
+    this.compact = false,
   });
   final OfflineCoordinator coordinator;
   final DocumentId documentId;
+  final bool compact;
   @override
   State<OfflineActions> createState() => _OfflineActionsState();
 }
@@ -102,6 +104,21 @@ class _OfflineActionsState extends State<OfflineActions> {
     builder: (context, _) {
       final status = model.status(widget.documentId);
       final active = model.active == widget.documentId;
+      final local = model.replicas
+          .replicasForDocument(widget.documentId)
+          .any(
+            (replica) =>
+                replica.kind != DocumentReplicaKind.remote &&
+                replica.availability == DocumentAvailability.available,
+          );
+      if (local && status == null) {
+        return Padding(
+          padding: widget.compact
+              ? EdgeInsets.zero
+              : const EdgeInsets.symmetric(horizontal: 28, vertical: 8),
+          child: const Text('已在此设备 · 离线可读'),
+        );
+      }
       final phase = status?.phase;
       final label = active
           ? switch (phase) {
@@ -130,7 +147,9 @@ class _OfflineActionsState extends State<OfflineActions> {
               _ => '尚未下载',
             };
       return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 8),
+        padding: widget.compact
+            ? EdgeInsets.zero
+            : const EdgeInsets.symmetric(horizontal: 28, vertical: 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

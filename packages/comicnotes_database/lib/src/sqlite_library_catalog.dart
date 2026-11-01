@@ -281,6 +281,55 @@ class SqliteLibraryCatalog implements LibraryCatalog {
   ];
 
   @override
+  void saveSeries(Series series) {
+    if (series.title.trim().isEmpty)
+      throw ArgumentError('Series title required');
+    _database.execute(
+      'UPDATE series SET title=?, author=?, description=?, updated_at=? WHERE id=?',
+      [
+        series.title.trim(),
+        series.author,
+        series.description,
+        series.updatedAt.toUtc().toIso8601String(),
+        series.id.value,
+      ],
+    );
+  }
+
+  @override
+  void movePublication(PublicationId publicationId, Series target) {
+    if (target.title.trim().isEmpty)
+      throw ArgumentError('Series title required');
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      if (_database.select('SELECT id FROM publications WHERE id=?', [
+        publicationId.value,
+      ]).isEmpty) {
+        throw StateError('Publication missing');
+      }
+      _database.execute(
+        'INSERT OR IGNORE INTO series (id,title,author,description,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+        [
+          target.id.value,
+          target.title.trim(),
+          target.author,
+          target.description,
+          target.createdAt.toUtc().toIso8601String(),
+          target.updatedAt.toUtc().toIso8601String(),
+        ],
+      );
+      _database.execute('UPDATE publications SET series_id=? WHERE id=?', [
+        target.id.value,
+        publicationId.value,
+      ]);
+      _database.execute('COMMIT');
+    } catch (_) {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  @override
   void add(LibraryEntry entry) {
     _database.execute('BEGIN IMMEDIATE');
     try {
