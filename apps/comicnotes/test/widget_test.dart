@@ -13,9 +13,72 @@ import 'package:image/image.dart' as img;
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  testWidgets(
+    'two named volumes share a series and retain independent identities',
+    (tester) async {
+      final database = sqlite3.openInMemory();
+      addTearDown(database.dispose);
+      final catalog = SqliteLibraryCatalog(database);
+      var volume = 1;
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: catalog,
+          documentsDirectory: '/managed',
+          selectCbzPath: () async => '/fixtures/我内心的糟糕念头（台版）第0${volume++}卷.cbz',
+          importCbz: (source, managed, id) async => ImportedComicDocument(
+            document: _TestDocument(source, id: id),
+            replicaLocation: '$managed/${id.value}.cbz',
+          ),
+          openDocument: (id) async => _TestDocument('synthetic', id: id),
+        ),
+      );
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(find.byTooltip('导入漫画'));
+        await tester.pumpAndSettle();
+      }
+      final entries = catalog.entries;
+      expect(entries, hasLength(2));
+      expect(entries.map((e) => e.series.id).toSet(), hasLength(1));
+      expect(entries.map((e) => e.document.id).toSet(), hasLength(2));
+      expect(entries.map((e) => e.publication.number).toSet(), {1, 2});
+      expect(entries.first.series.title, '我内心的糟糕念头');
+      expect(entries.map((e) => e.publication.title).toSet(), {
+        '台版 · 第 1 卷',
+        '台版 · 第 2 卷',
+      });
+      expect(catalog.seriesSummaries.single.publicationCount, 2);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'library follows system brightness without recreating its catalog',
+    (tester) async {
+      final catalog = MemoryLibraryCatalog();
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      final sidebar = find.byType(CNSidebar);
+      expect(Theme.of(tester.element(sidebar)).brightness, Brightness.light);
+      expect(
+        CNPalette.of(tester.element(sidebar)).textPrimary.computeLuminance(),
+        lessThan(.1),
+      );
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+      await tester.pumpAndSettle();
+      expect(Theme.of(tester.element(sidebar)).brightness, Brightness.dark);
+      expect(
+        CNPalette.of(tester.element(sidebar)).textPrimary.computeLuminance(),
+        greaterThan(.8),
+      );
+      expect(catalog.entries, isEmpty);
+    },
+  );
+
   testWidgets('shows an empty library before the first import', (tester) async {
     await tester.pumpWidget(ComicNotesApp(catalog: MemoryLibraryCatalog()));
-    expect(find.text('Your reading shelf starts here'), findsOneWidget);
+    expect(find.text('把喜欢的漫画放进书库'), findsOneWidget);
   });
 
   testWidgets('shows one series poster with its publications in detail', (
@@ -101,9 +164,9 @@ void main() {
     expect(find.text('Volume 1'), findsOneWidget);
     expect(find.text('Volume 2'), findsOneWidget);
     expect(find.text('Volume 1 Japanese edition'), findsOneWidget);
-    expect(find.text('Continue Volume 2'), findsOneWidget);
+    expect(find.text('继续阅读'), findsOneWidget);
 
-    await tester.tap(find.text('Continue Volume 2'));
+    await tester.tap(find.text('继续阅读'));
     await tester.pumpAndSettle();
     await tester.pump();
     // Stable PageId wins over the stale persisted index.
@@ -112,7 +175,7 @@ void main() {
       Theme.of(
         tester.element(find.byType(ComicReaderScreen)),
       ).colorScheme.primary,
-      CNColors.accent,
+      CNTheme.light().colorScheme.primary,
     );
   });
 
@@ -145,14 +208,14 @@ void main() {
         ),
     ]);
     await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-    await tester.tap(find.text('New shelf'));
+    await tester.tap(find.text('新建书架'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField), 'Favorites');
-    await tester.tap(find.text('Create'));
+    await tester.tap(find.text('创建'));
     await tester.pumpAndSettle();
     expect(catalog.shelves.single.title, 'Favorites');
 
-    await tester.tap(find.text('All titles'));
+    await tester.tap(find.text('全部'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Shelf Series'));
     await tester.pumpAndSettle();
@@ -163,7 +226,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Shelf Series'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Delete shelf'));
+    await tester.tap(find.byTooltip('删除书架'));
     await tester.pumpAndSettle();
     expect(catalog.shelves, isEmpty);
   });
@@ -174,16 +237,18 @@ void main() {
     final catalog = MemoryLibraryCatalog();
     await tester.pumpWidget(ComicNotesApp(catalog: catalog));
 
-    await tester.tap(find.widgetWithText(FilledButton, 'Add publication'));
+    await tester.tap(find.byTooltip('书库选项'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('手动添加条目…'));
     await tester.pump();
     await tester.enterText(find.byType(TextFormField).at(0), 'Blue Period');
     await tester.enterText(find.byType(TextFormField).at(1), 'Volume 1');
     await tester.enterText(find.byType(TextFormField).at(3), '180');
-    await tester.tap(find.text('Add to library'));
+    await tester.tap(find.text('添加到书库'));
     await tester.pumpAndSettle();
 
     expect(catalog.entries.single.series.title, 'Blue Period');
-    expect(find.text('1 publication · 1 unread'), findsOneWidget);
+    expect(find.text('1 卷 · 未读'), findsOneWidget);
     await tester.tap(find.text('Blue Period').first);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, 'Volume 1'));
@@ -295,7 +360,7 @@ void main() {
       ),
     );
 
-    await tester.tap(find.widgetWithText(OutlinedButton, 'Import CBZ'));
+    await tester.tap(find.widgetWithText(FilledButton, '导入漫画'));
     await tester.pump();
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 250)),
@@ -307,7 +372,7 @@ void main() {
     final entry = catalog.entries.single;
     expect(entry.document.pageCount, 2);
     expect(entry.replica?.location, isNot(cbzPath));
-    expect(find.text('2 pages · unread'), findsOneWidget);
+    expect(find.text('1 卷 · 未读'), findsOneWidget);
 
     await tester.tap(find.text('sample').first);
     await tester.pumpAndSettle();
@@ -321,7 +386,7 @@ void main() {
     expect(find.text('1 / 2'), findsOneWidget);
     final nextButton = tester.widget<IconButton>(
       find.byWidgetPredicate(
-        (widget) => widget is IconButton && widget.tooltip == 'Next page',
+        (widget) => widget is IconButton && widget.tooltip == '下一页',
       ),
     );
     nextButton.onPressed!.call();
@@ -334,9 +399,9 @@ void main() {
     expect(catalog.entries.single.progress?.pageIndex, 1);
     await tester.pageBack();
     await tester.pump();
-    expect(find.text('Page 2 of 2'), findsOneWidget);
+    expect(find.text('1 卷 · 已读 100%'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Import CBZ'));
+    await tester.tap(find.byTooltip('导入漫画'));
     await tester.pump();
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 250)),
@@ -383,7 +448,7 @@ void main() {
       ),
     );
 
-    await tester.tap(find.widgetWithText(OutlinedButton, 'Import CBZ'));
+    await tester.tap(find.widgetWithText(FilledButton, '导入漫画'));
     await tester.pump();
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 250)),
@@ -402,9 +467,7 @@ void main() {
 
     final noteModeButton = tester.widget<IconButton>(
       find.byWidgetPredicate(
-        (widget) =>
-            widget is IconButton &&
-            widget.tooltip == 'Select a region for a note',
+        (widget) => widget is IconButton && widget.tooltip == '选择区域添加批注',
       ),
     );
     noteModeButton.onPressed!.call();
@@ -419,9 +482,9 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('Add note'), findsOneWidget);
+    expect(find.text('添加笔记'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'Character reveal');
-    await tester.tap(find.text('Save note'));
+    await tester.tap(find.text('保存笔记'));
     await tester.pump();
     await noteFuture;
 

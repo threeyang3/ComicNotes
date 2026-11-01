@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -39,6 +40,60 @@ void main() {
       '10.png',
     ]);
     expect(await document.readPage(1), [2, 2]);
+  });
+
+  test(
+    'ComicInfo selects front cover and RTL without changing page identity',
+    () async {
+      final original = await CbzDocument.open(
+        sourcePath,
+        id: const DocumentId('metadata'),
+      );
+      final fingerprint = original.fingerprint;
+      final pages = original.documentPages;
+      await original.close();
+      final archive = ZipDecoder().decodeBytes(
+        await File(sourcePath).readAsBytes(),
+      );
+      archive.addFile(
+        ArchiveFile.bytes(
+          'ComicInfo.xml',
+          utf8.encode(
+            '<ComicInfo><Manga>YesAndRightToLeft</Manga><Pages><Page Image="1" Type="FrontCover"/></Pages></ComicInfo>',
+          ),
+        ),
+      );
+      await File(sourcePath).writeAsBytes(ZipEncoder().encode(archive));
+      final reopened = await CbzDocument.open(
+        sourcePath,
+        id: const DocumentId('metadata'),
+        expectedFingerprint: fingerprint,
+        pageMap: pages,
+      );
+      addTearDown(reopened.close);
+      expect(await reopened.coverBytes(), [2, 2]);
+      expect(reopened.prefersRightToLeft, isTrue);
+      expect(reopened.documentPages.map((p) => p.id), pages.map((p) => p.id));
+      expect(await reopened.readPage(0), [1, 1]);
+    },
+  );
+
+  test('broken or out-of-range ComicInfo falls back to the first page', () async {
+    for (final metadata in [
+      '<broken',
+      '<ComicInfo><Pages><Page Image="99" Type="FrontCover"/></Pages></ComicInfo>',
+    ]) {
+      final archive = Archive()
+        ..addFile(ArchiveFile.bytes('1.jpg', [1, 1]))
+        ..addFile(ArchiveFile.bytes('ComicInfo.xml', utf8.encode(metadata)));
+      await File(sourcePath).writeAsBytes(ZipEncoder().encode(archive));
+      final document = await CbzDocument.open(
+        sourcePath,
+        id: const DocumentId('fallback'),
+      );
+      expect(await document.coverBytes(), [1, 1]);
+      await document.close();
+    }
   });
 
   test('copies a validated CBZ into managed storage', () async {

@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/widgets.dart';
 
 import 'app/app_dependencies.dart';
@@ -7,6 +8,7 @@ export 'app/comicnotes_app.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await CNNativeGlass.initialize();
   final dependencies = await openAppDependencies();
   runApp(
     ComicNotesApp(

@@ -59,7 +59,7 @@ SourcesController controller(
 );
 
 Future<void> startAdd(WidgetTester tester) async {
-  await tester.tap(find.text('Sources'));
+  await tester.tap(find.text('网盘来源'));
   await tester.pumpAndSettle();
   await tester.tap(find.text('Synthetic · 可浏览'));
   await tester.pumpAndSettle();
@@ -109,7 +109,7 @@ void main() {
       expect((committed ? afterCommit.reached : reached).isCompleted, isTrue);
       expect(catalog.entries.length, committed ? 1 : 0);
       expect(remote.closes, 1);
-      await tester.tap(find.text('All titles'));
+      await tester.tap(find.text('全部'));
       // No pump: the old Sources subtree is still mounted after sidebar intent.
       expect(find.byType(SourcesScreen), findsOneWidget);
       (committed ? afterCommit.release : release).complete();
@@ -192,7 +192,7 @@ void main() {
             b.document.id,
           );
         } else {
-          await tester.tap(find.text('Sources'));
+          await tester.tap(find.text('网盘来源'));
           await tester.pumpAndSettle();
         }
         final before = remote.closes;

@@ -12,6 +12,8 @@ abstract interface class LibraryCatalog {
   List<SeriesSummary> get seriesSummaries;
   DocumentId allocateDocumentId();
   void add(LibraryEntry entry);
+  void saveSeries(Series series);
+  void movePublication(PublicationId publicationId, Series target);
   void saveDocumentPages(DocumentId documentId, Iterable<DocumentPage> pages);
   List<DocumentPage> pagesForDocument(DocumentId documentId);
   void updateProgress(DocumentProgress progress);
@@ -100,6 +102,52 @@ class MemoryLibraryCatalog implements LibraryCatalog {
     _entries.add(entry);
     if (entry.documentPages.isNotEmpty) {
       saveDocumentPages(entry.document.id, entry.documentPages);
+    }
+  }
+
+  @override
+  void saveSeries(Series series) {
+    if (series.title.trim().isEmpty)
+      throw ArgumentError('Series title required');
+    for (var i = 0; i < _entries.length; i++) {
+      final e = _entries[i];
+      if (e.series.id == series.id)
+        _entries[i] = LibraryEntry(
+          series: series,
+          publication: e.publication,
+          document: e.document,
+          documentPages: e.documentPages,
+          progress: e.progress,
+          replica: e.replica,
+        );
+    }
+  }
+
+  @override
+  void movePublication(PublicationId publicationId, Series target) {
+    if (target.title.trim().isEmpty)
+      throw ArgumentError('Series title required');
+    for (var i = 0; i < _entries.length; i++) {
+      final e = _entries[i];
+      if (e.publication.id != publicationId) continue;
+      final p = e.publication;
+      _entries[i] = LibraryEntry(
+        series: target,
+        publication: Publication(
+          id: p.id,
+          seriesId: target.id,
+          title: p.title,
+          type: p.type,
+          number: p.number,
+          sortOrder: p.sortOrder,
+          releaseDate: p.releaseDate,
+          coverUri: p.coverUri,
+        ),
+        document: e.document,
+        documentPages: e.documentPages,
+        progress: e.progress,
+        replica: e.replica,
+      );
     }
   }
 

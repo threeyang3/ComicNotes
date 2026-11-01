@@ -89,6 +89,7 @@ class ReaderLauncher {
             handedToReader = true;
             return ComicReaderScreen(
               document: opened,
+              title: entry.series.title,
               initialPage: page,
               annotations: annotations,
               onRegionCreated: (pageIndex, pageId, region) =>
@@ -170,7 +171,7 @@ class _AnnotationBodyDialogState extends State<_AnnotationBodyDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Add note'),
+    title: const Text('添加笔记'),
     content: SizedBox(
       width: 420,
       child: TextField(
@@ -178,19 +179,17 @@ class _AnnotationBodyDialogState extends State<_AnnotationBodyDialog> {
         autofocus: true,
         minLines: 3,
         maxLines: 8,
-        decoration: const InputDecoration(
-          hintText: 'Write a note about this region',
-        ),
+        decoration: const InputDecoration(hintText: '记录你对这一区域的想法'),
       ),
     ),
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
+        child: const Text('取消'),
       ),
       FilledButton(
         onPressed: () => Navigator.pop(context, _body.text),
-        child: const Text('Save note'),
+        child: const Text('保存笔记'),
       ),
     ],
   );

@@ -1,0 +1,203 @@
+import 'package:flutter/services.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/material.dart';
+
+Future<bool> editSeries(
+  BuildContext context,
+  LibraryCatalog catalog,
+  Series series,
+) async {
+  if (CNNativeGlass.available) {
+    final values = await const MethodChannel('comicnotes/series-editor')
+        .invokeMapMethod<String, dynamic>('edit', {
+          'name': series.title,
+          'author': series.author ?? '',
+          'description': series.description ?? '',
+        });
+    if (values == null || !context.mounted) return false;
+    catalog.saveSeries(
+      Series(
+        id: series.id,
+        title: values['name'] as String,
+        author: values['author'] as String?,
+        description: values['description'] as String?,
+        sortTitle: series.sortTitle,
+        originalTitle: series.originalTitle,
+        coverUri: series.coverUri,
+        createdAt: series.createdAt,
+      ),
+    );
+    return true;
+  }
+  final name = TextEditingController(text: series.title);
+  final author = TextEditingController(text: series.author);
+  final description = TextEditingController(text: series.description);
+  final form = GlobalKey<FormState>();
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('编辑系列'),
+      content: SizedBox(
+        width: 420,
+        child: Form(
+          key: form,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: name,
+                autofocus: true,
+                decoration: const InputDecoration(labelText: '系列名称'),
+                validator: (v) =>
+                    v == null || v.trim().isEmpty ? '请输入系列名称' : null,
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                controller: author,
+                decoration: const InputDecoration(labelText: '作者（可选）'),
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                controller: description,
+                minLines: 3,
+                maxLines: 5,
+                decoration: const InputDecoration(labelText: '简介（可选）'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (!form.currentState!.validate()) return;
+            catalog.saveSeries(
+              Series(
+                id: series.id,
+                title: name.text.trim(),
+                author: author.text.trim().isEmpty ? null : author.text.trim(),
+                description: description.text.trim().isEmpty
+                    ? null
+                    : description.text.trim(),
+                sortTitle: series.sortTitle,
+                originalTitle: series.originalTitle,
+                coverUri: series.coverUri,
+                createdAt: series.createdAt,
+              ),
+            );
+            Navigator.pop(context, true);
+          },
+          child: const Text('保存'),
+        ),
+      ],
+    ),
+  );
+  // Wait for the dialog's reverse animation before disposing field controllers.
+  await Future<void>.delayed(const Duration(milliseconds: 250));
+  name.dispose();
+  author.dispose();
+  description.dispose();
+  return saved ?? false;
+}
+
+Future<bool> moveToSeries(
+  BuildContext context,
+  LibraryCatalog catalog,
+  LibraryEntry entry,
+) async {
+  final choices = catalog.seriesSummaries.map((s) => s.series).toList();
+  if (CNNativeGlass.available) {
+    final values = await const MethodChannel('comicnotes/series-editor')
+        .invokeMapMethod<String, dynamic>('move', {
+          'current': entry.series.id.value,
+          'title': entry.publication.title,
+          'series': [
+            for (final series in choices)
+              {'id': series.id.value, 'title': series.title},
+          ],
+        });
+    if (values == null || !context.mounted) return false;
+    final id = values['id'] as String;
+    final target = id.isEmpty
+        ? Series(
+            id: SeriesId(generateUuidV4()),
+            title: values['name'] as String,
+          )
+        : choices.firstWhere((s) => s.id.value == id);
+    catalog.movePublication(entry.publication.id, target);
+    return true;
+  }
+  var selected = entry.series.id.value;
+  final name = TextEditingController();
+  final form = GlobalKey<FormState>();
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setState) => AlertDialog(
+        title: const Text('更改所属系列'),
+        content: SizedBox(
+          width: 420,
+          child: Form(
+            key: form,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(entry.publication.title),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<String>(
+                  initialValue: selected,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: '系列'),
+                  items: [
+                    for (final s in choices)
+                      DropdownMenuItem(value: s.id.value, child: Text(s.title)),
+                    const DropdownMenuItem(value: '', child: Text('新建系列…')),
+                  ],
+                  onChanged: (value) => setState(() => selected = value!),
+                ),
+                if (selected.isEmpty) ...[
+                  const SizedBox(height: 14),
+                  TextFormField(
+                    controller: name,
+                    decoration: const InputDecoration(labelText: '新系列名称'),
+                    validator: (v) =>
+                        v == null || v.trim().isEmpty ? '请输入系列名称' : null,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (!form.currentState!.validate()) return;
+              final target = selected.isEmpty
+                  ? Series(
+                      id: SeriesId(generateUuidV4()),
+                      title: name.text.trim(),
+                    )
+                  : choices.firstWhere((s) => s.id.value == selected);
+              catalog.movePublication(entry.publication.id, target);
+              Navigator.pop(context, true);
+            },
+            child: const Text('移动'),
+          ),
+        ],
+      ),
+    ),
+  );
+  await Future<void>.delayed(const Duration(milliseconds: 250));
+  name.dispose();
+  return saved ?? false;
+}

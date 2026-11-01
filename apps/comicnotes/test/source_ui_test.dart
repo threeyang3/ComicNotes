@@ -62,7 +62,7 @@ void main() {
       await tester.pumpWidget(
         ComicNotesApp(catalog: catalog, sources: sources),
       );
-      await tester.tap(find.text('Sources'));
+      await tester.tap(find.text('网盘来源'));
       await tester.pumpAndSettle();
       expect(find.text('正在恢复来源，请稍候…'), findsOneWidget);
       restoring = false;
@@ -125,7 +125,7 @@ void main() {
       await tester.pumpWidget(
         ComicNotesApp(catalog: catalog, sources: sources),
       );
-      await tester.tap(find.text('Sources'));
+      await tester.tap(find.text('网盘来源'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Synthetic · 可浏览'));
       await tester.pumpAndSettle();
@@ -195,7 +195,7 @@ void main() {
       );
       await tester.pumpWidget(app());
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Sources'));
+      await tester.tap(find.text('网盘来源'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Synthetic · 可浏览'));
       await tester.pumpAndSettle();
@@ -225,13 +225,13 @@ void main() {
       await tester.pump();
       await pumpReal(tester);
       expect(find.byType(ComicReaderScreen), findsOneWidget);
-      await tester.tap(find.byTooltip('Next page'));
+      await tester.tap(find.byTooltip('下一页'));
       await pumpReal(tester);
       expect(
         catalog.entries.single.progress!.pageId,
         entry.documentPages[1].id,
       );
-      await tester.tap(find.byTooltip('Select a region for a note'));
+      await tester.tap(find.byTooltip('选择区域添加批注'));
       await tester.pumpAndSettle();
       await pumpReal(tester);
       final canvas = find.byType(AnnotationCanvas).hitTestable().first;
@@ -249,7 +249,7 @@ void main() {
       await gesture.up();
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, 'Remote note');
-      await tester.tap(find.text('Save note'));
+      await tester.tap(find.text('保存笔记'));
       await tester.pumpAndSettle();
       expect(
         SqliteAnnotationStore(db).forDocument(entry.document.id),
@@ -329,7 +329,7 @@ void main() {
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
       await tester.pumpAndSettle();
       expect(find.text('One Series'), findsOneWidget);
-      expect(find.text('2 publications · 2 unread'), findsOneWidget);
+      expect(find.text('2 卷 · 未读'), findsOneWidget);
       await tester.tap(find.text('One Series'));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(ListTile, 'First'), findsOneWidget);

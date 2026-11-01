@@ -2,3 +2,8 @@ library;
 
 export 'src/tokens.dart';
 export 'src/widgets.dart';
+
+export 'package:flutter/cupertino.dart' show CupertinoIcons;
+export 'src/glass.dart';
+
+export 'src/native_glass.dart';

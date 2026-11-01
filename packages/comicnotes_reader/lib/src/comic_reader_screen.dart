@@ -16,12 +16,14 @@ class ComicReaderScreen extends StatefulWidget {
     super.key,
     required this.document,
     this.initialPage = 0,
+    this.title,
     this.onPageChanged,
     this.annotations = const [],
     this.onRegionCreated,
   });
 
   final ComicDocument document;
+  final String? title;
   final int initialPage;
   final ValueChanged<int>? onPageChanged;
   final List<Annotation> annotations;
@@ -51,7 +53,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   bool _annotationMode = false;
   ReaderFit _fit = ReaderFit.page;
   ReaderLayout _layout = ReaderLayout.horizontal;
-  ComicReadingDirection _direction = ComicReadingDirection.leftToRight;
+  late ComicReadingDirection _direction = widget.document.prefersRightToLeft
+      ? ComicReadingDirection.rightToLeft
+      : ComicReadingDirection.leftToRight;
   bool _doublePage = false;
   bool _splitWidePages = false;
   bool _currentPageIsWide = false;
@@ -231,151 +235,165 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       onKeyEvent: _handleKey,
       child: Scaffold(
         backgroundColor: CNColors.readerCanvas,
-        appBar: AppBar(
-          backgroundColor: CNColors.readerChrome,
-          foregroundColor: CNColors.textPrimary,
-          titleSpacing: 20,
-          title: SizedBox(
-            width: 220,
-            child: Text(
-              current.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: CNTypography.bodySecondary.copyWith(
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-          actions: [
-            IconButton(
-              tooltip: 'Previous page',
-              onPressed: _atFirstStep ? null : _previousReadingStep,
-              icon: Icon(
-                _direction == ComicReadingDirection.leftToRight
-                    ? Icons.chevron_left
-                    : Icons.chevron_right,
-              ),
-            ),
-            Center(
+        appBar: CNGlassAppBar(
+          child: AppBar(
+            leading: const BackButton(),
+            backgroundColor: Colors.transparent,
+            foregroundColor: CNPalette.of(context).textPrimary,
+            titleSpacing: 20,
+            title: SizedBox(
+              width: 220,
               child: Text(
-                _pageLabel,
-                style: CNTypography.label.copyWith(
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
+                widget.title ?? current.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyMedium!.copyWith(fontWeight: FontWeight.w500),
               ),
             ),
-            IconButton(
-              tooltip: 'Next page',
-              onPressed: _atLastStep ? null : _nextReadingStep,
-              icon: Icon(
-                _direction == ComicReadingDirection.leftToRight
-                    ? Icons.chevron_right
-                    : Icons.chevron_left,
+            actions: [
+              IconButton(
+                tooltip: '上一页',
+                onPressed: _atFirstStep ? null : _previousReadingStep,
+                icon: Icon(
+                  _direction == ComicReadingDirection.leftToRight
+                      ? CupertinoIcons.chevron_left
+                      : CupertinoIcons.chevron_right,
+                ),
               ),
-            ),
-            PopupMenuButton<String>(
-              tooltip: 'Reading layout',
-              icon: const Icon(Icons.chrome_reader_mode_outlined),
-              onSelected: (value) => setState(() {
-                switch (value) {
-                  case 'horizontal':
-                    _layout = ReaderLayout.horizontal;
-                  case 'vertical':
-                    _layout = ReaderLayout.vertical;
-                  case 'continuous':
-                    _layout = ReaderLayout.continuous;
-                  case 'ltr':
-                    _direction = ComicReadingDirection.leftToRight;
-                    _spreadBytes = _loadSpreadBytes(_page);
-                  case 'rtl':
-                    _direction = ComicReadingDirection.rightToLeft;
-                    _spreadBytes = _loadSpreadBytes(_page);
-                  case 'single':
-                    _doublePage = false;
-                  case 'double':
-                    _doublePage = true;
-                    _page = _page == 0 ? 0 : (_page.isEven ? _page - 1 : _page);
-                    _spreadBytes = _loadSpreadBytes(_page);
-                  case 'split':
-                    _splitWidePages = !_splitWidePages;
-                    _currentPageIsWide = false;
-                    _splitHalf = 0;
-                }
-                _resetPageController();
-              }),
-              itemBuilder: (context) => [
-                CheckedPopupMenuItem(
-                  value: 'horizontal',
-                  checked: _layout == ReaderLayout.horizontal,
-                  child: const Text('Horizontal paging'),
+              Center(
+                child: Text(
+                  _pageLabel,
+                  style: Theme.of(context).textTheme.labelLarge!.copyWith(
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
                 ),
-                CheckedPopupMenuItem(
-                  value: 'vertical',
-                  checked: _layout == ReaderLayout.vertical,
-                  child: const Text('Vertical paging'),
-                ),
-                CheckedPopupMenuItem(
-                  value: 'continuous',
-                  checked: _layout == ReaderLayout.continuous,
-                  child: const Text('Vertical continuous'),
-                ),
-                const PopupMenuDivider(),
-                CheckedPopupMenuItem(
-                  value: 'ltr',
-                  checked: _direction == ComicReadingDirection.leftToRight,
-                  child: const Text('Left to right'),
-                ),
-                CheckedPopupMenuItem(
-                  value: 'rtl',
-                  checked: _direction == ComicReadingDirection.rightToLeft,
-                  child: const Text('Right to left'),
-                ),
-                const PopupMenuDivider(),
-                CheckedPopupMenuItem(
-                  value: 'single',
-                  checked: !_doublePage,
-                  child: const Text('Single page'),
-                ),
-                CheckedPopupMenuItem(
-                  value: 'double',
-                  checked: _doublePage,
-                  child: const Text('Double page'),
-                ),
-                CheckedPopupMenuItem(
-                  value: 'split',
-                  checked: _splitWidePages,
-                  child: const Text('Split wide pages'),
-                ),
-              ],
-            ),
-            PopupMenuButton<ReaderFit>(
-              tooltip: 'Page fit',
-              initialValue: _fit,
-              onSelected: (fit) => setState(() => _fit = fit),
-              itemBuilder: (context) => const [
-                PopupMenuItem(value: ReaderFit.page, child: Text('Fit page')),
-                PopupMenuItem(
-                  value: ReaderFit.height,
-                  child: Text('Fit height'),
-                ),
-                PopupMenuItem(value: ReaderFit.width, child: Text('Fit width')),
-              ],
-              icon: const Icon(Icons.fit_screen_outlined),
-            ),
-            IconButton(
-              tooltip: _annotationMode
-                  ? 'Close note mode'
-                  : 'Select a region for a note',
-              onPressed: () =>
-                  setState(() => _annotationMode = !_annotationMode),
-              color: _annotationMode ? CNColors.accent : null,
-              style: IconButton.styleFrom(
-                backgroundColor: _annotationMode ? CNColors.selected : null,
               ),
-              icon: const Icon(Icons.edit_note_outlined),
-            ),
-            const SizedBox(width: 12),
-          ],
+              IconButton(
+                tooltip: '下一页',
+                onPressed: _atLastStep ? null : _nextReadingStep,
+                icon: Icon(
+                  _direction == ComicReadingDirection.leftToRight
+                      ? CupertinoIcons.chevron_right
+                      : CupertinoIcons.chevron_left,
+                ),
+              ),
+              PopupMenuButton<String>(
+                tooltip: '阅读布局',
+                icon: const Icon(CupertinoIcons.book),
+                onSelected: (value) => setState(() {
+                  switch (value) {
+                    case 'horizontal':
+                      _layout = ReaderLayout.horizontal;
+                    case 'vertical':
+                      _layout = ReaderLayout.vertical;
+                    case 'continuous':
+                      _layout = ReaderLayout.continuous;
+                    case 'ltr':
+                      _direction = ComicReadingDirection.leftToRight;
+                      _spreadBytes = _loadSpreadBytes(_page);
+                    case 'rtl':
+                      _direction = ComicReadingDirection.rightToLeft;
+                      _spreadBytes = _loadSpreadBytes(_page);
+                    case 'single':
+                      _doublePage = false;
+                    case 'double':
+                      _doublePage = true;
+                      _page = _page == 0
+                          ? 0
+                          : (_page.isEven ? _page - 1 : _page);
+                      _spreadBytes = _loadSpreadBytes(_page);
+                    case 'split':
+                      _splitWidePages = !_splitWidePages;
+                      _currentPageIsWide = false;
+                      _splitHalf = 0;
+                  }
+                  _resetPageController();
+                }),
+                itemBuilder: (context) => [
+                  CNCheckedMenuItem(
+                    value: 'horizontal',
+                    checked: _layout == ReaderLayout.horizontal,
+                    child: const Text('水平翻页'),
+                  ),
+                  CNCheckedMenuItem(
+                    value: 'vertical',
+                    checked: _layout == ReaderLayout.vertical,
+                    child: const Text('垂直翻页'),
+                  ),
+                  CNCheckedMenuItem(
+                    value: 'continuous',
+                    checked: _layout == ReaderLayout.continuous,
+                    child: const Text('连续滚动'),
+                  ),
+                  const PopupMenuDivider(height: 8),
+                  CNCheckedMenuItem(
+                    value: 'ltr',
+                    checked: _direction == ComicReadingDirection.leftToRight,
+                    child: const Text('从左向右'),
+                  ),
+                  CNCheckedMenuItem(
+                    value: 'rtl',
+                    checked: _direction == ComicReadingDirection.rightToLeft,
+                    child: const Text('从右向左'),
+                  ),
+                  const PopupMenuDivider(height: 8),
+                  CNCheckedMenuItem(
+                    value: 'single',
+                    checked: !_doublePage,
+                    child: const Text('单页'),
+                  ),
+                  CNCheckedMenuItem(
+                    value: 'double',
+                    checked: _doublePage,
+                    child: const Text('双页'),
+                  ),
+                  CNCheckedMenuItem(
+                    value: 'split',
+                    checked: _splitWidePages,
+                    child: const Text('宽页分半阅读'),
+                  ),
+                ],
+              ),
+              PopupMenuButton<ReaderFit>(
+                tooltip: '页面适配',
+                initialValue: _fit,
+                onSelected: (fit) => setState(() => _fit = fit),
+                itemBuilder: (context) => const [
+                  PopupMenuItem(
+                    height: 32,
+                    value: ReaderFit.page,
+                    child: Text('适合整页'),
+                  ),
+                  PopupMenuItem(
+                    height: 32,
+                    value: ReaderFit.height,
+                    child: Text('适合高度'),
+                  ),
+                  PopupMenuItem(
+                    height: 32,
+                    value: ReaderFit.width,
+                    child: Text('适合宽度'),
+                  ),
+                ],
+                icon: const Icon(CupertinoIcons.arrow_up_left_arrow_down_right),
+              ),
+              IconButton(
+                tooltip: _annotationMode ? '退出批注模式' : '选择区域添加批注',
+                onPressed: () =>
+                    setState(() => _annotationMode = !_annotationMode),
+                color: _annotationMode ? CNPalette.of(context).accent : null,
+                style: IconButton.styleFrom(
+                  backgroundColor: _annotationMode
+                      ? CNPalette.of(context).selected
+                      : null,
+                ),
+                icon: const Icon(CupertinoIcons.pencil),
+              ),
+              const SizedBox(width: 12),
+            ],
+          ),
         ),
         body: Column(
           children: [
@@ -743,24 +761,17 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   static String _pageError(Object? error) {
     if (error is SourceException) {
       return switch (error.kind) {
-        SourceErrorKind.cancelled =>
-          'Source disconnected or request cancelled. Reopen from the library.',
-        SourceErrorKind.offline =>
-          'Source is offline. Reopen this document to retry.',
-        SourceErrorKind.timeout =>
-          'Page request timed out. Reopen this document to retry.',
-        SourceErrorKind.unauthorized =>
-          'Source authorization is required. Check source accounts.',
-        SourceErrorKind.forbidden =>
-          'Access to this file was denied. Library data is preserved.',
-        SourceErrorKind.notFound =>
-          'This file is no longer available. Library data is preserved.',
-        _ => 'Source is unavailable. Check the source account and retry.',
+        SourceErrorKind.cancelled => '来源已断开或请求已取消，请从书库重新打开。',
+        SourceErrorKind.offline => '来源当前离线，请重新打开漫画重试。',
+        SourceErrorKind.timeout => '页面加载超时，请重新打开漫画重试。',
+        SourceErrorKind.unauthorized => '来源需要重新授权，请检查来源账户。',
+        SourceErrorKind.forbidden => '无法访问该文件，书库数据已保留。',
+        SourceErrorKind.notFound => '该文件已不可用，书库数据已保留。',
+        _ => '来源不可用，请检查来源账户后重试。',
       };
     }
-    if (error is AccountException)
-      return 'Source account needs attention. Check source accounts.';
-    return 'Could not read this page. The image or archive may be damaged.';
+    if (error is AccountException) return '来源账户异常，请检查来源账户。';
+    return '无法读取此页，图片或漫画文件可能已损坏。';
   }
 
   static int _cacheWidth(BuildContext context) =>
@@ -929,36 +940,49 @@ class _PageScrubber extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SafeArea(
     top: false,
-    child: SizedBox(
-      height: 52,
-      child: Row(
-        children: [
-          const SizedBox(width: 20),
-          Text(
-            '${page + 1}',
-            style: CNTypography.label.copyWith(
-              fontFeatures: [FontFeature.tabularFigures()],
+    child: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 600),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 10, 24, 16),
+          child: CNGlass(
+            child: SizedBox(
+              height: 38,
+              child: Row(
+                children: [
+                  const SizedBox(width: 20),
+                  Text(
+                    '${page + 1}',
+                    style: Theme.of(context).textTheme.labelLarge!.copyWith(
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  Expanded(
+                    child: Slider(
+                      min: 0,
+                      max: (pageCount - 1).toDouble(),
+                      divisions: pageCount > 1 ? pageCount - 1 : null,
+                      value: page.toDouble().clamp(
+                        0,
+                        (pageCount - 1).toDouble(),
+                      ),
+                      label: '${page + 1} / $pageCount',
+                      onChanged: (value) => onChanged(value.round()),
+                      onChangeEnd: (value) => onChangeEnd(value.round()),
+                    ),
+                  ),
+                  Text(
+                    '$pageCount',
+                    style: Theme.of(context).textTheme.labelLarge!.copyWith(
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  const SizedBox(width: 20),
+                ],
+              ),
             ),
           ),
-          Expanded(
-            child: Slider(
-              min: 0,
-              max: (pageCount - 1).toDouble(),
-              divisions: pageCount > 1 ? pageCount - 1 : null,
-              value: page.toDouble().clamp(0, (pageCount - 1).toDouble()),
-              label: '${page + 1} / $pageCount',
-              onChanged: (value) => onChanged(value.round()),
-              onChangeEnd: (value) => onChangeEnd(value.round()),
-            ),
-          ),
-          Text(
-            '$pageCount',
-            style: CNTypography.label.copyWith(
-              fontFeatures: [FontFeature.tabularFigures()],
-            ),
-          ),
-          const SizedBox(width: 20),
-        ],
+        ),
       ),
     ),
   );

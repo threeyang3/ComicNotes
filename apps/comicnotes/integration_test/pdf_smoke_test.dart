@@ -1,0 +1,91 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:comicnotes/features/documents/local_document_factory.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+import 'package:integration_test/integration_test.dart';
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets(
+    'PDFKit renders rotated pages and preserves identities on reopen',
+    (tester) async {
+      final directory = await Directory.systemTemp.createTemp(
+        'manjian-native-pdf-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final source = await File(
+        '${directory.path}/source.pdf',
+      ).writeAsBytes(_pdf());
+      const id = DocumentId('native-pdf-fixture');
+      final imported = await LocalDocumentFactory.importCopy(
+        source.path,
+        '${directory.path}/managed',
+        id,
+      );
+      final document = imported.document;
+      expect(document.pageCount, 2);
+      final first = img.decodePng(await document.readPage(0))!;
+      final second = img.decodePng(await document.readPage(1))!;
+      expect(first.height, greaterThan(first.width));
+      expect(second.width, greaterThan(second.height));
+      final red = first.getPixel(first.width ~/ 2, first.height ~/ 2);
+      final blue = second.getPixel(second.width ~/ 2, second.height ~/ 2);
+      expect(red.r, greaterThan(200));
+      expect(red.b, lessThan(50));
+      expect(blue.b, greaterThan(200));
+      expect(blue.r, lessThan(50));
+      final pageMap = document.documentPages;
+      final fingerprint = document.fingerprint;
+      await document.close();
+      final reopened = await const LocalDocumentFactory().open(
+        document: Document(
+          id: id,
+          title: 'PDF fixture',
+          format: DocumentFormat.pdf,
+          fingerprint: fingerprint,
+          pageCount: 2,
+          createdAt: DateTime.utc(2026),
+        ),
+        source: await LocalFileDataSource.open(imported.replicaLocation),
+        pageMap: pageMap,
+      );
+      expect(
+        reopened.pages.map((page) => page.id),
+        pageMap.map((page) => page.id),
+      );
+      expect(img.decodePng(await reopened.readPage(1)), isNotNull);
+      await reopened.close();
+      expect(await source.readAsBytes(), _pdf());
+    },
+  );
+}
+
+List<int> _pdf() {
+  const red = '1 0 0 rg 0 0 200 300 re f';
+  const blue = '0 0 1 rg 0 0 200 300 re f';
+  final objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Resources << >> /Contents 4 0 R >>',
+    '<< /Length ${red.length} >>\nstream\n$red\nendstream',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Rotate 90 /Resources << >> /Contents 6 0 R >>',
+    '<< /Length ${blue.length} >>\nstream\n$blue\nendstream',
+  ];
+  var text = '%PDF-1.4\n';
+  final offsets = <int>[0];
+  for (var index = 0; index < objects.length; index++) {
+    offsets.add(text.length);
+    text += '${index + 1} 0 obj\n${objects[index]}\nendobj\n';
+  }
+  final xref = text.length;
+  text += 'xref\n0 ${offsets.length}\n0000000000 65535 f \n';
+  for (final offset in offsets.skip(1)) {
+    text += '${offset.toString().padLeft(10, '0')} 00000 n \n';
+  }
+  text +=
+      'trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n';
+  return ascii.encode(text);
+}

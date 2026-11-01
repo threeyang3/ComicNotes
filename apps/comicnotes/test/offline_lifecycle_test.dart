@@ -324,10 +324,10 @@ void main() {
       await tester.pump();
       await tester.pageBack();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Sources'));
+      await tester.tap(find.text('网盘来源'));
       await tester.pumpAndSettle();
       expect(f.coordinator.active, f.entry.document.id);
-      await tester.tap(find.text('All titles'));
+      await tester.tap(find.text('全部'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Series'));
       await tester.pumpAndSettle();

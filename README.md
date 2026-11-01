@@ -1,9 +1,19 @@
-# ComicNotes
+# 漫笺 · Manjian
+
+ComicNotes · Comic Reading & Annotation
+
+[本机测试版安装、体验及备份说明](docs/manjian-internal-test.md) · [品牌资源](assets/brand/README.md)
 
 ComicNotes is an independent desktop comic library and reader with page-region
-notes. The current milestone supports CBZ import, reading progress, SQLite
-catalog storage, region note persistence, and configurable single-page, spread,
+notes. The macOS internal build supports CBZ, PDF, image-comic EPUB and classic MOBI 6
+local import, automatic cached covers, a system light/dark library with grid/list
+views, editable series metadata and volume grouping, reading progress, SQLite catalog
+storage, region notes, and single-page, spread,
 RTL, split-page, paged, and continuous reading modes.
+
+macOS 26+ uses native AppKit Liquid Glass for the main control groups and native
+series-editing sheets; the library and reader content remain Flutter. Older
+systems retain compatible controls.
 
 ## Run
 
@@ -20,7 +30,7 @@ Debug build and synthetic native Keychain validation). App-only tests use
 `cd apps/comicnotes && flutter test test`. Packages are kept in
 `packages/` and are wired into the app with local path dependencies.
 
-## Offline replicas (F4A local branch)
+## Offline replicas (F4A)
 
 On macOS, an already registered CBZ can be downloaded from its volume details.
 One app-owned task copies bounded blocks, verifies the disk SHA-256 and every
@@ -29,8 +39,8 @@ and notes stay attached to the same pages. Cancel, retry from the beginning,
 startup cleanup and deletion of only the owned download are supported. Closing a
 page does not cancel a download; closing the app stops it.
 
-The F4A branch is locally validated and pending review. Full real-account downloads
-were not authorized or executed. This is not a resumable/background/multi-task
+F4A was merged in PR #9. Real-account download acceptance is recorded separately
+from automated validation. This is not a resumable/background/multi-task
 queue. See [F4A validation](docs/validation/f4a-offline-replica.md).
 
 ## Development source workflow
@@ -53,11 +63,18 @@ including native process restart. New authorization and live token refresh remai
 - `comicnotes_core`: publication, series, identity, and progress models.
 - `comicnotes_library`: catalog contracts and in-memory implementation.
 - `comicnotes_database`: SQLite catalog and annotation persistence.
-- `comicnotes_documents`: CBZ validation, page indexing, and page access.
+- `comicnotes_documents`: CBZ/EPUB/MOBI validation, page indexing, and page access; macOS PDFKit is bridged by the app.
 - `comicnotes_reader`: Flutter reader and region-selection surface.
 - `comicnotes_annotations`: normalized annotation geometry and storage API.
 
-PDF/EPUB support, library search and tags, and the full annotation inspector
+New-format support is local-only: EPUB supports image pages in spine order;
+MOBI supports unencrypted classic MOBI 6 image pages (including the classic
+rendition of dual files), not KF8-only/AZW3 or reflowable text. PDF uses on-demand
+PDFKit rendering. Remote reading/download remains CBZ-only. See the
+[format boundaries and test guide](docs/manjian-internal-test.md) and
+[acceptance evidence](docs/validation/manjian-next-stage.md).
+
+Library search and tags, text reflow, and the full annotation inspector
 remain future work. See `docs/comicnotes-mvp-audit.zh.md` for the product
 requirements carried into this repository.
 

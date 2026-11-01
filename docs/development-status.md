@@ -1,8 +1,46 @@
 # ComicNotes 开发状态表
 
-版本：v14｜更新日期：2026-11-01｜维护路径：`docs/development-status.md`
+版本：v20｜更新日期：2026-11-01｜维护路径：`docs/development-status.md`
 
-## F4A PR #9 恢复与删除收尾（待复审，未合并）
+## GitHub 同步批次
+
+- 品牌、封面与格式支持、原生控件、系列管理、Books 书库及菜单回调修复整理为 `codex/manjian-brand` 分支提交；下方「仅本地/未推送」为各阶段历史交付记录。
+- 推送前 `bash tools/check_comicnotes.sh` 完整通过：316 项测试、145 个 Dart 文件格式检查及静态分析通过。最新菜单修复的 macOS Debug 构建与本机安装已验收。
+- 本次仅同步功能分支，不合并 main、不手动触发 CI；当前工作流仅在 main 推送、PR 或手动触发时运行。
+
+## 当前修订：Books 风格书库
+
+- 对照本机 Apple Books 书库重排主界面：内嵌圆角侧栏、分类大标题、左对齐封面网格、轻量书名与进度；显示/排序/封面尺寸收进右上角原生「书库选项」。
+- 121 项应用/设计组件测试、分析及 macOS Debug 构建通过，已安装并实机检查主界面及系统菜单，七张日常数据表保持不变。见 [本轮验收](validation/manjian-books-library.md)。
+
+- 菜单回调泛型错误已修复：原生 action 回归测试由失败转通过；10 项针对性测试、分析、Debug 构建通过，重装后实机确认连续切换视图和封面尺寸。
+
+## 前次修订：原生材质与手动系列管理
+
+- macOS26+ 的主要工具组已接入 NSGlassEffectView 及原生按钮、菜单、滑块。新增系统原生系列编辑/卷册移动表单；主体仍为Flutter，旧系统回退兼容UI。
+- SQLite跨重开验证设置持久化和阅读记录保持，日常第10页保留；具体证据及未原生化边界见 [本轮验收](validation/manjian-native-glass-and-series.md)。
+
+## 前次修订：控件与系列识别
+
+- 书库/阅读器玻璃风格工具组、桌面紧凑菜单、原生文件导入菜单已接入；系列与卷册识别已修正。日常书目只改元信息，保留用户第10页进度。见 [修订验收](validation/manjian-controls-and-series.md)。
+
+## 漫笺 0.1.0 本机产品化
+
+- F4A [PR #9](https://github.com/threeyang3/ComicNotes/pull/9) 已合并，main 基线 `267ffa7`；品牌接入分支为 `codex/manjian-brand`。
+- 用户可见名称、关于窗口、蓝色交互强调色及所选漫画/书签/批注图标已接入；保留 Bundle ID、Keychain service、Dart package、数据库及工程可执行名称。
+- arm64 Debug 0.1.0+1 已构建并安装；用户资料目录已备份，SQLite integrity_check 为 ok；未重置数据库。
+- 本机检查 289 项通过；图标透明 PNG 母版、原图与 icns 保留在 assets/brand。
+- 真实单册下载与离线重启验收见 [本轮验证](validation/manjian-0.1.0.md)。安装、使用及备份恢复说明见 [测试版指南](manjian-internal-test.md)。
+- 当前品牌改动仅本地，未推送或创建新 PR；Intel、Release、公证、一键备份与恢复、首次 OAuth/刷新、Phase 3 不标完成。
+
+## 封面、现代书库与漫画格式（本地交付）
+
+- 真实封面缓存、系统明暗、网格/列表、尺寸和排序、中文阅读控制已实现；本地文件明确标注可离线阅读。
+- PDF、图片 EPUB、经典 MOBI 6 已完成本地导入、封面、阅读、区域笔记、跨进程进度恢复；新格式远程链路未支持。
+- 真实样本分别 22/66/187 页全部解码；日常 CBZ 保留 160 页及第 6 页进度。详细边界与逐项证据见 [阶段验收](validation/manjian-next-stage.md)。
+- 当前仍在 `codex/manjian-brand` 本地，未推送。旧节中的测试数及未实现项是相应历史时点，不覆盖本节。
+
+## F4A PR #9 恢复与删除收尾（以下为合并前历史记录）
 
 - 分支`codex/offline-replica`，基线`20e85bc`；核心`ca61e40`，最终源码`d86fc82`。本轮实际基线239项通过，新增46项后最终285项及额外1项原生Keychain通过；format/analyze、macOS Debug通过。
 - schema **v6**，v5无损新增操作/归属表。单本完整复制后为同一Document登记受管本地Replica；原Series/Publication/PageId/进度/笔记保留。发布提交点为SQL联合事务，不声称文件移动与SQL共同原子。

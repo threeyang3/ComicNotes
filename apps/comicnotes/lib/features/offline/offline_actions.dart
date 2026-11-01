@@ -102,6 +102,19 @@ class _OfflineActionsState extends State<OfflineActions> {
     builder: (context, _) {
       final status = model.status(widget.documentId);
       final active = model.active == widget.documentId;
+      final local = model.replicas
+          .replicasForDocument(widget.documentId)
+          .any(
+            (replica) =>
+                replica.kind != DocumentReplicaKind.remote &&
+                replica.availability == DocumentAvailability.available,
+          );
+      if (local && status == null) {
+        return const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 28, vertical: 8),
+          child: Text('已在此设备 · 离线可读'),
+        );
+      }
       final phase = status?.phase;
       final label = active
           ? switch (phase) {

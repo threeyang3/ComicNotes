@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'tokens.dart';
+import 'glass.dart';
 
 class CNSidebar extends StatelessWidget {
   const CNSidebar({
@@ -14,19 +15,16 @@ class CNSidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SizedBox(
     width: width,
-    child: DecoratedBox(
-      decoration: const BoxDecoration(
-        color: CNColors.sidebar,
-        border: Border(right: BorderSide(color: CNColors.separator)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          CNSpace.md,
-          CNSpace.xl,
-          CNSpace.sm,
-          CNSpace.md,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(8, 8, 0, 8),
+      child: Material(
+        color: CNPalette.of(context).sidebar,
+        borderRadius: BorderRadius.circular(18),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 18, 10, 12),
+          child: child,
         ),
-        child: child,
       ),
     ),
   );
@@ -54,10 +52,11 @@ class CNSidebarSection extends StatelessWidget {
         ),
         child: Text(
           title,
-          style: CNTypography.micro.copyWith(
-            color: CNColors.textTertiary,
-            fontWeight: FontWeight.w700,
-            letterSpacing: .8,
+          style: Theme.of(context).textTheme.labelSmall!.copyWith(
+            color: CNPalette.of(context).textTertiary,
+            fontWeight: FontWeight.w600,
+            fontSize: 11,
+            letterSpacing: 0,
           ),
         ),
       ),
@@ -86,30 +85,45 @@ class CNSidebarItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: CNSpace.xxs),
-    child: ListTile(
-      dense: true,
-      minLeadingWidth: 24,
-      contentPadding: const EdgeInsets.symmetric(horizontal: CNSpace.xs),
-      visualDensity: const VisualDensity(vertical: -2),
-      selected: selected,
-      selectedTileColor: CNColors.selected,
-      hoverColor: CNColors.hover,
-      shape: const RoundedRectangleBorder(borderRadius: CNRadius.item),
-      leading: Icon(
-        icon,
-        size: 18,
-        color: selected ? CNColors.accent : CNColors.textTertiary,
+    child: Material(
+      color: selected ? CNPalette.of(context).selected : Colors.transparent,
+      borderRadius: CNRadius.item,
+      child: ListTile(
+        dense: true,
+        minTileHeight: 32,
+        minLeadingWidth: 18,
+        horizontalTitleGap: 9,
+        contentPadding: const EdgeInsets.symmetric(horizontal: CNSpace.xs),
+        visualDensity: const VisualDensity(vertical: -2),
+        selected: selected,
+        selectedTileColor: CNPalette.of(context).selected,
+        hoverColor: CNPalette.of(context).hover,
+        shape: const RoundedRectangleBorder(borderRadius: CNRadius.item),
+        leading: Icon(
+          icon,
+          size: 17,
+          color: selected
+              ? CNPalette.of(context).textPrimary
+              : CNPalette.of(context).textSecondary,
+        ),
+        title: Text(
+          label,
+          style: selected
+              ? Theme.of(
+                  context,
+                ).textTheme.bodyLarge!.copyWith(fontWeight: FontWeight.w600)
+              : Theme.of(context).textTheme.bodyMedium!,
+        ),
+        trailing:
+            trailing ??
+            (badge == null
+                ? null
+                : Text(
+                    badge!,
+                    style: Theme.of(context).textTheme.labelMedium!,
+                  )),
+        onTap: onTap,
       ),
-      title: Text(
-        label,
-        style: selected
-            ? CNTypography.body.copyWith(fontWeight: FontWeight.w600)
-            : CNTypography.bodySecondary,
-      ),
-      trailing:
-          trailing ??
-          (badge == null ? null : Text(badge!, style: CNTypography.caption)),
-      onTap: onTap,
     ),
   );
 }
@@ -128,24 +142,28 @@ class CNToolbar extends StatelessWidget {
   final List<Widget> actions;
 
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => SizedBox(
     height: CNLayout.toolbarHeight,
-    padding: const EdgeInsets.symmetric(horizontal: CNLayout.contentPadding),
-    decoration: const BoxDecoration(
-      border: Border(bottom: BorderSide(color: CNColors.separator)),
-    ),
-    child: Row(
-      children: [
-        ?leading,
-        if (leading != null) const SizedBox(width: CNSpace.sm),
-        Text(title, style: CNTypography.titleLarge),
-        if (subtitle != null) ...[
-          const SizedBox(width: CNSpace.sm),
-          Text(subtitle!, style: CNTypography.bodySecondary),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+      child: Row(
+        children: [
+          ?leading,
+          if (leading != null) const SizedBox(width: 12),
+          Text(title, style: Theme.of(context).textTheme.titleLarge),
+          if (subtitle != null) ...[
+            const SizedBox(width: 12),
+            Text(subtitle!, style: Theme.of(context).textTheme.bodyMedium),
+          ],
+          const Spacer(),
+          if (actions.isNotEmpty)
+            CNGlass(
+              radius: 20,
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              child: Row(mainAxisSize: MainAxisSize.min, children: actions),
+            ),
         ],
-        const Spacer(),
-        ...actions,
-      ],
+      ),
     ),
   );
 }
@@ -182,39 +200,49 @@ class CNPosterPlaceholder extends StatelessWidget {
             CNColors.posterPalette.length];
     return DecoratedBox(
       decoration: BoxDecoration(color: tone, borderRadius: CNRadius.card),
-      child: Padding(
-        padding: const EdgeInsets.all(CNSpace.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title.isEmpty ? '?' : title.substring(0, 1).toUpperCase(),
-              style: CNTypography.display.copyWith(
-                color: Colors.white.withValues(alpha: .28),
+      child: !showTitle
+          ? Center(
+              child: Icon(
+                Icons.auto_stories_outlined,
+                size: 24,
+                color: Colors.white.withValues(alpha: .5),
+              ),
+            )
+          : Padding(
+              padding: const EdgeInsets.all(CNSpace.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title.isEmpty ? '?' : title.substring(0, 1).toUpperCase(),
+                    style: Theme.of(context).textTheme.displaySmall!.copyWith(
+                      color: Colors.white.withValues(alpha: .28),
+                    ),
+                  ),
+                  const Spacer(),
+                  if (showTitle)
+                    Text(
+                      title,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(
+                        context,
+                      ).textTheme.titleLarge!.copyWith(color: Colors.white),
+                    ),
+                  if (showTitle && subtitle != null) ...[
+                    const SizedBox(height: CNSpace.xxs),
+                    Text(
+                      subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelMedium!.copyWith(
+                        color: Colors.white.withValues(alpha: .72),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
-            const Spacer(),
-            if (showTitle)
-              Text(
-                title,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: CNTypography.title.copyWith(color: Colors.white),
-              ),
-            if (showTitle && subtitle != null) ...[
-              const SizedBox(height: CNSpace.xxs),
-              Text(
-                subtitle!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: CNTypography.caption.copyWith(
-                  color: Colors.white.withValues(alpha: .72),
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
     );
   }
 }
@@ -225,6 +253,7 @@ class CNPosterCard extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.cover,
+    this.trailing,
     this.progress,
     this.progressLabel,
     this.status,
@@ -235,6 +264,7 @@ class CNPosterCard extends StatelessWidget {
   final String title;
   final String? subtitle;
   final Widget? cover;
+  final Widget? trailing;
   final double? progress;
   final String? progressLabel;
   final String? status;
@@ -250,7 +280,7 @@ class CNPosterCard extends StatelessWidget {
         AspectRatio(
           aspectRatio: CNLayout.posterAspectRatio,
           child: ClipRRect(
-            borderRadius: CNRadius.card,
+            borderRadius: BorderRadius.circular(3),
             child:
                 cover ??
                 CNPosterPlaceholder(
@@ -260,20 +290,33 @@ class CNPosterCard extends StatelessWidget {
                 ),
           ),
         ),
-        const SizedBox(height: CNSpace.sm),
+        const SizedBox(height: 9),
         Text(
           title,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: CNTypography.headline,
+          style: Theme.of(context).textTheme.bodyMedium!.copyWith(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: CNPalette.of(context).textPrimary,
+          ),
         ),
         if (subtitle != null) ...[
           const SizedBox(height: CNSpace.xxs),
-          Text(
-            subtitle!,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: CNTypography.caption,
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  subtitle!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelMedium!.copyWith(
+                    fontWeight: FontWeight.w400,
+                  ),
+                ),
+              ),
+              if (trailing != null) trailing!,
+            ],
           ),
         ],
         if (progress != null) ...[
@@ -281,7 +324,10 @@ class CNPosterCard extends StatelessWidget {
           CNProgressBar(value: progress!),
           if (progressLabel != null) ...[
             const SizedBox(height: CNSpace.xxs),
-            Text(progressLabel!, style: CNTypography.micro),
+            Text(
+              progressLabel!,
+              style: Theme.of(context).textTheme.labelSmall!,
+            ),
           ],
         ],
         if (status != null) ...[
@@ -327,7 +373,7 @@ class CNMediaRow extends StatelessWidget {
       horizontal: CNLayout.contentPadding,
     ),
     leading: leading,
-    title: Text(title, style: CNTypography.body),
+    title: Text(title, style: Theme.of(context).textTheme.bodyLarge!),
     subtitle: subtitle == null && metadata == null
         ? null
         : Text(
@@ -335,7 +381,7 @@ class CNMediaRow extends StatelessWidget {
               if (subtitle != null) subtitle!,
               if (metadata != null) metadata!,
             ].join(' · '),
-            style: CNTypography.caption,
+            style: Theme.of(context).textTheme.labelMedium!,
           ),
     trailing:
         trailing ??
@@ -356,15 +402,15 @@ class CNBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
-      color: (color ?? CNColors.accent).withValues(alpha: .14),
+      color: (color ?? CNPalette.of(context).accent).withValues(alpha: .14),
       borderRadius: CNRadius.pill,
     ),
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: CNSpace.xs, vertical: 3),
       child: Text(
         label,
-        style: CNTypography.micro.copyWith(
-          color: color ?? CNColors.accent,
+        style: Theme.of(context).textTheme.labelSmall!.copyWith(
+          color: color ?? CNPalette.of(context).accent,
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -392,8 +438,8 @@ class CNProgressBar extends StatelessWidget {
       child: LinearProgressIndicator(
         minHeight: height,
         value: value.clamp(0, 1),
-        backgroundColor: CNColors.progressTrack,
-        color: CNColors.accent,
+        backgroundColor: CNPalette.of(context).progressTrack,
+        color: CNPalette.of(context).accent,
       ),
     ),
   );
@@ -425,13 +471,17 @@ class CNEmptyState extends StatelessWidget {
         children: [
           ?icon,
           if (icon != null) const SizedBox(height: CNSpace.md),
-          Text(title, textAlign: TextAlign.center, style: CNTypography.title),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleLarge!,
+          ),
           if (description != null) ...[
             const SizedBox(height: CNSpace.xs),
             Text(
               description!,
               textAlign: TextAlign.center,
-              style: CNTypography.bodySecondary,
+              style: Theme.of(context).textTheme.bodyMedium!,
             ),
           ],
           if (primaryAction != null || action != null) ...[
@@ -463,9 +513,11 @@ class CNInspectorSurface extends StatelessWidget {
   Widget build(BuildContext context) => SizedBox(
     width: width,
     child: DecoratedBox(
-      decoration: const BoxDecoration(
-        color: CNColors.surfaceElevated,
-        border: Border(left: BorderSide(color: CNColors.separator)),
+      decoration: BoxDecoration(
+        color: CNPalette.of(context).surfaceElevated,
+        border: Border(
+          left: BorderSide(color: CNPalette.of(context).separator),
+        ),
       ),
       child: Column(
         children: [
@@ -491,7 +543,9 @@ class CNSectionHeader extends StatelessWidget {
     ),
     child: Row(
       children: [
-        Expanded(child: Text(title, style: CNTypography.title)),
+        Expanded(
+          child: Text(title, style: Theme.of(context).textTheme.titleLarge!),
+        ),
         ?action,
       ],
     ),

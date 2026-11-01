@@ -26,7 +26,7 @@ String sourceMessage(Object error) {
     };
   }
   if (error is ComicDocumentFingerprintMismatch) return '文件版本已改变，原资料保留，不能覆盖。';
-  if (error is ComicDocumentException) return '文件不是可读的 CBZ，或图片内容已损坏。';
+  if (error is ComicDocumentException) return '无法读取文档，文件可能损坏、格式不受支持或内容已改变。';
   if (error is RemoteImportException) {
     return switch (error.code) {
       'versionChanged' => '文件版本已改变，请刷新目录；原资料保留。',
