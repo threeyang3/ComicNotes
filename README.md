@@ -43,20 +43,24 @@ F4A was merged in PR #9. Real-account download acceptance is recorded separately
 from automated validation. This is not a resumable/background/multi-task
 queue. See [F4A validation](docs/validation/f4a-offline-replica.md).
 
-## Development source workflow
+## Baidu and reading workflow
 
-F3D (merged in PR #8) adds Sources to the shared sidebar: browse a connected development
-Baidu source, select one CBZ, choose an existing or new series, and register it in
-the library. This registers a remote replica; it does not download the whole book
-or change the cloud file. Open the volume from its series, read, and create region
-notes. Progress and notes use stable DocumentId/PageId identities across restart.
+The personal Mac build reads the owner's Baidu app configuration from Keychain;
+it does not require shell environment variables. Real account authorization,
+restart restoration, remote CBZ import and reading have been exercised. Ordinary
+updates reuse the unchanged credential helper via `tools/install_manjian_local.sh`.
+This is not a public-distribution authorization solution; live refresh-token
+rotation and the new native authorization window still require dedicated acceptance.
 
-Account connection uses the existing development-only account sheet and F3C
-configuration gate. Release authorization is disabled. The offline automated
-workflow is verified; an authorized single-CBZ read-only Baidu smoke also passed,
-including native process restart. New authorization and live token refresh remain unverified. See
-[development status](docs/development-status.md) and
-[F3D validation](docs/validation/f3d-source-library.md) for branch/acceptance scope.
+Remote CBZ import registers the book immediately, then prepares page metadata and
+covers in the background. Reading uses bounded session caching and read-ahead.
+Initial remote opening remains a performance follow-up.
+
+Reading preferences persist per series, with global defaults. Presets select
+reading direction/layout independently of single/double pages; wide-page splitting,
+half-order reversal, one-page spread alignment and adjacent-volume navigation are
+available. The Notes sidebar shows searchable excerpt cards and links back to the
+stable annotated page. See [the current user guide](docs/manjian-internal-test.md).
 
 ## Packages
 
@@ -74,8 +78,10 @@ PDFKit rendering. Remote reading/download remains CBZ-only. See the
 [format boundaries and test guide](docs/manjian-internal-test.md) and
 [acceptance evidence](docs/validation/manjian-next-stage.md).
 
-Library search and tags, text reflow, and the full annotation inspector
-remain future work. See `docs/comicnotes-mvp-audit.zh.md` for the product
+Library search and tags, text reflow, note editing/export, and integrated backup/restore
+remain follow-up work. The older VeneraNext annotation prototype already had export
+and annotation-only backup/restore; these services have not yet been adapted to
+the independent app model. See `docs/comicnotes-mvp-audit.zh.md` for the product
 requirements carried into this repository.
 
 This repository is private while the distribution license is being decided.

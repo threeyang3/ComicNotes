@@ -7,13 +7,17 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import '../sources/source_errors.dart';
+import 'reader_preferences_store.dart';
+import '../notes/notes_gallery.dart' show notePageIndex;
 
 class ReaderLauncher {
   const ReaderLauncher({
     required this.catalog,
     required this.annotationStore,
     required this.openDocument,
+    this.preferences,
   });
+  final ReaderPreferencesStore? preferences;
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final Future<ComicDocument> Function(DocumentId) openDocument;
@@ -22,10 +26,50 @@ class ReaderLauncher {
     DocumentId id, {
     bool Function()? isCurrent,
     ValueChanged<bool>? onLoading,
+    Annotation? targetAnnotation,
   }) async {
     bool active() => context.mounted && (isCurrent?.call() ?? true);
     final entry = catalog.entries.where((e) => e.document.id == id).firstOrNull;
     if (entry == null) return;
+    final siblings =
+        catalog.entries.where((e) => e.series.id == entry.series.id).toList()
+          ..sort((a, b) {
+            final order = a.publication.sortOrder.compareTo(
+              b.publication.sortOrder,
+            );
+            if (order != 0) return order;
+            final number = (a.publication.number ?? 1 << 30).compareTo(
+              b.publication.number ?? 1 << 30,
+            );
+            if (number != 0) return number;
+            final created = a.document.createdAt.compareTo(
+              b.document.createdAt,
+            );
+            return created != 0
+                ? created
+                : a.document.id.value.compareTo(b.document.id.value);
+          });
+    // Alternate files of the same publication are not another volume.
+    final seen = <PublicationId>{};
+    siblings.removeWhere(
+      (e) =>
+          (e.publication.id == entry.publication.id && e.document.id != id) ||
+          !seen.add(e.publication.id),
+    );
+    final index = siblings.indexWhere((e) => e.document.id == id);
+    DocumentId? nextDocument;
+    void updatePreferences(VoidCallback save) {
+      try {
+        save();
+      } catch (_) {
+        if (active()) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('阅读设置未能保存，请检查本机存储权限。')));
+        }
+      }
+    }
+
     ComicDocument? document;
     var handedToReader = false;
     var loading = true;
@@ -50,7 +94,11 @@ class ReaderLauncher {
         (p) => p.id == entry.progress?.pageId,
       );
       final page =
-          (stableIndex >= 0 ? stableIndex : entry.progress?.pageIndex ?? 0)
+          (targetAnnotation != null
+                  ? notePageIndex(document, targetAnnotation)
+                  : stableIndex >= 0
+                  ? stableIndex
+                  : entry.progress?.pageIndex ?? 0)
               .clamp(0, document.pageCount - 1)
               .toInt();
       final opened = document;
@@ -96,12 +144,45 @@ class ReaderLauncher {
           ),
         );
       }
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) {
+      nextDocument = await Navigator.of(context).push<DocumentId>(
+        MaterialPageRoute<DocumentId>(
+          builder: (readerContext) {
             handedToReader = true;
             return ComicReaderScreen(
               document: opened,
+              preferences:
+                  preferences?.forSeries(entry.series.id.value) ??
+                  const ReaderPreferences(),
+              onPreferencesChanged: preferences == null
+                  ? null
+                  : (value) => updatePreferences(
+                      () => preferences!.save(entry.series.id.value, value),
+                    ),
+              onSetDefaults: preferences == null
+                  ? null
+                  : (value) => updatePreferences(
+                      () => preferences!.setDefaults(value),
+                    ),
+              onResetPreferences: preferences == null
+                  ? null
+                  : () {
+                      updatePreferences(
+                        () => preferences!.reset(entry.series.id.value),
+                      );
+                      return preferences!.defaults;
+                    },
+              onPreviousVolume: index <= 0
+                  ? null
+                  : () => Navigator.pop(
+                      readerContext,
+                      siblings[index - 1].document.id,
+                    ),
+              onNextVolume: index >= siblings.length - 1
+                  ? null
+                  : () => Navigator.pop(
+                      readerContext,
+                      siblings[index + 1].document.id,
+                    ),
               title: entry.series.title,
               subtitle: entry.publication.title,
               initialPage: page,
@@ -135,6 +216,14 @@ class ReaderLauncher {
           await document.close();
         } catch (_) {}
       }
+    }
+    if (nextDocument != null && context.mounted && active()) {
+      await open(
+        context,
+        nextDocument,
+        isCurrent: isCurrent,
+        onLoading: onLoading,
+      );
     }
   }
 

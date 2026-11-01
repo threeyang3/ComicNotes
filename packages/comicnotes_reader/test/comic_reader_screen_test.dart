@@ -10,6 +10,129 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('pair correction advances one page and then continues paired', (
+    tester,
+  ) async {
+    await _setViewport(tester);
+    ReaderPreferences? saved;
+    final positions = <int>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: _TestDocument(8),
+          initialPage: 1,
+          preferences: const ReaderPreferences(
+            doublePage: true,
+            direction: 'rightToLeft',
+          ),
+          onPreferencesChanged: (value) => saved = value,
+          onPageChanged: positions.add,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('2-3 / 8'), findsOneWidget);
+    await _choose(tester, '双页配对后移一页');
+    expect(find.text('3-4 / 8'), findsOneWidget);
+    expect(positions.last, 2);
+    expect(saved!.coverAlone, isFalse);
+    await tester.tap(find.byTooltip('下一页'));
+    await tester.pumpAndSettle();
+    expect(find.text('5-6 / 8'), findsOneWidget);
+    await _choose(tester, '双页配对前移一页');
+    expect(find.text('4-5 / 8'), findsOneWidget);
+    expect(saved!.coverAlone, isTrue);
+  });
+
+  testWidgets(
+    'swapping cropped halves also transforms annotation coordinates',
+    (tester) async {
+      await _setViewport(tester);
+      final regions = <NormalizedRect>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TestDocument(3),
+            preferences: const ReaderPreferences(
+              swapSplitHalves: true,
+              direction: 'rightToLeft',
+            ),
+            onRegionCreated: (_, _, region) async {
+              regions.add(region);
+              return null;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _choose(tester, '宽页分半阅读');
+      await tester.pumpAndSettle();
+      expect(find.text('1a / 3'), findsOneWidget);
+      await tester.tap(find.byTooltip('选择区域添加批注'));
+      await tester.pumpAndSettle();
+      final canvas = tester.widget<AnnotationCanvas>(
+        find.byType(AnnotationCanvas).first,
+      );
+      canvas.onRegionCreated!(NormalizedRect(.2, .2, .6, .6));
+      await tester.pump();
+      expect(regions.single.left, closeTo(.1, .001));
+      expect(regions.single.right, closeTo(.3, .001));
+    },
+  );
+
+  testWidgets(
+    'presets apply RTL paging and spreads, retain brightness and position',
+    (tester) async {
+      await _setViewport(tester);
+      ReaderPreferences? saved;
+      final positions = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TestDocument(8),
+            preferences: const ReaderPreferences(brightness: .5),
+            onPreferencesChanged: (value) => saved = value,
+            onPageChanged: positions.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> select(ReaderPreset preset) async {
+        await tester.tap(find.byTooltip('阅读工具'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(DropdownButton<ReaderPreset>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(preset.label).last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('完成'));
+        await tester.pumpAndSettle();
+      }
+
+      await select(ReaderPreset.manga);
+      expect(tester.widget<PageView>(find.byType(PageView)).reverse, isTrue);
+      expect(saved!.direction, 'rightToLeft');
+      expect(saved!.brightness, .5);
+      expect(positions, isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 8'), findsOneWidget);
+      await _choose(tester, '双页');
+      expect(find.text('2-3 / 8'), findsOneWidget);
+      expect(saved!.doublePage, isTrue);
+      expect(saved!.coverAlone, isTrue);
+      await select(ReaderPreset.leftToRight);
+      expect(tester.widget<PageView>(find.byType(PageView)).reverse, isFalse);
+      expect(find.text('2-3 / 8'), findsOneWidget);
+      expect(saved!.doublePage, isTrue);
+      await select(ReaderPreset.webtoon);
+      expect(find.byType(PageView), findsNothing);
+      expect(saved!.layout, 'continuous');
+      expect(saved!.fit, 'width');
+      expect(saved!.brightness, .5);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'page navigator validates input and opens without image fetches',
     (tester) async {

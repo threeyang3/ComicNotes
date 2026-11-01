@@ -3,3 +3,5 @@ library;
 export 'src/comic_reader_screen.dart';
 export 'src/annotation_canvas.dart';
 export 'src/reader_core.dart';
+
+export 'src/reader_preferences.dart';
