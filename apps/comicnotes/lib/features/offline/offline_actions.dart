@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -47,18 +48,30 @@ class _OfflineActionsState extends State<OfflineActions> {
     if (candidates.length > 1) {
       source = await showDialog<DocumentReplicaId>(
         context: context,
-        builder: (context) => SimpleDialog(
+        builder: (context) => CNDialog(
           title: const Text('选择下载来源'),
-          children: [
-            for (final r in candidates)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(context, r.id),
-                child: Text(
-                  model.registry.contains(r.sourceId)
-                      ? model.registry.require(r.sourceId).displayName
-                      : '不可用来源',
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final r in candidates)
+                ListTile(
+                  dense: true,
+                  leading: const Icon(CupertinoIcons.cloud, size: 20),
+                  trailing: const Icon(CupertinoIcons.chevron_right, size: 14),
+                  onTap: () => Navigator.pop(context, r.id),
+                  title: Text(
+                    model.registry.contains(r.sourceId)
+                        ? model.registry.require(r.sourceId).displayName
+                        : '不可用来源',
+                  ),
                 ),
-              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消'),
+            ),
           ],
         ),
       );
@@ -79,7 +92,7 @@ class _OfflineActionsState extends State<OfflineActions> {
         );
     final yes = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => CNDialog(
         title: const Text('删除下载？'),
         content: Text(
           '仅移除此设备上的下载文件，保留漫画条目、阅读进度和笔记。之后阅读需要可用的其他副本或网络。账号断开不会删除已完成下载。${others.isEmpty ? '\n这是最后一个可用副本，删除后暂时无法阅读。' : ''}',
@@ -90,6 +103,10 @@ class _OfflineActionsState extends State<OfflineActions> {
             child: const Text('取消'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('仅删除下载'),
           ),

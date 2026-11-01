@@ -99,51 +99,60 @@ abstract final class CNMotion {
 
 abstract final class CNTypography {
   static const display = TextStyle(
+    fontFamily: '.AppleSystemUIFont',
     fontSize: 28,
     height: 1.15,
     fontWeight: FontWeight.w700,
     color: CNColors.textPrimary,
   );
   static const titleLarge = TextStyle(
+    fontFamily: '.AppleSystemUIFont',
     fontSize: 23,
     height: 1.2,
     fontWeight: FontWeight.w700,
     color: CNColors.textPrimary,
   );
   static const title = TextStyle(
+    fontFamily: '.AppleSystemUIFont',
     fontSize: 18,
     height: 1.25,
     fontWeight: FontWeight.w600,
     color: CNColors.textPrimary,
   );
   static const headline = TextStyle(
+    fontFamily: '.AppleSystemUIFont',
     fontSize: 15,
     height: 1.3,
     fontWeight: FontWeight.w600,
     color: CNColors.textPrimary,
   );
   static const body = TextStyle(
+    fontFamily: '.AppleSystemUIFont',
     fontSize: 14,
     height: 1.4,
     color: CNColors.textPrimary,
   );
   static const bodySecondary = TextStyle(
+    fontFamily: '.AppleSystemUIFont',
     fontSize: 13,
     height: 1.35,
     color: CNColors.textSecondary,
   );
   static const label = TextStyle(
+    fontFamily: '.AppleSystemUIFont',
     fontSize: 12,
     height: 1.3,
     fontWeight: FontWeight.w500,
     color: CNColors.textSecondary,
   );
   static const caption = TextStyle(
+    fontFamily: '.AppleSystemUIFont',
     fontSize: 11,
     height: 1.3,
     color: CNColors.textTertiary,
   );
   static const micro = TextStyle(
+    fontFamily: '.AppleSystemUIFont',
     fontSize: 10,
     height: 1.25,
     color: CNColors.textTertiary,
@@ -151,6 +160,77 @@ abstract final class CNTypography {
 }
 
 abstract final class CNTheme {
+  static InputDecorationTheme _inputs(bool dark) => InputDecorationTheme(
+    isDense: true,
+    filled: true,
+    fillColor: dark ? const Color(0xFF232326) : const Color(0xFFF1F1F3),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+    labelStyle: TextStyle(
+      fontFamily: '.AppleSystemUIFont',
+      fontSize: 13,
+      color: dark ? CNColors.textSecondary : const Color(0xFF64646B),
+    ),
+    floatingLabelStyle: TextStyle(
+      fontFamily: '.AppleSystemUIFont',
+      fontSize: 12,
+      color: dark ? CNColors.accent : const Color(0xFF007AFF),
+    ),
+    hintStyle: TextStyle(
+      fontFamily: '.AppleSystemUIFont',
+      fontSize: 13,
+      color: dark ? CNColors.textTertiary : const Color(0xFF74747C),
+    ),
+    border: const OutlineInputBorder(
+      borderRadius: CNRadius.control,
+      borderSide: BorderSide.none,
+    ),
+    enabledBorder: const OutlineInputBorder(
+      borderRadius: CNRadius.control,
+      borderSide: BorderSide.none,
+    ),
+    focusedBorder: OutlineInputBorder(
+      borderRadius: CNRadius.control,
+      borderSide: BorderSide(
+        color: dark ? CNColors.accent : const Color(0xFF007AFF),
+        width: 1.5,
+      ),
+    ),
+    errorBorder: const OutlineInputBorder(
+      borderRadius: CNRadius.control,
+      borderSide: BorderSide(color: Color(0xFFDB554D)),
+    ),
+    focusedErrorBorder: const OutlineInputBorder(
+      borderRadius: CNRadius.control,
+      borderSide: BorderSide(color: Color(0xFFDB554D), width: 1.5),
+    ),
+  );
+  static DialogThemeData _dialogs(bool dark) => DialogThemeData(
+    backgroundColor: dark ? const Color(0xFF303033) : const Color(0xFFFAFAFC),
+    surfaceTintColor: Colors.transparent,
+    barrierColor: Colors.black.withValues(alpha: dark ? .42 : .22),
+    elevation: 16,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(20),
+      side: BorderSide(
+        color: dark ? const Color(0xFF48484B) : const Color(0xFFE1E1E6),
+        width: .5,
+      ),
+    ),
+    titleTextStyle: TextStyle(
+      fontFamily: '.AppleSystemUIFont',
+      fontSize: 18,
+      height: 1.3,
+      fontWeight: FontWeight.w600,
+      color: dark ? CNColors.textPrimary : const Color(0xFF202024),
+    ),
+    contentTextStyle: TextStyle(
+      fontFamily: '.AppleSystemUIFont',
+      fontSize: 13,
+      height: 1.5,
+      color: dark ? CNColors.textSecondary : const Color(0xFF64646B),
+    ),
+  );
+
   static ThemeData light() {
     final base = dark();
     const ink = Color(0xFF202024);
@@ -164,6 +244,10 @@ abstract final class CNTheme {
         surface: Colors.white,
         onSurface: ink,
         onSurfaceVariant: secondary,
+        surfaceContainerLow: Color(0xFFF5F5F7),
+        surfaceContainerHighest: Color(0xFFEDEDF0),
+        outline: Color(0xFFB8B8C0),
+        outlineVariant: Color(0xFFE2E2E7),
       ),
       scaffoldBackgroundColor: const Color(0xFFFCFCFC),
       dividerColor: const Color(0xFFE2E2E7),
@@ -181,22 +265,19 @@ abstract final class CNTheme {
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
       ),
-      inputDecorationTheme: const InputDecorationTheme(
-        filled: true,
-        fillColor: Color(0xFFF1F1F3),
-        border: OutlineInputBorder(borderRadius: CNRadius.control),
-      ),
-      dialogTheme: const DialogThemeData(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.transparent,
-      ),
+      inputDecorationTheme: _inputs(false),
+      dialogTheme: _dialogs(false),
       popupMenuTheme: const PopupMenuThemeData(
         color: Color(0xF5F8F8FA),
         elevation: 12,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(14)),
         ),
-        textStyle: TextStyle(fontSize: 13, color: ink),
+        textStyle: TextStyle(
+          fontFamily: '.AppleSystemUIFont',
+          fontSize: 13,
+          color: ink,
+        ),
         surfaceTintColor: Colors.transparent,
       ),
     );
@@ -211,6 +292,11 @@ abstract final class CNTheme {
       error: CNColors.destructive,
       surface: CNColors.surface,
       onSurface: CNColors.textPrimary,
+      onSurfaceVariant: CNColors.textSecondary,
+      surfaceContainerLow: Color(0xFF242426),
+      surfaceContainerHighest: Color(0xFF343437),
+      outline: Color(0xFF777780),
+      outlineVariant: Color(0xFF454549),
     );
     return ThemeData(
       brightness: Brightness.dark,
@@ -243,22 +329,19 @@ abstract final class CNTheme {
         surfaceTintColor: Colors.transparent,
         titleTextStyle: CNTypography.headline,
       ),
-      inputDecorationTheme: const InputDecorationTheme(
-        filled: true,
-        fillColor: CNColors.canvas,
-        border: OutlineInputBorder(borderRadius: CNRadius.control),
-      ),
-      dialogTheme: const DialogThemeData(
-        backgroundColor: CNColors.surfaceElevated,
-        surfaceTintColor: Colors.transparent,
-      ),
+      inputDecorationTheme: _inputs(true),
+      dialogTheme: _dialogs(true),
       popupMenuTheme: const PopupMenuThemeData(
         color: Color(0xF536373B),
         elevation: 12,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(14)),
         ),
-        textStyle: TextStyle(fontSize: 13, color: CNColors.textPrimary),
+        textStyle: TextStyle(
+          fontFamily: '.AppleSystemUIFont',
+          fontSize: 13,
+          color: CNColors.textPrimary,
+        ),
         surfaceTintColor: Colors.transparent,
       ),
       fontFamily: '.AppleSystemUIFont',
@@ -282,11 +365,72 @@ abstract final class CNTheme {
         style: FilledButton.styleFrom(
           minimumSize: const Size(0, 34),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          textStyle: const TextStyle(
+            fontFamily: '.AppleSystemUIFont',
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
         ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          minimumSize: const Size(0, 34),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          textStyle: const TextStyle(
+            fontFamily: '.AppleSystemUIFont',
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+          ),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 34),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          textStyle: const TextStyle(
+            fontFamily: '.AppleSystemUIFont',
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+          ),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+        ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          visualDensity: VisualDensity.compact,
+          minimumSize: const WidgetStatePropertyAll(Size(0, 34)),
+          textStyle: const WidgetStatePropertyAll(
+            TextStyle(
+              fontFamily: '.AppleSystemUIFont',
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+          ),
+        ),
+      ),
+      tooltipTheme: TooltipThemeData(
+        waitDuration: const Duration(milliseconds: 450),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: const Color(0xFF45454A),
+          borderRadius: BorderRadius.circular(7),
+        ),
+        textStyle: const TextStyle(
+          fontFamily: '.AppleSystemUIFont',
+          fontSize: 12,
+          color: Colors.white,
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
       sliderTheme: const SliderThemeData(
         trackHeight: 3,

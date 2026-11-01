@@ -78,7 +78,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
     final failed = results.where((r) => r.error != null).length;
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => CNDialog(
         title: const Text('导入结果'),
         content: SizedBox(
           width: 460,
@@ -770,7 +770,7 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => CNDialog(
     title: Text(widget.count == null ? '加入资料库' : '导入 ${widget.count} 本漫画'),
     content: SizedBox(
       width: 420,
@@ -781,7 +781,9 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text('加入书库后后台准备页数和封面，打开时优先加载。在线阅读需要联网。'),
+              const SizedBox(height: 20),
               DropdownButtonFormField<SeriesId>(
+                isExpanded: true,
                 decoration: const InputDecoration(labelText: '目标系列'),
                 initialValue: _selected,
                 items: [
@@ -797,14 +799,17 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
                 ],
                 onChanged: (id) => setState(() => _selected = id),
               ),
-              if (_selected == null)
+              if (_selected == null) ...[
+                const SizedBox(height: 16),
                 TextFormField(
                   controller: _series,
                   decoration: const InputDecoration(labelText: '新系列标题'),
                   validator: (v) =>
                       v == null || v.trim().isEmpty ? '请填写标题' : null,
                 ),
-              if (widget.count == null)
+              ],
+              if (widget.count == null) ...[
+                const SizedBox(height: 16),
                 TextFormField(
                   controller: _title,
                   autofocus: true,
@@ -813,6 +818,7 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
                       v == null || v.trim().isEmpty ? '请填写标题' : null,
                   onFieldSubmitted: (_) => _submit(),
                 ),
+              ],
             ],
           ),
         ),

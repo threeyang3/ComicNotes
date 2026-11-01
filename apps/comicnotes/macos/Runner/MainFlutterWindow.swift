@@ -353,6 +353,7 @@ private func showManjianSeriesEditor(window: NSWindow, mode: String, args: [Stri
     let text = NSTextView(frame:scroll.contentView.bounds)
     text.isRichText = false
     text.font = .systemFont(ofSize:13)
+    text.textContainerInset = NSSize(width: 6, height: 6)
     text.string = args["description"] as? String ?? ""
     text.isVerticallyResizable = true
     text.autoresizingMask = [.width]
@@ -381,13 +382,14 @@ private func showManjianSeriesEditor(window: NSWindow, mode: String, args: [Stri
 
 // A document-attached editor: native text editing, keyboard commands and buttons.
 private final class ManjianNoteEditor: NSObject, NSTextViewDelegate {
-  let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 350),
-                      styleMask: [.titled], backing: .buffered, defer: false)
+  let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 390),
+                      styleMask: [.titled, .resizable], backing: .buffered, defer: false)
   let text = NSTextView()
   private let save = NSButton()
 
   init(title: String, page: Int) {
     super.init()
+    panel.minSize = NSSize(width: 480, height: 350)
     panel.title = "添加笔记"
     panel.titleVisibility = .hidden
     panel.titlebarAppearsTransparent = true

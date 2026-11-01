@@ -37,7 +37,7 @@ Future<bool> editSeries(
   final form = GlobalKey<FormState>();
   final saved = await showDialog<bool>(
     context: context,
-    builder: (context) => AlertDialog(
+    builder: (context) => CNDialog(
       title: const Text('编辑系列'),
       content: SizedBox(
         width: 420,
@@ -139,7 +139,7 @@ Future<bool> moveToSeries(
   final saved = await showDialog<bool>(
     context: context,
     builder: (context) => StatefulBuilder(
-      builder: (context, setState) => AlertDialog(
+      builder: (context, setState) => CNDialog(
         title: const Text('更改所属系列'),
         content: SizedBox(
           width: 420,

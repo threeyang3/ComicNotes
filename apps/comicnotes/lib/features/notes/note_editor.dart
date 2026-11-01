@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 
@@ -19,7 +20,7 @@ class _NoteEditorState extends State<NoteEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => CNDialog(
     title: const Text('编辑笔记'),
     content: SizedBox(
       width: 500,

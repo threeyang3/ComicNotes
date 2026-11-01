@@ -51,126 +51,119 @@ class _AccountSheetState extends State<AccountSheet> {
       final remaining =
           auth?.deadline.difference(DateTime.now()).inSeconds ?? 0;
       final expired = remaining <= 0;
-      return Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        child: SizedBox(
-          width: 520,
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
+      return CNDialog(
+        title: const Text('来源账号'),
+        content: SizedBox(
+          width: 480,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(
                 children: [
-                  CNToolbar(
-                    title: '来源账号',
-                    actions: [
-                      IconButton(
-                        tooltip: '关闭',
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(Icons.close),
-                      ),
-                    ],
+                  Icon(Icons.cloud_outlined, size: 28),
+                  SizedBox(width: 12),
+                  Text(
+                    '百度网盘',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
                   ),
-                  const Row(
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(m.status, style: const TextStyle(fontSize: 15)),
+              const SizedBox(height: 6),
+              Text(m.mode, style: Theme.of(context).textTheme.bodySmall),
+              if (!m.canAuthorize)
+                Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(m.configurationHelp),
+                ),
+              if (m.busy && auth == null)
+                const Padding(
+                  padding: EdgeInsets.only(top: 12),
+                  child: LinearProgressIndicator(),
+                ),
+              if (auth != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(Icons.cloud_outlined, size: 28),
-                      SizedBox(width: 12),
-                      Text(
-                        '百度网盘',
-                        style: TextStyle(
-                          fontSize: 22,
+                      const Text('在百度授权页面输入以下授权码，完成后返回漫笺。'),
+                      const SizedBox(height: 12),
+                      SelectableText(
+                        '授权码：${auth.code}',
+                        style: const TextStyle(
+                          fontSize: 20,
                           fontWeight: FontWeight.w600,
+                          letterSpacing: 1,
                         ),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Text(m.status, style: const TextStyle(fontSize: 15)),
-                  const SizedBox(height: 6),
-                  Text(m.mode, style: Theme.of(context).textTheme.bodySmall),
-                  if (!m.canAuthorize)
-                    Padding(
-                      padding: EdgeInsets.only(top: 8),
-                      child: Text(m.configurationHelp),
-                    ),
-                  if (m.busy && auth == null)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 12),
-                      child: LinearProgressIndicator(),
-                    ),
-                  if (auth != null) ...[
-                    const SizedBox(height: 12),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.surfaceContainerLow,
-                        borderRadius: BorderRadius.circular(12),
+                      const SizedBox(height: 8),
+                      Text(
+                        expired
+                            ? '授权码已过期，请重新连接。'
+                            : '剩余 ${remaining ~/ 60} 分 ${remaining % 60} 秒 · 正在等待授权',
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
                         children: [
-                          const Text('在百度授权页面输入以下授权码，完成后返回漫笺。'),
-                          const SizedBox(height: 12),
-                          SelectableText(
-                            '授权码：${auth.code}',
-                            style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: 1,
+                          FilledButton(
+                            onPressed: expired ? null : m.openBrowser,
+                            child: const Text('打开授权页面'),
+                          ),
+                          TextButton.icon(
+                            onPressed: expired ? null : () => _copyCode(auth),
+                            icon: Icon(
+                              _copiedCode == auth.code
+                                  ? Icons.check
+                                  : Icons.copy,
+                              size: 16,
                             ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            expired
-                                ? '授权码已过期，请重新连接。'
-                                : '剩余 ${remaining ~/ 60} 分 ${remaining % 60} 秒 · 正在等待授权',
-                          ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            children: [
-                              FilledButton(
-                                onPressed: expired ? null : m.openBrowser,
-                                child: const Text('打开授权页面'),
-                              ),
-                              TextButton.icon(
-                                onPressed: expired
-                                    ? null
-                                    : () => _copyCode(auth),
-                                icon: Icon(
-                                  _copiedCode == auth.code
-                                      ? Icons.check
-                                      : Icons.copy,
-                                  size: 16,
-                                ),
-                                label: Text(
-                                  _copiedCode == auth.code ? '已复制授权码' : '复制授权码',
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          SelectableText(
-                            auth.url.toString(),
-                            style: Theme.of(context).textTheme.bodySmall,
+                            label: Text(
+                              _copiedCode == auth.code ? '已复制授权码' : '复制授权码',
+                            ),
                           ),
                         ],
                       ),
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  for (final row in m.rows)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(row.name),
-                      subtitle: Text(row.status),
-                      trailing: Wrap(
+                      const SizedBox(height: 8),
+                      SelectableText(
+                        auth.url.toString(),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              for (final row in m.rows)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        row.name,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        row.status,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
                         children: [
-                          TextButton(
+                          OutlinedButton(
                             onPressed: m.canAuthorize && !m.busy
                                 ? () => m.connect(sourceId: row.id)
                                 : null,
@@ -184,33 +177,37 @@ class _AccountSheetState extends State<AccountSheet> {
                           ),
                         ],
                       ),
-                    ),
-                  const Text('本地断开会保留漫画、进度和笔记，停止此账号的远程访问。不会撤销百度端授权。'),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      FilledButton(
-                        onPressed: m.canAuthorize && !m.busy ? m.connect : null,
-                        child: const Text('连接百度账号'),
-                      ),
-                      if (m.authorizing)
-                        TextButton(
-                          onPressed: m.cancel,
-                          child: const Text('取消授权'),
-                        ),
-                      if (m.needsRecovery)
-                        TextButton(
-                          onPressed: m.busy ? null : m.retry,
-                          child: Text(m.recoveryLabel),
-                        ),
                     ],
                   ),
+                ),
+              const Text('本地断开会保留漫画、进度和笔记，停止此账号的远程访问。不会撤销百度端授权。'),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton(
+                    onPressed: m.canAuthorize && !m.busy ? m.connect : null,
+                    child: const Text('连接百度账号'),
+                  ),
+                  if (m.authorizing)
+                    TextButton(onPressed: m.cancel, child: const Text('取消授权')),
+                  if (m.needsRecovery)
+                    TextButton(
+                      onPressed: m.busy ? null : m.retry,
+                      child: Text(m.recoveryLabel),
+                    ),
                 ],
               ),
-            ),
+            ],
           ),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('关闭'),
+          ),
+        ],
       );
     },
   );

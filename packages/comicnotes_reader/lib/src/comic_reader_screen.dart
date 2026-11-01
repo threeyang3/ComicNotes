@@ -203,13 +203,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   Future<void> _openTools() => showDialog<void>(
     context: context,
     builder: (context) => StatefulBuilder(
-      builder: (context, refresh) => AlertDialog(
+      builder: (context, refresh) => CNDialog(
         title: const Text(
           '阅读工具',
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
         ),
         content: SizedBox(
-          width: 340,
+          width: 400,
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -218,6 +218,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                 const Text('阅读预设', style: TextStyle(fontSize: 13)),
                 DropdownButton<ReaderPreset>(
                   isExpanded: true,
+                  underline: const SizedBox.shrink(),
+                  borderRadius: BorderRadius.circular(10),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
                   value: ReaderPreset.values
                       .where((p) => p.matches(_preferences))
                       .firstOrNull,
@@ -243,9 +246,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                       '已微调，可从阅读布局继续调整',
                   style: const TextStyle(fontSize: 12),
                 ),
+                const SizedBox(height: 6),
                 const Text('自动记住到本系列；亮度保持不变。', style: TextStyle(fontSize: 11)),
                 const Divider(height: 24),
                 const Text('页面显示（独立于预设）', style: TextStyle(fontSize: 13)),
+                const SizedBox(height: 10),
                 SegmentedButton<bool>(
                   segments: const [
                     ButtonSegment(value: false, label: Text('单页')),

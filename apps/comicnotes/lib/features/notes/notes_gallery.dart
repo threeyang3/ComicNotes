@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'note_attachments.dart';
 import 'dart:typed_data';
 import 'package:file_selector/file_selector.dart';
@@ -203,7 +204,7 @@ class _NotesGalleryState extends State<NotesGallery> {
   Future<void> _show(NoteGalleryItem item) async {
     final action = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => CNDialog(
         title: Text(item.entry.series.title),
         content: SizedBox(
           width: 560,
@@ -264,7 +265,7 @@ class _NotesGalleryState extends State<NotesGallery> {
     } else if (action == 'delete') {
       final confirmed = await showDialog<bool>(
         context: context,
-        builder: (context) => AlertDialog(
+        builder: (context) => CNDialog(
           title: const Text('删除这则笔记？'),
           content: const Text('不会删除漫画或阅读进度。'),
           actions: [
@@ -431,10 +432,13 @@ class _NotesGalleryState extends State<NotesGallery> {
             '笔记图库',
             style: Theme.of(
               context,
-            ).textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.bold),
+            ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
           ),
-          const SizedBox(height: 6),
-          Row(
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               OutlinedButton.icon(
                 onPressed: _exporting || items.isEmpty

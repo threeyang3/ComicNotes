@@ -386,13 +386,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
     await showDialog<void>(
       context: context,
       builder: (context) {
-        return AlertDialog(
+        return CNDialog(
           title: const Text('新建书架'),
           content: Form(
             key: formKey,
             child: TextFormField(
               autofocus: true,
-              decoration: const InputDecoration(labelText: '书架名称'),
+              decoration: const InputDecoration(
+                labelText: '书架名称',
+                hintText: '例如：想读的漫画',
+              ),
+              validator: (value) =>
+                  value == null || value.trim().isEmpty ? '请输入书架名称' : null,
               onSaved: (value) => title = value?.trim() ?? '',
             ),
           ),
@@ -403,6 +408,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
             FilledButton(
               onPressed: () {
+                if (!formKey.currentState!.validate()) return;
                 formKey.currentState!.save();
                 Navigator.pop(context);
               },
@@ -1427,7 +1433,7 @@ class _AddPublicationDialogState extends State<_AddPublicationDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => CNDialog(
     title: const Text('添加条目'),
     content: SizedBox(
       width: 390,

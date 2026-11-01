@@ -7,3 +7,5 @@ export 'package:flutter/cupertino.dart' show CupertinoIcons;
 export 'src/glass.dart';
 
 export 'src/native_glass.dart';
+
+export 'src/dialog.dart';

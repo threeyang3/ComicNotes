@@ -320,8 +320,7 @@ class _AnnotationBodyDialogState extends State<_AnnotationBodyDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+  Widget build(BuildContext context) => CNDialog(
     title: const Text(
       '添加笔记',
       style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),

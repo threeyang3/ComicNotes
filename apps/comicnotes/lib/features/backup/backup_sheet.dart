@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:file_selector/file_selector.dart';
 import 'library_backup.dart';
@@ -57,7 +58,7 @@ class _BackupSheetState extends State<BackupSheet> {
     if (!mounted) return;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => CNDialog(
         title: const Text('恢复这份资料库？'),
         content: Text(
           '备份时间：${info['createdAt']}\n下次启动将使用此备份。恢复前的完整资料会保留，可用于回退；凭据不变。仅支持同一 Mac 的资料目录。',
@@ -86,7 +87,7 @@ class _BackupSheetState extends State<BackupSheet> {
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
-    child: AlertDialog(
+    child: CNDialog(
       title: const Text('备份与恢复'),
       content: SizedBox(
         width: 520,
@@ -96,19 +97,22 @@ class _BackupSheetState extends State<BackupSheet> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                '包含书库、笔记、阅读进度、设置，以及应用内保存的漫画。外部原文件和 Keychain 登录凭据不包含在备份中。',
+                '保存书库、笔记图片、阅读进度、设置和已下载漫画。恢复仅适用于这台 Mac；外部原文件与登录信息不包含在备份中。',
               ),
               const SizedBox(height: 20),
               Wrap(
                 spacing: 12,
+                runSpacing: 10,
                 children: [
-                  FilledButton(
+                  FilledButton.icon(
+                    icon: const Icon(Icons.backup_outlined, size: 17),
                     onPressed: _busy || _pending ? null : _backup,
-                    child: const Text('创建备份'),
+                    label: const Text('创建备份'),
                   ),
-                  OutlinedButton(
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.restore, size: 17),
                     onPressed: _busy || _pending ? null : _restore,
-                    child: const Text('从备份恢复'),
+                    label: const Text('从备份恢复'),
                   ),
                 ],
               ),

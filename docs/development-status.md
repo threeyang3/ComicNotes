@@ -1,6 +1,6 @@
 # ComicNotes 开发状态表
 
-版本：v41｜更新日期：2026-11-02｜维护路径：`docs/development-status.md`
+版本：v42｜更新日期：2026-11-02｜维护路径：`docs/development-status.md`
 
 ## 当前交付基线与后续顺序
 
@@ -9,6 +9,14 @@
 阅读与图库改动已随 PR #12 合并 feab881，CI #68 通过。图文 Markdown 导出、笔记编辑/删除、独立资料库备份恢复已随 PR #13 合并 dc6603c，CI #70 通过；远程首开性能为下一阶段，公开发行和 iPad 仍需专门验收。
 
 旧分支 `fork/feat/annotation-poc` 的 `annotation_export_service.dart` 已实现 Markdown、PNG 选区、manifest、取消及 staging 发布；`annotation_backup.dart` / restore 服务针对旧 `annotations.db`。此前独立版没有继承服务入口与旧数据模型；本轮已适配导出服务，不能将历史“独立版未接入”表述成“从未做过”。跨应用深链和旧备份格式也不能直接当作兼容。
+
+## UI 一致性巡检（本地已安装）
+
+共享弹窗、输入框、按钮、分段控件、焦点/错误状态与字体统一；账号面板、
+网盘导入、笔记图库、备份及阅读工具处理间距和窄窗口；原生笔记窗口可调整大小。
+380 项模块/应用测试、静态分析及 Debug 构建通过。原生窗口截图有裁切/超时，
+未将所有实机弹窗计为视觉验收完成。详见 [逐页清单](validation/ui-review-2026-11-02.md)。
+本轮及前两轮功能改动仍在本地分支，未推送。
 
 ## 网盘多格式阅读（本地已安装）
 
