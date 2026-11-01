@@ -506,6 +506,7 @@ void main() {
     addTearDown(db.dispose);
     migrateComicNotesDatabase(db);
     db.execute('DROP TABLE source_accounts');
+    db.execute('DROP TABLE offline_operations');
     db.execute('PRAGMA user_version=4');
     db.execute(
       "INSERT INTO documents VALUES ('document','cbz','fixture',1,NULL,'2026-01-01','2026-01-01')",
@@ -537,7 +538,7 @@ void main() {
     );
     expect(db.select('SELECT body FROM annotations').single['body'], 'keep');
     expect(db.select('SELECT id FROM documents').single['id'], 'document');
-    expect(db.select('PRAGMA user_version').single['user_version'], 5);
+    expect(db.select('PRAGMA user_version').single['user_version'], 6);
     final columns = db
         .select('PRAGMA table_info(source_accounts)')
         .map((r) => r['name']);

@@ -1,0 +1,61 @@
+import 'dart:typed_data';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+
+class ReplicaUsage {
+  final Map<DocumentReplicaId, int> _readers = {};
+  final Set<DocumentReplicaId> _deleting = {};
+  final Set<DocumentReplicaId> _quarantined = {};
+  void quarantine(DocumentReplicaId id) => _quarantined.add(id);
+  void clearQuarantine(DocumentReplicaId id) => _quarantined.remove(id);
+  void Function() acquire(DocumentReplicaId id) {
+    if (_quarantined.contains(id))
+      throw const OfflineException('localIntegrity');
+    if (_deleting.contains(id)) throw const OfflineException('busy');
+    _readers[id] = (_readers[id] ?? 0) + 1;
+    var released = false;
+    return () {
+      if (!released) {
+        released = true;
+        _readers[id] = _readers[id]! - 1;
+      }
+    };
+  }
+
+  void Function() deleting(DocumentReplicaId id) {
+    if ((_readers[id] ?? 0) != 0 || !_deleting.add(id))
+      throw const OfflineException('inUse');
+    return () => _deleting.remove(id);
+  }
+}
+
+class LeasedDocument implements ComicDocument {
+  LeasedDocument(this.inner, this.release);
+  final ComicDocument inner;
+  final void Function() release;
+  Future<void>? _closing;
+  @override
+  DocumentId get id => inner.id;
+  @override
+  String get fingerprint => inner.fingerprint;
+  @override
+  int get pageCount => inner.pageCount;
+  @override
+  List<ComicPage> get pages => inner.pages;
+  @override
+  ComicPage pageAt(int i) => inner.pageAt(i);
+  @override
+  List<DocumentPage> get documentPages => inner.documentPages;
+  @override
+  Future<Uint8List> readPage(int i) => inner.readPage(i);
+  @override
+  Future<void> close() => _closing ??= _close();
+  Future<void> _close() async {
+    try {
+      await inner.close();
+    } finally {
+      release();
+    }
+  }
+}

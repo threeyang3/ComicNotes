@@ -50,7 +50,7 @@ class SessionStorageSource implements StorageSource, SessionBoundSource {
   }
 }
 
-class _SessionData implements RandomAccessDataSource {
+class _SessionData implements CancellableRandomAccessDataSource {
   _SessionData(this.inner, this.session);
   final RandomAccessDataSource inner;
   final SourceSession session;
@@ -59,7 +59,34 @@ class _SessionData implements RandomAccessDataSource {
   @override
   bool get supportsRandomAccess => inner.supportsRandomAccess;
   @override
-  Future<int> length() => session.protect(inner.length);
+  Future<int> length() async {
+    session.check();
+    final value = await inner.length();
+    session.check();
+    return value;
+  }
+
+  @override
+  Future<Uint8List> readCancellable(
+    int offset,
+    int maxLength, {
+    CancellationToken? cancellation,
+  }) async {
+    session.check();
+    cancellation?.throwIfCancelled();
+    final data = inner;
+    final bytes = data is CancellableRandomAccessDataSource
+        ? await data.readCancellable(
+            offset,
+            maxLength,
+            cancellation: cancellation ?? session.cancellation,
+          )
+        : await data.read(offset, maxLength);
+    session.check();
+    cancellation?.throwIfCancelled();
+    return bytes;
+  }
+
   @override
   Future<Uint8List> read(int offset, int maxLength) =>
       session.protect(() => inner.read(offset, maxLength));

@@ -7,6 +7,7 @@ environment:
   sdk: '>=3.8.0 <4.0.0'
 
 dependencies:
+  crypto: ^3.0.3
   comicnotes_core:
     path: ../comicnotes_core
   comicnotes_documents:

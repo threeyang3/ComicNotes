@@ -5,3 +5,5 @@ export 'src/document_store.dart';
 export 'src/library_entry.dart';
 
 export 'src/remote_import.dart';
+
+export 'src/offline.dart';
