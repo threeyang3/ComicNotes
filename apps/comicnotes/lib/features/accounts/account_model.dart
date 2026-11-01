@@ -13,8 +13,12 @@ class AuthorizationDisplay {
 }
 
 abstract class AccountModel extends ChangeNotifier {
+  String get configurationHelp => '当前版本尚未配置登录入口。已保存的账号仍可尝试恢复，本地漫画不受影响。';
+  bool get needsRecovery => true;
+  String get recoveryLabel => '重试恢复 / 保存';
   bool get canAuthorize;
   bool get busy;
+  bool get authorizing => busy;
   String get mode;
   String get status;
   List<AccountRow> get rows;

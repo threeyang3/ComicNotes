@@ -2,8 +2,12 @@ import Cocoa
 import FlutterMacOS
 import Security
 import PDFKit
+import AuthenticationServices
 
-class MainFlutterWindow: NSWindow {
+class MainFlutterWindow: NSWindow, ASWebAuthenticationPresentationContextProviding {
+  private var authorizationSession: ASWebAuthenticationSession?
+  private var authorizationGeneration = UUID()
+  func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { self }
   private var noteEditor: ManjianNoteEditor?
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -46,8 +50,15 @@ class MainFlutterWindow: NSWindow {
     let channel = FlutterMethodChannel(name: "comicnotes/platform",
       binaryMessenger: flutterViewController.engine.binaryMessenger)
     let keychainQueue = DispatchQueue(label: "comicnotes.keychain")
-    channel.setMethodCallHandler { call, result in
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { result(FlutterError(code: "unavailable", message: "Window unavailable", details: nil)); return }
       let args = call.arguments as? [String: String] ?? [:]
+      if call.method == "closeAuthorization" {
+        self.authorizationGeneration = UUID()
+        self.authorizationSession?.cancel()
+        self.authorizationSession = nil
+        result(nil); return
+      }
       if call.method == "openAuthorization" {
         guard let raw = args["url"], let url = URL(string: raw),
           url.scheme == "https", url.host == "openapi.baidu.com",
@@ -55,7 +66,49 @@ class MainFlutterWindow: NSWindow {
           ["/device", "/oauth/2.0/device"].contains(url.path), url.query == nil, url.fragment == nil else {
           result(FlutterError(code: "denied", message: "Untrusted authorization URL", details: nil)); return
         }
-        result(NSWorkspace.shared.open(url)); return
+        self.authorizationSession?.cancel()
+        let generation = UUID()
+        self.authorizationGeneration = generation
+        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: nil) { [weak self] _, _ in
+          if self?.authorizationGeneration == generation { self?.authorizationSession = nil }
+        }
+        session.presentationContextProvider = self
+        session.prefersEphemeralWebBrowserSession = false
+        self.authorizationSession = session
+        let started = session.start()
+        if !started { self.authorizationSession = nil }
+        result(started); return
+      }
+      // Explicit user action only: allow the system to ask for access to this
+      // Mac's personal app configuration. Normal startup reads stay silent.
+      if call.method == "authorizeAccountCredentials" {
+        guard let values = call.arguments as? [String: Any], let keys = values["keys"] as? [String],
+              keys.allSatisfy({ $0.hasPrefix("comicnotes/baidu/") }) else {
+          result(FlutterError(code: "denied", message: "Invalid credential reference", details: nil)); return
+        }
+        keychainQueue.async {
+          var failure: OSStatus = errSecSuccess
+          for key in keys {
+            let (status, _) = ComicNotesKeychain.read(key, allowInteraction: true)
+            if status != errSecSuccess && status != errSecItemNotFound { failure = status; break }
+          }
+          let finalStatus = failure
+          DispatchQueue.main.async {
+            if finalStatus == errSecSuccess { result(nil) }
+            else { result(FlutterError(code: ComicNotesKeychain.errorCode(finalStatus, operation: "read"), message: "Credential storage unavailable", details: nil)) }
+          }
+        }
+        return
+      }
+      if call.method == "readPersonalConfiguration" {
+        keychainQueue.async {
+          let (status, value) = ComicNotesKeychain.read("comicnotes/personal-baidu-app/v1", allowInteraction: true)
+          DispatchQueue.main.async {
+            if status == errSecSuccess || status == errSecItemNotFound { result(value) }
+            else { result(FlutterError(code: ComicNotesKeychain.errorCode(status, operation: "read"), message: "Credential storage unavailable", details: nil)) }
+          }
+        }
+        return
       }
       guard ["read", "write", "delete"].contains(call.method),
         let key = args["key"], key.hasPrefix("comicnotes/") else {

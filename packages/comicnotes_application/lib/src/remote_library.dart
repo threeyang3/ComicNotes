@@ -56,6 +56,49 @@ class AddRemotePublication {
   final Future<void> Function(Uint8List) validateFirstPage;
   final int cacheBlockSize, cacheMaxBytes;
 
+  /// Registration is local-only: no stat, link, archive or image reads.
+  Future<RemoteImportResult> register({
+    required SourceBinding binding,
+    required SourceEntry entry,
+    required String title,
+    SeriesId? seriesId,
+    String? newSeriesTitle,
+    required CancellationToken cancellation,
+  }) async {
+    binding.check(cancellation);
+    if (entry.kind != SourceEntryKind.file ||
+        !entry.name.toLowerCase().endsWith('.cbz'))
+      throw const RemoteImportException('unsupported');
+    final prior = catalog.findRemote(binding.source.id, entry.locator);
+    if (prior != null) return RemoteImportResult(prior, created: false);
+    final id = catalog.allocateDocumentId();
+    return catalog.importRemote(
+      RemoteImport(
+        deferred: true,
+        document: Document(
+          id: id,
+          format: DocumentFormat.cbz,
+          title: title,
+          pageCount: 0,
+          expectedRemoteSize: entry.size,
+          expectedRemoteRevision: entry.revision,
+        ),
+        replica: DocumentReplica(
+          id: DocumentReplicaId(generateUuidV4()),
+          documentId: id,
+          sourceId: binding.source.id,
+          locator: entry.locator,
+          kind: DocumentReplicaKind.remote,
+        ),
+        pages: const [],
+        title: title,
+        seriesId: seriesId,
+        newSeriesTitle: newSeriesTitle,
+      ),
+      beforeCommit: () => binding.check(cancellation),
+    );
+  }
+
   Future<RemoteImportResult> execute({
     required SourceBinding binding,
     required SourceEntry entry,
@@ -149,6 +192,13 @@ class AddRemotePublication {
     check();
     // Synchronous short transaction: cancellation cannot interleave its writes.
     // After commit return the authoritative result, even if the UI has left.
+    if (prior?.document.needsPreparation == true) {
+      catalog.completePreparation(data.document, data.pages);
+      return RemoteImportResult(
+        catalog.findRemote(binding.source.id, entry.locator)!,
+        created: false,
+      );
+    }
     return catalog.importRemote(data, beforeCommit: check);
   }
 

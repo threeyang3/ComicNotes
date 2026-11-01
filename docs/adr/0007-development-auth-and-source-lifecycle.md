@@ -2,7 +2,37 @@
 
 Date: 2026-11-01. Status: accepted; merged in PR #6 (`69b578bd24a4e081194c42eab6c272b02a29b72a`).
 
-## Decision
+## Personal Mac extension (2026-11-01)
+
+The owner may provision their own Baidu app identity in the existing login
+Keychain service under `comicnotes/personal-baidu-app/v1`. The desktop app can
+then authorize without process environment variables, including outside Debug.
+This is a per-machine owner configuration, not a bundled developer Secret or a
+public distribution authentication service. The existing `development:<clientId>`
+profile identifier remains unchanged for account compatibility.
+
+Startup reads are noninteractive and bounded. A user-triggered retry can request
+macOS consent for the personal configuration and denied saved Baidu account
+entries. Ad-hoc code signatures change on rebuild and can require renewed system
+consent; the app does not broaden Keychain ACLs silently. The original Debug-only
+environment path remains available and is never read by Profile/Release.
+
+### Stable personal-Mac credential process
+
+The local install script now reuses an immutable, locally certificate-signed
+`ManjianCredentials` executable. A stable self-signed app certificate alone did
+not survive the login Keychain partition check in the two-build smoke test.
+The helper retains its cdhash across ordinary app updates, inherits the app
+sandbox, and validates its live parent signature, exact app identifier, and
+same leaf certificate before accepting a request. Requests and results travel
+through anonymous stdin/stdout pipes, never command-line arguments or logs.
+Existing entries require explicit user consent once for this new accessing
+process; no ACL/partition bypass or system trust modification is performed.
+Rebuilding the helper remains a deliberate credential-identity migration, not
+part of routine app installation. This is a personal development workaround;
+public distribution still needs an appropriate signing/authentication design.
+
+## Historical original decision
 
 Public distribution authentication is **not ready**. A desktop executable cannot
 keep a shared developer Secret confidential (RFC 8252 §8.5). The production

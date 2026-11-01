@@ -1,16 +1,19 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'library_entry.dart';
 
-/// Validated immutable data. Network inspection finishes before this is built.
+/// Immutable registration or inspected data. Deferred registrations contain no
+/// pages or fingerprint until background inspection publishes validated metadata.
 class RemoteImport {
   RemoteImport({
     required this.document,
     required this.replica,
     required Iterable<DocumentPage> pages,
     required this.title,
+    this.deferred = false,
     this.seriesId,
     this.newSeriesTitle,
   }) : pages = List.unmodifiable(pages);
+  final bool deferred;
   final Document document;
   final DocumentReplica replica;
   final List<DocumentPage> pages;
@@ -33,7 +36,9 @@ class RemoteImport {
     if (title.trim().isEmpty ||
         (seriesId == null && (newSeriesTitle?.trim().isEmpty ?? true)) ||
         document.pageCount != pages.length ||
-        pages.isEmpty ||
+        (deferred
+            ? (document.pageCount != 0 || document.fingerprint != null)
+            : pages.isEmpty) ||
         replica.documentId != document.id ||
         replica.kind != DocumentReplicaKind.remote) {
       throw const RemoteImportException('invalidImport');

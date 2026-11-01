@@ -21,14 +21,25 @@ class ReaderLauncher {
     BuildContext context,
     DocumentId id, {
     bool Function()? isCurrent,
+    ValueChanged<bool>? onLoading,
   }) async {
     bool active() => context.mounted && (isCurrent?.call() ?? true);
     final entry = catalog.entries.where((e) => e.document.id == id).firstOrNull;
     if (entry == null) return;
     ComicDocument? document;
     var handedToReader = false;
+    var loading = true;
+    onLoading?.call(true);
+    void finishLoading() {
+      if (loading) {
+        loading = false;
+        onLoading?.call(false);
+      }
+    }
+
     try {
       document = await openDocument(id);
+      finishLoading();
       if (!active()) return;
       if (document.id != entry.document.id) {
         throw StateError('Opened document identity does not match Catalog');
@@ -118,6 +129,7 @@ class ReaderLauncher {
         ).showSnackBar(SnackBar(content: Text(sourceMessage(error))));
       }
     } finally {
+      finishLoading();
       if (!handedToReader && document != null) {
         try {
           await document.close();

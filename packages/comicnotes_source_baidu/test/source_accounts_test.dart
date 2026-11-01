@@ -509,7 +509,7 @@ void main() {
     db.execute('DROP TABLE offline_operations');
     db.execute('PRAGMA user_version=4');
     db.execute(
-      "INSERT INTO documents VALUES ('document','cbz','fixture',1,NULL,'2026-01-01','2026-01-01')",
+      "INSERT INTO documents (id,format,title,page_count,fingerprint,created_at,updated_at) VALUES ('document','cbz','fixture',1,NULL,'2026-01-01','2026-01-01')",
     );
     db.execute(
       "INSERT INTO document_pages VALUES ('document','page',0,'fixture',NULL,NULL)",
@@ -538,7 +538,7 @@ void main() {
     );
     expect(db.select('SELECT body FROM annotations').single['body'], 'keep');
     expect(db.select('SELECT id FROM documents').single['id'], 'document');
-    expect(db.select('PRAGMA user_version').single['user_version'], 6);
+    expect(db.select('PRAGMA user_version').single['user_version'], 7);
     final columns = db
         .select('PRAGMA table_info(source_accounts)')
         .map((r) => r['name']);

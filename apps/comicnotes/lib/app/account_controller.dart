@@ -7,6 +7,7 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import '../features/accounts/account_model.dart';
+import '../platform/personal_baidu_configuration.dart';
 
 /// Returns null without touching environment in Profile/Release.
 DevelopmentDirectTokenExchange? developmentExchange({
@@ -58,26 +59,38 @@ class AccountController extends AccountModel {
     required CredentialStore credentials,
     required SourceRegistry registry,
     BaiduTokenExchange? exchange,
+    PersonalBaiduConfiguration? personalConfiguration,
+    AccountProblem? configurationProblem,
     Future<void> Function(Uri)? browser,
     bool? debug,
-  }) : _debug = debug ?? kDebugMode,
+  }) : _personal = personalConfiguration != null,
+       _configurationProblem = configurationProblem,
+       _debug = debug ?? kDebugMode,
        _browser = browser ?? _openBrowser {
     final authTransport = HttpBaiduHttpTransport();
     _authTransport = authTransport;
     _exchange =
         exchange ??
+        (personalConfiguration == null
+            ? null
+            : DevelopmentDirectTokenExchange(
+                clientId: personalConfiguration.clientId,
+                secret: personalConfiguration.secret,
+                scope: 'basic netdisk',
+                transport: authTransport,
+              )) ??
         developmentExchange(
           debug: _debug,
           environment: () => Platform.environment,
           transport: authTransport,
         );
-    final configured = _exchange;
-    if (configured != null) _authorization = BaiduAuthorization(configured);
+    if (_exchange != null) _authorization = BaiduAuthorization(_exchange!);
     accounts = SourceAccounts(
       records: records,
       credentials: credentials,
       registry: registry,
       factory: (record, bundle, session, save, repair) {
+        final configured = _exchange;
         final transport = HttpBaiduHttpTransport();
         final provider = RefreshingBaiduCredentialProvider(
           initial: bundle,
@@ -106,9 +119,11 @@ class AccountController extends AccountModel {
   }
   late final SourceAccounts accounts;
   late final HttpBaiduHttpTransport _authTransport;
-  late final BaiduTokenExchange? _exchange;
+  late BaiduTokenExchange? _exchange;
   BaiduAuthorization? _authorization;
   final bool _debug;
+  bool _personal;
+  AccountProblem? _configurationProblem;
   final Future<void> Function(Uri) _browser;
   final Map<SourceId, RefreshingBaiduCredentialProvider> _providers = {};
   bool _alive = true;
@@ -121,15 +136,52 @@ class AccountController extends AccountModel {
   String _status = '未连接';
   AuthorizationDisplay? _display;
   @override
-  bool get canAuthorize => _debug && (_exchange?.configured ?? false);
+  bool get needsRecovery =>
+      _configurationProblem != null ||
+      accounts.problems.isNotEmpty ||
+      _providers.values.any((provider) => provider.problem != null) ||
+      accounts.records.all().any(
+        (record) =>
+            record.lifecycle == SourceLifecycle.pending ||
+            record.lifecycle == SourceLifecycle.disconnecting ||
+            record.lifecycle == SourceLifecycle.repairRequired,
+      );
+  @override
+  String get recoveryLabel =>
+      _configurationProblem != null ||
+          accounts.problems.values.any(
+            (problem) =>
+                problem == AccountProblem.locked ||
+                problem == AccountProblem.denied,
+          )
+      ? '允许读取本机登录信息'
+      : '重试连接 / 保存';
+  String get _restoredStatus => needsRecovery
+      ? '登录信息需要处理，请查看下方提示'
+      : _providers.isNotEmpty
+      ? '已连接 · 登录状态会自动恢复与续期'
+      : '未连接百度账号';
+  @override
+  bool get canAuthorize =>
+      (_debug || _personal) && (_exchange?.configured ?? false);
   @override
   bool get busy => _busy;
   @override
-  String get mode => !_debug
+  bool get authorizing => _authorization?.running ?? false;
+  @override
+  String get mode => _personal
+      ? '已配置本机百度登录'
+      : _configurationProblem != null
+      ? _problem(_configurationProblem)!
+      : !_debug
       ? '发行认证方案尚未配置，授权入口关闭'
       : canAuthorize
       ? '开发授权模式'
       : '开发授权未启用或配置缺失';
+  @override
+  String get configurationHelp => _configurationProblem != null
+      ? '本机登录配置暂时无法读取。点击「允许读取本机登录信息」，按 macOS 提示允许漫笺访问 Keychain 后重试。'
+      : super.configurationHelp;
   @override
   String get status => _status;
   @override
@@ -139,11 +191,11 @@ class AccountController extends AccountModel {
     for (final row in accounts.records.all())
       AccountRow(
         row.id.value,
-        row.displayName,
+        row.displayName.trim().isEmpty ? '百度网盘' : row.displayName,
         _problem(_providers[row.id]?.problem ?? accounts.problems[row.id]) ??
             switch (row.lifecycle) {
               SourceLifecycle.pending => '连接保存待完成',
-              SourceLifecycle.configured => '已配置',
+              SourceLifecycle.configured => '已连接',
               SourceLifecycle.disconnecting => '已禁用，凭据清理待完成',
               SourceLifecycle.disconnected => '已断开',
               SourceLifecycle.repairRequired => '需要修复或重新授权',
@@ -174,7 +226,7 @@ class AccountController extends AccountModel {
     _notify();
     try {
       await accounts.restore();
-      _status = '来源恢复完成';
+      _status = _restoredStatus;
     } catch (_) {
       _status = '来源恢复暂不可用，本地资料库可继续使用';
     }
@@ -196,8 +248,9 @@ class AccountController extends AccountModel {
             display.userCode,
             display.deadline,
           );
-          _status = '请在浏览器中完成授权';
+          _status = '请在百度登录窗口中完成授权';
           _notify();
+          unawaited(openBrowser());
         },
         commit: (identity, bundle, operation) async {
           await accounts.connect(
@@ -219,13 +272,16 @@ class AccountController extends AccountModel {
     } finally {
       _busy = false;
       _display = null;
+      unawaited(_closeBrowser());
       _notify();
     }
   }
 
   @override
   void cancel() {
+    if (!_busy) return;
     _authorization?.cancel();
+    unawaited(_closeBrowser());
     _display = null;
     _status = '已取消';
     _notify();
@@ -248,7 +304,49 @@ class AccountController extends AccountModel {
   @override
   Future<void> retry() async {
     if (_busy) return;
+    _busy = true;
+    _notify();
     try {
+      if (_configurationProblem != null) {
+        _busy = true;
+        _status = '请在 macOS 提示中允许漫笺读取登录配置';
+        _notify();
+        final config = await PersonalBaiduConfiguration.load(
+          allowInteraction: true,
+        );
+        if (config == null) {
+          throw const AccountException(AccountProblem.configurationRequired);
+        }
+        _exchange = DevelopmentDirectTokenExchange(
+          clientId: config.clientId,
+          secret: config.secret,
+          scope: 'basic netdisk',
+          transport: _authTransport,
+        );
+        _personal = true;
+        _configurationProblem = null;
+        _authorization = BaiduAuthorization(_exchange!);
+      }
+      final deniedRecords = accounts.records
+          .all()
+          .where(
+            (record) =>
+                record.enabled &&
+                {
+                  AccountProblem.locked,
+                  AccountProblem.denied,
+                }.contains(accounts.problems[record.id]),
+          )
+          .toList();
+      if (deniedRecords.isNotEmpty) {
+        _busy = true;
+        _status = '请在 macOS 提示中允许读取已保存的百度账号';
+        _notify();
+        await const MethodChannel('comicnotes/platform').invokeMethod<void>(
+          'authorizeAccountCredentials',
+          {'keys': deniedRecords.map((r) => r.credentialRef).toList()},
+        );
+      }
       if (_providers.values.any((p) => p.problem != null)) {
         for (final p in _providers.values.toList()) {
           if (p.problem != null) await p.accessToken();
@@ -256,11 +354,13 @@ class AccountController extends AccountModel {
       } else {
         await accounts.restore();
       }
-      _status = '来源状态已更新';
+      _status = _restoredStatus;
     } on AccountException catch (e) {
       _status = _problem(e.problem)!;
     } catch (_) {
       _status = '来源暂不可用';
+    } finally {
+      _busy = false;
     }
     _notify();
   }
@@ -273,8 +373,21 @@ class AccountController extends AccountModel {
       BaiduRequestPolicy.browser(display.url);
       await _browser(display.url);
     } catch (_) {
-      _status = '无法打开授权页面，请检查系统浏览器设置';
+      if (!_alive || !identical(_display, display)) return;
+      _status = '无法打开百度登录窗口，请重试打开授权页面';
       _notify();
+    }
+  }
+
+  static Future<void> _closeBrowser() async {
+    try {
+      await const MethodChannel(
+        'comicnotes/platform',
+      ).invokeMethod<void>('closeAuthorization');
+    } on MissingPluginException {
+      // Non-macOS widget tests do not provide the native login window.
+    } on PlatformException {
+      // Closing a login window must not undo an already saved authorization.
     }
   }
 

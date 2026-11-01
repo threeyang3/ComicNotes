@@ -3,9 +3,9 @@ name: ComicNotes quality
 on:
   push:
     branches: [main]
-    paths: ['apps/comicnotes/**', 'packages/comicnotes_*/**', 'pubspec.*', 'analysis_options.yaml', 'tools/check_comicnotes.sh', 'tools/keychain_smoke/**', '.github/workflows/comicnotes-quality.yml', '!**/*.md']
+    paths: ['apps/comicnotes/**', 'packages/comicnotes_*/**', 'pubspec.*', 'analysis_options.yaml', 'tools/check_comicnotes.sh', 'tools/keychain_smoke/**', 'tools/keychain_helper/**', 'tools/install_manjian_local.sh', '.github/workflows/comicnotes-quality.yml', '!**/*.md']
   pull_request:
-    paths: ['apps/comicnotes/**', 'packages/comicnotes_*/**', 'pubspec.*', 'analysis_options.yaml', 'tools/check_comicnotes.sh', 'tools/keychain_smoke/**', '.github/workflows/comicnotes-quality.yml', '!**/*.md']
+    paths: ['apps/comicnotes/**', 'packages/comicnotes_*/**', 'pubspec.*', 'analysis_options.yaml', 'tools/check_comicnotes.sh', 'tools/keychain_smoke/**', 'tools/keychain_helper/**', 'tools/install_manjian_local.sh', '.github/workflows/comicnotes-quality.yml', '!**/*.md']
   workflow_dispatch:
     inputs:
       macos:
@@ -38,7 +38,7 @@ jobs:
             echo "macos=${MANUAL_MACOS:-false}" >> "$GITHUB_OUTPUT"
           else
             git diff --name-only "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/comicnotes-changes"
-            if grep -Eq '(^apps/comicnotes/(macos/|integration_test/|lib/platform/)|^tools/keychain_smoke/|(^|/)pubspec\.|^\.github/workflows/comicnotes-quality.yml$)' "$RUNNER_TEMP/comicnotes-changes"; then
+            if grep -Eq '(^apps/comicnotes/(macos/|integration_test/|lib/platform/)|^tools/keychain_(smoke|helper)/|^tools/install_manjian_local.sh$|(^|/)pubspec\.|^\.github/workflows/comicnotes-quality.yml$)' "$RUNNER_TEMP/comicnotes-changes"; then
               echo 'macos=true' >> "$GITHUB_OUTPUT"
             else
               echo 'macos=false' >> "$GITHUB_OUTPUT"
@@ -67,6 +67,12 @@ jobs:
         with:
           path: ~/Library/Caches/CocoaPods
           key: pods-${{ runner.os }}-${{ hashFiles('apps/comicnotes/macos/Podfile*', '**/pubspec.yaml', 'pubspec.lock') }}
+      - name: Compile credential helper (no signing or real credentials)
+        run: |
+          swiftc -D MANJIAN_CREDENTIAL_HELPER -parse-as-library \
+            apps/comicnotes/macos/Runner/ComicNotesKeychain.swift \
+            tools/keychain_helper/main.swift -o "$RUNNER_TEMP/ManjianCredentials"
+          bash -n tools/install_manjian_local.sh
       - run: flutter pub get
       - run: flutter build macos --debug
         working-directory: apps/comicnotes

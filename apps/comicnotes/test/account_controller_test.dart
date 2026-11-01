@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:comicnotes/app/account_controller.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -77,6 +78,47 @@ class Exchange implements BaiduTokenExchange {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'explicit retry restores an account after Keychain access consent',
+    () async {
+      final records = Records(), credentials = Credentials();
+      final registry = SourceRegistry();
+      final exchange = Exchange();
+      final controller = AccountController(
+        records: records,
+        credentials: credentials,
+        registry: registry,
+        exchange: exchange,
+        debug: true,
+      );
+      addTearDown(controller.dispose);
+      await controller.connect();
+      credentials.error = AccountProblem.denied;
+      await controller.restore();
+      expect(registry.contains(records.all().single.id), isFalse);
+      expect(controller.needsRecovery, isTrue);
+      expect(controller.recoveryLabel, '允许读取本机登录信息');
+      expect(controller.status, isNot(contains('恢复完成')));
+      const channel = MethodChannel('comicnotes/platform');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'closeAuthorization') return null;
+        expect(call.method, 'authorizeAccountCredentials');
+        expect(call.arguments['keys'], [records.all().single.credentialRef]);
+        credentials.error = null;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await controller.retry();
+      expect(registry.contains(records.all().single.id), isTrue);
+      expect(exchange.begins, 1);
+      expect(controller.needsRecovery, isFalse);
+      expect(controller.status, contains('已连接'));
+    },
+  );
+
   test(
     'C20 real controller connects restores and disconnects with safe presentation',
     () async {
@@ -105,8 +147,10 @@ void main() {
       await controller.connect();
       final row = records.all().single;
       expect(controller.status, '连接成功');
+      controller.cancel(); // Closing an idle account sheet must retain success.
+      expect(controller.status, '连接成功');
       expect(registry.contains(row.id), isTrue);
-      expect(browsers, 0);
+      expect(browsers, 1);
       expect(exchange.begins, 1);
       await controller.restore();
       expect(records.all().single.id, row.id);
@@ -129,6 +173,7 @@ void main() {
       final records = Records();
       final credentials = Credentials();
       final registry = SourceRegistry([const LocalStorageSource()]);
+      var browsers = 0;
       final controller = AccountController(
         records: records,
         credentials: credentials,
@@ -136,13 +181,15 @@ void main() {
         exchange: Exchange(),
         debug: true,
         browser: (_) async {
-          fail('startup must not open browser');
+          browsers++;
         },
       );
       addTearDown(controller.dispose);
       await controller.connect();
+      expect(browsers, 1);
       credentials.error = AccountProblem.locked;
       await controller.restore();
+      expect(browsers, 1); // Restore never opens another login window.
       expect(controller.rows.single.status, contains('Keychain 已锁定'));
       expect(registry.contains(const SourceId('local')), isTrue);
       expect(credentials.data, isNotEmpty);

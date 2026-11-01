@@ -55,18 +55,27 @@ class Document {
     required this.pageCount,
     this.title,
     this.fingerprint,
+    this.preparationError,
+    this.expectedRemoteSize,
+    this.expectedRemoteRevision,
     Iterable<DocumentPage> pages = const [],
     DateTime? createdAt,
     DateTime? updatedAt,
   }) : createdAt = createdAt ?? DateTime.now().toUtc(),
        updatedAt = updatedAt ?? DateTime.now().toUtc(),
        pages = List.unmodifiable(pages),
-       assert(pageCount > 0, 'A document must contain at least one page');
+       assert(pageCount >= 0, 'Page count cannot be negative');
 
   final DocumentId id;
   final DocumentFormat format;
   final String? title;
+
+  /// Zero means a registered remote document awaiting inspection.
   final int pageCount;
+  bool get needsPreparation => pageCount == 0;
+  final String? preparationError;
+  final int? expectedRemoteSize;
+  final String? expectedRemoteRevision;
   final String? fingerprint;
   final DateTime createdAt;
   final DateTime updatedAt;

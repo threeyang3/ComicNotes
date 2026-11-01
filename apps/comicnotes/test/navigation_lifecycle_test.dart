@@ -75,8 +75,10 @@ Future<void> startAdd(WidgetTester tester) async {
     find.widgetWithText(TextFormField, '卷册标题'),
     'Remote Volume',
   );
-  await tester.tap(find.text('检查并添加'));
-  await tester.pumpAndSettle();
+  await tester.tap(find.text('加入书库'));
+  // The blocked import intentionally keeps its progress indicator animating.
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.idle();
 }
 
 void main() {

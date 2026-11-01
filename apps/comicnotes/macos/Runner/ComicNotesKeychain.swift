@@ -6,9 +6,13 @@ import LocalAuthentication
 // No authentication prompts during startup. Locked/denied are recoverable states.
 enum ComicNotesKeychain {
   static let service = "com.example.comicnotes.credentials.v1"
-  static func query(_ key: String) -> [String: Any] {
+  static func query(_ key: String, allowInteraction: Bool = false) -> [String: Any] {
+    // The legacy login Keychain may ignore LAContext's interaction flag.
+    // Explicitly disallow its process-wide UI so a read cannot wait for an
+    // invisible password/ACL prompt during application startup.
+    SecKeychainSetUserInteractionAllowed(allowInteraction)
     let context = LAContext()
-    context.interactionNotAllowed = true
+    context.interactionNotAllowed = !allowInteraction
     return [kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: key,
@@ -24,8 +28,38 @@ enum ComicNotesKeychain {
       operation == "write" ? "writeFailed" : "unavailable"
     }
   }
-  static func read(_ key: String) -> (OSStatus, String?) {
-    var q = query(key)
+  #if !MANJIAN_CREDENTIAL_HELPER
+  private static func helper(_ method: String, key: String, value: String? = nil, interactive: Bool = false) -> (OSStatus, String?)? {
+    let url = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/ManjianCredentials")
+    guard FileManager.default.isExecutableFile(atPath: url.path) else { return nil }
+    let process = Process()
+    process.executableURL = url
+    let input = Pipe(), output = Pipe()
+    process.standardInput = input
+    process.standardOutput = output
+    process.standardError = FileHandle.nullDevice
+    var request: [String: Any] = ["method": method, "key": key, "interactive": interactive]
+    if let value { request["value"] = value }
+    do {
+      let data = try JSONSerialization.data(withJSONObject: request)
+      try process.run()
+      input.fileHandleForWriting.write(data)
+      try input.fileHandleForWriting.close()
+      let response = output.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      guard process.terminationStatus == 0,
+        let reply = try JSONSerialization.jsonObject(with: response) as? [String: Any],
+        let status = reply["status"] as? Int else { return (errSecAuthFailed, nil) }
+      return (OSStatus(status), reply["value"] as? String)
+    } catch { return (errSecNotAvailable, nil) }
+  }
+  #endif
+  static func read(_ key: String, allowInteraction: Bool = false) -> (OSStatus, String?) {
+    #if !MANJIAN_CREDENTIAL_HELPER
+    if let result = helper("read", key: key, interactive: allowInteraction) { return result }
+    #endif
+    var q = query(key, allowInteraction: allowInteraction)
+    defer { SecKeychainSetUserInteractionAllowed(false) }
     q[kSecReturnData as String] = true
     q[kSecMatchLimit as String] = kSecMatchLimitOne
     var item: CFTypeRef?
@@ -38,6 +72,9 @@ enum ComicNotesKeychain {
     return (status, value)
   }
   static func write(_ key: String, value: String) -> OSStatus {
+    #if !MANJIAN_CREDENTIAL_HELPER
+    if let result = helper("write", key: key, value: value) { return result.0 }
+    #endif
     let q = query(key)
     let data = Data(value.utf8)
     let status = SecItemUpdate(q as CFDictionary, [kSecValueData as String: data] as CFDictionary)
@@ -47,6 +84,9 @@ enum ComicNotesKeychain {
     return SecItemAdd(insert as CFDictionary, nil)
   }
   static func delete(_ key: String) -> OSStatus {
+    #if !MANJIAN_CREDENTIAL_HELPER
+    if let result = helper("delete", key: key) { return result.0 }
+    #endif
     let status = SecItemDelete(query(key) as CFDictionary)
     return status == errSecItemNotFound ? errSecSuccess : status
   }

@@ -24,9 +24,95 @@ class SourcesScreen extends StatefulWidget {
 class _SourcesScreenState extends State<SourcesScreen> {
   SourcesController get model => widget.controller;
   int _navigation = 0;
+  String _query = '';
+  final _search = TextEditingController();
+  final _selected = <SourceLocator>{};
+  void _navigate() {
+    ++_navigation;
+    _selected.clear();
+    _query = '';
+    _search.clear();
+  }
+
+  List<SourceEntry> get _visible => model.entries
+      .where((entry) => entry.name.toLowerCase().contains(_query.toLowerCase()))
+      .toList();
+  bool _selectable(SourceEntry entry) =>
+      entry.kind == SourceEntryKind.file &&
+      entry.name.toLowerCase().endsWith('.cbz');
+
+  Future<void> _addSelected() async {
+    final navigation = _navigation;
+    final files = model.entries
+        .where((e) => _selected.contains(e.locator))
+        .toList();
+    if (files.isEmpty) return;
+    final draft = await showDialog<_AddDraft>(
+      context: context,
+      builder: (_) => _AddRemoteDialog(
+        entry: files.first,
+        catalog: model.catalog,
+        suggestedSeries: model.path.length > 1
+            ? ImportTitle.parse(model.path.last.name).series
+            : ImportTitle.parse(files.first.name).series,
+        count: files.length,
+      ),
+    );
+    if (draft == null || !mounted || navigation != _navigation) return;
+    final results = await model.addBatch(
+      files,
+      seriesId: draft.series,
+      newSeriesTitle: draft.newSeries,
+    );
+    if (!mounted || navigation != _navigation) return;
+    setState(() {
+      for (final item in results) {
+        if (item.result != null) _selected.remove(item.file.locator);
+      }
+    });
+    final added = results.where((r) => r.result?.created == true).length;
+    final existing = results.where((r) => r.result?.created == false).length;
+    final failed = results.where((r) => r.error != null).length;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('导入结果'),
+        content: SizedBox(
+          width: 460,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '新增 $added 本，已在资料库 $existing 本，失败 $failed 本，未处理 ${files.length - results.length} 本。',
+                ),
+                const SizedBox(height: 12),
+                for (final item in results)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      '${item.file.name}\n${item.error ?? (item.result!.created ? '已加入书库' : '已在资料库，保留原有系列与进度')}',
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('完成'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   void dispose() {
     ++_navigation;
+    _search.dispose();
     model.leave();
     super.dispose();
   }
@@ -68,165 +154,558 @@ class _SourcesScreenState extends State<SourcesScreen> {
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: model,
-    builder: (context, _) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        CNToolbar(
-          title: '网盘来源',
-          subtitle: '远程来源',
-          actions: [
-            IconButton(
-              tooltip: '来源账号',
-              onPressed: widget.onAccounts,
-              icon: const Icon(Icons.manage_accounts),
-            ),
-            IconButton(
-              tooltip: '刷新目录',
-              onPressed: model.selected == null
-                  ? null
-                  : () {
-                      ++_navigation;
-                      model.refresh();
-                    },
-              icon: const Icon(Icons.refresh),
-            ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Wrap(
-            spacing: 8,
-            children: [
-              for (final source in model.sources)
-                ActionChip(
-                  label: Text(
-                    '${source.name} · ${model.available(source.id) ? '可浏览' : source.status}',
-                  ),
-                  onPressed: () {
-                    ++_navigation;
-                    model.select(source);
-                  },
-                ),
-            ],
-          ),
-        ),
-        if (model.sources.isEmpty)
-          Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(model.restoring ? '正在恢复来源，请稍候…' : '尚无来源，请打开账号管理连接。'),
-          ),
-        Wrap(
+    builder: (context, _) {
+      final visible = _visible;
+      final palette = CNPalette.of(context);
+      final selectable = visible.where(_selectable).toList();
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (var i = 0; i < model.path.length; i++)
-              TextButton(
-                onPressed: () {
-                  ++_navigation;
-                  model.goTo(i);
-                },
-                child: Text(
-                  model.path[i].name,
-                  overflow: TextOverflow.ellipsis,
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    '网盘来源',
+                    style: TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -.5,
+                    ),
+                  ),
                 ),
-              ),
-          ],
-        ),
-        if (model.adding)
-          Row(
-            children: [
-              const SizedBox(width: 20),
-              const Text('正在检查 CBZ，尚未完成入库…'),
-              TextButton(onPressed: model.cancelAdd, child: const Text('取消添加')),
-            ],
-          ),
-        if (model.error != null)
-          Padding(padding: const EdgeInsets.all(20), child: Text(model.error!)),
-        Expanded(
-          child: switch (model.state) {
-            DirectoryState.loading => const Center(
-              child: CircularProgressIndicator(),
-            ),
-            DirectoryState.empty => const CNEmptyState(
-              title: '空目录',
-              description: '此目录中没有文件。',
-            ),
-            DirectoryState.idle => const CNEmptyState(
-              title: '选择一个来源',
-              description: '浏览目录不会创建资料库记录。',
-            ),
-            DirectoryState.error => Center(
-              child: TextButton(
-                onPressed: model.selected == null
-                    ? widget.onAccounts
-                    : model.refresh,
-                child: const Text('重试 / 检查账号'),
-              ),
-            ),
-            DirectoryState.ready => ListView.builder(
-              itemCount: model.entries.length,
-              itemBuilder: (context, index) {
-                final entry = model.entries[index];
-                final directory = entry.kind == SourceEntryKind.directory;
-                LibraryEntry? existing;
-                String? issue;
-                try {
-                  existing = model.existing(entry);
-                } catch (e) {
-                  issue = sourceMessage(e);
-                }
-                final supported =
-                    !directory && entry.name.toLowerCase().endsWith('.cbz');
-                final saved = existing;
-                return CNMediaRow(
-                  title: entry.name,
-                  metadata: directory ? '目录' : '${entry.size ?? '?'} bytes',
-                  status: issue != null
-                      ? '匹配冲突'
-                      : saved != null
-                      ? '已入库'
-                      : directory
-                      ? '打开目录'
-                      : supported
-                      ? '加入资料库'
-                      : '暂不支持',
-                  subtitle: issue,
-                  trailing: directory
+                IconButton(
+                  tooltip: '来源账号',
+                  onPressed: widget.onAccounts,
+                  icon: const Icon(CupertinoIcons.person_crop_circle, size: 20),
+                ),
+                IconButton(
+                  tooltip: '刷新目录',
+                  onPressed: model.selected == null || model.adding
                       ? null
-                      : TextButton(
-                          onPressed: issue != null || model.adding
-                              ? null
-                              : saved != null
-                              ? () => widget.onShow(saved)
-                              : supported
-                              ? () => _add(entry)
-                              : null,
-                          child: Text(
-                            saved != null
-                                ? '已入库 · 在资料库显示'
-                                : supported
-                                ? '加入资料库'
-                                : '暂不支持',
-                          ),
+                      : () {
+                          _navigate();
+                          model.refresh();
+                        },
+                  icon: const Icon(CupertinoIcons.arrow_clockwise, size: 19),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final accounts = Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final source in model.sources)
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          foregroundColor: palette.textPrimary,
+                          textStyle: const TextStyle(fontSize: 13),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
                         ),
-                  onTap: issue != null || model.adding
-                      ? null
-                      : directory
-                      ? () {
-                          ++_navigation;
-                          model.enter(entry);
-                        }
-                      : saved != null
-                      ? () => widget.onShow(saved)
-                      : supported
-                      ? () => _add(entry)
-                      : null,
+                        icon: Icon(
+                          CupertinoIcons.cloud,
+                          size: 18,
+                          color: palette.accent,
+                        ),
+                        label: Text(
+                          '${source.name} · ${model.available(source.id) ? '可浏览' : source.status}',
+                        ),
+                        onPressed: model.adding
+                            ? null
+                            : () {
+                                _navigate();
+                                model.select(source);
+                              },
+                      ),
+                  ],
+                );
+                final search = SizedBox(
+                  height: 34,
+                  child: TextField(
+                    controller: _search,
+                    style: const TextStyle(fontSize: 13),
+                    decoration: InputDecoration(
+                      hintText: '搜索当前目录',
+                      hintStyle: TextStyle(
+                        fontSize: 13,
+                        color: palette.textTertiary,
+                      ),
+                      prefixIcon: Icon(
+                        CupertinoIcons.search,
+                        size: 16,
+                        color: palette.textSecondary,
+                      ),
+                      prefixIconConstraints: const BoxConstraints(minWidth: 34),
+                      suffixIcon: _query.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: '清除搜索',
+                              padding: EdgeInsets.zero,
+                              icon: const Icon(
+                                CupertinoIcons.xmark_circle_fill,
+                                size: 15,
+                              ),
+                              onPressed: () => setState(() {
+                                _query = '';
+                                _search.clear();
+                              }),
+                            ),
+                      filled: true,
+                      fillColor: palette.hover,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide.none,
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide.none,
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide(color: palette.accent, width: 1),
+                      ),
+                    ),
+                    onChanged: (value) => setState(() => _query = value),
+                  ),
+                );
+                if (model.selected == null) return accounts;
+                if (constraints.maxWidth < 540) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [accounts, const SizedBox(height: 8), search],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: accounts),
+                    const SizedBox(width: 16),
+                    SizedBox(width: 230, child: search),
+                  ],
                 );
               },
             ),
-          },
+            if (model.sources.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: Text(
+                  model.restoring ? '正在恢复来源，请稍候…' : '尚无来源，请打开账号管理连接。',
+                ),
+              ),
+            const SizedBox(height: 12),
+            if (model.path.isNotEmpty)
+              SizedBox(
+                height: 36,
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: '上一级',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 30,
+                        height: 30,
+                      ),
+                      onPressed: model.adding || model.path.length < 2
+                          ? null
+                          : () {
+                              _navigate();
+                              model.goTo(model.path.length - 2);
+                            },
+                      icon: const Icon(CupertinoIcons.chevron_left, size: 15),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        reverse: true,
+                        child: Row(
+                          children: [
+                            for (var i = 0; i < model.path.length; i++) ...[
+                              if (i > 0)
+                                Icon(
+                                  CupertinoIcons.chevron_right,
+                                  size: 10,
+                                  color: palette.textTertiary,
+                                ),
+                              TextButton(
+                                style: TextButton.styleFrom(
+                                  foregroundColor: i == model.path.length - 1
+                                      ? palette.textPrimary
+                                      : palette.textSecondary,
+                                  textStyle: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: i == model.path.length - 1
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  minimumSize: const Size(0, 30),
+                                ),
+                                onPressed: model.adding
+                                    ? null
+                                    : () {
+                                        _navigate();
+                                        model.goTo(i);
+                                      },
+                                child: Text(model.path[i].name),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 8),
+            if (model.selected != null)
+              Container(
+                height: 32,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  border: Border(bottom: BorderSide(color: palette.separator)),
+                ),
+                child: Row(
+                  children: [
+                    const SizedBox(width: 26),
+                    Expanded(
+                      child: Text(
+                        '名称',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 76,
+                      child: Text(
+                        '大小',
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 24),
+                    SizedBox(
+                      width: 126,
+                      child: Text(
+                        '状态',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            if (model.adding)
+              Column(
+                children: [
+                  const LinearProgressIndicator(minHeight: 2),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          model.batchTotal == 0
+                              ? '正在加入书库…'
+                              : '正在导入 ${model.batchCompleted + 1} / ${model.batchTotal} · ${model.importingName ?? ''}',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: model.cancelAdd,
+                        child: const Text('取消添加'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            if (model.error != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Text(model.error!, style: const TextStyle(fontSize: 13)),
+              ),
+            Expanded(
+              child: switch (model.state) {
+                DirectoryState.loading => const Center(
+                  child: SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+                DirectoryState.empty => const CNEmptyState(
+                  title: '空目录',
+                  description: '此目录中没有文件。',
+                ),
+                DirectoryState.idle => const CNEmptyState(
+                  title: '选择一个来源',
+                  description: '连接网盘，浏览并添加你的漫画。',
+                ),
+                DirectoryState.error => Center(
+                  child: TextButton(
+                    onPressed: model.selected == null
+                        ? widget.onAccounts
+                        : model.refresh,
+                    child: const Text('重试 / 检查账号'),
+                  ),
+                ),
+                DirectoryState.ready =>
+                  visible.isEmpty
+                      ? const CNEmptyState(
+                          title: '没有匹配的文件',
+                          description: '试试其他名称，搜索仅限当前目录。',
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          itemCount: visible.length,
+                          itemBuilder: (context, index) =>
+                              _fileRow(visible[index], index, palette),
+                        ),
+              },
+            ),
+            Container(
+              constraints: const BoxConstraints(minHeight: 42),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: palette.separator)),
+              ),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Text(
+                      _selected.isEmpty
+                          ? '${visible.length} 个项目'
+                          : '已选择 ${_selected.length} 本',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: palette.textSecondary,
+                      ),
+                    ),
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (selectable.isNotEmpty)
+                        TextButton(
+                          onPressed: model.adding
+                              ? null
+                              : () => setState(
+                                  () => _selected.addAll(
+                                    selectable.map((e) => e.locator),
+                                  ),
+                                ),
+                          child: const Text(
+                            '选择可导入漫画',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      if (_selected.isNotEmpty) ...[
+                        TextButton(
+                          onPressed: model.adding
+                              ? null
+                              : () => setState(_selected.clear),
+                          child: const Text(
+                            '清除选择',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        FilledButton(
+                          onPressed: model.adding ? null : _addSelected,
+                          child: Text(
+                            '导入所选 ${_selected.length} 本',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ],
+                      Tooltip(
+                        message: '支持远程 CBZ。加入资料库后可在线阅读，也可下载整本离线阅读。',
+                        child: Icon(
+                          CupertinoIcons.info_circle,
+                          size: 16,
+                          color: palette.textTertiary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
-      ],
-    ),
+      );
+    },
   );
+
+  Widget _fileRow(SourceEntry entry, int index, CNPalette palette) {
+    final directory = entry.kind == SourceEntryKind.directory;
+    final supported = _selectable(entry);
+    LibraryEntry? existing;
+    String? issue;
+    try {
+      existing = model.existing(entry);
+    } catch (error) {
+      issue = sourceMessage(error);
+    }
+    final saved = existing;
+    final enabled = issue == null && !model.adding;
+    final VoidCallback? action = !enabled
+        ? null
+        : directory
+        ? () {
+            _navigate();
+            model.enter(entry);
+          }
+        : saved != null
+        ? () => widget.onShow(saved)
+        : supported
+        ? () => _add(entry)
+        : null;
+    final selected = _selected.contains(entry.locator);
+    return Material(
+      color: selected
+          ? palette.selected
+          : index.isOdd
+          ? palette.hover.withValues(alpha: .35)
+          : Colors.transparent,
+      borderRadius: BorderRadius.circular(6),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: action,
+        hoverColor: palette.hover,
+        child: SizedBox(
+          height: 44,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              children: [
+                if (supported)
+                  SizedBox(
+                    width: 28,
+                    child: Checkbox(
+                      value: selected,
+                      visualDensity: VisualDensity.compact,
+                      onChanged: model.adding
+                          ? null
+                          : (checked) => setState(() {
+                              if (checked == true) {
+                                _selected.add(entry.locator);
+                              } else {
+                                _selected.remove(entry.locator);
+                              }
+                            }),
+                    ),
+                  )
+                else
+                  const SizedBox(width: 28),
+                Icon(
+                  directory
+                      ? CupertinoIcons.folder_fill
+                      : supported
+                      ? CupertinoIcons.doc_richtext
+                      : CupertinoIcons.doc,
+                  size: 22,
+                  color: directory ? palette.accent : palette.textSecondary,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Tooltip(
+                    message: issue ?? entry.name,
+                    child: Text(
+                      entry.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: palette.textPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: 76,
+                  child: Text(
+                    directory ? '—' : _fileSize(entry.size),
+                    textAlign: TextAlign.right,
+                    style: TextStyle(fontSize: 12, color: palette.textTertiary),
+                  ),
+                ),
+                const SizedBox(width: 24),
+                SizedBox(
+                  width: 126,
+                  child: directory
+                      ? Align(
+                          alignment: Alignment.centerRight,
+                          child: Icon(
+                            CupertinoIcons.chevron_right,
+                            size: 12,
+                            color: palette.textTertiary,
+                          ),
+                        )
+                      : issue != null
+                      ? Text(
+                          '匹配冲突',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: palette.textSecondary,
+                          ),
+                        )
+                      : supported || saved != null
+                      ? TextButton(
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            textStyle: const TextStyle(fontSize: 12),
+                          ),
+                          onPressed: action,
+                          child: Text(
+                            saved != null ? '已入库 · 在资料库显示' : '加入资料库',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        )
+                      : Text(
+                          '暂不支持',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: palette.textTertiary,
+                          ),
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _fileSize(int? bytes) {
+    if (bytes == null) return '—';
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    if (bytes < 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
+  }
 }
 
 class _AddDraft {
@@ -241,10 +720,12 @@ class _AddRemoteDialog extends StatefulWidget {
     required this.entry,
     required this.catalog,
     required this.suggestedSeries,
+    this.count,
   });
   final SourceEntry entry;
   final LibraryCatalog catalog;
   final String suggestedSeries;
+  final int? count;
   @override
   State<_AddRemoteDialog> createState() => _AddRemoteDialogState();
 }
@@ -259,6 +740,15 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
   late final _series = TextEditingController(text: widget.suggestedSeries);
   final _form = GlobalKey<FormState>();
   SeriesId? _selected;
+  @override
+  void initState() {
+    super.initState();
+    final matches = widget.catalog.seriesSummaries
+        .where((s) => s.series.title.trim() == widget.suggestedSeries.trim())
+        .toList();
+    if (matches.length == 1) _selected = matches.single.series.id;
+  }
+
   void _submit() {
     if (_form.currentState!.validate()) {
       Navigator.pop(
@@ -277,7 +767,7 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('加入资料库'),
+    title: Text(widget.count == null ? '加入资料库' : '导入 ${widget.count} 本漫画'),
     content: SizedBox(
       width: 420,
       child: SingleChildScrollView(
@@ -286,7 +776,7 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('登记远程文件，阅读需要联网。本操作不下载整本，也不修改网盘文件。'),
+              const Text('加入书库后后台准备页数和封面，打开时优先加载。在线阅读需要联网。'),
               DropdownButtonFormField<SeriesId>(
                 decoration: const InputDecoration(labelText: '目标系列'),
                 initialValue: _selected,
@@ -310,14 +800,15 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
                   validator: (v) =>
                       v == null || v.trim().isEmpty ? '请填写标题' : null,
                 ),
-              TextFormField(
-                controller: _title,
-                autofocus: true,
-                decoration: const InputDecoration(labelText: '卷册标题'),
-                validator: (v) =>
-                    v == null || v.trim().isEmpty ? '请填写标题' : null,
-                onFieldSubmitted: (_) => _submit(),
-              ),
+              if (widget.count == null)
+                TextFormField(
+                  controller: _title,
+                  autofocus: true,
+                  decoration: const InputDecoration(labelText: '卷册标题'),
+                  validator: (v) =>
+                      v == null || v.trim().isEmpty ? '请填写标题' : null,
+                  onFieldSubmitted: (_) => _submit(),
+                ),
             ],
           ),
         ),
@@ -328,7 +819,7 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
         onPressed: () => Navigator.pop(context),
         child: const Text('取消'),
       ),
-      FilledButton(onPressed: _submit, child: const Text('检查并添加')),
+      FilledButton(onPressed: _submit, child: const Text('加入书库')),
     ],
   );
 }

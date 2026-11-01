@@ -5,6 +5,7 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'source_errors.dart';
+import '../library/import_title.dart';
 
 class BrowseSourceInfo {
   const BrowseSourceInfo(this.id, this.name, this.root, this.status);
@@ -21,6 +22,13 @@ class DirectoryCrumb {
 
 enum DirectoryState { idle, loading, empty, ready, error }
 
+class BatchImportItem {
+  const BatchImportItem(this.file, {this.result, this.error});
+  final SourceEntry file;
+  final RemoteImportResult? result;
+  final String? error;
+}
+
 class SourcesController extends ChangeNotifier {
   SourcesController({
     required this.registry,
@@ -29,6 +37,8 @@ class SourcesController extends ChangeNotifier {
     required this.describeSources,
     this.accountChanges,
     this.isRestoring,
+    this.onRegistered,
+    this.deferredImport = false,
   }) {
     _subscription = registry.changes.listen((_) => _changed());
     accountChanges?.addListener(_changed);
@@ -36,6 +46,8 @@ class SourcesController extends ChangeNotifier {
   final SourceRegistry registry;
   final LibraryCatalog catalog;
   final AddRemotePublication importer;
+  final VoidCallback? onRegistered;
+  final bool deferredImport;
   final List<BrowseSourceInfo> Function() describeSources;
   final Listenable? accountChanges;
   final bool Function()? isRestoring;
@@ -54,6 +66,80 @@ class SourcesController extends ChangeNotifier {
   CancellationController? _adding;
   void Function()? _removeSessionListener;
   bool get adding => _adding != null;
+  int batchCompleted = 0, batchTotal = 0;
+  String? importingName;
+
+  Future<List<BatchImportItem>> addBatch(
+    List<SourceEntry> files, {
+    SeriesId? seriesId,
+    String? newSeriesTitle,
+  }) async {
+    final binding = _binding;
+    if (binding == null || adding || files.isEmpty) return const [];
+    final operation = _adding = CancellationController();
+    final results = <BatchImportItem>[];
+    var target = seriesId;
+    batchCompleted = 0;
+    batchTotal = files.length;
+    error = null;
+    try {
+      for (final file in List<SourceEntry>.of(files)) {
+        if (operation.token.isCancelled || !_alive) break;
+        importingName = file.name;
+        _notify();
+        try {
+          binding.check(operation.token);
+          final prior = catalog.findRemote(binding.source.id, file.locator);
+          if (prior != null) {
+            results.add(
+              BatchImportItem(
+                file,
+                result: RemoteImportResult(prior, created: false),
+              ),
+            );
+            batchCompleted = results.length;
+            _notify();
+            continue;
+          }
+          final hint = ImportTitle.parse(file.name);
+          final result =
+              await (deferredImport ? importer.register : importer.execute)(
+                binding: binding,
+                entry: file,
+                title: hint.number == null
+                    ? file.name.replaceFirst(
+                        RegExp(r'\.cbz$', caseSensitive: false),
+                        '',
+                      )
+                    : hint.publication,
+                seriesId: target,
+                newSeriesTitle: newSeriesTitle,
+                cancellation: operation.token,
+              );
+          onRegistered?.call();
+          // Existing books retain their own series. Only a newly created book
+          // establishes the shared target for the remainder of this batch.
+          if (result.created) target ??= result.entry.series.id;
+          results.add(BatchImportItem(file, result: result));
+        } catch (e) {
+          if (operation.token.isCancelled) break;
+          results.add(BatchImportItem(file, error: sourceMessage(e)));
+        }
+        if (!identical(_adding, operation)) break;
+        batchCompleted = results.length;
+        _notify();
+      }
+    } finally {
+      if (identical(_adding, operation)) {
+        _adding = null;
+        importingName = null;
+        batchTotal = 0;
+      }
+      _notify();
+    }
+    return results;
+  }
+
   bool available(SourceId id) => registry.contains(id);
   void _notify() {
     if (_alive) notifyListeners();
@@ -148,14 +234,16 @@ class SourcesController extends ChangeNotifier {
     error = null;
     _notify();
     try {
-      final result = await importer.execute(
-        binding: binding,
-        entry: entry,
-        title: title,
-        seriesId: seriesId,
-        newSeriesTitle: newSeriesTitle,
-        cancellation: operation.token,
-      );
+      final result =
+          await (deferredImport ? importer.register : importer.execute)(
+            binding: binding,
+            entry: entry,
+            title: title,
+            seriesId: seriesId,
+            newSeriesTitle: newSeriesTitle,
+            cancellation: operation.token,
+          );
+      onRegistered?.call();
       // A committed result is returned even after departure. The view separately
       // checks its own navigation generation; it must not imply a rollback.
       return result;
@@ -178,6 +266,8 @@ class SourcesController extends ChangeNotifier {
     _listing = null;
     _adding?.cancel();
     _adding = null;
+    importingName = null;
+    batchTotal = 0;
     _removeSessionListener?.call();
     _removeSessionListener = null;
     _binding = null;

@@ -19,6 +19,7 @@ class CoverCache {
   bool _disposed = false;
 
   Future<File?> load(Document document) {
+    if (document.needsPreparation) return Future.value(null);
     final identity = base64Url.encode(utf8.encode(document.id.value));
     // Fingerprints are part of the cache key, so a new edition cannot silently
     // reuse the previous cover. Encoding also keeps opaque IDs out of paths.
