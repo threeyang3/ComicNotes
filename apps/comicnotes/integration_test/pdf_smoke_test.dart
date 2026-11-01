@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+import '../test/remote_fixture.dart';
 import 'package:comicnotes/features/documents/local_document_factory.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
@@ -59,6 +61,35 @@ void main() {
       expect(img.decodePng(await reopened.readPage(1)), isNotNull);
       await reopened.close();
       expect(await source.readAsBytes(), _pdf());
+      final remote = RemoteFixture(Uint8List.fromList(_pdf()));
+      final factory = LocalDocumentFactory(
+        pdfCacheDirectory: '${directory.path}/cache',
+      );
+      final streamed = await factory.inspect(
+        id: id,
+        format: DocumentFormat.pdf,
+        source: await remote.openRandomAccess(SourceLocator('pdf')),
+        pageMap: pageMap,
+        expectedFingerprint: fingerprint,
+      );
+      final remotePage = img.decodePng(await streamed.readPage(1))!;
+      expect(remotePage.width, greaterThan(remotePage.height));
+      expect(
+        remotePage.getPixel(remotePage.width ~/ 2, remotePage.height ~/ 2).b,
+        greaterThan(200),
+      );
+      await streamed.close();
+      final reads = remote.reads;
+      final cached = await factory.inspect(
+        id: id,
+        format: DocumentFormat.pdf,
+        source: await remote.openRandomAccess(SourceLocator('pdf')),
+        pageMap: pageMap,
+        expectedFingerprint: fingerprint,
+      );
+      expect(remote.reads, reads);
+      await cached.close();
+      expect(remote.opens, remote.closes);
     },
   );
 }

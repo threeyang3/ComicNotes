@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 
@@ -19,7 +20,7 @@ class _NoteEditorState extends State<NoteEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => CNDialog(
     title: const Text('编辑笔记'),
     content: SizedBox(
       width: 500,
@@ -70,4 +71,33 @@ class _NoteEditorState extends State<NoteEditor> {
       ),
     ],
   );
+}
+
+Future<Annotation?> editNote(BuildContext context, Annotation note) async {
+  if (!CNNativeForms.available) {
+    return showDialog<Annotation>(
+      context: context,
+      builder: (_) => NoteEditor(note: note),
+    );
+  }
+  final values = await CNNativeForms.show(
+    title: '编辑笔记',
+    message: note.pageIndex == null ? '' : '第 ${note.pageIndex! + 1} 页',
+    fields: [
+      {'id': 'body', 'label': '笔记正文', 'value': note.body, 'multiline': true},
+      {'id': 'tags', 'label': '标签（用逗号分隔）', 'value': note.tags.join(', ')},
+    ],
+  );
+  if (values == null) return null;
+  return Annotation.fromJson({
+    ...note.toJson(),
+    'body': values['body'],
+    'tags': (values['tags'] as String)
+        .split(RegExp('[,，]'))
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toSet()
+        .toList(),
+    'updatedAt': DateTime.now().toUtc().toIso8601String(),
+  });
 }

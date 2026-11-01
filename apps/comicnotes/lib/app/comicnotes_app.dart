@@ -68,10 +68,7 @@ class ComicNotesApp extends StatelessWidget {
       builder: (context) => LibraryScreen(
         onAccounts: accounts == null
             ? null
-            : () => showDialog<void>(
-                context: context,
-                builder: (_) => AccountSheet(model: accounts!),
-              ),
+            : () => showAccountPanel(context, accounts!),
         catalog: catalog,
         annotationStore: annotationStore,
         documentsDirectory: documentsDirectory,

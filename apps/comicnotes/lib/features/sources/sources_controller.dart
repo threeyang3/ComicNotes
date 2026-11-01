@@ -108,7 +108,7 @@ class SourcesController extends ChangeNotifier {
                 entry: file,
                 title: hint.number == null
                     ? file.name.replaceFirst(
-                        RegExp(r'\.cbz$', caseSensitive: false),
+                        RegExp(r'\.(cbz|epub|mobi|pdf)$', caseSensitive: false),
                         '',
                       )
                     : hint.publication,

@@ -245,7 +245,7 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
     int length,
   ) async {
     if (length < 0 || length > 256 * 1024 * 1024) throw _invalid();
-    final bytes = await s.read(offset, length);
+    final bytes = await s.readExact(offset, length);
     if (bytes.length != length) throw _invalid();
     return bytes;
   }

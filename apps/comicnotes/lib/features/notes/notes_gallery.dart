@@ -1,3 +1,5 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'note_attachments.dart';
 import 'dart:typed_data';
 import 'package:file_selector/file_selector.dart';
 import 'note_export_service.dart';
@@ -54,7 +56,8 @@ int notePageIndex(ComicDocument document, Annotation note) {
 
 /// Serial, bounded thumbnail work. Only visible cards request source pages.
 class NoteThumbnails {
-  NoteThumbnails(this.openDocument);
+  NoteThumbnails(this.openDocument, {this.attachments});
+  final NoteAttachments? attachments;
   final Future<ComicDocument> Function(DocumentId) openDocument;
   final _cache = <String, Future<Uint8List?>>{};
   Future<void> _queue = Future.value();
@@ -74,9 +77,29 @@ class NoteThumbnails {
     if (_closed) return null;
     ComicDocument? document;
     try {
+      final saved = await attachments?.read(item.note);
+      if (saved != null) return saved.bytes;
       document = await openDocument(item.note.documentId);
       if (_closed) return null;
       final bytes = await document.readPage(notePageIndex(document, item.note));
+      if (attachments != null) {
+        final saved = await attachments!.save(
+          item.note,
+          ResolvedAnnotationImage(
+            bytes: bytes,
+            quality: item.entry.document.format == DocumentFormat.pdf
+                ? AnnotationImageQuality.displayCache
+                : AnnotationImageQuality.original,
+            provenance: {
+              'seriesTitle': item.entry.series.title,
+              'publicationTitle': item.entry.publication.title,
+              'fingerprint': document.fingerprint,
+              'pageIndex': notePageIndex(document, item.note),
+            },
+          ),
+        );
+        return saved.bytes;
+      }
       final codec = await ui.instantiateImageCodec(
         bytes,
         targetWidth: 900,
@@ -154,7 +177,9 @@ class NotesGallery extends StatefulWidget {
     required this.store,
     required this.openDocument,
     required this.onRead,
+    this.attachments,
   });
+  final NoteAttachments? attachments;
   final LibraryCatalog catalog;
   final AnnotationStore store;
   final Future<ComicDocument> Function(DocumentId) openDocument;
@@ -164,7 +189,10 @@ class NotesGallery extends StatefulWidget {
 }
 
 class _NotesGalleryState extends State<NotesGallery> {
-  late final _thumbnails = NoteThumbnails(widget.openDocument);
+  late final _thumbnails = NoteThumbnails(
+    widget.openDocument,
+    attachments: widget.attachments,
+  );
   String _query = '';
   bool _exporting = false, _cancelExport = false;
   @override
@@ -173,84 +201,107 @@ class _NotesGalleryState extends State<NotesGallery> {
     super.dispose();
   }
 
+  Future<String?> _nativePreview(NoteGalleryItem item) async {
+    final image = await _thumbnails.load(item);
+    if (!mounted) return null;
+    late CNNativePanel panel;
+    panel = CNNativePanel(
+      title: item.entry.series.title,
+      items: [
+        {'label': _caption(item)},
+        if (image != null)
+          {'type': 'image', 'label': '笔记选区', 'bytes': image}
+        else
+          {'label': '暂时无法读取笔记图片，文字和出处仍保留。'},
+        {
+          'type': 'heading',
+          'label': item.note.body.isEmpty ? '书签' : item.note.body,
+        },
+        if (item.note.tags.isNotEmpty) {'label': item.note.tags.join('、')},
+        {'type': 'button', 'id': 'read', 'label': '回到漫画'},
+        {'type': 'button', 'id': 'edit', 'label': '编辑笔记'},
+        {
+          'type': 'button',
+          'id': 'delete',
+          'label': '删除笔记',
+          'destructive': true,
+        },
+      ],
+      onAction: (id, _) => panel.close(id),
+    );
+    return panel.show();
+  }
+
   Future<void> _show(NoteGalleryItem item) async {
-    final action = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(item.entry.series.title),
-        content: SizedBox(
-          width: 560,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  height: 240,
-                  width: double.infinity,
-                  child: _preview(item),
-                ),
-                const SizedBox(height: 20),
-                SelectableText(
-                  item.note.body.isEmpty ? '书签' : item.note.body,
-                  style: const TextStyle(fontSize: 15, height: 1.6),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  _caption(item),
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
+    String? action;
+    if (CNNativeForms.available) {
+      action = await _nativePreview(item);
+    } else {
+      action = await showDialog<String>(
+        context: context,
+        builder: (context) => CNDialog(
+          title: Text(item.entry.series.title),
+          content: SizedBox(
+            width: 560,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    height: 240,
+                    width: double.infinity,
+                    child: _preview(item),
+                  ),
+                  const SizedBox(height: 20),
+                  SelectableText(
+                    item.note.body.isEmpty ? '书签' : item.note.body,
+                    style: const TextStyle(fontSize: 15, height: 1.6),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    _caption(item),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'edit'),
+              child: const Text('编辑'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'delete'),
+              child: const Text('删除'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'close'),
+              child: const Text('关闭'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, 'read'),
+              child: const Text('回到漫画'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, 'edit'),
-            child: const Text('编辑'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, 'delete'),
-            child: const Text('删除'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, 'close'),
-            child: const Text('关闭'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, 'read'),
-            child: const Text('回到漫画'),
-          ),
-        ],
-      ),
-    );
+      );
+    }
     if (!mounted) return;
     if (action == 'edit') {
-      final edited = await showDialog<Annotation>(
-        context: context,
-        builder: (_) => NoteEditor(note: item.note),
-      );
+      final edited = await editNote(context, item.note);
       if (edited != null && mounted) {
         widget.store.save(edited);
         setState(() {});
       }
     } else if (action == 'delete') {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('删除这则笔记？'),
-          content: const Text('不会删除漫画或阅读进度。'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('删除笔记'),
-            ),
-          ],
-        ),
+      final confirmed = await cnConfirm(
+        context,
+        title: '删除这则笔记？',
+        message: '不会删除漫画或阅读进度。',
+        confirm: '删除笔记',
+        destructive: true,
       );
       if (confirmed == true && mounted) {
         widget.store.delete(item.note.id);
@@ -285,10 +336,12 @@ class _NotesGalleryState extends State<NotesGallery> {
       final result =
           await AnnotationExportService(
             resolveImage: (note) async {
+              final saved = await widget.attachments?.read(note);
+              if (saved != null) return saved;
               final document = await widget.openDocument(note.documentId);
               try {
                 final page = notePageIndex(document, note);
-                return ResolvedAnnotationImage(
+                final resolved = ResolvedAnnotationImage(
                   bytes: await document.readPage(page),
                   quality:
                       items.any(
@@ -313,6 +366,9 @@ class _NotesGalleryState extends State<NotesGallery> {
                     'fingerprint': document.fingerprint,
                   },
                 );
+                return widget.attachments == null
+                    ? resolved
+                    : await widget.attachments!.save(note, resolved);
               } finally {
                 await document.close();
               }
@@ -359,7 +415,11 @@ class _NotesGalleryState extends State<NotesGallery> {
     future: _thumbnails.load(item),
     builder: (context, snapshot) {
       if (snapshot.data != null) {
-        return Image.memory(snapshot.data!, fit: BoxFit.contain);
+        return Image.memory(
+          snapshot.data!,
+          fit: BoxFit.contain,
+          cacheWidth: 800,
+        );
       }
       return Center(
         child: Column(
@@ -395,10 +455,13 @@ class _NotesGalleryState extends State<NotesGallery> {
             '笔记图库',
             style: Theme.of(
               context,
-            ).textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.bold),
+            ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
           ),
-          const SizedBox(height: 6),
-          Row(
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               OutlinedButton.icon(
                 onPressed: _exporting || items.isEmpty

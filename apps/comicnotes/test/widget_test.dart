@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:comicnotes/main.dart';
 import 'package:comicnotes/features/notes/notes_gallery.dart';
 import 'package:comicnotes/features/reader/reader_launcher.dart';
@@ -644,6 +645,10 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
+      final attachmentRoot = Directory.systemTemp.createTempSync(
+        'note-widget-',
+      );
+      addTearDown(() => attachmentRoot.deleteSync(recursive: true));
       final database = sqlite3.openInMemory();
       addTearDown(database.dispose);
       final catalog = MemoryLibraryCatalog();
@@ -652,7 +657,7 @@ void main() {
         ComicNotesApp(
           catalog: catalog,
           annotationStore: annotationStore,
-          documentsDirectory: '/managed',
+          documentsDirectory: '${attachmentRoot.path}/documents',
           selectCbzPath: () async => '/fixtures/notes.cbz',
           importCbz: (source, managed, DocumentId id) async =>
               ImportedComicDocument(
@@ -714,11 +719,14 @@ void main() {
           );
         });
       }
-      final noteFuture = readerBeforeNote.onRegionCreated!.call(
-        0,
-        const PageId('test-page-1'),
-        NormalizedRect(.2, .2, .7, .65),
-      );
+      late Future<Annotation?> noteFuture;
+      await tester.runAsync(() async {
+        noteFuture = readerBeforeNote.onRegionCreated!.call(
+          0,
+          const PageId('test-page-1'),
+          NormalizedRect(.2, .2, .7, .65),
+        );
+      });
       await tester.pump();
 
       if (!nativeEditor) {
@@ -734,7 +742,7 @@ void main() {
         await tester.tap(find.text('保存笔记'));
         await tester.pump();
       }
-      await noteFuture;
+      await tester.runAsync(() => noteFuture);
       CNNativeGlass.available = false;
 
       final saved = annotationStore.forPublication(
@@ -744,6 +752,12 @@ void main() {
       expect(saved.single.body, 'Character reveal');
       expect(saved.single.pageIndex, 0);
       expect(saved.single.region, isNotNull);
+      expect(
+        Directory(
+          '${attachmentRoot.path}/note-attachments',
+        ).listSync().whereType<Directory>(),
+        hasLength(1),
+      );
 
       await tester.pageBack();
       await tester.pumpAndSettle();

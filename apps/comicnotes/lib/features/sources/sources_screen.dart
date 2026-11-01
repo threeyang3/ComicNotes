@@ -39,7 +39,56 @@ class _SourcesScreenState extends State<SourcesScreen> {
       .toList();
   bool _selectable(SourceEntry entry) =>
       entry.kind == SourceEntryKind.file &&
-      entry.name.toLowerCase().endsWith('.cbz');
+      RegExp(
+        r'\.(cbz|epub|mobi|pdf)$',
+        caseSensitive: false,
+      ).hasMatch(entry.name);
+
+  Future<_AddDraft?> _showRemoteDraft(_AddRemoteDialog dialog) async {
+    if (!CNNativeForms.available) {
+      return showDialog<_AddDraft>(context: context, builder: (_) => dialog);
+    }
+    final matches = dialog.catalog.seriesSummaries
+        .where((s) => s.series.title.trim() == dialog.suggestedSeries.trim())
+        .toList();
+    final selected = matches.length == 1 ? matches.single.series.id.value : '';
+    final title = dialog.entry.name.replaceFirst(
+      RegExp(r'\.(cbz|epub|mobi|pdf)$', caseSensitive: false),
+      '',
+    );
+    final values = await CNNativeForms.show(
+      title: dialog.count == null ? '加入资料库' : '导入 ${dialog.count} 本漫画',
+      message: '加入书库后后台准备页数和封面，打开时优先加载。',
+      submit: '加入书库',
+      fields: [
+        {
+          'id': 'series',
+          'label': '目标系列',
+          'value': selected,
+          'options': [
+            {'value': '', 'label': '新建系列'},
+            for (final s in dialog.catalog.seriesSummaries)
+              {'value': s.series.id.value, 'label': s.series.title},
+          ],
+        },
+        {
+          'id': 'newSeries',
+          'label': '新系列名称（仅新建时填写）',
+          'value': dialog.suggestedSeries,
+          'requiredWhen': 'series',
+        },
+        if (dialog.count == null)
+          {'id': 'title', 'label': '卷册名称', 'value': title, 'required': true},
+      ],
+    );
+    if (values == null) return null;
+    final series = values['series'] as String;
+    return _AddDraft(
+      values['title'] as String? ?? title,
+      series.isEmpty ? null : SeriesId(series),
+      values['newSeries'] as String,
+    );
+  }
 
   Future<void> _addSelected() async {
     final navigation = _navigation;
@@ -47,9 +96,8 @@ class _SourcesScreenState extends State<SourcesScreen> {
         .where((e) => _selected.contains(e.locator))
         .toList();
     if (files.isEmpty) return;
-    final draft = await showDialog<_AddDraft>(
-      context: context,
-      builder: (_) => _AddRemoteDialog(
+    final draft = await _showRemoteDraft(
+      _AddRemoteDialog(
         entry: files.first,
         catalog: model.catalog,
         suggestedSeries: model.path.length > 1
@@ -73,9 +121,28 @@ class _SourcesScreenState extends State<SourcesScreen> {
     final added = results.where((r) => r.result?.created == true).length;
     final existing = results.where((r) => r.result?.created == false).length;
     final failed = results.where((r) => r.error != null).length;
+    if (CNNativeForms.available) {
+      await CNNativePanel(
+        title: '导入结果',
+        items: [
+          {
+            'type': 'heading',
+            'label':
+                '新增 $added 本，已在资料库 $existing 本，失败 $failed 本，未处理 ${files.length - results.length} 本。',
+          },
+          for (final item in results)
+            {
+              'label':
+                  '${item.file.name}\n${item.error ?? (item.result!.created ? '已加入书库' : '已在资料库，保留原有系列与进度')}',
+            },
+        ],
+        onAction: (_, _) async {},
+      ).show();
+      return;
+    }
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => CNDialog(
         title: const Text('导入结果'),
         content: SizedBox(
           width: 460,
@@ -120,9 +187,8 @@ class _SourcesScreenState extends State<SourcesScreen> {
   Future<void> _add(SourceEntry entry) async {
     final navigation = _navigation;
     final selection = model.selected;
-    final draft = await showDialog<_AddDraft>(
-      context: context,
-      builder: (_) => _AddRemoteDialog(
+    final draft = await _showRemoteDraft(
+      _AddRemoteDialog(
         entry: entry,
         catalog: model.catalog,
         suggestedSeries: ImportTitle.parse(entry.name).number == null
@@ -536,7 +602,8 @@ class _SourcesScreenState extends State<SourcesScreen> {
                         ),
                       ],
                       Tooltip(
-                        message: '支持远程 CBZ。加入资料库后可在线阅读，也可下载整本离线阅读。',
+                        message:
+                            'CBZ、图片 EPUB 按需读取；MOBI 打开需完整校验，PDF 首开需缓存整本。均可下载离线副本。',
                         child: Icon(
                           CupertinoIcons.info_circle,
                           size: 16,
@@ -733,7 +800,7 @@ class _AddRemoteDialog extends StatefulWidget {
 class _AddRemoteDialogState extends State<_AddRemoteDialog> {
   late final _title = TextEditingController(
     text: widget.entry.name.replaceFirst(
-      RegExp(r'\.cbz$', caseSensitive: false),
+      RegExp(r'\.(cbz|epub|mobi|pdf)$', caseSensitive: false),
       '',
     ),
   );
@@ -766,7 +833,7 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => CNDialog(
     title: Text(widget.count == null ? '加入资料库' : '导入 ${widget.count} 本漫画'),
     content: SizedBox(
       width: 420,
@@ -777,7 +844,9 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text('加入书库后后台准备页数和封面，打开时优先加载。在线阅读需要联网。'),
+              const SizedBox(height: 20),
               DropdownButtonFormField<SeriesId>(
+                isExpanded: true,
                 decoration: const InputDecoration(labelText: '目标系列'),
                 initialValue: _selected,
                 items: [
@@ -793,14 +862,17 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
                 ],
                 onChanged: (id) => setState(() => _selected = id),
               ),
-              if (_selected == null)
+              if (_selected == null) ...[
+                const SizedBox(height: 16),
                 TextFormField(
                   controller: _series,
                   decoration: const InputDecoration(labelText: '新系列标题'),
                   validator: (v) =>
                       v == null || v.trim().isEmpty ? '请填写标题' : null,
                 ),
-              if (widget.count == null)
+              ],
+              if (widget.count == null) ...[
+                const SizedBox(height: 16),
                 TextFormField(
                   controller: _title,
                   autofocus: true,
@@ -809,6 +881,7 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
                       v == null || v.trim().isEmpty ? '请填写标题' : null,
                   onFieldSubmitted: (_) => _submit(),
                 ),
+              ],
             ],
           ),
         ),

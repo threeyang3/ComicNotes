@@ -10,6 +10,63 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+    'native tools update direction and brightness without closing or losing double-page mode',
+    (tester) async {
+      await _setViewport(tester);
+      const channel = MethodChannel('comicnotes/panel');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final closed = Completer<String?>();
+      final updates = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        updates.add(call);
+        if (call.method == 'show') return closed.future;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      ReaderPreferences? saved;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TestDocument(8),
+            preferences: const ReaderPreferences(doublePage: true),
+            onPreferencesChanged: (value) => saved = value,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('阅读工具'));
+      await tester.pump();
+      expect(updates.single.method, 'show');
+      Future<void> send(String id, Object value) async {
+        final done = Completer<void>();
+        // ignore: deprecated_member_use
+        messenger.handlePlatformMessage(
+          'comicnotes/panel',
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('action', {'id': id, 'value': value}),
+          ),
+          (_) => done.complete(),
+        );
+        await tester.pump();
+        await done.future;
+      }
+
+      await send('preset', 'manga');
+      expect(saved!.direction, 'rightToLeft');
+      expect(saved!.doublePage, isTrue);
+      await send('brightness', .55);
+      expect(saved!.brightness, .55);
+      expect(updates.where((c) => c.method == 'show').length, 1);
+      expect(updates.where((c) => c.method == 'update').length, 2);
+      closed.complete(null);
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
   testWidgets('pair correction advances one page and then continues paired', (
     tester,
   ) async {

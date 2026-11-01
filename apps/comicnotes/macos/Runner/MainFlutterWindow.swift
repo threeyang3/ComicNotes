@@ -8,6 +8,7 @@ class MainFlutterWindow: NSWindow, ASWebAuthenticationPresentationContextProvidi
   private var authorizationSession: ASWebAuthenticationSession?
   private var authorizationGeneration = UUID()
   func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { self }
+  private var livePanel: ManjianLivePanel?
   private var noteEditor: ManjianNoteEditor?
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -24,6 +25,51 @@ class MainFlutterWindow: NSWindow, ASWebAuthenticationPresentationContextProvidi
       else { result(FlutterMethodNotImplemented) }
     }
 
+    let panelChannel = FlutterMethodChannel(name: "comicnotes/panel", binaryMessenger: glassRegistrar.messenger)
+    panelChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { result(nil); return }
+      let args = call.arguments as? [String:Any] ?? [:]
+      if call.method == "show" {
+        guard self.livePanel == nil, self.attachedSheet == nil else {
+          result(FlutterError(code: "panel_open", message: "请先关闭当前面板", details: nil)); return
+        }
+        let panel = ManjianLivePanel(title: args["title"] as? String ?? "", channel: panelChannel)
+        self.livePanel = panel
+        panel.render(args["items"] as? [[String:Any]] ?? [])
+        self.beginSheet(panel.window) { [weak self] _ in
+          result(panel.resultValue)
+          self?.livePanel = nil
+        }
+      } else if call.method == "directory" {
+        let picker = NSOpenPanel()
+        picker.canChooseDirectories = true
+        picker.canChooseFiles = false
+        picker.canCreateDirectories = true
+        picker.allowsMultipleSelection = false
+        picker.prompt = args["prompt"] as? String ?? "选择"
+        picker.beginSheetModal(for: self.livePanel?.window ?? self) { response in
+          result(response == .OK ? picker.url?.path : nil)
+        }
+      } else if call.method == "update" {
+        self.livePanel?.render(args["items"] as? [[String:Any]] ?? [])
+        result(nil)
+      } else if call.method == "close" {
+        self.livePanel?.finish(args["result"] as? String)
+        result(nil)
+      } else { result(FlutterMethodNotImplemented) }
+    }
+
+    let formsChannel = FlutterMethodChannel(name: "comicnotes/forms", binaryMessenger: glassRegistrar.messenger)
+    formsChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self, call.method == "show", let args = call.arguments as? [String:Any] else {
+        result(FlutterMethodNotImplemented); return
+      }
+      let parent = self.livePanel?.window ?? self
+      guard parent.attachedSheet == nil else {
+        result(FlutterError(code: "sheet_open", message: "请先关闭当前窗口", details: nil)); return
+      }
+      showManjianForm(window: parent, args: args, result: result)
+    }
     let seriesChannel = FlutterMethodChannel(name: "comicnotes/series-editor", binaryMessenger: glassRegistrar.messenger)
     seriesChannel.setMethodCallHandler { [weak self] call, result in
       guard let self = self, let args = call.arguments as? [String:Any], ["edit", "move"].contains(call.method) else { result(FlutterMethodNotImplemented); return }
@@ -353,6 +399,7 @@ private func showManjianSeriesEditor(window: NSWindow, mode: String, args: [Stri
     let text = NSTextView(frame:scroll.contentView.bounds)
     text.isRichText = false
     text.font = .systemFont(ofSize:13)
+    text.textContainerInset = NSSize(width: 6, height: 6)
     text.string = args["description"] as? String ?? ""
     text.isVerticallyResizable = true
     text.autoresizingMask = [.width]
@@ -381,13 +428,14 @@ private func showManjianSeriesEditor(window: NSWindow, mode: String, args: [Stri
 
 // A document-attached editor: native text editing, keyboard commands and buttons.
 private final class ManjianNoteEditor: NSObject, NSTextViewDelegate {
-  let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 350),
-                      styleMask: [.titled], backing: .buffered, defer: false)
+  let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 390),
+                      styleMask: [.titled, .resizable], backing: .buffered, defer: false)
   let text = NSTextView()
   private let save = NSButton()
 
   init(title: String, page: Int) {
     super.init()
+    panel.minSize = NSSize(width: 480, height: 350)
     panel.title = "添加笔记"
     panel.titleVisibility = .hidden
     panel.titlebarAppearsTransparent = true
@@ -483,4 +531,259 @@ private final class ManjianNoteEditor: NSObject, NSTextViewDelegate {
     guard !text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
     panel.sheetParent?.endSheet(panel, returnCode: .OK)
   }
+}
+
+
+/// Native AppKit sheets keep system typography, focus, menus and button behavior.
+private func showManjianForm(window: NSWindow, args: [String:Any], result: @escaping FlutterResult) {
+  let alert = NSAlert()
+  alert.messageText = args["title"] as? String ?? ""
+  let message = args["message"] as? String ?? ""
+  alert.informativeText = message
+  let submit = alert.addButton(withTitle: args["submit"] as? String ?? "保存")
+  alert.addButton(withTitle: "取消")
+  if #available(macOS 11.0, *), args["destructive"] as? Bool == true {
+    submit.hasDestructiveAction = true
+  }
+  let fields = args["fields"] as? [[String:Any]] ?? []
+  var readers: [String: () -> String] = [:]
+  var firstResponder: NSView?
+  if !fields.isEmpty {
+    let form = NSStackView()
+    form.orientation = .vertical
+    form.alignment = .leading
+    form.spacing = 7
+    var height: CGFloat = 0
+    for field in fields {
+      guard let id = field["id"] as? String else { continue }
+      let label = NSTextField(labelWithString: field["label"] as? String ?? "")
+      label.font = .systemFont(ofSize: 12)
+      label.textColor = .secondaryLabelColor
+      form.addArrangedSubview(label)
+      height += 24
+      let value = field["value"] as? String ?? ""
+      if let options = field["options"] as? [[String:String]] {
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        for option in options {
+          popup.addItem(withTitle: option["label"] ?? "")
+          popup.lastItem?.representedObject = option["value"] ?? ""
+        }
+        if let index = options.firstIndex(where: { $0["value"] == value }) { popup.selectItem(at: index) }
+        popup.widthAnchor.constraint(equalToConstant: 360).isActive = true
+        form.addArrangedSubview(popup)
+        readers[id] = { popup.selectedItem?.representedObject as? String ?? "" }
+        firstResponder = firstResponder ?? popup
+        height += 36
+      } else if field["multiline"] as? Bool == true {
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 360, height: 130))
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .bezelBorder
+        let text = NSTextView(frame: scroll.contentView.bounds)
+        text.isRichText = false
+        text.font = .systemFont(ofSize: 13)
+        text.string = value
+        text.textContainerInset = NSSize(width: 8, height: 8)
+        text.isVerticallyResizable = true
+        text.isHorizontallyResizable = false
+        text.autoresizingMask = [.width]
+        text.textContainer?.widthTracksTextView = true
+        text.setAccessibilityLabel(field["label"] as? String)
+        scroll.documentView = text
+        scroll.widthAnchor.constraint(equalToConstant: 360).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: 130).isActive = true
+        form.addArrangedSubview(scroll)
+        readers[id] = { text.string }
+        firstResponder = firstResponder ?? text
+        height += 140
+      } else {
+        let input = NSTextField(string: value)
+        input.font = .systemFont(ofSize: 13)
+        input.placeholderString = field["placeholder"] as? String
+        input.setAccessibilityLabel(field["label"] as? String)
+        input.widthAnchor.constraint(equalToConstant: 360).isActive = true
+        form.addArrangedSubview(input)
+        readers[id] = { input.stringValue }
+        firstResponder = firstResponder ?? input
+        height += 34
+      }
+      form.setCustomSpacing(14, after: form.arrangedSubviews.last!)
+    }
+    form.frame = NSRect(x: 0, y: 0, width: 360, height: height)
+    alert.accessoryView = form
+  }
+  func present() {
+    alert.beginSheetModal(for: window) { response in
+      guard response == .alertFirstButtonReturn else { result(nil); return }
+      let values = readers.mapValues { $0().trimmingCharacters(in: .whitespacesAndNewlines) }
+      for field in fields {
+        guard let id = field["id"] as? String else { continue }
+        if field["positiveInteger"] as? Bool == true, (Int(values[id] ?? "") ?? 0) < 1 {
+          alert.informativeText = "请输入大于零的页数。"
+          present()
+          return
+        }
+        let conditional = field["requiredWhen"] as? String
+        let required = field["required"] as? Bool == true ||
+          (conditional != nil && values[conditional!] == "")
+        if required && (values[id] ?? "").isEmpty {
+          alert.informativeText = "请填写" + (field["label"] as? String ?? "必填项") + "。"
+          present()
+          return
+        }
+      }
+      result(values)
+    }
+    if let firstResponder { alert.window.makeFirstResponder(firstResponder) }
+  }
+  present()
+}
+
+
+private final class ManjianPanelStack: NSStackView {
+  override var isFlipped: Bool { true }
+}
+
+private final class ManjianLivePanel: NSObject {
+  let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 500, height: 560),
+                       styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+  private let stack = ManjianPanelStack()
+  private let scroll = NSScrollView()
+  private let channel: FlutterMethodChannel
+  private let done = NSButton()
+  var resultValue: String?
+  private var hasSized = false
+
+  init(title: String, channel: FlutterMethodChannel) {
+    self.channel = channel
+    super.init()
+    window.title = title
+    window.minSize = NSSize(width: 420, height: 260)
+    window.isReleasedWhenClosed = false
+    let root = NSView()
+    window.contentView = root
+    scroll.translatesAutoresizingMaskIntoConstraints = false
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.drawsBackground = false
+    stack.orientation = .vertical
+    stack.alignment = .leading
+    stack.spacing = 12
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    scroll.documentView = stack
+    root.addSubview(scroll)
+    done.title = "完成"
+    done.bezelStyle = .rounded
+    done.target = self
+    done.action = #selector(closePanel)
+    done.keyEquivalent = "\u{1b}"
+    done.translatesAutoresizingMaskIntoConstraints = false
+    root.addSubview(done)
+    NSLayoutConstraint.activate([
+      scroll.topAnchor.constraint(equalTo: root.topAnchor, constant: 20),
+      scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
+      scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
+      scroll.bottomAnchor.constraint(equalTo: done.topAnchor, constant: -18),
+      stack.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+      stack.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
+      stack.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+      done.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
+      done.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -18),
+    ])
+  }
+  func render(_ items: [[String:Any]]) {
+    let offset = scroll.contentView.bounds.origin
+    for view in stack.arrangedSubviews { stack.removeArrangedSubview(view); view.removeFromSuperview() }
+    for item in items {
+      let kind = item["type"] as? String ?? "text"
+      let title = item["label"] as? String ?? ""
+      let id = item["id"] as? String ?? ""
+      let enabled = item["enabled"] as? Bool ?? true
+      let view: NSView
+      if kind == "button" {
+        let button = NSButton(title: title, target: self, action: #selector(buttonAction(_:)))
+        button.bezelStyle = .rounded
+        button.identifier = NSUserInterfaceItemIdentifier(id)
+        button.isEnabled = enabled
+        if #available(macOS 11.0, *), item["destructive"] as? Bool == true { button.hasDestructiveAction = true }
+        view = button
+      } else if kind == "toggle" {
+        let button = NSButton(checkboxWithTitle: title, target: self, action: #selector(toggleAction(_:)))
+        button.identifier = NSUserInterfaceItemIdentifier(id)
+        button.state = item["value"] as? Bool == true ? .on : .off
+        button.isEnabled = enabled
+        view = button
+      } else if kind == "choice" {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.spacing = 12
+        let label = NSTextField(labelWithString: title)
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        for choice in item["options"] as? [[String:String]] ?? [] {
+          popup.addItem(withTitle: choice["label"] ?? "")
+          popup.lastItem?.representedObject = choice["value"] ?? ""
+          if choice["value"] == item["value"] as? String { popup.select(popup.lastItem) }
+        }
+        popup.identifier = NSUserInterfaceItemIdentifier(id)
+        popup.target = self
+        popup.action = #selector(choiceAction(_:))
+        popup.isEnabled = enabled
+        row.addArrangedSubview(label)
+        row.addArrangedSubview(popup)
+        view = row
+      } else if kind == "slider" {
+        let slider = NSSlider(value: item["value"] as? Double ?? 1,
+          minValue: item["min"] as? Double ?? 0, maxValue: item["max"] as? Double ?? 1,
+          target: self, action: #selector(sliderAction(_:)))
+        slider.identifier = NSUserInterfaceItemIdentifier(id)
+        slider.isContinuous = false
+        slider.isEnabled = enabled
+        slider.setAccessibilityLabel(title)
+        view = slider
+      } else if kind == "image", let data = item["bytes"] as? FlutterStandardTypedData,
+                let image = NSImage(data: data.data) {
+        let imageView = NSImageView()
+        imageView.image = image
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.heightAnchor.constraint(equalToConstant: 240).isActive = true
+        imageView.setAccessibilityLabel(title)
+        view = imageView
+      } else {
+        let label = NSTextField(wrappingLabelWithString: title)
+        label.isSelectable = true
+        label.font = .systemFont(ofSize: kind == "heading" ? 15 : 13,
+          weight: kind == "heading" ? .semibold : .regular)
+        label.textColor = kind == "heading" ? .labelColor : .secondaryLabelColor
+        view = label
+      }
+      view.translatesAutoresizingMaskIntoConstraints = false
+      stack.addArrangedSubview(view)
+      if kind != "button" && kind != "toggle" {
+        view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+      }
+    }
+    done.isEnabled = !items.contains { $0["busy"] as? Bool == true }
+    window.contentView?.layoutSubtreeIfNeeded()
+    if !hasSized {
+      hasSized = true
+      window.setContentSize(NSSize(width: 500, height: min(620, max(260, stack.fittingSize.height + 80))))
+      window.contentView?.layoutSubtreeIfNeeded()
+    }
+    scroll.contentView.scroll(to: offset)
+    scroll.reflectScrolledClipView(scroll.contentView)
+  }
+  func finish(_ value: String?) {
+    guard done.isEnabled else { return }
+    resultValue = value
+    window.sheetParent?.endSheet(window)
+  }
+  @objc private func closePanel() { finish(nil) }
+  private func send(_ id: String?, _ value: Any) {
+    guard let id else { return }
+    channel.invokeMethod("action", arguments: ["id": id, "value": value])
+  }
+  @objc private func buttonAction(_ button: NSButton) { send(button.identifier?.rawValue, NSNull()) }
+  @objc private func toggleAction(_ button: NSButton) { send(button.identifier?.rawValue, button.state == .on) }
+  @objc private func choiceAction(_ popup: NSPopUpButton) { send(popup.identifier?.rawValue, popup.selectedItem?.representedObject ?? "") }
+  @objc private func sliderAction(_ slider: NSSlider) { send(slider.identifier?.rawValue, slider.doubleValue) }
 }

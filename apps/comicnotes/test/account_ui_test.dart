@@ -124,8 +124,8 @@ void main() {
       expect(model.cancels, 1);
       await tester.tap(find.text('断开'));
       expect(model.disconnects, 1);
-      await tester.ensureVisible(find.byTooltip('关闭'));
-      await tester.tap(find.byTooltip('关闭'));
+      await tester.ensureVisible(find.text('关闭'));
+      await tester.tap(find.text('关闭'));
       await tester.pumpAndSettle();
       expect(model.cancels, 2);
       model.dispose();

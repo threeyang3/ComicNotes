@@ -111,7 +111,12 @@ class OfflineCoordinator {
   ) async {
     final document = documents.documentById(id);
     if (document == null ||
-        document.format != DocumentFormat.cbz ||
+        !const {
+          DocumentFormat.cbz,
+          DocumentFormat.epub,
+          DocumentFormat.mobi,
+          DocumentFormat.pdf,
+        }.contains(document.format) ||
         document.fingerprint == null ||
         document.fingerprint!.isEmpty ||
         document.pages.length != document.pageCount)
@@ -254,7 +259,7 @@ class OfflineCoordinator {
       // The factory owns local from this call, including failure.
       final checked = await inspector.inspect(
         id: id,
-        format: DocumentFormat.cbz,
+        format: document.format,
         source: local,
         pageMap: document.pages,
         expectedFingerprint: document.fingerprint,

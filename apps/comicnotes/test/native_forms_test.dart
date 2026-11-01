@@ -1,0 +1,99 @@
+import 'package:comicnotes/features/notes/note_editor.dart';
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('comicnotes/forms');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  tearDown(() {
+    debugDefaultTargetPlatformOverride = null;
+    messenger.setMockMethodCallHandler(channel, null);
+  });
+  testWidgets(
+    'macOS edits use AppKit and preserve source anchors; cancel returns no changes',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      Map<String, dynamic>? result = {'body': '修改后的笔记', 'tags': '构图，留白,构图'};
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return result;
+      });
+      late BuildContext context;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (c) {
+              context = c;
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+      final note = Annotation(
+        id: 'note',
+        documentId: 'doc',
+        pageId: 'page',
+        pageIndex: 7,
+        kind: AnnotationKind.region,
+        body: '原文',
+        region: NormalizedRect(.1, .2, .8, .9),
+        createdAt: DateTime.utc(2026),
+        updatedAt: DateTime.utc(2026),
+      );
+      final edited = (await editNote(context, note))!;
+      expect(calls.single.method, 'show');
+      expect(calls.single.arguments['title'], '编辑笔记');
+      expect(edited.body, '修改后的笔记');
+      expect(edited.tags, ['构图', '留白']);
+      expect(edited.id, note.id);
+      expect(edited.pageId, note.pageId);
+      expect(edited.region!.toJson(), note.region!.toJson());
+      result = null;
+      expect(await editNote(context, note), isNull);
+      expect(find.byType(AlertDialog), findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
+  testWidgets(
+    'native confirmation uses destructive system button and cancellation is false',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      Object? result;
+      late MethodCall received;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        received = call;
+        return result;
+      });
+      late BuildContext context;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (c) {
+              context = c;
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+      Future<bool> confirm() => cnConfirm(
+        context,
+        title: '删除下载？',
+        message: '保留笔记',
+        confirm: '仅删除下载',
+        destructive: true,
+      );
+      expect(await confirm(), isFalse);
+      expect(received.arguments['destructive'], isTrue);
+      result = <String, dynamic>{};
+      expect(await confirm(), isTrue);
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
+}

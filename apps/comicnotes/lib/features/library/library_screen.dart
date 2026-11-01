@@ -1,3 +1,4 @@
+import '../notes/note_attachments.dart';
 import '../sources/remote_preparation_controller.dart';
 import 'series_editor.dart';
 import 'package:flutter/services.dart';
@@ -203,15 +204,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
             onAccounts: widget.onAccounts,
             onBackup: widget.documentsDirectory == null
                 ? null
-                : () => showDialog<void>(
-                    context: context,
-                    barrierDismissible: false,
-                    builder: (_) => BackupSheet(
-                      backup: LibraryBackup(
-                        p.dirname(widget.documentsDirectory!),
-                      ),
-                      isDownloading: () => widget.offline?.active != null,
-                    ),
+                : () => showBackupPanel(
+                    context,
+                    LibraryBackup(p.dirname(widget.documentsDirectory!)),
+                    () => widget.offline?.active != null,
                   ),
             onAdd: _addPublication,
             onImport: _importCbz,
@@ -231,6 +227,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ? NotesGallery(
                     catalog: _catalog,
                     store: widget.annotationStore,
+                    attachments: _noteAttachments,
                     openDocument: widget.openDocument,
                     onRead: (entry, note) =>
                         _openEntry(entry, targetAnnotation: note),
@@ -381,35 +378,57 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _createShelf() async {
     final formKey = GlobalKey<FormState>();
     var title = '';
-    await showDialog<void>(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: const Text('新建书架'),
-          content: Form(
-            key: formKey,
-            child: TextFormField(
-              autofocus: true,
-              decoration: const InputDecoration(labelText: '书架名称'),
-              onSaved: (value) => title = value?.trim() ?? '',
+    if (CNNativeForms.available) {
+      final values = await CNNativeForms.show(
+        title: '新建书架',
+        submit: '创建',
+        fields: [
+          {
+            'id': 'title',
+            'label': '书架名称',
+            'required': true,
+            'placeholder': '例如：想读的漫画',
+          },
+        ],
+      );
+      title = values?['title'] as String? ?? '';
+    } else {
+      await showDialog<void>(
+        context: context,
+        builder: (context) {
+          return CNDialog(
+            title: const Text('新建书架'),
+            content: Form(
+              key: formKey,
+              child: TextFormField(
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: '书架名称',
+                  hintText: '例如：想读的漫画',
+                ),
+                validator: (value) =>
+                    value == null || value.trim().isEmpty ? '请输入书架名称' : null,
+                onSaved: (value) => title = value?.trim() ?? '',
+              ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () {
-                formKey.currentState!.save();
-                Navigator.pop(context);
-              },
-              child: const Text('创建'),
-            ),
-          ],
-        );
-      },
-    );
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  if (!formKey.currentState!.validate()) return;
+                  formKey.currentState!.save();
+                  Navigator.pop(context);
+                },
+                child: const Text('创建'),
+              ),
+            ],
+          );
+        },
+      );
+    }
     if (title.isEmpty) return;
     final now = DateTime.now().toUtc();
     final shelf = Shelf(
@@ -422,10 +441,44 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _addPublication() async {
-    final values = await showDialog<_PublicationDraft>(
-      context: context,
-      builder: (_) => const _AddPublicationDialog(),
-    );
+    _PublicationDraft? draft;
+    if (CNNativeForms.available) {
+      final data = await CNNativeForms.show(
+        title: '添加条目',
+        submit: '添加到书库',
+        message: '建立书目信息；阅读漫画请使用“导入漫画”。',
+        fields: [
+          {'id': 'series', 'label': '系列名称', 'required': true},
+          {'id': 'title', 'label': '卷册名称', 'required': true},
+          {'id': 'author', 'label': '作者（可选）'},
+          {'id': 'pages', 'label': '页数', 'value': '1', 'positiveInteger': true},
+          {
+            'id': 'format',
+            'label': '格式',
+            'value': 'cbz',
+            'options': [
+              for (final format in DocumentFormat.values)
+                {'value': format.name, 'label': format.name.toUpperCase()},
+            ],
+          },
+        ],
+      );
+      if (data != null) {
+        draft = _PublicationDraft(
+          series: data['series'] as String,
+          title: data['title'] as String,
+          author: data['author'] as String,
+          pageCount: int.parse(data['pages'] as String),
+          format: DocumentFormat.values.byName(data['format'] as String),
+        );
+      }
+    } else {
+      draft = await showDialog<_PublicationDraft>(
+        context: context,
+        builder: (_) => const _AddPublicationDialog(),
+      );
+    }
+    final values = draft;
     if (values == null) return;
 
     final now = DateTime.now().toUtc();
@@ -556,6 +609,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  NoteAttachments? get _noteAttachments => widget.documentsDirectory == null
+      ? null
+      : NoteAttachments(
+          p.join(p.dirname(widget.documentsDirectory!), 'note-attachments'),
+        );
+
   Future<void> _openEntry(
     LibraryEntry entry, {
     Annotation? targetAnnotation,
@@ -565,6 +624,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       preferences: _readerPreferences,
       catalog: _catalog,
       annotationStore: widget.annotationStore,
+      attachments: _noteAttachments,
       openDocument: widget.openDocument,
     ).open(
       context,
@@ -1320,7 +1380,10 @@ class _SeriesDetailScreen extends StatelessWidget {
                                     entry.document.needsPreparation
                                         ? (entry.document.preparationError ==
                                                   null
-                                              ? '准备页数与封面 · 点击优先打开'
+                                              ? (entry.document.format ==
+                                                        DocumentFormat.pdf
+                                                    ? '正在缓存 PDF 并解析 · 点击打开'
+                                                    : '准备页数与封面 · 点击优先打开')
                                               : '解析失败 · 点击重试')
                                         : entry.progress == null
                                         ? '${entry.document.pageCount} 页 · 未读'
@@ -1415,7 +1478,7 @@ class _AddPublicationDialogState extends State<_AddPublicationDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => CNDialog(
     title: const Text('添加条目'),
     content: SizedBox(
       width: 390,

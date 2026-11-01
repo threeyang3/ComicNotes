@@ -14,7 +14,7 @@ class LibraryBackup {
   String get _request => p.join(_parent, '.manjian-restore-request.json');
   bool get hasPendingRestore => File(_request).existsSync();
   static const _files = ['comicnotes.sqlite', 'reader-preferences.json'];
-  static const _folders = ['documents', 'offline'];
+  static const _folders = ['documents', 'offline', 'note-attachments'];
 
   Future<String> create(String destination) async {
     if (p.equals(p.normalize(destination), p.normalize(dataDirectory)) ||

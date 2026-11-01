@@ -65,6 +65,9 @@ Future<AppDependencies> openAppDependencies() async {
     personalConfiguration: personalConfiguration,
     configurationProblem: configurationProblem,
   );
+  final factory = LocalDocumentFactory(
+    pdfCacheDirectory: p.join(directory.path, 'remote-pdf-cache'),
+  );
   final usage = ReplicaUsage();
   final offline = OfflineCoordinator(
     store: SqliteOfflineStore(database),
@@ -74,10 +77,11 @@ Future<AppDependencies> openAppDependencies() async {
     files: OfflineFiles(p.join(directory.path, 'offline')),
     usage: usage,
     validateImage: validatePageImage,
+    inspector: factory,
   );
   await offline.recover();
   final opener = OpenDocumentUseCase(
-    factory: const LocalDocumentFactory(),
+    factory: factory,
     documents: documents,
     replicas: documents,
     pageMaps: catalog,
@@ -88,6 +92,7 @@ Future<AppDependencies> openAppDependencies() async {
   final importer = AddRemotePublication(
     catalog: catalog,
     validateFirstPage: validatePageImage,
+    inspector: factory,
   );
   final covers = CoverCache(
     directory: p.join(directory.path, 'covers'),
