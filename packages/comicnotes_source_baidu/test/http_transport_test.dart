@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import 'package:test/test.dart';
+import 'http_server_helpers.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 
 Matcher kind(SourceErrorKind kind) =>
@@ -19,6 +20,7 @@ void main() {
     uri = Uri.parse('http://127.0.0.1:${server.port}/');
     requests.clear();
     transport = HttpBaiduHttpTransport(
+      policy: BaiduRequestPolicy.loopback(server.port),
       timeout: const Duration(milliseconds: 300),
       bodyIdleTimeout: const Duration(milliseconds: 300),
       totalTimeout: const Duration(seconds: 3),
@@ -37,9 +39,7 @@ void main() {
   void serve(FutureOr<void> Function(HttpRequest) handler) {
     server.listen((request) async {
       requests.add(request);
-      try {
-        await handler(request);
-      } catch (_) {}
+      await runServerHandler(() => handler(request));
     });
   }
 
@@ -137,6 +137,7 @@ void main() {
     () async {
       transport.dispose();
       transport = HttpBaiduHttpTransport(
+        policy: BaiduRequestPolicy.loopback(server.port),
         timeout: const Duration(seconds: 3),
         bodyIdleTimeout: const Duration(seconds: 3),
         totalTimeout: const Duration(milliseconds: 350),
@@ -204,7 +205,10 @@ void main() {
   test('external client remains usable after transport disposal', () async {
     final client = HttpClient();
     addTearDown(() => client.close(force: true));
-    final external = HttpBaiduHttpTransport(client: client);
+    final external = HttpBaiduHttpTransport(
+      policy: BaiduRequestPolicy.loopback(server.port),
+      client: client,
+    );
     external.dispose();
     serve((r) => r.response.close());
     final response = await (await client.getUrl(uri)).close();
@@ -232,7 +236,9 @@ void main() {
     'datasource and adapter close leave injected shared HTTP transport usable',
     () async {
       transport.dispose();
-      transport = HttpBaiduHttpTransport();
+      transport = HttpBaiduHttpTransport(
+        policy: BaiduRequestPolicy.loopback(server.port),
+      );
       serve((r) async {
         if (r.uri.path.contains('multimedia')) {
           r.response.write(
@@ -280,13 +286,18 @@ void main() {
       final external = SpyClient(HttpClient());
       addTearDown(() => external.delegate.close(force: true));
       final created = HttpOverrides.runZoned(
-        () => HttpBaiduHttpTransport(),
+        () => HttpBaiduHttpTransport(
+          policy: BaiduRequestPolicy.loopback(server.port),
+        ),
         createHttpClient: (_) => owned,
       );
       created.dispose();
       created.dispose();
       expect(owned.closes, 1);
-      HttpBaiduHttpTransport(client: external).dispose();
+      HttpBaiduHttpTransport(
+        policy: BaiduRequestPolicy.loopback(server.port),
+        client: external,
+      ).dispose();
       expect(external.closes, 0);
     },
   );
@@ -341,6 +352,7 @@ void main() {
     addTearDown(() => client.close(force: true));
     transport.dispose();
     transport = HttpBaiduHttpTransport(
+      policy: BaiduRequestPolicy.loopback(server.port),
       client: client,
       timeout: const Duration(milliseconds: 100),
     );
@@ -371,6 +383,9 @@ class SpyClient implements HttpClient {
   int closes = 0;
   @override
   Future<HttpClientRequest> getUrl(Uri url) => delegate.getUrl(url);
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) =>
+      delegate.openUrl(method, url);
   @override
   void close({bool force = false}) {
     closes++;

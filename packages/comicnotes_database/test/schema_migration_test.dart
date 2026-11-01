@@ -35,7 +35,7 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 4);
+    expect(db.select('PRAGMA user_version').single['user_version'], 5);
     expect(db.select('SELECT id, format, page_count FROM documents').single, {
       'id': 'p',
       'format': 'cbz',
@@ -63,7 +63,7 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 4);
+    expect(db.select('PRAGMA user_version').single['user_version'], 5);
     expect(
       db.select("SELECT name FROM sqlite_master WHERE name = 'documents'"),
       hasLength(1),
@@ -94,11 +94,13 @@ void main() {
        created_at, updated_at)
       VALUES ('legacy', 'p', 2, 'pageNote', 'note', '{}', '[]', 'now', 'now')''',
     );
+    // Reconstruct the historical schema, including absence of the v5 table.
+    db.execute('DROP TABLE source_accounts');
     db.execute('PRAGMA user_version = 2');
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 4);
+    expect(db.select('PRAGMA user_version').single['user_version'], 5);
     expect(
       db.select('PRAGMA table_info(document_pages)').map((row) => row['name']),
       contains('locator_json'),
@@ -119,6 +121,7 @@ void main() {
     final db = sqlite3.openInMemory();
     migrateComicNotesDatabase(db);
     db.execute('DROP TABLE unresolved_annotation_anchors');
+    db.execute('DROP TABLE source_accounts');
     db.execute('PRAGMA user_version = 3');
     db.execute(
       '''INSERT INTO series
@@ -157,7 +160,7 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 4);
+    expect(db.select('PRAGMA user_version').single['user_version'], 5);
     expect(
       db
           .select(

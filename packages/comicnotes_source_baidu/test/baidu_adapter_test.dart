@@ -15,6 +15,58 @@ import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 void main() {
+  test(
+    'C22 fake conditional invalidation preserves a newer link generation',
+    () async {
+      final links = _FakeLinkProvider(8);
+      final old = await links.link('1');
+      await links.invalidateRejected('1', old);
+      final fresh = await links.link('1');
+      await links.invalidateRejected('1', old);
+      expect(await links.link('1'), same(fresh));
+      expect(links.invalidations, 1);
+    },
+  );
+  for (final url in [
+    'https://d.pcs.baidu.com/x?access_token=old',
+    'https://d.pcs.baidu.com/x?%61ccess_token=old',
+    'https://d.pcs.baidu.com/x#fragment',
+  ]) {
+    test(
+      'C18 rejects duplicate credential query and fragment before transport $url',
+      () async {
+        final transport = _FakeTransport(Uint8List(8));
+        final data = BaiduRandomAccessDataSource(
+          sourceId: const SourceId('synthetic'),
+          fsid: '1',
+          credentials: StaticBaiduCredentialProvider('synthetic'),
+          downloadLinks: _FakeLinkProvider(8)..url = url,
+          transport: transport,
+        );
+        await expectLater(data.read(0, 4), throwsA(isA<SourceException>()));
+        expect(transport.rangeRequests, 0);
+      },
+    );
+  }
+  test(
+    'C18 signed raw query survives token append without normalization',
+    () async {
+      final transport = _FakeTransport(Uint8List(8));
+      final data = BaiduRandomAccessDataSource(
+        sourceId: const SourceId('synthetic'),
+        fsid: '1',
+        credentials: StaticBaiduCredentialProvider('a+b'),
+        downloadLinks: _FakeLinkProvider(8)
+          ..url = 'https://d.pcs.baidu.com/x?sig=a%2Fb&k=1&k=2',
+        transport: transport,
+      );
+      await data.read(0, 4);
+      expect(
+        transport.lastUri.toString(),
+        'https://d.pcs.baidu.com/x?sig=a%2Fb&k=1&k=2&access_token=a%2Bb',
+      );
+    },
+  );
   test('maps Baidu list and stat entries to opaque source locators', () async {
     final bytes = Uint8List(128);
     final transport = _FakeTransport(bytes);
@@ -259,6 +311,8 @@ final class _FakeLinkProvider implements BaiduDownloadLinkProvider {
 
   final int size;
   int invalidations = 0;
+  final _links = <String, BaiduDownloadLink>{};
+  String url = "https://cdn.example.test/file";
 
   @override
   Future<BaiduDownloadLink> link(
@@ -266,15 +320,35 @@ final class _FakeLinkProvider implements BaiduDownloadLinkProvider {
     CancellationToken? cancellation,
   }) async {
     cancellation?.throwIfCancelled();
-    return BaiduDownloadLink(
-      fsid: fsid,
-      uri: Uri.parse('https://cdn.example.test/file'),
-      size: size,
+    return _links.putIfAbsent(
+      fsid,
+      () => BaiduDownloadLink(
+        fsid: fsid,
+        uri: Uri.parse(url),
+        size: size,
+        rawUrl: url,
+      ),
     );
   }
 
   @override
-  Future<void> invalidate(String fsid) async => invalidations++;
+  Future<void> invalidate(String fsid) async {
+    invalidations++;
+    _links.remove(fsid);
+  }
+
+  @override
+  void dispose() {
+    _links.clear();
+  }
+
+  @override
+  Future<void> invalidateRejected(
+    String fsid,
+    BaiduDownloadLink rejected,
+  ) async {
+    if (identical(_links[fsid], rejected)) await invalidate(fsid);
+  }
 }
 
 final class _FakeTransport implements BaiduHttpTransport {

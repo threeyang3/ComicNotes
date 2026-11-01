@@ -7,6 +7,7 @@ import 'package:test/test.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 
 import 'http_transport_test.dart' show kind;
+import 'auth_lifecycle_test.dart' show FakeExchange, bundle;
 
 BaiduHttpResponse json(Object payload) => BaiduHttpResponse(
   statusCode: 200,
@@ -59,6 +60,65 @@ BaiduApiClient api(JsonTransport transport, {int maxPages = 10}) =>
     );
 
 void main() {
+  for (final permanent in [false, true]) {
+    test(
+      'C12 API errno 111 refreshes once with bounded replay permanent=$permanent',
+      () async {
+        final exchange = FakeExchange(DateTime.utc(2026));
+        var calls = 0;
+        final transport = JsonTransport((uri, _) async {
+          calls++;
+          expect(
+            uri.queryParameters['access_token'],
+            calls == 1 ? 'access-old' : 'access-new',
+          );
+          return json(
+            calls == 1 || permanent ? {'errno': 111} : {'errno': 0, 'list': []},
+          );
+        });
+        final credentials = RefreshingBaiduCredentialProvider(
+          initial: bundle(exchange.now),
+          exchange: exchange,
+          session: SourceSession(),
+          save: (_) async {},
+          markRepair: () async {},
+          clock: () => exchange.now,
+        );
+        final client = BaiduApiClient(
+          credentials: credentials,
+          transport: transport,
+        );
+        if (permanent) {
+          await expectLater(
+            client.listDirectory('/'),
+            kind(SourceErrorKind.unauthorized),
+          );
+        } else {
+          expect(await client.listDirectory('/'), isEmpty);
+        }
+        expect(exchange.refreshes, 1);
+        expect(calls, 2);
+      },
+    );
+  }
+
+  test(
+    'C10 same fsid in two account providers never shares dlink cache',
+    () async {
+      final aTransport = JsonTransport((_, _) async => metadata('account-a'));
+      final bTransport = JsonTransport((_, _) async => metadata('account-b'));
+      final a = ApiBaiduDownloadLinkProvider(api(aTransport));
+      final b = ApiBaiduDownloadLinkProvider(api(bTransport));
+      final aLink = await a.link('1');
+      final bLink = await b.link('1');
+      expect(aLink.uri.path, '/account-a');
+      expect(bLink.uri.path, '/account-b');
+      await a.invalidate('1');
+      expect(await b.link('1'), same(bLink));
+      expect(bTransport.calls.length, 1);
+    },
+  );
+
   for (final ids in [
     <int>[],
     [1],

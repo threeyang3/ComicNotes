@@ -35,6 +35,7 @@ final class BaiduNetdiskStorageSource implements StorageSource {
 
   /// Releases the adapter-owned transport; individual documents never do this.
   void dispose() {
+    _downloadLinks.dispose();
     if (_ownsTransport) (_transport as HttpBaiduHttpTransport).dispose();
   }
 

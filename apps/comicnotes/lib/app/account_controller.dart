@@ -1,0 +1,294 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
+import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
+import '../features/accounts/account_model.dart';
+
+/// Returns null without touching environment in Profile/Release.
+DevelopmentDirectTokenExchange? developmentExchange({
+  required bool debug,
+  required Map<String, String> Function() environment,
+  required HttpBaiduHttpTransport transport,
+}) {
+  if (!debug) return null;
+  final env = environment();
+  if (env['COMICNOTES_DEVELOPMENT_AUTH'] != '1') return null;
+  return DevelopmentDirectTokenExchange(
+    clientId: env['BAIDU_CLIENT_ID'] ?? '',
+    secret: env['BAIDU_CLIENT_SECRET'] ?? '',
+    scope: env['BAIDU_SCOPE'] ?? '',
+    transport: transport,
+  );
+}
+
+class _UnavailableExchange implements BaiduTokenExchange {
+  _UnavailableExchange(this.profileId);
+  @override
+  final String profileId;
+  @override
+  bool get configured => false;
+  Never _fail() =>
+      throw const AccountException(AccountProblem.configurationRequired);
+  @override
+  Future<DeviceChallenge> begin(CancellationToken token) async => _fail();
+  @override
+  Future<TokenResult> poll(
+    DeviceChallenge device,
+    CancellationToken token,
+  ) async => _fail();
+  @override
+  Future<TokenResult> refresh(
+    String refreshToken,
+    CancellationToken token,
+  ) async => _fail();
+  @override
+  Future<ProviderIdentity> identity(
+    String accessToken,
+    CancellationToken token,
+  ) async => _fail();
+}
+
+class AccountController extends AccountModel {
+  AccountController({
+    required SourceAccountStore records,
+    required CredentialStore credentials,
+    required SourceRegistry registry,
+    BaiduTokenExchange? exchange,
+    Future<void> Function(Uri)? browser,
+    bool? debug,
+  }) : _debug = debug ?? kDebugMode,
+       _browser = browser ?? _openBrowser {
+    final authTransport = HttpBaiduHttpTransport();
+    _authTransport = authTransport;
+    _exchange =
+        exchange ??
+        developmentExchange(
+          debug: _debug,
+          environment: () => Platform.environment,
+          transport: authTransport,
+        );
+    final configured = _exchange;
+    if (configured != null) _authorization = BaiduAuthorization(configured);
+    accounts = SourceAccounts(
+      records: records,
+      credentials: credentials,
+      registry: registry,
+      factory: (record, bundle, session, save, repair) {
+        final transport = HttpBaiduHttpTransport();
+        final provider = RefreshingBaiduCredentialProvider(
+          initial: bundle,
+          exchange: configured?.profileId == record.authProfileId
+              ? configured!
+              : _UnavailableExchange(record.authProfileId),
+          session: session,
+          save: save,
+          markRepair: repair,
+        );
+        _providers[record.id] = provider;
+        final source = BaiduNetdiskStorageSource(
+          id: record.id,
+          displayName: record.displayName,
+          credentials: provider,
+          transport: transport,
+        );
+        return AccountRuntime(SessionStorageSource(source, session), () {
+          source.dispose();
+          provider.dispose();
+          transport.dispose();
+          _providers.remove(record.id);
+        });
+      },
+    );
+  }
+  late final SourceAccounts accounts;
+  late final HttpBaiduHttpTransport _authTransport;
+  late final BaiduTokenExchange? _exchange;
+  BaiduAuthorization? _authorization;
+  final bool _debug;
+  final Future<void> Function(Uri) _browser;
+  final Map<SourceId, RefreshingBaiduCredentialProvider> _providers = {};
+  bool _alive = true;
+  void _notify() {
+    if (_alive) notifyListeners();
+  }
+
+  bool _busy = false;
+  String _status = '未连接';
+  AuthorizationDisplay? _display;
+  @override
+  bool get canAuthorize => _debug && (_exchange?.configured ?? false);
+  @override
+  bool get busy => _busy;
+  @override
+  String get mode => !_debug
+      ? '发行认证方案尚未配置，授权入口关闭'
+      : canAuthorize
+      ? '开发授权模式'
+      : '开发授权未启用或配置缺失';
+  @override
+  String get status => _status;
+  @override
+  AuthorizationDisplay? get authorization => _display;
+  @override
+  List<AccountRow> get rows => [
+    for (final row in accounts.records.all())
+      AccountRow(
+        row.id.value,
+        row.displayName,
+        _problem(_providers[row.id]?.problem ?? accounts.problems[row.id]) ??
+            switch (row.lifecycle) {
+              SourceLifecycle.pending => '连接保存待完成',
+              SourceLifecycle.configured => '已配置',
+              SourceLifecycle.disconnecting => '已禁用，凭据清理待完成',
+              SourceLifecycle.disconnected => '已断开',
+              SourceLifecycle.repairRequired => '需要修复或重新授权',
+            },
+      ),
+  ];
+  static String? _problem(AccountProblem? p) => p == null
+      ? null
+      : switch (p) {
+          AccountProblem.configurationRequired => '开发授权配置缺失，请检查启动配置',
+          AccountProblem.needsReauth => '需要重新授权',
+          AccountProblem.missing => '凭据不存在，请重新授权',
+          AccountProblem.locked => 'Keychain 已锁定，请解锁后重试',
+          AccountProblem.denied => '授权或 Keychain 访问被拒绝',
+          AccountProblem.writeFailed => 'Keychain 写入失败，请重试保存',
+          AccountProblem.deleteFailed => '已禁用，凭据尚未完全清除',
+          AccountProblem.corrupt => '凭据记录损坏，请重新授权',
+          AccountProblem.offline => '网络离线，凭据已保留',
+          AccountProblem.timeout => '网络超时，凭据已保留',
+          AccountProblem.accountMismatch => '账号不匹配，请登录原账号或另建来源',
+          AccountProblem.cancelled => '已取消',
+          AccountProblem.repairRequired => '刷新结果不确定，需要重新授权',
+          _ => '来源暂不可用，请重试',
+        };
+  Future<void> restore() async {
+    _status = '正在恢复来源';
+    _notify();
+    try {
+      await accounts.restore();
+      _status = '来源恢复完成';
+    } catch (_) {
+      _status = '来源恢复暂不可用，本地资料库可继续使用';
+    }
+    _notify();
+  }
+
+  @override
+  Future<void> connect({String? sourceId}) async {
+    if (_busy || !canAuthorize) return;
+    _busy = true;
+    _status = '正在请求授权';
+    _notify();
+    try {
+      await _authorization!.start(
+        display: (display) {
+          _display = AuthorizationDisplay(
+            display.url,
+            display.userCode,
+            display.deadline,
+          );
+          _status = '请在浏览器中完成授权';
+          _notify();
+        },
+        commit: (identity, bundle, operation) async {
+          await accounts.connect(
+            provider: 'baidu',
+            name: identity.name,
+            bundle: bundle,
+            operation: operation,
+            reconnect: sourceId == null ? null : SourceId(sourceId),
+          );
+        },
+      );
+      _status = '连接成功';
+    } on AccountException catch (e) {
+      _status = _problem(e.problem)!;
+    } on SourceException catch (e) {
+      _status = _problem(accountNetworkError(e).problem)!;
+    } catch (_) {
+      _status = '授权未完成，请重试';
+    } finally {
+      _busy = false;
+      _display = null;
+      _notify();
+    }
+  }
+
+  @override
+  void cancel() {
+    _authorization?.cancel();
+    _display = null;
+    _status = '已取消';
+    _notify();
+  }
+
+  @override
+  Future<void> disconnect(String sourceId) async {
+    cancel();
+    try {
+      await accounts.disconnect(SourceId(sourceId));
+      _status = '已从 ComicNotes 本地断开，资料保留';
+    } on AccountException catch (e) {
+      _status = _problem(e.problem)!;
+    } catch (_) {
+      _status = '断开尚未完成，请重试';
+    }
+    _notify();
+  }
+
+  @override
+  Future<void> retry() async {
+    if (_busy) return;
+    try {
+      if (_providers.values.any((p) => p.problem != null)) {
+        for (final p in _providers.values.toList()) {
+          if (p.problem != null) await p.accessToken();
+        }
+      } else {
+        await accounts.restore();
+      }
+      _status = '来源状态已更新';
+    } on AccountException catch (e) {
+      _status = _problem(e.problem)!;
+    } catch (_) {
+      _status = '来源暂不可用';
+    }
+    _notify();
+  }
+
+  @override
+  Future<void> openBrowser() async {
+    final display = _display;
+    if (display == null || !DateTime.now().isBefore(display.deadline)) return;
+    try {
+      BaiduRequestPolicy.browser(display.url);
+      await _browser(display.url);
+    } catch (_) {
+      _status = '无法打开授权页面，请检查系统浏览器设置';
+      _notify();
+    }
+  }
+
+  static Future<void> _openBrowser(Uri uri) async {
+    final opened = await const MethodChannel(
+      'comicnotes/platform',
+    ).invokeMethod<bool>('openAuthorization', {'url': uri.toString()});
+    if (opened != true) {
+      throw const AccountException(AccountProblem.unavailable);
+    }
+  }
+
+  @override
+  void dispose() {
+    cancel();
+    _alive = false;
+    _authTransport.dispose();
+    super.dispose();
+  }
+}

@@ -8,3 +8,6 @@ export 'src/baidu_http_transport.dart';
 export 'src/baidu_locator.dart';
 export 'src/baidu_netdisk_storage_source.dart';
 export 'src/baidu_random_access_data_source.dart';
+export 'src/baidu_request_policy.dart';
+export 'src/baidu_auth.dart';
+export 'src/refreshing_baidu_credentials.dart';

@@ -1,0 +1,68 @@
+import 'dart:typed_data';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'storage_source.dart';
+import 'random_access_data_source.dart';
+import 'cancellation.dart';
+import 'source_account.dart';
+
+class SessionStorageSource implements StorageSource, SessionBoundSource {
+  SessionStorageSource(this.inner, this.session);
+  final StorageSource inner;
+  @override
+  final SourceSession session;
+  @override
+  SourceId get id => inner.id;
+  @override
+  String get displayName => inner.displayName;
+  @override
+  SourceCapabilities get capabilities => inner.capabilities;
+  @override
+  Future<List<SourceEntry>> list(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) => session.protect(
+    () =>
+        inner.list(locator, cancellation: cancellation ?? session.cancellation),
+  );
+  @override
+  Future<SourceStat> stat(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) => session.protect(
+    () =>
+        inner.stat(locator, cancellation: cancellation ?? session.cancellation),
+  );
+  @override
+  Future<RandomAccessDataSource> openRandomAccess(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) async {
+    session.check();
+    final raw = await inner.openRandomAccess(
+      locator,
+      cancellation: cancellation ?? session.cancellation,
+    );
+    if (!session.active) {
+      await raw.close();
+      session.check();
+    }
+    return _SessionData(raw, session);
+  }
+}
+
+class _SessionData implements RandomAccessDataSource {
+  _SessionData(this.inner, this.session);
+  final RandomAccessDataSource inner;
+  final SourceSession session;
+  @override
+  String get identifier => inner.identifier;
+  @override
+  bool get supportsRandomAccess => inner.supportsRandomAccess;
+  @override
+  Future<int> length() => session.protect(inner.length);
+  @override
+  Future<Uint8List> read(int offset, int maxLength) =>
+      session.protect(() => inner.read(offset, maxLength));
+  @override
+  Future<void> close() => inner.close();
+}

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 
 import 'baidu_error_mapper.dart';
+import 'baidu_request_policy.dart';
 
 final class BaiduHttpResponse {
   const BaiduHttpResponse({
@@ -39,6 +40,7 @@ abstract interface class BaiduHttpTransport {
 final class HttpBaiduHttpTransport implements BaiduHttpTransport {
   HttpBaiduHttpTransport({
     HttpClient? client,
+    this.policy = const BaiduRequestPolicy(),
     this.timeout = const Duration(seconds: 60),
     this.bodyIdleTimeout = const Duration(seconds: 30),
     this.totalTimeout = const Duration(minutes: 2),
@@ -53,6 +55,7 @@ final class HttpBaiduHttpTransport implements BaiduHttpTransport {
     }
   }
 
+  final BaiduRequestPolicy policy;
   final HttpClient _client;
   final bool _ownsClient;
 
@@ -128,14 +131,20 @@ final class HttpBaiduHttpTransport implements BaiduHttpTransport {
     try {
       var current = uri;
       for (var redirect = 0; ; redirect++) {
-        final pending = _client.getUrl(current).then((request) {
+        policy.check(current, cdn: range);
+        final pending = _client.openUrl('GET', current).then((request) {
           if (operation.ended) request.abort();
           return request;
         });
         final request = await operation.wait(pending, timeout);
         operation.request = request;
         request.followRedirects = false;
-        headers.forEach(request.headers.set);
+        headers.forEach((name, value) {
+          if (name.toLowerCase() != 'authorization' &&
+              name.toLowerCase() != 'cookie') {
+            request.headers.set(name, value);
+          }
+        });
         final response = await operation.wait(
           request.close().then((response) {
             if (operation.ended) _discard(response);
@@ -150,7 +159,7 @@ final class HttpBaiduHttpTransport implements BaiduHttpTransport {
           _discard(response);
           request.abort();
           operation.request = null;
-          if (location == null || redirect == 5) {
+          if (!range || location == null || redirect == 5) {
             throw const SourceException(
               kind: SourceErrorKind.protocol,
               message: 'Invalid or excessive HTTP redirects',
