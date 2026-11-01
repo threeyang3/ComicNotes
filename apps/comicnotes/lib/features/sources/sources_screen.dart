@@ -39,7 +39,10 @@ class _SourcesScreenState extends State<SourcesScreen> {
       .toList();
   bool _selectable(SourceEntry entry) =>
       entry.kind == SourceEntryKind.file &&
-      entry.name.toLowerCase().endsWith('.cbz');
+      RegExp(
+        r'\.(cbz|epub|mobi|pdf)$',
+        caseSensitive: false,
+      ).hasMatch(entry.name);
 
   Future<void> _addSelected() async {
     final navigation = _navigation;
@@ -536,7 +539,8 @@ class _SourcesScreenState extends State<SourcesScreen> {
                         ),
                       ],
                       Tooltip(
-                        message: '支持远程 CBZ。加入资料库后可在线阅读，也可下载整本离线阅读。',
+                        message:
+                            'CBZ、图片 EPUB 按需读取；MOBI 打开需完整校验，PDF 首开需缓存整本。均可下载离线副本。',
                         child: Icon(
                           CupertinoIcons.info_circle,
                           size: 16,
@@ -733,7 +737,7 @@ class _AddRemoteDialog extends StatefulWidget {
 class _AddRemoteDialogState extends State<_AddRemoteDialog> {
   late final _title = TextEditingController(
     text: widget.entry.name.replaceFirst(
-      RegExp(r'\.cbz$', caseSensitive: false),
+      RegExp(r'\.(cbz|epub|mobi|pdf)$', caseSensitive: false),
       '',
     ),
   );

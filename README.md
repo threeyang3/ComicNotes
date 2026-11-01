@@ -71,10 +71,12 @@ stable annotated page. See [the current user guide](docs/manjian-internal-test.m
 - `comicnotes_reader`: Flutter reader and region-selection surface.
 - `comicnotes_annotations`: normalized annotation geometry and storage API.
 
-New-format support is local-only: EPUB supports image pages in spine order;
+Local and Baidu remote import support image-comic EPUB pages in spine order;
 MOBI supports unencrypted classic MOBI 6 image pages (including the classic
 rendition of dual files), not KF8-only/AZW3 or reflowable text. PDF uses on-demand
-PDFKit rendering. Remote reading/download remains CBZ-only. See the
+PDFKit rendering. CBZ/EPUB use remote range reads; MOBI currently scans the whole
+source for integrity on opening, and remote PDF is cached in full before rendering.
+All four formats support explicit offline downloads. See the
 [format boundaries and test guide](docs/manjian-internal-test.md) and
 [acceptance evidence](docs/validation/manjian-next-stage.md).
 

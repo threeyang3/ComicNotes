@@ -67,7 +67,7 @@ class AddRemotePublication {
   }) async {
     binding.check(cancellation);
     if (entry.kind != SourceEntryKind.file ||
-        !entry.name.toLowerCase().endsWith('.cbz'))
+        remoteDocumentFormat(entry.name) == null)
       throw const RemoteImportException('unsupported');
     final prior = catalog.findRemote(binding.source.id, entry.locator);
     if (prior != null) return RemoteImportResult(prior, created: false);
@@ -77,7 +77,7 @@ class AddRemotePublication {
         deferred: true,
         document: Document(
           id: id,
-          format: DocumentFormat.cbz,
+          format: remoteDocumentFormat(entry.name)!,
           title: title,
           pageCount: 0,
           expectedRemoteSize: entry.size,
@@ -110,7 +110,7 @@ class AddRemotePublication {
     void check() => binding.check(cancellation);
     check();
     if (entry.kind != SourceEntryKind.file ||
-        !entry.name.toLowerCase().endsWith('.cbz')) {
+        remoteDocumentFormat(entry.name) == null) {
       throw const RemoteImportException('unsupported');
     }
     final prior = catalog.findRemote(binding.source.id, entry.locator);
@@ -145,7 +145,7 @@ class AddRemotePublication {
     // its input and must be closed. No library writes occur until it finishes.
     final document = await inspector.inspect(
       id: id,
-      format: DocumentFormat.cbz,
+      format: remoteDocumentFormat(entry.name)!,
       source: input,
       pageMap: prior == null ? const [] : catalog.pagesForDocument(id),
       expectedFingerprint: prior?.document.fingerprint,
@@ -160,7 +160,7 @@ class AddRemotePublication {
       data = RemoteImport(
         document: Document(
           id: id,
-          format: DocumentFormat.cbz,
+          format: remoteDocumentFormat(entry.name)!,
           title: title,
           pageCount: document.pageCount,
           fingerprint: document.fingerprint,
@@ -211,4 +211,16 @@ class AddRemotePublication {
       throw const RemoteImportException('versionChanged');
     }
   }
+}
+
+/// Formats supported by the remote comic import pipeline.
+DocumentFormat? remoteDocumentFormat(String name) {
+  final extension = name.toLowerCase().split('.').last;
+  return switch (extension) {
+    'cbz' => DocumentFormat.cbz,
+    'epub' => DocumentFormat.epub,
+    'mobi' => DocumentFormat.mobi,
+    'pdf' => DocumentFormat.pdf,
+    _ => null,
+  };
 }

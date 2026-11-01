@@ -69,8 +69,8 @@ void main() {
     await expectLater(
       add(
         entry: SourceEntry(
-          locator: SourceLocator('pdf'),
-          name: 'File.pdf',
+          locator: SourceLocator('unsupported'),
+          name: 'File.txt',
           kind: SourceEntryKind.file,
         ),
       ),

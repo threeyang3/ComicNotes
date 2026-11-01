@@ -1320,7 +1320,10 @@ class _SeriesDetailScreen extends StatelessWidget {
                                     entry.document.needsPreparation
                                         ? (entry.document.preparationError ==
                                                   null
-                                              ? '准备页数与封面 · 点击优先打开'
+                                              ? (entry.document.format ==
+                                                        DocumentFormat.pdf
+                                                    ? '正在缓存 PDF 并解析 · 点击打开'
+                                                    : '准备页数与封面 · 点击优先打开')
                                               : '解析失败 · 点击重试')
                                         : entry.progress == null
                                         ? '${entry.document.pageCount} 页 · 未读'

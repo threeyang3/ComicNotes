@@ -105,7 +105,8 @@ class RemotePreparationController extends ChangeNotifier {
         binding: SourceBinding(registry, source),
         entry: SourceEntry(
           locator: replica.locator,
-          name: '${entry.document.title ?? entry.publication.title}.cbz',
+          name:
+              '${entry.document.title ?? entry.publication.title}.${entry.document.format.name}',
           kind: SourceEntryKind.file,
           // A user retry of an unparsed entry accepts the current remote version.
           // There is no established page identity yet; stat-before/after still

@@ -40,7 +40,7 @@ void main() {
       final second = file('two', '我内心的糟糕念头 台版第二卷.cbz');
       final result = await controller.addBatch([
         first,
-        file('unsupported', 'notes.pdf'),
+        file('unsupported', 'notes.txt'),
         second,
       ], newSeriesTitle: '我内心的糟糕念头');
       expect(result.map((r) => r.result?.created), [true, null, true]);

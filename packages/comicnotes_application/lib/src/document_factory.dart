@@ -58,10 +58,22 @@ final class DefaultDocumentFactory
           pageMap: pageMap,
           expectedFingerprint: expectedFingerprint,
         );
+      case DocumentFormat.epub:
+        return EpubComicDocument.openSource(
+          source,
+          id: id,
+          pageMap: pageMap,
+          expectedFingerprint: expectedFingerprint,
+        );
       case DocumentFormat.mobi:
+        return MobiComicDocument.openSource(
+          source,
+          id: id,
+          pageMap: pageMap,
+          expectedFingerprint: expectedFingerprint,
+        );
       case DocumentFormat.cbr:
       case DocumentFormat.pdf:
-      case DocumentFormat.epub:
       case DocumentFormat.folder:
       case DocumentFormat.imageSequence:
       case DocumentFormat.remotePages:
