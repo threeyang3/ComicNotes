@@ -25,6 +25,10 @@ class ComicReaderScreen extends StatefulWidget {
     this.onPageChanged,
     this.annotations = const [],
     this.onRegionCreated,
+    this.createAnnotation,
+    this.onSaveAnnotation,
+    this.annotationEditorBuilder,
+    this.confirmDiscardAnnotation,
     this.preferences = const ReaderPreferences(),
     this.onPreferencesChanged,
     this.onSetDefaults,
@@ -49,6 +53,25 @@ class ComicReaderScreen extends StatefulWidget {
     NormalizedRect region,
   )?
   onRegionCreated;
+
+  /// The draft is created once at selection time and keeps its source anchor
+  /// while the reader moves to another page.
+  final Annotation Function(
+    int pageIndex,
+    PageId pageId,
+    NormalizedRect? region,
+    AnnotationKind kind,
+  )?
+  createAnnotation;
+  final Future<void> Function(Annotation)? onSaveAnnotation;
+  final Widget Function(
+    BuildContext context,
+    Annotation draft,
+    VoidCallback onCancel,
+    ValueChanged<Annotation> onSaved,
+  )?
+  annotationEditorBuilder;
+  final Future<bool> Function()? confirmDiscardAnnotation;
 
   @override
   State<ComicReaderScreen> createState() => _ComicReaderScreenState();
@@ -83,6 +106,119 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   late final ScrollController _continuousController = ScrollController();
   late final List<Annotation> _annotations = [...widget.annotations];
   bool _annotationMode = false;
+  bool _quickCapture = false;
+  Annotation? _draft;
+  bool _savingCapture = false;
+  bool _allowClose = false;
+
+  Future<void> _capture(
+    int pageIndex,
+    NormalizedRect? region, {
+    AnnotationKind kind = AnnotationKind.region,
+  }) async {
+    if (_draft != null || _savingCapture) return;
+    final create = widget.createAnnotation;
+    if (create == null) {
+      if (region == null) return;
+      final note = await widget.onRegionCreated?.call(
+        pageIndex,
+        _pageIdAt(pageIndex),
+        region,
+      );
+      if (mounted) {
+        setState(() {
+          if (note != null) _annotations.add(note);
+          _annotationMode = false;
+        });
+      }
+      return;
+    }
+    final draft = create(pageIndex, _pageIdAt(pageIndex), region, kind);
+    final saveImmediately = _quickCapture || kind == AnnotationKind.bookmark;
+    setState(() {
+      _draft = draft;
+      _annotationMode = false;
+      _savingCapture = saveImmediately;
+    });
+    if (!saveImmediately) return;
+    try {
+      await widget.onSaveAnnotation!(draft);
+      if (!mounted) return;
+      _savedAnnotation(draft);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(kind == AnnotationKind.bookmark ? '已添加页面书签' : '已收藏画面'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _savingCapture = false);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('未能保存，已保留选区。请在侧栏重试。')));
+    }
+  }
+
+  void _savedAnnotation(Annotation note) {
+    setState(() {
+      _annotations.removeWhere((value) => value.id == note.id);
+      _annotations.add(note);
+      _draft = null;
+      _savingCapture = false;
+    });
+    _focusNode.requestFocus();
+  }
+
+  Future<void> _closeReader() async {
+    if (_savingCapture) return;
+    if (_draft != null &&
+        !(await widget.confirmDiscardAnnotation?.call() ?? false)) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _allowClose = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.of(context).pop();
+    });
+  }
+
+  Widget _withAnnotationEditor(Widget reader) {
+    final draft = _draft;
+    final builder = widget.annotationEditorBuilder;
+    if (draft == null || builder == null || _savingCapture) return reader;
+    final editor = ColoredBox(
+      color: Theme.of(context).colorScheme.surface,
+      child: builder(context, draft, () {
+        setState(() => _draft = null);
+        _focusNode.requestFocus();
+      }, _savedAnnotation),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 680) {
+          return Column(
+            children: [
+              Expanded(child: reader),
+              const Divider(height: 1),
+              SizedBox(height: constraints.maxHeight * .58, child: editor),
+            ],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: reader),
+            const VerticalDivider(width: 1),
+            SizedBox(
+              width: (constraints.maxWidth * .32).clamp(280, 380),
+              child: editor,
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   ReaderFit _fit = ReaderFit.page;
   ReaderLayout _layout = ReaderLayout.horizontal;
   late ComicReadingDirection _direction = widget.document.prefersRightToLeft
@@ -230,8 +366,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                 if (widget.document.pageAt(i).id == note.pageId)
                   {
                     'value': '$i',
-                    'label':
-                        '第 ${i + 1} 页 · ${note.body.isEmpty ? '书签' : note.body}',
+                    'label': '第 ${i + 1} 页 · ${_noteTitle(note)}',
                   },
           ],
         },
@@ -815,6 +950,11 @@ F  专注模式    Esc  恢复工具栏
       (!_currentPageIsWide || _splitHalf == 1);
 
   void _handleKey(KeyEvent event) {
+    final focused = FocusManager.instance.primaryFocus?.context;
+    if (focused?.widget is EditableText ||
+        focused?.findAncestorWidgetOfExactType<EditableText>() != null) {
+      return;
+    }
     if (event is! KeyDownEvent || ModalRoute.of(context)?.isCurrent == false)
       return;
     if (HardwareKeyboard.instance.isMetaPressed ||
@@ -885,7 +1025,7 @@ F  专注模式    Esc  恢复工具栏
         : _pagesFor(_page);
     final pageRegions = {
       for (final page in visiblePageIndexes)
-        page: _annotations
+        page: [..._annotations, if (_draft != null) _draft!]
             .where(
               (annotation) =>
                   _annotationMatchesPage(annotation, page) &&
@@ -894,401 +1034,471 @@ F  专注模式    Esc  恢复工具栏
             .map((annotation) => annotation.region!)
             .toList(),
     };
-    return KeyboardListener(
-      focusNode: _focusNode,
-      autofocus: true,
-      onKeyEvent: _handleKey,
-      child: Scaffold(
-        backgroundColor: Theme.of(context).brightness == Brightness.dark
-            ? const Color(0xff191919)
-            : const Color(0xffe9e9e7),
-        appBar: _focusMode
-            ? null
-            : CNGlassAppBar(
-                child: AppBar(
-                  leading: const BackButton(),
-                  backgroundColor: Colors.transparent,
-                  foregroundColor: CNPalette.of(context).textPrimary,
-                  titleSpacing: 20,
-                  centerTitle: true,
-                  title: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        widget.title ?? current.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: CNPalette.of(context).textPrimary,
-                        ),
-                      ),
-                      if (widget.subtitle?.isNotEmpty ?? false) ...[
-                        const SizedBox(height: 3),
+    return PopScope(
+      canPop: _allowClose || (_draft == null && !_savingCapture),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_closeReader());
+      },
+      child: KeyboardListener(
+        focusNode: _focusNode,
+        autofocus: true,
+        onKeyEvent: _handleKey,
+        child: Scaffold(
+          backgroundColor: Theme.of(context).brightness == Brightness.dark
+              ? const Color(0xff191919)
+              : const Color(0xffe9e9e7),
+          appBar: _focusMode
+              ? null
+              : CNGlassAppBar(
+                  child: AppBar(
+                    leading: BackButton(onPressed: _closeReader),
+                    backgroundColor: Colors.transparent,
+                    foregroundColor: CNPalette.of(context).textPrimary,
+                    titleSpacing: 20,
+                    centerTitle: true,
+                    title: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
                         Text(
-                          widget.subtitle!,
+                          widget.title ?? current.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 11,
-                            color: CNPalette.of(context).textSecondary,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: CNPalette.of(context).textPrimary,
                           ),
                         ),
+                        if (widget.subtitle?.isNotEmpty ?? false) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            widget.subtitle!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: CNPalette.of(context).textSecondary,
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
-                  ),
-                  actions: [
-                    if (widget.onPreviousVolume != null ||
-                        widget.onNextVolume != null)
+                    ),
+                    actions: [
+                      if (widget.onPreviousVolume != null ||
+                          widget.onNextVolume != null)
+                        PopupMenuButton<String>(
+                          tooltip: '切换卷册',
+                          icon: const Icon(CupertinoIcons.collections),
+                          onSelected: _draft != null || _savingCapture
+                              ? null
+                              : (value) => value == 'previous'
+                                    ? widget.onPreviousVolume?.call()
+                                    : widget.onNextVolume?.call(),
+                          itemBuilder: (_) => [
+                            PopupMenuItem(
+                              value: 'previous',
+                              enabled: widget.onPreviousVolume != null,
+                              child: const Text('上一卷'),
+                            ),
+                            PopupMenuItem(
+                              value: 'next',
+                              enabled: widget.onNextVolume != null,
+                              child: const Text('下一卷'),
+                            ),
+                          ],
+                        ),
+                      IconButton(
+                        tooltip: '页面与笔记',
+                        onPressed: _openNavigator,
+                        icon: const Icon(CupertinoIcons.list_bullet),
+                      ),
+                      IconButton(
+                        tooltip: '阅读工具',
+                        onPressed: _openTools,
+                        icon: const Icon(CupertinoIcons.slider_horizontal_3),
+                      ),
                       PopupMenuButton<String>(
-                        tooltip: '切换卷册',
-                        icon: const Icon(CupertinoIcons.collections),
-                        onSelected: (value) => value == 'previous'
-                            ? widget.onPreviousVolume?.call()
-                            : widget.onNextVolume?.call(),
-                        itemBuilder: (_) => [
-                          PopupMenuItem(
-                            value: 'previous',
-                            enabled: widget.onPreviousVolume != null,
-                            child: const Text('上一卷'),
+                        tooltip: '阅读布局',
+                        icon: const Icon(CupertinoIcons.book),
+                        onSelected: (value) => setState(() {
+                          switch (value) {
+                            case 'horizontal':
+                              _layout = ReaderLayout.horizontal;
+                            case 'vertical':
+                              _layout = ReaderLayout.vertical;
+                            case 'continuous':
+                              _layout = ReaderLayout.continuous;
+                            case 'ltr':
+                              _direction = ComicReadingDirection.leftToRight;
+                            case 'rtl':
+                              _direction = ComicReadingDirection.rightToLeft;
+                            case 'single':
+                              _doublePage = false;
+                            case 'double':
+                              _currentPageIsWide = false;
+                              _splitHalf = 0;
+                              _doublePage = true;
+                              _page = _spreadStart(_page);
+                            case 'cover':
+                              _coverAlone = !_coverAlone;
+                            case 'pairPrevious':
+                              _shiftPair(-1);
+                            case 'pairNext':
+                              _shiftPair(1);
+                            case 'swapSplit':
+                              _swapSplitHalves = !_swapSplitHalves;
+                              _splitHalf = 0;
+                            case 'split':
+                              _splitWidePages = !_splitWidePages;
+                              _currentPageIsWide = false;
+                              _splitHalf = 0;
+                          }
+                          _resetPageController();
+                          _savePreferences();
+                          _pageCache.focus(_pagesFor(_page));
+                        }),
+                        itemBuilder: (context) => [
+                          CNCheckedMenuItem(
+                            value: 'horizontal',
+                            checked: _layout == ReaderLayout.horizontal,
+                            child: const Text('水平翻页'),
+                          ),
+                          CNCheckedMenuItem(
+                            value: 'vertical',
+                            checked: _layout == ReaderLayout.vertical,
+                            child: const Text('垂直翻页'),
+                          ),
+                          CNCheckedMenuItem(
+                            value: 'continuous',
+                            checked: _layout == ReaderLayout.continuous,
+                            child: const Text('连续滚动'),
+                          ),
+                          const PopupMenuDivider(height: 8),
+                          CNCheckedMenuItem(
+                            value: 'ltr',
+                            checked:
+                                _direction == ComicReadingDirection.leftToRight,
+                            child: const Text('从左向右'),
+                          ),
+                          CNCheckedMenuItem(
+                            value: 'rtl',
+                            checked:
+                                _direction == ComicReadingDirection.rightToLeft,
+                            child: const Text('从右向左'),
+                          ),
+                          const PopupMenuDivider(height: 8),
+                          CNCheckedMenuItem(
+                            value: 'single',
+                            checked: !_doublePage,
+                            child: const Text('单页'),
+                          ),
+                          CNCheckedMenuItem(
+                            value: 'double',
+                            checked: _doublePage,
+                            child: const Text('双页'),
                           ),
                           PopupMenuItem(
-                            value: 'next',
-                            enabled: widget.onNextVolume != null,
-                            child: const Text('下一卷'),
+                            value: 'pairPrevious',
+                            enabled: _usesSpreads && _spreadStart(_page) > 0,
+                            child: const Text('双页配对前移一页'),
+                          ),
+                          PopupMenuItem(
+                            value: 'pairNext',
+                            enabled:
+                                _usesSpreads &&
+                                _spreadStart(_page) + 1 <
+                                    widget.document.pageCount,
+                            child: const Text('双页配对后移一页'),
+                          ),
+                          CNCheckedMenuItem(
+                            value: 'cover',
+                            checked: _coverAlone,
+                            child: const Text('双页时封面独立（关闭以错位配对）'),
+                          ),
+                          CNCheckedMenuItem(
+                            value: 'split',
+                            checked: _splitWidePages,
+                            child: const Text('宽页分半阅读'),
                           ),
                         ],
                       ),
-                    IconButton(
-                      tooltip: '页面与笔记',
-                      onPressed: _openNavigator,
-                      icon: const Icon(CupertinoIcons.list_bullet),
-                    ),
-                    IconButton(
-                      tooltip: '阅读工具',
-                      onPressed: _openTools,
-                      icon: const Icon(CupertinoIcons.slider_horizontal_3),
-                    ),
-                    PopupMenuButton<String>(
-                      tooltip: '阅读布局',
-                      icon: const Icon(CupertinoIcons.book),
-                      onSelected: (value) => setState(() {
-                        switch (value) {
-                          case 'horizontal':
-                            _layout = ReaderLayout.horizontal;
-                          case 'vertical':
-                            _layout = ReaderLayout.vertical;
-                          case 'continuous':
-                            _layout = ReaderLayout.continuous;
-                          case 'ltr':
-                            _direction = ComicReadingDirection.leftToRight;
-                          case 'rtl':
-                            _direction = ComicReadingDirection.rightToLeft;
-                          case 'single':
-                            _doublePage = false;
-                          case 'double':
-                            _currentPageIsWide = false;
-                            _splitHalf = 0;
-                            _doublePage = true;
-                            _page = _spreadStart(_page);
-                          case 'cover':
-                            _coverAlone = !_coverAlone;
-                          case 'pairPrevious':
-                            _shiftPair(-1);
-                          case 'pairNext':
-                            _shiftPair(1);
-                          case 'swapSplit':
-                            _swapSplitHalves = !_swapSplitHalves;
-                            _splitHalf = 0;
-                          case 'split':
-                            _splitWidePages = !_splitWidePages;
-                            _currentPageIsWide = false;
-                            _splitHalf = 0;
-                        }
-                        _resetPageController();
-                        _savePreferences();
-                        _pageCache.focus(_pagesFor(_page));
-                      }),
-                      itemBuilder: (context) => [
-                        CNCheckedMenuItem(
-                          value: 'horizontal',
-                          checked: _layout == ReaderLayout.horizontal,
-                          child: const Text('水平翻页'),
+                      PopupMenuButton<ReaderFit>(
+                        tooltip: '页面适配',
+                        initialValue: _fit,
+                        onSelected: (fit) => setState(() {
+                          _fit = fit;
+                          _savePreferences();
+                          _transform.value = Matrix4.identity();
+                          _zoomScale = 1;
+                        }),
+                        itemBuilder: (context) => [
+                          for (final entry in const {
+                            ReaderFit.page: '适合整页',
+                            ReaderFit.height: '适合高度',
+                            ReaderFit.width: '适合宽度',
+                          }.entries)
+                            CNCheckedMenuItem(
+                              value: entry.key,
+                              checked: _fit == entry.key,
+                              child: Text(entry.value),
+                            ),
+                        ],
+                        icon: const Icon(
+                          CupertinoIcons.arrow_up_left_arrow_down_right,
                         ),
-                        CNCheckedMenuItem(
-                          value: 'vertical',
-                          checked: _layout == ReaderLayout.vertical,
-                          child: const Text('垂直翻页'),
-                        ),
-                        CNCheckedMenuItem(
-                          value: 'continuous',
-                          checked: _layout == ReaderLayout.continuous,
-                          child: const Text('连续滚动'),
-                        ),
-                        const PopupMenuDivider(height: 8),
-                        CNCheckedMenuItem(
-                          value: 'ltr',
-                          checked:
-                              _direction == ComicReadingDirection.leftToRight,
-                          child: const Text('从左向右'),
-                        ),
-                        CNCheckedMenuItem(
-                          value: 'rtl',
-                          checked:
-                              _direction == ComicReadingDirection.rightToLeft,
-                          child: const Text('从右向左'),
-                        ),
-                        const PopupMenuDivider(height: 8),
-                        CNCheckedMenuItem(
-                          value: 'single',
-                          checked: !_doublePage,
-                          child: const Text('单页'),
-                        ),
-                        CNCheckedMenuItem(
-                          value: 'double',
-                          checked: _doublePage,
-                          child: const Text('双页'),
-                        ),
-                        PopupMenuItem(
-                          value: 'pairPrevious',
-                          enabled: _usesSpreads && _spreadStart(_page) > 0,
-                          child: const Text('双页配对前移一页'),
-                        ),
-                        PopupMenuItem(
-                          value: 'pairNext',
-                          enabled:
-                              _usesSpreads &&
-                              _spreadStart(_page) + 1 <
-                                  widget.document.pageCount,
-                          child: const Text('双页配对后移一页'),
-                        ),
-                        CNCheckedMenuItem(
-                          value: 'cover',
-                          checked: _coverAlone,
-                          child: const Text('双页时封面独立（关闭以错位配对）'),
-                        ),
-                        CNCheckedMenuItem(
-                          value: 'split',
-                          checked: _splitWidePages,
-                          child: const Text('宽页分半阅读'),
-                        ),
-                      ],
-                    ),
-                    PopupMenuButton<ReaderFit>(
-                      tooltip: '页面适配',
-                      initialValue: _fit,
-                      onSelected: (fit) => setState(() {
-                        _fit = fit;
-                        _savePreferences();
-                        _transform.value = Matrix4.identity();
-                        _zoomScale = 1;
-                      }),
-                      itemBuilder: (context) => [
-                        for (final entry in const {
-                          ReaderFit.page: '适合整页',
-                          ReaderFit.height: '适合高度',
-                          ReaderFit.width: '适合宽度',
-                        }.entries)
-                          CNCheckedMenuItem(
-                            value: entry.key,
-                            checked: _fit == entry.key,
-                            child: Text(entry.value),
-                          ),
-                      ],
-                      icon: const Icon(
-                        CupertinoIcons.arrow_up_left_arrow_down_right,
                       ),
-                    ),
-                    IconButton(
-                      tooltip: _annotationMode ? '退出批注模式' : '选择区域添加批注',
-                      onPressed: () =>
-                          setState(() => _annotationMode = !_annotationMode),
-                      color: _annotationMode
-                          ? CNPalette.of(context).accent
-                          : null,
-                      style: IconButton.styleFrom(
-                        backgroundColor: _annotationMode
-                            ? CNPalette.of(context).selected
+                      if (widget.createAnnotation != null) ...[
+                        IconButton(
+                          tooltip: '收藏画面',
+                          onPressed: _draft != null || _savingCapture
+                              ? null
+                              : () => setState(() {
+                                  final active =
+                                      _annotationMode && _quickCapture;
+                                  _quickCapture = true;
+                                  _annotationMode = !active;
+                                }),
+                          color: _annotationMode && _quickCapture
+                              ? CNPalette.of(context).accent
+                              : null,
+                          icon: const Icon(CupertinoIcons.photo_on_rectangle),
+                        ),
+                        IconButton(
+                          tooltip: '页面书签',
+                          onPressed: _draft != null || _savingCapture
+                              ? null
+                              : () => _capture(
+                                  _page,
+                                  null,
+                                  kind: AnnotationKind.bookmark,
+                                ),
+                          icon: const Icon(CupertinoIcons.bookmark),
+                        ),
+                      ],
+                      IconButton(
+                        tooltip: _annotationMode
+                            ? '退出批注模式'
+                            : widget.createAnnotation == null
+                            ? '选择区域添加批注'
+                            : '画面笔记',
+                        onPressed: _draft != null || _savingCapture
+                            ? null
+                            : () => setState(() {
+                                final active =
+                                    _annotationMode && !_quickCapture;
+                                _quickCapture = false;
+                                _annotationMode = !active;
+                              }),
+                        color: _annotationMode
+                            ? CNPalette.of(context).accent
                             : null,
+                        style: IconButton.styleFrom(
+                          backgroundColor: _annotationMode
+                              ? CNPalette.of(context).selected
+                              : null,
+                        ),
+                        icon: const Icon(CupertinoIcons.pencil),
                       ),
-                      icon: const Icon(CupertinoIcons.pencil),
-                    ),
-                    const SizedBox(width: 12),
-                  ],
-                ),
-              ),
-        body: Stack(
-          children: [
-            Column(
-              children: [
-                if (_annotationMode)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(
-                      '拖动框选漫画区域，记录批注 · 点击铅笔退出',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: CNPalette.of(context).textSecondary,
-                      ),
-                    ),
+                      const SizedBox(width: 12),
+                    ],
                   ),
-                Expanded(
-                  child: _viewport(
-                    Builder(
-                      builder: (context) {
-                        if (_layout == ReaderLayout.continuous) {
-                          return NotificationListener<ScrollNotification>(
-                            onNotification: (notification) {
-                              if (notification is ScrollUpdateNotification) {
-                                WidgetsBinding.instance.addPostFrameCallback((
-                                  _,
-                                ) {
-                                  _updateContinuousPage(context);
-                                });
-                              }
-                              return false;
-                            },
-                            child: ListView.builder(
-                              controller: _continuousController,
-                              physics: _zoomScale > 1.01
+                ),
+          body: _withAnnotationEditor(
+            Stack(
+              children: [
+                Column(
+                  children: [
+                    if (_annotationMode)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          _quickCapture
+                              ? '拖动框选画面后直接收藏 · 点击收藏按钮退出'
+                              : '拖动框选画面，在侧栏记录笔记 · 点击铅笔退出',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: CNPalette.of(context).textSecondary,
+                          ),
+                        ),
+                      ),
+                    Expanded(
+                      child: _viewport(
+                        Builder(
+                          builder: (context) {
+                            if (_layout == ReaderLayout.continuous) {
+                              return NotificationListener<ScrollNotification>(
+                                onNotification: (notification) {
+                                  if (notification
+                                      is ScrollUpdateNotification) {
+                                    WidgetsBinding.instance
+                                        .addPostFrameCallback((_) {
+                                          _updateContinuousPage(context);
+                                        });
+                                  }
+                                  return false;
+                                },
+                                child: ListView.builder(
+                                  controller: _continuousController,
+                                  physics: _zoomScale > 1.01
+                                      ? const NeverScrollableScrollPhysics()
+                                      : null,
+                                  itemCount: widget.document.pages.length,
+                                  itemBuilder: (context, index) => KeyedSubtree(
+                                    key: _continuousPageKeys[index],
+                                    child: FutureBuilder<Uint8List>(
+                                      future: _bytesForPage(index),
+                                      builder: (context, pageSnapshot) {
+                                        if (!pageSnapshot.hasData) {
+                                          return const SizedBox(
+                                            height: 240,
+                                            child: Center(
+                                              child:
+                                                  CircularProgressIndicator(),
+                                            ),
+                                          );
+                                        }
+                                        return _continuousPage(
+                                          index,
+                                          pageSnapshot.data!,
+                                          pageRegions,
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }
+                            return PageView.builder(
+                              key: ValueKey(
+                                '$_layout-$_direction-$_doublePage',
+                              ),
+                              controller: _pageController,
+                              // The viewport handles trackpad gestures once at their end.
+                              scrollBehavior: const MaterialScrollBehavior()
+                                  .copyWith(
+                                    dragDevices: {
+                                      PointerDeviceKind.touch,
+                                      PointerDeviceKind.mouse,
+                                      PointerDeviceKind.stylus,
+                                      PointerDeviceKind.invertedStylus,
+                                    },
+                                  ),
+                              itemCount: _displayCount,
+                              scrollDirection:
+                                  _layout == ReaderLayout.horizontal
+                                  ? Axis.horizontal
+                                  : Axis.vertical,
+                              reverse:
+                                  _direction ==
+                                  ComicReadingDirection.rightToLeft,
+                              physics:
+                                  _annotationMode ||
+                                      _zoomScale > 1.01 ||
+                                      (_splitWidePages && _currentPageIsWide)
                                   ? const NeverScrollableScrollPhysics()
                                   : null,
-                              itemCount: widget.document.pages.length,
-                              itemBuilder: (context, index) => KeyedSubtree(
-                                key: _continuousPageKeys[index],
-                                child: FutureBuilder<Uint8List>(
-                                  future: _bytesForPage(index),
-                                  builder: (context, pageSnapshot) {
-                                    if (!pageSnapshot.hasData) {
-                                      return const SizedBox(
-                                        height: 240,
-                                        child: Center(
-                                          child: CircularProgressIndicator(),
-                                        ),
-                                      );
-                                    }
-                                    return _continuousPage(
-                                      index,
-                                      pageSnapshot.data!,
-                                      pageRegions,
-                                    );
-                                  },
-                                ),
-                              ),
-                            ),
-                          );
-                        }
-                        return PageView.builder(
-                          key: ValueKey('$_layout-$_direction-$_doublePage'),
-                          controller: _pageController,
-                          // The viewport handles trackpad gestures once at their end.
-                          scrollBehavior: const MaterialScrollBehavior()
-                              .copyWith(
-                                dragDevices: {
-                                  PointerDeviceKind.touch,
-                                  PointerDeviceKind.mouse,
-                                  PointerDeviceKind.stylus,
-                                  PointerDeviceKind.invertedStylus,
-                                },
-                              ),
-                          itemCount: _displayCount,
-                          scrollDirection: _layout == ReaderLayout.horizontal
-                              ? Axis.horizontal
-                              : Axis.vertical,
-                          reverse:
-                              _direction == ComicReadingDirection.rightToLeft,
-                          physics:
-                              _annotationMode ||
-                                  _zoomScale > 1.01 ||
-                                  (_splitWidePages && _currentPageIsWide)
-                              ? const NeverScrollableScrollPhysics()
-                              : null,
-                          onPageChanged: (position) =>
-                              _setPage(_pageAtPosition(position)),
-                          itemBuilder: (context, position) {
-                            final pages = _pagesFor(_pageAtPosition(position));
-                            return Center(
-                              child: Builder(
-                                builder: (context) => FutureBuilder<List<Uint8List>>(
-                                  // Each viewport owns bytes for its own page(s).
-                                  // A late remote response cannot be relabelled as
-                                  // the current page by a shared outer snapshot.
-                                  key: ValueKey(pages.join(',')),
-                                  future: _loadSpreadBytes(
-                                    _pageAtPosition(position),
+                              onPageChanged: (position) =>
+                                  _setPage(_pageAtPosition(position)),
+                              itemBuilder: (context, position) {
+                                final pages = _pagesFor(
+                                  _pageAtPosition(position),
+                                );
+                                return Center(
+                                  child: Builder(
+                                    builder: (context) => FutureBuilder<List<Uint8List>>(
+                                      // Each viewport owns bytes for its own page(s).
+                                      // A late remote response cannot be relabelled as
+                                      // the current page by a shared outer snapshot.
+                                      key: ValueKey(pages.join(',')),
+                                      future: _loadSpreadBytes(
+                                        _pageAtPosition(position),
+                                      ),
+                                      builder: (context, pageSnapshot) {
+                                        if (pageSnapshot.hasError) {
+                                          return Center(
+                                            child: Text(
+                                              _pageError(pageSnapshot.error),
+                                            ),
+                                          );
+                                        }
+                                        if (!pageSnapshot.hasData) {
+                                          return const Center(
+                                            child: CircularProgressIndicator(),
+                                          );
+                                        }
+                                        return _pageStrip(
+                                          pages,
+                                          pageSnapshot.data!,
+                                          pageRegions,
+                                        );
+                                      },
+                                    ),
                                   ),
-                                  builder: (context, pageSnapshot) {
-                                    if (pageSnapshot.hasError) {
-                                      return Center(
-                                        child: Text(
-                                          _pageError(pageSnapshot.error),
-                                        ),
-                                      );
-                                    }
-                                    if (!pageSnapshot.hasData) {
-                                      return const Center(
-                                        child: CircularProgressIndicator(),
-                                      );
-                                    }
-                                    return _pageStrip(
-                                      pages,
-                                      pageSnapshot.data!,
-                                      pageRegions,
-                                    );
-                                  },
-                                ),
-                              ),
+                                );
+                              },
                             );
                           },
-                        );
-                      },
+                        ),
+                      ),
                     ),
-                  ),
+                    if (_atLastStep &&
+                        widget.onNextVolume != null &&
+                        _draft == null)
+                      TextButton.icon(
+                        onPressed: widget.onNextVolume,
+                        icon: const Icon(Icons.arrow_forward),
+                        label: const Text('本卷已读完 · 继续下一卷'),
+                      ),
+                    if (!_focusMode)
+                      _PageScrubber(
+                        loadPreview: _bytesForPage,
+                        page: _scrubPage ?? _page,
+                        pageLabel: _scrubPage == null
+                            ? _pageLabel
+                            : '${_scrubPage! + 1} / ${widget.document.pages.length}',
+                        direction: _direction,
+                        onPrevious: _atFirstStep ? null : _previousReadingStep,
+                        onNext: _atLastStep ? null : _nextReadingStep,
+                        pageCount: widget.document.pages.length,
+                        onChanged: (page) => setState(() => _scrubPage = page),
+                        onChangeEnd: (page) {
+                          setState(() => _scrubPage = null);
+                          _setPage(_spreadStart(page));
+                        },
+                      ),
+                  ],
                 ),
-                if (_atLastStep && widget.onNextVolume != null)
-                  TextButton.icon(
-                    onPressed: widget.onNextVolume,
-                    icon: const Icon(Icons.arrow_forward),
-                    label: const Text('本卷已读完 · 继续下一卷'),
-                  ),
-                if (!_focusMode)
-                  _PageScrubber(
-                    loadPreview: _bytesForPage,
-                    page: _scrubPage ?? _page,
-                    pageLabel: _scrubPage == null
-                        ? _pageLabel
-                        : '${_scrubPage! + 1} / ${widget.document.pages.length}',
-                    direction: _direction,
-                    onPrevious: _atFirstStep ? null : _previousReadingStep,
-                    onNext: _atLastStep ? null : _nextReadingStep,
-                    pageCount: widget.document.pages.length,
-                    onChanged: (page) => setState(() => _scrubPage = page),
-                    onChangeEnd: (page) {
-                      setState(() => _scrubPage = null);
-                      _setPage(_spreadStart(page));
-                    },
+                if (_focusMode)
+                  Positioned(
+                    top: 12,
+                    right: 12,
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => setState(() => _focusMode = false),
+                      icon: const Icon(
+                        CupertinoIcons.arrow_down_right_arrow_up_left,
+                        size: 15,
+                      ),
+                      label: const Text(
+                        '显示工具栏',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
                   ),
               ],
             ),
-            if (_focusMode)
-              Positioned(
-                top: 12,
-                right: 12,
-                child: FilledButton.tonalIcon(
-                  onPressed: () => setState(() => _focusMode = false),
-                  icon: const Icon(
-                    CupertinoIcons.arrow_down_right_arrow_up_left,
-                    size: 15,
-                  ),
-                  label: const Text('显示工具栏', style: TextStyle(fontSize: 12)),
-                ),
-              ),
-          ],
+          ),
         ),
       ),
     );
   }
+
+  static String _noteTitle(Annotation note) => note.body.isNotEmpty
+      ? note.body
+      : switch (note.kind) {
+          AnnotationKind.region => '画面收藏',
+          AnnotationKind.pageNote => '整页笔记',
+          AnnotationKind.bookmark => '页面书签',
+        };
 
   bool _annotationMatchesPage(Annotation annotation, int pageIndex) {
     // The app scopes annotations by document before opening the reader. A
@@ -1400,22 +1610,8 @@ F  专注模式    Esc  恢复工具栏
                   regions: _displayRegions(
                     pageRegions[pages[index]] ?? const [],
                   ),
-                  onRegionCreated: (region) async {
-                    final pageRegion = _regionOnSourcePage(region);
-                    final annotation = await widget.onRegionCreated?.call(
-                      pages[index],
-                      _pageIdAt(pages[index]),
-                      pageRegion,
-                    );
-                    if (annotation != null && mounted) {
-                      setState(() {
-                        _annotations.add(annotation);
-                        _annotationMode = false;
-                      });
-                    } else if (mounted) {
-                      setState(() => _annotationMode = false);
-                    }
-                  },
+                  onRegionCreated: (region) =>
+                      _capture(pages[index], _regionOnSourcePage(region)),
                 ),
               ),
             ],
@@ -1513,21 +1709,7 @@ F  专注模式    Esc  恢复工具栏
               child: AnnotationCanvas(
                 enabled: _annotationMode,
                 regions: pageRegions[page] ?? const [],
-                onRegionCreated: (region) async {
-                  final annotation = await widget.onRegionCreated?.call(
-                    page,
-                    _pageIdAt(page),
-                    region,
-                  );
-                  if (annotation != null && mounted) {
-                    setState(() {
-                      _annotations.add(annotation);
-                      _annotationMode = false;
-                    });
-                  } else if (mounted) {
-                    setState(() => _annotationMode = false);
-                  }
-                },
+                onRegionCreated: (region) => _capture(page, region),
               ),
             ),
           ],

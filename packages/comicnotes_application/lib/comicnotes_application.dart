@@ -10,3 +10,4 @@ export 'src/remote_library.dart';
 
 export 'src/replica_usage.dart';
 export 'src/offline_coordinator.dart';
+export 'src/note_service.dart';

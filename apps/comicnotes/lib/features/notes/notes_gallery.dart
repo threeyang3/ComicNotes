@@ -7,6 +7,7 @@ import 'note_editor.dart';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -213,10 +214,7 @@ class _NotesGalleryState extends State<NotesGallery> {
           {'type': 'image', 'label': '笔记选区', 'bytes': image}
         else
           {'label': '暂时无法读取笔记图片，文字和出处仍保留。'},
-        {
-          'type': 'heading',
-          'label': item.note.body.isEmpty ? '书签' : item.note.body,
-        },
+        {'type': 'heading', 'label': noteTitle(item.note)},
         if (item.note.tags.isNotEmpty) {'label': item.note.tags.join('、')},
         {'type': 'button', 'id': 'read', 'label': '回到漫画'},
         {'type': 'button', 'id': 'edit', 'label': '编辑笔记'},
@@ -255,7 +253,7 @@ class _NotesGalleryState extends State<NotesGallery> {
                   ),
                   const SizedBox(height: 20),
                   SelectableText(
-                    item.note.body.isEmpty ? '书签' : item.note.body,
+                    noteTitle(item.note),
                     style: const TextStyle(fontSize: 15, height: 1.6),
                   ),
                   const SizedBox(height: 16),
@@ -292,7 +290,7 @@ class _NotesGalleryState extends State<NotesGallery> {
     if (action == 'edit') {
       final edited = await editNote(context, item.note);
       if (edited != null && mounted) {
-        widget.store.save(edited);
+        await NoteService(widget.store).save(edited);
         setState(() {});
       }
     } else if (action == 'delete') {
@@ -304,7 +302,7 @@ class _NotesGalleryState extends State<NotesGallery> {
         destructive: true,
       );
       if (confirmed == true && mounted) {
-        widget.store.delete(item.note.id);
+        NoteService(widget.store).delete(item.note);
         setState(() {});
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -312,7 +310,7 @@ class _NotesGalleryState extends State<NotesGallery> {
             action: SnackBarAction(
               label: '撤销',
               onPressed: () {
-                widget.store.save(item.note);
+                NoteService(widget.store).restore(item.note);
                 if (mounted) setState(() {});
               },
             ),
@@ -544,7 +542,7 @@ class _NotesGalleryState extends State<NotesGallery> {
                               ),
                               const SizedBox(height: 10),
                               Text(
-                                item.note.body.isEmpty ? '书签' : item.note.body,
+                                noteTitle(item.note),
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
