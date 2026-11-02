@@ -63,10 +63,12 @@ class AccountController extends AccountModel {
     AccountProblem? configurationProblem,
     Future<void> Function(Uri)? browser,
     bool? debug,
+    Future<Uint8List> Function(Uri)? qrLoader,
   }) : _personal = personalConfiguration != null,
        _configurationProblem = configurationProblem,
        _debug = debug ?? kDebugMode,
-       _browser = browser ?? _openBrowser {
+       _browser = browser ?? _openBrowser,
+       _qrLoader = qrLoader {
     final authTransport = HttpBaiduHttpTransport();
     _authTransport = authTransport;
     _exchange =
@@ -131,6 +133,43 @@ class AccountController extends AccountModel {
   bool _alive = true;
   void _notify() {
     if (_alive) notifyListeners();
+  }
+
+  final Future<Uint8List> Function(Uri)? _qrLoader;
+  Uint8List? _qr;
+  String _qrStatus = '正在加载二维码…';
+  @override
+  Uint8List? get authorizationQr => _qr;
+  @override
+  String get qrStatus => _qrStatus;
+
+  Future<void> _loadQr(AuthorizationDisplay display) async {
+    try {
+      final url = BaiduRequestPolicy.qrCode(display.qrCodeUrl?.toString());
+      if (url == null) throw StateError('QR unavailable');
+      final Uint8List bytes;
+      if (_qrLoader != null) {
+        bytes = await _qrLoader(url);
+      } else {
+        final response = await _authTransport.getJson(url);
+        if (response.statusCode != 200 ||
+            !(response.header('content-type') ?? '').startsWith('image/')) {
+          throw StateError('QR image unavailable');
+        }
+        bytes = Uint8List.fromList(response.body);
+      }
+      if (_alive &&
+          identical(_display, display) &&
+          DateTime.now().isBefore(display.deadline)) {
+        _qr = bytes;
+        _notify();
+      }
+    } catch (_) {
+      if (_alive && identical(_display, display)) {
+        _qrStatus = '二维码暂不可用，请使用网页授权。';
+        _notify();
+      }
+    }
   }
 
   bool restoring = true;
@@ -290,10 +329,13 @@ class AccountController extends AccountModel {
             display.url,
             display.userCode,
             display.deadline,
+            qrCodeUrl: display.qrCodeUrl,
           );
-          _status = '请在百度登录窗口中完成授权';
+          _qr = null;
+          _qrStatus = '正在加载二维码…';
+          _status = '请扫码并在手机上确认百度授权';
           _notify();
-          unawaited(openBrowser());
+          unawaited(_loadQr(_display!));
         },
         commit: (identity, bundle, operation) async {
           await accounts.connect(
@@ -316,6 +358,7 @@ class AccountController extends AccountModel {
       _busy = false;
       unawaited(refreshProfiles());
       _display = null;
+      _qr = null;
       unawaited(_closeBrowser());
       _notify();
     }
@@ -327,6 +370,7 @@ class AccountController extends AccountModel {
     _authorization?.cancel();
     unawaited(_closeBrowser());
     _display = null;
+    _qr = null;
     _status = '已取消';
     _notify();
   }

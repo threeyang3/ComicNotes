@@ -7,6 +7,17 @@ import 'auth_lifecycle_test.dart' show problem;
 import 'http_server_helpers.dart';
 
 void main() {
+  test('QR rejects non-official destinations without breaking fallback', () {
+    for (final url in [
+      'https://evil.example/device/qrcode/a/b',
+      'https://openapi.baidu.com.evil.example/device/qrcode/a/b',
+      'file:///device/qrcode/a/b',
+      'https://openapi.baidu.com/device/qrcode/a/b?token=x',
+    ]) {
+      expect(BaiduRequestPolicy.qrCode(url), isNull);
+    }
+    expect(BaiduRequestPolicy.qrCode(null), isNull);
+  });
   late HttpServer server;
   late HttpBaiduHttpTransport transport;
   late DevelopmentDirectTokenExchange exchange;
@@ -146,6 +157,7 @@ void main() {
       payload = {
         'device_code': 'device',
         'user_code': 'USER',
+        'qrcode_url': 'http://openapi.baidu.com/device/qrcode/fixture/USER',
         'verification_url': 'https://openapi.baidu.com/device',
         'expires_in': 60,
         'interval': 7,
@@ -156,6 +168,10 @@ void main() {
         DateTime.utc(2026).add(const Duration(seconds: 60)),
       );
       expect(device.interval.inSeconds, 7);
+      expect(
+        device.qrCodeUrl.toString(),
+        'https://openapi.baidu.com/device/qrcode/fixture/USER',
+      );
     },
   );
   test('identity falls back to Baidu name and accepts HTTPS avatar', () async {

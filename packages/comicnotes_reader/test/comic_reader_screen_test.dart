@@ -6,10 +6,76 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:image/image.dart' as img;
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final rtl in [false, true]) {
+    testWidgets(
+      'trackpad turns once, respects direction and ignores pinch ($rtl)',
+      (tester) async {
+        await _setViewport(tester);
+        final pages = <int>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ComicReaderScreen(
+              document: _TestDocument(4),
+              onPageChanged: pages.add,
+              preferences: ReaderPreferences(
+                direction: rtl ? 'rightToLeft' : 'leftToRight',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final position = tester.getCenter(
+          find.byKey(const ValueKey('reader-trackpad')),
+        );
+        var pointer = 10;
+        Future<void> gesture(double distance, {double scale = 1}) async {
+          pointer++;
+          tester.binding.handlePointerEvent(
+            PointerPanZoomStartEvent(pointer: pointer, position: position),
+          );
+          tester.binding.handlePointerEvent(
+            PointerPanZoomUpdateEvent(
+              pointer: pointer,
+              position: position,
+              pan: const Offset(2, 0),
+              panDelta: const Offset(2, 0),
+            ),
+          );
+          await tester.pump();
+          tester.binding.handlePointerEvent(
+            PointerPanZoomUpdateEvent(
+              pointer: pointer,
+              position: position,
+              pan: Offset(distance, 0),
+              panDelta: Offset(distance, 0),
+              scale: scale,
+            ),
+          );
+          await tester.pump();
+          tester.binding.handlePointerEvent(
+            PointerPanZoomEndEvent(pointer: pointer, position: position),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        await gesture(rtl ? 20 : -20);
+        expect(pages, isEmpty);
+        await gesture(rtl ? 600 : -600);
+        expect(pages, [1]);
+        await gesture(rtl ? 200 : -200, scale: 1.5);
+        expect(pages, [1]);
+        await gesture(rtl ? 200 : -200);
+        expect(pages, [1], reason: 'Panning a zoomed page must not turn it');
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets(
     'native tools update direction and brightness without closing or losing double-page mode',
     (tester) async {

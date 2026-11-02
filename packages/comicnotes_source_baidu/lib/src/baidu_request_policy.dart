@@ -24,6 +24,25 @@ class BaiduRequestPolicy {
     if (!allowed) _reject();
   }
 
+  /// Legacy device responses sometimes use HTTP for the official QR image.
+  /// Upgrade that exact origin to HTTPS; invalid images fall back to web login.
+  static Uri? qrCode(Object? value) {
+    if (value is! String) return null;
+    final uri = Uri.tryParse(value);
+    if (uri == null ||
+        !{'http', 'https'}.contains(uri.scheme) ||
+        uri.host != 'openapi.baidu.com' ||
+        uri.hasPort ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasFragment ||
+        uri.hasQuery ||
+        !RegExp(
+          r'^/device/qrcode/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$',
+        ).hasMatch(uri.path))
+      return null;
+    return uri.replace(scheme: 'https');
+  }
+
   static void browser(Uri uri) {
     if (uri.scheme != 'https' ||
         uri.port != 443 ||

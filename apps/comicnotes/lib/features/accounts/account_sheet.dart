@@ -97,7 +97,29 @@ class _AccountSheetState extends State<AccountSheet> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('在百度授权页面输入以下授权码，完成后返回漫笺。'),
+                      const Text('用手机扫描二维码，在百度页面确认授权。漫笺会自动完成连接。'),
+                      const SizedBox(height: 12),
+                      if (!expired && m.authorizationQr != null)
+                        Center(
+                          child: ColoredBox(
+                            color: Colors.white,
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Image.memory(
+                                m.authorizationQr!,
+                                width: 200,
+                                height: 200,
+                                filterQuality: FilterQuality.none,
+                                errorBuilder: (_, _, _) => const Text(
+                                  '二维码加载失败，请使用网页授权。',
+                                  style: TextStyle(color: Colors.black),
+                                ),
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        Text(expired ? '二维码已过期，请重新登录。' : m.qrStatus),
                       const SizedBox(height: 12),
                       SelectableText(
                         '授权码：${auth.code}',
@@ -119,7 +141,7 @@ class _AccountSheetState extends State<AccountSheet> {
                         children: [
                           FilledButton(
                             onPressed: expired ? null : m.openBrowser,
-                            child: const Text('打开授权页面'),
+                            child: const Text('使用网页授权'),
                           ),
                           TextButton.icon(
                             onPressed: expired ? null : () => _copyCode(auth),
@@ -270,12 +292,29 @@ Future<void> showAccountPanel(BuildContext context, AccountModel model) async {
       if (!model.canAuthorize) {'label': model.mode},
       if (!model.canAuthorize) {'label': model.configurationHelp},
       if (auth != null) ...[
-        {'type': 'heading', 'label': '授权码：${auth.code}'},
-        {'label': active ? '在百度授权页面输入授权码，完成后返回漫笺。' : '授权码已过期，请重新连接。'},
+        {'type': 'heading', 'label': '扫码授权'},
+        if (active && model.authorizationQr != null)
+          {
+            'type': 'image',
+            'label': '百度官方授权二维码',
+            'bytes': model.authorizationQr,
+          },
+        {
+          'label': !active
+              ? '二维码已过期，请重新登录。'
+              : model.authorizationQr == null
+              ? model.qrStatus
+              : '用手机扫描二维码，在百度页面确认授权，漫笺会自动连接。',
+        },
+        {
+          'label':
+              '剩余 ${auth.deadline.difference(DateTime.now()).inSeconds.clamp(0, 99999)} 秒',
+        },
+        {'label': '网页备用授权码：${auth.code}'},
         {
           'type': 'button',
           'id': 'browser',
-          'label': '打开授权页面',
+          'label': '使用网页授权',
           'enabled': active,
         },
         {'type': 'button', 'id': 'copy', 'label': '复制授权码', 'enabled': active},

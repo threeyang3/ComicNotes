@@ -252,6 +252,7 @@ class CNPosterCard extends StatelessWidget {
     super.key,
     required this.title,
     this.subtitle,
+    this.alignMetadata = false,
     this.cover,
     this.trailing,
     this.progress,
@@ -261,6 +262,7 @@ class CNPosterCard extends StatelessWidget {
     this.semanticLabel,
     this.placeholderSeed,
   });
+  final bool alignMetadata;
   final String title;
   final String? subtitle;
   final Widget? cover;
@@ -291,14 +293,20 @@ class CNPosterCard extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 9),
-        Text(
-          title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.bodyMedium!.copyWith(
-            fontSize: 12,
-            fontWeight: FontWeight.w500,
-            color: CNPalette.of(context).textPrimary,
+        SizedBox(
+          height: alignMetadata
+              ? MediaQuery.textScalerOf(context).scale(12) * 1.35 * 2
+              : null,
+          child: Text(
+            title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodyMedium!.copyWith(
+              fontSize: 12,
+              height: 1.35,
+              fontWeight: FontWeight.w500,
+              color: CNPalette.of(context).textPrimary,
+            ),
           ),
         ),
         if (subtitle != null) ...[

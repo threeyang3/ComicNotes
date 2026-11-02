@@ -75,21 +75,60 @@ final class CachedRandomAccessDataSource
     final targetLength = math.min(maxLength, sourceLength - offset);
     final output = Uint8List(targetLength);
     var written = 0;
+    final lastBlock = (offset + targetLength - 1) ~/ blockSize;
     while (written < targetLength) {
+      _ensureOpen();
       cancellation?.throwIfCancelled();
-      final absoluteOffset = offset + written;
-      final blockIndex = absoluteOffset ~/ blockSize;
-      final block = await _block(blockIndex);
+      final firstBlock = (offset + written) ~/ blockSize;
+      // At most 1 MiB with the default block size; do not expand beyond the
+      // requested blocks or the configured cache capacity.
+      final count = math.min(4, maxCachedBytes ~/ blockSize);
+      final endBlock = math.min(lastBlock, firstBlock + count - 1);
+      final blocks = await _batch(firstBlock, endBlock, sourceLength);
       cancellation?.throwIfCancelled();
-      final blockStart = blockIndex * blockSize;
-      final inside = absoluteOffset - blockStart;
-      final take = math.min(block.length - inside, targetLength - written);
-      if (take <= 0) break;
-      output.setRange(written, written + take, block, inside);
-      written += take;
+      for (var i = 0; i < blocks.length; i++) {
+        final inside = offset + written - (firstBlock + i) * blockSize;
+        final take = math.min(
+          blocks[i].length - inside,
+          targetLength - written,
+        );
+        output.setRange(written, written + take, blocks[i], inside);
+        written += take;
+      }
     }
-    if (written == output.length) return output;
-    return Uint8List.sublistView(output, 0, written);
+    return output;
+  }
+
+  Future<List<Uint8List>> _batch(int first, int last, int sourceLength) {
+    final indices = [for (var i = first; i <= last; i++) i];
+    if (indices.length == 1 ||
+        indices.any(
+          (i) => _blocks.containsKey(i) || _inFlight.containsKey(i),
+        )) {
+      return Future.wait(indices.map(_block));
+    }
+    final start = first * blockSize;
+    final length = math.min((last + 1) * blockSize, sourceLength) - start;
+    final range = _upstream.readExact(start, length);
+    final pending = <Future<Uint8List>>[];
+    for (final index in indices) {
+      final future = range
+          .then((bytes) {
+            final begin = (index - first) * blockSize;
+            // Copy so eviction can release individual blocks of the combined read.
+            final block = Uint8List.fromList(
+              bytes.sublist(begin, math.min(begin + blockSize, bytes.length)),
+            );
+            _insert(index, block);
+            return block;
+          })
+          .whenComplete(() {
+            _inFlight.remove(index);
+          });
+      _inFlight[index] = future;
+      pending.add(future);
+    }
+    return Future.wait(pending);
   }
 
   Future<Uint8List> _block(int index) async {
