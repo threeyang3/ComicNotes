@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// A compact pop-up row, using an AppKit menu when native controls are present.
 class NotePopup<T> extends StatelessWidget {
@@ -31,57 +33,129 @@ class NotePopup<T> extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       style: const TextStyle(fontSize: 13),
     );
+    final field = Container(
+      height: 32,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        border: Border.all(color: CNPalette.of(context).separator, width: .5),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        children: [
+          Expanded(child: text),
+          const Icon(CupertinoIcons.chevron_down, size: 11),
+        ],
+      ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
           label,
           style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
             color: CNPalette.of(context).textSecondary,
           ),
         ),
         const SizedBox(height: 4),
         if (CNNativeGlass.available)
-          Row(
-            children: [
-              Expanded(child: text),
-              CNGlass(
-                background: false,
-                child: PopupMenuButton<T>(
-                  tooltip: label,
-                  icon: const Icon(CupertinoIcons.chevron_down, size: 12),
-                  onSelected: onSelected,
-                  itemBuilder: entries,
-                ),
-              ),
-            ],
+          _NativeNotePopup<T>(
+            label: label,
+            value: value,
+            options: options,
+            onSelected: onSelected,
           )
         else
           PopupMenuButton<T>(
             tooltip: label,
             onSelected: onSelected,
             itemBuilder: entries,
-            child: Container(
-              height: 30,
-              padding: const EdgeInsets.symmetric(horizontal: 9),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surface,
-                border: Border.all(color: CNPalette.of(context).separator),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Row(
-                children: [
-                  Expanded(child: text),
-                  const Icon(CupertinoIcons.chevron_down, size: 11),
-                ],
-              ),
-            ),
+            child: field,
           ),
       ],
     );
   }
+}
+
+/// The full field is an NSPopUpButton, including its label and keyboard focus.
+class _NativeNotePopup<T> extends StatefulWidget {
+  const _NativeNotePopup({
+    required this.label,
+    required this.value,
+    required this.options,
+    required this.onSelected,
+  });
+  final String label;
+  final T value;
+  final Map<T, String> options;
+  final ValueChanged<T> onSelected;
+  @override
+  State<_NativeNotePopup<T>> createState() => _NativeNotePopupState<T>();
+}
+
+class _NativeNotePopupState<T> extends State<_NativeNotePopup<T>> {
+  MethodChannel? _channel;
+  Map<String, Object?> _params(_NativeNotePopup<T> popup) => {
+    'background': false,
+    'radius': 6,
+    'items': [
+      {
+        'id': 'popup',
+        'kind': 'menu',
+        'presentation': 'popup',
+        'label': popup.label,
+        'symbol': 'chevron.down',
+        'enabled': true,
+        'options': [
+          for (final (index, entry) in popup.options.entries.indexed)
+            {
+              'id': '$index',
+              'label': entry.value,
+              'checked': entry.key == popup.value,
+              'enabled': true,
+            },
+        ],
+      },
+    ],
+  };
+  @override
+  void didUpdateWidget(covariant _NativeNotePopup<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (jsonEncode(_params(oldWidget)) != jsonEncode(_params(widget))) {
+      _channel?.invokeMethod<void>('update', _params(widget));
+    }
+  }
+
+  @override
+  void dispose() {
+    _channel?.setMethodCallHandler(null);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 34,
+    child: AppKitView(
+      viewType: 'comicnotes/native-glass',
+      creationParams: _params(widget),
+      creationParamsCodec: const StandardMessageCodec(),
+      onPlatformViewCreated: (id) {
+        _channel = MethodChannel('comicnotes/native-glass/$id');
+        _channel!.setMethodCallHandler((call) async {
+          if (!mounted || call.method != 'action' || call.arguments is! Map) {
+            return;
+          }
+          final index = int.tryParse('${(call.arguments as Map)['id']}');
+          if (index == null || index < 0 || index >= widget.options.length) {
+            return;
+          }
+          widget.onSelected(widget.options.keys.elementAt(index));
+        });
+      },
+    ),
+  );
 }
 
 InputDecoration noteFieldDecoration(
@@ -111,3 +185,116 @@ InputDecoration noteFieldDecoration(
     borderSide: BorderSide(color: CNPalette.of(context).accent, width: 1.5),
   ),
 );
+
+ButtonStyle notePrimaryButtonStyle() => FilledButton.styleFrom(
+  minimumSize: const Size(68, 30),
+  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+);
+
+ButtonStyle noteSecondaryButtonStyle() => TextButton.styleFrom(
+  minimumSize: const Size(60, 30),
+  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+);
+
+/// Rich-content sheets share the same hierarchy as the AppKit forms: a clear
+/// heading, scrollable content, and a persistent trailing action row.
+class NoteSheet extends StatelessWidget {
+  const NoteSheet({
+    super.key,
+    required this.title,
+    required this.content,
+    this.subtitle,
+    this.actions = const [],
+    this.width = 460,
+    this.height,
+  });
+  final String title;
+  final String? subtitle;
+  final Widget content;
+  final List<Widget> actions;
+  final double width;
+  final double? height;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    return Dialog(
+      clipBehavior: Clip.antiAlias,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: palette.separator, width: .5),
+      ),
+      child: SizedBox(
+        width: width,
+        height: height,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: (MediaQuery.sizeOf(context).height - 56).clamp(180, 780),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 22, 24, 18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        subtitle!,
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.5,
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Flexible(child: content),
+              if (actions.isNotEmpty) ...[
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 14,
+                  ),
+                  child: FilledButtonTheme(
+                    data: FilledButtonThemeData(
+                      style: notePrimaryButtonStyle(),
+                    ),
+                    child: TextButtonTheme(
+                      data: TextButtonThemeData(
+                        style: noteSecondaryButtonStyle(),
+                      ),
+                      child: Wrap(
+                        alignment: WrapAlignment.end,
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: actions,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

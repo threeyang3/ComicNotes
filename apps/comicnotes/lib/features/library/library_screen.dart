@@ -7,6 +7,7 @@ import 'series_detail_header.dart';
 import 'shelf_grid.dart';
 import 'series_cover.dart';
 import 'resizable_sidebar.dart';
+import 'genre_tags_page.dart';
 import '../notes/note_attachments.dart';
 import '../sources/remote_preparation_controller.dart';
 import 'series_editor.dart';
@@ -170,8 +171,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
             if (tag is String && tag.trim().isNotEmpty) tag.trim(),
         },
     };
-    final tags = tagsBySeries.values.expand((tags) => tags).toSet().toList()
-      ..sort();
+    final tagCounts = <String, int>{};
+    for (final seriesTags in tagsBySeries.values) {
+      for (final tag in seriesTags) {
+        tagCounts.update(tag, (count) => count + 1, ifAbsent: () => 1);
+      }
+    }
     final entries = filterLibraryEntries(
       selectedShelf == null
           ? _catalog.entries
@@ -263,7 +268,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ),
               onAdd: _addPublication,
               onImport: _importCbz,
-              tags: tags,
               shelves: _catalog.shelves,
               onCreateShelf: _createShelf,
               onRenameShelf: (shelf) async {
@@ -295,6 +299,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     onRead: (entry, note) =>
                         _openEntry(entry, targetAnnotation: note),
                   )
+                : _filter == '题材标签'
+                ? GenreTagsPage(
+                    tagCounts: tagCounts,
+                    onSelected: (tag) => _selectSection('tag:$tag'),
+                  )
                 : _filter == '网盘来源' && widget.sources != null
                 ? SourcesScreen(
                     controller: widget.sources!,
@@ -316,6 +325,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _LibraryHeader(
+                        onAllTags: _filter.startsWith('tag:')
+                            ? () => _selectSection('题材标签')
+                            : null,
                         title:
                             selectedShelf?.title ??
                             (_filter.startsWith('tag:')
@@ -857,7 +869,6 @@ class _LibraryRail extends StatelessWidget {
     required this.onDeleteShelf,
     required this.onRenameShelf,
     required this.onMoveShelf,
-    required this.tags,
   });
 
   final double width;
@@ -866,7 +877,6 @@ class _LibraryRail extends StatelessWidget {
   final ValueChanged<String> onSelected;
   final VoidCallback onAdd;
   final VoidCallback onImport;
-  final List<String> tags;
   final List<Shelf> shelves;
   final VoidCallback onCreateShelf;
   final ValueChanged<Shelf> onDeleteShelf, onRenameShelf;
@@ -922,54 +932,12 @@ class _LibraryRail extends StatelessWidget {
                           selected: selected == label,
                           onTap: () => onSelected(label),
                         ),
-                      ListTileTheme(
-                        minLeadingWidth: 18,
-                        horizontalTitleGap: 9,
-                        child: ExpansionTile(
-                          dense: true,
-                          minTileHeight: 32,
-                          visualDensity: const VisualDensity(vertical: -2),
-                          tilePadding: const EdgeInsets.symmetric(
-                            horizontal: CNSpace.xs,
-                          ),
-                          iconColor: CNPalette.of(context).textSecondary,
-                          collapsedIconColor: CNPalette.of(
-                            context,
-                          ).textSecondary,
-                          shape: const RoundedRectangleBorder(
-                            borderRadius: CNRadius.item,
-                          ),
-                          collapsedShape: const RoundedRectangleBorder(
-                            borderRadius: CNRadius.item,
-                          ),
-                          leading: Icon(
-                            CupertinoIcons.tag,
-                            size: 17,
-                            color: CNPalette.of(context).textSecondary,
-                          ),
-                          title: Text(
-                            '题材标签',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                          initiallyExpanded: selected.startsWith('tag:'),
-                          children: [
-                            if (tags.isEmpty)
-                              const Padding(
-                                padding: EdgeInsets.all(12),
-                                child: Text(
-                                  '匹配 Bangumi 作品后，题材标签会显示在这里。',
-                                  style: TextStyle(fontSize: 12),
-                                ),
-                              ),
-                            for (final tag in tags)
-                              CNSidebarItem(
-                                label: tag,
-                                icon: CupertinoIcons.tag,
-                                selected: selected == 'tag:$tag',
-                                onTap: () => onSelected('tag:$tag'),
-                              ),
-                          ],
-                        ),
+                      CNSidebarItem(
+                        label: '题材标签',
+                        icon: CupertinoIcons.tag,
+                        selected:
+                            selected == '题材标签' || selected.startsWith('tag:'),
+                        onTap: () => onSelected('题材标签'),
                       ),
                     ],
                   ),
@@ -1075,8 +1043,10 @@ class _LibraryHeader extends StatelessWidget {
     required this.onCoverWidth,
     required this.onAdd,
     required this.onImport,
+    this.onAllTags,
   });
   final String title;
+  final VoidCallback? onAllTags;
   final int count;
   final bool listView;
   final bool singleBooks;
@@ -1094,8 +1064,14 @@ class _LibraryHeader extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.end,
           children: [
+            if (onAllTags != null)
+              TextButton.icon(
+                onPressed: onAllTags,
+                icon: const Icon(CupertinoIcons.chevron_left, size: 13),
+                label: const Text('全部题材标签'),
+              ),
+            const Spacer(),
             CNGlass(
               radius: 20,
               child: Row(

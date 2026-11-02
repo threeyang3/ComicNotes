@@ -69,6 +69,9 @@ reading direction/layout independently of single/double pages; wide-page splitti
 half-order reversal, one-page spread alignment and adjacent-volume navigation are
 available. The Notes sidebar shows searchable excerpt cards and links back to the
 stable annotated page. See [the current user guide](docs/manjian-internal-test.md).
+Genre tags open a searchable directory with stable color accents and per-series
+counts, keeping large tag collections out of the sidebar. A tag opens its matching
+books, with a direct return to the directory.
 
 ## Packages
 
@@ -93,8 +96,10 @@ thoughts/tags, and screenshot-free page bookmarks. Empty region notes remain
 picture captures. The Notes workspace combines source/type/tag filters, reading
 order, paginated grid/list results, inline editing, and atomic batch tag changes.
 Returning from the comic preserves the workspace selection and scroll position.
-The workspace uses compact system-style controls and AppKit toolbar/menu controls
-on macOS 26+. Full excerpt images can be copied from a card, its context menu,
+The workspace shares the library's typography, spacing and inspector structure.
+On macOS it uses AppKit filter and batch-tag sheets, with native token entry;
+macOS 26+ also uses AppKit popup fields and toolbar/menu controls.
+Full excerpt images can be copied from a card, its context menu,
 or the inspector; ⌘C copies the selected excerpt while text fields retain normal
 text-copy behavior. Notes can be deleted with undo and exported as
 Markdown + cropped PNG assets + a manifest, a self-contained offline HTML snapshot,

@@ -111,7 +111,7 @@ class NoteComposerState extends State<NoteComposer> {
       children: [
         Expanded(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -119,25 +119,42 @@ class NoteComposerState extends State<NoteComposer> {
                   noteTitle(widget.note),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleMedium,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    height: 1.4,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 if (widget.source != null) ...[
                   const SizedBox(height: 8),
                   SelectableText(
                     widget.source!,
-                    style: Theme.of(context).textTheme.bodySmall,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.5,
+                      color: CNPalette.of(context).textSecondary,
+                    ),
                   ),
                 ],
                 if (widget.preview != null) ...[
                   const SizedBox(height: 16),
-                  SizedBox(height: 200, child: widget.preview),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: ColoredBox(
+                      color: Theme.of(context).colorScheme.surfaceContainerLow,
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: SizedBox(height: 200, child: widget.preview),
+                      ),
+                    ),
+                  ),
                 ],
                 const SizedBox(height: 20),
                 Text(
                   '感想',
                   style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
                     color: CNPalette.of(context).textSecondary,
                   ),
                 ),
@@ -182,6 +199,7 @@ class NoteComposerState extends State<NoteComposer> {
             runSpacing: 8,
             children: [
               TextButton(
+                style: noteSecondaryButtonStyle(),
                 onPressed: _saving
                     ? null
                     : () async {
@@ -192,13 +210,7 @@ class NoteComposerState extends State<NoteComposer> {
                 child: const Text('取消'),
               ),
               FilledButton(
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(62, 28),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                ),
+                style: notePrimaryButtonStyle(),
                 onPressed: _saving ? null : _save,
                 child: Text(_saving ? '正在保存…' : '保存'),
               ),
@@ -250,8 +262,8 @@ class NoteTagField extends StatelessWidget {
           Text(
             '标签（可选）',
             style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
               color: CNPalette.of(context).textSecondary,
             ),
           ),
@@ -271,13 +283,25 @@ class NoteTagField extends StatelessWidget {
             ),
             Wrap(
               spacing: 6,
+              runSpacing: 6,
               children: [
                 for (final tag in matching)
                   ActionChip(
-                    label: Text(tag),
-                    backgroundColor: Theme.of(
-                      context,
-                    ).colorScheme.surfaceContainerHighest,
+                    label: Text(tag, style: const TextStyle(fontSize: 12)),
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 3,
+                      vertical: 1,
+                    ),
+                    side: BorderSide(
+                      color: CNPalette.of(context).separator,
+                      width: .5,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    backgroundColor: Theme.of(context).colorScheme.surface,
                     labelStyle: TextStyle(
                       color: Theme.of(context).colorScheme.onSurface,
                     ),
@@ -324,31 +348,33 @@ class _NoteEditorState extends State<NoteEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => CNDialog(
-    title: const Text('编辑笔记'),
-    content: SizedBox(
-      width: 500,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: _body,
-              autofocus: true,
-              minLines: 5,
-              maxLines: 12,
-              decoration: const InputDecoration(labelText: '笔记正文'),
+  Widget build(BuildContext context) => NoteSheet(
+    title: '编辑笔记',
+    content: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '感想',
+            style: TextStyle(
+              fontSize: 12,
+              color: CNPalette.of(context).textSecondary,
             ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _tags,
-              decoration: const InputDecoration(
-                labelText: '标签',
-                hintText: '用逗号分隔',
-              ),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 6),
+          TextField(
+            controller: _body,
+            autofocus: true,
+            minLines: 5,
+            maxLines: 12,
+            style: const TextStyle(fontSize: 13, height: 1.6),
+            decoration: noteFieldDecoration(context, hintText: '记录对画面的想法'),
+          ),
+          const SizedBox(height: 16),
+          NoteTagField(controller: _tags),
+        ],
       ),
     ),
     actions: [
@@ -389,7 +415,13 @@ Future<Annotation?> editNote(BuildContext context, Annotation note) async {
     message: note.pageIndex == null ? '' : '第 ${note.pageIndex! + 1} 页',
     fields: [
       {'id': 'body', 'label': '笔记正文', 'value': note.body, 'multiline': true},
-      {'id': 'tags', 'label': '标签（用逗号分隔）', 'value': note.tags.join(', ')},
+      {
+        'id': 'tags',
+        'type': 'tags',
+        'label': '标签',
+        'value': note.tags.join(', '),
+        'suggestions': note.tags,
+      },
     ],
   );
   if (values == null) return null;
