@@ -508,6 +508,8 @@ void main() {
     db.execute('DROP TABLE source_accounts');
     db.execute('DROP TABLE offline_operations');
     for (final table in [
+      'shelf_documents',
+      'document_editions',
       'comic_scan_items',
       'comic_scan_rules',
       'comic_roots',
@@ -548,7 +550,7 @@ void main() {
     );
     expect(db.select('SELECT body FROM annotations').single['body'], 'keep');
     expect(db.select('SELECT id FROM documents').single['id'], 'document');
-    expect(db.select('PRAGMA user_version').single['user_version'], 8);
+    expect(db.select('PRAGMA user_version').single['user_version'], 10);
     final columns = db
         .select('PRAGMA table_info(source_accounts)')
         .map((r) => r['name']);

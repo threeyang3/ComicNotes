@@ -1,3 +1,5 @@
+import 'package:comicnotes_core/comicnotes_core.dart'
+    show normalizeDocumentEdition;
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -122,6 +124,12 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
         },
       if (single)
         {
+          'id': 'edition',
+          'label': '文件版本（台版 / 日版 / 彩版 / 自定义组合）',
+          'value': first.edition ?? '',
+        },
+      if (single)
+        {
           'id': 'number',
           'label': '卷号（可空）',
           'value': first.number?.toString() ?? '',
@@ -133,10 +141,24 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
         (result['name'] as String).trim().isEmpty) {
       return;
     }
+    if (single) {
+      try {
+        result['edition'] = normalizeDocumentEdition(
+          result['edition'] as String?,
+        );
+      } on ArgumentError catch (e) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.message.toString())));
+        return;
+      }
+    }
     for (final item in items.where((i) => i.pending)) {
       item.data['series'] = (result['name'] as String).trim();
       item.data['target'] = result['target'] == '' ? null : result['target'];
       if (single) {
+        item.data['edition'] = result['edition'];
+        item.data['editionManual'] = true;
         item.data['title'] = result['title'];
         item.data['number'] = int.tryParse(result['number'] as String);
       }
@@ -378,7 +400,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
               dense: true,
               title: Text(item.name),
               subtitle: Text(
-                '${item.title} · ${_state(item.state)}${item.data['message'] == null ? '' : '\n${item.data['message']}'}',
+                '${item.number == null ? item.title : '第 ${item.number} 卷'} · ${item.edition ?? '版本未指定'} · ${_state(item.state)}${item.data['message'] == null ? '' : '\n${item.data['message']}'}',
               ),
               trailing: Wrap(
                 children: [

@@ -104,6 +104,45 @@ void main() {
 
     db.dispose();
   });
+  test(
+    'distinct editions of a volume coexist while duplicate editions need review',
+    () async {
+      remote.directories[SourceLocator('folder')] = [
+        file('tw', 'Series 台版第1卷.cbz'),
+      ];
+      await model.scan(root);
+      await model.confirm(root, 'Series');
+      expect(catalog.entries.single.edition, '台版');
+      remote.directories[SourceLocator('folder')]!.add(
+        file('jp', 'Series 日版第1卷.cbz'),
+      );
+      await model.scan(root);
+      expect(catalog.entries.length, 2);
+      expect(catalog.entries.map((e) => e.edition).toSet(), {'台版', '日版'});
+      remote.directories[SourceLocator('folder')]!.add(
+        file('dup', 'Series 日版第1卷.pdf'),
+      );
+      await model.scan(root);
+      expect(catalog.entries.length, 2);
+      expect(
+        model.items(root.id).firstWhere((i) => i.locator == 'dup').state,
+        'conflict',
+      );
+      final tw = catalog.entries.firstWhere((e) => e.edition == '台版');
+      catalog.saveDocumentEdition(tw.document.id, '台版 · 彩版');
+      await model.scan(root);
+      expect(
+        model.items(root.id).firstWhere((i) => i.locator == 'tw').edition,
+        '台版 · 彩版',
+      );
+      expect(
+        catalog.entries
+            .firstWhere((e) => e.document.id == tw.document.id)
+            .editionIsManual,
+        isTrue,
+      );
+    },
+  );
   testWidgets('directory preview fits Mac window and confirms a group', (
     tester,
   ) async {
@@ -141,6 +180,8 @@ void main() {
       ),
     );
     for (final table in [
+      'shelf_documents',
+      'document_editions',
       'comic_scan_items',
       'comic_scan_rules',
       'comic_roots',
@@ -152,7 +193,7 @@ void main() {
     }
     db.execute('PRAGMA user_version=7');
     final migrated = SqliteLibraryCatalog(db);
-    expect(db.select('PRAGMA user_version').single['user_version'], 8);
+    expect(db.select('PRAGMA user_version').single['user_version'], 10);
     final retained = migrated.entries.firstWhere((e) => e.document.id == id);
     expect(retained.document.id, id);
     expect(retained.progress?.updatedAt, DateTime.utc(2026));
