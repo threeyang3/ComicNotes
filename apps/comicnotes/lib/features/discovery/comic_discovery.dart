@@ -1,3 +1,4 @@
+import '../library/document_edition_editor.dart' show fileEdition;
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
@@ -19,6 +20,7 @@ class ScanItem {
   String get title => data['title'] as String;
   String get ruleKey => data['rule'] as String;
   String get state => data['state'] as String;
+  String? get edition => normalizeDocumentEdition(data['edition'] as String?);
   int? get number => data['number'] as int?;
   String? get target => data['target'] as String?;
   bool get pending => state == 'pending' || state == 'conflict';
@@ -156,6 +158,15 @@ class ComicDiscovery extends ChangeNotifier {
             'series': old?.series ?? hint.series,
             'title': old?.title ?? hint.publication,
             'number': old?.number ?? hint.number,
+            'edition': existing != null
+                ? fileEdition(existing)
+                : old?.data.containsKey('edition') == true
+                ? old!.edition
+                : hint.edition,
+            'editionManual':
+                existing?.editionIsManual ??
+                old?.data['editionManual'] ??
+                false,
             'size': file.size,
             'revision': file.revision,
             'rule':
@@ -186,7 +197,8 @@ class ComicDiscovery extends ChangeNotifier {
               (other) =>
                   other.locator != item.locator &&
                   other.series == item.series &&
-                  other.number == item.number,
+                  other.number == item.number &&
+                  _sameEdition(other.edition, item.edition),
             )) {
           item.data['state'] = 'conflict';
           item.data['message'] = '同卷号存在其他文件，请确认版本或分组。';
@@ -251,6 +263,10 @@ class ComicDiscovery extends ChangeNotifier {
     }
   }
 
+  bool _sameEdition(String? a, String? b) =>
+      a == null ||
+      b == null ||
+      normalizeDocumentEdition(a) == normalizeDocumentEdition(b);
   bool _conflict(ComicRoot root, ScanItem item, String target) {
     if (item.number == null) return false;
     if (catalog.entries.any(
@@ -259,6 +275,7 @@ class ComicDiscovery extends ChangeNotifier {
           (e.publication.number ??
                   ImportTitle.parse(e.publication.title).number) ==
               item.number &&
+          _sameEdition(fileEdition(e), item.edition) &&
           (e.replica?.sourceId.value != root.sourceId ||
               e.replica?.locator.value != item.locator),
     )) {
@@ -269,6 +286,7 @@ class ComicDiscovery extends ChangeNotifier {
           other.locator != item.locator &&
           other.pending &&
           other.number == item.number &&
+          _sameEdition(other.edition, item.edition) &&
           (other.target ?? store.rule(root.id, other.ruleKey)) == target,
     );
   }
@@ -298,6 +316,13 @@ class ComicDiscovery extends ChangeNotifier {
     item.data['state'] = 'imported';
     item.data.remove('message');
     // Persist volume order without reassigning pre-existing publications.
+    if (result.created) {
+      catalog.saveDocumentEdition(
+        result.entry.document.id,
+        item.edition,
+        manual: item.data['editionManual'] == true,
+      );
+    }
     if (result.created && item.number != null) {
       store.db.execute(
         'UPDATE publications SET number=?, sort_order=? WHERE id=?',

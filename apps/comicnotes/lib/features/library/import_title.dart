@@ -1,12 +1,19 @@
+import 'package:comicnotes_core/comicnotes_core.dart'
+    show normalizeDocumentEdition;
+
 /// Conservative filename hints. Only explicit volume markers and known edition
 /// labels are removed; numbers inside a title (e.g. 20世纪少年) stay intact.
 class ImportTitle {
-  const ImportTitle(this.series, this.publication, this.number);
+  const ImportTitle(this.series, this.publication, this.number, [this.edition]);
+  final String? edition;
   final String series;
   final String publication;
   final int? number;
 
   static ImportTitle forScan(String filename, String parent) {
+    final folder = parse(
+      parent.replaceAll(RegExp(r'\[(?:全|-)?\d+[卷巻册冊]\]$'), '').trim(),
+    );
     final stem = filename
         .replaceFirst(
           RegExp(r'\.(cbz|pdf|epub|mobi)$', caseSensitive: false),
@@ -18,22 +25,16 @@ class ImportTitle {
     ).firstMatch(stem);
     if (bare != null) {
       final number = _number(bare.group(1)!);
-      final folder = parse(
-        parent.replaceAll(RegExp(r'\[(?:全|-)?\d+[卷巻册冊]\]$'), '').trim(),
-      );
-      final edition = RegExp(
-        r'(台版|臺版|日版|港版|简体版|繁体版)',
-      ).firstMatch(parent)?.group(1);
+      final edition = folder.edition;
       return ImportTitle(
         folder.series,
         '${edition == null ? '' : '$edition · '}第 $number 卷',
         number,
+        edition,
       );
     }
     final result = parse(filename);
-    final edition = RegExp(
-      r'(台版|臺版|日版|港版|简体版|繁体版)',
-    ).firstMatch(parent)?.group(1);
+    final edition = folder.edition;
     return edition != null &&
             result.number != null &&
             result.publication.startsWith('第')
@@ -41,6 +42,7 @@ class ImportTitle {
             result.series,
             '$edition · ${result.publication}',
             result.number,
+            edition,
           )
         : result;
   }
@@ -52,14 +54,22 @@ class ImportTitle {
       '',
     );
     final editionPattern = RegExp(
-      r'[（(\[【]?\s*(台版|臺版|日版|港版|简体版|繁体版|简中|繁中)\s*[）)\]】]?\s*$',
+      r'[（(\[【]?\s*(台版|臺版|日版|港版|简体版|繁体版|简中|繁中|彩版|全彩版|黑白版)\s*[）)\]】]?\s*$',
     );
-    String? edition;
-    final trailingEdition = editionPattern.firstMatch(title);
-    if (trailingEdition != null) {
-      edition = trailingEdition.group(1);
-      title = title.substring(0, trailingEdition.start).trim();
+    final labels = <String>[];
+    void stripEdition() {
+      while (true) {
+        final match = editionPattern.firstMatch(title);
+        if (match == null) break;
+        labels.add(match.group(1)!);
+        title = title
+            .substring(0, match.start)
+            .replaceAll(RegExp(r'[\s·_-]+$'), '')
+            .trim();
+      }
     }
+
+    stripEdition();
     final numbered = RegExp(r'[_-](\d{1,3})$').firstMatch(title);
     if (numbered != null) {
       title = '${title.substring(0, numbered.start)} 第${numbered.group(1)}卷';
@@ -75,11 +85,8 @@ class ImportTitle {
       number = _number(volume.group(1) ?? volume.group(2)!);
       title = title.substring(0, volume.start).trim();
     }
-    final editionMatch = editionPattern.firstMatch(title);
-    if (editionMatch != null) {
-      edition = editionMatch.group(1);
-      title = title.substring(0, editionMatch.start).trim();
-    }
+    stripEdition();
+    final edition = normalizeDocumentEdition(labels.join(' · '));
     title = title.replaceAll(RegExp(r'[\s_\-—]+$'), '').trim();
     if (title.startsWith('《') && title.endsWith('》')) {
       title = title.substring(1, title.length - 1).trim();
@@ -88,7 +95,7 @@ class ImportTitle {
     final publication = volumeText == null
         ? original
         : '${edition == null ? '' : '$edition · '}第 ${number ?? volumeText} 卷';
-    return ImportTitle(title, publication, number);
+    return ImportTitle(title, publication, number, edition);
   }
 
   static int? _number(String raw) {

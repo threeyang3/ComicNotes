@@ -8,8 +8,12 @@ class LibraryEntry {
     this.documentPages = const [],
     this.progress,
     this.replica,
+    this.edition,
+    this.editionIsManual = false,
   });
 
+  final String? edition;
+  final bool editionIsManual;
   final Series series;
   final Publication publication;
   final Document document;

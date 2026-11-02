@@ -15,6 +15,11 @@ abstract interface class LibraryCatalog {
   DocumentId allocateDocumentId();
   void add(LibraryEntry entry);
   void saveSeries(Series series);
+  void saveDocumentEdition(
+    DocumentId id,
+    String? edition, {
+    bool manual = true,
+  });
   void movePublication(PublicationId publicationId, Series target);
   void saveDocumentPages(DocumentId documentId, Iterable<DocumentPage> pages);
   List<DocumentPage> pagesForDocument(DocumentId documentId);
@@ -24,6 +29,12 @@ abstract interface class LibraryCatalog {
   void deleteShelf(ShelfId shelfId);
   void setSeriesOnShelf(ShelfId shelfId, SeriesId seriesId, bool included);
   List<Series> seriesOnShelf(ShelfId shelfId);
+  void setDocumentOnShelf(
+    ShelfId shelfId,
+    DocumentId documentId,
+    bool included,
+  );
+  Set<DocumentId> documentsOnShelf(ShelfId shelfId);
 }
 
 class MemoryLibraryCatalog implements LibraryCatalog {
@@ -34,6 +45,7 @@ class MemoryLibraryCatalog implements LibraryCatalog {
   final Map<DocumentReplicaId, DocumentReplica> _extraReplicas = {};
   final List<Shelf> _shelves = [];
   final Map<ShelfId, Set<SeriesId>> _shelfMembers = {};
+  final Map<ShelfId, Set<DocumentId>> _shelfDocuments = {};
   final Map<DocumentId, List<DocumentPage>> _documentPages = {};
 
   @override
@@ -102,6 +114,8 @@ class MemoryLibraryCatalog implements LibraryCatalog {
     );
     _extraReplicas[r.id] = replica;
     _entries[index] = LibraryEntry(
+      edition: old.edition,
+      editionIsManual: old.editionIsManual,
       series: old.series,
       publication: old.publication,
       document: Document(
@@ -126,6 +140,8 @@ class MemoryLibraryCatalog implements LibraryCatalog {
     if (index < 0 || !_entries[index].document.needsPreparation) return;
     final old = _entries[index], d = _entries[index].document;
     _entries[index] = LibraryEntry(
+      edition: old.edition,
+      editionIsManual: old.editionIsManual,
       series: old.series,
       publication: old.publication,
       replica: old.replica,
@@ -167,6 +183,29 @@ class MemoryLibraryCatalog implements LibraryCatalog {
   }
 
   @override
+  void saveDocumentEdition(
+    DocumentId id,
+    String? edition, {
+    bool manual = true,
+  }) {
+    final value = normalizeDocumentEdition(edition);
+    for (var i = 0; i < _entries.length; i++) {
+      final e = _entries[i];
+      if (e.document.id != id || (!manual && e.editionIsManual)) continue;
+      _entries[i] = LibraryEntry(
+        series: e.series,
+        publication: e.publication,
+        document: e.document,
+        documentPages: e.documentPages,
+        replica: e.replica,
+        progress: e.progress,
+        edition: value,
+        editionIsManual: manual,
+      );
+    }
+  }
+
+  @override
   void saveSeries(Series series) {
     if (series.title.trim().isEmpty)
       throw ArgumentError('Series title required');
@@ -174,6 +213,8 @@ class MemoryLibraryCatalog implements LibraryCatalog {
       final e = _entries[i];
       if (e.series.id == series.id)
         _entries[i] = LibraryEntry(
+          edition: e.edition,
+          editionIsManual: e.editionIsManual,
           series: series,
           publication: e.publication,
           document: e.document,
@@ -193,6 +234,8 @@ class MemoryLibraryCatalog implements LibraryCatalog {
       if (e.publication.id != publicationId) continue;
       final p = e.publication;
       _entries[i] = LibraryEntry(
+        edition: e.edition,
+        editionIsManual: e.editionIsManual,
         series: target,
         publication: Publication(
           id: p.id,
@@ -229,6 +272,8 @@ class MemoryLibraryCatalog implements LibraryCatalog {
     if (index < 0) return;
     final entry = _entries[index];
     _entries[index] = LibraryEntry(
+      edition: entry.edition,
+      editionIsManual: entry.editionIsManual,
       series: entry.series,
       publication: entry.publication,
       document: entry.document,
@@ -249,6 +294,7 @@ class MemoryLibraryCatalog implements LibraryCatalog {
   void deleteShelf(ShelfId shelfId) {
     _shelves.removeWhere((shelf) => shelf.id == shelfId);
     _shelfMembers.remove(shelfId);
+    _shelfDocuments.remove(shelfId);
   }
 
   @override
@@ -262,6 +308,25 @@ class MemoryLibraryCatalog implements LibraryCatalog {
       members.remove(seriesId);
     }
   }
+
+  @override
+  void setDocumentOnShelf(
+    ShelfId shelfId,
+    DocumentId documentId,
+    bool included,
+  ) {
+    final members = _shelfDocuments.putIfAbsent(shelfId, () => <DocumentId>{});
+    if (included) {
+      if (_entries.any((e) => e.document.id == documentId))
+        members.add(documentId);
+    } else {
+      members.remove(documentId);
+    }
+  }
+
+  @override
+  Set<DocumentId> documentsOnShelf(ShelfId shelfId) =>
+      Set.unmodifiable(_shelfDocuments[shelfId] ?? <DocumentId>{});
 
   @override
   List<Series> seriesOnShelf(ShelfId shelfId) {
@@ -345,4 +410,20 @@ SeriesSummary _summarizeGroup(List<LibraryEntry> group) {
     documents: List.unmodifiable(group),
     lastRead: lastRead,
   );
+}
+
+extension ShelfContents on LibraryCatalog {
+  /// Whole-series membership includes future volumes; explicit documents are a
+  /// union, so adding both never duplicates a file.
+  List<LibraryEntry> entriesOnShelf(ShelfId shelfId) {
+    final seriesIds = seriesOnShelf(shelfId).map((s) => s.id).toSet();
+    final documentIds = documentsOnShelf(shelfId);
+    return entries
+        .where(
+          (e) =>
+              seriesIds.contains(e.series.id) ||
+              documentIds.contains(e.document.id),
+        )
+        .toList();
+  }
 }

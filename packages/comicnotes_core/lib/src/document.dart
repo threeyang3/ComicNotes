@@ -240,3 +240,18 @@ class ShelfSeries {
   final SeriesId seriesId;
   final int sortOrder;
 }
+
+/// User-facing labels belong to a document, shared by its remote/offline replicas.
+String? normalizeDocumentEdition(String? value) {
+  final labels =
+      (value ?? '')
+          .split(RegExp(r'[·、,/，]'))
+          .map((v) => v.trim().replaceAll('臺版', '台版'))
+          .where((v) => v.isNotEmpty)
+          .toSet()
+          .toList()
+        ..sort();
+  final result = labels.join(' · ');
+  if (result.length > 80) throw ArgumentError('版本名称不能超过 80 个字符');
+  return result.isEmpty ? null : result;
+}

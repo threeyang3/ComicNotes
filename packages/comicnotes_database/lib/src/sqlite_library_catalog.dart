@@ -17,7 +17,7 @@ class SqliteLibraryCatalog implements LibraryCatalog {
   @override
   List<LibraryEntry> get entries {
     final rows = _database.select('''
-      SELECT s.*, p.id AS publication_id, p.title AS publication_title,
+      SELECT s.*, de.label AS document_edition, de.manual AS edition_manual, p.id AS publication_id, p.title AS publication_title,
              p.type AS publication_type, p.number AS publication_number,
              p.sort_order AS publication_sort_order, p.release_date, p.cover_uri AS publication_cover,
              d.id AS document_id, d.format, d.title AS document_title, d.page_count,
@@ -31,6 +31,7 @@ class SqliteLibraryCatalog implements LibraryCatalog {
       JOIN series s ON s.id = p.series_id
       JOIN publication_documents pd ON pd.publication_id = p.id
       JOIN documents d ON d.id = pd.document_id
+      LEFT JOIN document_editions de ON de.document_id=d.id
       LEFT JOIN document_replicas r ON r.id = (
         SELECT r2.id FROM document_replicas r2 WHERE r2.document_id = d.id
         ORDER BY CASE r2.availability WHEN 'available' THEN 0 ELSE 1 END,
@@ -42,6 +43,8 @@ class SqliteLibraryCatalog implements LibraryCatalog {
     return [
       for (final row in rows)
         LibraryEntry(
+          edition: row['document_edition'] as String?,
+          editionIsManual: row['edition_manual'] == 1,
           series: Series(
             id: SeriesId(row['id'] as String),
             title: row['title'] as String,
@@ -315,6 +318,34 @@ class SqliteLibraryCatalog implements LibraryCatalog {
   }
 
   @override
+  void setDocumentOnShelf(
+    ShelfId shelfId,
+    DocumentId documentId,
+    bool included,
+  ) {
+    if (included) {
+      _database.execute(
+        'INSERT INTO shelf_documents (shelf_id, document_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
+        [shelfId.value, documentId.value],
+      );
+    } else {
+      _database.execute(
+        'DELETE FROM shelf_documents WHERE shelf_id = ? AND document_id = ?',
+        [shelfId.value, documentId.value],
+      );
+    }
+  }
+
+  @override
+  Set<DocumentId> documentsOnShelf(ShelfId shelfId) => {
+    for (final row in _database.select(
+      'SELECT document_id FROM shelf_documents WHERE shelf_id = ?',
+      [shelfId.value],
+    ))
+      DocumentId(row['document_id'] as String),
+  };
+
+  @override
   List<Series> seriesOnShelf(ShelfId shelfId) => [
     for (final row in _database.select(
       '''SELECT s.* FROM shelf_series ss
@@ -334,6 +365,19 @@ class SqliteLibraryCatalog implements LibraryCatalog {
         updatedAt: DateTime.parse(row['updated_at'] as String),
       ),
   ];
+
+  @override
+  void saveDocumentEdition(
+    DocumentId id,
+    String? edition, {
+    bool manual = true,
+  }) {
+    final label = normalizeDocumentEdition(edition);
+    _database.execute(
+      'INSERT INTO document_editions(document_id,label,manual) VALUES (?,?,?) ON CONFLICT(document_id) DO UPDATE SET label=excluded.label,manual=excluded.manual WHERE excluded.manual=1 OR document_editions.manual=0',
+      [id.value, label, manual ? 1 : 0],
+    );
+  }
 
   @override
   void saveSeries(Series series) {
@@ -409,6 +453,12 @@ class SqliteLibraryCatalog implements LibraryCatalog {
     _database.execute('BEGIN IMMEDIATE');
     try {
       _writeEntry(entry);
+      if (entry.edition != null || entry.editionIsManual)
+        saveDocumentEdition(
+          entry.document.id,
+          entry.edition,
+          manual: entry.editionIsManual,
+        );
       _database.execute('COMMIT');
     } catch (_) {
       _database.execute('ROLLBACK');
