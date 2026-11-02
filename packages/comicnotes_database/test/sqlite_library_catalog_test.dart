@@ -64,6 +64,18 @@ void main() {
     );
 
     final entry = catalog.entries.single;
+    final writesBefore = database
+        .select('SELECT total_changes() AS n')
+        .single['n'];
+    catalog.saveDocumentPages(
+      document.id,
+      catalog.pagesForDocument(document.id),
+    );
+    expect(
+      database.select('SELECT total_changes() AS n').single['n'],
+      writesBefore,
+      reason: 'Opening unchanged pages must not rewrite the page map',
+    );
     expect(entry.document.id, document.id);
     expect(entry.document.fingerprint, 'sha256:archive');
     expect(catalog.pagesForDocument(document.id), hasLength(1));

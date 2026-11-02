@@ -1,3 +1,4 @@
+import 'shelf_grid.dart';
 import 'series_cover.dart';
 import 'resizable_sidebar.dart';
 import '../notes/note_attachments.dart';
@@ -943,45 +944,22 @@ class _PublicationGrid extends StatelessWidget {
   final ValueChanged<SeriesSummary> onOpen;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final columns = ((constraints.maxWidth - 64 + 24) / (coverWidth + 24))
-          .floor()
-          .clamp(1, 8);
-      final cardWidth =
-          ((constraints.maxWidth - 64 - 24 * (columns - 1)) / columns).clamp(
-            0,
-            coverWidth,
-          );
-      final boundedCardWidth = cardWidth.toDouble();
-      return GridView.builder(
-        padding: const EdgeInsets.fromLTRB(32, 22, 32, 32),
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: columns,
-          crossAxisSpacing: 24,
-          mainAxisSpacing: 28,
-          mainAxisExtent: boundedCardWidth / CNLayout.posterAspectRatio + 68,
-        ),
-        itemCount: series.length,
-        itemBuilder: (context, index) => Align(
-          alignment: Alignment.topLeft,
-          child: SizedBox(
-            width: boundedCardWidth,
-            child: _PublicationTile(
-              summary: series[index],
-              covers: covers,
-              onOpen: () => onOpen(series[index]),
-              onRead: () => onRead(series[index]),
-            ),
-          ),
-        ),
-      );
-    },
+  Widget build(BuildContext context) => ShelfGrid(
+    coverWidth: coverWidth,
+    itemCount: series.length,
+    itemBuilder: (context, index) => _PublicationTile(
+      key: ValueKey(series[index].series.id.value),
+      summary: series[index],
+      covers: covers,
+      onOpen: () => onOpen(series[index]),
+      onRead: () => onRead(series[index]),
+    ),
   );
 }
 
 class _PublicationTile extends StatelessWidget {
   const _PublicationTile({
+    super.key,
     required this.summary,
     required this.onOpen,
     required this.onRead,
@@ -1001,6 +979,7 @@ class _PublicationTile extends StatelessWidget {
       onSecondaryTapDown: (details) =>
           _showSeriesMenu(context, details.globalPosition, onOpen, onRead),
       child: CNPosterCard(
+        alignMetadata: true,
         trailing: SizedBox(
           width: 24,
           height: 24,

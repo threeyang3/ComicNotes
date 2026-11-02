@@ -215,9 +215,22 @@ class SqliteLibraryCatalog implements LibraryCatalog {
 
   @override
   void saveDocumentPages(DocumentId documentId, Iterable<DocumentPage> pages) {
+    final incoming = pages.toList();
+    final existing = pagesForDocument(documentId);
+    if (incoming.length == existing.length &&
+        List.generate(incoming.length, (i) => i).every(
+          (i) =>
+              incoming[i].id == existing[i].id &&
+              incoming[i].pageIndex == existing[i].pageIndex &&
+              incoming[i].sourceName == existing[i].sourceName &&
+              incoming[i].fingerprint == existing[i].fingerprint &&
+              jsonEncode(incoming[i].locator.toJson()) ==
+                  jsonEncode(existing[i].locator.toJson()),
+        ))
+      return;
     _database.execute('BEGIN IMMEDIATE');
     try {
-      _replaceDocumentPages(documentId, pages);
+      _replaceDocumentPages(documentId, incoming);
       _database.execute('COMMIT');
     } catch (_) {
       _database.execute('ROLLBACK');

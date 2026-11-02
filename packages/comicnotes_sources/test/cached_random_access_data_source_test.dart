@@ -6,6 +6,26 @@ import 'package:comicnotes_sources/comicnotes_sources_testing.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('coalesces contiguous page reads and shares their blocks', () async {
+    final remote = FakeRemoteStorageSource(
+      latency: const Duration(milliseconds: 10),
+    );
+    final locator = SourceLocator('/large-page');
+    remote.addFile(locator, List<int>.generate(48, (i) => i));
+    final cache = CachedRandomAccessDataSource(
+      await remote.openRandomAccess(locator),
+      blockSize: 4,
+      maxCachedBytes: 64,
+    );
+    addTearDown(cache.close);
+    final results = await Future.wait([cache.read(0, 48), cache.read(4, 4)]);
+    expect(results.first, List<int>.generate(48, (i) => i));
+    expect(results.last, [4, 5, 6, 7]);
+    expect(remote.requestCount, 3); // Previously 12 sequential requests.
+    expect(await cache.read(0, 48), results.first);
+    expect(remote.requestCount, 3);
+  });
+
   test('reuses cached blocks for repeated and overlapping reads', () async {
     final remote = FakeRemoteStorageSource();
     final locator = SourceLocator('/cache.bin');

@@ -23,7 +23,9 @@ class DeviceChallenge {
     required this.url,
     required this.deadline,
     required this.interval,
+    this.qrCodeUrl,
   });
+  final Uri? qrCodeUrl;
   final String code, userCode;
   final Uri url;
   final DateTime deadline;
@@ -33,7 +35,8 @@ class DeviceChallenge {
 }
 
 class AuthDisplay {
-  const AuthDisplay(this.url, this.userCode, this.deadline);
+  const AuthDisplay(this.url, this.userCode, this.deadline, {this.qrCodeUrl});
+  final Uri? qrCodeUrl;
   final Uri url;
   final String userCode;
   final DateTime deadline;
@@ -178,6 +181,7 @@ class DevelopmentDirectTokenExchange implements BaiduTokenExchange {
     if (url == null) throw const AccountException(AccountProblem.protocol);
     BaiduRequestPolicy.browser(url);
     return DeviceChallenge(
+      qrCodeUrl: BaiduRequestPolicy.qrCode(j['qrcode_url']),
       code: _string(j, 'device_code'),
       userCode: _string(j, 'user_code'),
       url: url,
@@ -338,7 +342,14 @@ class BaiduAuthorization {
   ) async {
     final device = await token.wait(exchange.begin(token));
     token.throwIfCancelled();
-    display(AuthDisplay(device.url, device.userCode, device.deadline));
+    display(
+      AuthDisplay(
+        device.url,
+        device.userCode,
+        device.deadline,
+        qrCodeUrl: device.qrCodeUrl,
+      ),
+    );
     var interval = device.interval;
     while (clock().isBefore(device.deadline)) {
       final remaining = device.deadline.difference(clock());

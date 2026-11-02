@@ -115,7 +115,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('开发授权模式'), findsNothing);
       expect(find.text('授权码：USER-CODE'), findsOneWidget);
-      await tester.tap(find.text('打开授权页面'));
+      await tester.tap(find.text('使用网页授权'));
       expect(model.browsers, 1);
       await tester.ensureVisible(find.text('重新授权'));
       await tester.tap(find.text('重新授权'));
@@ -190,7 +190,7 @@ void main() {
     expect(find.text('授权码已过期，请重新连接。'), findsOneWidget);
     expect(
       tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, '打开授权页面'))
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '使用网页授权'))
           .onPressed,
       isNull,
     );

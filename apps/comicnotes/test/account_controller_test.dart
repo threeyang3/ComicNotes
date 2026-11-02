@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:comicnotes/app/account_controller.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
@@ -82,8 +83,57 @@ class Exchange implements BaiduTokenExchange {
   }
 }
 
+class QrExchange extends Exchange {
+  @override
+  Future<DeviceChallenge> begin(CancellationToken token) async =>
+      DeviceChallenge(
+        code: 'private-device',
+        userCode: 'PUBLIC-CODE',
+        url: Uri.parse('https://openapi.baidu.com/device'),
+        qrCodeUrl: Uri.parse(
+          'https://openapi.baidu.com/device/qrcode/fixture/code',
+        ),
+        deadline: DateTime.now().add(const Duration(minutes: 1)),
+        interval: Duration.zero,
+      );
+  @override
+  Future<TokenResult> poll(
+    DeviceChallenge challenge,
+    CancellationToken token,
+  ) => token.wait(Completer<TokenResult>().future);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'QR loads in app, web is explicit, cancel clears image and pending login',
+    () async {
+      var browsers = 0;
+      final controller = AccountController(
+        records: Records(),
+        credentials: Credentials(),
+        registry: SourceRegistry(),
+        exchange: QrExchange(),
+        debug: true,
+        browser: (_) async {
+          browsers++;
+        },
+        qrLoader: (_) async => Uint8List.fromList([1, 2, 3]),
+      );
+      addTearDown(controller.dispose);
+      final pending = controller.connect();
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.authorizationQr, [1, 2, 3]);
+      expect(browsers, 0);
+      await controller.openBrowser();
+      expect(browsers, 1);
+      controller.cancel();
+      await pending;
+      expect(controller.authorizationQr, isNull);
+      expect(controller.authorization, isNull);
+      expect(controller.busy, isFalse);
+    },
+  );
   test(
     'profile refresh updates saved name, checks identity and tolerates offline',
     () async {
@@ -183,7 +233,7 @@ void main() {
       controller.cancel(); // Closing an idle account sheet must retain success.
       expect(controller.status, '连接成功');
       expect(registry.contains(row.id), isTrue);
-      expect(browsers, 1);
+      expect(browsers, 0);
       expect(exchange.begins, 1);
       await controller.restore();
       expect(records.all().single.id, row.id);
@@ -219,10 +269,10 @@ void main() {
       );
       addTearDown(controller.dispose);
       await controller.connect();
-      expect(browsers, 1);
+      expect(browsers, 0);
       credentials.error = AccountProblem.locked;
       await controller.restore();
-      expect(browsers, 1); // Restore never opens another login window.
+      expect(browsers, 0); // Restore never opens another login window.
       expect(controller.rows.single.status, contains('Keychain 已锁定'));
       expect(registry.contains(const SourceId('local')), isTrue);
       expect(credentials.data, isNotEmpty);

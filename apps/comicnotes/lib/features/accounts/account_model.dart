@@ -14,7 +14,13 @@ class AccountRow {
 }
 
 class AuthorizationDisplay {
-  const AuthorizationDisplay(this.url, this.code, this.deadline);
+  const AuthorizationDisplay(
+    this.url,
+    this.code,
+    this.deadline, {
+    this.qrCodeUrl,
+  });
+  final Uri? qrCodeUrl;
   final Uri url;
   final String code;
   final DateTime deadline;
@@ -31,6 +37,8 @@ abstract class AccountModel extends ChangeNotifier {
   String get status;
   List<AccountRow> get rows;
   AuthorizationDisplay? get authorization;
+  Uint8List? get authorizationQr => null;
+  String get qrStatus => '正在加载二维码…';
   Future<void> refreshProfiles() async {}
   Future<void> connect({String? sourceId});
   void cancel();

@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 
 import 'annotation_canvas.dart';
@@ -611,7 +612,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
 ＋ / －  缩放    0  重置
 F  专注模式    Esc  恢复工具栏
 方向键 / PgUp / PgDn  翻页
-双击画面放大，再双击恢复''', style: TextStyle(fontSize: 12, height: 1.8)),
+双击画面放大，再双击恢复
+触控板双指滑动翻页，捏合缩放
+放大后双指移动画面''', style: TextStyle(fontSize: 12, height: 1.8)),
                     ],
                   ),
                 ),
@@ -626,47 +629,91 @@ F  专注模式    Esc  恢复工具栏
           ),
         );
 
+  Offset _trackpadPan = Offset.zero;
+  bool _trackpadCanTurn = false;
+
+  void _trackpadStart(PointerPanZoomStartEvent event) {
+    _trackpadPan = Offset.zero;
+    _trackpadCanTurn =
+        !_annotationMode &&
+        _zoomScale <= 1.01 &&
+        _layout != ReaderLayout.continuous;
+  }
+
+  void _trackpadUpdate(PointerPanZoomUpdateEvent event) {
+    _trackpadPan = event.pan;
+    if ((event.scale - 1).abs() > .02 || _zoomScale > 1.01 || _annotationMode) {
+      _trackpadCanTurn = false;
+    }
+  }
+
+  void _trackpadEnd(PointerPanZoomEndEvent event) {
+    final allowed = _trackpadCanTurn;
+    _trackpadCanTurn = false;
+    if (!allowed || _annotationMode || _zoomScale > 1.01) return;
+    final horizontal = _layout == ReaderLayout.horizontal;
+    final distance = horizontal ? _trackpadPan.dx : _trackpadPan.dy;
+    final cross = horizontal ? _trackpadPan.dy : _trackpadPan.dx;
+    if (distance.abs() < 70 || distance.abs() < cross.abs() * 1.2) return;
+    final next = _direction == ComicReadingDirection.rightToLeft
+        ? distance > 0
+        : distance < 0;
+    if (next) {
+      _nextReadingStep();
+    } else {
+      _previousReadingStep();
+    }
+  }
+
   Widget _viewport(Widget child) => LayoutBuilder(
     builder: (context, constraints) {
       _viewportSize = constraints.biggest;
-      return GestureDetector(
-        onDoubleTapDown: _annotationMode
-            ? null
-            : (details) => _doubleTapPosition = details.localPosition,
-        onDoubleTap: _annotationMode
-            ? null
-            : () =>
-                  _zoom(_zoomScale > 1.01 ? 1 : 2, anchor: _doubleTapPosition),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            InteractiveViewer(
-              transformationController: _transform,
-              minScale: 1,
-              maxScale: 4,
-              panEnabled: !_annotationMode && _zoomScale > 1.01,
-              scaleEnabled: !_annotationMode,
-              onInteractionUpdate: (_) {
-                final scale = _transform.value.getMaxScaleOnAxis();
-                if ((scale - _zoomScale).abs() > .01)
-                  setState(() => _zoomScale = scale);
-              },
-              child: SizedBox(
-                width: constraints.maxWidth,
-                height: constraints.maxHeight,
-                child: child,
-              ),
-            ),
-            if (_brightness < 1)
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: ColoredBox(
-                    key: const ValueKey('reader-dimming'),
-                    color: Colors.black.withValues(alpha: 1 - _brightness),
-                  ),
+      return Listener(
+        key: const ValueKey('reader-trackpad'),
+        onPointerPanZoomStart: _trackpadStart,
+        onPointerPanZoomUpdate: _trackpadUpdate,
+        onPointerPanZoomEnd: _trackpadEnd,
+        child: GestureDetector(
+          onDoubleTapDown: _annotationMode
+              ? null
+              : (details) => _doubleTapPosition = details.localPosition,
+          onDoubleTap: _annotationMode
+              ? null
+              : () => _zoom(
+                  _zoomScale > 1.01 ? 1 : 2,
+                  anchor: _doubleTapPosition,
+                ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              InteractiveViewer(
+                transformationController: _transform,
+                minScale: 1,
+                maxScale: 4,
+                panEnabled: !_annotationMode && _zoomScale > 1.01,
+                scaleEnabled: !_annotationMode,
+                onInteractionUpdate: (_) {
+                  final scale = _transform.value.getMaxScaleOnAxis();
+                  if ((scale - _zoomScale).abs() > .01)
+                    setState(() => _zoomScale = scale);
+                },
+                child: SizedBox(
+                  width: constraints.maxWidth,
+                  height: constraints.maxHeight,
+                  child: child,
                 ),
               ),
-          ],
+              if (_brightness < 1)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: ColoredBox(
+                      key: const ValueKey('reader-dimming'),
+                      color: Colors.black.withValues(alpha: 1 - _brightness),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       );
     },
@@ -1135,6 +1182,16 @@ F  专注模式    Esc  恢复工具栏
                         return PageView.builder(
                           key: ValueKey('$_layout-$_direction-$_doublePage'),
                           controller: _pageController,
+                          // The viewport handles trackpad gestures once at their end.
+                          scrollBehavior: const MaterialScrollBehavior()
+                              .copyWith(
+                                dragDevices: {
+                                  PointerDeviceKind.touch,
+                                  PointerDeviceKind.mouse,
+                                  PointerDeviceKind.stylus,
+                                  PointerDeviceKind.invertedStylus,
+                                },
+                              ),
                           itemCount: _displayCount,
                           scrollDirection: _layout == ReaderLayout.horizontal
                               ? Axis.horizontal
@@ -1142,7 +1199,8 @@ F  专注模式    Esc  恢复工具栏
                           reverse:
                               _direction == ComicReadingDirection.rightToLeft,
                           physics:
-                              _zoomScale > 1.01 ||
+                              _annotationMode ||
+                                  _zoomScale > 1.01 ||
                                   (_splitWidePages && _currentPageIsWide)
                               ? const NeverScrollableScrollPhysics()
                               : null,

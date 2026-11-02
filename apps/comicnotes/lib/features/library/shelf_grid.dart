@@ -1,0 +1,59 @@
+import 'dart:math' as math;
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/material.dart';
+
+/// Equal book columns with bounded cover sizes and balanced outer margins.
+class ShelfGrid extends StatelessWidget {
+  const ShelfGrid({
+    super.key,
+    required this.coverWidth,
+    required this.itemCount,
+    required this.itemBuilder,
+  });
+  final double coverWidth;
+  final int itemCount;
+  final IndexedWidgetBuilder itemBuilder;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final margin = constraints.maxWidth < 480 ? 16.0 : 32.0;
+      final gap = constraints.maxWidth < 480 ? 18.0 : 28.0;
+      final available = math.max(1.0, constraints.maxWidth - margin * 2);
+      final columns = math.max(
+        1,
+        ((available + gap) / (coverWidth + gap)).round(),
+      );
+      final width = math.min(
+        coverWidth * 1.15,
+        (available - gap * (columns - 1)) / columns,
+      );
+      final inset = math.max(
+        0.0,
+        (constraints.maxWidth - (width * columns + gap * (columns - 1))) / 2,
+      );
+      final titleHeight = MediaQuery.textScalerOf(context).scale(12) * 1.35 * 2;
+      final subtitleHeight = math.max(
+        24.0,
+        MediaQuery.textScalerOf(context).scale(12) * 1.5,
+      );
+      return GridView.builder(
+        key: const PageStorageKey('library-shelf-grid'),
+        padding: EdgeInsets.fromLTRB(inset, 18, inset, 32),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: columns,
+          crossAxisSpacing: gap,
+          mainAxisSpacing: 28,
+          mainAxisExtent:
+              width / CNLayout.posterAspectRatio +
+              9 +
+              titleHeight +
+              4 +
+              subtitleHeight,
+        ),
+        itemCount: itemCount,
+        itemBuilder: itemBuilder,
+      );
+    },
+  );
+}
