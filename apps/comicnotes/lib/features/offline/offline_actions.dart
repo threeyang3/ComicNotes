@@ -4,6 +4,34 @@ import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
+/// Removes only the coordinator-owned download after explicit confirmation.
+/// The caller presents failures; cancelling leaves every file and record intact.
+Future<bool> removeDownloadedCopy(
+  BuildContext context,
+  OfflineCoordinator coordinator,
+  DocumentId id,
+) async {
+  final others = coordinator.replicas
+      .replicasForDocument(id)
+      .where(
+        (replica) =>
+            replica.id != coordinator.status(id)?.replicaId &&
+            replica.availability == DocumentAvailability.available &&
+            coordinator.registry.contains(replica.sourceId),
+      );
+  final yes = await cnConfirm(
+    context,
+    title: '删除下载？',
+    message:
+        '仅移除此设备上的下载文件，保留漫画条目、阅读进度和笔记。之后阅读需要可用的其他副本或网络。${others.isEmpty ? '\n这是最后一个可用副本，删除后暂时无法阅读。' : ''}',
+    confirm: '仅删除下载',
+    destructive: true,
+  );
+  if (!yes || !context.mounted) return false;
+  await coordinator.remove(id);
+  return true;
+}
+
 class OfflineActions extends StatefulWidget {
   const OfflineActions({
     super.key,
@@ -111,23 +139,7 @@ class _OfflineActionsState extends State<OfflineActions> {
     await pending;
   });
   Future<void> remove() => run(() async {
-    final others = model.replicas
-        .replicasForDocument(widget.documentId)
-        .where(
-          (r) =>
-              r.id != model.status(widget.documentId)?.replicaId &&
-              r.availability == DocumentAvailability.available &&
-              model.registry.contains(r.sourceId),
-        );
-    final yes = await cnConfirm(
-      context,
-      title: '删除下载？',
-      message:
-          '仅移除此设备上的下载文件，保留漫画条目、阅读进度和笔记。之后阅读需要可用的其他副本或网络。${others.isEmpty ? '\n这是最后一个可用副本，删除后暂时无法阅读。' : ''}',
-      confirm: '仅删除下载',
-      destructive: true,
-    );
-    if (yes == true) await model.remove(widget.documentId);
+    await removeDownloadedCopy(context, model, widget.documentId);
   });
 
   Widget compactLabel(String label, {required bool available}) {
