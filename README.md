@@ -99,8 +99,11 @@ or the inspector; ⌘C copies the selected excerpt while text fields retain norm
 text-copy behavior. Notes can be deleted with undo and exported as
 Markdown + cropped PNG assets + a manifest, a self-contained offline HTML snapshot,
 or directly into a running Eagle library with image, text, tags and provenance.
-Eagle imports skip previously imported notes and preserve Eagle-side edits;
-image-free bookmarks are counted separately. See [Eagle integration](docs/validation/notes-eagle.md).
+Eagle imports send embedded PNG data and confirm the saved image before reporting
+success. They skip previously imported notes and preserve Eagle-side edits;
+image-free bookmarks are counted separately. Source links open the exact Manjian
+page and excerpt in lookup mode, without replacing normal reading progress.
+Each export uses Eagle's currently open library. See [Eagle integration](docs/validation/notes-eagle.md).
 New region notes persist their crops
 and source anchors independently of the original file; gallery previews and exports
 prefer these attachments. Existing notes acquire attachments when their source is
@@ -109,7 +112,7 @@ Attachments are included in library backups. The exporter adapts the earlier
 VeneraNext implementation to stable Manjian document/page identities. Legacy
 VeneraNext deep links and backup files are not automatically compatible.
 See [N1/N2 validation](docs/validation/notes-n1-n2.md). Work-based Obsidian
-publishing and external return links remain later stages.
+publishing remains a later stage; Eagle source links are supported on macOS.
 
 The sidebar backup tool snapshots SQLite (including WAL), managed documents,
 offline files and reader preferences. Restore validates hashes and stages a

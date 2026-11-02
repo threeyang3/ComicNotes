@@ -32,10 +32,22 @@ class ReaderLauncher {
     bool Function()? isCurrent,
     ValueChanged<bool>? onLoading,
     Annotation? targetAnnotation,
+    PageId? targetPageId,
+    bool lookupOnly = false,
   }) async {
     bool active() => context.mounted && (isCurrent?.call() ?? true);
     final entry = catalog.entries.where((e) => e.document.id == id).firstOrNull;
-    if (entry == null) return;
+    if (entry == null) {
+      if (active() && (targetPageId != null || targetAnnotation != null)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('这则摘录对应的漫画不在当前资料库中。已保存的摘录仍可在 Eagle 查看。'),
+          ),
+        );
+      }
+      return;
+    }
+    var recordProgress = !lookupOnly;
     final siblings =
         catalog.entries.where((e) => e.series.id == entry.series.id).toList()
           ..sort((a, b) {
@@ -87,6 +99,12 @@ class ReaderLauncher {
     }
 
     try {
+      if (targetAnnotation != null &&
+          (targetAnnotation.documentId != id ||
+              (targetPageId != null &&
+                  targetAnnotation.pageId != targetPageId))) {
+        throw const ReaderSourceUnavailable('摘录的文档或页面标识不匹配，未打开其他页面。');
+      }
       document = await openDocument(id);
       finishLoading();
       if (!active()) return;
@@ -98,12 +116,19 @@ class ReaderLauncher {
       final stableIndex = document.documentPages.indexWhere(
         (p) => p.id == entry.progress?.pageId,
       );
+      final targetIndex = targetPageId == null
+          ? null
+          : document.documentPages.indexWhere((p) => p.id == targetPageId);
+      if (targetIndex != null && targetIndex < 0) {
+        throw const ReaderSourceUnavailable('摘录对应的稳定页面已不可用，未跳到其他页。请检查原文件版本。');
+      }
       final page =
-          (targetAnnotation != null
-                  ? notePageIndex(document, targetAnnotation)
-                  : stableIndex >= 0
-                  ? stableIndex
-                  : entry.progress?.pageIndex ?? 0)
+          (targetIndex ??
+                  (targetAnnotation != null
+                      ? notePageIndex(document, targetAnnotation)
+                      : stableIndex >= 0
+                      ? stableIndex
+                      : entry.progress?.pageIndex ?? 0))
               .clamp(0, document.pageCount - 1)
               .toInt();
       final opened = document;
@@ -138,7 +163,8 @@ class ReaderLauncher {
           annotations.add(annotation);
         }
       }
-      if (entry.progress case final progress? when progress.pageId == null) {
+      if (entry.progress case final progress?
+          when progress.pageId == null && recordProgress) {
         catalog.updateProgress(
           DocumentProgress(
             documentId: progress.documentId,
@@ -152,6 +178,18 @@ class ReaderLauncher {
       final editorKey = GlobalKey<NoteComposerState>();
       Future<void> saveAnnotation(Annotation note) =>
           _saveAnnotation(entry, note, opened);
+      void saveProgress(int pageIndex) {
+        if (!recordProgress) return;
+        catalog.updateProgress(
+          DocumentProgress(
+            documentId: entry.document.id,
+            pageId: opened.pageAt(pageIndex).id,
+            pageIndex: pageIndex,
+            updatedAt: DateTime.now().toUtc(),
+          ),
+        );
+      }
+
       nextDocument = await Navigator.of(context).push<DocumentId>(
         MaterialPageRoute<DocumentId>(
           builder: (readerContext) {
@@ -194,6 +232,12 @@ class ReaderLauncher {
               title: entry.series.title,
               subtitle: entry.publication.title,
               initialPage: page,
+              sourceAnnotation: targetAnnotation,
+              lookupOnly: lookupOnly,
+              onContinueReading: (pageIndex) {
+                recordProgress = true;
+                saveProgress(pageIndex);
+              },
               annotations: annotations,
               createAnnotation: (pageIndex, pageId, region, kind) =>
                   _createAnnotation(entry, pageIndex, pageId, region, kind),
@@ -214,25 +258,22 @@ class ReaderLauncher {
                         ? null
                         : _AnnotationPreview(note: note, document: opened),
                   ),
-              onPageChanged: (pageIndex) {
-                catalog.updateProgress(
-                  DocumentProgress(
-                    documentId: entry.document.id,
-                    pageId: opened.pageAt(pageIndex).id,
-                    pageIndex: pageIndex,
-                    updatedAt: DateTime.now().toUtc(),
-                  ),
-                );
-              },
+              onPageChanged: saveProgress,
             );
           },
         ),
       );
     } catch (error) {
       if (context.mounted && active()) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(sourceMessage(error))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              error is ReaderSourceUnavailable
+                  ? error.message
+                  : sourceMessage(error),
+            ),
+          ),
+        );
       }
     } finally {
       finishLoading();
@@ -248,6 +289,7 @@ class ReaderLauncher {
         nextDocument,
         isCurrent: isCurrent,
         onLoading: onLoading,
+        lookupOnly: !recordProgress,
       );
     }
   }
@@ -306,6 +348,11 @@ class ReaderLauncher {
             },
     );
   }
+}
+
+class ReaderSourceUnavailable implements Exception {
+  const ReaderSourceUnavailable(this.message);
+  final String message;
 }
 
 class _AnnotationPreview extends StatefulWidget {

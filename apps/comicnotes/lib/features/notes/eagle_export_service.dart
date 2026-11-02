@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:crypto/crypto.dart';
-import 'package:path/path.dart' as p;
 
 import 'note_export_service.dart';
+import 'note_source_link.dart';
 
 class EagleApiException implements Exception {
   const EagleApiException(this.message);
@@ -25,10 +26,12 @@ class EagleConnection {
     required this.libraryName,
     required this.folders,
     this.libraryPath,
+    this.usesModernApi = false,
   });
   final String libraryName;
   final String? libraryPath;
   final List<EagleFolder> folders;
+  final bool usesModernApi;
 
   String get _identity =>
       libraryPath ??
@@ -135,6 +138,7 @@ class EagleClient {
       libraryName: data['name'] as String? ?? '当前 Eagle 资料库',
       libraryPath: data['path'] as String?,
       folders: List.unmodifiable(folders),
+      usesModernApi: modern != null,
     );
   }
 
@@ -151,26 +155,82 @@ class EagleClient {
     }
   }
 
-  Future<List<Map<String, dynamic>>> _items(int offset) async {
+  Future<List<Map<String, dynamic>>> _items(
+    EagleConnection target,
+    int page, {
+    String? keyword,
+    String? annotation,
+    String? id,
+  }) async {
+    final modern = target.usesModernApi;
     final response = await _request(
-      '/api/item/list',
+      modern ? '/api/v2/item/get' : '/api/item/list',
       query: {
         'ext': 'png',
         'limit': '200',
-        'offset': '$offset',
-        'orderBy': 'CREATEDATE',
+        // V1's offset is a page index; V2 uses a record offset.
+        'offset': '${modern ? page * 200 : page}',
+        if (!modern) 'orderBy': 'CREATEDATE',
+        if (keyword != null && keyword.isNotEmpty) 'keyword': keyword,
+        if (modern && annotation != null) 'annotation': annotation,
+        if (modern && id != null) 'id': id,
       },
     );
-    if (response['data'] is! List) {
+    final data = modern && response['data'] is Map
+        ? (response['data'] as Map)['data']
+        : response['data'];
+    if (data is! List) {
       throw const EagleApiException('无法读取 Eagle 已有条目，未开始导入。');
     }
-    return (response['data'] as List)
+    return data
         .map((value) => Map<String, dynamic>.from(value as Map))
         .toList();
   }
 
-  Future<void> _add(Map<String, Object?> data) async =>
-      _request('/api/item/addFromPath', body: data);
+  Future<String?> _add(
+    EagleConnection target, {
+    required Uint8List png,
+    required String name,
+    required List<String> tags,
+    required String annotation,
+    required String website,
+    String? folderId,
+  }) async {
+    final dataUri = 'data:image/png;base64,${base64Encode(png)}';
+    if (target.usesModernApi) {
+      final response = await _request(
+        '/api/v2/item/add',
+        body: {
+          'base64': dataUri,
+          'name': name,
+          'tags': tags,
+          'annotation': annotation,
+          'website': website,
+          if (folderId != null) 'folders': [folderId],
+        },
+      );
+      final data = response['data'];
+      if (data is! Map ||
+          data['id'] is! String ||
+          (data['id'] as String).isEmpty) {
+        throw const EagleApiException('Eagle 已受理，但未返回可验证的条目标识。请检查 Eagle 后重试。');
+      }
+      return data['id'] as String;
+    }
+    await _request(
+      '/api/item/addFromURL',
+      body: {
+        'url': dataUri,
+        'name': name,
+        'tags': tags,
+        'annotation': annotation,
+        'website': website,
+        'folderId': ?folderId,
+      },
+    );
+    return null;
+  }
+
   void close() => _http.close(force: true);
 }
 
@@ -197,10 +257,15 @@ class EagleExportResult {
 /// Explicit one-way import. Existing Eagle items are skipped, so external
 /// annotations and tags are never silently overwritten by another export.
 class EagleExportService {
-  EagleExportService({required this.resolveImage, EagleClient? client})
-    : client = client ?? EagleClient();
+  EagleExportService({
+    required this.resolveImage,
+    EagleClient? client,
+    this.confirmationTimeout = const Duration(seconds: 20),
+    this.confirmationInterval = const Duration(milliseconds: 250),
+  }) : client = client ?? EagleClient();
   final ResolveAnnotationImage resolveImage;
   final EagleClient client;
+  final Duration confirmationTimeout, confirmationInterval;
   Future<EagleConnection> connect() => client.connect();
   void close() => client.close();
 
@@ -256,9 +321,9 @@ class EagleExportService {
     }
     await client._assertTarget(target, folderId);
     final present = <String>{};
-    for (var offset = 0; ; offset += 200) {
+    for (var pageIndex = 0; ; pageIndex++) {
       if (stop()) return result();
-      final page = await client._items(offset);
+      final page = await client._items(target, pageIndex);
       for (final item in page) {
         if (item['isDeleted'] == true) continue;
         final text = item['annotation'] as String? ?? '';
@@ -266,67 +331,137 @@ class EagleExportService {
       }
       if (page.length < 200) break;
     }
-    final staging = await Directory.systemTemp.createTemp('manjian-eagle-');
-    try {
-      for (final note in notes) {
-        if (stop()) break;
-        if (note.kind == AnnotationKind.bookmark) {
-          skippedBookmarks++;
-        } else if (present.contains(_key(note))) {
-          alreadyPresent++;
-        } else {
-          try {
-            final resolved = await resolveImage(note);
-            if (stop()) break;
-            final pixels = await cropAnnotationImage(note, resolved);
-            if (stop()) break;
-            final path = p.join(staging.path, '${_key(note)}.png');
-            await File(path).writeAsBytes(pixels, flush: true);
-            await client._assertTarget(target, folderId);
-            if (stop()) break;
-            final source =
-                sourceTitles[note.documentId.value] ?? note.documentId.value;
-            final page =
-                resolved.provenance?['pageIndex'] as int? ?? note.pageIndex;
-            final caption =
-                '$source${page == null ? '' : ' · 第 ${page + 1} 页'}';
-            final annotation = [
-              if (note.body.trim().isNotEmpty) note.body,
-              '出处：$caption',
-              '文档 ID：${note.documentId.value}',
-              '页面 ID：${note.pageId.value}',
-              '笔记 ID：${note.id.value}',
-              if (note.region != null)
-                '选区：${jsonEncode(note.region!.toJson())}',
-              if (resolved.warning != null) '图片说明：${resolved.warning}',
-              '[manjian-note:${_key(note)}]',
-            ].join('\n\n');
-            await client._add({
-              'path': path,
-              'name': AnnotationExportService.filename(caption),
-              'tags': note.tags,
-              'annotation': annotation,
-              'folderId': ?folderId,
-            });
-            imported++;
-            present.add(_key(note));
-          } on EagleApiException catch (error) {
-            failures.add(EagleExportFailure(note.id.value, error.message));
-            processed++;
-            onProgress?.call(processed, notes.length);
+    for (final note in notes) {
+      if (stop()) break;
+      if (note.kind == AnnotationKind.bookmark) {
+        skippedBookmarks++;
+      } else if (present.contains(_key(note))) {
+        alreadyPresent++;
+      } else {
+        try {
+          final resolved = await resolveImage(note);
+          if (stop()) break;
+          final pixels = await cropAnnotationImage(note, resolved);
+          if (stop()) break;
+          await client._assertTarget(target, folderId);
+          if (stop()) break;
+          final source =
+              sourceTitles[note.documentId.value] ?? note.documentId.value;
+          final page =
+              resolved.provenance?['pageIndex'] as int? ?? note.pageIndex;
+          final caption = '$source${page == null ? '' : ' · 第 ${page + 1} 页'}';
+          final sourceLink = NoteSourceLink.fromAnnotation(note).uri.toString();
+          final annotation = [
+            if (note.body.trim().isNotEmpty) note.body,
+            '出处：$caption',
+            '回到原作：$sourceLink',
+            '文档 ID：${note.documentId.value}',
+            '页面 ID：${note.pageId.value}',
+            '笔记 ID：${note.id.value}',
+            if (note.region != null) '选区：${jsonEncode(note.region!.toJson())}',
+            if (resolved.warning != null) '图片说明：${resolved.warning}',
+            '[manjian-note:${_key(note)}]',
+          ].join('\n\n');
+          final name = AnnotationExportService.filename(caption);
+          final id = await client._add(
+            target,
+            png: pixels,
+            name: name,
+            tags: note.tags,
+            annotation: annotation,
+            website: sourceLink,
+            folderId: folderId,
+          );
+          if (!await _waitForImport(
+            target,
+            note,
+            pixels,
+            name: name,
+            id: id,
+            folderId: folderId,
+            isCancelled: stop,
+          )) {
             break;
-          } catch (_) {
-            failures.add(
-              EagleExportFailure(note.id.value, '无法读取或准备这则笔记的截图，文字和原笔记未修改。'),
-            );
           }
+          imported++;
+          present.add(_key(note));
+        } on EagleApiException catch (error) {
+          failures.add(EagleExportFailure(note.id.value, error.message));
+          processed++;
+          onProgress?.call(processed, notes.length);
+          break;
+        } catch (_) {
+          failures.add(
+            EagleExportFailure(note.id.value, '无法读取或准备这则笔记的截图，文字和原笔记未修改。'),
+          );
         }
-        processed++;
-        onProgress?.call(processed, notes.length);
       }
-    } finally {
-      await staging.delete(recursive: true);
+      processed++;
+      onProgress?.call(processed, notes.length);
     }
     return result();
+  }
+
+  Future<bool> _waitForImport(
+    EagleConnection target,
+    Annotation note,
+    Uint8List png, {
+    required String name,
+    String? id,
+    String? folderId,
+    required bool Function() isCancelled,
+  }) async {
+    final header = ByteData.sublistView(png);
+    final width = header.getUint32(16, Endian.big);
+    final height = header.getUint32(20, Endian.big);
+    final key = _key(note);
+    // Eagle sanitizes '%' and entity-like angle brackets in V1 names. A short
+    // prefix avoids its 128-code-unit name truncation while narrowing the scan.
+    final keyword = String.fromCharCodes(
+      name
+          .replaceAll('%', '')
+          .replaceAll('&lt;', '')
+          .replaceAll('&gt;', '')
+          .runes
+          .take(32),
+    );
+    final deadline = DateTime.now().add(confirmationTimeout);
+    while (true) {
+      if (isCancelled()) return false;
+      await client._assertTarget(target, folderId);
+      if (isCancelled()) return false;
+      for (var pageIndex = 0; ; pageIndex++) {
+        final page = await client._items(
+          target,
+          pageIndex,
+          keyword: target.usesModernApi ? null : keyword,
+          annotation: '[manjian-note:$key]',
+          id: id,
+        );
+        if (isCancelled()) return false;
+        for (final item in page) {
+          if (item['isDeleted'] == true) continue;
+          final matchesIdentity = _marker
+              .allMatches(item['annotation'] as String? ?? '')
+              .any((match) => match[1] == key);
+          if (matchesIdentity &&
+              (item['ext'] as String?)?.toLowerCase() == 'png' &&
+              item['width'] == width &&
+              item['height'] == height) {
+            return true;
+          }
+        }
+        if (page.length < 200 || id != null) break;
+      }
+      final remaining = deadline.difference(DateTime.now());
+      if (remaining <= Duration.zero) {
+        throw const EagleApiException(
+          'Eagle 已受理图片，但尚未确认导入完成。已停止后续导入，请在 Eagle 中检查后重试。',
+        );
+      }
+      await Future<void>.delayed(
+        remaining < confirmationInterval ? remaining : confirmationInterval,
+      );
+    }
   }
 }

@@ -41,20 +41,28 @@ void main() {
       expect(result.complete, isTrue);
       final item = server.added.single;
       expect(item['name'], '作品 · 第一卷 · 第 5 页');
-      expect(item['folderId'], 'child');
+      expect(item['folders'], ['child']);
       expect(item['tags'], ['心动', '表情']);
       expect(item['annotation'], contains('想保留这个画面'));
       expect(item['annotation'], contains('文档 ID：document'));
       expect(item['annotation'], contains('页面 ID：stable-page'));
       expect(item['annotation'], contains('选区：'));
       expect(item['annotation'], contains('[manjian-note:'));
-      expect(
-        item['website'],
-        isNull,
-        reason: 'No non-functional external return URI is invented',
-      );
+      final link = Uri.parse(item['website'] as String);
+      expect(link.scheme, 'manjian');
+      expect(link.host, 'note');
+      expect(link.queryParameters, {
+        'v': '1',
+        'document': 'document',
+        'annotation': 'one',
+        'page': 'stable-page',
+      });
+      expect(item['annotation'], contains('回到原作：$link'));
+      expect(server.items.single['url'], link.toString());
       expect(server.dimensions.single, [50, 80]);
-      expect(await File(item['path'] as String).exists(), isFalse);
+      expect(item['path'], isNull, reason: 'No sandbox file path is shared');
+      expect(item['base64'], startsWith('data:image/png;base64,'));
+      expect(server.confirmationReads, 1);
     },
   );
 
@@ -132,7 +140,8 @@ void main() {
       expect(server.added, hasLength(2));
       expect(server.items, hasLength(1));
       for (final item in server.added) {
-        expect(await File(item['path'] as String).exists(), isFalse);
+        expect(item['path'], isNull);
+        expect(item['base64'], startsWith('data:image/png;base64,'));
       }
     },
   );
@@ -191,9 +200,107 @@ void main() {
       );
       expect(result.imported, 1);
       expect(server.requestPaths, contains('/api/library/info'));
+      expect(server.requestPaths, contains('/api/item/addFromURL'));
       expect(server.requestPaths, isNot(contains('/api/v2/item/add')));
+      expect(server.added.single['url'], startsWith('data:image/png;base64,'));
+      final link = Uri.parse(server.added.single['website'] as String);
+      expect(link.queryParameters['document'], 'document');
+      expect(link.queryParameters['annotation'], 'one');
+      expect(link.queryParameters['page'], 'stable-page');
+      expect(server.confirmationReads, 1);
     },
   );
+
+  for (final modern in [true, false]) {
+    test(
+      'new exports follow the current library and deduplicate only within it (modern: $modern)',
+      () async {
+        server.modern = modern;
+        final libraryA = server.libraryPath;
+        final foldersA = server.folders.toList();
+        final targetA = await service.connect();
+        final first = await service.export(
+          annotations: [_note('shared-note')],
+          target: targetA,
+          folderId: 'child',
+        );
+        expect(first.imported, 1);
+        final itemA = Map<String, dynamic>.from(server.items.single);
+
+        // Match the UI: a later export creates a new service, connects to the
+        // library now open in Eagle, and offers only that library's folders.
+        service.close();
+        server.libraryPath = '/tmp/Other.library';
+        server.libraryName = 'Other Library';
+        server.folders
+          ..clear()
+          ..add({'id': 'other-folder', 'name': '另一资料库', 'children': []});
+        service = EagleExportService(
+          resolveImage: _resolveImage,
+          client: EagleClient(
+            baseUri: Uri.parse('http://127.0.0.1:${server.server.port}'),
+          ),
+        );
+        final targetB = await service.connect();
+        expect(targetB.folders.map((folder) => folder.id), ['other-folder']);
+        if (modern) {
+          expect(targetB.libraryPath, '/tmp/Other.library');
+          expect(targetB.libraryName, 'Other Library');
+        }
+        final second = await service.export(
+          annotations: [_note('shared-note')],
+          target: targetB,
+          folderId: 'other-folder',
+        );
+        expect(second.imported, 1);
+        expect(second.alreadyPresent, 0);
+        expect(second.complete, isTrue);
+        expect(server.items, hasLength(1));
+        expect(server.items.single['annotation'], itemA['annotation']);
+        expect(
+          modern
+              ? server.added.last['folders']
+              : [server.added.last['folderId']],
+          ['other-folder'],
+        );
+
+        final repeatedB = await service.export(
+          annotations: [_note('shared-note')],
+          target: targetB,
+        );
+        expect(repeatedB.imported, 0);
+        expect(repeatedB.alreadyPresent, 1);
+
+        service.close();
+        server.libraryPath = libraryA;
+        server.libraryName = 'Test Library';
+        server.folders
+          ..clear()
+          ..addAll(foldersA);
+        service = EagleExportService(
+          resolveImage: _resolveImage,
+          client: EagleClient(
+            baseUri: Uri.parse('http://127.0.0.1:${server.server.port}'),
+          ),
+        );
+        final returnTarget = await service.connect();
+        expect(returnTarget.folders.map((folder) => folder.id), [
+          'parent',
+          'child',
+        ]);
+        final returned = await service.export(
+          annotations: [_note('shared-note')],
+          target: returnTarget,
+          folderId: 'child',
+        );
+        expect(returned.imported, 0);
+        expect(returned.alreadyPresent, 1);
+        expect(returned.complete, isTrue);
+        expect(server.items.single, itemA);
+        expect(server.added, hasLength(2));
+      },
+    );
+  }
 
   test(
     'deduplication reads every page and duplicate input never writes',
@@ -220,7 +327,156 @@ void main() {
       expect(server.added, hasLength(1));
     },
   );
+
+  for (final modern in [true, false]) {
+    test(
+      'waits for the accepted PNG to become visible (modern: $modern)',
+      () async {
+        server.modern = modern;
+        server.visibilityDelayReads = 2;
+        service.close();
+        service = _shortConfirmationService(server);
+        final target = await service.connect();
+        final result = await service.export(
+          annotations: [_note('delayed')],
+          target: target,
+          onProgress: (done, _) {
+            if (done == 1) expect(server.confirmationReads, 3);
+          },
+        );
+        expect(result.imported, 1);
+        expect(result.complete, isTrue);
+        expect(server.confirmationReads, 3);
+        expect(server.added, hasLength(1));
+        expect(server.dimensions.single, [50, 80]);
+        expect(
+          modern
+              ? server.confirmationQueries.last['id']
+              : server.confirmationQueries.last['keyword'],
+          modern ? 'eagle-1' : 'document · 第 5 页',
+        );
+      },
+    );
+
+    test(
+      'acceptance without a persisted item never counts as imported (modern: $modern)',
+      () async {
+        server.modern = modern;
+        server.acknowledgeWithoutImport = true;
+        service.close();
+        service = _shortConfirmationService(server);
+        final target = await service.connect();
+        final result = await service.export(
+          annotations: [_note('unconfirmed'), _note('later')],
+          target: target,
+        );
+        expect(result.imported, 0);
+        expect(result.complete, isFalse);
+        expect(result.failures.single.annotationId, 'unconfirmed');
+        expect(result.failures.single.message, contains('尚未确认'));
+        expect(result.remaining, 1);
+        expect(server.confirmationReads, greaterThan(1));
+        expect(server.added, hasLength(1));
+        expect(server.items, isEmpty);
+      },
+    );
+  }
+
+  test(
+    'cancel during confirmation does not claim the queued item or submit later images',
+    () async {
+      server.visibilityDelayReads = 50;
+      var cancelled = false;
+      server.onConfirmationRead = () => cancelled = true;
+      final target = await service.connect();
+      final result = await service.export(
+        annotations: [_note('queued'), _note('later')],
+        target: target,
+        isCancelled: () => cancelled,
+      );
+      expect(result.cancelled, isTrue);
+      expect(result.imported, 0);
+      expect(result.remaining, 2);
+      expect(result.failures, isEmpty);
+      expect(result.complete, isFalse);
+      expect(server.added, hasLength(1));
+      expect(server.items, isEmpty);
+    },
+  );
+
+  for (final mismatch in ['width', 'annotation', 'ext']) {
+    test('confirmation rejects a mismatched $mismatch', () async {
+      server.alterImportedItem = (item) {
+        switch (mismatch) {
+          case 'width':
+            item['width'] = 1;
+          case 'annotation':
+            item['annotation'] = 'No matching source marker';
+          case 'ext':
+            item['ext'] = 'jpg';
+        }
+      };
+      service.close();
+      service = _shortConfirmationService(server);
+      final target = await service.connect();
+      final result = await service.export(
+        annotations: [_note('mismatch')],
+        target: target,
+      );
+      expect(result.imported, 0);
+      expect(result.complete, isFalse);
+      expect(result.failures.single.message, contains('尚未确认'));
+      expect(server.added, hasLength(1));
+    });
+  }
+
+  test(
+    'legacy pagination uses page indexes for confirmation and deduplication',
+    () async {
+      server.modern = false;
+      server.items.addAll([
+        for (var i = 0; i < 200; i++)
+          {
+            'id': 'unrelated-$i',
+            'name': 'document · 第 5 页',
+            'annotation': 'Other note',
+            'ext': 'png',
+            'isDeleted': false,
+          },
+      ]);
+      final target = await service.connect();
+      final first = await service.export(
+        annotations: [_note('legacy-page')],
+        target: target,
+      );
+      expect(first.imported, 1);
+      expect(first.complete, isTrue);
+      expect(server.confirmationQueries.map((query) => query['offset']), [
+        '0',
+        '1',
+      ]);
+      final repeated = await service.export(
+        annotations: [_note('legacy-page')],
+        target: target,
+      );
+      expect(repeated.imported, 0);
+      expect(repeated.alreadyPresent, 1);
+      expect(server.offsets, contains(1));
+      expect(server.offsets, isNot(contains(200)));
+      expect(server.added, hasLength(1));
+    },
+  );
 }
+
+EagleExportService _shortConfirmationService(_EagleServer server) =>
+    EagleExportService(
+      resolveImage: _resolveImage,
+      client: EagleClient(
+        baseUri: Uri.parse('http://127.0.0.1:${server.server.port}'),
+      ),
+      confirmationTimeout: const Duration(milliseconds: 100),
+      confirmationInterval: const Duration(milliseconds: 2),
+    );
 
 Annotation _note(String id) => Annotation(
   id: id,
@@ -247,13 +503,23 @@ class _EagleServer {
   _EagleServer(this.server);
   final HttpServer server;
   final added = <Map<String, dynamic>>[];
-  final items = <Map<String, dynamic>>[];
+  final _libraryItems = <String, List<Map<String, dynamic>>>{};
+  List<Map<String, dynamic>> get items =>
+      _libraryItems.putIfAbsent(libraryPath, () => []);
   final dimensions = <List<int>>[];
   final offsets = <int>[];
   final requestPaths = <String>[];
+  final _pending = <_PendingImport>[];
   bool modern = true;
   int? failOnAdd;
+  bool acknowledgeWithoutImport = false;
+  int visibilityDelayReads = 0;
+  int confirmationReads = 0;
+  final confirmationQueries = <Map<String, String>>[];
+  void Function()? onConfirmationRead;
+  void Function(Map<String, dynamic>)? alterImportedItem;
   String libraryPath = '/tmp/Test.library';
+  String libraryName = 'Test Library';
   final folders = [
     {
       'id': 'parent',
@@ -289,7 +555,7 @@ class _EagleServer {
           response = {
             'status': 'success',
             'data': {
-              'name': 'Test Library',
+              'name': libraryName,
               'path': libraryPath,
               'folders': folders,
             },
@@ -301,34 +567,105 @@ class _EagleServer {
           'data': {'folders': folders},
         };
       case '/api/item/list':
+      case '/api/v2/item/get':
+        final modernRequest = request.uri.path == '/api/v2/item/get';
         expect(request.uri.queryParameters['ext'], 'png');
         final offset = int.parse(request.uri.queryParameters['offset']!);
         offsets.add(offset);
+        final id = request.uri.queryParameters['id'];
+        final annotation = request.uri.queryParameters['annotation'];
+        final keyword = request.uri.queryParameters['keyword'];
+        if (id != null || annotation != null || keyword != null) {
+          confirmationReads++;
+          confirmationQueries.add(request.uri.queryParameters);
+          for (final pending in _pending.toList()) {
+            if (pending.libraryPath != libraryPath) continue;
+            if (pending.remainingReads == 0) {
+              items.add(pending.item);
+              _pending.remove(pending);
+            } else {
+              pending.remainingReads--;
+            }
+          }
+          onConfirmationRead?.call();
+        }
+        final matching = items.where((item) {
+          // Eagle's V2 handler returns an ID lookup before other filters.
+          if (id != null) return item['id'] == id && item['isDeleted'] != true;
+          if (annotation != null &&
+              !(item['annotation'] as String).contains(annotation)) {
+            return false;
+          }
+          if (keyword != null &&
+              !keyword
+                  .split(',')
+                  .every((value) => (item['name'] as String).contains(value))) {
+            return false;
+          }
+          return item['isDeleted'] != true;
+        }).toList();
+        final page = matching
+            .skip(modernRequest ? offset : offset * 200)
+            .take(200)
+            .toList();
         response = {
           'status': 'success',
-          'data': items.skip(offset).take(200).toList(),
+          'data': modernRequest
+              ? {
+                  'data': page,
+                  'total': matching.length,
+                  'offset': offset,
+                  'limit': 200,
+                }
+              : page,
         };
-      case '/api/item/addFromPath':
+      case '/api/item/addFromURL':
+      case '/api/v2/item/add':
         expect(request.method, 'POST');
         expect(request.headers.contentType?.mimeType, 'application/json');
         final data = Map<String, dynamic>.from(
           jsonDecode(await utf8.decoder.bind(request).join()) as Map,
         );
         added.add(data);
+        expect(
+          data['path'],
+          isNull,
+          reason: 'Eagle must receive the PNG itself',
+        );
+        final uri = (data['base64'] ?? data['url']) as String;
+        expect(uri, startsWith('data:image/png;base64,'));
         final decoded = image.decodePng(
-          await File(data['path'] as String).readAsBytes(),
+          base64Decode(uri.substring(uri.indexOf(',') + 1)),
         )!;
         dimensions.add([decoded.width, decoded.height]);
+        final id = 'eagle-${added.length}';
         if (added.length == failOnAdd) {
           response = {'status': 'error', 'message': 'test rejection'};
         } else {
-          items.add({
+          final item = <String, dynamic>{
             ...data,
-            'id': 'eagle-${added.length}',
+            // Eagle exposes the imported website as the item's source URL.
+            'url': data['website'] ?? '',
+            'id': id,
             'ext': 'png',
+            'width': decoded.width,
+            'height': decoded.height,
             'isDeleted': false,
-          });
-          response = {'status': 'success'};
+          };
+          alterImportedItem?.call(item);
+          if (!acknowledgeWithoutImport) {
+            if (visibilityDelayReads == 0) {
+              items.add(item);
+            } else {
+              _pending.add(
+                _PendingImport(libraryPath, item, visibilityDelayReads),
+              );
+            }
+          }
+          response = {
+            'status': 'success',
+            if (request.uri.path == '/api/v2/item/add') 'data': {'id': id},
+          };
         }
       default:
         request.response.statusCode = 404;
@@ -338,4 +675,11 @@ class _EagleServer {
     request.response.write(jsonEncode(response));
     await request.response.close();
   }
+}
+
+class _PendingImport {
+  _PendingImport(this.libraryPath, this.item, this.remainingReads);
+  final String libraryPath;
+  final Map<String, dynamic> item;
+  int remainingReads;
 }

@@ -25,6 +25,8 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import '../reader/reader_launcher.dart';
 import '../notes/notes_gallery.dart';
+import '../notes/note_source_link.dart';
+import '../notes/note_source_links.dart';
 import '../backup/backup_sheet.dart';
 import '../backup/library_backup.dart';
 import '../reader/reader_preferences_store.dart';
@@ -100,6 +102,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ));
 
   static const _menu = MethodChannel('comicnotes/menu');
+  late final _sourceLinks = NoteSourceLinks(onOpen: _openSourceUrl);
+  int _sourceRequest = 0;
   @override
   void initState() {
     super.initState();
@@ -112,6 +116,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await _importCbz();
       }
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _sourceLinks.start();
+    });
   }
 
   void _refreshPreparation() {
@@ -120,6 +127,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   void dispose() {
+    _sourceLinks.dispose();
     _menu.setMethodCallHandler(null);
     widget.preparations?.removeListener(_refreshPreparation);
     widget.sources?.discovery?.removeListener(_refreshPreparation);
@@ -746,6 +754,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _openEntry(
     LibraryEntry entry, {
     Annotation? targetAnnotation,
+    PageId? targetPageId,
+    bool lookupOnly = false,
   }) async {
     final navigation = ++_navigation;
     await ReaderLauncher(
@@ -758,6 +768,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       context,
       entry.document.id,
       targetAnnotation: targetAnnotation,
+      targetPageId: targetPageId,
+      lookupOnly: lookupOnly,
       isCurrent: () => mounted && navigation == _navigation,
       onLoading: (loading) {
         if (mounted && navigation == _navigation) {
@@ -766,6 +778,60 @@ class _LibraryScreenState extends State<LibraryScreen> {
       },
     );
     if (mounted) setState(() {});
+  }
+
+  Future<void> _openSourceUrl(String raw) async {
+    final request = ++_sourceRequest;
+    late NoteSourceLink link;
+    try {
+      link = NoteSourceLink.parse(raw);
+    } on FormatException {
+      _showMessage('无法打开这个来源链接。请从 Eagle 重新点击来源。');
+      return;
+    }
+    final entry = _catalog.entries
+        .where((entry) => entry.document.id == link.documentId)
+        .firstOrNull;
+    if (entry == null) {
+      _showMessage('这份原作不在当前漫笺资料库中。已导入 Eagle 的图片仍可查看。');
+      return;
+    }
+    final note = widget.annotationStore
+        .query(AnnotationQuery(annotationIds: [link.annotationId], limit: 1))
+        .firstOrNull;
+    if (note != null &&
+        (note.documentId != link.documentId || note.pageId != link.pageId)) {
+      _showMessage('来源链接与当前笔记不一致，未跳转到其他页面。');
+      return;
+    }
+    if (!(await _notesKey.currentState?.confirmLeave() ?? true) ||
+        !mounted ||
+        request != _sourceRequest) {
+      return;
+    }
+    final navigator = Navigator.of(context);
+    final homeRoute = ModalRoute.of(context);
+    if (homeRoute?.isCurrent == false) {
+      if (!await navigator.maybePop() ||
+          !mounted ||
+          request != _sourceRequest) {
+        if (mounted) _showMessage('请先保存并关闭当前编辑区，再点击来源链接。');
+        return;
+      }
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || request != _sourceRequest) return;
+      if (homeRoute?.isCurrent == false) {
+        _showMessage('请先保存并关闭当前编辑区，再点击来源链接。');
+        return;
+      }
+    }
+    if (!mounted || request != _sourceRequest) return;
+    await _openEntry(
+      entry,
+      targetAnnotation: note,
+      targetPageId: link.pageId,
+      lookupOnly: true,
+    );
   }
 
   void _showMessage(String message) {

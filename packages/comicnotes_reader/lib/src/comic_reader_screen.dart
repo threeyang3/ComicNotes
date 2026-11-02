@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 
 import 'annotation_canvas.dart';
@@ -20,6 +21,9 @@ class ComicReaderScreen extends StatefulWidget {
     super.key,
     required this.document,
     this.initialPage = 0,
+    this.sourceAnnotation,
+    this.lookupOnly = false,
+    this.onContinueReading,
     this.title,
     this.subtitle,
     this.onPageChanged,
@@ -45,6 +49,9 @@ class ComicReaderScreen extends StatefulWidget {
   final String? title;
   final String? subtitle;
   final int initialPage;
+  final Annotation? sourceAnnotation;
+  final bool lookupOnly;
+  final ValueChanged<int>? onContinueReading;
   final ValueChanged<int>? onPageChanged;
   final List<Annotation> annotations;
   final Future<Annotation?> Function(
@@ -92,7 +99,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     super.initState();
     _applyPreferences(widget.preferences);
     _pageCache.focus(_pagesFor(_page));
-    if (_layout == ReaderLayout.continuous && _page > 0) {
+    if (_layout == ReaderLayout.continuous && _page > 0 && !_sourceCentered) {
       final initialPage = _page;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_jumpContinuousToPage(initialPage, 0));
@@ -110,6 +117,33 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   Annotation? _draft;
   bool _savingCapture = false;
   bool _allowClose = false;
+  late bool _lookupOnly = widget.lookupOnly;
+  bool _sourceHighlightVisible = true;
+  bool _sourceHighlightStarted = false;
+  bool _sourcePageWidthKnown = false;
+  Timer? _sourceHighlightTimer;
+  final _sourceRegionKey = GlobalKey();
+  final _sourceCenterKey = GlobalKey();
+  late int _continuousOrigin = widget.initialPage.clamp(
+    0,
+    widget.document.pageCount - 1,
+  );
+  bool get _sourceCentered =>
+      widget.sourceAnnotation != null || widget.lookupOnly;
+
+  void _continueReading() {
+    setState(() => _lookupOnly = false);
+    if (widget.onContinueReading case final callback?) {
+      callback(_page);
+    } else {
+      widget.onPageChanged?.call(_page);
+    }
+    _focusNode.requestFocus();
+  }
+
+  void _reportPage(int page) {
+    if (!_lookupOnly) widget.onPageChanged?.call(page);
+  }
 
   Future<void> _capture(
     int pageIndex,
@@ -864,15 +898,24 @@ F  专注模式    Esc  恢复工具栏
       _zoomScale = 1;
       _splitHalf = initialSplitHalf;
       _currentPageIsWide = false;
+      if (_layout == ReaderLayout.continuous && _sourceCentered)
+        _continuousOrigin = page;
     });
     if (_pageController.hasClients) {
       _pageController.jumpToPage(_positionForPage(page));
     }
     if (_layout == ReaderLayout.continuous) {
-      unawaited(_jumpContinuousToPage(page, previousPage));
+      if (_sourceCentered) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _continuousController.hasClients)
+            _continuousController.jumpTo(0);
+        });
+      } else {
+        unawaited(_jumpContinuousToPage(page, previousPage));
+      }
     }
     _pageCache.focus(_pagesFor(page), backwards: page < previousPage);
-    widget.onPageChanged?.call(page);
+    _reportPage(page);
   }
 
   void _moveSpread(int delta) {
@@ -1008,6 +1051,7 @@ F  专注模式    Esc  恢复工具栏
 
   @override
   void dispose() {
+    _sourceHighlightTimer?.cancel();
     _transform.dispose();
     _focusNode.dispose();
     _pageController.dispose();
@@ -1308,6 +1352,27 @@ F  专注模式    Esc  恢复工具栏
               children: [
                 Column(
                   children: [
+                    if (_lookupOnly)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 4,
+                        ),
+                        child: Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                '查阅笔记出处 · 暂不更新阅读进度',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: _continueReading,
+                              child: const Text('继续阅读'),
+                            ),
+                          ],
+                        ),
+                      ),
                     if (_annotationMode)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
@@ -1337,35 +1402,7 @@ F  专注模式    Esc  恢复工具栏
                                   }
                                   return false;
                                 },
-                                child: ListView.builder(
-                                  controller: _continuousController,
-                                  physics: _zoomScale > 1.01
-                                      ? const NeverScrollableScrollPhysics()
-                                      : null,
-                                  itemCount: widget.document.pages.length,
-                                  itemBuilder: (context, index) => KeyedSubtree(
-                                    key: _continuousPageKeys[index],
-                                    child: FutureBuilder<Uint8List>(
-                                      future: _bytesForPage(index),
-                                      builder: (context, pageSnapshot) {
-                                        if (!pageSnapshot.hasData) {
-                                          return const SizedBox(
-                                            height: 240,
-                                            child: Center(
-                                              child:
-                                                  CircularProgressIndicator(),
-                                            ),
-                                          );
-                                        }
-                                        return _continuousPage(
-                                          index,
-                                          pageSnapshot.data!,
-                                          pageRegions,
-                                        );
-                                      },
-                                    ),
-                                  ),
-                                ),
+                                child: _continuousPages(pageRegions),
                               );
                             }
                             return PageView.builder(
@@ -1510,29 +1547,28 @@ F  专注模式    Esc  恢复工具栏
 
   PageId _pageIdAt(int pageIndex) => widget.document.pageAt(pageIndex).id;
 
-  void _ensureContinuousPageVisible(BuildContext pageContext) {
-    Scrollable.ensureVisible(
-      pageContext,
-      alignment: .04,
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOut,
-    );
-  }
+  Future<void> _ensureContinuousPageVisible(BuildContext pageContext) =>
+      Scrollable.ensureVisible(
+        pageContext,
+        alignment: .04,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+      );
 
   Future<void> _jumpContinuousToPage(int page, int previousPage) async {
-    final direction = page.compareTo(previousPage);
+    final direction = page < previousPage ? -1 : 1;
     for (var attempt = 0; attempt <= widget.document.pages.length; attempt++) {
       if (!mounted || !_continuousController.hasClients) return;
       final targetContext = _continuousPageKeys[page].currentContext;
       if (targetContext != null) {
-        _ensureContinuousPageVisible(targetContext);
+        await _ensureContinuousPageVisible(targetContext);
         return;
       }
       final position = _continuousController.position;
       final target =
           (_continuousController.offset +
                   direction * position.viewportDimension * .8)
-              .clamp(0.0, position.maxScrollExtent)
+              .clamp(position.minScrollExtent, position.maxScrollExtent)
               .toDouble();
       if (target != _continuousController.offset) {
         await _continuousController.animateTo(
@@ -1543,6 +1579,91 @@ F  专注模式    Esc  恢复工具栏
       }
       await WidgetsBinding.instance.endOfFrame;
     }
+  }
+
+  Future<void> _revealSourceRegion() async {
+    if (_sourceRegionKey.currentContext case final target? when mounted) {
+      await Scrollable.ensureVisible(
+        target,
+        alignment: .25,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  void _startSourceHighlightTimer() {
+    if (!mounted || _sourceHighlightTimer != null || !_sourceHighlightStarted)
+      return;
+    _sourceHighlightTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _sourceHighlightVisible = false);
+    });
+  }
+
+  Widget _sourceHighlight(int page, {bool split = false}) {
+    final note = widget.sourceAnnotation;
+    final region = note?.region;
+    final activeSplit =
+        split &&
+        _splitWidePages &&
+        !_usesSpreads &&
+        _layout != ReaderLayout.continuous;
+    if (activeSplit && !_sourcePageWidthKnown) return const SizedBox.shrink();
+    if (!_sourceHighlightVisible ||
+        note == null ||
+        region == null ||
+        note.documentId != widget.document.id ||
+        !_annotationMatchesPage(note, page)) {
+      return const SizedBox.shrink();
+    }
+    final regions = activeSplit ? _displayRegions([region]) : [region];
+    if (regions.isEmpty) return const SizedBox.shrink();
+    final visible = regions.first;
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            if (!_sourceHighlightStarted &&
+                constraints.maxWidth > 0 &&
+                constraints.maxHeight > 0) {
+              _sourceHighlightStarted = true;
+              _startSourceHighlightTimer();
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                if (_layout == ReaderLayout.continuous) {
+                  unawaited(_revealSourceRegion());
+                }
+              });
+            }
+            return Stack(
+              children: [
+                Positioned(
+                  left: constraints.maxWidth * visible.left,
+                  top: constraints.maxHeight * visible.top,
+                  width: constraints.maxWidth * (visible.right - visible.left),
+                  height:
+                      constraints.maxHeight * (visible.bottom - visible.top),
+                  child: Semantics(
+                    key: const ValueKey('source-region-highlight'),
+                    label: '笔记来源选区',
+                    child: DecoratedBox(
+                      key: _sourceRegionKey,
+                      decoration: BoxDecoration(
+                        color: const Color(0xffffc54b).withValues(alpha: .22),
+                        border: Border.all(
+                          color: const Color(0xffffc54b),
+                          width: 3,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
   }
 
   String get _pageLabel {
@@ -1585,7 +1706,7 @@ F  专注模式    Esc  恢复工具栏
       _page = closestPage;
     });
     _pageCache.focus([closestPage], backwards: backwards);
-    widget.onPageChanged?.call(closestPage);
+    _reportPage(closestPage);
   }
 
   Widget _pageStrip(
@@ -1614,6 +1735,7 @@ F  专注模式    Esc  恢复工具栏
                       _capture(pages[index], _regionOnSourcePage(region)),
                 ),
               ),
+              _sourceHighlight(pages[index], split: true),
             ],
           ),
         ),
@@ -1656,10 +1778,23 @@ F  专注模式    Esc  恢复工具栏
 
   void _onPageWidthDetected(int page, bool isWide) {
     if (!mounted || page != _page || _layout == ReaderLayout.continuous) return;
-    if (_currentPageIsWide == isWide) return;
+    final source = widget.sourceAnnotation;
+    final sourcePage = source != null && _annotationMatchesPage(source, page);
+    final firstSourceDetection = sourcePage && !_sourcePageWidthKnown;
+    if (_currentPageIsWide == isWide && !firstSourceDetection) return;
     setState(() {
       _currentPageIsWide = isWide;
+      if (sourcePage) _sourcePageWidthKnown = true;
       if (!isWide) _splitHalf = 0;
+      if (source case final source?
+          when isWide && firstSourceDetection && source.region != null) {
+        final sourceIsLeft =
+            (source.region!.left + source.region!.right) / 2 < .5;
+        final firstIsLeft =
+            (_direction == ComicReadingDirection.leftToRight) !=
+            _swapSplitHalves;
+        _splitHalf = sourceIsLeft == firstIsLeft ? 0 : 1;
+      }
     });
   }
 
@@ -1687,6 +1822,67 @@ F  专注模式    Esc  恢复工具栏
     );
   }
 
+  Widget _continuousPages(Map<int, List<NormalizedRect>> pageRegions) {
+    final physics = _zoomScale > 1.01
+        ? const NeverScrollableScrollPhysics()
+        : null;
+    if (!_sourceCentered) {
+      return ListView.builder(
+        controller: _continuousController,
+        physics: physics,
+        itemCount: widget.document.pageCount,
+        itemBuilder: (_, index) => _continuousItem(index, pageRegions),
+      );
+    }
+    // Anchor source lookups at their stable page. Earlier pages grow upward,
+    // so resolving a long page does not move the requested source out of view.
+    final origin = _continuousOrigin;
+    return CustomScrollView(
+      controller: _continuousController,
+      physics: physics,
+      scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+      center: _sourceCenterKey,
+      slivers: [
+        if (origin > 0)
+          SliverList(
+            delegate: SliverChildBuilderDelegate(
+              (_, index) => _continuousItem(origin - index - 1, pageRegions),
+              childCount: origin,
+            ),
+          ),
+        SliverList(
+          key: _sourceCenterKey,
+          delegate: SliverChildBuilderDelegate(
+            (_, index) => _continuousItem(origin + index, pageRegions),
+            childCount: widget.document.pageCount - origin,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _continuousItem(
+    int index,
+    Map<int, List<NormalizedRect>> pageRegions,
+  ) => KeyedSubtree(
+    key: _continuousPageKeys[index],
+    child: FutureBuilder<Uint8List>(
+      future: _bytesForPage(index),
+      builder: (context, snapshot) {
+        if (!snapshot.hasData)
+          return SizedBox(
+            height: 240,
+            child: Center(
+              child: snapshot.hasError
+                  ? Text(_pageError(snapshot.error))
+                  : const CircularProgressIndicator(),
+            ),
+          );
+        return _continuousPage(index, snapshot.data!, pageRegions);
+      },
+    ),
+  );
+
   Widget _continuousPage(
     int page,
     Uint8List bytes,
@@ -1712,6 +1908,7 @@ F  专注模式    Esc  恢复工具栏
                 onRegionCreated: (region) => _capture(page, region),
               ),
             ),
+            _sourceHighlight(page),
           ],
         ),
       ),

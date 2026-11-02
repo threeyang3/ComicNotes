@@ -45,6 +45,13 @@ class MainFlutterWindow: NSWindow, ASWebAuthenticationPresentationContextProvidi
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    let sourceLinksChannel = FlutterMethodChannel(name: "comicnotes/source-links", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    AppDelegate.sourceLinks.bind { url in sourceLinksChannel.invokeMethod("open", arguments: url) }
+    sourceLinksChannel.setMethodCallHandler { call, result in
+      if call.method == "ready" { result(AppDelegate.sourceLinks.ready()) }
+      else if call.method == "pause" { AppDelegate.sourceLinks.pause(); result(nil) }
+      else { result(FlutterMethodNotImplemented) }
+    }
     let glassRegistrar = flutterViewController.registrar(forPlugin: "ManjianNativeGlass")
     glassRegistrar.register(ManjianGlassFactory(messenger: glassRegistrar.messenger), withId: "comicnotes/native-glass")
     let glassChannel = FlutterMethodChannel(name: "comicnotes/native-glass", binaryMessenger: glassRegistrar.messenger)
