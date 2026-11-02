@@ -4,6 +4,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'account_model.dart';
 
+enum _AccountProvider {
+  baidu('baidu', '百度网盘'),
+  p115('115', '115网盘');
+
+  const _AccountProvider(this.id, this.label);
+  final String id, label;
+}
+
+const _p115Status = '接入准备中';
+const _p115Notice = '115 登录、目录浏览和在线阅读尚未接通。完成开放平台应用审核后，可继续配置接入。';
+const _p115Steps = [
+  '在115开放平台申请开发者资格。',
+  '创建用于漫画浏览和阅读的应用，提交审核。',
+  '取得审核通过的 App ID，并确认文件浏览和读取所需权限。',
+];
+const _p115Platform = 'https://open.115.com/';
+const _p115Docs = 'https://open.115.com/developer-doc';
+
 class AccountSheet extends StatefulWidget {
   const AccountSheet({super.key, required this.model});
   final AccountModel model;
@@ -14,6 +32,18 @@ class AccountSheet extends StatefulWidget {
 class _AccountSheetState extends State<AccountSheet> {
   Timer? _ticker;
   String? _copiedCode;
+  String _feedback = '';
+  _AccountProvider _provider = _AccountProvider.baidu;
+
+  Future<void> _copySetupLink(String url) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: url));
+      if (mounted) setState(() => _feedback = '已复制链接');
+    } catch (_) {
+      if (mounted) setState(() => _feedback = '复制失败，请选中链接手动复制。');
+    }
+  }
+
   Future<void> _copyCode(AuthorizationDisplay auth) async {
     try {
       await Clipboard.setData(ClipboardData(text: auth.code));
@@ -60,205 +90,246 @@ class _AccountSheetState extends State<AccountSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Row(
-                children: [
-                  Icon(Icons.cloud_outlined, size: 28),
-                  SizedBox(width: 12),
-                  Text(
-                    '百度网盘',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
-                  ),
+              DropdownButtonFormField<_AccountProvider>(
+                initialValue: _provider,
+                decoration: const InputDecoration(labelText: '网盘'),
+                items: [
+                  for (final provider in _AccountProvider.values)
+                    DropdownMenuItem(
+                      value: provider,
+                      child: Text(provider.label),
+                    ),
                 ],
+                onChanged: (provider) {
+                  if (provider == null || provider == _provider) return;
+                  if (m.authorizing) m.cancel();
+                  setState(() {
+                    _provider = provider;
+                    _feedback = '';
+                  });
+                },
               ),
-              const SizedBox(height: 12),
-              Text(m.status, style: const TextStyle(fontSize: 15)),
-              const SizedBox(height: 6),
-              if (!m.canAuthorize)
-                Text(m.mode, style: Theme.of(context).textTheme.bodySmall),
-              if (!m.canAuthorize)
-                Padding(
-                  padding: EdgeInsets.only(top: 8),
-                  child: Text(m.configurationHelp),
+              const SizedBox(height: 16),
+              if (_provider == _AccountProvider.p115) ...[
+                Text(
+                  _p115Status,
+                  style: Theme.of(context).textTheme.titleMedium,
                 ),
-              if (m.busy && auth == null)
-                const Padding(
-                  padding: EdgeInsets.only(top: 12),
-                  child: LinearProgressIndicator(),
-                ),
-              if (auth != null) ...[
-                const SizedBox(height: 12),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(12),
+                const SizedBox(height: 8),
+                const Text(_p115Notice),
+                const SizedBox(height: 16),
+                Text('接入步骤', style: Theme.of(context).textTheme.titleSmall),
+                for (var i = 0; i < _p115Steps.length; i++)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text('${i + 1}. ${_p115Steps[i]}'),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('用手机扫描二维码，在百度页面确认授权。漫笺会自动完成连接。'),
-                      const SizedBox(height: 12),
-                      if (!expired && m.authorizationQr != null)
-                        Center(
-                          child: ColoredBox(
-                            color: Colors.white,
-                            child: Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Image.memory(
-                                m.authorizationQr!,
-                                width: 200,
-                                height: 200,
-                                filterQuality: FilterQuality.none,
-                                errorBuilder: (_, _, _) => const Text(
-                                  '二维码加载失败，请使用网页授权。',
-                                  style: TextStyle(color: Colors.black),
+                const SizedBox(height: 16),
+                const SelectableText(_p115Platform),
+                TextButton(
+                  onPressed: () => _copySetupLink(_p115Platform),
+                  child: const Text('复制开放平台地址'),
+                ),
+                const SelectableText(_p115Docs),
+                const Text('开放文档可能需要登录后查看。'),
+                TextButton(
+                  onPressed: () => _copySetupLink(_p115Docs),
+                  child: const Text('复制开放文档地址'),
+                ),
+                if (_feedback.isNotEmpty) Text(_feedback),
+              ] else ...[
+                Text(m.status, style: const TextStyle(fontSize: 15)),
+                const SizedBox(height: 6),
+                if (!m.canAuthorize)
+                  Text(m.mode, style: Theme.of(context).textTheme.bodySmall),
+                if (!m.canAuthorize)
+                  Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: Text(m.configurationHelp),
+                  ),
+                if (m.busy && auth == null)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 12),
+                    child: LinearProgressIndicator(),
+                  ),
+                if (auth != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('用手机扫描二维码，在百度页面确认授权。漫笺会自动完成连接。'),
+                        const SizedBox(height: 12),
+                        if (!expired && m.authorizationQr != null)
+                          Center(
+                            child: ColoredBox(
+                              color: Colors.white,
+                              child: Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Image.memory(
+                                  m.authorizationQr!,
+                                  width: 200,
+                                  height: 200,
+                                  filterQuality: FilterQuality.none,
+                                  errorBuilder: (_, _, _) => const Text(
+                                    '二维码加载失败，请使用网页授权。',
+                                    style: TextStyle(color: Colors.black),
+                                  ),
                                 ),
                               ),
                             ),
+                          )
+                        else
+                          Text(expired ? '二维码已过期，请重新登录。' : m.qrStatus),
+                        const SizedBox(height: 12),
+                        SelectableText(
+                          '授权码：${auth.code}',
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 1,
                           ),
-                        )
-                      else
-                        Text(expired ? '二维码已过期，请重新登录。' : m.qrStatus),
-                      const SizedBox(height: 12),
-                      SelectableText(
-                        '授权码：${auth.code}',
-                        style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 1,
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        expired
-                            ? '授权码已过期，请重新连接。'
-                            : '剩余 ${remaining ~/ 60} 分 ${remaining % 60} 秒 · 正在等待授权',
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          FilledButton(
-                            onPressed: expired ? null : m.openBrowser,
-                            child: const Text('使用网页授权'),
-                          ),
-                          TextButton.icon(
-                            onPressed: expired ? null : () => _copyCode(auth),
-                            icon: Icon(
-                              _copiedCode == auth.code
-                                  ? Icons.check
-                                  : Icons.copy,
-                              size: 16,
+                        const SizedBox(height: 8),
+                        Text(
+                          expired
+                              ? '授权码已过期，请重新连接。'
+                              : '剩余 ${remaining ~/ 60} 分 ${remaining % 60} 秒 · 正在等待授权',
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            FilledButton(
+                              onPressed: expired ? null : m.openBrowser,
+                              child: const Text('使用网页授权'),
                             ),
-                            label: Text(
-                              _copiedCode == auth.code ? '已复制授权码' : '复制授权码',
+                            TextButton.icon(
+                              onPressed: expired ? null : () => _copyCode(auth),
+                              icon: Icon(
+                                _copiedCode == auth.code
+                                    ? Icons.check
+                                    : Icons.copy,
+                                size: 16,
+                              ),
+                              label: Text(
+                                _copiedCode == auth.code ? '已复制授权码' : '复制授权码',
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      SelectableText(
-                        auth.url.toString(),
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        SelectableText(
+                          auth.url.toString(),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
-              const SizedBox(height: 12),
-              for (final row in m.rows)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          CircleAvatar(
-                            radius: 24,
-                            child: row.avatarUrl == null
-                                ? const Icon(Icons.person_outline)
-                                : ClipOval(
-                                    child: Image.network(
-                                      row.avatarUrl.toString(),
-                                      width: 48,
-                                      height: 48,
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, _, _) =>
-                                          const Icon(Icons.person_outline),
+                ],
+                const SizedBox(height: 12),
+                for (final row in m.rows)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 24,
+                              child: row.avatarUrl == null
+                                  ? const Icon(Icons.person_outline)
+                                  : ClipOval(
+                                      child: Image.network(
+                                        row.avatarUrl.toString(),
+                                        width: 48,
+                                        height: 48,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (_, _, _) =>
+                                            const Icon(Icons.person_outline),
+                                      ),
                                     ),
-                                  ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  row.name,
-                                  style: Theme.of(
-                                    context,
-                                  ).textTheme.titleMedium,
-                                ),
-                                if (row.accountId != null)
-                                  SelectableText(
-                                    '百度账号 ID：${row.accountId}',
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    row.name,
                                     style: Theme.of(
                                       context,
-                                    ).textTheme.bodySmall,
+                                    ).textTheme.titleMedium,
                                   ),
-                              ],
+                                  if (row.accountId != null)
+                                    SelectableText(
+                                      '百度账号 ID：${row.accountId}',
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodySmall,
+                                    ),
+                                ],
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        row.status,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          OutlinedButton(
-                            onPressed: m.canAuthorize && !m.busy
-                                ? () => m.connect(sourceId: row.id)
-                                : null,
-                            child: const Text('重新授权'),
-                          ),
-                          TextButton(
-                            onPressed: m.busy
-                                ? null
-                                : () => m.disconnect(row.id),
-                            child: const Text('断开'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              const Text('本地断开会保留漫画、进度和笔记，停止此账号的远程访问。不会撤销百度端授权。'),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  FilledButton(
-                    onPressed: m.canAuthorize && !m.busy ? m.connect : null,
-                    child: Text(m.rows.isEmpty ? '登录百度网盘' : '添加其他账号'),
-                  ),
-                  if (m.authorizing)
-                    TextButton(onPressed: m.cancel, child: const Text('取消授权')),
-                  if (m.needsRecovery)
-                    TextButton(
-                      onPressed: m.busy ? null : m.retry,
-                      child: Text(m.recoveryLabel),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          row.status,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            OutlinedButton(
+                              onPressed: m.canAuthorize && !m.busy
+                                  ? () => m.connect(sourceId: row.id)
+                                  : null,
+                              child: const Text('重新授权'),
+                            ),
+                            TextButton(
+                              onPressed: m.busy
+                                  ? null
+                                  : () => m.disconnect(row.id),
+                              child: const Text('断开'),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
-                ],
-              ),
+                  ),
+                const Text('本地断开会保留漫画、进度和笔记，停止此账号的远程访问。不会撤销百度端授权。'),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton(
+                      onPressed: m.canAuthorize && !m.busy ? m.connect : null,
+                      child: Text(m.rows.isEmpty ? '登录百度网盘' : '添加其他账号'),
+                    ),
+                    if (m.authorizing)
+                      TextButton(
+                        onPressed: m.cancel,
+                        child: const Text('取消授权'),
+                      ),
+                    if (m.needsRecovery)
+                      TextButton(
+                        onPressed: m.busy ? null : m.retry,
+                        child: Text(m.recoveryLabel),
+                      ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -282,12 +353,39 @@ Future<void> showAccountPanel(BuildContext context, AccountModel model) async {
     return;
   }
   String feedback = '';
+  var provider = _AccountProvider.baidu;
   late CNNativePanel panel;
   List<Map<String, Object?>> content() {
+    final selector = <String, Object?>{
+      'type': 'choice',
+      'id': 'provider',
+      'label': '网盘',
+      'value': provider.id,
+      'options': [
+        for (final item in _AccountProvider.values)
+          {'value': item.id, 'label': item.label},
+      ],
+    };
+    if (provider == _AccountProvider.p115) {
+      return [
+        selector,
+        {'type': 'heading', 'label': _p115Status},
+        {'label': _p115Notice},
+        {'type': 'heading', 'label': '接入步骤'},
+        for (var i = 0; i < _p115Steps.length; i++)
+          {'label': '${i + 1}. ${_p115Steps[i]}'},
+        {'label': _p115Platform},
+        {'type': 'button', 'id': '115:platform', 'label': '复制开放平台地址'},
+        {'label': _p115Docs},
+        {'label': '开放文档可能需要登录后查看。'},
+        {'type': 'button', 'id': '115:docs', 'label': '复制开放文档地址'},
+        if (feedback.isNotEmpty) {'label': feedback},
+      ];
+    }
     final auth = model.authorization;
     final active = auth != null && auth.deadline.isAfter(DateTime.now());
     return [
-      {'type': 'heading', 'label': '百度网盘'},
+      selector,
       {'label': model.status},
       if (!model.canAuthorize) {'label': model.mode},
       if (!model.canAuthorize) {'label': model.configurationHelp},
@@ -374,8 +472,31 @@ Future<void> showAccountPanel(BuildContext context, AccountModel model) async {
   panel = CNNativePanel(
     title: '来源账号',
     items: content(),
-    onAction: (id, _) async {
+    onAction: (id, value) async {
       try {
+        if (id == 'provider') {
+          final selected = _AccountProvider.values.firstWhere(
+            (p) => p.id == value,
+          );
+          if (selected == provider) return;
+          if (model.authorizing) model.cancel();
+          provider = selected;
+          feedback = '';
+          refresh();
+          return;
+        }
+        if (provider == _AccountProvider.p115) {
+          if (id == '115:platform' || id == '115:docs') {
+            await Clipboard.setData(
+              ClipboardData(
+                text: id == '115:platform' ? _p115Platform : _p115Docs,
+              ),
+            );
+            feedback = '已复制链接';
+          }
+          refresh();
+          return;
+        }
         if (id == 'profile') await model.refreshProfiles();
         if (id == 'browser') await model.openBrowser();
         if (id == 'copy' && model.authorization != null) {
