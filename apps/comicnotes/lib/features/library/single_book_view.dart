@@ -111,7 +111,8 @@ Future<void> editBookShelves(
   };
   final inherited = {
     for (final shelf in shelves)
-      if (catalog.seriesOnShelf(shelf.id).any((s) => s.id == entry.series.id))
+      if (catalog.seriesOnShelf(shelf.id).any((s) => s.id == entry.series.id) &&
+          !catalog.excludedFromShelf(shelf.id).contains(entry.document.id))
         shelf.id,
   };
   const message = '仅收藏当前文件。整系列收录的书架会包含所有卷册，请在作品详情中调整整系列归属。';
@@ -141,72 +142,68 @@ Future<void> editBookShelves(
       ],
     );
     if (result == null || !context.mounted) return;
-    for (final shelf in shelves) {
-      if (inherited.contains(shelf.id)) continue;
-      catalog.setDocumentOnShelf(
-        shelf.id,
-        entry.document.id,
-        result[shelf.id.value] == 'yes',
-      );
-    }
-    return;
-  }
-  final save = await showDialog<bool>(
-    context: context,
-    builder: (context) => StatefulBuilder(
-      builder: (context, refresh) => CNDialog(
-        title: const Text('单本加入书架'),
-        content: SizedBox(
-          width: 420,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(message),
-                for (final shelf in shelves)
-                  CheckboxListTile(
-                    title: Text(shelf.title),
-                    subtitle: inherited.contains(shelf.id)
-                        ? const Text('已由整系列收录')
-                        : null,
-                    value:
-                        inherited.contains(shelf.id) ||
-                        selected.contains(shelf.id),
-                    onChanged: inherited.contains(shelf.id)
-                        ? null
-                        : (value) => refresh(() {
-                            if (value == true) {
-                              selected.add(shelf.id);
-                            } else {
-                              selected.remove(shelf.id);
-                            }
-                          }),
-                  ),
-              ],
+    selected
+      ..clear()
+      ..addAll([
+        for (final shelf in shelves)
+          if (result[shelf.id.value] == 'yes') shelf.id,
+      ]);
+  } else {
+    final save = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, refresh) => CNDialog(
+          title: const Text('单本加入书架'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(message),
+                  for (final shelf in shelves)
+                    CheckboxListTile(
+                      title: Text(shelf.title),
+                      subtitle: inherited.contains(shelf.id)
+                          ? const Text('已由整系列收录')
+                          : null,
+                      value:
+                          inherited.contains(shelf.id) ||
+                          selected.contains(shelf.id),
+                      onChanged: inherited.contains(shelf.id)
+                          ? null
+                          : (value) => refresh(() {
+                              if (value == true) {
+                                selected.add(shelf.id);
+                              } else {
+                                selected.remove(shelf.id);
+                              }
+                            }),
+                    ),
+                ],
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('保存'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('保存'),
-          ),
-        ],
       ),
-    ),
-  );
-  if (save != true || !context.mounted) return;
-  for (final shelf in shelves) {
-    if (!inherited.contains(shelf.id)) {
-      catalog.setDocumentOnShelf(
-        shelf.id,
-        entry.document.id,
-        selected.contains(shelf.id),
-      );
-    }
+    );
+    if (save != true || !context.mounted) return;
+  }
+  try {
+    catalog.setDocumentShelves(entry.document.id, selected);
+  } catch (_) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('书架操作失败，请重试。')));
   }
 }

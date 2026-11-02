@@ -180,6 +180,7 @@ void main() {
       ),
     );
     for (final table in [
+      'shelf_exclusions',
       'shelf_documents',
       'document_editions',
       'comic_scan_items',
@@ -193,7 +194,7 @@ void main() {
     }
     db.execute('PRAGMA user_version=7');
     final migrated = SqliteLibraryCatalog(db);
-    expect(db.select('PRAGMA user_version').single['user_version'], 10);
+    expect(db.select('PRAGMA user_version').single['user_version'], 11);
     final retained = migrated.entries.firstWhere((e) => e.document.id == id);
     expect(retained.document.id, id);
     expect(retained.progress?.updatedAt, DateTime.utc(2026));

@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
+import 'package:comicnotes/features/offline/offline_actions.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -278,6 +281,52 @@ void main() {
     await f.init();
   });
   tearDown(() => f.close());
+  testWidgets('compact offline actions download and keep cancellation safe', (
+    tester,
+  ) async {
+    final identity = f.identity();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CNTheme.light(),
+        home: Scaffold(
+          body: SizedBox(
+            width: 300,
+            child: OfflineActions(
+              coordinator: f.coordinator,
+              documentId: f.entry.document.id,
+              compact: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('下载到此设备'), findsOneWidget);
+    await tester.runAsync(() async {
+      await tester.tap(find.text('下载到此设备'));
+      await f.coordinator.download(f.entry.document.id);
+    });
+    await tester.pumpAndSettle();
+    expect(
+      f.coordinator.status(f.entry.document.id)?.phase,
+      OfflinePhase.completed,
+    );
+    expect(
+      find.textContaining('已下载 · 离线可读', findRichText: true),
+      findsOneWidget,
+    );
+    expect(find.text('删除下载'), findsOneWidget);
+    await tester.tap(find.text('删除下载'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(
+      f.coordinator.status(f.entry.document.id)?.phase,
+      OfflinePhase.completed,
+    );
+    expect(f.identity(), identity);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
   test(
     'O01 O03 O14 O20 O22 download same identity, reopen SQLite and read without remote',
     () async {

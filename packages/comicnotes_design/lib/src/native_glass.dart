@@ -34,7 +34,12 @@ abstract final class CNNativeGlass {
     }
   }
 
-  static Widget? surface(BuildContext context, Widget child, double radius) {
+  static Widget? surface(
+    BuildContext context,
+    Widget child,
+    double radius, {
+    bool background = true,
+  }) {
     if (!available) return null;
     final items = <Map<String, Object?>>[];
     final callbacks = <String, void Function(Object?)>{};
@@ -48,25 +53,39 @@ abstract final class CNNativeGlass {
       return '';
     }
 
-    String symbol(Widget? w) {
+    String? symbol(Widget? w) {
+      if (w is Row) {
+        for (final child in w.children) {
+          final value = symbol(child);
+          if (value != null) return value;
+        }
+        return null;
+      }
       final icon = w is Icon ? w.icon : null;
       return {
-            CupertinoIcons.chevron_left: 'chevron.left',
-            CupertinoIcons.chevron_right: 'chevron.right',
-            CupertinoIcons.sort_down: 'line.3.horizontal.decrease',
-            CupertinoIcons.slider_horizontal_3: 'slider.horizontal.3',
-            CupertinoIcons.square_grid_2x2: 'square.grid.2x2',
-            CupertinoIcons.list_bullet: 'list.bullet',
-            CupertinoIcons.collections: 'rectangle.stack',
-            CupertinoIcons.plus: 'plus',
-            CupertinoIcons.square_arrow_down: 'square.and.arrow.down',
-            CupertinoIcons.book: 'book',
-            CupertinoIcons.arrow_up_left_arrow_down_right:
-                'arrow.up.left.and.arrow.down.right',
-            CupertinoIcons.pencil: 'pencil',
-            CupertinoIcons.folder: 'folder',
-          }[icon] ??
-          'ellipsis';
+        CupertinoIcons.chevron_left: 'chevron.left',
+        CupertinoIcons.chevron_right: 'chevron.right',
+        CupertinoIcons.sort_down: 'line.3.horizontal.decrease',
+        CupertinoIcons.arrow_up_arrow_down: 'arrow.up.arrow.down',
+        CupertinoIcons.slider_horizontal_3: 'slider.horizontal.3',
+        CupertinoIcons.square_grid_2x2: 'square.grid.2x2',
+        CupertinoIcons.list_bullet: 'list.bullet',
+        CupertinoIcons.collections: 'rectangle.stack',
+        CupertinoIcons.plus: 'plus',
+        CupertinoIcons.square_arrow_down: 'square.and.arrow.down',
+        CupertinoIcons.book: 'book',
+        CupertinoIcons.arrow_up_left_arrow_down_right:
+            'arrow.up.left.and.arrow.down.right',
+        CupertinoIcons.pencil: 'pencil',
+        CupertinoIcons.folder: 'folder',
+        CupertinoIcons.ellipsis: 'ellipsis',
+        CupertinoIcons.bookmark: 'bookmark',
+        CupertinoIcons.doc_on_doc: 'doc.on.doc',
+        CupertinoIcons.square_stack_3d_up: 'square.stack.3d.up',
+        CupertinoIcons.cloud_download: 'icloud.and.arrow.down',
+        CupertinoIcons.xmark_circle: 'xmark.circle',
+        CupertinoIcons.trash: 'trash',
+      }[icon];
     }
 
     bool collect(Widget? w) {
@@ -92,7 +111,7 @@ abstract final class CNNativeGlass {
           'id': id,
           'kind': 'button',
           'label': w.tooltip ?? '',
-          'symbol': symbol(w.icon),
+          'symbol': symbol(w.icon) ?? 'ellipsis',
           'enabled': w.onPressed != null,
           'selected': w.color != null,
         });
@@ -118,6 +137,7 @@ abstract final class CNNativeGlass {
               'label': text(entry.child),
               'checked': checked,
               'enabled': entry.enabled,
+              if (symbol(entry.child) case final value?) 'symbol': value,
             });
             callbacks[optionId] = (_) {
               if (onSelected != null) Function.apply(onSelected, [entry.value]);
@@ -130,7 +150,7 @@ abstract final class CNNativeGlass {
           'id': id,
           'kind': 'menu',
           'label': w.tooltip ?? '',
-          'symbol': symbol(w.icon),
+          'symbol': symbol(w.icon) ?? 'ellipsis',
           'options': options,
           'enabled': w.enabled,
         });
@@ -164,13 +184,18 @@ abstract final class CNNativeGlass {
     if (!collect(child) || items.isEmpty) return null;
     final flexible = items.any((i) => i['kind'] == 'slider');
     final width = items.fold<double>(
-      16,
+      background ? 16 : 0,
       (n, i) => n + (i['kind'] == 'label' ? 72 : 34),
     );
     return SizedBox(
       width: flexible ? double.infinity : width,
-      height: 42,
-      child: _NativeSurface(items: items, callbacks: callbacks, radius: radius),
+      height: background ? 42 : 34,
+      child: _NativeSurface(
+        items: items,
+        callbacks: callbacks,
+        radius: radius,
+        background: background,
+      ),
     );
   }
 }
@@ -180,10 +205,12 @@ class _NativeSurface extends StatefulWidget {
     required this.items,
     required this.callbacks,
     required this.radius,
+    required this.background,
   });
   final List<Map<String, Object?>> items;
   final Map<String, void Function(Object?)> callbacks;
   final double radius;
+  final bool background;
   @override
   State<_NativeSurface> createState() => _NativeSurfaceState();
 }
@@ -193,6 +220,7 @@ class _NativeSurfaceState extends State<_NativeSurface> {
   Map<String, Object?> get params => {
     'items': widget.items,
     'radius': widget.radius,
+    'background': widget.background,
   };
   @override
   void didUpdateWidget(covariant _NativeSurface oldWidget) {

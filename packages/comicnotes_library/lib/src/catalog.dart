@@ -35,9 +35,137 @@ abstract interface class LibraryCatalog {
     bool included,
   );
   Set<DocumentId> documentsOnShelf(ShelfId shelfId);
+  Set<DocumentId> excludedFromShelf(ShelfId shelfId);
+  void setShelfExclusion(ShelfId shelfId, DocumentId documentId, bool excluded);
+
+  /// Applies the whole selection atomically, including document exceptions.
+  /// Series selections affect every current document and future volumes.
+  void updateShelfMembership(
+    ShelfId shelfId, {
+    Iterable<SeriesId> series = const [],
+    Iterable<DocumentId> documents = const [],
+    required bool included,
+  });
+
+  /// Saves the single-file editor atomically across all shelves. Non-excluded
+  /// whole-series memberships remain inherited and are not changed here.
+  void setDocumentShelves(DocumentId documentId, Set<ShelfId> selected);
+
+  /// Saves series membership atomically across all shelves. Changed memberships
+  /// clear document exceptions; unchanged shelves keep their file selections.
+  void setSeriesShelves(SeriesId seriesId, Set<ShelfId> selected);
 }
 
-class MemoryLibraryCatalog implements LibraryCatalog {
+/// Shared shelf semantics; storage implementations supply the atomic boundary.
+mixin ShelfBatchOperations implements LibraryCatalog {
+  void commitShelfChanges(Iterable<ShelfId> shelves, void Function() changes);
+
+  @override
+  void updateShelfMembership(
+    ShelfId shelfId, {
+    Iterable<SeriesId> series = const [],
+    Iterable<DocumentId> documents = const [],
+    required bool included,
+  }) {
+    commitShelfChanges([shelfId], () {
+      _updateShelfMembership(
+        shelfId,
+        series: series,
+        documents: documents,
+        included: included,
+      );
+    });
+  }
+
+  @override
+  void setDocumentShelves(DocumentId documentId, Set<ShelfId> selected) {
+    final seriesId = entries
+        .firstWhere((e) => e.document.id == documentId)
+        .series
+        .id;
+    final editable = shelves
+        .where(
+          (shelf) =>
+              !seriesOnShelf(shelf.id).any((s) => s.id == seriesId) ||
+              excludedFromShelf(shelf.id).contains(documentId),
+        )
+        .toList();
+    commitShelfChanges(editable.map((s) => s.id), () {
+      for (final shelf in editable) {
+        if (selected.contains(shelf.id)) {
+          _updateShelfMembership(
+            shelf.id,
+            documents: [documentId],
+            included: true,
+          );
+        } else {
+          setDocumentOnShelf(shelf.id, documentId, false);
+        }
+      }
+    });
+  }
+
+  @override
+  void setSeriesShelves(SeriesId seriesId, Set<ShelfId> selected) {
+    final changed = shelves
+        .where(
+          (shelf) =>
+              seriesOnShelf(shelf.id).any((s) => s.id == seriesId) !=
+              selected.contains(shelf.id),
+        )
+        .toList();
+    commitShelfChanges(changed.map((s) => s.id), () {
+      for (final shelf in changed) {
+        _updateShelfMembership(
+          shelf.id,
+          series: [seriesId],
+          included: selected.contains(shelf.id),
+        );
+      }
+    });
+  }
+
+  void _updateShelfMembership(
+    ShelfId shelfId, {
+    Iterable<SeriesId> series = const [],
+    Iterable<DocumentId> documents = const [],
+    required bool included,
+  }) {
+    final seriesIds = series.toSet();
+    final selectedDocuments = documents.toSet();
+    for (final id in seriesIds) {
+      setSeriesOnShelf(shelfId, id, included);
+    }
+    if (seriesIds.isNotEmpty) {
+      for (final entry in entries.where(
+        (e) => seriesIds.contains(e.series.id),
+      )) {
+        setShelfExclusion(shelfId, entry.document.id, false);
+        if (!included) setDocumentOnShelf(shelfId, entry.document.id, false);
+      }
+    }
+    if (included) {
+      for (final id in selectedDocuments) {
+        setDocumentOnShelf(shelfId, id, true);
+        setShelfExclusion(shelfId, id, false);
+      }
+    } else if (selectedDocuments.isNotEmpty) {
+      final remainingSeries = seriesOnShelf(shelfId).map((s) => s.id).toSet();
+      for (final entry in entries.where(
+        (e) => selectedDocuments.contains(e.document.id),
+      )) {
+        setDocumentOnShelf(shelfId, entry.document.id, false);
+        setShelfExclusion(
+          shelfId,
+          entry.document.id,
+          remainingSeries.contains(entry.series.id),
+        );
+      }
+    }
+  }
+}
+
+class MemoryLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
   MemoryLibraryCatalog([Iterable<LibraryEntry> seed = const []])
     : _entries = [...seed];
 
@@ -46,6 +174,7 @@ class MemoryLibraryCatalog implements LibraryCatalog {
   final List<Shelf> _shelves = [];
   final Map<ShelfId, Set<SeriesId>> _shelfMembers = {};
   final Map<ShelfId, Set<DocumentId>> _shelfDocuments = {};
+  final Map<ShelfId, Set<DocumentId>> _shelfExclusions = {};
   final Map<DocumentId, List<DocumentPage>> _documentPages = {};
 
   @override
@@ -166,7 +295,12 @@ class MemoryLibraryCatalog implements LibraryCatalog {
   List<SeriesSummary> get seriesSummaries => summarizeSeries(_entries);
 
   @override
-  List<Shelf> get shelves => List.unmodifiable(_shelves);
+  List<Shelf> get shelves => List.unmodifiable(
+    [..._shelves]..sort((a, b) {
+      final order = a.sortOrder.compareTo(b.sortOrder);
+      return order != 0 ? order : a.title.compareTo(b.title);
+    }),
+  );
 
   @override
   void add(LibraryEntry entry) {
@@ -295,6 +429,29 @@ class MemoryLibraryCatalog implements LibraryCatalog {
     _shelves.removeWhere((shelf) => shelf.id == shelfId);
     _shelfMembers.remove(shelfId);
     _shelfDocuments.remove(shelfId);
+    _shelfExclusions.remove(shelfId);
+  }
+
+  @override
+  void commitShelfChanges(Iterable<ShelfId> shelves, void Function() changes) {
+    final before = {
+      for (final id in shelves)
+        id: (
+          {...?_shelfMembers[id]},
+          {...?_shelfDocuments[id]},
+          {...?_shelfExclusions[id]},
+        ),
+    };
+    try {
+      changes();
+    } catch (_) {
+      for (final entry in before.entries) {
+        _shelfMembers[entry.key] = entry.value.$1;
+        _shelfDocuments[entry.key] = entry.value.$2;
+        _shelfExclusions[entry.key] = entry.value.$3;
+      }
+      rethrow;
+    }
   }
 
   @override
@@ -321,6 +478,23 @@ class MemoryLibraryCatalog implements LibraryCatalog {
         members.add(documentId);
     } else {
       members.remove(documentId);
+    }
+  }
+
+  @override
+  Set<DocumentId> excludedFromShelf(ShelfId shelfId) =>
+      Set.unmodifiable(_shelfExclusions[shelfId] ?? <DocumentId>{});
+  @override
+  void setShelfExclusion(
+    ShelfId shelfId,
+    DocumentId documentId,
+    bool excluded,
+  ) {
+    final ids = _shelfExclusions.putIfAbsent(shelfId, () => <DocumentId>{});
+    if (excluded) {
+      ids.add(documentId);
+    } else {
+      ids.remove(documentId);
     }
   }
 
@@ -418,12 +592,56 @@ extension ShelfContents on LibraryCatalog {
   List<LibraryEntry> entriesOnShelf(ShelfId shelfId) {
     final seriesIds = seriesOnShelf(shelfId).map((s) => s.id).toSet();
     final documentIds = documentsOnShelf(shelfId);
+    final exclusions = excludedFromShelf(shelfId);
     return entries
         .where(
           (e) =>
-              seriesIds.contains(e.series.id) ||
-              documentIds.contains(e.document.id),
+              (seriesIds.contains(e.series.id) ||
+                  documentIds.contains(e.document.id)) &&
+              !exclusions.contains(e.document.id),
         )
         .toList();
+  }
+}
+
+extension ShelfManagement on LibraryCatalog {
+  void addBooksToShelf(ShelfId shelf, Iterable<DocumentId> documents) {
+    updateShelfMembership(shelf, documents: documents, included: true);
+  }
+
+  void removeBooksFromShelf(ShelfId shelf, Iterable<DocumentId> documents) {
+    updateShelfMembership(shelf, documents: documents, included: false);
+  }
+
+  void renameShelf(Shelf shelf, String title) {
+    final clean = title.trim();
+    if (clean.isEmpty) throw ArgumentError('书架名称不能为空');
+    saveShelf(
+      Shelf(
+        id: shelf.id,
+        title: clean,
+        sortOrder: shelf.sortOrder,
+        createdAt: shelf.createdAt,
+      ),
+    );
+  }
+
+  void moveShelf(ShelfId id, int offset) {
+    final ordered = shelves.toList();
+    final from = ordered.indexWhere((s) => s.id == id);
+    if (from < 0) return;
+    final to = (from + offset).clamp(0, ordered.length - 1);
+    ordered.insert(to, ordered.removeAt(from));
+    for (var i = 0; i < ordered.length; i++) {
+      final shelf = ordered[i];
+      saveShelf(
+        Shelf(
+          id: shelf.id,
+          title: shelf.title,
+          sortOrder: i,
+          createdAt: shelf.createdAt,
+        ),
+      );
+    }
   }
 }

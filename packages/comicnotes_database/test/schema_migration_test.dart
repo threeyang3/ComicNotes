@@ -35,7 +35,7 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 10);
+    expect(db.select('PRAGMA user_version').single['user_version'], 11);
     expect(db.select('SELECT id, format, page_count FROM documents').single, {
       'id': 'p',
       'format': 'cbz',
@@ -63,7 +63,7 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 10);
+    expect(db.select('PRAGMA user_version').single['user_version'], 11);
     expect(
       db.select("SELECT name FROM sqlite_master WHERE name = 'documents'"),
       hasLength(1),
@@ -98,6 +98,7 @@ void main() {
     db.execute('DROP TABLE source_accounts');
     db.execute('DROP TABLE offline_operations');
     for (final table in [
+      'shelf_exclusions',
       'shelf_documents',
       'document_editions',
       'comic_scan_items',
@@ -113,7 +114,7 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 10);
+    expect(db.select('PRAGMA user_version').single['user_version'], 11);
     expect(
       db.select('PRAGMA table_info(document_pages)').map((row) => row['name']),
       contains('locator_json'),
@@ -137,6 +138,7 @@ void main() {
     db.execute('DROP TABLE source_accounts');
     db.execute('DROP TABLE offline_operations');
     for (final table in [
+      'shelf_exclusions',
       'shelf_documents',
       'document_editions',
       'comic_scan_items',
@@ -186,7 +188,7 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 10);
+    expect(db.select('PRAGMA user_version').single['user_version'], 11);
     expect(
       db
           .select(

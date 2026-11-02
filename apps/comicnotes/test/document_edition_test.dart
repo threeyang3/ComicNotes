@@ -79,12 +79,13 @@ void main() {
     addTearDown(db.dispose);
     var catalog = SqliteLibraryCatalog(db);
     catalog.add(entry('a'));
+    db.execute('DROP TABLE shelf_exclusions');
     db.execute('DROP TABLE shelf_documents');
     db.execute('DROP TABLE document_editions');
     db.execute('PRAGMA user_version=8');
     catalog = SqliteLibraryCatalog(db);
     expect(catalog.entries.single.document.id, const DocumentId('a'));
-    expect(db.userVersion, 10);
+    expect(db.userVersion, 11);
     catalog.saveDocumentEdition(const DocumentId('a'), '自制全彩');
     expect(catalog.entries.single.edition, '自制全彩');
   });

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:comicnotes/app/account_controller.dart';
 import 'package:comicnotes/features/accounts/account_model.dart';
 import 'package:comicnotes/features/accounts/account_sheet.dart';
@@ -5,6 +7,7 @@ import 'package:comicnotes/platform/keychain_credential_store.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -146,6 +149,155 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     model.dispose();
   });
+  testWidgets(
+    '115 preparation switches independently and preserves Baidu accounts',
+    (tester) async {
+      final model = UiModel()..busy = true;
+      final rows = model.rows.toList();
+      String? copied;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = call.arguments['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tester.pumpWidget(MaterialApp(home: AccountSheet(model: model)));
+      Future<void> select(String name) async {
+        final dropdown = find.byWidgetPredicate(
+          (widget) => widget is DropdownButtonFormField,
+        );
+        await tester.ensureVisible(dropdown);
+        await tester.tap(dropdown);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(name).last);
+        await tester.pumpAndSettle();
+      }
+
+      await select('115网盘');
+      expect(find.text('接入准备中'), findsOneWidget);
+      expect(find.textContaining('尚未接通'), findsOneWidget);
+      expect(find.text('重新授权'), findsNothing);
+      expect(find.text('断开'), findsNothing);
+      expect(find.text('授权码：USER-CODE'), findsNothing);
+      expect(model.cancels, 1);
+      expect(model.rows, rows);
+      expect(model.connects, 0);
+      expect(model.disconnects, 0);
+      for (final link in {
+        '复制开放平台地址': 'https://open.115.com/',
+        '复制开放文档地址': 'https://open.115.com/developer-doc',
+      }.entries) {
+        await tester.ensureVisible(find.text(link.key));
+        await tester.tap(find.text(link.key));
+        await tester.pump();
+        expect(copied, link.value);
+        expect(find.text('已复制链接'), findsOneWidget);
+      }
+      await select('百度网盘');
+      expect(find.text('接入准备中'), findsNothing);
+      expect(find.text('百度账号 ID：100'), findsOneWidget);
+      await tester.ensureVisible(find.text('重新授权'));
+      await tester.tap(find.text('重新授权'));
+      await tester.pump();
+      expect(model.connects, 1);
+      expect(model.rows, rows);
+      await tester.pumpWidget(const SizedBox());
+      expect(model.cancels, 2);
+      model.dispose();
+    },
+  );
+
+  testWidgets(
+    'native provider switch updates one panel and 115 actions never reach Baidu',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      const channel = MethodChannel('comicnotes/panel');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final closed = Completer<String?>();
+      final calls = <MethodCall>[];
+      String? copied;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        if (call.method == 'show') return closed.future;
+        return null;
+      });
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = call.arguments['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(() {
+        debugDefaultTargetPlatformOverride = null;
+        messenger.setMockMethodCallHandler(channel, null);
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+      final model = UiModel()..busy = true;
+      late BuildContext context;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (c) {
+              context = c;
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+      final result = showAccountPanel(context, model);
+      await tester.pump();
+      Future<void> action(String id, [Object? value]) async {
+        final dispatched = Completer<void>();
+        // ignore: deprecated_member_use
+        messenger.handlePlatformMessage(
+          'comicnotes/panel',
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('action', {'id': id, 'value': value}),
+          ),
+          (_) => dispatched.complete(),
+        );
+        await tester.pump();
+        await dispatched.future;
+        await tester.pump();
+      }
+
+      List<dynamic> items() => calls.last.arguments['items'] as List<dynamic>;
+      await action('provider', '115');
+      expect(items().any((item) => item['label'] == '接入准备中'), isTrue);
+      expect(
+        items().any(
+          (item) => item['id'] == 'connect' || item['id'] == 'disconnect:id',
+        ),
+        isFalse,
+      );
+      expect(model.cancels, 1);
+      await action('connect');
+      await action('disconnect:id');
+      expect(model.connects, 0);
+      expect(model.disconnects, 0);
+      await action('115:platform');
+      expect(copied, 'https://open.115.com/');
+      await action('115:docs');
+      expect(copied, 'https://open.115.com/developer-doc');
+      await action('provider', 'baidu');
+      expect(items().any((item) => item['id'] == 'connect:id'), isTrue);
+      expect(items().any((item) => item['label'] == '接入准备中'), isFalse);
+      expect(calls.where((call) => call.method == 'show'), hasLength(1));
+      expect(model.rows.single.accountId, '100');
+      closed.complete(null);
+      await tester.pump();
+      await result;
+      expect(model.cancels, 2);
+      model.dispose();
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
   testWidgets('C20 release mode explains disabled authorization', (
     tester,
   ) async {

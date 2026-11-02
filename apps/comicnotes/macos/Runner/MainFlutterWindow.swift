@@ -379,22 +379,30 @@ private final class ManjianGlassFactory: NSObject, FlutterPlatformViewFactory {
 
 @available(macOS 26.0, *)
 private final class ManjianGlassView: NSView {
-  let glass = NSGlassEffectView()
+  let glass: NSGlassEffectView?
   let stack = NSStackView()
   let channel: FlutterMethodChannel
   var menus: [String: NSMenu] = [:]
   init(messenger: FlutterBinaryMessenger, viewId: Int64, args: [String:Any]) {
     channel = FlutterMethodChannel(name: "comicnotes/native-glass/\(viewId)", binaryMessenger: messenger)
+    let background = args["background"] as? Bool ?? true
+    glass = background ? NSGlassEffectView() : nil
     super.init(frame: .zero)
-    glass.style = .regular
-    glass.contentView = stack
-    addSubview(glass)
-    glass.translatesAutoresizingMaskIntoConstraints = false
-    NSLayoutConstraint.activate([glass.leadingAnchor.constraint(equalTo: leadingAnchor), glass.trailingAnchor.constraint(equalTo: trailingAnchor), glass.topAnchor.constraint(equalTo: topAnchor), glass.bottomAnchor.constraint(equalTo: bottomAnchor)])
+    let surface: NSView
+    if let glass {
+      glass.style = .regular
+      glass.contentView = stack
+      surface = glass
+    } else {
+      surface = stack
+    }
+    addSubview(surface)
+    surface.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([surface.leadingAnchor.constraint(equalTo: leadingAnchor), surface.trailingAnchor.constraint(equalTo: trailingAnchor), surface.topAnchor.constraint(equalTo: topAnchor), surface.bottomAnchor.constraint(equalTo: bottomAnchor)])
     stack.orientation = .horizontal
     stack.alignment = .centerY
     stack.spacing = 0
-    stack.edgeInsets = NSEdgeInsets(top: 3, left: 8, bottom: 3, right: 8)
+    stack.edgeInsets = background ? NSEdgeInsets(top: 3, left: 8, bottom: 3, right: 8) : NSEdgeInsetsZero
     update(args)
     channel.setMethodCallHandler { [weak self] call, result in
       if call.method == "update", let args = call.arguments as? [String:Any] { self?.update(args); result(nil) }
@@ -404,7 +412,7 @@ private final class ManjianGlassView: NSView {
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
   deinit { channel.setMethodCallHandler(nil) }
   func update(_ args: [String:Any]) {
-    glass.cornerRadius = args["radius"] as? CGFloat ?? 20
+    glass?.cornerRadius = args["radius"] as? CGFloat ?? 20
     for view in stack.arrangedSubviews { stack.removeArrangedSubview(view); view.removeFromSuperview() }
     menus.removeAll()
     for item in args["items"] as? [[String:Any]] ?? [] {
@@ -448,6 +456,10 @@ private final class ManjianGlassView: NSView {
             entry.representedObject = option["id"]
             entry.state = option["checked"] as? Bool == true ? .on : .off
             entry.isEnabled = option["enabled"] as? Bool ?? true
+            if let symbol = option["symbol"] as? String {
+              entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .regular))
+            }
             menu.addItem(entry)
           }
           menus[id] = menu
@@ -459,7 +471,7 @@ private final class ManjianGlassView: NSView {
   }
   @objc func press(_ sender: NSButton) {
     let id = sender.identifier!.rawValue
-    if let menu = menus[id] { menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 5), in: sender) }
+    if let menu = menus[id] { menu.popUp(positioning: nil, at: NSPoint(x: sender.bounds.maxX - menu.size.width, y: sender.bounds.maxY + 5), in: sender) }
     else { channel.invokeMethod("action", arguments: ["id":id]) }
   }
   @objc func choose(_ sender: NSMenuItem) { channel.invokeMethod("action", arguments: ["id":sender.representedObject as? String ?? ""]) }
@@ -647,15 +659,21 @@ private final class ManjianNoteEditor: NSObject, NSTextViewDelegate {
 /// Native AppKit sheets keep system typography, focus, menus and button behavior.
 private func showManjianForm(window: NSWindow, args: [String:Any], result: @escaping FlutterResult) {
   let alert = NSAlert()
-  alert.messageText = args["title"] as? String ?? ""
+  let fields = args["fields"] as? [[String:Any]] ?? []
+  let inlineTitle = args["inlineTitle"] as? Bool == true && !fields.isEmpty
+  let title = args["title"] as? String ?? ""
+  alert.messageText = inlineTitle ? "" : title
   let message = args["message"] as? String ?? ""
   alert.informativeText = message
   let submit = alert.addButton(withTitle: args["submit"] as? String ?? "保存")
-  alert.addButton(withTitle: "取消")
+  let cancel = alert.addButton(withTitle: "取消")
+  if inlineTitle {
+    submit.font = .systemFont(ofSize: 13, weight: .semibold)
+    cancel.font = .systemFont(ofSize: 13, weight: .medium)
+  }
   if #available(macOS 11.0, *), args["destructive"] as? Bool == true {
     submit.hasDestructiveAction = true
   }
-  let fields = args["fields"] as? [[String:Any]] ?? []
   var readers: [String: () -> String] = [:]
   var firstResponder: NSView?
   if !fields.isEmpty {
@@ -664,10 +682,17 @@ private func showManjianForm(window: NSWindow, args: [String:Any], result: @esca
     form.alignment = .leading
     form.spacing = 7
     var height: CGFloat = 0
+    if inlineTitle {
+      let heading = NSTextField(labelWithString: title)
+      heading.font = .systemFont(ofSize: 18, weight: .semibold)
+      form.addArrangedSubview(heading)
+      form.setCustomSpacing(18, after: heading)
+      height += 42
+    }
     for field in fields {
       guard let id = field["id"] as? String else { continue }
       let label = NSTextField(labelWithString: field["label"] as? String ?? "")
-      label.font = .systemFont(ofSize: 12)
+      label.font = .systemFont(ofSize: inlineTitle ? 13 : 12)
       label.textColor = .secondaryLabelColor
       form.addArrangedSubview(label)
       height += 24
