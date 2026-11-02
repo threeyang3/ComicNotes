@@ -17,7 +17,9 @@ systems retain compatible controls.
 
 ## Run
 
-Validated with Flutter 3.41.4 / Dart 3.11.1, then run:
+Use Flutter 3.44.9 / Dart 3.12.2, matching CI. This SDK includes the
+[Xcode 27 fix for universal framework architecture verification](https://github.com/flutter/flutter/pull/189792).
+Then run:
 
 ```sh
 cd apps/comicnotes
@@ -29,6 +31,12 @@ Run product checks with `bash tools/check_comicnotes.sh` (add `--macos` for
 Debug build and synthetic native Keychain validation). App-only tests use
 `cd apps/comicnotes && flutter test test`. Packages are kept in
 `packages/` and are wired into the app with local path dependencies.
+
+For universal macOS build validation, run `flutter build macos --profile` and
+`flutter build macos --release` from `apps/comicnotes`. The manual quality workflow
+with `macos: true` also runs these two builds, alongside the existing Debug build
+and synthetic Keychain validation. See the [build validation record](docs/validation/macos-universal-build.md)
+for architecture checks and remaining distribution acceptance.
 
 ## Offline replicas (F4A)
 

@@ -1,6 +1,6 @@
 # 漫笺 0.1.0 · Mac Internal Test
 
-个人本机 Debug 测试版。当前交付为 Apple Silicon（arm64），最低系统版本由构建声明为 macOS 12.0；只在本机运行验证，未做 Intel、Release、公证或 DMG 验收。
+个人本机 Debug 测试版。当前安装交付为 Apple Silicon（arm64），最低系统版本由构建声明为 macOS 12.0。默认通用 Profile／Release 已通过[本机构建与双架构核对](validation/macos-universal-build.md)；Intel 真机、Release 完整使用流程、发行签名、公证及 DMG 尚未验收。
 
 ## 启动与安装
 

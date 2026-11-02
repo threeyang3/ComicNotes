@@ -77,6 +77,10 @@ xcrun xcodebuild \
 只限定这次本机性能构建，没有修改项目发行架构、SDK 或签名配置。
 产物为 `apps/comicnotes/build/macos/Build/Products/Profile/comicnotes.app`。
 
+后续独立的[通用构建专项](validation/macos-universal-build.md)使用官方 Flutter 3.44.9
+解决了上述工具链阻塞，默认 Profile／Release 均通过双架构构建与产物核对。
+这不会补齐本节尚缺的温度、功耗或 Intel 真机性能证据。
+
 ## 历史：阅读路径结论
 
 当前最重的路径是图片解码和旧版 CBZ 打开路径。用 Downloads 中的
