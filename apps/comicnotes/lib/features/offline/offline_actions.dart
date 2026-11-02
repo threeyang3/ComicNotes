@@ -129,6 +129,51 @@ class _OfflineActionsState extends State<OfflineActions> {
     );
     if (yes == true) await model.remove(widget.documentId);
   });
+
+  Widget compactLabel(String label, {required bool available}) {
+    final palette = CNPalette.of(context);
+    final color = available
+        ? (Theme.of(context).brightness == Brightness.dark
+              ? const Color(0xFF8AC7AC)
+              : const Color(0xFF347C68))
+        : palette.textTertiary;
+    return Wrap(
+      spacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (available)
+          Icon(CupertinoIcons.checkmark_circle_fill, size: 12, color: color),
+        Text(label, style: TextStyle(fontSize: 11, color: color)),
+      ],
+    );
+  }
+
+  Widget compactAction(String label, IconData icon, VoidCallback action) =>
+      CNNativeGlass.surface(
+        context,
+        IconButton(
+          tooltip: label,
+          onPressed: action,
+          color: CNPalette.of(context).accent,
+          icon: Icon(icon),
+        ),
+        12,
+        background: false,
+      ) ??
+      TextButton.icon(
+        onPressed: action,
+        icon: Icon(icon, size: 13),
+        label: Text(label),
+        style: TextButton.styleFrom(
+          minimumSize: const Size(0, 24),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          textStyle: const TextStyle(
+            fontFamily: '.AppleSystemUIFont',
+            fontSize: 11,
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) => StreamBuilder<void>(
     stream: model.changes,
@@ -143,6 +188,9 @@ class _OfflineActionsState extends State<OfflineActions> {
                 replica.availability == DocumentAvailability.available,
           );
       if (local && status == null) {
+        if (widget.compact) {
+          return compactLabel('已在此设备 · 离线可读', available: true);
+        }
         return Padding(
           padding: widget.compact
               ? EdgeInsets.zero
@@ -177,6 +225,50 @@ class _OfflineActionsState extends State<OfflineActions> {
               OfflinePhase.missing => '下载文件丢失',
               _ => '尚未下载',
             };
+      if (widget.compact) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                compactLabel(
+                  message ?? label,
+                  available: message == null && phase == OfflinePhase.completed,
+                ),
+                if (active)
+                  compactAction(
+                    '取消下载',
+                    CupertinoIcons.xmark_circle,
+                    () => model.cancel(widget.documentId),
+                  )
+                else if (phase == OfflinePhase.completed ||
+                    status?.ownsFinal == true)
+                  compactAction('删除下载', CupertinoIcons.trash, remove)
+                else if (phase != OfflinePhase.cleanupRequired &&
+                    phase != OfflinePhase.deleting)
+                  compactAction(
+                    status == null || phase == OfflinePhase.deleted
+                        ? '下载到此设备'
+                        : '从头重试',
+                    CupertinoIcons.cloud_download,
+                    download,
+                  ),
+              ],
+            ),
+            if (active && phase == OfflinePhase.transferring)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: LinearProgressIndicator(
+                  value: status!.written / status.size,
+                  minHeight: 2,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+          ],
+        );
+      }
       return Padding(
         padding: widget.compact
             ? EdgeInsets.zero

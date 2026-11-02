@@ -9,19 +9,22 @@ class CNGlass extends StatelessWidget {
     required this.child,
     this.radius = 22,
     this.useNative = true,
+    this.background = true,
     this.padding = EdgeInsets.zero,
   });
   final Widget child;
   final double radius;
   final bool useNative;
+  final bool background;
   final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
     final native = useNative
-        ? CNNativeGlass.surface(context, child, radius)
+        ? CNNativeGlass.surface(context, child, radius, background: background)
         : null;
     if (native != null) return native;
+    if (!background) return child;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final opaque = MediaQuery.maybeOf(context)?.highContrast ?? false;
     return DecoratedBox(

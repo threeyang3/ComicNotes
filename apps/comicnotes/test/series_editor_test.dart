@@ -9,6 +9,8 @@ import 'dart:io';
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:flutter/material.dart';
@@ -98,6 +100,7 @@ void main() {
               child: ComicNotesApp(
                 catalog: fixture.catalog,
                 sources: fixture.sources,
+                offline: fixture.offline,
               ),
             ),
           );
@@ -119,23 +122,22 @@ void main() {
           expect(fixture.identity(), before);
           expect(tester.takeException(), isNull);
           if (capture && !narrow) {
-            final boundary =
-                key.currentContext!.findRenderObject()!
-                    as RenderRepaintBoundary;
-            await tester.runAsync(() async {
-              final image = await boundary.toImage(pixelRatio: 1.5);
-              final bytes = await image.toByteData(
-                format: ui.ImageByteFormat.png,
-              );
-              final directory = Directory('/tmp/manjian-series-detail')
-                ..createSync(recursive: true);
-              File(
-                '${directory.path}/${dark ? 'dark' : 'light'}.png',
-              ).writeAsBytesSync(bytes!.buffer.asUint8List());
-              image.dispose();
-            });
+            await _captureDetail(tester, key, dark ? 'dark' : 'light');
           }
-          await tester.ensureVisible(find.text('想读'));
+          await tester.scrollUntilVisible(
+            find.byKey(const ValueKey('volume-actions-d3')),
+            250,
+            scrollable: find.byType(Scrollable).first,
+          );
+          await tester.pumpAndSettle();
+          expect(find.byTooltip('卷册操作'), findsNWidgets(3));
+          expect(find.text('180 页 · 未读').hitTestable(), findsOneWidget);
+          expect(tester.takeException(), isNull);
+          await Scrollable.ensureVisible(
+            tester.element(find.text('想读')),
+            alignment: .5,
+          );
+          await tester.pumpAndSettle();
           await tester.tap(find.widgetWithText(FilterChip, '想读'));
           await tester.pumpAndSettle();
           expect(
@@ -148,6 +150,81 @@ void main() {
       );
     }
   }
+
+  testWidgets('volume menu keeps actions scoped to the selected file', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(960, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fixture = _DetailFixture();
+    addTearDown(fixture.dispose);
+    final before = fixture.identity();
+    await tester.pumpWidget(
+      ComicNotesApp(catalog: fixture.catalog, sources: fixture.sources),
+    );
+    await tester.tap(find.text('我内心的糟糕念头'));
+    await tester.pumpAndSettle();
+    final actions = find.byKey(const ValueKey('volume-actions-d2'));
+    await tester.ensureVisible(actions);
+    await tester.pumpAndSettle();
+    await tester.tap(actions);
+    await tester.pumpAndSettle();
+    for (final label in ['单本加入书架', '设置文件版本', '更改所属系列']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(fixture.identity(), before);
+    expect(fixture.catalog.documentsOnShelf(const ShelfId('want')), isEmpty);
+
+    await tester.tap(actions);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('单本加入书架'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(CheckboxListTile, '想读'));
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(fixture.catalog.documentsOnShelf(const ShelfId('want')), {
+      const DocumentId('d2'),
+    });
+
+    await tester.tap(actions);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置文件版本'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('日版').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(
+      fixture.catalog.entries
+          .singleWhere((e) => e.document.id.value == 'd2')
+          .edition,
+      '日版',
+    );
+    expect(
+      fixture.catalog.entries
+          .where((e) => e.document.id.value != 'd2')
+          .map((e) => e.edition),
+      everyElement('台版'),
+    );
+
+    await tester.tap(actions);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('更改所属系列'));
+    await tester.pumpAndSettle();
+    expect(find.text('更改所属系列'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(fixture.catalog.seriesSummaries.single.documents, hasLength(3));
+    expect(fixture.identity(), before);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'metadata menu refresh, match cancellation and source link keep their behavior',
@@ -413,7 +490,25 @@ class _DetailFixture {
       'votes': 1284,
       'tags': ['恋爱', '漫画', '校园', '甜', '2018', '秋田书店'],
     });
-    final registry = SourceRegistry();
+    final registry = SourceRegistry([const LocalStorageSource()]);
+    final documents = SqliteDocumentStore(db);
+    documents.saveReplica(
+      DocumentReplica(
+        id: const DocumentReplicaId('local-d1'),
+        documentId: const DocumentId('d1'),
+        sourceId: const SourceId('local'),
+        locator: SourceLocator('/synthetic/volume1.cbz'),
+      ),
+    );
+    offline = OfflineCoordinator(
+      store: SqliteOfflineStore(db),
+      documents: documents,
+      replicas: documents,
+      registry: registry,
+      files: OfflineFiles('/synthetic-ui-offline'),
+      usage: ReplicaUsage(),
+      validateImage: (_) async {},
+    );
     final importer = AddRemotePublication(
       catalog: catalog,
       validateFirstPage: (_) async {},
@@ -438,6 +533,7 @@ class _DetailFixture {
   late final SqliteLibraryCatalog catalog;
   late final ComicDiscovery model;
   late final SourcesController sources;
+  late final OfflineCoordinator offline;
   String identity() => jsonEncode({
     for (final table in [
       'series',
@@ -454,4 +550,23 @@ class _DetailFixture {
     sources.dispose();
     db.dispose();
   }
+}
+
+Future<void> _captureDetail(
+  WidgetTester tester,
+  GlobalKey key,
+  String name,
+) async {
+  final boundary =
+      key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+  await tester.runAsync(() async {
+    final image = await boundary.toImage(pixelRatio: 1.5);
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    final directory = Directory('/tmp/manjian-series-detail')
+      ..createSync(recursive: true);
+    File(
+      '${directory.path}/$name.png',
+    ).writeAsBytesSync(bytes!.buffer.asUint8List());
+    image.dispose();
+  });
 }

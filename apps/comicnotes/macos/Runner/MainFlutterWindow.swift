@@ -387,14 +387,21 @@ private final class ManjianGlassView: NSView {
     channel = FlutterMethodChannel(name: "comicnotes/native-glass/\(viewId)", binaryMessenger: messenger)
     super.init(frame: .zero)
     glass.style = .regular
-    glass.contentView = stack
-    addSubview(glass)
-    glass.translatesAutoresizingMaskIntoConstraints = false
-    NSLayoutConstraint.activate([glass.leadingAnchor.constraint(equalTo: leadingAnchor), glass.trailingAnchor.constraint(equalTo: trailingAnchor), glass.topAnchor.constraint(equalTo: topAnchor), glass.bottomAnchor.constraint(equalTo: bottomAnchor)])
+    let background = args["background"] as? Bool ?? true
+    let surface: NSView
+    if background {
+      glass.contentView = stack
+      surface = glass
+    } else {
+      surface = stack
+    }
+    addSubview(surface)
+    surface.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([surface.leadingAnchor.constraint(equalTo: leadingAnchor), surface.trailingAnchor.constraint(equalTo: trailingAnchor), surface.topAnchor.constraint(equalTo: topAnchor), surface.bottomAnchor.constraint(equalTo: bottomAnchor)])
     stack.orientation = .horizontal
     stack.alignment = .centerY
     stack.spacing = 0
-    stack.edgeInsets = NSEdgeInsets(top: 3, left: 8, bottom: 3, right: 8)
+    stack.edgeInsets = background ? NSEdgeInsets(top: 3, left: 8, bottom: 3, right: 8) : NSEdgeInsetsZero
     update(args)
     channel.setMethodCallHandler { [weak self] call, result in
       if call.method == "update", let args = call.arguments as? [String:Any] { self?.update(args); result(nil) }
@@ -448,6 +455,10 @@ private final class ManjianGlassView: NSView {
             entry.representedObject = option["id"]
             entry.state = option["checked"] as? Bool == true ? .on : .off
             entry.isEnabled = option["enabled"] as? Bool ?? true
+            if let symbol = option["symbol"] as? String {
+              entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .regular))
+            }
             menu.addItem(entry)
           }
           menus[id] = menu
@@ -459,7 +470,7 @@ private final class ManjianGlassView: NSView {
   }
   @objc func press(_ sender: NSButton) {
     let id = sender.identifier!.rawValue
-    if let menu = menus[id] { menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 5), in: sender) }
+    if let menu = menus[id] { menu.popUp(positioning: nil, at: NSPoint(x: sender.bounds.maxX - menu.size.width, y: sender.bounds.maxY + 5), in: sender) }
     else { channel.invokeMethod("action", arguments: ["id":id]) }
   }
   @objc func choose(_ sender: NSMenuItem) { channel.invokeMethod("action", arguments: ["id":sender.representedObject as? String ?? ""]) }

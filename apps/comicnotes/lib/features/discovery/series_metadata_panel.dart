@@ -177,22 +177,33 @@ class SeriesMetadataPanel extends StatelessWidget {
                   icon: const Icon(Icons.open_in_new_rounded, size: 13),
                   label: const Text('Bangumi'),
                 ),
-                PopupMenuButton<String>(
-                  tooltip: '在线资料选项',
-                  enabled: !model.busy,
-                  icon: Icon(
-                    Icons.more_horiz,
-                    size: 20,
-                    color: palette.textSecondary,
+                CNGlass(
+                  background: false,
+                  child: PopupMenuButton<String>(
+                    tooltip: '在线资料选项',
+                    enabled: !model.busy,
+                    icon: Icon(
+                      CupertinoIcons.ellipsis,
+                      size: 17,
+                      color: palette.textSecondary,
+                    ),
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        height: 30,
+                        value: 'match',
+                        child: Text('重新匹配'),
+                      ),
+                      PopupMenuItem(
+                        height: 30,
+                        value: 'refresh',
+                        child: Text('刷新在线资料'),
+                      ),
+                    ],
+                    onSelected: (action) {
+                      if (action == 'match') match(context);
+                      if (action == 'refresh') model.refreshMetadata(seriesId);
+                    },
                   ),
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'match', child: Text('重新匹配')),
-                    PopupMenuItem(value: 'refresh', child: Text('刷新在线资料')),
-                  ],
-                  onSelected: (action) {
-                    if (action == 'match') match(context);
-                    if (action == 'refresh') model.refreshMetadata(seriesId);
-                  },
                 ),
               ],
             ),

@@ -1559,128 +1559,24 @@ class _SeriesDetailScreen extends StatelessWidget {
                 ),
                 for (final entry in documents)
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 28),
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
                     child: Column(
                       children: [
                         Divider(
                           height: 1,
-                          color: Theme.of(
-                            context,
-                          ).dividerColor.withValues(alpha: .15),
+                          indent: 78,
+                          endIndent: 10,
+                          color: CNPalette.of(context).separator,
                         ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          child: ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            minLeadingWidth: 42,
-                            horizontalTitleGap: 16,
-                            leading: SizedBox(
-                              width: 42,
-                              height: 63,
-                              child: ComicCover(
-                                title: entry.publication.title,
-                                document: entry.document,
-                                cache: covers,
-                              ),
-                            ),
-                            title: Text(
-                              ImportTitle.parse(
-                                        entry.document.title ??
-                                            entry.publication.title,
-                                      ).number !=
-                                      null
-                                  ? '第 ${ImportTitle.parse(entry.document.title ?? entry.publication.title).number} 卷'
-                                  : entry.document.title == null
-                                  ? entry.publication.title
-                                  : ImportTitle.parse(
-                                      entry.document.title!,
-                                    ).publication,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            subtitle: Padding(
-                              padding: const EdgeInsets.only(top: 5),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  if (fileEdition(entry) != null)
-                                    Text(
-                                      '版本：${fileEdition(entry)}',
-                                      style: const TextStyle(fontSize: 12),
-                                    ),
-                                  Text(
-                                    entry.document.needsPreparation
-                                        ? (entry.document.preparationError ==
-                                                  null
-                                              ? (entry.document.format ==
-                                                        DocumentFormat.pdf
-                                                    ? '正在缓存 PDF 并解析 · 点击打开'
-                                                    : '准备页数与封面 · 点击优先打开')
-                                              : '解析失败 · 点击重试')
-                                        : entry.progress == null
-                                        ? '${entry.document.pageCount} 页 · 未读'
-                                        : '第 ${entry.progress!.pageIndex + 1} / ${entry.document.pageCount} 页',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: CNPalette.of(
-                                        context,
-                                      ).textSecondary,
-                                    ),
-                                  ),
-                                  if (offline != null &&
-                                      !entry.document.needsPreparation) ...[
-                                    const SizedBox(height: 3),
-                                    DefaultTextStyle(
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: CNPalette.of(
-                                          context,
-                                        ).textSecondary,
-                                      ),
-                                      child: OfflineActions(
-                                        key: ValueKey(entry.document.id),
-                                        coordinator: offline!,
-                                        documentId: entry.document.id,
-                                        compact: true,
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                IconButton(
-                                  tooltip: '单本加入书架',
-                                  onPressed: () => onBookShelves(entry),
-                                  icon: const Icon(
-                                    CupertinoIcons.bookmark,
-                                    size: 18,
-                                  ),
-                                ),
-                                IconButton(
-                                  tooltip: '设置文件版本',
-                                  onPressed: () => onEdition(entry),
-                                  icon: const Icon(
-                                    CupertinoIcons.tag,
-                                    size: 18,
-                                  ),
-                                ),
-                                IconButton(
-                                  tooltip: '更改所属系列',
-                                  onPressed: () => onMove(entry),
-                                  icon: const Icon(
-                                    CupertinoIcons.folder,
-                                    size: 18,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            onTap: () => onOpen(entry),
-                          ),
+                        _SeriesVolumeRow(
+                          key: ValueKey(entry.document.id),
+                          entry: entry,
+                          covers: covers,
+                          offline: offline,
+                          onOpen: () => onOpen(entry),
+                          onBookShelves: () => onBookShelves(entry),
+                          onEdition: () => onEdition(entry),
+                          onMove: () => onMove(entry),
                         ),
                       ],
                     ),
@@ -1689,6 +1585,183 @@ class _SeriesDetailScreen extends StatelessWidget {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SeriesVolumeRow extends StatelessWidget {
+  const _SeriesVolumeRow({
+    super.key,
+    required this.entry,
+    this.covers,
+    this.offline,
+    required this.onOpen,
+    required this.onBookShelves,
+    required this.onEdition,
+    required this.onMove,
+  });
+
+  final LibraryEntry entry;
+  final CoverCache? covers;
+  final OfflineCoordinator? offline;
+  final VoidCallback onOpen;
+  final VoidCallback onBookShelves;
+  final VoidCallback onEdition;
+  final VoidCallback onMove;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final parsed = ImportTitle.parse(
+      entry.document.title ?? entry.publication.title,
+    );
+    final title = parsed.number != null
+        ? '第 ${parsed.number} 卷'
+        : entry.document.title == null
+        ? entry.publication.title
+        : parsed.publication;
+    final edition = fileEdition(entry);
+    final preparing = entry.document.needsPreparation;
+    final progress =
+        !preparing && entry.progress != null && entry.document.pageCount > 0
+        ? ((entry.progress!.pageIndex + 1) / entry.document.pageCount).clamp(
+            0.0,
+            1.0,
+          )
+        : null;
+    final progressColor = Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFF8AC7AC)
+        : const Color(0xFF347C68);
+    return ListTile(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      onTap: onOpen,
+      hoverColor: palette.hover.withValues(alpha: .5),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+      minTileHeight: 106,
+      minVerticalPadding: 14,
+      horizontalTitleGap: 12,
+      title: Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: SizedBox(
+              width: 52,
+              height: 78,
+              child: ComicCover(
+                title: entry.publication.title,
+                document: entry.document,
+                cache: covers,
+              ),
+            ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (edition != null) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    edition,
+                    style: TextStyle(fontSize: 11, color: palette.textTertiary),
+                  ),
+                ],
+                const SizedBox(height: 5),
+                Row(
+                  children: [
+                    if (progress != null) ...[
+                      SizedBox(
+                        width: 48,
+                        child: LinearProgressIndicator(
+                          value: progress,
+                          minHeight: 3,
+                          borderRadius: BorderRadius.circular(2),
+                          color: progressColor,
+                          backgroundColor: palette.progressTrack,
+                          semanticsLabel: '阅读进度',
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Flexible(
+                      child: Text(
+                        preparing
+                            ? (entry.document.preparationError == null
+                                  ? (entry.document.format == DocumentFormat.pdf
+                                        ? '正在缓存 PDF 并解析 · 点击打开'
+                                        : '准备页数与封面 · 点击优先打开')
+                                  : '解析失败 · 点击重试')
+                            : entry.progress == null
+                            ? '${entry.document.pageCount} 页 · 未读'
+                            : '第 ${entry.progress!.pageIndex + 1} / ${entry.document.pageCount} 页',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (offline != null && !preparing) ...[
+                  const SizedBox(height: 4),
+                  OfflineActions(
+                    coordinator: offline!,
+                    documentId: entry.document.id,
+                    compact: true,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+      trailing: CNGlass(
+        background: false,
+        child: PopupMenuButton<String>(
+          key: ValueKey('volume-actions-${entry.document.id.value}'),
+          tooltip: '卷册操作',
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 190),
+          icon: Icon(CupertinoIcons.ellipsis, size: 17, color: palette.accent),
+          onSelected: (value) {
+            switch (value) {
+              case 'shelf':
+                onBookShelves();
+              case 'edition':
+                onEdition();
+              case 'series':
+                onMove();
+            }
+          },
+          itemBuilder: (_) => [
+            for (final item in [
+              ('shelf', '单本加入书架', CupertinoIcons.bookmark),
+              ('edition', '设置文件版本', CupertinoIcons.doc_on_doc),
+              ('series', '更改所属系列', CupertinoIcons.square_stack_3d_up),
+            ])
+              PopupMenuItem(
+                value: item.$1,
+                height: 30,
+                child: Row(
+                  children: [
+                    Icon(item.$3, size: 14, color: palette.textSecondary),
+                    const SizedBox(width: 10),
+                    Text(item.$2),
+                  ],
+                ),
+              ),
+          ],
         ),
       ),
     );
