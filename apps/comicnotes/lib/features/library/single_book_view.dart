@@ -142,78 +142,68 @@ Future<void> editBookShelves(
       ],
     );
     if (result == null || !context.mounted) return;
-    for (final shelf in shelves) {
-      if (inherited.contains(shelf.id)) continue;
-      if (result[shelf.id.value] == 'yes') {
-        catalog.setShelfExclusion(shelf.id, entry.document.id, false);
-      }
-      catalog.setDocumentOnShelf(
-        shelf.id,
-        entry.document.id,
-        result[shelf.id.value] == 'yes',
-      );
-    }
-    return;
-  }
-  final save = await showDialog<bool>(
-    context: context,
-    builder: (context) => StatefulBuilder(
-      builder: (context, refresh) => CNDialog(
-        title: const Text('单本加入书架'),
-        content: SizedBox(
-          width: 420,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(message),
-                for (final shelf in shelves)
-                  CheckboxListTile(
-                    title: Text(shelf.title),
-                    subtitle: inherited.contains(shelf.id)
-                        ? const Text('已由整系列收录')
-                        : null,
-                    value:
-                        inherited.contains(shelf.id) ||
-                        selected.contains(shelf.id),
-                    onChanged: inherited.contains(shelf.id)
-                        ? null
-                        : (value) => refresh(() {
-                            if (value == true) {
-                              selected.add(shelf.id);
-                            } else {
-                              selected.remove(shelf.id);
-                            }
-                          }),
-                  ),
-              ],
+    selected
+      ..clear()
+      ..addAll([
+        for (final shelf in shelves)
+          if (result[shelf.id.value] == 'yes') shelf.id,
+      ]);
+  } else {
+    final save = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, refresh) => CNDialog(
+          title: const Text('单本加入书架'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(message),
+                  for (final shelf in shelves)
+                    CheckboxListTile(
+                      title: Text(shelf.title),
+                      subtitle: inherited.contains(shelf.id)
+                          ? const Text('已由整系列收录')
+                          : null,
+                      value:
+                          inherited.contains(shelf.id) ||
+                          selected.contains(shelf.id),
+                      onChanged: inherited.contains(shelf.id)
+                          ? null
+                          : (value) => refresh(() {
+                              if (value == true) {
+                                selected.add(shelf.id);
+                              } else {
+                                selected.remove(shelf.id);
+                              }
+                            }),
+                    ),
+                ],
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('保存'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('保存'),
-          ),
-        ],
       ),
-    ),
-  );
-  if (save != true || !context.mounted) return;
-  for (final shelf in shelves) {
-    if (!inherited.contains(shelf.id)) {
-      if (selected.contains(shelf.id)) {
-        catalog.setShelfExclusion(shelf.id, entry.document.id, false);
-      }
-      catalog.setDocumentOnShelf(
-        shelf.id,
-        entry.document.id,
-        selected.contains(shelf.id),
-      );
-    }
+    );
+    if (save != true || !context.mounted) return;
+  }
+  try {
+    catalog.setDocumentShelves(entry.document.id, selected);
+  } catch (_) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('书架操作失败，请重试。')));
   }
 }

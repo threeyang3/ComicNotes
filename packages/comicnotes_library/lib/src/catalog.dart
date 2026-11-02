@@ -46,12 +46,86 @@ abstract interface class LibraryCatalog {
     Iterable<DocumentId> documents = const [],
     required bool included,
   });
+
+  /// Saves the single-file editor atomically across all shelves. Non-excluded
+  /// whole-series memberships remain inherited and are not changed here.
+  void setDocumentShelves(DocumentId documentId, Set<ShelfId> selected);
+
+  /// Saves series membership atomically across all shelves. Changed memberships
+  /// clear document exceptions; unchanged shelves keep their file selections.
+  void setSeriesShelves(SeriesId seriesId, Set<ShelfId> selected);
 }
 
 /// Shared shelf semantics; storage implementations supply the atomic boundary.
 mixin ShelfBatchOperations implements LibraryCatalog {
+  void commitShelfChanges(Iterable<ShelfId> shelves, void Function() changes);
+
   @override
   void updateShelfMembership(
+    ShelfId shelfId, {
+    Iterable<SeriesId> series = const [],
+    Iterable<DocumentId> documents = const [],
+    required bool included,
+  }) {
+    commitShelfChanges([shelfId], () {
+      _updateShelfMembership(
+        shelfId,
+        series: series,
+        documents: documents,
+        included: included,
+      );
+    });
+  }
+
+  @override
+  void setDocumentShelves(DocumentId documentId, Set<ShelfId> selected) {
+    final seriesId = entries
+        .firstWhere((e) => e.document.id == documentId)
+        .series
+        .id;
+    final editable = shelves
+        .where(
+          (shelf) =>
+              !seriesOnShelf(shelf.id).any((s) => s.id == seriesId) ||
+              excludedFromShelf(shelf.id).contains(documentId),
+        )
+        .toList();
+    commitShelfChanges(editable.map((s) => s.id), () {
+      for (final shelf in editable) {
+        if (selected.contains(shelf.id)) {
+          _updateShelfMembership(
+            shelf.id,
+            documents: [documentId],
+            included: true,
+          );
+        } else {
+          setDocumentOnShelf(shelf.id, documentId, false);
+        }
+      }
+    });
+  }
+
+  @override
+  void setSeriesShelves(SeriesId seriesId, Set<ShelfId> selected) {
+    final changed = shelves
+        .where(
+          (shelf) =>
+              seriesOnShelf(shelf.id).any((s) => s.id == seriesId) !=
+              selected.contains(shelf.id),
+        )
+        .toList();
+    commitShelfChanges(changed.map((s) => s.id), () {
+      for (final shelf in changed) {
+        _updateShelfMembership(
+          shelf.id,
+          series: [seriesId],
+          included: selected.contains(shelf.id),
+        );
+      }
+    });
+  }
+
+  void _updateShelfMembership(
     ShelfId shelfId, {
     Iterable<SeriesId> series = const [],
     Iterable<DocumentId> documents = const [],
@@ -359,26 +433,23 @@ class MemoryLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
   }
 
   @override
-  void updateShelfMembership(
-    ShelfId shelfId, {
-    Iterable<SeriesId> series = const [],
-    Iterable<DocumentId> documents = const [],
-    required bool included,
-  }) {
-    final membersBefore = {...?_shelfMembers[shelfId]};
-    final documentsBefore = {...?_shelfDocuments[shelfId]};
-    final exclusionsBefore = {...?_shelfExclusions[shelfId]};
+  void commitShelfChanges(Iterable<ShelfId> shelves, void Function() changes) {
+    final before = {
+      for (final id in shelves)
+        id: (
+          {...?_shelfMembers[id]},
+          {...?_shelfDocuments[id]},
+          {...?_shelfExclusions[id]},
+        ),
+    };
     try {
-      super.updateShelfMembership(
-        shelfId,
-        series: series,
-        documents: documents,
-        included: included,
-      );
+      changes();
     } catch (_) {
-      _shelfMembers[shelfId] = membersBefore;
-      _shelfDocuments[shelfId] = documentsBefore;
-      _shelfExclusions[shelfId] = exclusionsBefore;
+      for (final entry in before.entries) {
+        _shelfMembers[entry.key] = entry.value.$1;
+        _shelfDocuments[entry.key] = entry.value.$2;
+        _shelfExclusions[entry.key] = entry.value.$3;
+      }
       rethrow;
     }
   }

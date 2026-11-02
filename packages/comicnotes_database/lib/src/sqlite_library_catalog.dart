@@ -302,20 +302,10 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
   }
 
   @override
-  void updateShelfMembership(
-    ShelfId shelfId, {
-    Iterable<SeriesId> series = const [],
-    Iterable<DocumentId> documents = const [],
-    required bool included,
-  }) {
+  void commitShelfChanges(Iterable<ShelfId> shelves, void Function() changes) {
     _database.execute('BEGIN IMMEDIATE');
     try {
-      super.updateShelfMembership(
-        shelfId,
-        series: series,
-        documents: documents,
-        included: included,
-      );
+      changes();
       _database.execute('COMMIT');
     } catch (_) {
       _database.execute('ROLLBACK');

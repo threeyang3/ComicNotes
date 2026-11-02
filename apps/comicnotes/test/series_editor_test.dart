@@ -316,6 +316,106 @@ void main() {
     },
   );
 
+  testWidgets(
+    'detail shelf chips keep committed state after a SQLite failure',
+    (tester) async {
+      tester.view.physicalSize = const Size(960, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final fixture = _DetailFixture();
+      addTearDown(fixture.dispose);
+      final catalog = fixture.catalog;
+      catalog.setSeriesOnShelf(
+        const ShelfId('want'),
+        const SeriesId('detail'),
+        true,
+      );
+      catalog.setDocumentOnShelf(
+        const ShelfId('want'),
+        const DocumentId('d1'),
+        true,
+      );
+      catalog.setShelfExclusion(
+        const ShelfId('want'),
+        const DocumentId('d2'),
+        true,
+      );
+      catalog.setDocumentOnShelf(
+        const ShelfId('favorite'),
+        const DocumentId('d3'),
+        true,
+      );
+      catalog.setShelfExclusion(
+        const ShelfId('favorite'),
+        const DocumentId('d1'),
+        true,
+      );
+      final before = fixture.identity();
+      fixture.db.execute(
+        '''CREATE TRIGGER fail_detail BEFORE DELETE ON shelf_documents
+      WHEN OLD.shelf_id='want' AND OLD.document_id='d1'
+      BEGIN SELECT RAISE(ABORT, 'detail write failed'); END''',
+      );
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: catalog, sources: fixture.sources),
+      );
+      await tester.tap(find.text('我内心的糟糕念头'));
+      await tester.pumpAndSettle();
+      final want = find.widgetWithText(FilterChip, '想读');
+      await tester.ensureVisible(want);
+      await tester.tap(want);
+      await tester.pumpAndSettle();
+      expect(find.text('书架操作失败，请重试。'), findsOneWidget);
+      expect(tester.widget<FilterChip>(want).selected, isTrue);
+      expect(
+        catalog.seriesOnShelf(const ShelfId('want')).single.id,
+        const SeriesId('detail'),
+      );
+      expect(catalog.documentsOnShelf(const ShelfId('want')), {
+        const DocumentId('d1'),
+      });
+      expect(catalog.excludedFromShelf(const ShelfId('want')), {
+        const DocumentId('d2'),
+      });
+      expect(tester.takeException(), isNull);
+      fixture.db.execute('DROP TRIGGER fail_detail');
+      await tester.tap(want);
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilterChip>(want).selected, isFalse);
+      expect(catalog.seriesOnShelf(const ShelfId('want')), isEmpty);
+      expect(catalog.documentsOnShelf(const ShelfId('want')), isEmpty);
+      expect(catalog.excludedFromShelf(const ShelfId('want')), isEmpty);
+      expect(
+        catalog
+            .entriesOnShelf(const ShelfId('favorite'))
+            .single
+            .document
+            .id
+            .value,
+        'd3',
+      );
+      final favorite = find.widgetWithText(FilterChip, '最爱的漫画');
+      await tester.tap(favorite);
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilterChip>(favorite).selected, isTrue);
+      expect(catalog.entriesOnShelf(const ShelfId('favorite')), hasLength(3));
+      expect(catalog.excludedFromShelf(const ShelfId('favorite')), isEmpty);
+      expect(catalog.documentsOnShelf(const ShelfId('favorite')), {
+        const DocumentId('d3'),
+      });
+      expect(fixture.identity(), before);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('我内心的糟糕念头'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilterChip>(want).selected, isFalse);
+      expect(tester.widget<FilterChip>(favorite).selected, isTrue);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('volume menu keeps actions scoped to the selected file', (
     tester,
   ) async {

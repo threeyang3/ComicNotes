@@ -476,29 +476,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           .any((series) => series.id == summary.series.id))
                         shelf.id,
                   ],
-                  onShelvesChanged: (selected) {
-                    for (final shelf in _catalog.shelves) {
-                      final wasIncluded = _catalog
-                          .seriesOnShelf(shelf.id)
-                          .any((s) => s.id == summary.series.id);
-                      if (selected.contains(shelf.id) && !wasIncluded) {
-                        for (final entry in _catalog.entries.where(
-                          (e) => e.series.id == summary.series.id,
-                        )) {
-                          _catalog.setShelfExclusion(
-                            shelf.id,
-                            entry.document.id,
-                            false,
-                          );
-                        }
-                      }
-                      _catalog.setSeriesOnShelf(
-                        shelf.id,
-                        summary.series.id,
-                        selected.contains(shelf.id),
-                      );
-                    }
-                  },
+                  onShelvesChanged: (selected) =>
+                      _catalog.setSeriesShelves(summary.series.id, selected),
                 ),
               ),
             ),
@@ -1539,13 +1518,28 @@ class _SeriesDetailScreen extends StatelessWidget {
                                     color: CNPalette.of(context).separator,
                                   ),
                                   onSelected: (value) {
+                                    final updated = {...selectedShelves};
                                     if (value) {
-                                      selectedShelves.add(shelf.id);
+                                      updated.add(shelf.id);
                                     } else {
-                                      selectedShelves.remove(shelf.id);
+                                      updated.remove(shelf.id);
                                     }
-                                    onShelvesChanged(selectedShelves);
-                                    setState(() {});
+                                    try {
+                                      onShelvesChanged(updated);
+                                      setState(() {
+                                        selectedShelves
+                                          ..clear()
+                                          ..addAll(updated);
+                                      });
+                                    } catch (_) {
+                                      ScaffoldMessenger.of(
+                                        context,
+                                      ).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('书架操作失败，请重试。'),
+                                        ),
+                                      );
+                                    }
                                   },
                                 ),
                             ],

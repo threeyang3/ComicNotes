@@ -15,6 +15,183 @@ import 'package:sqlite3/sqlite3.dart';
 import 'shelf_contents_test.dart' show book;
 
 void main() {
+  for (final persistent in [false, true]) {
+    test(
+      'shelf editors preserve file and series semantics ($persistent)',
+      () async {
+        final directory = await Directory.systemTemp.createTemp('shelf-edit-');
+        addTearDown(() => directory.delete(recursive: true));
+        final path = '${directory.path}/catalog.sqlite';
+        var db = sqlite3.open(path);
+        addTearDown(() => db.dispose());
+        LibraryCatalog catalog = persistent
+            ? SqliteLibraryCatalog(db)
+            : MemoryLibraryCatalog();
+        void reopen() {
+          if (!persistent) return;
+          db.dispose();
+          db = sqlite3.open(path);
+          catalog = SqliteLibraryCatalog(db);
+        }
+
+        _seedShelfEditors(catalog);
+        catalog.saveDocumentEdition(const DocumentId('a'), '台版');
+        catalog.setDocumentShelves(const DocumentId('a'), {
+          const ShelfId('f'),
+          const ShelfId('other'),
+        });
+        reopen();
+        expect(catalog.excludedFromShelf(const ShelfId('f')), isEmpty);
+        expect(catalog.excludedFromShelf(const ShelfId('other')), isEmpty);
+        expect(catalog.documentsOnShelf(const ShelfId('other')), {
+          const DocumentId('a'),
+          const DocumentId('b'),
+        });
+        expect(catalog.documentsOnShelf(const ShelfId('files')), isEmpty);
+        expect(catalog.documentsOnShelf(const ShelfId('stable')), {
+          const DocumentId('a'),
+        });
+        expect(catalog.excludedFromShelf(const ShelfId('stable')), {
+          const DocumentId('b'),
+        });
+
+        catalog.removeBooksFromShelf(const ShelfId('f'), [
+          const DocumentId('a'),
+        ]);
+        expect(
+          catalog.entriesOnShelf(const ShelfId('f')).single.document.id.value,
+          'b',
+        );
+        expect(catalog.entriesOnShelf(const ShelfId('other')), hasLength(2));
+        catalog.setDocumentShelves(const DocumentId('a'), {
+          const ShelfId('f'),
+          const ShelfId('other'),
+        });
+        expect(catalog.excludedFromShelf(const ShelfId('f')), isEmpty);
+        expect(catalog.entriesOnShelf(const ShelfId('f')), hasLength(2));
+
+        catalog.addBooksToShelf(const ShelfId('files'), [
+          const DocumentId('a'),
+        ]);
+        catalog.setSeriesShelves(const SeriesId('s'), {
+          const ShelfId('other'),
+          const ShelfId('stable'),
+        });
+        reopen();
+        expect(catalog.seriesOnShelf(const ShelfId('f')), isEmpty);
+        expect(catalog.documentsOnShelf(const ShelfId('f')), isEmpty);
+        expect(catalog.excludedFromShelf(const ShelfId('f')), isEmpty);
+        expect(catalog.documentsOnShelf(const ShelfId('other')), {
+          const DocumentId('a'),
+          const DocumentId('b'),
+        });
+        expect(catalog.excludedFromShelf(const ShelfId('stable')), {
+          const DocumentId('b'),
+        });
+        expect(
+          catalog
+              .entriesOnShelf(const ShelfId('files'))
+              .single
+              .document
+              .id
+              .value,
+          'a',
+        );
+        catalog.add(book('new'));
+        reopen();
+        expect(catalog.entriesOnShelf(const ShelfId('other')), hasLength(3));
+        expect(catalog.entriesOnShelf(const ShelfId('stable')), hasLength(2));
+        expect(catalog.entriesOnShelf(const ShelfId('f')), isEmpty);
+        final original = catalog.entries.firstWhere(
+          (e) => e.document.id.value == 'a',
+        );
+        expect(original.progress?.pageIndex, 3);
+        expect(original.edition, '台版');
+      },
+    );
+
+    for (final singleBook in [true, false]) {
+      test(
+        'shelf editor rolls back across shelves and can retry (single=$singleBook, sqlite=$persistent)',
+        () async {
+          final directory = await Directory.systemTemp.createTemp(
+            'shelf-edit-fail-',
+          );
+          addTearDown(() => directory.delete(recursive: true));
+          final path = '${directory.path}/catalog.sqlite';
+          var db = sqlite3.open(path);
+          addTearDown(() => db.dispose());
+          final memory = _FailingShelfCatalog();
+          LibraryCatalog catalog = persistent
+              ? SqliteLibraryCatalog(db)
+              : memory;
+          _seedShelfEditors(catalog);
+          final before = _shelfState(catalog);
+          void apply() {
+            if (singleBook) {
+              catalog.setDocumentShelves(const DocumentId('a'), {
+                const ShelfId('f'),
+                const ShelfId('other'),
+              });
+            } else {
+              catalog.setSeriesShelves(const SeriesId('s'), {
+                const ShelfId('other'),
+                const ShelfId('stable'),
+              });
+            }
+          }
+
+          if (persistent) {
+            db.execute(
+              '''CREATE TRIGGER fail_editor BEFORE DELETE ON shelf_exclusions
+            WHEN OLD.shelf_id='other' AND OLD.document_id='a'
+            BEGIN SELECT RAISE(ABORT, 'editor write failed'); END''',
+            );
+          } else {
+            memory.failOnDocument = const DocumentId('a');
+            memory.failOnShelf = const ShelfId('other');
+          }
+          expect(
+            apply,
+            persistent ? throwsA(isA<SqliteException>()) : throwsStateError,
+          );
+          expect(_shelfState(catalog), before);
+          if (persistent) {
+            db.dispose();
+            db = sqlite3.open(path);
+            catalog = SqliteLibraryCatalog(db);
+            expect(_shelfState(catalog), before);
+            db.execute('DROP TRIGGER fail_editor');
+          } else {
+            memory.failOnDocument = null;
+          }
+          apply();
+          expect(catalog.excludedFromShelf(const ShelfId('other')), isEmpty);
+          expect(
+            catalog.documentsOnShelf(const ShelfId('f')),
+            singleBook ? {const DocumentId('a')} : isEmpty,
+          );
+          expect(
+            catalog.seriesOnShelf(const ShelfId('f')).map((s) => s.id),
+            singleBook ? [const SeriesId('s')] : isEmpty,
+          );
+          final after = _shelfState(catalog);
+          expect(after, isNot(equals(before)));
+          if (persistent) {
+            db.dispose();
+            db = sqlite3.open(path);
+            catalog = SqliteLibraryCatalog(db);
+            expect(_shelfState(catalog), after);
+            expect(
+              db.select('PRAGMA integrity_check').single.values.single,
+              'ok',
+            );
+          }
+        },
+      );
+    }
+  }
+
   for (final singleBooks in [true, false]) {
     for (final included in [true, false]) {
       final operation =
@@ -640,7 +817,7 @@ void _applyBatch(
 }
 
 Map<String, Set<String>> _shelfState(LibraryCatalog catalog) => {
-  for (final id in ['f', 'other']) ...{
+  for (final id in catalog.shelves.map((s) => s.id.value)) ...{
     '$id/series': catalog
         .seriesOnShelf(ShelfId(id))
         .map((s) => s.id.value)
@@ -691,6 +868,7 @@ void _expectBatchResult(
 
 class _FailingShelfCatalog extends MemoryLibraryCatalog {
   DocumentId? failOnDocument;
+  ShelfId? failOnShelf;
 
   @override
   void setShelfExclusion(
@@ -699,6 +877,40 @@ class _FailingShelfCatalog extends MemoryLibraryCatalog {
     bool excluded,
   ) {
     super.setShelfExclusion(shelfId, documentId, excluded);
-    if (documentId == failOnDocument) throw StateError('batch write failed');
+    if (documentId == failOnDocument &&
+        (failOnShelf == null || shelfId == failOnShelf)) {
+      throw StateError('shelf write failed');
+    }
   }
+}
+
+void _seedShelfEditors(LibraryCatalog catalog) {
+  catalog.add(book('a', read: true));
+  catalog.add(book('b'));
+  catalog.add(book('c', series: 't'));
+  for (final (order, id) in ['f', 'other', 'stable', 'files'].indexed) {
+    catalog.saveShelf(Shelf(id: ShelfId(id), title: id, sortOrder: order));
+  }
+  for (final id in ['f', 'stable']) {
+    catalog.setSeriesOnShelf(ShelfId(id), const SeriesId('s'), true);
+    catalog.setDocumentOnShelf(ShelfId(id), const DocumentId('a'), true);
+  }
+  catalog.setDocumentOnShelf(
+    const ShelfId('other'),
+    const DocumentId('b'),
+    true,
+  );
+  catalog.setDocumentOnShelf(
+    const ShelfId('files'),
+    const DocumentId('a'),
+    true,
+  );
+  for (final id in ['f', 'other']) {
+    catalog.setShelfExclusion(ShelfId(id), const DocumentId('a'), true);
+  }
+  catalog.setShelfExclusion(
+    const ShelfId('stable'),
+    const DocumentId('b'),
+    true,
+  );
 }
