@@ -30,6 +30,7 @@ class _AccountSheetState extends State<AccountSheet> {
   @override
   void initState() {
     super.initState();
+    unawaited(widget.model.refreshProfiles());
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
@@ -72,7 +73,8 @@ class _AccountSheetState extends State<AccountSheet> {
               const SizedBox(height: 12),
               Text(m.status, style: const TextStyle(fontSize: 15)),
               const SizedBox(height: 6),
-              Text(m.mode, style: Theme.of(context).textTheme.bodySmall),
+              if (!m.canAuthorize)
+                Text(m.mode, style: Theme.of(context).textTheme.bodySmall),
               if (!m.canAuthorize)
                 Padding(
                   padding: EdgeInsets.only(top: 8),
@@ -149,9 +151,45 @@ class _AccountSheetState extends State<AccountSheet> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        row.name,
-                        style: Theme.of(context).textTheme.titleMedium,
+                      Row(
+                        children: [
+                          CircleAvatar(
+                            radius: 24,
+                            child: row.avatarUrl == null
+                                ? const Icon(Icons.person_outline)
+                                : ClipOval(
+                                    child: Image.network(
+                                      row.avatarUrl.toString(),
+                                      width: 48,
+                                      height: 48,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, _, _) =>
+                                          const Icon(Icons.person_outline),
+                                    ),
+                                  ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  row.name,
+                                  style: Theme.of(
+                                    context,
+                                  ).textTheme.titleMedium,
+                                ),
+                                if (row.accountId != null)
+                                  SelectableText(
+                                    '百度账号 ID：${row.accountId}',
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.bodySmall,
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 4),
                       Text(
@@ -188,7 +226,7 @@ class _AccountSheetState extends State<AccountSheet> {
                 children: [
                   FilledButton(
                     onPressed: m.canAuthorize && !m.busy ? m.connect : null,
-                    child: const Text('连接百度账号'),
+                    child: Text(m.rows.isEmpty ? '登录百度网盘' : '添加其他账号'),
                   ),
                   if (m.authorizing)
                     TextButton(onPressed: m.cancel, child: const Text('取消授权')),
@@ -229,7 +267,7 @@ Future<void> showAccountPanel(BuildContext context, AccountModel model) async {
     return [
       {'type': 'heading', 'label': '百度网盘'},
       {'label': model.status},
-      {'label': model.mode},
+      if (!model.canAuthorize) {'label': model.mode},
       if (!model.canAuthorize) {'label': model.configurationHelp},
       if (auth != null) ...[
         {'type': 'heading', 'label': '授权码：${auth.code}'},
@@ -243,8 +281,13 @@ Future<void> showAccountPanel(BuildContext context, AccountModel model) async {
         {'type': 'button', 'id': 'copy', 'label': '复制授权码', 'enabled': active},
       ],
       for (final row in model.rows) ...[
-        {'type': 'heading', 'label': row.name},
-        {'label': row.status},
+        {
+          'type': 'account',
+          'label': row.name,
+          'subtitle': '百度账号 ID：${row.accountId ?? '未知'}',
+          'status': row.status,
+          'avatar': row.avatarUrl?.toString(),
+        },
         {
           'type': 'button',
           'id': 'connect:${row.id}',
@@ -262,9 +305,16 @@ Future<void> showAccountPanel(BuildContext context, AccountModel model) async {
       {
         'type': 'button',
         'id': 'connect',
-        'label': '连接百度账号',
+        'label': model.rows.isEmpty ? '登录百度网盘' : '添加其他账号',
         'enabled': model.canAuthorize && !model.busy,
       },
+      if (model.rows.isNotEmpty)
+        {
+          'type': 'button',
+          'id': 'profile',
+          'label': '刷新账号资料',
+          'enabled': !model.busy,
+        },
       if (model.authorizing)
         {'type': 'button', 'id': 'cancel', 'label': '取消授权'},
       if (model.needsRecovery)
@@ -287,6 +337,7 @@ Future<void> showAccountPanel(BuildContext context, AccountModel model) async {
     items: content(),
     onAction: (id, _) async {
       try {
+        if (id == 'profile') await model.refreshProfiles();
         if (id == 'browser') await model.openBrowser();
         if (id == 'copy' && model.authorization != null) {
           await Clipboard.setData(
@@ -310,6 +361,7 @@ Future<void> showAccountPanel(BuildContext context, AccountModel model) async {
     },
   );
   model.addListener(refresh);
+  unawaited(model.refreshProfiles());
   final timer = Timer.periodic(const Duration(seconds: 5), (_) {
     if (model.authorization != null) refresh();
   });

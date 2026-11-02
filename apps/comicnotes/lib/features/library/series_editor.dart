@@ -1,3 +1,4 @@
+import 'series_cover.dart';
 import 'package:flutter/services.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -9,14 +10,49 @@ Future<bool> editSeries(
   LibraryCatalog catalog,
   Series series,
 ) async {
-  if (CNNativeGlass.available) {
-    final values = await const MethodChannel('comicnotes/series-editor')
-        .invokeMapMethod<String, dynamic>('edit', {
-          'name': series.title,
-          'author': series.author ?? '',
-          'description': series.description ?? '',
-        });
+  final entries = catalog.seriesSummaries
+      .firstWhere((summary) => summary.series.id == series.id)
+      .publications;
+  final currentCover = seriesCoverDocumentId(series.coverUri);
+  var selectedCover = entries.any((e) => e.document.id.value == currentCover)
+      ? currentCover!
+      : '';
+  Uri? coverUri() =>
+      selectedCover.isEmpty ? null : seriesCoverUri(selectedCover);
+  if (CNNativeForms.available) {
+    final values = await CNNativeForms.show(
+      title: '编辑系列',
+      fields: [
+        {
+          'id': 'name',
+          'label': '系列名称',
+          'value': series.title,
+          'required': true,
+        },
+        {'id': 'author', 'label': '作者', 'value': series.author ?? ''},
+        {
+          'id': 'description',
+          'label': '简介',
+          'value': series.description ?? '',
+          'multiline': true,
+        },
+        {
+          'id': 'cover',
+          'label': '系列封面',
+          'value': selectedCover,
+          'options': [
+            {'value': '', 'label': '自动（按卷册顺序）'},
+            for (final entry in entries)
+              {
+                'value': entry.document.id.value,
+                'label': entry.publication.title,
+              },
+          ],
+        },
+      ],
+    );
     if (values == null || !context.mounted) return false;
+    selectedCover = values['cover'] as String? ?? selectedCover;
     catalog.saveSeries(
       Series(
         id: series.id,
@@ -25,7 +61,7 @@ Future<bool> editSeries(
         description: values['description'] as String?,
         sortTitle: series.sortTitle,
         originalTitle: series.originalTitle,
-        coverUri: series.coverUri,
+        coverUri: coverUri(),
         createdAt: series.createdAt,
       ),
     );
@@ -52,6 +88,24 @@ Future<bool> editSeries(
                 decoration: const InputDecoration(labelText: '系列名称'),
                 validator: (v) =>
                     v == null || v.trim().isEmpty ? '请输入系列名称' : null,
+              ),
+              const SizedBox(height: 14),
+              DropdownButtonFormField<String>(
+                initialValue: selectedCover,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: '系列封面'),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('自动（按卷册顺序）')),
+                  for (final entry in entries)
+                    DropdownMenuItem(
+                      value: entry.document.id.value,
+                      child: Text(
+                        entry.publication.title,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (value) => selectedCover = value ?? '',
               ),
               const SizedBox(height: 14),
               TextFormField(
@@ -87,7 +141,7 @@ Future<bool> editSeries(
                     : description.text.trim(),
                 sortTitle: series.sortTitle,
                 originalTitle: series.originalTitle,
-                coverUri: series.coverUri,
+                coverUri: coverUri(),
                 createdAt: series.createdAt,
               ),
             );

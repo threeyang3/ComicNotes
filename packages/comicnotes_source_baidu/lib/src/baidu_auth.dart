@@ -65,7 +65,8 @@ class TokenResult {
 }
 
 class ProviderIdentity {
-  const ProviderIdentity(this.id, this.name);
+  const ProviderIdentity(this.id, this.name, {this.avatarUrl});
+  final Uri? avatarUrl;
   final String id, name;
 }
 
@@ -243,9 +244,22 @@ class DevelopmentDirectTokenExchange implements BaiduTokenExchange {
       final id = '$uk';
       if (!RegExp(r'^[0-9]+$').hasMatch(id) || id == '0')
         throw const AccountException(AccountProblem.protocol);
+      final names = [j['netdisk_name'], j['baidu_name']]
+          .whereType<String>()
+          .map((name) => name.trim())
+          .where((name) => name.isNotEmpty);
+      final avatar = j['avatar_url'] is String
+          ? Uri.tryParse(j['avatar_url'] as String)
+          : null;
       return ProviderIdentity(
         id,
-        j['netdisk_name'] is String ? j['netdisk_name'] as String : '百度网盘',
+        names.isEmpty ? '百度账号 $id' : names.first,
+        avatarUrl:
+            avatar?.scheme == 'https' &&
+                avatar!.host.isNotEmpty &&
+                avatar.userInfo.isEmpty
+            ? avatar
+            : null,
       );
     } on SourceException catch (e) {
       throw accountNetworkError(e);

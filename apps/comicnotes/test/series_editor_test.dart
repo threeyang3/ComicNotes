@@ -1,3 +1,4 @@
+import 'package:comicnotes/features/library/series_cover.dart';
 import 'dart:io';
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -22,6 +23,57 @@ LibraryEntry entry() => LibraryEntry(
   ),
 );
 void main() {
+  test(
+    'chosen cover persists and missing volume falls back without changing reading order',
+    () {
+      var db = sqlite3.openInMemory();
+      addTearDown(() => db.dispose());
+      final catalog = SqliteLibraryCatalog(db)..add(entry());
+      catalog.add(
+        LibraryEntry(
+          series: entry().series,
+          publication: const Publication(
+            id: PublicationId('volume2'),
+            seriesId: SeriesId('series'),
+            title: '第2卷',
+            sortOrder: 2,
+          ),
+          document: Document(
+            id: const DocumentId('book2'),
+            format: DocumentFormat.cbz,
+            pageCount: 2,
+          ),
+        ),
+      );
+      catalog.saveSeries(
+        Series(
+          id: const SeriesId('series'),
+          title: '旧系列',
+          coverUri: seriesCoverUri('book2'),
+        ),
+      );
+      final reopened = SqliteLibraryCatalog(db);
+      final summary = reopened.seriesSummaries.single;
+      expect(seriesCoverEntry(summary).document.id.value, 'book2');
+      expect(firstSeriesEntry(summary).document.id.value, 'book');
+      reopened.saveSeries(
+        Series(
+          id: const SeriesId('series'),
+          title: '旧系列',
+          coverUri: seriesCoverUri('missing'),
+        ),
+      );
+      expect(
+        seriesCoverEntry(reopened.seriesSummaries.single).document.id.value,
+        'book',
+      );
+      reopened.saveSeries(Series(id: const SeriesId('series'), title: '旧系列'));
+      expect(
+        seriesCoverEntry(reopened.seriesSummaries.single).document.id.value,
+        'book',
+      );
+    },
+  );
   testWidgets(
     'user edits series metadata and cancel leaves saved data intact',
     (tester) async {
@@ -34,11 +86,19 @@ void main() {
       await tester.enterText(find.byType(TextFormField).at(0), '自定义系列');
       await tester.enterText(find.byType(TextFormField).at(1), '作者');
       await tester.enterText(find.byType(TextFormField).at(2), '我的简介');
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('第1卷').last);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
       expect(catalog.entries.single.series.title, '自定义系列');
+      expect(
+        seriesCoverDocumentId(catalog.entries.single.series.coverUri),
+        'book',
+      );
       expect(find.text('我的简介'), findsOneWidget);
       await tester.tap(find.byTooltip('编辑系列'));
       await tester.pumpAndSettle();

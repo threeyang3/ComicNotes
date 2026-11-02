@@ -21,7 +21,9 @@ class UiModel extends AccountModel {
   @override
   String status = '等待授权';
   @override
-  List<AccountRow> rows = [const AccountRow('id', 'Synthetic', '已配置')];
+  List<AccountRow> rows = [
+    const AccountRow('id', 'Synthetic', '已配置', accountId: '100'),
+  ];
   @override
   AuthorizationDisplay? authorization = AuthorizationDisplay(
     Uri.parse('https://openapi.baidu.com/device'),
@@ -111,10 +113,11 @@ void main() {
       );
       await tester.tap(find.text('accounts'));
       await tester.pumpAndSettle();
-      expect(find.text('开发授权模式'), findsOneWidget);
+      expect(find.text('开发授权模式'), findsNothing);
       expect(find.text('授权码：USER-CODE'), findsOneWidget);
       await tester.tap(find.text('打开授权页面'));
       expect(model.browsers, 1);
+      await tester.ensureVisible(find.text('重新授权'));
       await tester.tap(find.text('重新授权'));
       await tester.pump();
       expect(model.connects, 1);
@@ -122,6 +125,7 @@ void main() {
       await tester.tap(find.text('取消授权'));
       await tester.pump();
       expect(model.cancels, 1);
+      await tester.ensureVisible(find.text('断开'));
       await tester.tap(find.text('断开'));
       expect(model.disconnects, 1);
       await tester.ensureVisible(find.text('关闭'));
@@ -137,6 +141,8 @@ void main() {
       ..needsRecovery = false;
     await tester.pumpWidget(MaterialApp(home: AccountSheet(model: model)));
     expect(find.text('重试恢复 / 保存'), findsNothing);
+    expect(find.text('百度账号 ID：100'), findsOneWidget);
+    expect(find.text('开发授权模式'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     model.dispose();
   });
@@ -149,7 +155,7 @@ void main() {
       ..mode = '发行认证方案尚未配置，授权入口关闭';
     await tester.pumpWidget(MaterialApp(home: AccountSheet(model: model)));
     final button = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, '连接百度账号'),
+      find.widgetWithText(FilledButton, '添加其他账号'),
     );
     expect(button.onPressed, isNull);
     expect(find.textContaining('发行认证方案'), findsOneWidget);

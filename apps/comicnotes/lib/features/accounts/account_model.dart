@@ -1,7 +1,15 @@
 import 'package:flutter/foundation.dart';
 
 class AccountRow {
-  const AccountRow(this.id, this.name, this.status);
+  const AccountRow(
+    this.id,
+    this.name,
+    this.status, {
+    this.accountId,
+    this.avatarUrl,
+  });
+  final String? accountId;
+  final Uri? avatarUrl;
   final String id, name, status;
 }
 
@@ -23,6 +31,7 @@ abstract class AccountModel extends ChangeNotifier {
   String get status;
   List<AccountRow> get rows;
   AuthorizationDisplay? get authorization;
+  Future<void> refreshProfiles() async {}
   Future<void> connect({String? sourceId});
   void cancel();
   Future<void> disconnect(String sourceId);

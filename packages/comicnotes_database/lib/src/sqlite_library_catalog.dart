@@ -327,11 +327,12 @@ class SqliteLibraryCatalog implements LibraryCatalog {
     if (series.title.trim().isEmpty)
       throw ArgumentError('Series title required');
     _database.execute(
-      'UPDATE series SET title=?, author=?, description=?, updated_at=? WHERE id=?',
+      'UPDATE series SET title=?, author=?, description=?, cover_uri=?, updated_at=? WHERE id=?',
       [
         series.title.trim(),
         series.author,
         series.description,
+        series.coverUri?.toString(),
         series.updatedAt.toUtc().toIso8601String(),
         series.id.value,
       ],
