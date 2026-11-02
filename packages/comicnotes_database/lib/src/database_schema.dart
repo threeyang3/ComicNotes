@@ -1,6 +1,6 @@
 import 'package:sqlite3/sqlite3.dart';
 
-const comicNotesSchemaVersion = 7;
+const comicNotesSchemaVersion = 8;
 
 void migrateComicNotesDatabase(Database database) {
   final current =
@@ -65,6 +65,26 @@ void migrateComicNotesDatabase(Database database) {
           database.execute('DROP TABLE documents');
           database.execute('ALTER TABLE documents_v7 RENAME TO documents');
           version = 7;
+        case 7:
+          database.execute(
+            'CREATE TABLE comic_roots (id TEXT PRIMARY KEY, source_id TEXT NOT NULL, locator TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL, updated_at TEXT, UNIQUE(source_id, locator))',
+          );
+          database.execute(
+            'CREATE TABLE comic_scan_items (root_id TEXT NOT NULL REFERENCES comic_roots(id) ON DELETE CASCADE, locator TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(root_id, locator))',
+          );
+          database.execute(
+            'CREATE TABLE comic_scan_rules (root_id TEXT NOT NULL REFERENCES comic_roots(id) ON DELETE CASCADE, rule_key TEXT NOT NULL, series_id TEXT NOT NULL REFERENCES series(id) ON DELETE CASCADE, PRIMARY KEY(root_id, rule_key))',
+          );
+          database.execute(
+            'CREATE TABLE series_metadata (series_id TEXT PRIMARY KEY REFERENCES series(id) ON DELETE CASCADE, data TEXT NOT NULL, updated_at TEXT NOT NULL)',
+          );
+          database.execute(
+            'CREATE TABLE series_field_locks (series_id TEXT NOT NULL REFERENCES series(id) ON DELETE CASCADE, field TEXT NOT NULL, PRIMARY KEY(series_id, field))',
+          );
+          database.execute(
+            'CREATE TABLE metadata_cache (cache_key TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL)',
+          );
+          version = 8;
         default:
           throw StateError('No migration registered for schema $version');
       }

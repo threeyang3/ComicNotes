@@ -10,7 +10,9 @@ import 'baidu_http_transport.dart';
 import 'baidu_read_budget.dart';
 
 final class BaiduRandomAccessDataSource
-    implements CancellableRandomAccessDataSource {
+    implements
+        CancellableRandomAccessDataSource,
+        VersionedRandomAccessDataSource {
   BaiduRandomAccessDataSource({
     required this.sourceId,
     required this.fsid,
@@ -26,6 +28,7 @@ final class BaiduRandomAccessDataSource
   final BaiduHttpTransport transport;
   bool _closed = false;
   int? _size;
+  String? _revision;
 
   @override
   String get identifier => 'baidu:${sourceId.value}:file:$fsid';
@@ -39,7 +42,18 @@ final class BaiduRandomAccessDataSource
     final cached = _size;
     if (cached != null) return cached;
     final link = await downloadLinks.link(fsid);
+    _revision = link.revision;
     return _size = link.size;
+  }
+
+  @override
+  Future<String?> contentRevision() async {
+    _ensureOpen();
+    // PDF opens need a current version, not a link cached by an earlier book.
+    await downloadLinks.invalidate(fsid);
+    final link = await downloadLinks.link(fsid);
+    _size = link.size;
+    return _revision = link.revision;
   }
 
   @override
@@ -79,6 +93,14 @@ final class BaiduRandomAccessDataSource
     for (var attempt = 0; attempt < 2; attempt++) {
       cancellation?.throwIfCancelled();
       final link = await downloadLinks.link(fsid, cancellation: cancellation);
+      if (link.size != sourceLength ||
+          (_revision != null && link.revision != _revision)) {
+        throw const SourceException(
+          kind: SourceErrorKind.integrity,
+          message: 'Remote file changed during reading',
+          retryable: false,
+        );
+      }
       final token = await credentials.accessToken(cancellation: cancellation);
       BaiduReadBudget.current?.request();
       final response = await transport.getRange(

@@ -1,3 +1,4 @@
+import '../discovery/discovery_screen.dart';
 import '../library/import_title.dart';
 import 'package:flutter/material.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -241,6 +242,51 @@ class _SourcesScreenState extends State<SourcesScreen> {
                     ),
                   ),
                 ),
+                if (model.discovery != null)
+                  CNGlass(
+                    child: PopupMenuButton<String>(
+                      tooltip: '漫画目录',
+                      icon: const Icon(
+                        CupertinoIcons.folder_badge_plus,
+                        size: 20,
+                      ),
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                          value: 'add',
+                          enabled:
+                              model.selected != null && model.path.isNotEmpty,
+                          child: const Text('添加为漫画目录'),
+                        ),
+                        const PopupMenuItem(
+                          value: 'manage',
+                          child: Text('管理漫画目录'),
+                        ),
+                      ],
+                      onSelected: (action) {
+                        final discovery = model.discovery!;
+                        String? root;
+                        if (action == 'add' &&
+                            model.selected != null &&
+                            model.path.isNotEmpty) {
+                          root = discovery
+                              .add(
+                                model.selected!.value,
+                                model.path.last.locator.value,
+                                model.path.last.name,
+                              )
+                              .id;
+                        }
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => DiscoveryScreen(
+                              controller: discovery,
+                              initialRoot: root,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
                 IconButton(
                   tooltip: '来源账号',
                   onPressed: widget.onAccounts,

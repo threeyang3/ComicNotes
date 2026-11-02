@@ -8,17 +8,25 @@ import 'package:flutter/material.dart';
 Future<bool> editSeries(
   BuildContext context,
   LibraryCatalog catalog,
-  Series series,
-) async {
+  Series series, {
+  Uri? onlineCover,
+}) async {
   final entries = catalog.seriesSummaries
       .firstWhere((summary) => summary.series.id == series.id)
       .publications;
+  if (onlineCover?.scheme != 'file') onlineCover = null;
+  onlineCover ??= series.coverUri?.scheme == 'file' ? series.coverUri : null;
   final currentCover = seriesCoverDocumentId(series.coverUri);
   var selectedCover = entries.any((e) => e.document.id.value == currentCover)
       ? currentCover!
+      : series.coverUri?.scheme == 'file'
+      ? 'online'
       : '';
-  Uri? coverUri() =>
-      selectedCover.isEmpty ? null : seriesCoverUri(selectedCover);
+  Uri? coverUri() => selectedCover.isEmpty
+      ? null
+      : selectedCover == 'online'
+      ? onlineCover
+      : seriesCoverUri(selectedCover);
   if (CNNativeForms.available) {
     final values = await CNNativeForms.show(
       title: '编辑系列',
@@ -42,6 +50,7 @@ Future<bool> editSeries(
           'value': selectedCover,
           'options': [
             {'value': '', 'label': '自动（按卷册顺序）'},
+            if (onlineCover != null) {'value': 'online', 'label': '当前在线资料封面'},
             for (final entry in entries)
               {
                 'value': entry.document.id.value,
@@ -96,6 +105,11 @@ Future<bool> editSeries(
                 decoration: const InputDecoration(labelText: '系列封面'),
                 items: [
                   const DropdownMenuItem(value: '', child: Text('自动（按卷册顺序）')),
+                  if (onlineCover != null)
+                    const DropdownMenuItem(
+                      value: 'online',
+                      child: Text('当前在线资料封面'),
+                    ),
                   for (final entry in entries)
                     DropdownMenuItem(
                       value: entry.document.id.value,

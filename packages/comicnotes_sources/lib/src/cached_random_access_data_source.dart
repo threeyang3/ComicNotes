@@ -12,7 +12,9 @@ import 'random_access_data_source.dart';
 /// not cancel a shared in-flight block load; each caller still observes its
 /// cancellation before and after awaiting the shared operation.
 final class CachedRandomAccessDataSource
-    implements CancellableRandomAccessDataSource {
+    implements
+        CancellableRandomAccessDataSource,
+        VersionedRandomAccessDataSource {
   CachedRandomAccessDataSource(
     this._upstream, {
     this.blockSize = 256 * 1024,
@@ -36,6 +38,15 @@ final class CachedRandomAccessDataSource
   int _cachedBytes = 0;
   int? _length;
   bool _closed = false;
+
+  @override
+  Future<String?> contentRevision() async {
+    _ensureOpen();
+    final input = _upstream;
+    return input is VersionedRandomAccessDataSource
+        ? input.contentRevision()
+        : null;
+  }
 
   @override
   String get identifier => 'cache:${_upstream.identifier}';

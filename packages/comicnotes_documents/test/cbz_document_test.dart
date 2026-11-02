@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 import 'dart:math';
@@ -7,6 +8,37 @@ import 'package:archive/archive.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:test/test.dart';
+
+class PausedSource implements RandomAccessDataSource {
+  PausedSource(this.bytes);
+  final Uint8List bytes;
+  bool pauseNext = false, closed = false;
+  final started = Completer<void>(), release = Completer<void>();
+  @override
+  String get identifier => 'synthetic-network';
+  @override
+  bool get supportsRandomAccess => true;
+  @override
+  Future<int> length() async => bytes.length;
+  @override
+  Future<Uint8List> read(int offset, int maxLength) async {
+    if (pauseNext) {
+      pauseNext = false;
+      started.complete();
+      await release.future;
+    }
+    return Uint8List.sublistView(
+      bytes,
+      offset,
+      min(bytes.length, offset + maxLength),
+    );
+  }
+
+  @override
+  Future<void> close() async {
+    closed = true;
+  }
+}
 
 void main() {
   late Directory temporaryDirectory;
@@ -26,6 +58,65 @@ void main() {
   });
 
   tearDown(() async => temporaryDirectory.delete(recursive: true));
+
+  test(
+    'foreground CBZ page bypasses stalled page and close drains reads',
+    () async {
+      final source = PausedSource(await File(sourcePath).readAsBytes());
+      final document = await CbzDocument.openSource(
+        source,
+        id: const DocumentId('parallel'),
+      );
+      source.pauseNext = true;
+      final first = document.readPage(0);
+      await source.started.future;
+      final same = document.readPage(0);
+      try {
+        expect(await document.readPage(1).timeout(const Duration(seconds: 1)), [
+          2,
+          2,
+        ]);
+        final closing = document.close();
+        await Future<void>.delayed(Duration.zero);
+        expect(source.closed, isFalse);
+        source.release.complete();
+        expect(await first, [1, 1]);
+        expect(await same, [1, 1]);
+        await closing;
+        expect(source.closed, isTrue);
+      } finally {
+        if (!source.release.isCompleted) source.release.complete();
+        await document.close();
+      }
+    },
+  );
+
+  test(
+    'EPUB resource access bypasses stalled resources and drains on close',
+    () async {
+      final source = PausedSource(await File(sourcePath).readAsBytes());
+      final archive = await ZipResourceArchive.open(source);
+      source.pauseNext = true;
+      final first = archive.read('1.jpg');
+      await source.started.future;
+      try {
+        expect(
+          await archive.read('2.png').timeout(const Duration(seconds: 1)),
+          [2, 2],
+        );
+        final closing = archive.close();
+        await Future<void>.delayed(Duration.zero);
+        expect(source.closed, isFalse);
+        source.release.complete();
+        await first;
+        await closing;
+        expect(source.closed, isTrue);
+      } finally {
+        if (!source.release.isCompleted) source.release.complete();
+        await archive.close();
+      }
+    },
+  );
 
   test('selects image entries and sorts them by natural page order', () async {
     final document = await CbzDocument.open(

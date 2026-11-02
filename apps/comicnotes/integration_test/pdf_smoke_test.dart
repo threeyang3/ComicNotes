@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show debugPrint;
 import '../test/remote_fixture.dart';
 import 'package:comicnotes/features/documents/local_document_factory.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -11,6 +12,53 @@ import 'package:integration_test/integration_test.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('remote PDF opens and renders first page without full body', (
+    tester,
+  ) async {
+    final remote = RemoteFixture(Uint8List.fromList(_pdf(large: true)));
+    final streamed = await const LocalDocumentFactory().inspect(
+      id: const DocumentId('streamed'),
+      format: DocumentFormat.pdf,
+      source: await remote.openRandomAccess(SourceLocator('pdf')),
+    );
+    expect(streamed.pageCount, 2);
+    final first = img.decodePng(await streamed.readPage(0))!;
+    expect(
+      first.getPixel(first.width ~/ 2, first.height ~/ 2).r,
+      greaterThan(200),
+    );
+    debugPrint(
+      'PDF range first-page bytes: ${remote.transferred}/${remote.bytes.length}',
+    );
+    expect(remote.transferred, lessThan(remote.bytes.length ~/ 4));
+    final second = img.decodePng(await streamed.readPage(1))!;
+    expect(second.width, greaterThan(second.height));
+    expect(
+      second.getPixel(second.width ~/ 2, second.height ~/ 2).b,
+      greaterThan(200),
+    );
+    final reads = remote.reads;
+    await streamed.readPage(1);
+    expect(remote.reads, reads);
+    final fingerprint = streamed.fingerprint;
+    final pages = streamed.documentPages;
+    await streamed.close();
+    final reopened = await const LocalDocumentFactory().inspect(
+      id: const DocumentId('streamed'),
+      format: DocumentFormat.pdf,
+      source: await remote.openRandomAccess(SourceLocator('pdf')),
+      pageMap: pages,
+      expectedFingerprint: fingerprint,
+    );
+    expect(reopened.pages.map((p) => p.id), pages.map((p) => p.id));
+    remote.readError = StateError('network unavailable');
+    await expectLater(
+      reopened.readPage(1),
+      throwsA(isA<ComicDocumentException>()),
+    );
+    await reopened.close();
+    expect(remote.opens, remote.closes);
+  });
   testWidgets(
     'PDFKit renders rotated pages and preserves identities on reopen',
     (tester) async {
@@ -94,9 +142,10 @@ void main() {
   );
 }
 
-List<int> _pdf() {
+List<int> _pdf({bool large = false}) {
   const red = '1 0 0 rg 0 0 200 300 re f';
-  const blue = '0 0 1 rg 0 0 200 300 re f';
+  final blue =
+      '${large ? ' ' * (8 * 1024 * 1024) : ''}0 0 1 rg 0 0 200 300 re f';
   final objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>',

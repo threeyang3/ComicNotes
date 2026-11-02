@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:convert';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -7,7 +9,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
-/// Comics use random access; remote PDF is staged for the native renderer.
+/// Remote PDFs use native random access; legacy full hashes retain validation.
 class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
   const LocalDocumentFactory({this.pdfCacheDirectory});
   final String? pdfCacheDirectory;
@@ -28,12 +30,7 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
       );
     }
     if (document.format == DocumentFormat.mobi) {
-      return MobiComicDocument.openSource(
-        source,
-        id: document.id,
-        pageMap: pageMap,
-        expectedFingerprint: document.fingerprint,
-      );
+      return _openMobi(source, document, pageMap);
     }
     if (document.format == DocumentFormat.epub) {
       return EpubComicDocument.openSource(
@@ -69,6 +66,72 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
     pageMap: pageMap,
   );
 
+  Future<ComicDocument> _openMobi(
+    RandomAccessDataSource source,
+    Document document,
+    List<DocumentPage> pageMap,
+  ) async {
+    Future<MobiComicDocument> openLocal(RandomAccessDataSource input) =>
+        MobiComicDocument.openSource(
+          input,
+          id: document.id,
+          pageMap: pageMap,
+          expectedFingerprint: document.fingerprint,
+        );
+    if (source is LocalFileDataSource) return openLocal(source);
+    Directory? staging;
+    try {
+      final cache = Directory(
+        pdfCacheDirectory == null
+            ? p.join(Directory.systemTemp.path, 'manjian-mobi-cache')
+            : p.join(pdfCacheDirectory!, 'mobi'),
+      );
+      await cache.create(recursive: true);
+      final expected = document.fingerprint;
+      final hash = expected?.startsWith('mobi-sha256:') == true
+          ? expected!.substring(12)
+          : null;
+      if (hash != null && RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
+        final file = File(p.join(cache.path, '$hash.mobi'));
+        if (await file.exists()) {
+          return await openLocal(await LocalFileDataSource.open(file.path));
+        }
+      }
+      staging = await cache.createTemp('pending-');
+      final file = File(p.join(staging.path, 'document.mobi'));
+      final output = await file.open(mode: FileMode.write);
+      try {
+        final size = await source.length();
+        for (var offset = 0; offset < size;) {
+          final length = size - offset < 1024 * 1024
+              ? size - offset
+              : 1024 * 1024;
+          final bytes = await source.readExact(offset, length);
+          await output.writeFrom(bytes);
+          offset += bytes.length;
+        }
+      } finally {
+        await output.close();
+      }
+      final checked = await openLocal(
+        await LocalFileDataSource.open(file.path),
+      );
+      final fingerprint = checked.fingerprint.substring(12);
+      await checked.close();
+      final target = File(p.join(cache.path, '$fingerprint.mobi'));
+      if (!await target.exists()) await file.rename(target.path);
+      return await openLocal(await LocalFileDataSource.open(target.path));
+    } finally {
+      try {
+        await source.close();
+      } finally {
+        if (staging != null && await staging.exists()) {
+          await staging.delete(recursive: true);
+        }
+      }
+    }
+  }
+
   Future<PdfComicDocument> _openPdf(
     RandomAccessDataSource source, {
     required DocumentId id,
@@ -83,6 +146,15 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
         expectedFingerprint: expectedFingerprint,
       );
     }
+    if (expectedFingerprint == null ||
+        expectedFingerprint.startsWith('pdf-range-v1:')) {
+      return PdfComicDocument.openRemote(
+        source,
+        id: id,
+        pageMap: pageMap,
+        expectedFingerprint: expectedFingerprint,
+      );
+    }
     Directory? staging;
     try {
       final cache = Directory(
@@ -91,9 +163,8 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
       );
       await cache.create(recursive: true);
       // Content addressing avoids persisting expiring links or account tokens.
-      final expectedHash =
-          expectedFingerprint?.startsWith('pdf-sha256:') == true
-          ? expectedFingerprint!.substring('pdf-sha256:'.length)
+      final expectedHash = expectedFingerprint.startsWith('pdf-sha256:')
+          ? expectedFingerprint.substring('pdf-sha256:'.length)
           : null;
       if (expectedHash != null &&
           RegExp(r'^[a-f0-9]{64}$').hasMatch(expectedHash)) {
@@ -125,8 +196,7 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
         await output.close();
       }
       final hash = (await sha256.bind(file.openRead()).first).toString();
-      if (expectedFingerprint != null &&
-          expectedFingerprint != 'pdf-sha256:$hash') {
+      if (expectedFingerprint != 'pdf-sha256:$hash') {
         throw const ComicDocumentException('PDF 内容已改变，请重新导入。');
       }
       // Validate before publishing the cache file.
@@ -210,7 +280,8 @@ class PdfComicDocument extends ComicDocument {
     this.pages,
   );
   static const _channel = MethodChannel('comicnotes/pdf');
-  final LocalFileDataSource _source;
+  final RandomAccessDataSource _source;
+  String? _remoteKey;
   final String _handle;
   @override
   final DocumentId id;
@@ -218,8 +289,118 @@ class PdfComicDocument extends ComicDocument {
   final String fingerprint;
   @override
   final List<ComicPage> pages;
-  final Map<int, Future<Uint8List>> _cache = {};
+  final Map<int, Uint8List> _cache = {};
+  final Map<int, Future<Uint8List>> _pending = {};
+  int _cachedBytes = 0;
   bool _closed = false;
+
+  static final Map<String, RandomAccessDataSource> _remoteSources = {};
+  static int _nextSource = 0;
+
+  // Portable index signature, deliberately not a full-content SHA256. Remote
+  // revision checks additionally protect against replacements between sessions.
+  static Future<String> _rangeFingerprint(RandomAccessDataSource source) async {
+    final revision = source is VersionedRandomAccessDataSource
+        ? await source.contentRevision()
+        : null;
+    final size = await source.length();
+    final count = size < 65536 ? size : 65536;
+    final builder = BytesBuilder()..add(utf8.encode('$size:'));
+    builder.add(await source.readExact(0, count));
+    if (size > count) {
+      final tail = size - count < count ? size - count : count;
+      builder.add(await source.readExact(size - tail, tail));
+    }
+    final suffix = revision == null
+        ? ''
+        : ':${sha256.convert(utf8.encode(revision))}';
+    return 'pdf-range-v1:${sha256.convert(builder.takeBytes())}$suffix';
+  }
+
+  static Future<PdfComicDocument> openRemote(
+    RandomAccessDataSource source, {
+    required DocumentId id,
+    List<DocumentPage> pageMap = const [],
+    String? expectedFingerprint,
+  }) async {
+    // Small native parser reads share the existing bounded range cache.
+    final cached = CachedRandomAccessDataSource(source, blockSize: 65536);
+    final key = '${_nextSource++}';
+    String? handle;
+    try {
+      final fingerprint = await _rangeFingerprint(cached);
+      if (expectedFingerprint != null && expectedFingerprint != fingerprint) {
+        throw const ComicDocumentException('PDF 内容已改变，请重新导入。');
+      }
+      _remoteSources[key] = cached;
+      _channel.setMethodCallHandler((call) async {
+        if (call.method != 'readRange') throw MissingPluginException();
+        final args = Map<String, dynamic>.from(call.arguments as Map);
+        final input = _remoteSources[args['source']];
+        if (input == null) throw StateError('PDF source is closed');
+        final offset = args['offset'] as int;
+        final count = args['count'] as int;
+        final size = await input.length();
+        if (offset < 0 || count < 0 || offset > size || count > size - offset) {
+          throw RangeError('Invalid PDF range');
+        }
+        return input.readExact(offset, count);
+      });
+      final metadata = (await _channel.invokeMapMethod<String, dynamic>(
+        'openRemote',
+        {'source': key, 'size': await cached.length()},
+      ))!;
+      handle = metadata['handle'] as String;
+      final result = PdfComicDocument._(
+        cached,
+        handle,
+        id,
+        fingerprint,
+        _pages(id, metadata['pageCount'] as int, pageMap),
+      );
+      result._remoteKey = key;
+      return result;
+    } catch (error) {
+      try {
+        if (handle != null) {
+          await _channel.invokeMethod<void>('close', {'handle': handle});
+        }
+      } finally {
+        _remoteSources.remove(key);
+        await cached.close();
+      }
+      if (error is PlatformException) {
+        throw ComicDocumentException(error.message ?? '无法流式打开 PDF。');
+      }
+      rethrow;
+    }
+  }
+
+  static List<ComicPage> _pages(
+    DocumentId id,
+    int count,
+    List<DocumentPage> pageMap,
+  ) {
+    final saved = {for (final page in pageMap) page.pageIndex: page};
+    return List.unmodifiable(
+      List<ComicPage>.generate(
+        count,
+        (index) => ComicPage(
+          id: saved[index]?.id ?? PageId('${id.value}/pdf/$index'),
+          index: index,
+          name: '第 ${index + 1} 页',
+          size: 0,
+          locator: SourcePageLocator(
+            entryName: 'pdf-page-$index',
+            entryOccurrence: 0,
+            archiveOrder: index,
+            uncompressedSize: 0,
+            crc32: 0,
+          ),
+        ),
+      ),
+    );
+  }
 
   static Future<PdfComicDocument> open(
     LocalFileDataSource source, {
@@ -229,9 +410,14 @@ class PdfComicDocument extends ComicDocument {
   }) async {
     String? handle;
     try {
-      final hash = (await sha256.bind(File(source.identifier).openRead()).first)
-          .toString();
-      final fingerprint = 'pdf-sha256:$hash';
+      var fingerprint = expectedFingerprint?.startsWith('pdf-range-v1:') == true
+          ? await _rangeFingerprint(source)
+          : 'pdf-sha256:${await sha256.bind(File(source.identifier).openRead()).first}';
+      if (expectedFingerprint != null &&
+          fingerprint.startsWith('pdf-range-v1:') &&
+          expectedFingerprint.startsWith('$fingerprint:')) {
+        fingerprint = expectedFingerprint;
+      }
       if (expectedFingerprint != null && expectedFingerprint != fingerprint) {
         throw const ComicDocumentException('PDF 内容已改变，请重新导入，以保留原有笔记的位置。');
       }
@@ -240,23 +426,7 @@ class PdfComicDocument extends ComicDocument {
       });
       handle = metadata!['handle'] as String;
       final count = metadata['pageCount'] as int;
-      final saved = {for (final page in pageMap) page.pageIndex: page};
-      final pages = List<ComicPage>.generate(count, (index) {
-        final name = 'pdf-page-$index';
-        return ComicPage(
-          id: saved[index]?.id ?? PageId('${id.value}/pdf/$index'),
-          index: index,
-          name: '第 ${index + 1} 页',
-          size: 0,
-          locator: SourcePageLocator(
-            entryName: name,
-            entryOccurrence: 0,
-            archiveOrder: index,
-            uncompressedSize: 0,
-            crc32: 0,
-          ),
-        );
-      });
+      final pages = _pages(id, count, pageMap);
       return PdfComicDocument._(
         source,
         handle,
@@ -295,25 +465,31 @@ class PdfComicDocument extends ComicDocument {
     final cached = _cache.remove(index);
     if (cached != null) {
       _cache[index] = cached;
-      return cached;
+      return Future.value(cached);
     }
-    final operation = _render(index);
-    _cache[index] = operation;
-    // Bound the document cache independently from Flutter's image cache.
-    while (_cache.length > 4) {
-      _cache.remove(_cache.keys.first);
-    }
-    return operation;
+    return _pending.putIfAbsent(
+      index,
+      () => _render(index).whenComplete(() {
+        _pending.remove(index);
+      }),
+    );
   }
 
   Future<Uint8List> _render(int index) async {
     try {
-      return (await _channel.invokeMethod<Uint8List>('render', {
+      final bytes = (await _channel.invokeMethod<Uint8List>('render', {
         'handle': _handle,
         'index': index,
       }))!;
+      if (!_closed && bytes.length <= 32 * 1024 * 1024) {
+        _cache[index] = bytes;
+        _cachedBytes += bytes.length;
+        while (_cache.length > 4 || _cachedBytes > 32 * 1024 * 1024) {
+          _cachedBytes -= _cache.remove(_cache.keys.first)!.length;
+        }
+      }
+      return bytes;
     } catch (error) {
-      _cache.remove(index);
       if (error is PlatformException) {
         throw ComicDocumentException(error.message ?? '无法渲染 PDF 页面。');
       }
@@ -326,9 +502,18 @@ class PdfComicDocument extends ComicDocument {
     if (_closed) return;
     _closed = true;
     _cache.clear();
+    _cachedBytes = 0;
+    await Future.wait(
+      _pending.values.toList().map((future) async {
+        try {
+          await future;
+        } catch (_) {}
+      }),
+    );
     try {
       await _channel.invokeMethod<void>('close', {'handle': _handle});
     } finally {
+      _remoteSources.remove(_remoteKey);
       await _source.close();
     }
   }

@@ -273,10 +273,20 @@ void main() {
     () async {
       final identity = f.identity();
       f.db.execute('DROP TABLE offline_operations');
+      for (final table in [
+        'comic_scan_items',
+        'comic_scan_rules',
+        'comic_roots',
+        'series_metadata',
+        'series_field_locks',
+        'metadata_cache',
+      ]) {
+        f.db.execute('DROP TABLE $table');
+      }
       f.db.execute('PRAGMA user_version=5');
       f.db.dispose();
       f.openDb();
-      expect(f.db.select('PRAGMA user_version').single['user_version'], 7);
+      expect(f.db.select('PRAGMA user_version').single['user_version'], 8);
       expect(f.identity(), identity);
       f.db.dispose();
       f.openDb();

@@ -1,3 +1,5 @@
+import 'package:crypto/crypto.dart';
+import 'dart:async';
 import 'dart:io';
 import 'package:comicnotes/features/documents/local_document_factory.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
@@ -13,6 +15,84 @@ import 'remote_format_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'MOBI body is cached once and later opens and pages use no remote bytes',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'mobi-cache-test-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final factory = LocalDocumentFactory(pdfCacheDirectory: directory.path);
+      final remote = RemoteFixture(Uint8List.fromList(mobiFixture()));
+      Future<ComicDocument> open([String? fingerprint]) async =>
+          factory.inspect(
+            id: const DocumentId('cached-mobi'),
+            format: DocumentFormat.mobi,
+            source: await remote.openRandomAccess(SourceLocator('mobi')),
+            expectedFingerprint: fingerprint,
+          );
+      final first = await open();
+      final fingerprint = first.fingerprint;
+      final transferred = remote.transferred;
+      expect(transferred, remote.bytes.length);
+      final page = await first.readPage(0);
+      await first.close();
+      expect(remote.transferred, transferred);
+      final second = await open(fingerprint);
+      expect(await second.readPage(0), page);
+      expect(remote.transferred, transferred);
+      await second.close();
+      expect(remote.opens, remote.closes);
+    },
+  );
+  test(
+    'PDF pending renders survive cache pressure and close waits for them',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'pdf-pending-test-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/test.pdf')
+        ..writeAsStringSync('synthetic');
+      final gate = Completer<Uint8List>();
+      var slowCalls = 0, closes = 0;
+      const channel = MethodChannel('comicnotes/pdf');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'open') return {'handle': 'test', 'pageCount': 8};
+        if (call.method == 'close') {
+          closes++;
+          return null;
+        }
+        final index = call.arguments['index'] as int;
+        if (index == 0) {
+          slowCalls++;
+          return gate.future;
+        }
+        return Uint8List.fromList([index]);
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final doc = await PdfComicDocument.open(
+        await LocalFileDataSource.open(file.path),
+        id: const DocumentId('pdf'),
+      );
+      final first = doc.readPage(0);
+      for (var i = 1; i < 7; i++) {
+        await doc.readPage(i);
+      }
+      final duplicate = doc.readPage(0);
+      final closing = doc.close();
+      await Future<void>.delayed(Duration.zero);
+      expect(closes, 0);
+      expect(slowCalls, 1);
+      gate.complete(Uint8List.fromList([0]));
+      expect(await first, [0]);
+      expect(await duplicate, [0]);
+      await closing;
+      expect(closes, 1);
+    },
+  );
   for (final format in [DocumentFormat.epub, DocumentFormat.mobi]) {
     test(
       'remote ${format.name} registers without reads, prepares and reopens with stable pages',
@@ -117,7 +197,7 @@ void main() {
       messenger.setMockMethodCallHandler(
         channel,
         (call) async => switch (call.method) {
-          'open' => {'handle': 'test', 'pageCount': 2},
+          'open' || 'openRemote' => {'handle': 'test', 'pageCount': 2},
           'render' => Uint8List.fromList([call.arguments['index'] as int]),
           'close' => null,
           _ => throw StateError(call.method),
@@ -133,7 +213,8 @@ void main() {
             id: const DocumentId('pdf'),
             format: DocumentFormat.pdf,
             source: await remote.openRandomAccess(SourceLocator('pdf')),
-            expectedFingerprint: fingerprint,
+            expectedFingerprint:
+                fingerprint ?? 'pdf-sha256:${sha256.convert(remote.bytes)}',
           );
       final first = await open();
       expect(await first.readPage(0), [0]);
@@ -147,7 +228,7 @@ void main() {
       await second.close();
       expect(await directory.list().length, 1);
       remote.readError = StateError('interrupted');
-      await expectLater(open(), throwsStateError);
+      await expectLater(open('pdf-sha256:${'0' * 64}'), throwsStateError);
       expect(await directory.list().length, 1);
       expect(remote.opens, remote.closes);
       remote.readError = null;

@@ -30,6 +30,7 @@ class RemotePreparationController extends ChangeNotifier {
   final _lifetime = CancellationController();
   bool _disposed = false, _running = false;
   int _foreground = 0;
+  bool get isReading => _foreground > 0;
   Timer? _timer;
 
   String status(Document document) => !document.needsPreparation

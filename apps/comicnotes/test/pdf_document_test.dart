@@ -22,7 +22,7 @@ void main() {
         .setMockMethodCallHandler(channel, (call) async {
           calls.add(call);
           return switch (call.method) {
-            'open' => {'handle': 'pdf-test', 'pageCount': 6},
+            'open' || 'openRemote' => {'handle': 'pdf-test', 'pageCount': 6},
             'render' => Uint8List.fromList([
               1,
               2,
@@ -38,6 +38,50 @@ void main() {
         .setMockMethodCallHandler(channel, null);
     await directory.delete(recursive: true);
   });
+
+  test(
+    'range signature preserves page IDs, checks revisions and opens offline copies',
+    () async {
+      await input.writeAsBytes(Uint8List(2 * 1024 * 1024));
+      final source = _VersionedFile(
+        await LocalFileDataSource.open(input.path),
+        'v1',
+      );
+      final first = await const LocalDocumentFactory().inspect(
+        id: const DocumentId('range'),
+        format: DocumentFormat.pdf,
+        source: source,
+      );
+      expect(source.transferred, 128 * 1024);
+      final fingerprint = first.fingerprint;
+      final pages = first.documentPages;
+      await first.close();
+      expect(source.closed, isTrue);
+      final changed = _VersionedFile(
+        await LocalFileDataSource.open(input.path),
+        'v2',
+      );
+      await expectLater(
+        const LocalDocumentFactory().inspect(
+          id: const DocumentId('range'),
+          format: DocumentFormat.pdf,
+          source: changed,
+          expectedFingerprint: fingerprint,
+        ),
+        throwsA(isA<ComicDocumentException>()),
+      );
+      expect(changed.closed, isTrue);
+      final offline = await PdfComicDocument.open(
+        await LocalFileDataSource.open(input.path),
+        id: const DocumentId('range'),
+        pageMap: pages,
+        expectedFingerprint: fingerprint,
+      );
+      expect(offline.fingerprint, fingerprint);
+      expect(offline.pages.map((p) => p.id), pages.map((p) => p.id));
+      await offline.close();
+    },
+  );
 
   test(
     'PDF reads lazily, coalesces renders and evicts old cached pages',
@@ -114,4 +158,32 @@ void main() {
       expect(await managed.list().toList(), isEmpty);
     },
   );
+}
+
+class _VersionedFile implements VersionedRandomAccessDataSource {
+  _VersionedFile(this.inner, this.revision);
+  final LocalFileDataSource inner;
+  final String revision;
+  int transferred = 0;
+  bool closed = false;
+  @override
+  String get identifier => 'remote-fixture';
+  @override
+  bool get supportsRandomAccess => true;
+  @override
+  Future<String?> contentRevision() async => revision;
+  @override
+  Future<int> length() => inner.length();
+  @override
+  Future<Uint8List> read(int offset, int count) async {
+    final bytes = await inner.read(offset, count);
+    transferred += bytes.length;
+    return bytes;
+  }
+
+  @override
+  Future<void> close() async {
+    closed = true;
+    await inner.close();
+  }
 }

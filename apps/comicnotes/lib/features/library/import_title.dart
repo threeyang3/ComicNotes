@@ -6,6 +6,45 @@ class ImportTitle {
   final String publication;
   final int? number;
 
+  static ImportTitle forScan(String filename, String parent) {
+    final stem = filename
+        .replaceFirst(
+          RegExp(r'\.(cbz|pdf|epub|mobi)$', caseSensitive: false),
+          '',
+        )
+        .trim();
+    final bare = RegExp(
+      r'^(?:第\s*)?([0-9０-９一二三四五六七八九十百零〇两]+)(?:\s*[卷巻册冊])?$',
+    ).firstMatch(stem);
+    if (bare != null) {
+      final number = _number(bare.group(1)!);
+      final folder = parse(
+        parent.replaceAll(RegExp(r'\[(?:全|-)?\d+[卷巻册冊]\]$'), '').trim(),
+      );
+      final edition = RegExp(
+        r'(台版|臺版|日版|港版|简体版|繁体版)',
+      ).firstMatch(parent)?.group(1);
+      return ImportTitle(
+        folder.series,
+        '${edition == null ? '' : '$edition · '}第 $number 卷',
+        number,
+      );
+    }
+    final result = parse(filename);
+    final edition = RegExp(
+      r'(台版|臺版|日版|港版|简体版|繁体版)',
+    ).firstMatch(parent)?.group(1);
+    return edition != null &&
+            result.number != null &&
+            result.publication.startsWith('第')
+        ? ImportTitle(
+            result.series,
+            '$edition · ${result.publication}',
+            result.number,
+          )
+        : result;
+  }
+
   static ImportTitle parse(String filename) {
     final original = filename.trim();
     var title = original.replaceFirst(
@@ -20,6 +59,10 @@ class ImportTitle {
     if (trailingEdition != null) {
       edition = trailingEdition.group(1);
       title = title.substring(0, trailingEdition.start).trim();
+    }
+    final numbered = RegExp(r'[_-](\d{1,3})$').firstMatch(title);
+    if (numbered != null) {
+      title = '${title.substring(0, numbered.start)} 第${numbered.group(1)}卷';
     }
     final volume = RegExp(
       r'(?:第\s*([0-9０-９一二三四五六七八九十百零〇两]+)\s*[卷巻册冊]|(?:^|[\s._-])(?:vol(?:ume)?\.?|v)\s*(\d+))\s*$',

@@ -8,6 +8,32 @@ Future<void> flush() => Future<void>.delayed(Duration.zero);
 
 void main() {
   test(
+    'large pages retain visible and nearest pages, stop wasteful read-ahead',
+    () async {
+      final reads = <int>[];
+      final cache = ReaderPageCache(
+        pageCount: 30,
+        maxBytes: 6,
+        readPage: (page) async {
+          reads.add(page);
+          return Uint8List.fromList([page, page, page]);
+        },
+      );
+      cache.focus([10]);
+      await flush();
+      expect(reads, [10, 11, 12]);
+      expect(cache.cachedBytes, 6);
+      await cache.get(10);
+      await cache.get(11);
+      expect(reads, [10, 11, 12]);
+      cache.focus([11]);
+      await flush();
+      expect(reads, contains(12));
+      expect(cache.cachedBytes, lessThanOrEqualTo(6));
+      cache.dispose();
+    },
+  );
+  test(
     'visible page first, bounded read-ahead, revisits reuse bytes',
     () async {
       final reads = <int>[];

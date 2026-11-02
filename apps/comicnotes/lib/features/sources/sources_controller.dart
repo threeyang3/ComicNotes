@@ -1,3 +1,4 @@
+import '../discovery/comic_discovery.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -36,6 +37,7 @@ class SourcesController extends ChangeNotifier {
     required this.importer,
     required this.describeSources,
     this.accountChanges,
+    this.discovery,
     this.isRestoring,
     this.onRegistered,
     this.deferredImport = false,
@@ -43,6 +45,7 @@ class SourcesController extends ChangeNotifier {
     _subscription = registry.changes.listen((_) => _changed());
     accountChanges?.addListener(_changed);
   }
+  final ComicDiscovery? discovery;
   final SourceRegistry registry;
   final LibraryCatalog catalog;
   final AddRemotePublication importer;
@@ -282,6 +285,7 @@ class SourcesController extends ChangeNotifier {
     leave();
     _subscription.cancel();
     accountChanges?.removeListener(_changed);
+    discovery?.dispose();
     super.dispose();
   }
 }
