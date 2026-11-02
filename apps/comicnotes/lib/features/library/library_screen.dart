@@ -1,3 +1,4 @@
+import 'shelf_management.dart';
 import 'shelf_filter.dart';
 import 'single_book_view.dart';
 import 'document_edition_editor.dart';
@@ -250,6 +251,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
               tags: tags,
               shelves: _catalog.shelves,
               onCreateShelf: _createShelf,
+              onRenameShelf: (shelf) async {
+                await renameLibraryShelf(context, _catalog, shelf);
+                if (mounted) setState(() {});
+              },
+              onMoveShelf: (shelf, offset) {
+                _catalog.moveShelf(shelf.id, offset);
+                setState(() {});
+              },
               onDeleteShelf: (shelf) {
                 _catalog.deleteShelf(shelf.id);
                 setState(() {
@@ -296,6 +305,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             (_filter.startsWith('tag:')
                                 ? _filter.substring(4)
                                 : _filter),
+                        onBatch: () async {
+                          await Navigator.of(context).push<bool>(
+                            MaterialPageRoute(
+                              builder: (_) => ShelfBatchScreen(
+                                catalog: _catalog,
+                                entries: entries,
+                                singleBooks: _singleBooks,
+                                currentShelf: selectedShelf,
+                              ),
+                            ),
+                          );
+                          if (mounted) setState(() {});
+                        },
                         count: _singleBooks
                             ? entries.length
                             : visibleSeries.length,
@@ -453,6 +475,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ],
                   onShelvesChanged: (selected) {
                     for (final shelf in _catalog.shelves) {
+                      final wasIncluded = _catalog
+                          .seriesOnShelf(shelf.id)
+                          .any((s) => s.id == summary.series.id);
+                      if (selected.contains(shelf.id) && !wasIncluded) {
+                        for (final entry in _catalog.entries.where(
+                          (e) => e.series.id == summary.series.id,
+                        )) {
+                          _catalog.setShelfExclusion(
+                            shelf.id,
+                            entry.document.id,
+                            false,
+                          );
+                        }
+                      }
                       _catalog.setSeriesOnShelf(
                         shelf.id,
                         summary.series.id,
@@ -529,7 +565,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final now = DateTime.now().toUtc();
     final shelf = Shelf(
       id: ShelfId('shelf-${now.microsecondsSinceEpoch}'),
-      title: title,
+      title: title.trim(),
+      sortOrder:
+          _catalog.shelves.fold<int>(
+            -1,
+            (max, shelf) => shelf.sortOrder > max ? shelf.sortOrder : max,
+          ) +
+          1,
       createdAt: now,
     );
     _catalog.saveShelf(shelf);
@@ -757,6 +799,8 @@ class _LibraryRail extends StatelessWidget {
     required this.shelves,
     required this.onCreateShelf,
     required this.onDeleteShelf,
+    required this.onRenameShelf,
+    required this.onMoveShelf,
     required this.tags,
   });
 
@@ -769,7 +813,8 @@ class _LibraryRail extends StatelessWidget {
   final List<String> tags;
   final List<Shelf> shelves;
   final VoidCallback onCreateShelf;
-  final ValueChanged<Shelf> onDeleteShelf;
+  final ValueChanged<Shelf> onDeleteShelf, onRenameShelf;
+  final void Function(Shelf, int) onMoveShelf;
 
   @override
   Widget build(BuildContext context) {
@@ -857,13 +902,35 @@ class _LibraryRail extends StatelessWidget {
                           icon: CupertinoIcons.list_bullet,
                           selected: selected == 'shelf:${shelf.id.value}',
                           onTap: () => onSelected('shelf:${shelf.id.value}'),
-                          trailing: IconButton(
-                            tooltip: '删除书架',
-                            onPressed: () => onDeleteShelf(shelf),
-                            icon: const Icon(
-                              CupertinoIcons.minus_circle,
-                              size: 14,
-                            ),
+                          trailing: PopupMenuButton<String>(
+                            tooltip: '管理书架',
+                            icon: const Icon(CupertinoIcons.ellipsis, size: 14),
+                            itemBuilder: (_) => [
+                              const PopupMenuItem(
+                                value: 'rename',
+                                child: Text('重命名书架'),
+                              ),
+                              PopupMenuItem(
+                                value: 'up',
+                                enabled: shelves.first.id != shelf.id,
+                                child: const Text('上移'),
+                              ),
+                              PopupMenuItem(
+                                value: 'down',
+                                enabled: shelves.last.id != shelf.id,
+                                child: const Text('下移'),
+                              ),
+                              const PopupMenuItem(
+                                value: 'delete',
+                                child: Text('删除书架'),
+                              ),
+                            ],
+                            onSelected: (value) {
+                              if (value == 'rename') onRenameShelf(shelf);
+                              if (value == 'up') onMoveShelf(shelf, -1);
+                              if (value == 'down') onMoveShelf(shelf, 1);
+                              if (value == 'delete') onDeleteShelf(shelf);
+                            },
                           ),
                         ),
                       CNSidebarItem(
@@ -922,6 +989,7 @@ class _LibraryHeader extends StatelessWidget {
     required this.onToggleView,
     required this.singleBooks,
     required this.onToggleUnit,
+    required this.onBatch,
     required this.onSort,
     required this.onCoverWidth,
     required this.onAdd,
@@ -931,7 +999,7 @@ class _LibraryHeader extends StatelessWidget {
   final int count;
   final bool listView;
   final bool singleBooks;
-  final VoidCallback onToggleUnit;
+  final VoidCallback onToggleUnit, onBatch;
   final _LibrarySort sort;
   final double coverWidth;
   final VoidCallback onToggleView, onAdd, onImport;
@@ -952,6 +1020,11 @@ class _LibraryHeader extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  IconButton(
+                    tooltip: '批量管理漫画',
+                    onPressed: onBatch,
+                    icon: const Icon(CupertinoIcons.checkmark_circle),
+                  ),
                   IconButton(
                     tooltip: '导入漫画',
                     onPressed: onImport,

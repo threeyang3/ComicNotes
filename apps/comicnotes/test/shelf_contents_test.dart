@@ -85,10 +85,11 @@ void main() {
     catalog.saveShelf(Shelf(id: const ShelfId('f'), title: 'Favorite'));
     catalog.setSeriesOnShelf(const ShelfId('f'), const SeriesId('s'), true);
     catalog.saveDocumentEdition(const DocumentId('a'), '台版');
+    db.execute('DROP TABLE shelf_exclusions');
     db.execute('DROP TABLE shelf_documents');
     db.execute('PRAGMA user_version=9');
     catalog = SqliteLibraryCatalog(db);
-    expect(db.userVersion, 10);
+    expect(db.userVersion, 11);
     expect(catalog.entriesOnShelf(const ShelfId('f')).single.edition, '台版');
     expect(catalog.entries.single.progress?.pageIndex, 3);
   });

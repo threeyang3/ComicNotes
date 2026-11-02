@@ -447,7 +447,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Shelf Series'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('删除书架'));
+    await tester.tap(find.byTooltip('管理书架'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除书架'));
     await tester.pumpAndSettle();
     expect(catalog.shelves, isEmpty);
   });

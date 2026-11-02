@@ -35,6 +35,8 @@ abstract interface class LibraryCatalog {
     bool included,
   );
   Set<DocumentId> documentsOnShelf(ShelfId shelfId);
+  Set<DocumentId> excludedFromShelf(ShelfId shelfId);
+  void setShelfExclusion(ShelfId shelfId, DocumentId documentId, bool excluded);
 }
 
 class MemoryLibraryCatalog implements LibraryCatalog {
@@ -46,6 +48,7 @@ class MemoryLibraryCatalog implements LibraryCatalog {
   final List<Shelf> _shelves = [];
   final Map<ShelfId, Set<SeriesId>> _shelfMembers = {};
   final Map<ShelfId, Set<DocumentId>> _shelfDocuments = {};
+  final Map<ShelfId, Set<DocumentId>> _shelfExclusions = {};
   final Map<DocumentId, List<DocumentPage>> _documentPages = {};
 
   @override
@@ -166,7 +169,12 @@ class MemoryLibraryCatalog implements LibraryCatalog {
   List<SeriesSummary> get seriesSummaries => summarizeSeries(_entries);
 
   @override
-  List<Shelf> get shelves => List.unmodifiable(_shelves);
+  List<Shelf> get shelves => List.unmodifiable(
+    [..._shelves]..sort((a, b) {
+      final order = a.sortOrder.compareTo(b.sortOrder);
+      return order != 0 ? order : a.title.compareTo(b.title);
+    }),
+  );
 
   @override
   void add(LibraryEntry entry) {
@@ -295,6 +303,7 @@ class MemoryLibraryCatalog implements LibraryCatalog {
     _shelves.removeWhere((shelf) => shelf.id == shelfId);
     _shelfMembers.remove(shelfId);
     _shelfDocuments.remove(shelfId);
+    _shelfExclusions.remove(shelfId);
   }
 
   @override
@@ -321,6 +330,23 @@ class MemoryLibraryCatalog implements LibraryCatalog {
         members.add(documentId);
     } else {
       members.remove(documentId);
+    }
+  }
+
+  @override
+  Set<DocumentId> excludedFromShelf(ShelfId shelfId) =>
+      Set.unmodifiable(_shelfExclusions[shelfId] ?? <DocumentId>{});
+  @override
+  void setShelfExclusion(
+    ShelfId shelfId,
+    DocumentId documentId,
+    bool excluded,
+  ) {
+    final ids = _shelfExclusions.putIfAbsent(shelfId, () => <DocumentId>{});
+    if (excluded) {
+      ids.add(documentId);
+    } else {
+      ids.remove(documentId);
     }
   }
 
@@ -418,12 +444,70 @@ extension ShelfContents on LibraryCatalog {
   List<LibraryEntry> entriesOnShelf(ShelfId shelfId) {
     final seriesIds = seriesOnShelf(shelfId).map((s) => s.id).toSet();
     final documentIds = documentsOnShelf(shelfId);
+    final exclusions = excludedFromShelf(shelfId);
     return entries
         .where(
           (e) =>
-              seriesIds.contains(e.series.id) ||
-              documentIds.contains(e.document.id),
+              (seriesIds.contains(e.series.id) ||
+                  documentIds.contains(e.document.id)) &&
+              !exclusions.contains(e.document.id),
         )
         .toList();
+  }
+}
+
+extension ShelfManagement on LibraryCatalog {
+  void addBooksToShelf(ShelfId shelf, Iterable<DocumentId> documents) {
+    for (final id in documents.toSet()) {
+      setDocumentOnShelf(shelf, id, true);
+      setShelfExclusion(shelf, id, false);
+    }
+  }
+
+  void removeBooksFromShelf(ShelfId shelf, Iterable<DocumentId> documents) {
+    final seriesIds = seriesOnShelf(shelf).map((s) => s.id).toSet();
+    final selected = documents.toSet();
+    for (final entry in entries.where(
+      (e) => selected.contains(e.document.id),
+    )) {
+      setDocumentOnShelf(shelf, entry.document.id, false);
+      setShelfExclusion(
+        shelf,
+        entry.document.id,
+        seriesIds.contains(entry.series.id),
+      );
+    }
+  }
+
+  void renameShelf(Shelf shelf, String title) {
+    final clean = title.trim();
+    if (clean.isEmpty) throw ArgumentError('书架名称不能为空');
+    saveShelf(
+      Shelf(
+        id: shelf.id,
+        title: clean,
+        sortOrder: shelf.sortOrder,
+        createdAt: shelf.createdAt,
+      ),
+    );
+  }
+
+  void moveShelf(ShelfId id, int offset) {
+    final ordered = shelves.toList();
+    final from = ordered.indexWhere((s) => s.id == id);
+    if (from < 0) return;
+    final to = (from + offset).clamp(0, ordered.length - 1);
+    ordered.insert(to, ordered.removeAt(from));
+    for (var i = 0; i < ordered.length; i++) {
+      final shelf = ordered[i];
+      saveShelf(
+        Shelf(
+          id: shelf.id,
+          title: shelf.title,
+          sortOrder: i,
+          createdAt: shelf.createdAt,
+        ),
+      );
+    }
   }
 }

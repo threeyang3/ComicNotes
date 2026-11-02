@@ -111,7 +111,8 @@ Future<void> editBookShelves(
   };
   final inherited = {
     for (final shelf in shelves)
-      if (catalog.seriesOnShelf(shelf.id).any((s) => s.id == entry.series.id))
+      if (catalog.seriesOnShelf(shelf.id).any((s) => s.id == entry.series.id) &&
+          !catalog.excludedFromShelf(shelf.id).contains(entry.document.id))
         shelf.id,
   };
   const message = '仅收藏当前文件。整系列收录的书架会包含所有卷册，请在作品详情中调整整系列归属。';
@@ -143,6 +144,9 @@ Future<void> editBookShelves(
     if (result == null || !context.mounted) return;
     for (final shelf in shelves) {
       if (inherited.contains(shelf.id)) continue;
+      if (result[shelf.id.value] == 'yes') {
+        catalog.setShelfExclusion(shelf.id, entry.document.id, false);
+      }
       catalog.setDocumentOnShelf(
         shelf.id,
         entry.document.id,
@@ -202,6 +206,9 @@ Future<void> editBookShelves(
   if (save != true || !context.mounted) return;
   for (final shelf in shelves) {
     if (!inherited.contains(shelf.id)) {
+      if (selected.contains(shelf.id)) {
+        catalog.setShelfExclusion(shelf.id, entry.document.id, false);
+      }
       catalog.setDocumentOnShelf(
         shelf.id,
         entry.document.id,

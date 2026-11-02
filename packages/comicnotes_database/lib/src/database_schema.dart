@@ -1,6 +1,6 @@
 import 'package:sqlite3/sqlite3.dart';
 
-const comicNotesSchemaVersion = 10;
+const comicNotesSchemaVersion = 11;
 
 void migrateComicNotesDatabase(Database database) {
   final current =
@@ -97,6 +97,13 @@ void migrateComicNotesDatabase(Database database) {
             PRIMARY KEY(shelf_id, document_id)
           )''');
           version = 10;
+        case 10:
+          database.execute('''CREATE TABLE shelf_exclusions (
+            shelf_id TEXT NOT NULL REFERENCES shelves(id) ON DELETE CASCADE,
+            document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+            PRIMARY KEY(shelf_id, document_id)
+          )''');
+          version = 11;
         default:
           throw StateError('No migration registered for schema $version');
       }

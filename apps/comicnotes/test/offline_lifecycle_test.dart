@@ -274,6 +274,7 @@ void main() {
       final identity = f.identity();
       f.db.execute('DROP TABLE offline_operations');
       for (final table in [
+        'shelf_exclusions',
         'shelf_documents',
         'document_editions',
         'comic_scan_items',
@@ -288,7 +289,7 @@ void main() {
       f.db.execute('PRAGMA user_version=5');
       f.db.dispose();
       f.openDb();
-      expect(f.db.select('PRAGMA user_version').single['user_version'], 10);
+      expect(f.db.select('PRAGMA user_version').single['user_version'], 11);
       expect(f.identity(), identity);
       f.db.dispose();
       f.openDb();

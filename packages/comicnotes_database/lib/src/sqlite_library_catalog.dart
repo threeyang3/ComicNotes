@@ -337,6 +337,28 @@ class SqliteLibraryCatalog implements LibraryCatalog {
   }
 
   @override
+  Set<DocumentId> excludedFromShelf(ShelfId shelfId) => {
+    for (final row in _database.select(
+      'SELECT document_id FROM shelf_exclusions WHERE shelf_id=?',
+      [shelfId.value],
+    ))
+      DocumentId(row['document_id'] as String),
+  };
+  @override
+  void setShelfExclusion(
+    ShelfId shelfId,
+    DocumentId documentId,
+    bool excluded,
+  ) {
+    _database.execute(
+      excluded
+          ? 'INSERT INTO shelf_exclusions(shelf_id,document_id) VALUES (?,?) ON CONFLICT DO NOTHING'
+          : 'DELETE FROM shelf_exclusions WHERE shelf_id=? AND document_id=?',
+      [shelfId.value, documentId.value],
+    );
+  }
+
+  @override
   Set<DocumentId> documentsOnShelf(ShelfId shelfId) => {
     for (final row in _database.select(
       'SELECT document_id FROM shelf_documents WHERE shelf_id = ?',
