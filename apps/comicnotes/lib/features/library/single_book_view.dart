@@ -21,6 +21,8 @@ class SingleBookView extends StatelessWidget {
     this.imported = const {},
     this.onRemoveDownload,
     this.onRemoveLocal,
+    this.wantToRead = const {},
+    this.onToggleWantToRead,
   });
   final List<LibraryEntry> entries;
   final bool listView;
@@ -29,6 +31,8 @@ class SingleBookView extends StatelessWidget {
   final ValueChanged<LibraryEntry> onRead, onShelves, onDetails;
   final Set<DocumentId> downloaded, imported;
   final ValueChanged<LibraryEntry>? onRemoveDownload, onRemoveLocal;
+  final Set<SeriesId> wantToRead;
+  final ValueChanged<LibraryEntry>? onToggleWantToRead;
 
   @override
   Widget build(BuildContext context) {
@@ -62,6 +66,13 @@ class SingleBookView extends StatelessWidget {
           icon: const Icon(CupertinoIcons.ellipsis, size: 16),
           itemBuilder: (_) => [
             const PopupMenuItem(value: 'read', child: Text('打开阅读')),
+            if (onToggleWantToRead != null)
+              PopupMenuItem(
+                value: 'wantToRead',
+                child: Text(
+                  wantToRead.contains(entry.series.id) ? '移出欲读清单' : '加入欲读清单',
+                ),
+              ),
             const PopupMenuItem(value: 'shelves', child: Text('加入书架…')),
             const PopupMenuItem(value: 'details', child: Text('查看所属系列')),
             if ((downloaded.contains(entry.document.id) &&
@@ -79,6 +90,7 @@ class SingleBookView extends StatelessWidget {
           ],
           onSelected: (value) {
             if (value == 'read') onRead(entry);
+            if (value == 'wantToRead') onToggleWantToRead?.call(entry);
             if (value == 'shelves') onShelves(entry);
             if (value == 'details') onDetails(entry);
             if (value == 'removeDownload') onRemoveDownload?.call(entry);

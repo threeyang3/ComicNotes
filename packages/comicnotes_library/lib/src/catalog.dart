@@ -24,6 +24,11 @@ abstract interface class LibraryCatalog {
   void saveDocumentPages(DocumentId documentId, Iterable<DocumentPage> pages);
   List<DocumentPage> pagesForDocument(DocumentId documentId);
   void updateProgress(DocumentProgress progress);
+
+  /// Manually selected series, independent of reading progress and shelves.
+  Set<SeriesId> get wantToReadSeriesIds;
+  void setWantToRead(SeriesId seriesId, bool included);
+
   List<Shelf> get shelves;
   void saveShelf(Shelf shelf);
   void deleteShelf(ShelfId shelfId);
@@ -176,9 +181,25 @@ class MemoryLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
   final Map<ShelfId, Set<DocumentId>> _shelfDocuments = {};
   final Map<ShelfId, Set<DocumentId>> _shelfExclusions = {};
   final Map<DocumentId, List<DocumentPage>> _documentPages = {};
+  final Set<SeriesId> _wantToReadSeriesIds = {};
 
   @override
   List<LibraryEntry> get entries => List.unmodifiable(_entries);
+
+  @override
+  Set<SeriesId> get wantToReadSeriesIds =>
+      Set.unmodifiable(_wantToReadSeriesIds);
+
+  @override
+  void setWantToRead(SeriesId seriesId, bool included) {
+    if (included) {
+      if (_entries.any((entry) => entry.series.id == seriesId)) {
+        _wantToReadSeriesIds.add(seriesId);
+      }
+    } else {
+      _wantToReadSeriesIds.remove(seriesId);
+    }
+  }
 
   @override
   LibraryEntry? findRemote(SourceId sourceId, SourceLocator locator) {

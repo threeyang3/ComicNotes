@@ -18,12 +18,16 @@ class SeriesDetailHeader extends StatefulWidget {
     this.covers,
     this.discovery,
     this.onContinue,
+    this.wantToRead = false,
+    this.onToggleWantToRead,
   });
 
   final SeriesSummary summary;
   final CoverCache? covers;
   final ComicDiscovery? discovery;
   final VoidCallback? onContinue;
+  final bool wantToRead;
+  final VoidCallback? onToggleWantToRead;
 
   @override
   State<SeriesDetailHeader> createState() => _SeriesDetailHeaderState();
@@ -199,6 +203,36 @@ class _SeriesDetailHeaderState extends State<SeriesDetailHeader> {
                             onPressed: widget.onContinue,
                             icon: const Icon(Icons.menu_book_rounded, size: 17),
                             label: const Text('继续阅读'),
+                          ),
+                        if (widget.onToggleWantToRead != null)
+                          CNGlass(
+                            background: false,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: widget.wantToRead
+                                      ? '移出欲读清单'
+                                      : '加入欲读清单',
+                                  color: widget.wantToRead
+                                      ? palette.accent
+                                      : null,
+                                  onPressed: widget.onToggleWantToRead,
+                                  icon: const Icon(
+                                    CupertinoIcons.bookmark,
+                                    size: 17,
+                                  ),
+                                ),
+                                if (!compact)
+                                  Text(
+                                    widget.wantToRead ? '已在欲读' : '加入欲读',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: palette.textSecondary,
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.start,

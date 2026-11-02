@@ -264,6 +264,7 @@ void main() {
         openDocument: open,
       );
       await tester.pumpWidget(app());
+      await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('网盘来源'));
       await tester.pumpAndSettle();
@@ -347,6 +348,7 @@ void main() {
       registry = SourceRegistry([SessionStorageSource(remote, session)]);
       sources = controller();
       await tester.pumpWidget(app());
+      await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
       // Real SQLite returns different LibraryEntry instances on every query.
       expect(find.text('Remote Series'), findsOneWidget);
@@ -409,6 +411,7 @@ void main() {
         cancellation: CancellationController().token,
       );
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
       expect(find.text('One Series'), findsOneWidget);
       expect(find.text('2 卷 · 未读'), findsOneWidget);

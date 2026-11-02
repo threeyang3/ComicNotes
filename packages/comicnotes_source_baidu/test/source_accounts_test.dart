@@ -505,6 +505,7 @@ void main() {
     final db = sqlite3.openInMemory();
     addTearDown(db.dispose);
     migrateComicNotesDatabase(db);
+    db.execute('DROP TABLE want_to_read_series');
     db.execute('DROP TABLE source_accounts');
     db.execute('DROP TABLE offline_operations');
     for (final table in [
@@ -551,7 +552,10 @@ void main() {
     );
     expect(db.select('SELECT body FROM annotations').single['body'], 'keep');
     expect(db.select('SELECT id FROM documents').single['id'], 'document');
-    expect(db.select('PRAGMA user_version').single['user_version'], 11);
+    expect(
+      db.select('PRAGMA user_version').single['user_version'],
+      comicNotesSchemaVersion,
+    );
     final columns = db
         .select('PRAGMA table_info(source_accounts)')
         .map((r) => r['name']);

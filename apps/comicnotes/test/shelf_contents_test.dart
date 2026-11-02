@@ -87,11 +87,12 @@ void main() {
     catalog.saveShelf(Shelf(id: const ShelfId('f'), title: 'Favorite'));
     catalog.setSeriesOnShelf(const ShelfId('f'), const SeriesId('s'), true);
     catalog.saveDocumentEdition(const DocumentId('a'), '台版');
+    db.execute('DROP TABLE want_to_read_series');
     db.execute('DROP TABLE shelf_exclusions');
     db.execute('DROP TABLE shelf_documents');
     db.execute('PRAGMA user_version=9');
     catalog = SqliteLibraryCatalog(db);
-    expect(db.userVersion, 11);
+    expect(db.userVersion, comicNotesSchemaVersion);
     expect(catalog.entriesOnShelf(const ShelfId('f')).single.edition, '台版');
     expect(catalog.entries.single.progress?.pageIndex, 3);
   });
@@ -143,6 +144,8 @@ void main() {
         true,
       );
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('单本'));
       await tester.pumpAndSettle();
       expect(find.byType(CNPosterCard), findsNWidgets(2));
@@ -202,6 +205,7 @@ void main() {
           for (final table in [
             'shelf_series',
             'shelf_documents',
+            'want_to_read_series',
             'shelf_exclusions',
           ])
             table: [

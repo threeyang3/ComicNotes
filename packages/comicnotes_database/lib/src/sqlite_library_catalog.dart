@@ -270,6 +270,29 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
       _pagesForDocument(documentId.value);
 
   @override
+  Set<SeriesId> get wantToReadSeriesIds => Set.unmodifiable({
+    for (final row in _database.select(
+      'SELECT series_id FROM want_to_read_series ORDER BY series_id',
+    ))
+      SeriesId(row['series_id'] as String),
+  });
+
+  @override
+  void setWantToRead(SeriesId seriesId, bool included) {
+    if (included) {
+      _database.execute(
+        '''INSERT INTO want_to_read_series (series_id)
+        SELECT id FROM series WHERE id = ? ON CONFLICT(series_id) DO NOTHING''',
+        [seriesId.value],
+      );
+    } else {
+      _database.execute('DELETE FROM want_to_read_series WHERE series_id = ?', [
+        seriesId.value,
+      ]);
+    }
+  }
+
+  @override
   List<Shelf> get shelves => [
     for (final row in _database.select(
       'SELECT * FROM shelves ORDER BY sort_order, title COLLATE NOCASE',

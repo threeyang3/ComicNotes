@@ -1,0 +1,486 @@
+import 'dart:math' as math;
+
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/material.dart';
+
+import '../covers/comic_cover.dart';
+import '../covers/cover_cache.dart';
+import 'series_cover.dart';
+
+/// A reading-focused landing page; collection membership is owned by the caller.
+class LibraryHome extends StatelessWidget {
+  const LibraryHome({
+    super.key,
+    required this.series,
+    required this.wantToRead,
+    this.covers,
+    required this.onRead,
+    required this.onShowSeries,
+    required this.onToggleWantToRead,
+    required this.onShowLibrary,
+    required this.onShowWantToRead,
+    required this.onShowReading,
+    required this.onShowRecentAdded,
+    required this.onImport,
+    this.opening = false,
+  });
+
+  final List<SeriesSummary> series;
+  final Set<SeriesId> wantToRead;
+  final CoverCache? covers;
+  final ValueChanged<LibraryEntry> onRead;
+  final ValueChanged<SeriesSummary> onShowSeries, onToggleWantToRead;
+  final VoidCallback onShowLibrary, onShowWantToRead, onShowReading;
+  final VoidCallback onShowRecentAdded, onImport;
+  final bool opening;
+
+  @override
+  Widget build(BuildContext context) {
+    final available = series
+        .where((item) => item.documents.isNotEmpty)
+        .toList();
+    final reading = <({SeriesSummary series, LibraryEntry entry})>[];
+    for (final summary in available) {
+      final entry = _unfinishedEntry(summary);
+      if (entry != null) reading.add((series: summary, entry: entry));
+    }
+    reading.sort((a, b) {
+      final time = b.entry.progress!.updatedAt.compareTo(
+        a.entry.progress!.updatedAt,
+      );
+      return time != 0
+          ? time
+          : a.series.series.id.value.compareTo(b.series.series.id.value);
+    });
+    final wanted = available
+        .where((item) => wantToRead.contains(item.series.id))
+        .toList();
+    final recent = [...available]
+      ..sort((a, b) {
+        final time = _latestAdded(b).compareTo(_latestAdded(a));
+        return time != 0
+            ? time
+            : a.series.id.value.compareTo(b.series.id.value);
+      });
+    final palette = CNPalette.of(context);
+
+    Widget poster(
+      SeriesSummary summary,
+      String section, {
+      LibraryEntry? readingEntry,
+    }) => _HomePoster(
+      key: ValueKey('home-$section:${summary.series.id.value}'),
+      section: section,
+      summary: summary,
+      readingEntry: readingEntry,
+      covers: covers,
+      wanted: wantToRead.contains(summary.series.id),
+      opening: opening,
+      onRead: () => onRead(
+        readingEntry ?? _unfinishedEntry(summary) ?? _coverEntry(summary),
+      ),
+      onShowSeries: () => onShowSeries(summary),
+      onToggleWantToRead: () => onToggleWantToRead(summary),
+    );
+
+    return ColoredBox(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: FocusTraversalGroup(
+        child: SingleChildScrollView(
+          key: const ValueKey('library-home-scroll'),
+          padding: const EdgeInsets.fromLTRB(32, 28, 32, 40),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '主页',
+                style: _text(palette.textPrimary, 32, FontWeight.w700),
+              ),
+              const SizedBox(height: 32),
+              if (available.isEmpty)
+                _EmptyHome(onImport: onImport)
+              else ...[
+                _HomeSection(
+                  id: 'reading',
+                  title: '继续阅读',
+                  onShowAll: reading.isEmpty ? null : onShowReading,
+                  large: true,
+                  empty: _SectionHint(
+                    message: '从书库打开一本漫画，下次就能从这里继续。',
+                    action: TextButton(
+                      key: const ValueKey('home-open-library'),
+                      onPressed: onShowLibrary,
+                      style: TextButton.styleFrom(
+                        textStyle: _text(palette.accent, 13, FontWeight.w500),
+                      ),
+                      child: const Text('浏览书库'),
+                    ),
+                  ),
+                  children: [
+                    for (final item in reading.take(8))
+                      poster(item.series, 'reading', readingEntry: item.entry),
+                  ],
+                ),
+                const SizedBox(height: 34),
+                _HomeSection(
+                  id: 'want-to-read',
+                  title: '欲读清单',
+                  onShowAll: wanted.isEmpty ? null : onShowWantToRead,
+                  empty: const _SectionHint(message: '在作品的“更多操作”菜单中加入欲读清单。'),
+                  children: [
+                    for (final summary in wanted.take(8))
+                      poster(summary, 'want-to-read'),
+                  ],
+                ),
+                const SizedBox(height: 34),
+                _HomeSection(
+                  id: 'recent-added',
+                  title: '最近加入',
+                  onShowAll: onShowRecentAdded,
+                  children: [
+                    for (final summary in recent.take(8))
+                      poster(summary, 'recent-added'),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+LibraryEntry? _unfinishedEntry(SeriesSummary summary) {
+  LibraryEntry? selected;
+  // A preferred publication or lastRead may point at a completed edition.
+  // Resume the actual most recently read unfinished document instead.
+  for (final entry in summary.documents) {
+    final progress = entry.progress;
+    if (progress == null || progress.completed) continue;
+    if (selected == null ||
+        progress.updatedAt.isAfter(selected.progress!.updatedAt)) {
+      selected = entry;
+    }
+  }
+  return selected;
+}
+
+DateTime _latestAdded(SeriesSummary summary) => summary.documents
+    .map((entry) => entry.document.createdAt)
+    .reduce((a, b) => a.isAfter(b) ? a : b);
+
+LibraryEntry _coverEntry(SeriesSummary summary) => summary.publications.isEmpty
+    ? summary.documents.first
+    : seriesCoverEntry(summary);
+
+TextStyle _text(Color color, double size, [FontWeight? weight]) => TextStyle(
+  fontFamily: '.AppleSystemUIFont',
+  fontFamilyFallback: const ['PingFang SC'],
+  fontSize: size,
+  height: 1.35,
+  fontWeight: weight,
+  color: color,
+);
+
+class _EmptyHome extends StatelessWidget {
+  const _EmptyHome({required this.onImport});
+  final VoidCallback onImport;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(CupertinoIcons.book, size: 36, color: palette.textSecondary),
+          const SizedBox(height: 20),
+          Text(
+            '开始你的书库',
+            style: _text(palette.textPrimary, 20, FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '导入漫画后，即可在这里继续阅读和整理欲读清单。',
+            style: _text(palette.textSecondary, 13),
+          ),
+          const SizedBox(height: 20),
+          FilledButton.icon(
+            key: const ValueKey('home-import'),
+            onPressed: onImport,
+            icon: const Icon(CupertinoIcons.plus, size: 16),
+            label: const Text('导入漫画'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SectionHint extends StatelessWidget {
+  const _SectionHint({required this.message, this.action});
+  final String message;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 12),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(message, style: _text(CNPalette.of(context).textSecondary, 13)),
+        if (action != null) ...[const SizedBox(height: 6), action!],
+      ],
+    ),
+  );
+}
+
+class _HomeSection extends StatefulWidget {
+  const _HomeSection({
+    required this.id,
+    required this.title,
+    required this.children,
+    this.onShowAll,
+    this.empty,
+    this.large = false,
+  });
+  final String id, title;
+  final List<Widget> children;
+  final VoidCallback? onShowAll;
+  final Widget? empty;
+  final bool large;
+
+  @override
+  State<_HomeSection> createState() => _HomeSectionState();
+}
+
+class _HomeSectionState extends State<_HomeSection> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                widget.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _text(palette.textPrimary, 20, FontWeight.w600),
+              ),
+            ),
+            if (widget.onShowAll != null)
+              TextButton(
+                key: ValueKey('home-show-${widget.id}'),
+                onPressed: widget.onShowAll,
+                style: TextButton.styleFrom(
+                  textStyle: _text(palette.accent, 13, FontWeight.w500),
+                ),
+                child: const Text('显示全部'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        if (widget.children.isEmpty)
+          widget.empty ?? const SizedBox.shrink()
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final width = math.min(
+                widget.large ? 184.0 : 136.0,
+                constraints.maxWidth,
+              );
+              return ScrollConfiguration(
+                behavior: ScrollConfiguration.of(
+                  context,
+                ).copyWith(scrollbars: false),
+                child: Scrollbar(
+                  controller: _scroll,
+                  child: SingleChildScrollView(
+                    key: ValueKey('home-shelf-${widget.id}'),
+                    controller: _scroll,
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (var i = 0; i < widget.children.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 24),
+                          SizedBox(width: width, child: widget.children[i]),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+      ],
+    );
+  }
+}
+
+enum _HomeAction { read, details, wantToRead }
+
+class _HomePoster extends StatelessWidget {
+  const _HomePoster({
+    super.key,
+    required this.section,
+    required this.summary,
+    required this.wanted,
+    required this.opening,
+    required this.onRead,
+    required this.onShowSeries,
+    required this.onToggleWantToRead,
+    this.readingEntry,
+    this.covers,
+  });
+  final String section;
+  final SeriesSummary summary;
+  final LibraryEntry? readingEntry;
+  final CoverCache? covers;
+  final bool wanted, opening;
+  final VoidCallback onRead, onShowSeries, onToggleWantToRead;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final entry = readingEntry ?? _coverEntry(summary);
+    final reading = readingEntry != null;
+    final primary = reading ? (opening ? null : onRead) : onShowSeries;
+    final volume = entry.document.title ?? entry.publication.title;
+    final progress = entry.progress;
+    final position = !reading
+        ? ''
+        : entry.document.pageCount > 0
+        ? '第 ${progress!.pageIndex + 1} / ${entry.document.pageCount} 页'
+        : '第 ${progress!.pageIndex + 1} 页';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        InkWell(
+          key: ValueKey('home-$section-open:${summary.series.id.value}'),
+          onTap: primary,
+          borderRadius: BorderRadius.circular(4),
+          focusColor: palette.accent.withValues(alpha: .18),
+          hoverColor: palette.hover.withValues(alpha: .45),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AspectRatio(
+                aspectRatio: CNLayout.posterAspectRatio,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: ComicCover(
+                    document: entry.document,
+                    title: summary.series.title,
+                    cache: covers,
+                    seriesCover: reading ? null : summary.series.coverUri,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                summary.series.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: _text(palette.textPrimary, 13, FontWeight.w500),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                reading ? volume : '${summary.publicationCount} 卷',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _text(palette.textSecondary, 12),
+              ),
+              if (reading) ...[
+                const SizedBox(height: 9),
+                CNProgressBar(
+                  value: entry.progressFraction,
+                  semanticLabel: '${summary.series.title}阅读进度',
+                ),
+              ],
+            ],
+          ),
+        ),
+        Row(
+          children: [
+            Expanded(
+              child: reading
+                  ? Text(
+                      position,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _text(palette.textSecondary, 11),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+            SizedBox(
+              width: CNNativeGlass.available ? 34 : 26,
+              height: CNNativeGlass.available ? 34 : 30,
+              child: CNGlass(
+                background: false,
+                child: PopupMenuButton<_HomeAction>(
+                  key: ValueKey(
+                    'home-$section-menu:${summary.series.id.value}',
+                  ),
+                  tooltip: '${summary.series.title}的更多操作',
+                  padding: EdgeInsets.zero,
+                  icon: Icon(
+                    CupertinoIcons.ellipsis,
+                    size: 17,
+                    color: palette.textSecondary,
+                  ),
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: _HomeAction.read,
+                      enabled: !opening,
+                      height: 32,
+                      child: Text(reading ? '继续阅读' : '打开阅读'),
+                    ),
+                    const PopupMenuItem(
+                      value: _HomeAction.details,
+                      height: 32,
+                      child: Text('查看作品详情'),
+                    ),
+                    const PopupMenuDivider(),
+                    PopupMenuItem(
+                      value: _HomeAction.wantToRead,
+                      height: 32,
+                      child: Text(wanted ? '移出欲读清单' : '加入欲读清单'),
+                    ),
+                  ],
+                  onSelected: (action) {
+                    switch (action) {
+                      case _HomeAction.read:
+                        onRead();
+                      case _HomeAction.details:
+                        onShowSeries();
+                      case _HomeAction.wantToRead:
+                        onToggleWantToRead();
+                    }
+                  },
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}

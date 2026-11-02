@@ -178,7 +178,7 @@ class ReaderLauncher {
       final editorKey = GlobalKey<NoteComposerState>();
       Future<void> saveAnnotation(Annotation note) =>
           _saveAnnotation(entry, note, opened);
-      void saveProgress(int pageIndex) {
+      void saveProgress(int pageIndex, {bool? completed}) {
         if (!recordProgress) return;
         catalog.updateProgress(
           DocumentProgress(
@@ -186,6 +186,7 @@ class ReaderLauncher {
             pageId: opened.pageAt(pageIndex).id,
             pageIndex: pageIndex,
             updatedAt: DateTime.now().toUtc(),
+            completed: completed ?? pageIndex == opened.pageCount - 1,
           ),
         );
       }
@@ -258,7 +259,8 @@ class ReaderLauncher {
                         ? null
                         : _AnnotationPreview(note: note, document: opened),
                   ),
-              onPageChanged: saveProgress,
+              onProgressChanged: (pageIndex, completed) =>
+                  saveProgress(pageIndex, completed: completed),
             );
           },
         ),

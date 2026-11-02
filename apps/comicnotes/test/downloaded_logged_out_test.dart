@@ -103,6 +103,7 @@ void main() {
       final pages = fixture.catalog.pagesForDocument(fixture.entry.document.id);
       final notes = SqliteAnnotationStore(fixture.db);
       final originalNote = notes.forDocument(fixture.entry.document.id).single;
+      fixture.catalog.setWantToRead(fixture.entry.series.id, true);
       Future<ComicDocument>? opening;
       final preparation = _preparation(
         fixture,
@@ -152,6 +153,8 @@ void main() {
         await pumpReal(tester);
         expect(find.text('3 / 3'), findsOneWidget);
         expect(fixture.catalog.entries.single.progress!.pageId, pages[2].id);
+        expect(fixture.catalog.entries.single.progress!.completed, isTrue);
+        expect(fixture.catalog.wantToReadSeriesIds, {fixture.entry.series.id});
         expect(_requests(fixture), requests);
         expect(
           notes.forDocument(fixture.entry.document.id).single.toJson(),
@@ -168,6 +171,8 @@ void main() {
       fixture.db.dispose();
       fixture.openDb();
       expect(fixture.catalog.entries.single.progress!.pageId, pages[2].id);
+      expect(fixture.catalog.entries.single.progress!.completed, isTrue);
+      expect(fixture.catalog.wantToReadSeriesIds, {fixture.entry.series.id});
       expect(
         SqliteAnnotationStore(
           fixture.db,

@@ -1,0 +1,199 @@
+import 'package:comicnotes/features/library/single_book_view.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  for (final listView in [false, true]) {
+    testWidgets(
+      'single-book wishlist applies to the series and keeps other actions (list=$listView)',
+      (tester) async {
+        _viewport(tester);
+        final entries = _entries();
+        final wanted = <SeriesId>{};
+        final toggled = <DocumentId>[];
+        final reads = <DocumentId>[];
+        final shelves = <DocumentId>[];
+        final downloads = <DocumentId>[];
+        final imports = <DocumentId>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CNTheme.light(),
+            home: Scaffold(
+              body: StatefulBuilder(
+                builder: (context, refresh) => SingleBookView(
+                  entries: entries,
+                  listView: listView,
+                  coverWidth: 160,
+                  wantToRead: wanted,
+                  onToggleWantToRead: (entry) => refresh(() {
+                    toggled.add(entry.document.id);
+                    if (!wanted.remove(entry.series.id)) {
+                      wanted.add(entry.series.id);
+                    }
+                  }),
+                  onRead: (entry) => reads.add(entry.document.id),
+                  onShelves: (entry) => shelves.add(entry.document.id),
+                  onDetails: (_) {},
+                  downloaded: {entries.first.document.id},
+                  imported: {entries.first.document.id},
+                  onRemoveDownload: (entry) => downloads.add(entry.document.id),
+                  onRemoveLocal: (entry) => imports.add(entry.document.id),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await _menu(tester, 0);
+        expect(find.text('加入欲读清单'), findsOneWidget);
+        expect(find.text('加入书架…'), findsOneWidget);
+        expect(find.text('删除下载…'), findsOneWidget);
+        expect(find.text('删除本地文件…'), findsOneWidget);
+        await tester.tap(find.text('加入欲读清单'));
+        await tester.pumpAndSettle();
+        expect(wanted, {entries.first.series.id});
+        expect(toggled, [entries.first.document.id]);
+
+        await _menu(tester, 1);
+        expect(
+          find.text('移出欲读清单'),
+          findsOneWidget,
+          reason:
+              'Another volume of the same series shares its wishlist membership',
+        );
+        await tester.tap(find.text('打开阅读'));
+        await tester.pumpAndSettle();
+        expect(reads, [entries.last.document.id]);
+        expect(wanted, {entries.first.series.id});
+        expect(
+          toggled,
+          hasLength(1),
+          reason: 'Reading never removes a manual wishlist entry',
+        );
+
+        await _menu(tester, 1);
+        await tester.tap(find.text('移出欲读清单'));
+        await tester.pumpAndSettle();
+        expect(wanted, isEmpty);
+        expect(toggled, [entries.first.document.id, entries.last.document.id]);
+        await _menu(tester, 0);
+        expect(find.text('加入欲读清单'), findsOneWidget);
+        await tester.tap(find.text('加入书架…'));
+        await tester.pumpAndSettle();
+        await _menu(tester, 0);
+        await tester.tap(find.text('删除下载…'));
+        await tester.pumpAndSettle();
+        await _menu(tester, 0);
+        await tester.tap(find.text('删除本地文件…'));
+        await tester.pumpAndSettle();
+        expect(shelves, [entries.first.document.id]);
+        expect(downloads, [entries.first.document.id]);
+        expect(imports, [entries.first.document.id]);
+        expect(wanted, isEmpty);
+        expect(toggled, hasLength(2));
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets(
+    'native single-book menu exposes and dispatches wishlist separately',
+    (tester) async {
+      _viewport(tester);
+      CNNativeGlass.available = true;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (_) async => null,
+      );
+      addTearDown(() {
+        CNNativeGlass.available = false;
+        messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      });
+      final entry = _entries().first;
+      LibraryEntry? toggled;
+      var reads = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleBookView(
+              entries: [entry],
+              listView: true,
+              coverWidth: 160,
+              wantToRead: {entry.series.id},
+              onToggleWantToRead: (value) => toggled = value,
+              onRead: (_) => reads++,
+              onShelves: (_) {},
+              onDetails: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final view = tester.widget<AppKitView>(find.byType(AppKitView));
+      final menu =
+          ((view.creationParams as Map)['items'] as List).single as Map;
+      final options = (menu['options'] as List).cast<Map>();
+      expect(options.take(2).map((option) => option['label']), [
+        '打开阅读',
+        '移出欲读清单',
+      ]);
+      final wanted = options.singleWhere(
+        (option) => option['label'] == '移出欲读清单',
+      );
+      view.onPlatformViewCreated!(830);
+      await messenger.handlePlatformMessage(
+        'comicnotes/native-glass/830',
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall('action', {'id': wanted['id']}),
+        ),
+        (_) {},
+      );
+      await tester.pump();
+      expect(toggled, same(entry));
+      expect(reads, 0);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+}
+
+void _viewport(WidgetTester tester) {
+  tester.view.physicalSize = const Size(900, 700);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+Future<void> _menu(WidgetTester tester, int index) async {
+  await tester.tap(find.byTooltip('单本操作').at(index));
+  await tester.pumpAndSettle();
+}
+
+List<LibraryEntry> _entries() {
+  final series = Series(id: const SeriesId('wishlist-series'), title: '想读的作品');
+  return [
+    for (var index = 0; index < 2; index++)
+      LibraryEntry(
+        series: series,
+        publication: Publication(
+          id: PublicationId('volume-$index'),
+          seriesId: series.id,
+          title: '卷册$index',
+          number: index + 1,
+        ),
+        document: Document(
+          id: DocumentId('file-$index'),
+          format: DocumentFormat.cbz,
+          pageCount: 3,
+        ),
+      ),
+  ];
+}

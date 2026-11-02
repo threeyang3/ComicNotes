@@ -1,0 +1,524 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:comicnotes/features/covers/comic_cover.dart';
+import 'package:comicnotes/features/library/library_home.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+LibraryEntry _entry(
+  String seriesId,
+  String documentId, {
+  String? publicationId,
+  String? seriesTitle,
+  String? volumeTitle,
+  int addedDay = 1,
+  int? readDay,
+  int pageIndex = 0,
+  bool completed = false,
+}) => LibraryEntry(
+  series: Series(id: SeriesId(seriesId), title: seriesTitle ?? seriesId),
+  publication: Publication(
+    id: PublicationId(publicationId ?? documentId),
+    seriesId: SeriesId(seriesId),
+    title: volumeTitle ?? '$documentId 卷册',
+  ),
+  document: Document(
+    id: DocumentId(documentId),
+    format: DocumentFormat.cbz,
+    pageCount: 40,
+    createdAt: DateTime.utc(2026, 1, addedDay),
+  ),
+  progress: readDay == null
+      ? null
+      : DocumentProgress(
+          documentId: DocumentId(documentId),
+          pageIndex: pageIndex,
+          updatedAt: DateTime.utc(2026, 2, readDay),
+          completed: completed,
+        ),
+);
+
+Widget _app(
+  List<SeriesSummary> series, {
+  Set<SeriesId> wanted = const {},
+  ValueChanged<LibraryEntry>? onRead,
+  ValueChanged<SeriesSummary>? onDetails,
+  ValueChanged<SeriesSummary>? onToggle,
+  VoidCallback? onLibrary,
+  VoidCallback? onWantToRead,
+  VoidCallback? onReading,
+  VoidCallback? onRecent,
+  VoidCallback? onImport,
+  Brightness brightness = Brightness.light,
+  bool opening = false,
+  double textScale = 1,
+}) => MaterialApp(
+  debugShowCheckedModeBanner: false,
+  theme: brightness == Brightness.dark ? CNTheme.dark() : CNTheme.light(),
+  home: Scaffold(
+    body: MediaQuery(
+      data: MediaQueryData(textScaler: TextScaler.linear(textScale)),
+      child: LibraryHome(
+        series: series,
+        wantToRead: wanted,
+        onRead: onRead ?? (_) {},
+        onShowSeries: onDetails ?? (_) {},
+        onToggleWantToRead: onToggle ?? (_) {},
+        onShowLibrary: onLibrary ?? () {},
+        onShowWantToRead: onWantToRead ?? () {},
+        onShowReading: onReading ?? () {},
+        onShowRecentAdded: onRecent ?? () {},
+        onImport: onImport ?? () {},
+        opening: opening,
+      ),
+    ),
+  ),
+);
+
+Finder _key(String value) => find.byKey(ValueKey(value));
+
+void main() {
+  const capture = bool.fromEnvironment('UI_CAPTURE');
+  setUpAll(() async {
+    if (capture) {
+      final latin = FontLoader('.AppleSystemUIFont')
+        ..addFont(
+          Future.value(
+            ByteData.sublistView(
+              File('/System/Library/Fonts/SFNS.ttf').readAsBytesSync(),
+            ),
+          ),
+        );
+      final chinese = FontLoader('PingFang SC')
+        ..addFont(
+          Future.value(
+            ByteData.sublistView(
+              File(
+                '/System/Library/Fonts/STHeiti Medium.ttc',
+              ).readAsBytesSync(),
+            ),
+          ),
+        );
+      await latin.load();
+      await chinese.load();
+      final material = FontLoader('MaterialIcons')
+        ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+      final cupertino = FontLoader('packages/cupertino_icons/CupertinoIcons')
+        ..addFont(
+          rootBundle.load('packages/cupertino_icons/assets/CupertinoIcons.ttf'),
+        );
+      await material.load();
+      await cupertino.load();
+    }
+  });
+  testWidgets('continue resumes latest unfinished document per series', (
+    tester,
+  ) async {
+    final resume = _entry(
+      'A',
+      'a-resume',
+      publicationId: 'a-publication',
+      readDay: 4,
+      pageIndex: 6,
+    );
+    final data = summarizeSeries([
+      _entry('A', 'a-unread'),
+      _entry('A', 'a-older', readDay: 2),
+      resume,
+      _entry(
+        'A',
+        'a-finished-edition',
+        publicationId: 'a-publication',
+        readDay: 10,
+        completed: true,
+      ),
+      _entry('B', 'b-reading', readDay: 5),
+      _entry('C', 'c-finished', readDay: 6, completed: true),
+      _entry('D', 'd-unread'),
+    ]);
+    expect(data.first.lastRead!.document.id.value, 'a-finished-edition');
+    LibraryEntry? opened;
+    await tester.pumpWidget(_app(data, onRead: (entry) => opened = entry));
+    expect(_key('home-reading:A'), findsOneWidget);
+    expect(_key('home-reading:B'), findsOneWidget);
+    expect(_key('home-reading:C'), findsNothing);
+    expect(_key('home-reading:D'), findsNothing);
+    expect(
+      tester.getTopLeft(_key('home-reading:B')).dx,
+      lessThan(tester.getTopLeft(_key('home-reading:A')).dx),
+    );
+    final cover = tester.widget<ComicCover>(
+      find.descendant(
+        of: _key('home-reading:A'),
+        matching: find.byType(ComicCover),
+      ),
+    );
+    expect(cover.document.id.value, 'a-resume');
+    expect(find.text('a-resume 卷册'), findsOneWidget);
+    expect(find.text('第 7 / 40 页'), findsOneWidget);
+    await tester.tap(_key('home-reading-open:A'));
+    expect(opened, same(resume));
+    expect(opened!.progress!.pageIndex, 6);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('want to read is explicit and remains after opening a title', (
+    tester,
+  ) async {
+    final data = summarizeSeries([
+      _entry('Reading', 'reading', readDay: 3),
+      _entry('Finished', 'finished', readDay: 4, completed: true),
+      _entry('Unread', 'unread'),
+    ]);
+    final wanted = {const SeriesId('Reading'), const SeriesId('Finished')};
+    var read = 0;
+    await tester.pumpWidget(_app(data, wanted: wanted, onRead: (_) => read++));
+    expect(_key('home-want-to-read:Reading'), findsOneWidget);
+    expect(_key('home-want-to-read:Finished'), findsOneWidget);
+    expect(_key('home-want-to-read:Unread'), findsNothing);
+    await tester.tap(_key('home-reading-open:Reading'));
+    await tester.pump();
+    expect(read, 1);
+    expect(wanted, {const SeriesId('Reading'), const SeriesId('Finished')});
+    expect(_key('home-want-to-read:Reading'), findsOneWidget);
+  });
+
+  testWidgets(
+    'recently added uses newest document and shelves show at most 8',
+    (tester) async {
+      final data = summarizeSeries([
+        for (var i = 1; i <= 10; i++)
+          _entry('Series $i', 'doc-$i', addedDay: i, readDay: i),
+        _entry('Series 1', 'new-edition', addedDay: 20),
+      ]);
+      await tester.pumpWidget(
+        _app(data, wanted: {for (final item in data) item.series.id}),
+      );
+      final recent = [
+        for (final name in ['Series 1', 'Series 10', 'Series 9'])
+          tester.getTopLeft(_key('home-recent-added:$name')).dx,
+      ];
+      expect(recent[0], lessThan(recent[1]));
+      expect(recent[1], lessThan(recent[2]));
+      for (final section in ['reading', 'want-to-read', 'recent-added']) {
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget.key is ValueKey<String> &&
+                (widget.key as ValueKey<String>).value.startsWith(
+                  'home-$section:',
+                ),
+          ),
+          findsNWidgets(8),
+        );
+      }
+      expect(_key('home-recent-added:Series 2'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'section navigation and menu actions call their distinct targets',
+    (tester) async {
+      tester.view.physicalSize = const Size(1000, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final data = summarizeSeries([_entry('A', 'resume', readDay: 2)]);
+      final calls = <String>[];
+      await tester.pumpWidget(
+        _app(
+          data,
+          wanted: {const SeriesId('A')},
+          onReading: () => calls.add('reading'),
+          onWantToRead: () => calls.add('want'),
+          onRecent: () => calls.add('recent'),
+          onRead: (entry) => calls.add('read:${entry.document.id.value}'),
+          onDetails: (item) => calls.add('details:${item.series.id.value}'),
+          onToggle: (item) => calls.add('toggle:${item.series.id.value}'),
+        ),
+      );
+      for (final section in ['reading', 'want-to-read', 'recent-added']) {
+        await tester.ensureVisible(_key('home-show-$section'));
+        await tester.tap(_key('home-show-$section'));
+      }
+      await tester.tap(_key('home-want-to-read-open:A'));
+      await tester.tap(_key('home-want-to-read-menu:A'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移出欲读清单'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('home-recent-added-menu:A'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('打开阅读'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('home-reading-menu:A'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查看作品详情'));
+      await tester.pumpAndSettle();
+      expect(calls, [
+        'reading',
+        'want',
+        'recent',
+        'details:A',
+        'toggle:A',
+        'read:resume',
+        'details:A',
+      ]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('library empty state has one import action', (tester) async {
+    var imports = 0;
+    await tester.pumpWidget(_app([], onImport: () => imports++));
+    expect(find.text('开始你的书库'), findsOneWidget);
+    expect(find.text('继续阅读'), findsNothing);
+    expect(find.text('最近加入'), findsNothing);
+    expect(find.byType(FilledButton), findsOneWidget);
+    await tester.tap(_key('home-import'));
+    expect(imports, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('unread library guides reading and adding to want to read', (
+    tester,
+  ) async {
+    var library = 0;
+    SeriesSummary? toggled;
+    await tester.pumpWidget(
+      _app(
+        summarizeSeries([_entry('A', 'a')]),
+        onLibrary: () => library++,
+        onToggle: (item) => toggled = item,
+      ),
+    );
+    expect(find.text('从书库打开一本漫画，下次就能从这里继续。'), findsOneWidget);
+    expect(find.text('在作品的“更多操作”菜单中加入欲读清单。'), findsOneWidget);
+    expect(_key('home-reading:A'), findsNothing);
+    await tester.tap(_key('home-open-library'));
+    expect(library, 1);
+    await tester.ensureVisible(_key('home-recent-added-menu:A'));
+    await tester.tap(_key('home-recent-added-menu:A'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('加入欲读清单'));
+    await tester.pumpAndSettle();
+    expect(toggled!.series.id, const SeriesId('A'));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('reading cover can be activated with the keyboard', (
+    tester,
+  ) async {
+    var opened = 0;
+    await tester.pumpWidget(
+      _app(
+        summarizeSeries([_entry('A', 'a', readDay: 1)]),
+        onRead: (_) => opened++,
+      ),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    // The section's show-all action precedes the poster in reading order.
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(opened, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('opening disables duplicate reading actions', (tester) async {
+    var reads = 0;
+    await tester.pumpWidget(
+      _app(
+        summarizeSeries([_entry('A', 'a', readDay: 1)]),
+        opening: true,
+        onRead: (_) => reads++,
+      ),
+    );
+    final cover = tester.widget<InkWell>(_key('home-reading-open:A'));
+    expect(cover.onTap, isNull);
+    await tester.tap(_key('home-reading-menu:A'));
+    await tester.pumpAndSettle();
+    final action = tester.widget<PopupMenuItem<Object?>>(
+      find.ancestor(
+        of: find.text('继续阅读').last,
+        matching: find.byWidgetPredicate((item) => item is PopupMenuItem),
+      ),
+    );
+    expect(action.enabled, isFalse);
+    expect(reads, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'native menus fit narrow posters and preserve action callbacks',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      CNNativeGlass.available = true;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (_) async => null,
+      );
+      addTearDown(() {
+        CNNativeGlass.available = false;
+        messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      });
+      var reads = 0;
+      SeriesSummary? toggled;
+      final data = summarizeSeries([_entry('A', 'a', readDay: 1)]);
+      await tester.pumpWidget(
+        _app(
+          data,
+          wanted: {const SeriesId('A')},
+          onRead: (_) => reads++,
+          onToggle: (summary) => toggled = summary,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final views = tester.widgetList<AppKitView>(find.byType(AppKitView));
+      expect(views, hasLength(3));
+      for (final element in find.byType(AppKitView).evaluate()) {
+        expect(
+          tester.getSize(find.byWidget(element.widget)),
+          const Size(34, 34),
+        );
+      }
+      final view = views.first;
+      final menu =
+          ((view.creationParams as Map)['items'] as List).single as Map;
+      final options = (menu['options'] as List).cast<Map>();
+      expect(options.first['label'], '继续阅读');
+      final wanted = options.singleWhere(
+        (option) => option['label'] == '移出欲读清单',
+      );
+      view.onPlatformViewCreated!(839);
+      await messenger.handlePlatformMessage(
+        'comicnotes/native-glass/839',
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall('action', {'id': wanted['id']}),
+        ),
+        (_) {},
+      );
+      await tester.pump();
+      expect(toggled, same(data.single));
+      expect(reads, 0);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  for (final brightness in Brightness.values) {
+    testWidgets('360px home is usable in $brightness without overflow', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final data = summarizeSeries([
+        for (var i = 0; i < 4; i++)
+          _entry(
+            'Series $i',
+            'document-$i',
+            seriesTitle: '这是一部有很长很长名字的漫画作品 $i',
+            readDay: i + 1,
+          ),
+      ]);
+      await tester.pumpWidget(
+        _app(
+          data,
+          wanted: {for (final item in data) item.series.id},
+          brightness: brightness,
+          textScale: 1.3,
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      await tester.drag(_key('home-shelf-reading'), const Offset(-220, 0));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(_key('home-show-recent-added'));
+      await tester.pumpAndSettle();
+      expect(_key('home-show-recent-added').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  if (capture) {
+    for (final mode in ['light', 'dark', 'narrow']) {
+      testWidgets('capture $mode home with synthetic library', (tester) async {
+        tester.view.physicalSize = mode == 'narrow'
+            ? const Size(360, 1100)
+            : const Size(1040, 1320);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final data = summarizeSeries([
+          _entry(
+            'mountain',
+            'mountain-vol-2',
+            seriesTitle: '山间列车',
+            volumeTitle: '第 2 卷',
+            readDay: 5,
+            pageIndex: 16,
+          ),
+          _entry(
+            'rain',
+            'rain-vol-1',
+            seriesTitle: '雨后的街角',
+            volumeTitle: '第 1 卷',
+            readDay: 3,
+            pageIndex: 7,
+            addedDay: 4,
+          ),
+          _entry(
+            'galaxy',
+            'galaxy-vol-1',
+            seriesTitle: '银河漫游',
+            volumeTitle: '第 1 卷',
+            readDay: 2,
+            pageIndex: 26,
+            addedDay: 3,
+          ),
+          _entry('lights', 'lights-vol-1', seriesTitle: '灯火之间', addedDay: 5),
+          _entry('summer', 'summer-vol-1', seriesTitle: '远方的夏天', addedDay: 2),
+        ]);
+        final boundaryKey = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundaryKey,
+            child: _app(
+              data,
+              wanted: {const SeriesId('lights'), const SeriesId('summer')},
+              brightness: mode == 'dark' ? Brightness.dark : Brightness.light,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final boundary =
+            boundaryKey.currentContext!.findRenderObject()
+                as RenderRepaintBoundary;
+        await tester.runAsync(() async {
+          final bitmap = await boundary.toImage(pixelRatio: 1);
+          final bytes = await bitmap.toByteData(format: ui.ImageByteFormat.png);
+          await File(
+            '/private/tmp/manjian-books-home-$mode.png',
+          ).writeAsBytes(bytes!.buffer.asUint8List());
+          bitmap.dispose();
+        });
+      });
+    }
+  }
+}

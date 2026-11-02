@@ -3,6 +3,65 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('want to read is a manual series selection independent of shelves', () {
+    const seriesId = SeriesId('selected');
+    const documentId = DocumentId('selected-1');
+    final catalog = MemoryLibraryCatalog([
+      for (final id in ['selected-1', 'selected-2', 'other'])
+        LibraryEntry(
+          series: Series(
+            id: id == 'other' ? const SeriesId('other') : seriesId,
+            title: id == 'other' ? 'Other unread series' : 'Selected series',
+          ),
+          publication: Publication(
+            id: PublicationId('publication-$id'),
+            seriesId: id == 'other' ? const SeriesId('other') : seriesId,
+            title: id,
+          ),
+          document: Document(
+            id: DocumentId(id),
+            format: DocumentFormat.cbz,
+            pageCount: 10,
+          ),
+        ),
+    ]);
+    expect(catalog.wantToReadSeriesIds, isEmpty);
+    catalog.setWantToRead(const SeriesId('missing'), true);
+    expect(catalog.wantToReadSeriesIds, isEmpty);
+    expect(catalog.seriesSummaries, hasLength(2));
+
+    catalog.setWantToRead(seriesId, true);
+    catalog.setWantToRead(seriesId, true);
+    expect(catalog.wantToReadSeriesIds, {seriesId});
+    expect(() => catalog.wantToReadSeriesIds.clear(), throwsUnsupportedError);
+    final selected = catalog.wantToReadSeriesIds;
+
+    const shelfId = ShelfId('ordinary');
+    catalog.saveShelf(Shelf(id: shelfId, title: 'Ordinary shelf'));
+    catalog.setSeriesShelves(seriesId, {shelfId});
+    catalog.setSeriesShelves(seriesId, {});
+    catalog.setDocumentShelves(documentId, {shelfId});
+    catalog.deleteShelf(shelfId);
+    catalog.updateProgress(
+      DocumentProgress(
+        documentId: documentId,
+        pageId: const PageId('last-page'),
+        pageIndex: 9,
+        completed: true,
+        updatedAt: DateTime.utc(2026),
+      ),
+    );
+    expect(catalog.wantToReadSeriesIds, {seriesId});
+    expect(catalog.entries.first.progress?.completed, isTrue);
+    expect(catalog.entries, hasLength(3));
+
+    catalog.setWantToRead(seriesId, false);
+    catalog.setWantToRead(seriesId, false);
+    expect(catalog.wantToReadSeriesIds, isEmpty);
+    expect(selected, {seriesId}, reason: 'The getter returns a snapshot');
+    expect(catalog.entries.first.progress?.pageId, const PageId('last-page'));
+  });
+
   test('catalog updates progress without exposing mutable storage', () {
     final publication = Publication(
       id: const PublicationId('pub'),

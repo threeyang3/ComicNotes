@@ -27,6 +27,7 @@ class ComicReaderScreen extends StatefulWidget {
     this.title,
     this.subtitle,
     this.onPageChanged,
+    this.onProgressChanged,
     this.annotations = const [],
     this.onRegionCreated,
     this.createAnnotation,
@@ -53,6 +54,10 @@ class ComicReaderScreen extends StatefulWidget {
   final bool lookupOnly;
   final ValueChanged<int>? onContinueReading;
   final ValueChanged<int>? onPageChanged;
+
+  /// Reports the current page anchor and whether its visible group contains
+  /// the last page, including the first frame of normal reading.
+  final void Function(int pageIndex, bool completed)? onProgressChanged;
   final List<Annotation> annotations;
   final Future<Annotation?> Function(
     int pageIndex,
@@ -99,6 +104,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     super.initState();
     _applyPreferences(widget.preferences);
     _pageCache.focus(_pagesFor(_page));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _lookupOnly) return;
+      widget.onProgressChanged?.call(
+        _page,
+        _pagesFor(_page).contains(widget.document.pageCount - 1),
+      );
+    });
     if (_layout == ReaderLayout.continuous && _page > 0 && !_sourceCentered) {
       final initialPage = _page;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -138,11 +150,20 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     } else {
       widget.onPageChanged?.call(_page);
     }
+    widget.onProgressChanged?.call(
+      _page,
+      _pagesFor(_page).contains(widget.document.pageCount - 1),
+    );
     _focusNode.requestFocus();
   }
 
   void _reportPage(int page) {
-    if (!_lookupOnly) widget.onPageChanged?.call(page);
+    if (_lookupOnly) return;
+    widget.onPageChanged?.call(page);
+    widget.onProgressChanged?.call(
+      page,
+      _pagesFor(page).contains(widget.document.pageCount - 1),
+    );
   }
 
   Future<void> _capture(

@@ -65,6 +65,8 @@ void main() {
           openDocument: (id) async => _TestDocument('gallery', id: id),
         ),
       );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('笔记'));
       await tester.pumpAndSettle();
       expect(find.text('笔记工作区'), findsOneWidget);
@@ -261,6 +263,8 @@ void main() {
           openDocument: (id) async => _TestDocument('synthetic', id: id),
         ),
       );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       for (var i = 0; i < 2; i++) {
         await tester.tap(find.byTooltip('导入漫画'));
         await tester.pumpAndSettle();
@@ -288,6 +292,8 @@ void main() {
       tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       final sidebar = find.byType(CNSidebar);
       expect(Theme.of(tester.element(sidebar)).brightness, Brightness.light);
       expect(
@@ -307,6 +313,8 @@ void main() {
 
   testWidgets('shows an empty library before the first import', (tester) async {
     await tester.pumpWidget(ComicNotesApp(catalog: MemoryLibraryCatalog()));
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
     expect(find.text('把喜欢的漫画放进书库'), findsOneWidget);
   });
 
@@ -386,6 +394,8 @@ void main() {
             _TestDocument('synthetic', id: id),
       ),
     );
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
 
     expect(find.text('Shared Series'), findsOneWidget);
     await tester.tap(find.text('Shared Series'));
@@ -437,6 +447,8 @@ void main() {
         ),
     ]);
     await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('新建书架'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField), 'Favorites');
@@ -467,6 +479,8 @@ void main() {
   ) async {
     final catalog = MemoryLibraryCatalog();
     await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('书库选项'));
     await tester.pumpAndSettle();
@@ -546,6 +560,8 @@ void main() {
             _TestDocument('synthetic', id: id),
       ),
     );
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Legacy Series'));
     await tester.pumpAndSettle();
@@ -590,6 +606,8 @@ void main() {
             _TestDocument('synthetic', id: id),
       ),
     );
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
 
     await tester.tap(find.widgetWithText(FilledButton, '导入漫画'));
     await tester.pump();
@@ -684,6 +702,8 @@ void main() {
               _TestDocument('synthetic', id: id, width: 800, height: 1000),
         ),
       );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
 
       await tester.tap(find.widgetWithText(FilledButton, '导入漫画'));
       await tester.pump();

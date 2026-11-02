@@ -107,6 +107,8 @@ void main() {
       await tester.pumpWidget(
         ComicNotesApp(catalog: catalog, sources: sources),
       );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       await startAdd(tester);
       expect((committed ? afterCommit.reached : reached).isCompleted, isTrue);
       expect(catalog.entries.length, committed ? 1 : 0);
@@ -172,6 +174,8 @@ void main() {
             },
           ),
         );
+        await tester.tap(find.text('全部').first);
+        await tester.pumpAndSettle();
         Future<void> clickVolume(String name) async {
           await tester.tap(find.text('Series $name'));
           await tester.pumpAndSettle();

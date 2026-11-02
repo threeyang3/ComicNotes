@@ -8,6 +8,106 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test(
+    'manual want to read survives reopening without changing library data',
+    () {
+      final directory = Directory.systemTemp.createTempSync('want-to-read-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/library.sqlite';
+      var database = sqlite3.open(path);
+      var catalog = SqliteLibraryCatalog(database);
+      final series = Series(id: const SeriesId('selected'), title: 'Selected');
+      const documentId = DocumentId('document');
+      const pageId = PageId('stable-page');
+      catalog.add(
+        LibraryEntry(
+          series: series,
+          publication: Publication(
+            id: const PublicationId('publication'),
+            seriesId: series.id,
+            title: 'Volume 1',
+          ),
+          document: Document(
+            id: documentId,
+            format: DocumentFormat.cbz,
+            pageCount: 1,
+            pages: const [
+              DocumentPage(
+                id: pageId,
+                pageIndex: 0,
+                sourceName: '001.jpg',
+                locator: SourcePageLocator(
+                  entryName: '001.jpg',
+                  entryOccurrence: 0,
+                  archiveOrder: 0,
+                  uncompressedSize: 8,
+                  crc32: 7,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      SqliteAnnotationStore(database).save(
+        Annotation(
+          id: 'note',
+          documentId: documentId,
+          pageId: pageId,
+          kind: AnnotationKind.pageNote,
+          body: 'Keep this note',
+          createdAt: DateTime.utc(2026),
+          updatedAt: DateTime.utc(2026),
+        ),
+      );
+      expect(catalog.wantToReadSeriesIds, isEmpty);
+      catalog.setWantToRead(const SeriesId('missing'), true);
+      expect(catalog.wantToReadSeriesIds, isEmpty);
+      expect(database.select('SELECT id FROM series'), hasLength(1));
+      catalog.setWantToRead(series.id, true);
+      catalog.setWantToRead(series.id, true);
+      expect(catalog.wantToReadSeriesIds, {series.id});
+      expect(() => catalog.wantToReadSeriesIds.clear(), throwsUnsupportedError);
+
+      const shelfId = ShelfId('ordinary');
+      catalog.saveShelf(Shelf(id: shelfId, title: 'Ordinary shelf'));
+      catalog.setSeriesShelves(series.id, {shelfId});
+      catalog.setSeriesShelves(series.id, {});
+      catalog.setDocumentShelves(documentId, {shelfId});
+      catalog.deleteShelf(shelfId);
+      catalog.updateProgress(
+        DocumentProgress(
+          documentId: documentId,
+          pageId: pageId,
+          pageIndex: 0,
+          completed: true,
+          updatedAt: DateTime.utc(2026),
+        ),
+      );
+      catalog.close();
+
+      database = sqlite3.open(path);
+      catalog = SqliteLibraryCatalog(database);
+      expect(catalog.wantToReadSeriesIds, {series.id});
+      expect(catalog.entries.single.document.id, documentId);
+      expect(catalog.pagesForDocument(documentId).single.id, pageId);
+      expect(catalog.entries.single.progress?.pageId, pageId);
+      expect(catalog.entries.single.progress?.completed, isTrue);
+      expect(
+        SqliteAnnotationStore(database).forDocument(documentId).single.body,
+        'Keep this note',
+      );
+      catalog.setWantToRead(series.id, false);
+      catalog.setWantToRead(series.id, false);
+      expect(catalog.wantToReadSeriesIds, isEmpty);
+      catalog.close();
+
+      catalog = SqliteLibraryCatalog(sqlite3.open(path));
+      expect(catalog.wantToReadSeriesIds, isEmpty);
+      expect(catalog.entries.single.progress?.completed, isTrue);
+      catalog.close();
+    },
+  );
+
   test('persists catalog and reading progress through SQLite', () {
     final database = sqlite3.openInMemory();
     final catalog = SqliteLibraryCatalog(database);

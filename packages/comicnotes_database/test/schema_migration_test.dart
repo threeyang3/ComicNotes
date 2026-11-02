@@ -1,8 +1,106 @@
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test(
+    'v11 migration starts with an empty want to read list and retains rows',
+    () {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final catalog = SqliteLibraryCatalog(db);
+      const seriesId = SeriesId('series');
+      const documentId = DocumentId('document');
+      const pageId = PageId('stable-page');
+      catalog.add(
+        LibraryEntry(
+          series: Series(id: seriesId, title: 'Existing series'),
+          publication: Publication(
+            id: const PublicationId('publication'),
+            seriesId: seriesId,
+            title: 'Volume 1',
+          ),
+          document: Document(
+            id: documentId,
+            format: DocumentFormat.cbz,
+            pageCount: 1,
+            fingerprint: 'stable-fingerprint',
+            pages: const [
+              DocumentPage(
+                id: pageId,
+                pageIndex: 0,
+                sourceName: '001.jpg',
+                locator: SourcePageLocator(
+                  entryName: '001.jpg',
+                  entryOccurrence: 0,
+                  archiveOrder: 0,
+                  uncompressedSize: 8,
+                  crc32: 7,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      catalog.updateProgress(
+        DocumentProgress(
+          documentId: documentId,
+          pageId: pageId,
+          pageIndex: 0,
+          completed: true,
+          updatedAt: DateTime.utc(2026),
+        ),
+      );
+      catalog.saveDocumentEdition(documentId, '台版');
+      const shelfId = ShelfId('ordinary');
+      catalog.saveShelf(Shelf(id: shelfId, title: 'Existing shelf'));
+      catalog.setSeriesOnShelf(shelfId, seriesId, true);
+      catalog.setDocumentOnShelf(shelfId, documentId, true);
+      catalog.setShelfExclusion(shelfId, documentId, true);
+      SqliteAnnotationStore(db).save(
+        Annotation(
+          id: 'note',
+          documentId: documentId,
+          pageId: pageId,
+          kind: AnnotationKind.pageNote,
+          body: 'Existing note',
+          createdAt: DateTime.utc(2026),
+          updatedAt: DateTime.utc(2026),
+        ),
+      );
+      db.execute('DROP TABLE want_to_read_series');
+      db.execute('PRAGMA user_version = 11');
+      final before = {
+        for (final table in db.select(
+          "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+        ))
+          table['name'] as String: db
+              .select('SELECT * FROM ${table['name']} ORDER BY rowid')
+              .map((row) => Map<String, Object?>.from(row))
+              .toList(),
+      };
+
+      migrateComicNotesDatabase(db);
+      migrateComicNotesDatabase(db);
+
+      expect(db.userVersion, comicNotesSchemaVersion);
+      expect(catalog.wantToReadSeriesIds, isEmpty);
+      for (final table in before.entries) {
+        expect(
+          db.select('SELECT * FROM ${table.key} ORDER BY rowid'),
+          table.value,
+          reason: 'Migration must retain all rows in ${table.key}',
+        );
+      }
+      expect(db.select('PRAGMA foreign_key_check'), isEmpty);
+      catalog.setWantToRead(seriesId, true);
+      expect(catalog.wantToReadSeriesIds, {seriesId});
+    },
+  );
+
   test('migrates schema version 1 to documents and replicas', () {
     final db = sqlite3.openInMemory();
     db.execute('''CREATE TABLE series (
@@ -35,7 +133,10 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 11);
+    expect(
+      db.select('PRAGMA user_version').single['user_version'],
+      comicNotesSchemaVersion,
+    );
     expect(db.select('SELECT id, format, page_count FROM documents').single, {
       'id': 'p',
       'format': 'cbz',
@@ -63,7 +164,10 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 11);
+    expect(
+      db.select('PRAGMA user_version').single['user_version'],
+      comicNotesSchemaVersion,
+    );
     expect(
       db.select("SELECT name FROM sqlite_master WHERE name = 'documents'"),
       hasLength(1),
@@ -98,6 +202,7 @@ void main() {
     db.execute('DROP TABLE source_accounts');
     db.execute('DROP TABLE offline_operations');
     for (final table in [
+      'want_to_read_series',
       'shelf_exclusions',
       'shelf_documents',
       'document_editions',
@@ -114,7 +219,10 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 11);
+    expect(
+      db.select('PRAGMA user_version').single['user_version'],
+      comicNotesSchemaVersion,
+    );
     expect(
       db.select('PRAGMA table_info(document_pages)').map((row) => row['name']),
       contains('locator_json'),
@@ -138,6 +246,7 @@ void main() {
     db.execute('DROP TABLE source_accounts');
     db.execute('DROP TABLE offline_operations');
     for (final table in [
+      'want_to_read_series',
       'shelf_exclusions',
       'shelf_documents',
       'document_editions',
@@ -188,7 +297,10 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 11);
+    expect(
+      db.select('PRAGMA user_version').single['user_version'],
+      comicNotesSchemaVersion,
+    );
     expect(
       db
           .select(

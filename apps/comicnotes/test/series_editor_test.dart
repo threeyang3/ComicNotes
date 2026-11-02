@@ -104,6 +104,8 @@ void main() {
               ),
             ),
           );
+          await tester.tap(find.text('全部').first);
+          await tester.pumpAndSettle();
           await tester.tap(find.text('我内心的糟糕念头'));
           await tester.pumpAndSettle();
           if (capture && coverPath.isNotEmpty) {
@@ -255,6 +257,8 @@ void main() {
       });
       final before = identity();
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       await tester.tap(find.text(series.title));
       await tester.pumpAndSettle();
       Finder row(String id) => find.byKey(ValueKey(DocumentId(id)));
@@ -360,6 +364,8 @@ void main() {
       await tester.pumpWidget(
         ComicNotesApp(catalog: catalog, sources: fixture.sources),
       );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('我内心的糟糕念头'));
       await tester.pumpAndSettle();
       final want = find.widgetWithText(FilterChip, '想读');
@@ -429,6 +435,8 @@ void main() {
     await tester.pumpWidget(
       ComicNotesApp(catalog: fixture.catalog, sources: fixture.sources),
     );
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('我内心的糟糕念头'));
     await tester.pumpAndSettle();
     final actions = find.byKey(const ValueKey('volume-actions-d2'));
@@ -513,6 +521,8 @@ void main() {
       await tester.pumpWidget(
         ComicNotesApp(catalog: fixture.catalog, sources: fixture.sources),
       );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('我内心的糟糕念头'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Bangumi'));
@@ -600,6 +610,8 @@ void main() {
     (tester) async {
       final catalog = MemoryLibraryCatalog([entry()]);
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('旧系列'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('编辑系列'));
