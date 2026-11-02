@@ -1,8 +1,11 @@
 import 'dart:io';
 import 'package:comicnotes/features/covers/cover_cache.dart';
+import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:image/image.dart' as img;
 import 'remote_fixture.dart';
 
@@ -33,6 +36,67 @@ void main() {
     opens = 0;
   });
   tearDown(() async => root.delete(recursive: true));
+
+  for (final seriesCover in [true, false]) {
+    testWidgets(
+      'cover decodes to physical display size and remains sharp after resize (seriesCover=$seriesCover)',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 1000);
+        tester.view.devicePixelRatio = 2;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final covers = cache();
+        addTearDown(covers.dispose);
+        late File file;
+        await tester.runAsync(() async {
+          file = seriesCover
+              ? await File('${root.path}/online-cover.png').writeAsBytes(
+                  img.encodePng(img.Image(width: 1600, height: 2400)),
+                )
+              : (await covers.load(record))!;
+        });
+        for (final width in [52.0, 164.0]) {
+          await tester.runAsync(() async {
+            await tester.pumpWidget(
+              MaterialApp(
+                home: Scaffold(
+                  body: Center(
+                    child: SizedBox(
+                      width: width,
+                      height: width * 1.5,
+                      child: ComicCover(
+                        document: record,
+                        title: '测试封面',
+                        cache: covers,
+                        seriesCover: seriesCover ? file.uri : null,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+            await tester.pump();
+            final image = find.byType(Image);
+            await precacheImage(
+              tester.widget<Image>(image).image,
+              tester.element(image),
+            );
+          });
+          await tester.pumpAndSettle();
+          final image = tester
+              .renderObject<RenderImage>(find.byType(RawImage))
+              .image!;
+          expect(image.width, (width * 2).round());
+          expect(
+            image.height,
+            seriesCover ? (width * 3).round() : (width * 2).round(),
+          );
+          expect(tester.takeException(), isNull);
+        }
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
 
   test(
     'existing book gets a real thumbnail; concurrent and restarted reads reuse disk',

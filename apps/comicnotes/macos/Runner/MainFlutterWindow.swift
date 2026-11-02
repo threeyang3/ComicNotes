@@ -379,17 +379,18 @@ private final class ManjianGlassFactory: NSObject, FlutterPlatformViewFactory {
 
 @available(macOS 26.0, *)
 private final class ManjianGlassView: NSView {
-  let glass = NSGlassEffectView()
+  let glass: NSGlassEffectView?
   let stack = NSStackView()
   let channel: FlutterMethodChannel
   var menus: [String: NSMenu] = [:]
   init(messenger: FlutterBinaryMessenger, viewId: Int64, args: [String:Any]) {
     channel = FlutterMethodChannel(name: "comicnotes/native-glass/\(viewId)", binaryMessenger: messenger)
-    super.init(frame: .zero)
-    glass.style = .regular
     let background = args["background"] as? Bool ?? true
+    glass = background ? NSGlassEffectView() : nil
+    super.init(frame: .zero)
     let surface: NSView
-    if background {
+    if let glass {
+      glass.style = .regular
       glass.contentView = stack
       surface = glass
     } else {
@@ -411,7 +412,7 @@ private final class ManjianGlassView: NSView {
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
   deinit { channel.setMethodCallHandler(nil) }
   func update(_ args: [String:Any]) {
-    glass.cornerRadius = args["radius"] as? CGFloat ?? 20
+    glass?.cornerRadius = args["radius"] as? CGFloat ?? 20
     for view in stack.arrangedSubviews { stack.removeArrangedSubview(view); view.removeFromSuperview() }
     menus.removeAll()
     for item in args["items"] as? [[String:Any]] ?? [] {

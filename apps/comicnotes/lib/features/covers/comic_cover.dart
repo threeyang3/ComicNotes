@@ -53,13 +53,26 @@ class _ComicCoverState extends State<ComicCover> {
       seed: widget.document.id.value,
       showTitle: false,
     );
+    Widget image(
+      File file, {
+      required BoxFit fit,
+      Alignment alignment = Alignment.center,
+      String? semanticLabel,
+    }) => LayoutBuilder(
+      builder: (context, constraints) => Image.file(
+        file,
+        fit: fit,
+        alignment: alignment,
+        semanticLabel: semanticLabel,
+        cacheWidth:
+            (constraints.maxWidth * MediaQuery.devicePixelRatioOf(context))
+                .ceil(),
+        errorBuilder: (_, _, _) => placeholder,
+      ),
+    );
     if (widget.seriesCover?.scheme == 'file' &&
         File.fromUri(widget.seriesCover!).existsSync()) {
-      return Image.file(
-        File.fromUri(widget.seriesCover!),
-        fit: BoxFit.cover,
-        errorBuilder: (_, _, _) => placeholder,
-      );
+      return image(File.fromUri(widget.seriesCover!), fit: BoxFit.cover);
     }
     if (widget.document.needsPreparation) {
       return Stack(
@@ -89,12 +102,11 @@ class _ComicCoverState extends State<ComicCover> {
       builder: (context, snapshot) {
         final file = snapshot.data;
         if (file == null) return placeholder;
-        return Image.file(
+        return image(
           file,
           fit: BoxFit.contain,
           alignment: Alignment.bottomCenter,
           semanticLabel: '${widget.title}封面',
-          errorBuilder: (context, error, stack) => placeholder,
         );
       },
     );

@@ -1,6 +1,83 @@
 # ComicNotes 性能分析
 
-## 结论
+## 书库与详情空闲排查（2026-11-02）
+
+用户观察到停在书库或详情时发热。本轮没有复现应用持续占用 CPU，
+也没有取得温度或瓦特功耗数据，不能宣称已经消除发热。
+完成了两项直接减少资源使用的改动，并改用本机 ARM64 Profile 构建复测。
+[Flutter 官方建议使用 Profile 模式测量性能](https://docs.flutter.dev/testing/build-modes)。
+
+### 已实现
+
+- 封面按控件宽度 × 屏幕倍率设置解码尺寸。2 倍屏上 52 点宽的卷册封面
+  解码为 104 像素，而不是完整 440 像素缓存图；相同比例下，单张图片的
+  最终像素缓冲区约减少 94.4%。详情大封面随布局重新选择尺寸。
+  这不是整进程内存或 CPU 降幅，不改变漫画页面、磁盘封面缓存和源文件。
+- 无底色 AppKit 控件仅创建按钮容器，不再分配未使用的 `NSGlassEffectView`。
+  需要玻璃背景的工具栏保留玻璃效果；SF Symbols、系统菜单和交互保持原样。
+
+### 实际测量
+
+Apple Silicon / arm64 / macOS 26.6；应用窗口截图为 1600×1264 像素。
+每个场景每秒抽样一次，共 8 次；Profile 两次采样时编译和测试均已结束。
+累计 CPU 时间取自 `ps`，精度为 0.01 秒。
+
+| 实例与场景 | 观测时长 | `ps` CPU 平均值 | 累计 CPU 时间增量 | 末次 RSS |
+| --- | --- | --- | --- | --- |
+| 改动前 Debug 实例静置 | 约 7 秒 | 0.0% | 0.00 秒 | 223.8 MiB |
+| 改动后 Profile：书库 | 7.292 秒 | 0.0% | 0.01 秒 | 121.4 MiB |
+| 改动后 Profile：作品详情卷册区 | 7.271 秒 | 0.0% | 0.00 秒 | 162.0 MiB |
+
+不同构建模式、页面和进程生命周期的 RSS 不构成严格 A/B 对比，不据此报告整体内存降幅。
+书库的累计 CPU 增量折算约为单核 0.14%，`ps` 的 0.0% 不表示绝对没有执行指令。
+改动前 Debug 的 4 秒线程采样中，主线程、raster、I/O 和工作线程均在等待事件，
+没有看到空转、持续图片解码或不断重绘的调用栈。
+
+`IOAccelerator` 的 GPU 指标是整机共享统计：应用关闭后的 8 次平均值为 21.0%，
+Profile 书库和详情场景分别为 46.25% 和 57.88%。这些不是应用独占 GPU 或功耗，
+受系统合成、其他进程、GPU 调频及自动化窗口共享影响，不能推导温降或归因。
+重置自动化会话后仍有较高整机 GPU 统计；进一步读取系统共享面板超时，
+未能完成明确结束共享后的对照，因此没有确认“共享导致发热”。
+
+本机临时原始记录：`/tmp/manjian-idle-before.json`、
+`/tmp/manjian-idle-sample-before.txt`、`/tmp/manjian-idle-app-closed.json`、
+`/tmp/manjian-idle-profile-library.json`、`/tmp/manjian-idle-profile-detail.json`。
+没有在产品中添加常驻监控或诊断日志。
+
+### 构建、回归与本机验收
+
+- 封面实际解码尺寸、详情与原生菜单专项 18 项通过；完整
+  `bash tools/check_comicnotes.sh` 476 项通过（应用层 247 项），
+  193 个 Dart 文件格式检查、静态分析、`git diff --check` 通过。
+- macOS Debug 构建成功。默认通用 Profile 构建的多架构校验失败，
+  复现了与 [Flutter #188346](https://github.com/flutter/flutter/issues/188346)
+  一致的 `lipo -verify_arch` 问题；单独验证 arm64、x86_64 均成功。
+  使用标准 Xcode 命令限定本机 arm64 后，Profile 构建成功并实际运行。
+- 真实深色窗口检查书库、详情、缩略图及原生排序菜单；16 个书库、版本、
+  阅读进度、笔记和收藏相关表在验收前后全部不变，`integrity_check=ok`。
+  当前运行工作区 Profile 应用，未覆盖安装版。
+- 尚未验证：真实温度／功耗变化、结束窗口共享后的 GPU 对照、
+  浅色实窗、Intel 性能及通用 Profile／Release 构建。
+
+本机 ARM64 Profile 复现命令（仓库根目录）：
+
+```bash
+(cd apps/comicnotes && flutter build macos --profile --config-only)
+app_root="$PWD/apps/comicnotes"
+xcrun xcodebuild \
+  -workspace "$app_root/macos/Runner.xcworkspace" \
+  -scheme Runner -configuration Profile \
+  -derivedDataPath "$app_root/build/macos" \
+  -destination 'platform=macOS,arch=arm64' \
+  OBJROOT="$app_root/build/macos/Build/Intermediates.noindex" \
+  SYMROOT="$app_root/build/macos/Build/Products" \
+  ONLY_ACTIVE_ARCH=YES ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO -quiet
+```
+
+只限定这次本机性能构建，没有修改项目发行架构、SDK 或签名配置。
+产物为 `apps/comicnotes/build/macos/Build/Products/Profile/comicnotes.app`。
+
+## 历史：阅读路径结论
 
 当前最重的路径是图片解码和旧版 CBZ 打开路径。用 Downloads 中的
 `薰香花朵凛然綻放-TW_17.cbz`（156 MiB、198 页）运行文档检查工具，进程
