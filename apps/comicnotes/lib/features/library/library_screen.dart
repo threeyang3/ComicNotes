@@ -3,7 +3,7 @@ import 'shelf_filter.dart';
 import 'single_book_view.dart';
 import 'document_edition_editor.dart';
 import '../discovery/comic_discovery.dart';
-import '../discovery/series_metadata_panel.dart';
+import 'series_detail_header.dart';
 import 'shelf_grid.dart';
 import 'series_cover.dart';
 import 'resizable_sidebar.dart';
@@ -1427,123 +1427,88 @@ class _SeriesDetailScreen extends StatelessWidget {
         builder: (context, constraints) => Align(
           alignment: Alignment.topCenter,
           child: SizedBox(
-            width: constraints.maxWidth.clamp(0, 820),
+            width: constraints.maxWidth.clamp(0, 960),
             height: constraints.maxHeight,
             child: ListView(
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    CNLayout.contentPadding,
-                    CNSpace.xl,
-                    CNLayout.contentPadding,
-                    CNSpace.sm,
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox(
-                        width: constraints.maxWidth < 600 ? 112 : 144,
-                        child: AspectRatio(
-                          aspectRatio: CNLayout.posterAspectRatio,
-                          child: ComicCover(
-                            title: summary.series.title,
-                            seriesCover: summary.series.coverUri,
-                            document: seriesCoverEntry(summary).document,
-                            cache: covers,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: CNSpace.xl),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                SeriesDetailHeader(
+                  summary: summary,
+                  covers: covers,
+                  discovery: discovery,
+                  onContinue: onContinue,
+                ),
+                if (shelves.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(28, 20, 28, 0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
                           children: [
-                            Text(
-                              summary.series.title,
+                            Icon(
+                              CupertinoIcons.bookmark,
+                              size: 15,
+                              color: CNPalette.of(context).accent,
+                            ),
+                            const SizedBox(width: 7),
+                            const Text(
+                              '收藏到书架',
                               style: TextStyle(
-                                fontSize: constraints.maxWidth < 600 ? 23 : 28,
-                                height: 1.2,
-                                fontWeight: FontWeight.w700,
-                                color: CNPalette.of(context).textPrimary,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
-                            if (summary.series.author != null) ...[
-                              const SizedBox(height: 6),
-                              Text(
-                                summary.series.author!,
-                                style: Theme.of(context).textTheme.bodyMedium!,
-                              ),
-                            ],
-                            const SizedBox(height: 14),
-                            Text(
-                              '${summary.publicationCount} 卷 · ${summary.unreadCount} 卷未读',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: CNPalette.of(context).textSecondary,
-                              ),
-                            ),
-                            if (onContinue != null) ...[
-                              const SizedBox(height: 18),
-                              FilledButton.icon(
-                                onPressed: onContinue,
-                                style: FilledButton.styleFrom(
-                                  minimumSize: const Size(130, 34),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 18,
-                                  ),
-                                  textStyle: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                            const SizedBox(width: 10),
+                            Flexible(
+                              child: Text(
+                                '整系列，包含后续新卷',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: CNPalette.of(context).textTertiary,
                                 ),
-                                icon: const Icon(CupertinoIcons.book, size: 16),
-                                label: const Text('继续阅读'),
                               ),
-                            ],
-                            if (shelves.isNotEmpty) ...[
-                              const SizedBox(height: 12),
-                              const Text(
-                                '整系列加入书架（包含后续新卷）',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                              const SizedBox(height: 16),
-                              StatefulBuilder(
-                                builder: (context, setState) {
-                                  return Wrap(
-                                    spacing: 8,
-                                    children: [
-                                      for (final shelf in shelves)
-                                        FilterChip(
-                                          label: Text(shelf.title),
-                                          selected: selectedShelves.contains(
-                                            shelf.id,
-                                          ),
-                                          onSelected: (value) {
-                                            if (value) {
-                                              selectedShelves.add(shelf.id);
-                                            } else {
-                                              selectedShelves.remove(shelf.id);
-                                            }
-                                            onShelvesChanged(selectedShelves);
-                                            setState(() {});
-                                          },
-                                        ),
-                                    ],
-                                  );
-                                },
-                              ),
-                            ],
+                            ),
                           ],
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (discovery != null)
-                  SeriesMetadataPanel(
-                    model: discovery!,
-                    seriesId: summary.series.id.value,
-                    title: summary.series.title,
+                        const SizedBox(height: 10),
+                        StatefulBuilder(
+                          builder: (context, setState) => Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final shelf in shelves)
+                                FilterChip(
+                                  label: Text(shelf.title),
+                                  selected: selectedShelves.contains(shelf.id),
+                                  backgroundColor: CNPalette.of(context).hover,
+                                  labelStyle: TextStyle(
+                                    fontSize: 12,
+                                    color: selectedShelves.contains(shelf.id)
+                                        ? CNPalette.of(context).accent
+                                        : CNPalette.of(context).textSecondary,
+                                  ),
+                                  checkmarkColor: CNPalette.of(context).accent,
+                                  selectedColor: CNPalette.of(
+                                    context,
+                                  ).accent.withValues(alpha: .16),
+                                  side: BorderSide(
+                                    color: CNPalette.of(context).separator,
+                                  ),
+                                  onSelected: (value) {
+                                    if (value) {
+                                      selectedShelves.add(shelf.id);
+                                    } else {
+                                      selectedShelves.remove(shelf.id);
+                                    }
+                                    onShelvesChanged(selectedShelves);
+                                    setState(() {});
+                                  },
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 if (summary.series.description?.trim().isNotEmpty ?? false)
                   Padding(

@@ -1,4 +1,10 @@
+import 'dart:convert';
+import 'dart:ui' as ui;
 import 'package:comicnotes/features/library/series_cover.dart';
+import 'package:comicnotes/features/discovery/comic_discovery.dart';
+import 'package:comicnotes/features/discovery/discovery_store.dart';
+import 'package:comicnotes/features/sources/sources_controller.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
 import 'dart:io';
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -6,8 +12,11 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
+import 'comic_discovery_test.dart' show MetadataFixture;
 
 LibraryEntry entry() => LibraryEntry(
   series: Series(id: const SeriesId('series'), title: '旧系列'),
@@ -23,6 +32,176 @@ LibraryEntry entry() => LibraryEntry(
   ),
 );
 void main() {
+  const capture = bool.fromEnvironment('DETAIL_CAPTURE');
+  const coverPath = String.fromEnvironment('DETAIL_COVER_PATH');
+  setUpAll(() async {
+    if (capture) {
+      final fonts = FontLoader('.AppleSystemUIFont');
+      fonts.addFont(
+        Future.value(
+          ByteData.sublistView(
+            File('/System/Library/Fonts/STHeiti Light.ttc').readAsBytesSync(),
+          ),
+        ),
+      );
+      await fonts.load();
+      for (final asset in {
+        'MaterialIcons': 'fonts/MaterialIcons-Regular.otf',
+        'packages/cupertino_icons/CupertinoIcons':
+            'packages/cupertino_icons/assets/CupertinoIcons.ttf',
+      }.entries) {
+        final loader = FontLoader(asset.key);
+        loader.addFont(rootBundle.load(asset.value));
+        await loader.load();
+      }
+    }
+  });
+  for (final dark in [false, true]) {
+    for (final narrow in [false, true]) {
+      testWidgets(
+        'online series detail retains actions and fits (dark=$dark, narrow=$narrow)',
+        (tester) async {
+          tester.view.physicalSize = Size(
+            narrow ? 480 : 960,
+            narrow ? 900 : 980,
+          );
+          tester.view.devicePixelRatio = 1;
+          tester.platformDispatcher.platformBrightnessTestValue = dark
+              ? Brightness.dark
+              : Brightness.light;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          addTearDown(
+            tester.platformDispatcher.clearPlatformBrightnessTestValue,
+          );
+          final fixture = _DetailFixture(coverPath: capture ? coverPath : '');
+          addTearDown(fixture.dispose);
+          final before = fixture.identity();
+          final key = GlobalKey();
+          if (capture && coverPath.isNotEmpty) {
+            final imageContext = GlobalKey();
+            await tester.pumpWidget(
+              MaterialApp(home: SizedBox(key: imageContext)),
+            );
+            await tester.runAsync(() async {
+              for (final image in <ImageProvider>[
+                FileImage(File(coverPath)),
+                ResizeImage(FileImage(File(coverPath)), width: 96),
+              ]) {
+                await precacheImage(image, imageContext.currentContext!);
+              }
+            });
+          }
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: key,
+              child: ComicNotesApp(
+                catalog: fixture.catalog,
+                sources: fixture.sources,
+              ),
+            ),
+          );
+          await tester.tap(find.text('我内心的糟糕念头'));
+          await tester.pumpAndSettle();
+          if (capture && coverPath.isNotEmpty) {
+            await tester.runAsync(() async {
+              await Future<void>.delayed(const Duration(milliseconds: 150));
+            });
+            await tester.pumpAndSettle();
+          }
+          expect(find.text('8.2'), findsOneWidget);
+          expect(find.text('1284 人评分'), findsOneWidget);
+          expect(find.text('恋爱'), findsOneWidget);
+          expect(find.text('校园'), findsOneWidget);
+          expect(find.text('https://bgm.tv/subject/240256'), findsNothing);
+          expect(find.text('继续阅读').hitTestable(), findsOneWidget);
+          expect(find.byTooltip('在线资料选项').hitTestable(), findsOneWidget);
+          expect(fixture.identity(), before);
+          expect(tester.takeException(), isNull);
+          if (capture && !narrow) {
+            final boundary =
+                key.currentContext!.findRenderObject()!
+                    as RenderRepaintBoundary;
+            await tester.runAsync(() async {
+              final image = await boundary.toImage(pixelRatio: 1.5);
+              final bytes = await image.toByteData(
+                format: ui.ImageByteFormat.png,
+              );
+              final directory = Directory('/tmp/manjian-series-detail')
+                ..createSync(recursive: true);
+              File(
+                '${directory.path}/${dark ? 'dark' : 'light'}.png',
+              ).writeAsBytesSync(bytes!.buffer.asUint8List());
+              image.dispose();
+            });
+          }
+          await tester.ensureVisible(find.text('想读'));
+          await tester.tap(find.widgetWithText(FilterChip, '想读'));
+          await tester.pumpAndSettle();
+          expect(
+            fixture.catalog.entriesOnShelf(const ShelfId('want')),
+            hasLength(3),
+          );
+          expect(fixture.catalog.entries, hasLength(3));
+          await tester.pumpWidget(const SizedBox());
+        },
+      );
+    }
+  }
+
+  testWidgets(
+    'metadata menu refresh, match cancellation and source link keep their behavior',
+    (tester) async {
+      tester.view.physicalSize = const Size(960, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final fixture = _DetailFixture();
+      addTearDown(fixture.dispose);
+      final before = fixture.identity();
+      const channel = MethodChannel('comicnotes/platform');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      MethodCall? link;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        link = call;
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: fixture.catalog, sources: fixture.sources),
+      );
+      await tester.tap(find.text('我内心的糟糕念头'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bangumi'));
+      await tester.pump();
+      expect(link?.method, 'openMetadataLink');
+      expect(link?.arguments['url'], 'https://bgm.tv/subject/240256');
+      await tester.tap(find.byTooltip('在线资料选项'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('重新匹配'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(fixture.metadata.searches, 0);
+      expect(fixture.identity(), before);
+      await tester.tap(find.byTooltip('在线资料选项'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('刷新在线资料'));
+      await tester.pumpAndSettle();
+      expect(fixture.metadata.searches, 1);
+      expect(find.text('8.0'), findsOneWidget);
+      expect(fixture.catalog.entries, hasLength(3));
+      fixture.db.execute('DELETE FROM series_metadata');
+      fixture.model.changed();
+      await tester.pumpAndSettle();
+      expect(find.text('匹配在线资料'), findsOneWidget);
+      expect(find.text('暂无评分'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   test(
     'chosen cover persists and missing volume falls back without changing reading order',
     () {
@@ -178,4 +357,101 @@ void main() {
       db.dispose();
     },
   );
+}
+
+class _DetailFixture {
+  _DetailFixture({String coverPath = ''}) {
+    catalog = SqliteLibraryCatalog(db);
+    final series = Series(
+      id: const SeriesId('detail'),
+      title: '我内心的糟糕念头',
+      author: '桜井のりお',
+      originalTitle: '僕の心のヤバイやつ',
+      description:
+          '拥有健全感性的善良人市川京太郎，对位于食物链顶点的美少女山田杏奈意淫得不行了。通过观察发现山田意外的一面……\n\n奇迹会发生吗？就这样，京太郎的青春，正非常安静地开始变化。',
+      coverUri: coverPath.isEmpty ? null : Uri.file(coverPath),
+    );
+    for (var i = 1; i <= 3; i++) {
+      catalog.add(
+        LibraryEntry(
+          series: series,
+          publication: Publication(
+            id: PublicationId('v$i'),
+            seriesId: series.id,
+            title: '第 $i 卷',
+            number: i,
+            sortOrder: i,
+          ),
+          document: Document(
+            id: DocumentId('d$i'),
+            format: DocumentFormat.cbz,
+            pageCount: 180,
+          ),
+          edition: '台版',
+          progress: i == 3
+              ? null
+              : DocumentProgress(
+                  documentId: DocumentId('d$i'),
+                  pageIndex: i == 1 ? 49 : 83,
+                  updatedAt: DateTime.utc(2026, 11, i),
+                ),
+        ),
+      );
+    }
+    catalog.saveShelf(Shelf(id: const ShelfId('want'), title: '想读'));
+    catalog.saveShelf(
+      Shelf(id: const ShelfId('favorite'), title: '最爱的漫画', sortOrder: 1),
+    );
+    final store = DiscoveryStore(db);
+    store.applyMetadata('detail', {
+      'id': 240256,
+      'name': '僕の心のヤバイやつ',
+      'name_cn': series.title,
+      'author': series.author,
+      'aliases': <String>[],
+      'score': 8.2,
+      'votes': 1284,
+      'tags': ['恋爱', '漫画', '校园', '甜', '2018', '秋田书店'],
+    });
+    final registry = SourceRegistry();
+    final importer = AddRemotePublication(
+      catalog: catalog,
+      validateFirstPage: (_) async {},
+    );
+    model = ComicDiscovery(
+      store: store,
+      registry: registry,
+      catalog: catalog,
+      importer: importer,
+      metadata: metadata,
+    );
+    sources = SourcesController(
+      registry: registry,
+      catalog: catalog,
+      importer: importer,
+      discovery: model,
+      describeSources: () => [],
+    );
+  }
+  final Database db = sqlite3.openInMemory();
+  final metadata = MetadataFixture();
+  late final SqliteLibraryCatalog catalog;
+  late final ComicDiscovery model;
+  late final SourcesController sources;
+  String identity() => jsonEncode({
+    for (final table in [
+      'series',
+      'documents',
+      'reading_progress',
+      'series_metadata',
+    ])
+      table: [
+        for (final row in db.select('SELECT * FROM $table ORDER BY rowid'))
+          Map<String, Object?>.from(row),
+      ],
+  });
+  void dispose() {
+    sources.dispose();
+    db.dispose();
+  }
 }
