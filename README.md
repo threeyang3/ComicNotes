@@ -1,136 +1,163 @@
 # 漫笺 · Manjian
 
-ComicNotes · Comic Reading & Annotation
+<img src="assets/brand/manjian-1024.png" alt="漫笺应用图标" width="96" align="right">
 
-[本机测试版安装、体验及备份说明](docs/manjian-internal-test.md) · [品牌资源](assets/brand/README.md)
+阅读漫画，收藏画面，整理灵感。
 
-ComicNotes is an independent desktop comic library and reader with page-region
-notes. The macOS internal build supports CBZ, PDF, image-comic EPUB and classic MOBI 6
-local import, automatic cached covers, a system light/dark library with grid/list
-views, editable series metadata and volume grouping, reading progress, SQLite catalog
-storage, region notes, and single-page, spread,
-RTL, split-page, paged, and continuous reading modes.
+漫笺是一款独立的漫画书库、阅读器和图文笔记工具。将本地或百度网盘中的漫画整理成作品与卷册，阅读时收藏画面，读后集中编辑笔记，再将图片、感想和出处导出留存。
 
-macOS 26+ uses native AppKit Liquid Glass for the main control groups and native
-series-editing sheets; the library and reader content remain Flutter. Older
-systems retain compatible controls.
+**当前为 macOS 个人测试版。** 主要使用与验收环境为 Apple Silicon Mac；尚未提供经过公证的公开安装包。工程与仓库名称保留为 ComicNotes。
 
-## Run
+[使用与备份指南](docs/manjian-internal-test.md) · [开发状态](docs/development-status.md) · [Eagle 接入说明](docs/validation/notes-eagle.md) · [性能记录](docs/performance-analysis.zh.md)
 
-Use Flutter 3.44.9 / Dart 3.12.2, matching CI. This SDK includes the
-[Xcode 27 fix for universal framework architecture verification](https://github.com/flutter/flutter/pull/189792).
-Then run:
+## 可以做什么
+
+- **整理书库**：按作品系列或单本浏览，切换网格与列表；管理卷册顺序、文件版本和自建书架，使用阅读状态筛选。匹配 Bangumi 资料后，可在独立的彩色题材标签页搜索标签并查看对应作品。
+- **按习惯阅读**：支持单页、双页、从右向左、纵向翻页和连续滚动；提供宽页分半、左右顺序调整、配对修正、缩放、画面调暗与专注模式。阅读进度和系列偏好会保存。
+- **快速收藏画面**：框选后直接收藏，也可填写感想与标签。整页笔记和页面书签保留稳定出处，画面摘录另存持久 PNG，方便后续整理与导出。
+- **集中整理笔记**：按作品、卷册、页面、类型和标签筛选，搜索正文与出处，切换图库或列表；支持编辑、批量标签、删除撤销和返回原作。macOS 可直接复制完整摘录图片。
+- **导出图文素材**：提供 Markdown＋PNG＋清单、离线 HTML 图文快照，以及直接导入 Eagle；Eagle 条目保留一键返回漫笺的来源链接。
+- **网盘与离线阅读**：百度网盘支持登录、浏览、批量登记、漫画目录扫描和整册下载。明确下载的离线副本与原文件共用阅读进度和笔记。
+- **备份资料**：备份书库、笔记及附件、应用管理的漫画、离线副本和阅读设置，支持校验后在同一台 Mac 上恢复。
+
+界面跟随系统明暗外观。macOS 26+ 的主要工具栏、菜单和行内筛选使用 AppKit 原生控件；筛选、批量标签等窗口使用原生 Sheet。漫画内容与持续编辑区由 Flutter 渲染，其他环境保留兼容控件。
+
+## 支持的漫画格式
+
+| 格式 | 当前支持 | 边界 |
+| --- | --- | --- |
+| CBZ | ZIP 中的漫画图片、本地导入及百度远程读取 | 以图片页为单位阅读 |
+| PDF | macOS 原生页面渲染、本地与百度来源 | 不处理 DRM；不同文件结构会影响首屏读取量 |
+| EPUB | 以位图图片为主的漫画，按阅读顺序组织页面 | 不支持文字重排、任意 CSS 复合排版及 DRM |
+| MOBI | 未加密的经典 MOBI 6 图片漫画，包括双格式文件中的经典版本 | 不支持 KF8-only／AZW3、HUFF/CDIC、DRM 及文字书重排 |
+
+远程 CBZ、EPUB 和新登记的 PDF 支持按需读取。旧 PDF 条目保留原来的整本缓存与校验路径；MOBI 首次需完整校验，后续可复用本机缓存。**阅读缓存不等于离线下载**，需要断网阅读时请在卷册详情下载整册。详见[格式与远程读取说明](docs/manjian-internal-test.md)。
+
+## 快速开始
+
+### 从源码运行
+
+准备已获得访问权限的仓库、Flutter **3.44.9**（Dart **3.12.2**）、Xcode 与 CocoaPods。macOS 最低版本声明为 12.0，主要验收环境为 macOS 26；较旧系统与 Intel 真机的使用体验尚未完成全面验收。
 
 ```sh
-cd apps/comicnotes
+git clone https://github.com/threeyang3/ComicNotes.git
+cd ComicNotes
 flutter pub get
+cd apps/comicnotes
 flutter run -d macos
 ```
 
-Run product checks with `bash tools/check_comicnotes.sh` (add `--macos` for
-Debug build and synthetic native Keychain validation). App-only tests use
-`cd apps/comicnotes && flutter test test`. Packages are kept in
-`packages/` and are wired into the app with local path dependencies.
+本地漫画阅读不需要网盘账号。百度登录需要独立配置应用授权信息；目前个人机版本读取预存于 Keychain 的配置与凭据，仓库不包含机主的 App Secret、令牌或签名私钥。
 
-For universal macOS build validation, run `flutter build macos --profile` and
-`flutter build macos --release` from `apps/comicnotes`. The manual quality workflow
-with `macos: true` also runs these two builds, alongside the existing Debug build
-and synthetic Keychain validation. See the [build validation record](docs/validation/macos-universal-build.md)
-for architecture checks and remaining distribution acceptance.
+### 完成第一则笔记
 
-## Offline replicas (F4A)
+1. 在书库顶部选择「导入漫画」，导入一个支持的本地漫画文件。
+2. 打开作品与卷册，进入阅读器。选择「收藏画面」后框选区域，即可保存画面与出处。
+3. 需要当场记录想法时使用「画面笔记」，填写感想或标签后保存；也可以留到读后整理。
+4. 回到侧栏「笔记」，查看摘录、编辑正文与标签，或使用「回到漫画」查看原页。
+5. 点击笔记工作区的分享图标，导出当前筛选结果；已勾选笔记时只导出所选内容。
 
-On macOS, an already registered CBZ can be downloaded from its volume details.
-One app-owned task copies bounded blocks, verifies the disk SHA-256 and every
-page, then publishes a managed local replica under the same DocumentId. Progress
-and notes stay attached to the same pages. Cancel, retry from the beginning,
-startup cleanup and deletion of only the owned download are supported. Closing a
-page does not cancel a download; closing the app stops it.
+画面摘录保存后，图库与导出优先读取持久图片，原作暂时失联仍可使用已保存的摘录。旧笔记尚无附件时，需要在来源可读取的情况下补存图片。
 
-F4A was merged in PR #9. Real-account download acceptance is recorded separately
-from automated validation. This is not a resumable/background/multi-task
-queue. See [F4A validation](docs/validation/f4a-offline-replica.md).
+## 把笔记带到其他软件
 
-## Baidu and reading workflow
+### Markdown 与原图
 
-The personal Mac build reads the owner's Baidu app configuration from Keychain;
-it does not require shell environment variables. Real account authorization,
-restart restoration, remote CBZ import and reading have been exercised. Ordinary
-updates reuse the unchanged credential helper via `tools/install_manjian_local.sh`.
-This is not a public-distribution authorization solution; live refresh-token
-rotation and the new native authorization window still require dedicated acceptance.
+导出到一个新目录，包含 Markdown、`assets/*.png` 和 `manifest.json`。图片按笔记选区裁剪，使用完整摘录数据；重复导出会新建目录，保留此前的导出结果。
 
-Remote CBZ import registers the book immediately, then prepares page metadata and
-covers in the background. Reading uses bounded session caching and read-ahead.
-Initial remote opening remains a performance follow-up.
+可以将这组文件手动放入 Obsidian 等支持 Markdown 的软件。按作品持续发布到同一篇 Obsidian 笔记、自动更新与回写仍在后续计划中。
 
-Reading preferences persist per series, with global defaults. Presets select
-reading direction/layout independently of single/double pages; wide-page splitting,
-half-order reversal, one-page spread alignment and adjacent-volume navigation are
-available. The Notes sidebar shows searchable excerpt cards and links back to the
-stable annotated page. See [the current user guide](docs/manjian-internal-test.md).
-Genre tags open a searchable directory with stable color accents and per-series
-counts, keeping large tag collections out of the sidebar. A tag opens its matching
-books, with a direct return to the directory.
+### HTML 图文快照
 
-## Packages
+生成包含内嵌图片、正文、标签与出处的独立 HTML 文件，可离线查看或使用浏览器打印，无需同时携带图片目录。
 
-- `comicnotes_core`: publication, series, identity, and progress models.
-- `comicnotes_library`: catalog contracts and in-memory implementation.
-- `comicnotes_database`: SQLite catalog and annotation persistence.
-- `comicnotes_documents`: CBZ/EPUB/MOBI validation, page indexing, and page access; macOS PDFKit is bridged by the app.
-- `comicnotes_reader`: Flutter reader and region-selection surface.
-- `comicnotes_annotations`: normalized annotation geometry and storage API.
+### 导入 Eagle
 
-Local and Baidu remote import support image-comic EPUB pages in spine order;
-MOBI supports unencrypted classic MOBI 6 image pages (including the classic
-rendition of dual files), not KF8-only/AZW3 or reflowable text. PDF uses on-demand
-PDFKit rendering. CBZ/EPUB use remote range reads; MOBI currently scans the whole
-source for integrity on opening, and remote PDF is cached in full before rendering.
-All four formats support explicit offline downloads. See the
-[format boundaries and test guide](docs/manjian-internal-test.md) and
-[acceptance evidence](docs/validation/manjian-next-stage.md).
+1. 打开 Eagle，并切换到希望接收图片的资料库。
+2. 在笔记工作区选择「分享 → 导入 Eagle…」。
+3. 确认当前资料库与目标文件夹，点击「开始导入」。
 
-The reader provides quick picture capture, an anchored sidebar for optional
-thoughts/tags, and screenshot-free page bookmarks. Empty region notes remain
-picture captures. The Notes workspace combines source/type/tag filters, reading
-order, paginated grid/list results, inline editing, and atomic batch tag changes.
-Returning from the comic preserves the workspace selection and scroll position.
-The workspace shares the library's typography, spacing and inspector structure.
-On macOS it uses AppKit filter and batch-tag sheets, with native token entry;
-macOS 26+ also uses AppKit popup fields and toolbar/menu controls.
-Full excerpt images can be copied from a card, its context menu,
-or the inspector; ⌘C copies the selected excerpt while text fields retain normal
-text-copy behavior. Notes can be deleted with undo and exported as
-Markdown + cropped PNG assets + a manifest, a self-contained offline HTML snapshot,
-or directly into a running Eagle library with image, text, tags and provenance.
-Eagle imports send embedded PNG data and confirm the saved image before reporting
-success. They skip previously imported notes and preserve Eagle-side edits;
-image-free bookmarks are counted separately. Source links open the exact Manjian
-page and excerpt in lookup mode, without replacing normal reading progress.
-Each export uses Eagle's currently open library. See [Eagle integration](docs/validation/notes-eagle.md).
-New region notes persist their crops
-and source anchors independently of the original file; gallery previews and exports
-prefer these attachments. Existing notes acquire attachments when their source is
-read for preview/export. The gallery still navigates back to the original page.
-Attachments are included in library backups. The exporter adapts the earlier
-VeneraNext implementation to stable Manjian document/page identities. Legacy
-VeneraNext deep links and backup files are not automatically compatible.
-See [N1/N2 validation](docs/validation/notes-n1-n2.md). Work-based Obsidian
-publishing remains a later stage; Eagle source links are supported on macOS.
+导入使用 Eagle 自带的本机接口，无需额外插件。**每次导出读取 Eagle 当前打开的库，不绑定固定库或路径。** 图片确认保存后才计为导入成功；同库重复导入会跳过已有条目，保留 Eagle 中的人工修改。没有图片的页面书签会单独计为跳过。
 
-The sidebar backup tool snapshots SQLite (including WAL), managed documents,
-offline files and reader preferences. Restore validates hashes and stages a
-same-Mac replacement for next launch, retaining the complete pre-restore directory.
-Keychain credentials, external originals and regenerable caches are excluded.
+Eagle 的「来源」字段及注释保留 `manjian://` 链接。macOS 上点击可唤起漫笺，定位原作页面并突出选区，支持运行中与冷启动。外部查阅默认保留正常阅读进度，选择「继续阅读」后才恢复记录。原作不在当前书库或来源失联时会提示，Eagle 中已导入的图片仍保留。
 
-Library-wide search/tags, text reflow, public distribution, iPad and first-open
-remote performance remain follow-up work. See the current user guide for limits.
+这是一种主动导入；后续编辑漫笺笔记不会自动覆盖 Eagle 条目。实现、实机验证与旧版接口限制见 [Eagle 接入说明](docs/validation/notes-eagle.md)。
 
-This repository is private while the distribution license is being decided.
+### 直接复制图片
 
-## Performance
+macOS 可从笔记卡片、右键菜单或详情工具栏复制完整摘录，写入 PNG／TIFF 图片数据，方便粘贴到其他软件。选中笔记时可按 ⌘C；正在编辑文字时仍执行普通文字复制。
 
-See [docs/performance-analysis.zh.md](docs/performance-analysis.zh.md) for the
-measured CBZ memory cost, identified hot paths, current mitigations, and the
-next profiling steps.
+## 题材标签与书架
+
+侧栏「题材标签」打开独立目录，以紧凑多列显示标签与对应作品数。同名标签使用稳定颜色，并适配明暗外观；目录支持搜索，数量按作品系列去重。点击标签进入对应漫画列表，使用「全部题材标签」返回目录。
+
+题材来自已匹配的 Bangumi 作品资料。自建书架可收藏整个系列，也可只收藏某个文件；整系列收藏会包含后续入库的新卷。系列与单本收藏重叠时不重复显示，删除书架会保留漫画、笔记和进度。
+
+## 备份与更新
+
+在侧栏「备份与恢复」创建备份，包含书库数据库、持久笔记图片、应用管理的漫画、离线副本和阅读偏好；Keychain 凭据、外部原文件及可重建缓存不包含在内。
+
+恢复适用于**同一台 Mac、相同资料路径**，校验后在下次启动替换资料目录，并保留恢复前的完整副本。具体操作见[备份与恢复指南](docs/manjian-internal-test.md#备份与恢复)。
+
+已配置本机固定签名环境的维护者，可在完成 Debug 构建、退出旧应用后，**在仓库根目录执行**：
+
+```sh
+bash tools/install_manjian_local.sh
+```
+
+此脚本依赖机主已经配置的签名证书和凭据组件，复用原有登录访问身份；它不是其他电脑的通用首次安装器。详见[凭据组件说明](tools/keychain_helper/README.md)。
+
+## 常用快捷键
+
+| 场景 | 快捷键 | 操作 |
+| --- | --- | --- |
+| 阅读器 | `G` | 页面与笔记导航 |
+| 阅读器 | `+`／`-`、`0` | 缩放、重置缩放 |
+| 阅读器 | `F`、`Esc` | 专注阅读、恢复工具栏 |
+| 笔记编辑 | `⌘Return`／`Ctrl+Return` | 保存正文与标签 |
+| 笔记图库（macOS） | `⌘C` | 复制选中的摘录图片；文字编辑时复制文字 |
+
+## 开发与验证
+
+产品入口为 `apps/comicnotes`，根目录使用 Dart workspace 管理本地包。
+
+```sh
+# 在仓库根目录执行：格式、静态分析、全部单元与组件测试
+bash tools/check_comicnotes.sh
+
+# 额外构建 macOS Debug，并运行隔离的合成 Keychain 测试
+bash tools/check_comicnotes.sh --macos
+
+# 仅运行应用测试
+cd apps/comicnotes
+flutter test test
+
+# 构建 macOS 应用
+flutter build macos --debug
+```
+
+当前功能批次的本地验证为 **575 项测试通过**，macOS Debug 构建与固定签名安装通过。原生控件通道模拟、Flutter 明暗／窄窗预览和真实窗口验收分别记录，不将模拟测试当作完整实机视觉验收。验证记录见[开发状态](docs/development-status.md)。
+
+通用 Profile／Release 的构建能力与架构核对见 [macOS 构建记录](docs/validation/macos-universal-build.md)。常规 CI 按改动范围选择 macOS 检查；完整 Profile／Release 构建通过手动 workflow 显式启用，避免重复消耗托管构建资源。
+
+| 路径 | 职责 |
+| --- | --- |
+| `apps/comicnotes` | 独立应用、页面、平台桥接与用户流程 |
+| `packages/comicnotes_core` | 作品、卷册、文档及稳定身份 |
+| `packages/comicnotes_application` | 打开、导入、下载与笔记用例 |
+| `packages/comicnotes_documents` | 漫画格式解析、页面映射与读取 |
+| `packages/comicnotes_database` | SQLite 持久化与迁移 |
+| `packages/comicnotes_reader` | 阅读布局、导航、缓存与画面选区 |
+| `packages/comicnotes_design` | 设计样式、通用控件与原生桥接 |
+| `packages/comicnotes_source_baidu` | 百度网盘来源适配 |
+
+## 当前限制
+
+- **115 网盘仅提供接入准备与申请入口**，尚不支持登录、浏览、导入、阅读或下载。
+- 百度授权目前面向已配置的个人测试环境，公开分发授权及真实令牌轮换仍需专门验收；下载暂不支持断点续传或多个任务排队。
+- 尚未支持全库全文搜索、文字书重排、Obsidian 自动发布及双向同步。
+- 其他桌面与移动平台、Intel 真机、公开发行签名、公证和 DMG 尚未完成交付验收。
+- 首次远程打开的耗时仍在优化；完整发热与功耗评估尚未完成。
+- 旧 VeneraNext 的深链与备份格式不自动兼容当前漫笺资料。
+
+本仓库当前为私有开发仓库，项目分发许可尚未确定。历史验收、实现边界与后续计划以[使用指南](docs/manjian-internal-test.md)和[开发状态](docs/development-status.md)为准。
