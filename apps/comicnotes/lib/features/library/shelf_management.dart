@@ -12,6 +12,7 @@ Future<void> renameLibraryShelf(
   if (CNNativeForms.available) {
     final values = await CNNativeForms.show(
       title: '重命名书架',
+      inlineTitle: true,
       fields: [
         {
           'id': 'title',
@@ -120,20 +121,19 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
           widget.catalog.addBooksToShelf(shelfId, ids);
         }
       } else {
-        for (final key in _selected) {
-          final seriesId = _groups[key]!.first.series.id;
-          widget.catalog.setSeriesOnShelf(shelfId, seriesId, !remove);
-          for (final e in widget.catalog.entries.where(
-            (e) => e.series.id == seriesId,
-          )) {
-            widget.catalog.setShelfExclusion(shelfId, e.document.id, false);
-            if (remove) {
-              widget.catalog.setDocumentOnShelf(shelfId, e.document.id, false);
-            }
-          }
-        }
+        widget.catalog.updateShelfMembership(
+          shelfId,
+          series: _selected.map((key) => _groups[key]!.first.series.id),
+          included: !remove,
+        );
       }
       if (mounted) Navigator.pop(context, true);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('书架操作失败，请重试。')));
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -211,13 +211,16 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
             child: Text(
-              shelves.isEmpty
-                  ? '请先在侧栏新建书架。'
-                  : widget.singleBooks
+              widget.singleBooks
                   ? '按文件选择，不会带入同系列的其他卷或版本。'
-                  : '按系列选择，加入时会收录整个系列及后续新卷。',
+                  : '按系列选择，加入或移出均作用于整个系列，不受当前筛选条件限制。加入后也会收录后续新卷。',
             ),
           ),
+          if (shelves.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 20),
+              child: Text('请先在侧栏新建书架。'),
+            ),
           Expanded(
             child: ListView.builder(
               itemCount: rows.length,
@@ -234,7 +237,7 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
                         ? entry.edition ??
                               entry.document.title ??
                               entry.document.format.name
-                        : '${row.value.length} 个文件',
+                        : '当前列表显示 ${row.value.length} 个文件 · 操作整个系列',
                   ),
                   value: _selected.contains(row.key),
                   onChanged: _busy

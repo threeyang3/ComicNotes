@@ -13,6 +13,7 @@ abstract final class CNNativeForms {
     String submit = '保存',
     List<Map<String, Object?>> fields = const [],
     bool destructive = false,
+    bool inlineTitle = false,
   }) => const MethodChannel('comicnotes/forms')
       .invokeMapMethod<String, dynamic>('show', {
         'title': title,
@@ -20,6 +21,7 @@ abstract final class CNNativeForms {
         'submit': submit,
         'fields': fields,
         'destructive': destructive,
+        'inlineTitle': inlineTitle,
       });
 }
 

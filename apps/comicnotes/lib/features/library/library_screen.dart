@@ -513,6 +513,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (CNNativeForms.available) {
       final values = await CNNativeForms.show(
         title: '新建书架',
+        inlineTitle: true,
         submit: '创建',
         fields: [
           {
@@ -866,29 +867,54 @@ class _LibraryRail extends StatelessWidget {
                           selected: selected == label,
                           onTap: () => onSelected(label),
                         ),
-                      ExpansionTile(
-                        title: const Text(
-                          '题材标签',
-                          style: TextStyle(fontSize: 13),
-                        ),
-                        initiallyExpanded: selected.startsWith('tag:'),
-                        children: [
-                          if (tags.isEmpty)
-                            const Padding(
-                              padding: EdgeInsets.all(12),
-                              child: Text(
-                                '匹配 Bangumi 作品后，题材标签会显示在这里。',
-                                style: TextStyle(fontSize: 12),
+                      ListTileTheme(
+                        minLeadingWidth: 18,
+                        horizontalTitleGap: 9,
+                        child: ExpansionTile(
+                          dense: true,
+                          minTileHeight: 32,
+                          visualDensity: const VisualDensity(vertical: -2),
+                          tilePadding: const EdgeInsets.symmetric(
+                            horizontal: CNSpace.xs,
+                          ),
+                          iconColor: CNPalette.of(context).textSecondary,
+                          collapsedIconColor: CNPalette.of(
+                            context,
+                          ).textSecondary,
+                          shape: const RoundedRectangleBorder(
+                            borderRadius: CNRadius.item,
+                          ),
+                          collapsedShape: const RoundedRectangleBorder(
+                            borderRadius: CNRadius.item,
+                          ),
+                          leading: Icon(
+                            CupertinoIcons.tag,
+                            size: 17,
+                            color: CNPalette.of(context).textSecondary,
+                          ),
+                          title: Text(
+                            '题材标签',
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                          initiallyExpanded: selected.startsWith('tag:'),
+                          children: [
+                            if (tags.isEmpty)
+                              const Padding(
+                                padding: EdgeInsets.all(12),
+                                child: Text(
+                                  '匹配 Bangumi 作品后，题材标签会显示在这里。',
+                                  style: TextStyle(fontSize: 12),
+                                ),
                               ),
-                            ),
-                          for (final tag in tags)
-                            CNSidebarItem(
-                              label: tag,
-                              icon: CupertinoIcons.tag,
-                              selected: selected == 'tag:$tag',
-                              onTap: () => onSelected('tag:$tag'),
-                            ),
-                        ],
+                            for (final tag in tags)
+                              CNSidebarItem(
+                                label: tag,
+                                icon: CupertinoIcons.tag,
+                                selected: selected == 'tag:$tag',
+                                onTap: () => onSelected('tag:$tag'),
+                              ),
+                          ],
+                        ),
                       ),
                     ],
                   ),

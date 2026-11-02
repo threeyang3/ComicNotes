@@ -6,7 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'database_schema.dart';
 
-class SqliteLibraryCatalog implements LibraryCatalog {
+class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
   SqliteLibraryCatalog(Database database) : _database = database {
     migrateComicNotesDatabase(_database);
     _database.execute('PRAGMA foreign_keys = ON');
@@ -299,6 +299,28 @@ class SqliteLibraryCatalog implements LibraryCatalog {
   @override
   void deleteShelf(ShelfId shelfId) {
     _database.execute('DELETE FROM shelves WHERE id = ?', [shelfId.value]);
+  }
+
+  @override
+  void updateShelfMembership(
+    ShelfId shelfId, {
+    Iterable<SeriesId> series = const [],
+    Iterable<DocumentId> documents = const [],
+    required bool included,
+  }) {
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      super.updateShelfMembership(
+        shelfId,
+        series: series,
+        documents: documents,
+        included: included,
+      );
+      _database.execute('COMMIT');
+    } catch (_) {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
   }
 
   @override

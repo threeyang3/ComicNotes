@@ -647,15 +647,21 @@ private final class ManjianNoteEditor: NSObject, NSTextViewDelegate {
 /// Native AppKit sheets keep system typography, focus, menus and button behavior.
 private func showManjianForm(window: NSWindow, args: [String:Any], result: @escaping FlutterResult) {
   let alert = NSAlert()
-  alert.messageText = args["title"] as? String ?? ""
+  let fields = args["fields"] as? [[String:Any]] ?? []
+  let inlineTitle = args["inlineTitle"] as? Bool == true && !fields.isEmpty
+  let title = args["title"] as? String ?? ""
+  alert.messageText = inlineTitle ? "" : title
   let message = args["message"] as? String ?? ""
   alert.informativeText = message
   let submit = alert.addButton(withTitle: args["submit"] as? String ?? "保存")
-  alert.addButton(withTitle: "取消")
+  let cancel = alert.addButton(withTitle: "取消")
+  if inlineTitle {
+    submit.font = .systemFont(ofSize: 13, weight: .semibold)
+    cancel.font = .systemFont(ofSize: 13, weight: .medium)
+  }
   if #available(macOS 11.0, *), args["destructive"] as? Bool == true {
     submit.hasDestructiveAction = true
   }
-  let fields = args["fields"] as? [[String:Any]] ?? []
   var readers: [String: () -> String] = [:]
   var firstResponder: NSView?
   if !fields.isEmpty {
@@ -664,10 +670,17 @@ private func showManjianForm(window: NSWindow, args: [String:Any], result: @esca
     form.alignment = .leading
     form.spacing = 7
     var height: CGFloat = 0
+    if inlineTitle {
+      let heading = NSTextField(labelWithString: title)
+      heading.font = .systemFont(ofSize: 18, weight: .semibold)
+      form.addArrangedSubview(heading)
+      form.setCustomSpacing(18, after: heading)
+      height += 42
+    }
     for field in fields {
       guard let id = field["id"] as? String else { continue }
       let label = NSTextField(labelWithString: field["label"] as? String ?? "")
-      label.font = .systemFont(ofSize: 12)
+      label.font = .systemFont(ofSize: inlineTitle ? 13 : 12)
       label.textColor = .secondaryLabelColor
       form.addArrangedSubview(label)
       height += 24
