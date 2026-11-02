@@ -88,7 +88,12 @@ All four formats support explicit offline downloads. See the
 [format boundaries and test guide](docs/manjian-internal-test.md) and
 [acceptance evidence](docs/validation/manjian-next-stage.md).
 
-Notes can be edited/tagged, deleted with undo, and exported from the gallery as
+The reader provides quick picture capture, an anchored sidebar for optional
+thoughts/tags, and screenshot-free page bookmarks. Empty region notes remain
+picture captures. The Notes workspace combines source/type/tag filters, reading
+order, paginated grid/list results, inline editing, and atomic batch tag changes.
+Returning from the comic preserves the workspace selection and scroll position.
+Notes can be deleted with undo and exported as
 Markdown + cropped PNG assets + a manifest. New region notes persist their crops
 and source anchors independently of the original file; gallery previews and exports
 prefer these attachments. Existing notes acquire attachments when their source is
@@ -96,6 +101,8 @@ read for preview/export. The gallery still navigates back to the original page.
 Attachments are included in library backups. The exporter adapts the earlier
 VeneraNext implementation to stable Manjian document/page identities. Legacy
 VeneraNext deep links and backup files are not automatically compatible.
+See [N1/N2 validation](docs/validation/notes-n1-n2.md). Work-based Obsidian
+publishing and external return links remain later stages.
 
 The sidebar backup tool snapshots SQLite (including WAL), managed documents,
 offline files and reader preferences. Restore validates hashes and stages a

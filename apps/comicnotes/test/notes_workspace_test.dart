@@ -1,0 +1,377 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:comicnotes/features/notes/note_editor.dart';
+import 'package:comicnotes/features/notes/notes_gallery.dart';
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _bodyKey = ValueKey('note-body');
+const _tagsKey = ValueKey('note-tags');
+const _listKey = PageStorageKey('note-list');
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const capture = bool.fromEnvironment('UI_CAPTURE');
+  setUpAll(() async {
+    if (capture && File('/System/Library/Fonts/SFNS.ttf').existsSync()) {
+      final loader = FontLoader('.AppleSystemUIFont');
+      loader.addFont(
+        Future.value(
+          ByteData.sublistView(
+            File('/System/Library/Fonts/STHeiti Medium.ttc').readAsBytesSync(),
+          ),
+        ),
+      );
+      await loader.load();
+      final icons = FontLoader('MaterialIcons');
+      icons.addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+      await icons.load();
+    }
+  });
+
+  testWidgets('detail retains its draft across both window breakpoints', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final store = MemoryAnnotationStore([_note(0), _note(1)]);
+    await _mount(tester, store);
+    await tester.tap(_card(_title(0)));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(_bodyKey), '宽窗中尚未保存的感想');
+
+    tester.view.physicalSize = const Size(760, 900);
+    await tester.pumpAndSettle();
+    expect(find.byType(NoteComposer), findsOneWidget);
+    expect(_body(tester), '宽窗中尚未保存的感想');
+    expect(tester.takeException(), isNull);
+    tester.view.physicalSize = const Size(1320, 900);
+    await tester.pumpAndSettle();
+    expect(_body(tester), '宽窗中尚未保存的感想');
+
+    await tester.tap(find.byTooltip('关闭详情'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('放弃修改'));
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(760, 900);
+    await tester.pumpAndSettle();
+    await tester.tap(_card(_title(0)));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsOneWidget);
+    await tester.enterText(find.byKey(_bodyKey), '窄窗中尚未保存的感想');
+    tester.view.physicalSize = const Size(1320, 900);
+    await tester.pumpAndSettle();
+    expect(find.byType(NoteComposer), findsOneWidget);
+    expect(_body(tester), '窄窗中尚未保存的感想');
+    expect(store.forDocument('doc').first.body, _title(0));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('cancelled detail switch and failed save preserve the draft', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final store = _FailOnceStore([_note(0), _note(1)]);
+    await _mount(tester, store);
+    await tester.tap(_card(_title(0)));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(_bodyKey), '原笔记的未保存草稿');
+    await tester.tap(_card(_title(1)));
+    await tester.pumpAndSettle();
+    expect(find.text('放弃未保存的修改？'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, '取消').last);
+    await tester.pumpAndSettle();
+    expect(_body(tester), '原笔记的未保存草稿');
+    expect(
+      tester.widget<NoteComposer>(find.byType(NoteComposer)).note.id.value,
+      'note-0',
+    );
+
+    await tester.tap(_card(_title(1)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('放弃修改'));
+    await tester.pumpAndSettle();
+    expect(_body(tester), _title(1));
+    await tester.enterText(find.byKey(_bodyKey), '保存失败后保留的感想');
+    await tester.enterText(find.byKey(_tagsKey), '表情，重试标签');
+    store.failNextSave = true;
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('输入和出处已保留'), findsOneWidget);
+    expect(_body(tester), '保存失败后保留的感想');
+    expect(store.forPage('doc', 'page-1').single.body, _title(1));
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final saved = store.forPage('doc', 'page-1').single;
+    expect(saved.body, '保存失败后保留的感想');
+    expect(saved.tags.toSet(), {'表情', '重试标签'});
+    expect(saved.region!.toJson(), _note(1).region!.toJson());
+    expect(store.forPage('doc', 'page-0').single.body, _title(0));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'return from source retains filters list position and selected note',
+    (tester) async {
+      _viewport(tester);
+      final store = MemoryAnnotationStore([
+        for (var i = 0; i < 24; i++) _note(i, tags: ['表情']),
+      ]);
+      AnnotationId? opened;
+      await _mount(
+        tester,
+        store,
+        onRead: (context, note) async {
+          opened = note.id;
+          await Navigator.of(context).push<void>(
+            MaterialPageRoute(
+              builder: (context) => Scaffold(
+                appBar: AppBar(title: const Text('查阅漫画出处')),
+                body: Center(
+                  child: FilledButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('返回工作区'),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+      await tester.tap(find.byTooltip('切换列表'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilterChip, '表情'));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byKey(_listKey), const Offset(0, -620));
+      await tester.pumpAndSettle();
+      final visibleCard = find
+          .descendant(of: find.byKey(_listKey), matching: find.byType(InkWell))
+          .hitTestable()
+          .first;
+      await tester.tap(visibleCard);
+      await tester.pumpAndSettle();
+      final selected = tester
+          .widget<NoteComposer>(find.byType(NoteComposer))
+          .note
+          .id;
+      final offset = tester
+          .widget<ListView>(find.byKey(_listKey))
+          .controller!
+          .offset;
+      expect(offset, greaterThan(0));
+      await tester.tap(find.text('回到漫画'));
+      await tester.pumpAndSettle();
+      expect(opened, selected);
+      await tester.tap(find.text('返回工作区'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(_listKey), findsOneWidget);
+      expect(
+        tester
+            .widget<FilterChip>(find.widgetWithText(FilterChip, '表情'))
+            .selected,
+        isTrue,
+      );
+      expect(
+        tester.widget<ListView>(find.byKey(_listKey)).controller!.offset,
+        closeTo(offset, .1),
+      );
+      expect(
+        tester.widget<NoteComposer>(find.byType(NoteComposer)).note.id,
+        selected,
+      );
+      expect(find.text('24 则笔记'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('tag AND OR filters and batch adding preserve existing labels', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final store = MemoryAnnotationStore([
+      _note(0, tags: ['构图', '表情', '保留A']),
+      _note(1, tags: ['表情', '保留B']),
+      _note(2, tags: ['构图', '留白']),
+    ]);
+    await _mount(tester, store);
+    await tester.tap(find.widgetWithText(FilterChip, '构图'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilterChip, '表情'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 则笔记'), findsOneWidget);
+    expect(find.byType(Checkbox), findsOneWidget);
+
+    await tester.tap(find.byType(DropdownButton<AnnotationTagMatch>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('包含任意标签').last);
+    await tester.pumpAndSettle();
+    expect(find.text('3 则笔记'), findsOneWidget);
+    await tester.tap(find.byType(Checkbox).at(0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Checkbox).at(1));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 2 则'), findsOneWidget);
+    await tester.tap(find.text('批量标签'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('添加标签'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(_tagsKey), '新标签');
+    await tester.tap(find.widgetWithText(FilledButton, '添加标签'));
+    await tester.pumpAndSettle();
+
+    expect(store.forPage('doc', 'page-0').single.tags.toSet(), {
+      '构图',
+      '表情',
+      '保留A',
+      '新标签',
+    });
+    expect(store.forPage('doc', 'page-1').single.tags.toSet(), {
+      '表情',
+      '保留B',
+      '新标签',
+    });
+    expect(store.forPage('doc', 'page-2').single.tags.toSet(), {'构图', '留白'});
+    expect(find.text('已选 2 则'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  if (capture) {
+    for (final variant in ['light', 'dark', 'compact']) {
+      testWidgets('capture $variant notes workspace', (tester) async {
+        _viewport(
+          tester,
+          size: variant == 'compact'
+              ? const Size(760, 900)
+              : const Size(1320, 900),
+        );
+        final key = GlobalKey();
+        await _mount(
+          tester,
+          MemoryAnnotationStore([
+            _note(0, tags: ['构图', '表情']),
+            _note(1, tags: ['表情', '心动']),
+            _note(2, tags: ['构图', '留白']),
+          ]),
+          boundary: key,
+          dark: variant == 'dark',
+        );
+        await tester.tap(_card(_title(0)));
+        await tester.pumpAndSettle();
+        expect(find.text('保存').hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        final boundary =
+            key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+        await tester.runAsync(() async {
+          final image = await boundary.toImage();
+          try {
+            final data = (await image.toByteData(
+              format: ui.ImageByteFormat.png,
+            ))!;
+            await File(
+              '/tmp/notes-workspace-$variant.png',
+            ).writeAsBytes(data.buffer.asUint8List());
+          } finally {
+            image.dispose();
+          }
+        });
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+  }
+}
+
+void _viewport(WidgetTester tester, {Size size = const Size(1320, 900)}) {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+Future<void> _mount(
+  WidgetTester tester,
+  MemoryAnnotationStore store, {
+  Future<void> Function(BuildContext, Annotation)? onRead,
+  GlobalKey? boundary,
+  bool dark = false,
+}) async {
+  final series = Series(id: const SeriesId('series'), title: '画面的余韵');
+  await tester.pumpWidget(
+    RepaintBoundary(
+      key: boundary,
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: dark ? CNTheme.dark() : CNTheme.light(),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: NotesGallery(
+              catalog: MemoryLibraryCatalog([
+                LibraryEntry(
+                  series: series,
+                  publication: Publication(
+                    id: const PublicationId('volume'),
+                    seriesId: series.id,
+                    title: '第一卷',
+                  ),
+                  document: Document(
+                    id: const DocumentId('doc'),
+                    format: DocumentFormat.cbz,
+                    pageCount: 24,
+                  ),
+                ),
+              ]),
+              store: store,
+              openDocument: (_) async => throw StateError('source is offline'),
+              onRead: (_, note) async => onRead?.call(context, note),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+String _title(int index) => '画面随记 ${index.toString().padLeft(2, '0')}';
+
+Annotation _note(int index, {List<String> tags = const []}) => Annotation(
+  id: 'note-$index',
+  documentId: 'doc',
+  publicationId: 'volume',
+  pageId: 'page-$index',
+  pageIndex: index,
+  kind: AnnotationKind.region,
+  region: NormalizedRect(.1, .2, .8, .9),
+  body: _title(index),
+  tags: tags,
+  createdAt: DateTime.utc(2026, 11, 2).subtract(Duration(minutes: index)),
+  updatedAt: DateTime.utc(2026, 11, 2).subtract(Duration(minutes: index)),
+);
+
+Finder _card(String title) => find
+    .ancestor(of: find.text(title).first, matching: find.byType(InkWell))
+    .first;
+
+String _body(WidgetTester tester) =>
+    tester.widget<TextField>(find.byKey(_bodyKey)).controller!.text;
+
+class _FailOnceStore extends MemoryAnnotationStore {
+  _FailOnceStore(super.seed);
+  bool failNextSave = false;
+  @override
+  void save(Annotation note) {
+    if (failNextSave) {
+      failNextSave = false;
+      throw StateError('synthetic save failure');
+    }
+    super.save(note);
+  }
+}

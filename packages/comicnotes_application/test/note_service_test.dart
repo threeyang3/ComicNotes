@@ -107,4 +107,89 @@ void main() {
     );
     expect(store.forDocument('doc').single.toJson(), original.toJson());
   });
+
+  test(
+    'batch add/remove preserve unrelated tags and skip unchanged updates',
+    () async {
+      final original = note();
+      final second = Annotation.fromJson({
+        ...original.toJson(),
+        'id': 'second',
+        'tags': ['人物'],
+      });
+      store.saveAll([original, second]);
+      final changed = service.changeTags(
+        [original, second],
+        ['构图'],
+        operation: NoteTagOperation.add,
+      );
+      expect(changed.map((n) => n.tags).toList(), [
+        ['构图', '表情'],
+        ['人物', '构图'],
+      ]);
+      final later = NoteService(
+        store,
+        now: () => edited.add(const Duration(hours: 1)),
+      );
+      final noChange = later.changeTags(changed, [
+        '构图',
+      ], operation: NoteTagOperation.add);
+      expect(noChange.map((n) => n.updatedAt), everyElement(edited));
+      final removed = service.changeTags(changed, [
+        '构图',
+      ], operation: NoteTagOperation.remove);
+      expect(removed.map((n) => n.tags).toList(), [
+        ['表情'],
+        ['人物'],
+      ]);
+      final replaced = service.changeTags(removed, [
+        '伏笔',
+      ], operation: NoteTagOperation.replace);
+      expect(replaced.map((n) => n.tags), everyElement(['伏笔']));
+    },
+  );
+
+  test(
+    'batch validates the full selection before writing any changes',
+    () async {
+      final original = note();
+      final full = Annotation.fromJson({
+        ...original.toJson(),
+        'id': 'z-full',
+        'tags': List.generate(32, (i) => 'tag-$i'),
+      });
+      store.saveAll([original, full]);
+      expect(
+        () => service.changeTags(
+          [original, full],
+          ['overflow'],
+          operation: NoteTagOperation.add,
+        ),
+        throwsArgumentError,
+      );
+      expect(store.forDocument('doc').map((n) => n.toJson()).toList(), [
+        original.toJson(),
+        full.toJson(),
+      ]);
+    },
+  );
+
+  test(
+    'batch tag changes reload current content instead of reverting edits',
+    () async {
+      final original = note();
+      await service.save(original);
+      service.update(original, body: 'newer body', tags: ['最新标签']);
+      service.changeTags([original], ['构图'], operation: NoteTagOperation.add);
+      final current = store.forDocument('doc').single;
+      expect(current.body, 'newer body');
+      expect(current.tags, ['最新标签', '构图']);
+      service.delete(current);
+      expect(
+        service.changeTags([original], ['构图'], operation: NoteTagOperation.add),
+        isEmpty,
+      );
+      expect(store.forDocument('doc'), isEmpty);
+    },
+  );
 }

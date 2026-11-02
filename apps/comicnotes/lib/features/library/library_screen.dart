@@ -79,6 +79,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
   );
   String _filter = '全部';
+  final _notesKey = GlobalKey<NotesGalleryState>();
   bool _opening = false;
   bool _listView = false;
   bool _singleBooks = false;
@@ -126,7 +127,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     super.dispose();
   }
 
-  void _selectSection(String value) {
+  void _selectSection(String value) async {
+    if (_filter == '笔记' && value != '笔记') {
+      if (!(await _notesKey.currentState?.confirmLeave() ?? true) || !mounted) {
+        return;
+      }
+    }
     // Navigation intent is synchronous; disposal happens in a later frame.
     ++_navigation;
     if (_filter == '网盘来源') widget.sources?.leave();
@@ -273,6 +279,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           Expanded(
             child: _filter == '笔记'
                 ? NotesGallery(
+                    key: _notesKey,
                     catalog: _catalog,
                     store: widget.annotationStore,
                     attachments: _noteAttachments,

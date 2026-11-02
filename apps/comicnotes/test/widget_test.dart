@@ -67,13 +67,21 @@ void main() {
       );
       await tester.tap(find.text('笔记'));
       await tester.pumpAndSettle();
-      expect(find.text('笔记图库'), findsOneWidget);
+      expect(find.text('笔记工作区'), findsOneWidget);
       expect(find.text(note.body), findsOneWidget);
       expect(catalog.entries.single.progress!.pageIndex, 0);
-      await tester.enterText(find.byType(TextField), 'missing');
+      await tester.enterText(
+        find.byKey(const ValueKey('note-search')),
+        'missing',
+      );
+      await tester.pump(const Duration(milliseconds: 220));
       await tester.pumpAndSettle();
       expect(find.text('没有找到匹配的笔记'), findsOneWidget);
-      await tester.enterText(find.byType(TextField), 'Gallery Comic');
+      await tester.enterText(
+        find.byKey(const ValueKey('note-search')),
+        'Gallery Comic',
+      );
+      await tester.pump(const Duration(milliseconds: 220));
       await tester.pumpAndSettle();
       await tester.tap(find.text(note.body));
       await tester.pumpAndSettle();
@@ -128,18 +136,18 @@ void main() {
     expect(find.text('预览暂不可用'), findsOneWidget);
     await tester.tap(find.text('Still readable'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('编辑'));
-    await tester.pumpAndSettle();
     await tester.enterText(
-      find.widgetWithText(TextField, 'Still readable'),
+      find.byKey(const ValueKey('note-body')),
       'Edited note',
     );
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('关闭详情'));
+    await tester.pumpAndSettle();
     expect(find.text('Edited note'), findsOneWidget);
     await tester.tap(find.text('Edited note'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('删除'));
+    await tester.tap(find.byTooltip('删除'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('删除笔记'));
     await tester.pumpAndSettle();

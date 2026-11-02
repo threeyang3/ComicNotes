@@ -1,5 +1,7 @@
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 
+enum NoteTagOperation { add, remove, replace }
+
 /// Shared note mutations for the reader, workspace, and platform editors.
 /// Source anchors are immutable during content edits. Durable image preparation
 /// completes before the annotation becomes visible in the store.
@@ -37,4 +39,48 @@ class NoteService {
   void delete(Annotation note) => store.delete(note.id);
 
   void restore(Annotation note) => store.save(note);
+
+  /// Validate every result before committing the selection as one operation.
+  /// Reload selected IDs so a later batch does not overwrite intervening edits.
+  List<Annotation> changeTags(
+    Iterable<Annotation> notes,
+    Iterable<String> tags, {
+    required NoteTagOperation operation,
+  }) {
+    final selected = notes.map((note) => note.id).toSet();
+    if (selected.isEmpty) return const [];
+    final current = store.query(
+      AnnotationQuery(annotationIds: selected, limit: selected.length),
+    );
+    final changes = tags
+        .map((tag) => tag.trim())
+        .where((tag) => tag.isNotEmpty)
+        .toSet();
+    final updatedAt = _now().toUtc().toIso8601String();
+    final changed = <Annotation>[];
+    final result = <Annotation>[];
+    for (final note in current) {
+      final nextTags = switch (operation) {
+        NoteTagOperation.add => {...note.tags, ...changes},
+        NoteTagOperation.remove => note.tags.toSet().difference(changes),
+        NoteTagOperation.replace => changes,
+      };
+      final unchanged =
+          nextTags.length == note.tags.length &&
+          nextTags.every(note.tags.contains);
+      if (unchanged) {
+        result.add(note);
+      } else {
+        final updated = Annotation.fromJson({
+          ...note.toJson(),
+          'tags': nextTags.toList(),
+          'updatedAt': updatedAt,
+        });
+        changed.add(updated);
+        result.add(updated);
+      }
+    }
+    store.saveAll(changed);
+    return result;
+  }
 }

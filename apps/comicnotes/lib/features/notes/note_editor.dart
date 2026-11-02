@@ -204,72 +204,81 @@ class NoteTagField extends StatelessWidget {
   final bool enabled;
 
   @override
-  Widget build(BuildContext context) =>
-      ValueListenableBuilder<TextEditingValue>(
-        valueListenable: controller,
-        builder: (context, value, _) {
-          final selected = parseNoteTags(value.text);
-          final fragment = value.text
-              .split(RegExp('[,，]'))
-              .last
-              .trim()
-              .toLowerCase();
-          final matching = suggestions
-              .where(
-                (tag) =>
-                    !selected.contains(tag) &&
-                    (fragment.isEmpty || tag.toLowerCase().contains(fragment)),
-              )
-              .take(8)
-              .toList();
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                key: const ValueKey('note-tags'),
-                controller: controller,
-                enabled: enabled,
-                decoration: const InputDecoration(
-                  labelText: '标签（可选）',
-                  hintText: '输入标签，用逗号分隔',
-                ),
-              ),
-              if (suggestions.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  fragment.isEmpty ? '最近标签 · 点击添加' : '匹配标签 · 点击补全',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                Wrap(
-                  spacing: 6,
-                  children: [
-                    for (final tag in matching)
-                      ActionChip(
-                        label: Text(tag),
-                        onPressed: !enabled
-                            ? null
-                            : () {
-                                final tags = [...selected];
-                                if (fragment.isNotEmpty &&
-                                    tags.isNotEmpty &&
-                                    tags.last != tag &&
-                                    tag.toLowerCase().contains(fragment)) {
-                                  tags.removeLast();
-                                }
-                                controller.text =
-                                    '${{...tags, tag}.join(', ')}, ';
-                                controller.selection = TextSelection.collapsed(
-                                  offset: controller.text.length,
-                                );
-                              },
-                      ),
-                  ],
-                ),
+  Widget build(
+    BuildContext context,
+  ) => ValueListenableBuilder<TextEditingValue>(
+    valueListenable: controller,
+    builder: (context, value, _) {
+      final selected = parseNoteTags(value.text);
+      final lastTag = value.text
+          .split(RegExp('[,，]'))
+          .last
+          .trim()
+          .toLowerCase();
+      final fragment = suggestions.any((tag) => tag.toLowerCase() == lastTag)
+          ? ''
+          : lastTag;
+      final matching = suggestions
+          .where(
+            (tag) =>
+                !selected.contains(tag) &&
+                (fragment.isEmpty || tag.toLowerCase().contains(fragment)),
+          )
+          .take(8)
+          .toList();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            key: const ValueKey('note-tags'),
+            controller: controller,
+            enabled: enabled,
+            decoration: const InputDecoration(
+              labelText: '标签（可选）',
+              hintText: '输入标签，用逗号分隔',
+            ),
+          ),
+          if (matching.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              fragment.isEmpty ? '最近标签 · 点击添加' : '匹配标签 · 点击补全',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final tag in matching)
+                  ActionChip(
+                    label: Text(tag),
+                    backgroundColor: Theme.of(
+                      context,
+                    ).colorScheme.surfaceContainerHighest,
+                    labelStyle: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
+                    onPressed: !enabled
+                        ? null
+                        : () {
+                            final tags = [...selected];
+                            if (fragment.isNotEmpty &&
+                                tags.isNotEmpty &&
+                                tags.last != tag &&
+                                tag.toLowerCase().contains(fragment)) {
+                              tags.removeLast();
+                            }
+                            controller.text = '${{...tags, tag}.join(', ')}, ';
+                            controller.selection = TextSelection.collapsed(
+                              offset: controller.text.length,
+                            );
+                          },
+                  ),
               ],
-            ],
-          );
-        },
+            ),
+          ],
+        ],
       );
+    },
+  );
 }
 
 class NoteEditor extends StatefulWidget {

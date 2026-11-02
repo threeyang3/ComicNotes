@@ -207,12 +207,7 @@ class ReaderLauncher {
                     onSave: saveAnnotation,
                     onCancel: onCancel,
                     onSaved: onSaved,
-                    recentTags: {
-                      for (final item in annotationStore.forDocument(
-                        entry.document.id,
-                      ))
-                        ...item.tags,
-                    }.toList(),
+                    recentTags: annotationStore.recentTags(),
                     source:
                         '${entry.series.title} · ${entry.publication.title} · 第 ${note.pageIndex! + 1} 页',
                     preview: note.kind == AnnotationKind.bookmark
