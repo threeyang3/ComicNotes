@@ -82,3 +82,9 @@ extension RandomAccessDataSourceExactRead on RandomAccessDataSource {
     return output;
   }
 }
+
+/// Stable server revision, when available, without reading the complete body.
+abstract interface class VersionedRandomAccessDataSource
+    implements RandomAccessDataSource {
+  Future<String?> contentRevision();
+}

@@ -1,3 +1,5 @@
+import '../discovery/comic_discovery.dart';
+import '../discovery/series_metadata_panel.dart';
 import 'shelf_grid.dart';
 import 'series_cover.dart';
 import 'resizable_sidebar.dart';
@@ -333,8 +335,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
         pageBuilder: (context, animation, secondaryAnimation) =>
             StatefulBuilder(
               builder: (context, refresh) => ListenableBuilder(
-                listenable: widget.preparations ?? Listenable.merge(const []),
+                listenable: Listenable.merge([
+                  widget.preparations,
+                  widget.sources?.discovery,
+                ]),
                 builder: (context, _) => _SeriesDetailScreen(
+                  discovery: widget.sources?.discovery,
                   summary:
                       _catalog.seriesSummaries
                           .where((s) => s.series.id == summary.series.id)
@@ -344,7 +350,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     final current = _catalog.seriesSummaries
                         .firstWhere((s) => s.series.id == summary.series.id)
                         .series;
-                    if (await editSeries(context, _catalog, current) &&
+                    if (await editSeries(
+                          context,
+                          _catalog,
+                          current,
+                          onlineCover: Uri.tryParse(
+                            widget.sources?.discovery?.store.metadata(
+                                      current.id.value,
+                                    )?['coverLocal']
+                                    as String? ??
+                                '',
+                          ),
+                        ) &&
                         context.mounted) {
                       refresh(() {});
                     }
@@ -994,6 +1011,7 @@ class _PublicationTile extends StatelessWidget {
         cover: ComicCover(
           document: primary.document,
           title: summary.series.title,
+          seriesCover: summary.series.coverUri,
           cache: covers,
         ),
         title: summary.series.title,
@@ -1073,6 +1091,7 @@ class _PublicationList extends StatelessWidget {
             child: ComicCover(
               document: primary.document,
               title: summary.series.title,
+              seriesCover: summary.series.coverUri,
               cache: covers,
             ),
           ),
@@ -1098,9 +1117,11 @@ class _PublicationList extends StatelessWidget {
 }
 
 class _SeriesDetailScreen extends StatelessWidget {
+  final ComicDiscovery? discovery;
   final CoverCache? covers;
   final OfflineCoordinator? offline;
   const _SeriesDetailScreen({
+    this.discovery,
     this.covers,
     this.offline,
     required this.summary,
@@ -1179,6 +1200,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                           aspectRatio: CNLayout.posterAspectRatio,
                           child: ComicCover(
                             title: summary.series.title,
+                            seriesCover: summary.series.coverUri,
                             document: seriesCoverEntry(summary).document,
                             cache: covers,
                           ),
@@ -1265,6 +1287,12 @@ class _SeriesDetailScreen extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (discovery != null)
+                  SeriesMetadataPanel(
+                    model: discovery!,
+                    seriesId: summary.series.id.value,
+                    title: summary.series.title,
+                  ),
                 if (summary.series.description?.trim().isNotEmpty ?? false)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(28, 26, 28, 8),

@@ -1,0 +1,160 @@
+import 'dart:convert';
+import 'package:sqlite3/sqlite3.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+
+class ComicRoot {
+  ComicRoot(
+    this.id,
+    this.sourceId,
+    this.locator,
+    this.name,
+    this.status,
+    this.updatedAt,
+  );
+  final String id, sourceId, locator, name, status;
+  final String? updatedAt;
+}
+
+class DiscoveryStore {
+  DiscoveryStore(this.db) {
+    db.execute(
+      "UPDATE comic_roots SET status='扫描中断 · 请重新扫描' WHERE status='正在扫描'",
+    );
+  }
+  final Database db;
+  List<ComicRoot> get roots => [
+    for (final r in db.select('SELECT * FROM comic_roots ORDER BY name'))
+      ComicRoot(
+        r['id'] as String,
+        r['source_id'] as String,
+        r['locator'] as String,
+        r['name'] as String,
+        r['status'] as String,
+        r['updated_at'] as String?,
+      ),
+  ];
+  ComicRoot add(String source, String locator, String name) {
+    db.execute(
+      "INSERT OR IGNORE INTO comic_roots VALUES (?,?,?,?,'尚未扫描',NULL)",
+      [generateUuidV4(), source, locator, name],
+    );
+    return roots.firstWhere(
+      (r) => r.sourceId == source && r.locator == locator,
+    );
+  }
+
+  void remove(String id) =>
+      db.execute('DELETE FROM comic_roots WHERE id=?', [id]);
+  void status(String id, String status) => db.execute(
+    'UPDATE comic_roots SET status=?, updated_at=? WHERE id=?',
+    [status, DateTime.now().toUtc().toIso8601String(), id],
+  );
+  List<Map<String, dynamic>> items(String root) => [
+    for (final r in db.select(
+      'SELECT data FROM comic_scan_items WHERE root_id=? ORDER BY locator',
+      [root],
+    ))
+      Map<String, dynamic>.from(jsonDecode(r['data'] as String) as Map),
+  ];
+  void saveItem(String root, Map<String, dynamic> item) => db.execute(
+    'INSERT OR REPLACE INTO comic_scan_items VALUES (?,?,?)',
+    [root, item['locator'], jsonEncode(item)],
+  );
+  String? rule(String root, String key) =>
+      db.select(
+            'SELECT series_id FROM comic_scan_rules WHERE root_id=? AND rule_key=?',
+            [root, key],
+          ).firstOrNull?['series_id']
+          as String?;
+  void saveRule(String root, String key, String series) => db.execute(
+    'INSERT OR REPLACE INTO comic_scan_rules VALUES (?,?,?)',
+    [root, key, series],
+  );
+  Map<String, dynamic>? metadata(String series) {
+    final value = db.select(
+      'SELECT data FROM series_metadata WHERE series_id=?',
+      [series],
+    ).firstOrNull;
+    return value == null
+        ? null
+        : Map<String, dynamic>.from(jsonDecode(value['data'] as String) as Map);
+  }
+
+  Object? cached(String key) {
+    final row = db.select('SELECT * FROM metadata_cache WHERE cache_key=?', [
+      key,
+    ]).firstOrNull;
+    if (row == null ||
+        DateTime.now()
+                .difference(DateTime.parse(row['updated_at'] as String))
+                .inDays >=
+            7) {
+      return null;
+    }
+    return jsonDecode(row['data'] as String);
+  }
+
+  void cache(String key, Object data) => db.execute(
+    'INSERT OR REPLACE INTO metadata_cache VALUES (?,?,?)',
+    [key, jsonEncode(data), DateTime.now().toUtc().toIso8601String()],
+  );
+  void applyMetadata(
+    String series,
+    Map<String, dynamic> data, {
+    bool freshSeries = false,
+  }) {
+    final row = db.select('SELECT * FROM series WHERE id=?', [
+      series,
+    ]).firstOrNull;
+    if (row == null) return;
+    final old = metadata(series);
+    final locks = db
+        .select('SELECT field FROM series_field_locks WHERE series_id=?', [
+          series,
+        ])
+        .map((r) => r['field'])
+        .toSet();
+    final fields = {
+      'author': data['author'],
+      'description': data['summary'],
+      'original_title': data['name'],
+      'cover_uri': data['coverLocal'],
+    };
+    final applied = <String, dynamic>{
+      ...?old?['applied'] as Map<String, dynamic>?,
+    };
+    for (final entry in fields.entries) {
+      if (entry.value == null ||
+          entry.value == '' ||
+          locks.contains(entry.key)) {
+        continue;
+      }
+      if (entry.key == 'cover_uri' &&
+          !freshSeries &&
+          applied[entry.key] == null) {
+        continue;
+      }
+      if (row[entry.key] == null ||
+          row[entry.key] == '' ||
+          (applied.containsKey(entry.key) &&
+              row[entry.key] == applied[entry.key])) {
+        db.execute('UPDATE series SET ${entry.key}=? WHERE id=?', [
+          entry.value,
+          series,
+        ]);
+        applied[entry.key] = entry.value;
+      }
+    }
+    for (final alias in (data['aliases'] as List? ?? [])) {
+      db.execute('INSERT OR IGNORE INTO series_aliases VALUES (?,?)', [
+        series,
+        alias,
+      ]);
+    }
+    db.execute('INSERT OR REPLACE INTO series_metadata VALUES (?,?,?)', [
+      series,
+      jsonEncode({...data, 'applied': applied}),
+      DateTime.now().toUtc().toIso8601String(),
+    ]);
+  }
+}

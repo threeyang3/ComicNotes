@@ -35,7 +35,7 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 7);
+    expect(db.select('PRAGMA user_version').single['user_version'], 8);
     expect(db.select('SELECT id, format, page_count FROM documents').single, {
       'id': 'p',
       'format': 'cbz',
@@ -63,7 +63,7 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 7);
+    expect(db.select('PRAGMA user_version').single['user_version'], 8);
     expect(
       db.select("SELECT name FROM sqlite_master WHERE name = 'documents'"),
       hasLength(1),
@@ -97,11 +97,21 @@ void main() {
     // Reconstruct the historical schema, including absence of the v5/v6 tables.
     db.execute('DROP TABLE source_accounts');
     db.execute('DROP TABLE offline_operations');
+    for (final table in [
+      'comic_scan_items',
+      'comic_scan_rules',
+      'comic_roots',
+      'series_metadata',
+      'series_field_locks',
+      'metadata_cache',
+    ]) {
+      db.execute('DROP TABLE $table');
+    }
     db.execute('PRAGMA user_version = 2');
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 7);
+    expect(db.select('PRAGMA user_version').single['user_version'], 8);
     expect(
       db.select('PRAGMA table_info(document_pages)').map((row) => row['name']),
       contains('locator_json'),
@@ -124,6 +134,16 @@ void main() {
     db.execute('DROP TABLE unresolved_annotation_anchors');
     db.execute('DROP TABLE source_accounts');
     db.execute('DROP TABLE offline_operations');
+    for (final table in [
+      'comic_scan_items',
+      'comic_scan_rules',
+      'comic_roots',
+      'series_metadata',
+      'series_field_locks',
+      'metadata_cache',
+    ]) {
+      db.execute('DROP TABLE $table');
+    }
     db.execute('PRAGMA user_version = 3');
     db.execute(
       '''INSERT INTO series
@@ -162,7 +182,7 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.select('PRAGMA user_version').single['user_version'], 7);
+    expect(db.select('PRAGMA user_version').single['user_version'], 8);
     expect(
       db
           .select(

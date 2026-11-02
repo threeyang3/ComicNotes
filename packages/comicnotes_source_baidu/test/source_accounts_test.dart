@@ -507,6 +507,16 @@ void main() {
     migrateComicNotesDatabase(db);
     db.execute('DROP TABLE source_accounts');
     db.execute('DROP TABLE offline_operations');
+    for (final table in [
+      'comic_scan_items',
+      'comic_scan_rules',
+      'comic_roots',
+      'series_metadata',
+      'series_field_locks',
+      'metadata_cache',
+    ]) {
+      db.execute('DROP TABLE $table');
+    }
     db.execute('PRAGMA user_version=4');
     db.execute(
       "INSERT INTO documents (id,format,title,page_count,fingerprint,created_at,updated_at) VALUES ('document','cbz','fixture',1,NULL,'2026-01-01','2026-01-01')",
@@ -538,7 +548,7 @@ void main() {
     );
     expect(db.select('SELECT body FROM annotations').single['body'], 'keep');
     expect(db.select('SELECT id FROM documents').single['id'], 'document');
-    expect(db.select('PRAGMA user_version').single['user_version'], 7);
+    expect(db.select('PRAGMA user_version').single['user_version'], 8);
     final columns = db
         .select('PRAGMA table_info(source_accounts)')
         .map((r) => r['name']);

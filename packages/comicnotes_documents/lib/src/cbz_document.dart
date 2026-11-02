@@ -53,7 +53,7 @@ class CbzDocument implements ComicDocument, ComicPresentation {
   final List<_ZipEntry> _pageEntries;
   final List<ComicPage> _pages;
   bool _closed = false;
-  Future<void> _readQueue = Future<void>.value();
+  final Map<int, Future<Uint8List>> _pendingPages = {};
 
   static Future<CbzDocument> open(
     String path, {
@@ -261,9 +261,14 @@ class CbzDocument implements ComicDocument, ComicPresentation {
     }
     if (_closed)
       throw const ComicDocumentException('The CBZ document is closed');
-    final operation = _readQueue.then((_) => _readPage(index));
-    _readQueue = operation.then<void>((_) {}, onError: (_) {});
-    return operation;
+    // Sources serialize their own seek/read operations when necessary. Keeping
+    // a document-wide queue makes foreground reads wait behind speculation.
+    return _pendingPages.putIfAbsent(
+      index,
+      () => _readPage(index).whenComplete(() {
+        _pendingPages.remove(index);
+      }),
+    );
   }
 
   Future<Uint8List> _readPage(int index) async {
@@ -328,6 +333,15 @@ class CbzDocument implements ComicDocument, ComicPresentation {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    await Future.wait(
+      _pendingPages.values.toList().map((future) async {
+        try {
+          await future;
+        } catch (_) {
+          /* Preserve the original read error. */
+        }
+      }),
+    );
     await _source.close();
   }
 
@@ -664,7 +678,7 @@ class ZipResourceArchive {
   ZipResourceArchive._(this._source, this._entries);
   final RandomAccessDataSource _source;
   final Map<String, _ZipEntry> _entries;
-  Future<void> _queue = Future.value();
+  final Map<String, Future<Uint8List>> _pending = {};
   bool _closed = false;
 
   static Future<ZipResourceArchive> open(RandomAccessDataSource source) async {
@@ -705,17 +719,24 @@ class ZipResourceArchive {
     if (entry == null || entry.uncompressedSize > maxBytes) {
       throw ComicDocumentException('EPUB 资源缺失或过大：$path');
     }
-    final operation = _queue.then(
-      (_) => CbzDocument._readZipEntry(_source, entry),
+    return _pending.putIfAbsent(
+      path,
+      () => CbzDocument._readZipEntry(_source, entry).whenComplete(() {
+        _pending.remove(path);
+      }),
     );
-    _queue = operation.then<void>((_) {}, onError: (_) {});
-    return operation;
   }
 
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
-    await _queue;
+    await Future.wait(
+      _pending.values.toList().map((future) async {
+        try {
+          await future;
+        } catch (_) {}
+      }),
+    );
     await _source.close();
   }
 }

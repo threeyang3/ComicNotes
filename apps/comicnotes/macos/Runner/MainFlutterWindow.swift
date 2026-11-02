@@ -99,6 +99,14 @@ class MainFlutterWindow: NSWindow, ASWebAuthenticationPresentationContextProvidi
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(FlutterError(code: "unavailable", message: "Window unavailable", details: nil)); return }
       let args = call.arguments as? [String: String] ?? [:]
+      if call.method == "openMetadataLink" {
+        guard let raw = args["url"], let url = URL(string: raw),
+          url.scheme == "https", url.host == "bgm.tv", url.query == nil,
+          url.path.range(of: "^/subject/[0-9]+$", options: .regularExpression) != nil else {
+          result(FlutterError(code: "invalid_link", message: "Invalid metadata link", details: nil)); return
+        }
+        result(NSWorkspace.shared.open(url)); return
+      }
       if call.method == "closeAuthorization" {
         self.authorizationGeneration = UUID()
         self.authorizationSession?.cancel()
@@ -186,7 +194,7 @@ class MainFlutterWindow: NSWindow, ASWebAuthenticationPresentationContextProvidi
 
     let pdfChannel = FlutterMethodChannel(name: "comicnotes/pdf",
       binaryMessenger: flutterViewController.engine.binaryMessenger)
-    let pdfService = ComicNotesPDFService()
+    let pdfService = ComicNotesPDFService(channel: pdfChannel)
     pdfChannel.setMethodCallHandler { call, result in pdfService.handle(call, result: result) }
 
     super.awakeFromNib()
@@ -197,10 +205,64 @@ class MainFlutterWindow: NSWindow, ASWebAuthenticationPresentationContextProvidi
   }
 }
 
+// Core Graphics asks for byte ranges on the PDF worker queue. Flutter remains
+// free to service the asynchronous authenticated source on its main isolate.
+private final class ManjianPDFRangeReader {
+  let channel: FlutterMethodChannel
+  let source: String
+  var failed = false // accessed only on the serial PDF queue
+  init(_ channel: FlutterMethodChannel, _ source: String) {
+    self.channel = channel; self.source = source
+  }
+  func read(_ buffer: UnsafeMutableRawPointer, _ offset: Int64, _ count: Int) -> Int {
+    if failed { return 0 }
+    let response = ManjianPDFRangeResponse()
+    DispatchQueue.main.async {
+      self.channel.invokeMethod("readRange", arguments: ["source": self.source,
+        "offset": offset, "count": count]) { value in
+        response.lock.lock()
+        response.bytes = (value as? FlutterStandardTypedData)?.data
+        response.lock.unlock()
+        response.ready.signal()
+      }
+    }
+    guard response.ready.wait(timeout: .now() + 60) == .success else {
+      failed = true; return 0
+    }
+    response.lock.lock()
+    let data = response.bytes
+    response.lock.unlock()
+    guard let data = data, data.count == count else { failed = true; return 0 }
+    data.copyBytes(to: buffer.assumingMemoryBound(to: UInt8.self), count: count)
+    return count
+  }
+  func provider(size: Int64) -> CGDataProvider? {
+    var callbacks = CGDataProviderDirectCallbacks(version: 0,
+      getBytePointer: nil, releaseBytePointer: nil,
+      getBytesAtPosition: { info, buffer, offset, count in
+        guard let info = info else { return 0 }
+        return Unmanaged<ManjianPDFRangeReader>.fromOpaque(info).takeUnretainedValue()
+          .read(buffer, offset, count)
+      }, releaseInfo: { info in
+        if let info = info { Unmanaged<ManjianPDFRangeReader>.fromOpaque(info).release() }
+      })
+    return CGDataProvider(directInfo: Unmanaged.passRetained(self).toOpaque(),
+      size: size, callbacks: &callbacks)
+  }
+}
+private final class ManjianPDFRangeResponse {
+  let ready = DispatchSemaphore(value: 0)
+  let lock = NSLock()
+  var bytes: Data?
+}
+
 // Keep PDFKit access serialized, including closing a document while a page renders.
 private final class ComicNotesPDFService {
   private let queue = DispatchQueue(label: "comicnotes.pdf")
   private var documents: [String: PDFDocument] = [:]
+  private var streamed: [String: (CGPDFDocument, ManjianPDFRangeReader)] = [:]
+  private let channel: FlutterMethodChannel
+  init(channel: FlutterMethodChannel) { self.channel = channel }
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     queue.async {
@@ -213,6 +275,23 @@ private final class ComicNotesPDFService {
 
   private func execute(_ call: FlutterMethodCall) -> Any {
     let args = call.arguments as? [String: Any] ?? [:]
+    if call.method == "openRemote" {
+      guard let source = args["source"] as? String, let size = args["size"] as? Int64,
+        size > 0 else {
+        return FlutterError(code: "invalid_pdf", message: "PDF 数据源无效。", details: nil)
+      }
+      let reader = ManjianPDFRangeReader(channel, source)
+      guard let provider = reader.provider(size: size), let document = CGPDFDocument(provider),
+        !reader.failed else {
+        return FlutterError(code: "invalid_pdf", message: "无法读取远程 PDF，请检查网络后重试。", details: nil)
+      }
+      guard document.isUnlocked, document.numberOfPages > 0, !reader.failed else {
+        return FlutterError(code: "invalid_pdf", message: "PDF 已加密、为空或读取失败。", details: nil)
+      }
+      let handle = UUID().uuidString
+      streamed[handle] = (document, reader)
+      return ["handle": handle, "pageCount": document.numberOfPages]
+    }
     if call.method == "open" {
       guard let path = args["path"] as? String,
         let document = PDFDocument(url: URL(fileURLWithPath: path)) else {
@@ -233,7 +312,38 @@ private final class ComicNotesPDFService {
     }
     if call.method == "close" {
       documents.removeValue(forKey: handle)
+      streamed.removeValue(forKey: handle)
       return true
+    }
+    if call.method == "render", let (document, reader) = streamed[handle] {
+      guard !reader.failed, let index = args["index"] as? Int,
+        index >= 0, index < document.numberOfPages,
+        let page = document.page(at: index + 1) else {
+        return FlutterError(code: "invalid_page", message: "PDF 页面不可用，请重新打开。", details: nil)
+      }
+      let box = page.getBoxRect(.cropBox)
+      let rotated = abs(page.rotationAngle) % 180 == 90
+      let width = rotated ? box.height : box.width
+      let height = rotated ? box.width : box.height
+      guard width.isFinite, height.isFinite, width > 0, height > 0 else {
+        return FlutterError(code: "invalid_page", message: "PDF 页面尺寸无效。", details: nil)
+      }
+      let scale = 2048 / max(width, height)
+      let w = max(1, Int(width * scale)), h = max(1, Int(height * scale))
+      guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+        bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+        return FlutterError(code: "render_failed", message: "无法创建 PDF 画布。", details: nil)
+      }
+      let rect = CGRect(x: 0, y: 0, width: w, height: h)
+      context.setFillColor(NSColor.white.cgColor); context.fill(rect)
+      context.concatenate(page.getDrawingTransform(.cropBox, rect: rect, rotate: 0, preserveAspectRatio: true))
+      context.drawPDFPage(page)
+      guard !reader.failed, let image = context.makeImage(),
+        let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+        return FlutterError(code: "range_failed", message: "PDF 页面读取失败，请检查网络并重新打开。", details: nil)
+      }
+      return FlutterStandardTypedData(bytes: png)
     }
     guard call.method == "render", let document = documents[handle],
       let index = args["index"] as? Int, index >= 0, index < document.pageCount,

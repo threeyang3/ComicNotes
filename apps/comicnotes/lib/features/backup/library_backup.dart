@@ -1,3 +1,5 @@
+import 'package:comicnotes_database/comicnotes_database.dart'
+    show comicNotesSchemaVersion;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -223,7 +225,8 @@ class LibraryBackup {
   }
 
   static void _validateDatabase(Database db) {
-    if (db.userVersion != 7 ||
+    if (db.userVersion < 7 ||
+        db.userVersion > comicNotesSchemaVersion ||
         db.select('PRAGMA integrity_check').single.values.single != 'ok' ||
         db.select('PRAGMA foreign_key_check').isNotEmpty) {
       throw StateError('数据库版本或完整性校验失败');

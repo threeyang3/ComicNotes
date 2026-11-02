@@ -50,12 +50,22 @@ class SessionStorageSource implements StorageSource, SessionBoundSource {
   }
 }
 
-class _SessionData implements CancellableRandomAccessDataSource {
+class _SessionData
+    implements
+        CancellableRandomAccessDataSource,
+        VersionedRandomAccessDataSource {
   _SessionData(this.inner, this.session);
   final RandomAccessDataSource inner;
   final SourceSession session;
   @override
   String get identifier => inner.identifier;
+  @override
+  Future<String?> contentRevision() => session.protect(() async {
+    final input = inner;
+    return input is VersionedRandomAccessDataSource
+        ? input.contentRevision()
+        : null;
+  });
   @override
   bool get supportsRandomAccess => inner.supportsRandomAccess;
   @override

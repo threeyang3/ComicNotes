@@ -339,6 +339,25 @@ class SqliteLibraryCatalog implements LibraryCatalog {
   void saveSeries(Series series) {
     if (series.title.trim().isEmpty)
       throw ArgumentError('Series title required');
+    final prior = _database.select('SELECT * FROM series WHERE id=?', [
+      series.id.value,
+    ]);
+    if (prior.isNotEmpty) {
+      final values = {
+        'title': series.title.trim(),
+        'author': series.author,
+        'description': series.description,
+        'cover_uri': series.coverUri?.toString(),
+      };
+      for (final field in values.keys) {
+        if (prior.single[field] != values[field]) {
+          _database.execute(
+            'INSERT OR IGNORE INTO series_field_locks VALUES (?,?)',
+            [series.id.value, field],
+          );
+        }
+      }
+    }
     _database.execute(
       'UPDATE series SET title=?, author=?, description=?, cover_uri=?, updated_at=? WHERE id=?',
       [

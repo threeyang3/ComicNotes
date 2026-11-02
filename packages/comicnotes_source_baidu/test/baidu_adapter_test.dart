@@ -16,6 +16,37 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 
 void main() {
   test(
+    'PDF revision refresh is forwarded through cache and rejects changed links',
+    () async {
+      final links = _FakeLinkProvider(8)..revision = 'v1';
+      final transport = _FakeTransport(Uint8List(8));
+      final raw = BaiduRandomAccessDataSource(
+        sourceId: const SourceId('test'),
+        fsid: '1',
+        credentials: StaticBaiduCredentialProvider('test'),
+        downloadLinks: links,
+        transport: transport,
+      );
+      final cached = CachedRandomAccessDataSource(raw);
+      expect(await cached.contentRevision(), 'v1');
+      await raw.read(0, 4);
+      links.revision = 'v2';
+      await links.invalidate('1');
+      await expectLater(
+        raw.read(4, 4),
+        throwsA(
+          isA<SourceException>().having(
+            (e) => e.kind,
+            'kind',
+            SourceErrorKind.integrity,
+          ),
+        ),
+      );
+      expect(transport.rangeRequests, 1);
+      await cached.close();
+    },
+  );
+  test(
     'C22 fake conditional invalidation preserves a newer link generation',
     () async {
       final links = _FakeLinkProvider(8);
@@ -313,6 +344,7 @@ final class _FakeLinkProvider implements BaiduDownloadLinkProvider {
   int invalidations = 0;
   final _links = <String, BaiduDownloadLink>{};
   String url = "https://cdn.example.test/file";
+  String? revision;
 
   @override
   Future<BaiduDownloadLink> link(
@@ -327,6 +359,7 @@ final class _FakeLinkProvider implements BaiduDownloadLinkProvider {
         uri: Uri.parse(url),
         size: size,
         rawUrl: url,
+        revision: revision,
       ),
     );
   }

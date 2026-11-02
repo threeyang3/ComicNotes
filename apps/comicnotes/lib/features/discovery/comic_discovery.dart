@@ -1,0 +1,471 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import '../library/import_title.dart';
+import '../sources/source_errors.dart';
+import 'discovery_store.dart';
+import 'series_metadata.dart';
+
+class ScanItem {
+  ScanItem(this.data);
+  final Map<String, dynamic> data;
+  String get locator => data['locator'] as String;
+  String get name => data['name'] as String;
+  String get series => data['series'] as String;
+  String get title => data['title'] as String;
+  String get ruleKey => data['rule'] as String;
+  String get state => data['state'] as String;
+  int? get number => data['number'] as int?;
+  String? get target => data['target'] as String?;
+  bool get pending => state == 'pending' || state == 'conflict';
+}
+
+class ComicDiscovery extends ChangeNotifier {
+  ComicDiscovery({
+    required this.store,
+    required this.registry,
+    required this.catalog,
+    required this.importer,
+    required this.metadata,
+    this.onRegistered,
+    this.isReading,
+  });
+  final DiscoveryStore store;
+  final SourceRegistry registry;
+  final LibraryCatalog catalog;
+  final AddRemotePublication importer;
+  final SeriesMetadataProvider metadata;
+  final VoidCallback? onRegistered;
+  final bool Function()? isReading;
+  CancellationController? _operation;
+  bool _disposed = false;
+  bool get busy => _operation != null;
+  String progress = '';
+  String? error;
+  final candidates = <String, List<SeriesMetadata>>{};
+  final matchingErrors = <String, String>{};
+  final selectedMetadata = <String, SeriesMetadata>{};
+  String groupKey(String root, String series) => '$root\n$series';
+  List<ScanItem> items(String root) =>
+      store.items(root).map(ScanItem.new).toList();
+  void changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void cancel() => _operation?.cancel();
+  void save(String root, ScanItem item) {
+    store.saveItem(root, item.data);
+    changed();
+  }
+
+  void remove(String root) {
+    if (busy) return;
+    store.remove(root);
+    changed();
+  }
+
+  ComicRoot add(String source, String locator, String name) {
+    final root = store.add(source, locator, name);
+    changed();
+    return root;
+  }
+
+  Future<void> _yield(CancellationToken token) async {
+    token.throwIfCancelled();
+    while (isReading?.call() == true) {
+      progress = '阅读中，扫描已暂停';
+      changed();
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      token.throwIfCancelled();
+    }
+    await Future<void>.delayed(Duration.zero);
+  }
+
+  Future<void> scan(ComicRoot root) async {
+    if (busy) return;
+    final op = _operation = CancellationController();
+    error = null;
+    store.status(root.id, '正在扫描');
+    changed();
+    final seen = <String>{};
+    final visited = <String>{};
+    final issues = <String>[];
+    try {
+      final binding = SourceBinding(
+        registry,
+        registry.require(SourceId(root.sourceId)),
+      );
+      final queue = <({String locator, String name})>[
+        (locator: root.locator, name: root.name),
+      ];
+      while (queue.isNotEmpty) {
+        await _yield(op.token);
+        binding.check(op.token);
+        final folder = queue.removeAt(0);
+        if (!visited.add(folder.locator)) continue;
+        progress = '已扫描 ${visited.length} 个目录 · 找到 ${seen.length} 个文件';
+        changed();
+        List<SourceEntry> files;
+        try {
+          files = await const BrowseDirectory().execute(
+            binding,
+            SourceLocator(folder.locator),
+            cancellation: op.token,
+          );
+        } catch (e) {
+          binding.check(op.token);
+          issues.add('${folder.name}：${sourceMessage(e)}');
+          continue;
+        }
+        final prior = {for (final i in items(root.id)) i.locator: i};
+        for (final file in files) {
+          binding.check(op.token);
+          if (file.kind == SourceEntryKind.directory) {
+            queue.add((locator: file.locator.value, name: file.name));
+            continue;
+          }
+          if (remoteDocumentFormat(file.name) == null) continue;
+          seen.add(file.locator.value);
+          final hint = ImportTitle.forScan(file.name, folder.name);
+          final existing = catalog.findRemote(
+            SourceId(root.sourceId),
+            file.locator,
+          );
+          final old = prior[file.locator.value];
+          final modified =
+              old != null &&
+              ((old.data['revision'] != null &&
+                      file.revision != null &&
+                      old.data['revision'] != file.revision) ||
+                  (old.data['size'] != null &&
+                      file.size != null &&
+                      old.data['size'] != file.size));
+          final state = existing != null
+              ? (modified || old?.state == 'changed' ? 'changed' : 'imported')
+              : old?.state == 'excluded'
+              ? 'excluded'
+              : 'pending';
+          final item = ScanItem({
+            'locator': file.locator.value,
+            'name': file.name,
+            'parent': folder.locator,
+            'series': old?.series ?? hint.series,
+            'title': old?.title ?? hint.publication,
+            'number': old?.number ?? hint.number,
+            'size': file.size,
+            'revision': file.revision,
+            'rule':
+                old?.ruleKey ??
+                jsonEncode([folder.locator, matchName(hint.series)]),
+            'state': state,
+            'target': existing?.series.id.value ?? old?.target,
+            if (modified) 'message': '远程文件已变化，保留原有文档与笔记，请单独检查。',
+          });
+          store.saveItem(root.id, item.data);
+        }
+      }
+      binding.check(op.token);
+      if (issues.isEmpty) {
+        for (final item in items(root.id)) {
+          if (!seen.contains(item.locator)) {
+            item.data['state'] = 'missing';
+            store.saveItem(root.id, item.data);
+          }
+        }
+      }
+      final pending = items(
+        root.id,
+      ).where((i) => i.pending && seen.contains(i.locator)).toList();
+      for (final item in pending) {
+        if (item.number != null &&
+            pending.any(
+              (other) =>
+                  other.locator != item.locator &&
+                  other.series == item.series &&
+                  other.number == item.number,
+            )) {
+          item.data['state'] = 'conflict';
+          item.data['message'] = '同卷号存在其他文件，请确认版本或分组。';
+          store.saveItem(root.id, item.data);
+        }
+      }
+      var added = 0;
+      for (final item in items(
+        root.id,
+      ).where((i) => i.pending && seen.contains(i.locator))) {
+        await _yield(op.token);
+        binding.check(op.token);
+        final target = store.rule(root.id, item.ruleKey);
+        if (target == null ||
+            item.number == null ||
+            !catalog.seriesSummaries.any((s) => s.series.id.value == target)) {
+          continue;
+        }
+        item.data['target'] = target;
+        if (_conflict(root, item, target)) {
+          item.data['state'] = 'conflict';
+          item.data['message'] = '同卷号存在其他文件，请确认版本或分组。';
+          store.saveItem(root.id, item.data);
+          continue;
+        }
+        try {
+          await _register(root, binding, item, target, op.token);
+          added++;
+        } catch (e) {
+          binding.check(op.token);
+          item.data['message'] = sourceMessage(e);
+          store.saveItem(root.id, item.data);
+        }
+      }
+      store.status(
+        root.id,
+        issues.isEmpty ? '扫描完成 · 自动加入 $added 卷' : '部分目录失败 · 自动加入 $added 卷',
+      );
+      error = issues.isEmpty ? null : issues.join('\n');
+      changed();
+      final groups = items(
+        root.id,
+      ).where((i) => i.pending).map((i) => i.series).toSet();
+      for (final title in groups) {
+        await _yield(op.token);
+        binding.check(op.token);
+        progress = '匹配作品：$title';
+        changed();
+        await lookup(root.id, title, token: op.token);
+      }
+    } catch (e) {
+      error = op.token.isCancelled ? '扫描已取消，已加入的漫画仍保留。' : sourceMessage(e);
+      store.status(
+        root.id,
+        op.token.isCancelled ? '已取消 · 可重新扫描' : '扫描未完成 · 请重试',
+      );
+    } finally {
+      _operation = null;
+      progress = '';
+      onRegistered?.call();
+      changed();
+    }
+  }
+
+  bool _conflict(ComicRoot root, ScanItem item, String target) {
+    if (item.number == null) return false;
+    if (catalog.entries.any(
+      (e) =>
+          e.series.id.value == target &&
+          (e.publication.number ??
+                  ImportTitle.parse(e.publication.title).number) ==
+              item.number &&
+          (e.replica?.sourceId.value != root.sourceId ||
+              e.replica?.locator.value != item.locator),
+    )) {
+      return true;
+    }
+    return items(root.id).any(
+      (other) =>
+          other.locator != item.locator &&
+          other.pending &&
+          other.number == item.number &&
+          (other.target ?? store.rule(root.id, other.ruleKey)) == target,
+    );
+  }
+
+  Future<void> _register(
+    ComicRoot root,
+    SourceBinding binding,
+    ScanItem item,
+    String? target,
+    CancellationToken token,
+  ) async {
+    final result = await importer.register(
+      binding: binding,
+      entry: SourceEntry(
+        locator: SourceLocator(item.locator),
+        name: item.name,
+        kind: SourceEntryKind.file,
+        size: item.data['size'] as int?,
+        revision: item.data['revision'] as String?,
+      ),
+      title: item.title,
+      seriesId: target == null ? null : SeriesId(target),
+      newSeriesTitle: item.series,
+      cancellation: token,
+    );
+    item.data['target'] = result.entry.series.id.value;
+    item.data['state'] = 'imported';
+    item.data.remove('message');
+    // Persist volume order without reassigning pre-existing publications.
+    if (result.created && item.number != null) {
+      store.db.execute(
+        'UPDATE publications SET number=?, sort_order=? WHERE id=?',
+        [item.number, item.number, result.entry.publication.id.value],
+      );
+    }
+    store.saveItem(root.id, item.data);
+  }
+
+  Future<void> lookup(
+    String root,
+    String title, {
+    String? query,
+    bool refresh = false,
+    CancellationToken? token,
+  }) async {
+    final key = groupKey(root, title);
+    try {
+      token?.throwIfCancelled();
+      final text = (query ?? title).trim();
+      if (text.isEmpty) return;
+      final values = text.startsWith('https://') || int.tryParse(text) != null
+          ? [await metadata.subject(text, refresh: refresh)]
+          : await metadata.search(text, refresh: refresh);
+      token?.throwIfCancelled();
+      if (_disposed) return;
+      candidates[key] = values;
+      matchingErrors.remove(key);
+      final exact = values.where((m) => m.matches(title)).toList();
+      selectedMetadata.remove(key);
+      if (exact.length == 1) selectedMetadata[key] = exact.single;
+    } catch (e) {
+      token?.throwIfCancelled();
+      matchingErrors[key] = '在线匹配未完成，可直接入库或重试。';
+    }
+    changed();
+  }
+
+  Future<void> confirm(ComicRoot root, String title) async {
+    if (busy) return;
+    final op = _operation = CancellationController();
+    error = null;
+    changed();
+    try {
+      final binding = SourceBinding(
+        registry,
+        registry.require(SourceId(root.sourceId)),
+      );
+      final group = items(
+        root.id,
+      ).where((i) => i.series == title && i.pending).toList();
+      String? newTarget;
+      final fresh = group.every((i) => i.target == null);
+      for (final item in group) {
+        await _yield(op.token);
+        binding.check(op.token);
+        try {
+          await _register(
+            root,
+            binding,
+            item,
+            item.target ?? newTarget,
+            op.token,
+          );
+          newTarget ??= item.target;
+        } catch (e) {
+          binding.check(op.token);
+          item.data['message'] = sourceMessage(e);
+          store.saveItem(root.id, item.data);
+          error = sourceMessage(e);
+        }
+      }
+      // Split groups with a shared rule must never overwrite each other's mapping.
+      for (final key in group.map((i) => i.ruleKey).toSet()) {
+        final siblings = items(
+          root.id,
+        ).where((i) => i.ruleKey == key && i.state != 'excluded').toList();
+        final targets = siblings.map((i) => i.target).toSet();
+        if (siblings.every((i) => i.state == 'imported') &&
+            targets.length == 1 &&
+            targets.single != null) {
+          store.saveRule(root.id, key, targets.single!);
+        } else {
+          store.db.execute(
+            'DELETE FROM comic_scan_rules WHERE root_id=? AND rule_key=?',
+            [root.id, key],
+          );
+        }
+      }
+      final selected = selectedMetadata[groupKey(root.id, title)];
+      if (selected != null) {
+        await _yield(op.token);
+        binding.check(op.token);
+        var result = selected;
+        try {
+          result = await metadata.artwork(selected);
+        } catch (_) {
+          /* Text metadata remains useful. */
+        }
+        binding.check(op.token);
+        for (final target
+            in group
+                .where((i) => i.state == 'imported')
+                .map((i) => i.target)
+                .whereType<String>()
+                .toSet()) {
+          store.applyMetadata(target, result.data, freshSeries: fresh);
+        }
+      }
+    } catch (e) {
+      error = op.token.isCancelled ? '已取消，已入库的结果保留。' : sourceMessage(e);
+    } finally {
+      _operation = null;
+      onRegistered?.call();
+      changed();
+    }
+  }
+
+  Future<void> bindMetadata(String series, SeriesMetadata selected) async {
+    if (busy) return;
+    final op = _operation = CancellationController();
+    error = null;
+    changed();
+    try {
+      await _yield(op.token);
+      var value = selected;
+      try {
+        value = await metadata.artwork(value);
+      } catch (_) {}
+      op.token.throwIfCancelled();
+      store.applyMetadata(series, value.data);
+    } catch (e) {
+      error = '匹配未完成，请重试。';
+    } finally {
+      _operation = null;
+      changed();
+    }
+  }
+
+  Future<void> refreshMetadata(String series) async {
+    final old = store.metadata(series);
+    if (old == null || busy) return;
+    final op = _operation = CancellationController();
+    changed();
+    try {
+      await _yield(op.token);
+      var value = await metadata.subject('${old['id']}', refresh: true);
+      op.token.throwIfCancelled();
+      try {
+        value = await metadata.artwork(value);
+      } catch (_) {}
+      op.token.throwIfCancelled();
+      store.applyMetadata(series, value.data);
+    } catch (e) {
+      error = '在线资料刷新失败，请稍后重试。';
+    } finally {
+      _operation = null;
+      changed();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    cancel();
+    if (metadata is BangumiMetadataProvider) {
+      (metadata as BangumiMetadataProvider).dispose();
+    }
+    super.dispose();
+  }
+}

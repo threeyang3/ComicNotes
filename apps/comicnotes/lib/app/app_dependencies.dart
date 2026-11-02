@@ -1,3 +1,6 @@
+import '../features/discovery/comic_discovery.dart';
+import '../features/discovery/discovery_store.dart';
+import '../features/discovery/series_metadata.dart';
 import '../features/sources/remote_preparation_controller.dart';
 import '../features/backup/library_backup.dart';
 import '../features/covers/cover_cache.dart';
@@ -105,7 +108,21 @@ Future<AppDependencies> openAppDependencies() async {
     openRaw: opener.execute,
     covers: covers,
   );
+  final discoveryStore = DiscoveryStore(database);
+  final discovery = ComicDiscovery(
+    store: discoveryStore,
+    registry: sources,
+    catalog: catalog,
+    importer: importer,
+    metadata: BangumiMetadataProvider(
+      discoveryStore,
+      p.join(directory.path, 'metadata-covers'),
+    ),
+    onRegistered: preparations.schedule,
+    isReading: () => preparations.isReading,
+  );
   final browsing = SourcesController(
+    discovery: discovery,
     registry: sources,
     catalog: catalog,
     importer: importer,

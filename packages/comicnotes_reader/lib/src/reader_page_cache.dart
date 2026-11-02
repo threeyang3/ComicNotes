@@ -24,6 +24,7 @@ class ReaderPageCache {
   final LinkedHashMap<int, Uint8List> _ready = LinkedHashMap();
   final Map<int, Future<Uint8List>> _pending = {};
   List<int> _queue = [];
+  List<int> _visible = [];
   int _bytes = 0;
   int _generation = 0;
   bool _working = false;
@@ -51,7 +52,16 @@ class ReaderPageCache {
         _ready[page] = bytes;
         _bytes += bytes.length;
         while (_bytes > maxBytes || _ready.length > maxPages) {
-          _bytes -= _ready.remove(_ready.keys.first)!.length;
+          var victim = _ready.keys.first;
+          if (_visible.isNotEmpty) {
+            int distance(int page) => _visible
+                .map((v) => (page - v).abs())
+                .reduce((a, b) => a < b ? a : b);
+            for (final candidate in _ready.keys) {
+              if (distance(candidate) > distance(victim)) victim = candidate;
+            }
+          }
+          _bytes -= _ready.remove(victim)!.length;
         }
       }
       return bytes;
@@ -63,6 +73,7 @@ class ReaderPageCache {
   /// Call only for committed reading positions, never for slider hover.
   void focus(List<int> visible, {bool backwards = false}) {
     if (_closed || visible.isEmpty) return;
+    _visible = List.of(visible);
     final generation = ++_generation;
     _queue = [];
     final sorted = [...visible]..sort();
@@ -95,6 +106,9 @@ class ReaderPageCache {
         final page = _queue.removeAt(0);
         try {
           await get(page);
+          // A distant page that cannot fit should not keep pulling more data
+          // only to evict it again. A new focus will restart nearby read-ahead.
+          if (!_ready.containsKey(page)) break;
         } catch (_) {
           // Speculation is best effort; foreground access can retry the page.
         }
