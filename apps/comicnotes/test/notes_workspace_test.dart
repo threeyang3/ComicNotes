@@ -33,6 +33,11 @@ void main() {
       final icons = FontLoader('MaterialIcons');
       icons.addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
       await icons.load();
+      final cupertino = FontLoader('packages/cupertino_icons/CupertinoIcons');
+      cupertino.addFont(
+        rootBundle.load('packages/cupertino_icons/assets/CupertinoIcons.ttf'),
+      );
+      await cupertino.load();
     }
   });
 
@@ -167,7 +172,7 @@ void main() {
           .controller!
           .offset;
       expect(offset, greaterThan(0));
-      await tester.tap(find.text('回到漫画'));
+      await tester.tap(find.byTooltip('回到漫画'));
       await tester.pumpAndSettle();
       expect(opened, selected);
       await tester.tap(find.text('返回工作区'));
@@ -210,7 +215,7 @@ void main() {
     expect(find.text('1 则笔记'), findsOneWidget);
     expect(find.byType(Checkbox), findsOneWidget);
 
-    await tester.tap(find.byType(DropdownButton<AnnotationTagMatch>));
+    await tester.tap(find.byTooltip('标签匹配方式'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('包含任意标签').last);
     await tester.pumpAndSettle();

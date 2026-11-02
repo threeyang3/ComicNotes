@@ -93,8 +93,15 @@ thoughts/tags, and screenshot-free page bookmarks. Empty region notes remain
 picture captures. The Notes workspace combines source/type/tag filters, reading
 order, paginated grid/list results, inline editing, and atomic batch tag changes.
 Returning from the comic preserves the workspace selection and scroll position.
-Notes can be deleted with undo and exported as
-Markdown + cropped PNG assets + a manifest. New region notes persist their crops
+The workspace uses compact system-style controls and AppKit toolbar/menu controls
+on macOS 26+. Full excerpt images can be copied from a card, its context menu,
+or the inspector; ⌘C copies the selected excerpt while text fields retain normal
+text-copy behavior. Notes can be deleted with undo and exported as
+Markdown + cropped PNG assets + a manifest, a self-contained offline HTML snapshot,
+or directly into a running Eagle library with image, text, tags and provenance.
+Eagle imports skip previously imported notes and preserve Eagle-side edits;
+image-free bookmarks are counted separately. See [Eagle integration](docs/validation/notes-eagle.md).
+New region notes persist their crops
 and source anchors independently of the original file; gallery previews and exports
 prefer these attachments. Existing notes acquire attachments when their source is
 read for preview/export. The gallery still navigates back to the original page.

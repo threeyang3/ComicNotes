@@ -4,6 +4,34 @@ import Security
 import PDFKit
 import AuthenticationServices
 
+// Full-resolution excerpt images for paste targets such as Notes and Eagle.
+// Prepare every representation before replacing any existing pasteboard data.
+private enum ManjianImageClipboard {
+  enum Failure: Error {
+    case invalidImage, encodingFailed, writeFailed
+    var code: String { self == .invalidImage ? "invalid_image" : "clipboard_failed" }
+    var message: String {
+      switch self {
+      case .invalidImage: return "笔记图片无法解码"
+      case .encodingFailed: return "无法准备笔记图片"
+      case .writeFailed: return "无法写入系统剪贴板，请重试"
+      }
+    }
+  }
+
+  static func write(_ png: Data, to pasteboard: NSPasteboard = .general) throws {
+    let signature: [UInt8] = [137, 80, 78, 71, 13, 10, 26, 10]
+    guard png.starts(with: signature), let bitmap = NSBitmapImageRep(data: png),
+          bitmap.pixelsWide > 0, bitmap.pixelsHigh > 0 else { throw Failure.invalidImage }
+    guard let encodedPNG = bitmap.representation(using: .png, properties: [:]),
+          let tiff = bitmap.representation(using: .tiff, properties: [:]) else { throw Failure.encodingFailed }
+    let item = NSPasteboardItem()
+    guard item.setData(encodedPNG, forType: .png), item.setData(tiff, forType: .tiff) else { throw Failure.encodingFailed }
+    pasteboard.clearContents()
+    guard pasteboard.writeObjects([item]) else { throw Failure.writeFailed }
+  }
+}
+
 class MainFlutterWindow: NSWindow, ASWebAuthenticationPresentationContextProviding {
   private var authorizationSession: ASWebAuthenticationSession?
   private var authorizationGeneration = UUID()
@@ -23,6 +51,22 @@ class MainFlutterWindow: NSWindow, ASWebAuthenticationPresentationContextProvidi
     glassChannel.setMethodCallHandler { call, result in
       if call.method == "available" { if #available(macOS 26.0, *) { result(true) } else { result(false) } }
       else { result(FlutterMethodNotImplemented) }
+    }
+
+    let imageClipboardChannel = FlutterMethodChannel(name: "comicnotes/image-clipboard", binaryMessenger: glassRegistrar.messenger)
+    imageClipboardChannel.setMethodCallHandler { call, result in
+      guard call.method == "writeImage" else { result(FlutterMethodNotImplemented); return }
+      guard let args = call.arguments as? [String: Any], let png = args["png"] as? FlutterStandardTypedData else {
+        result(FlutterError(code: "invalid_image", message: "笔记图片为空", details: nil)); return
+      }
+      do {
+        try ManjianImageClipboard.write(png.data)
+        result(nil)
+      } catch let error as ManjianImageClipboard.Failure {
+        result(FlutterError(code: error.code, message: error.message, details: nil))
+      } catch {
+        result(FlutterError(code: "clipboard_failed", message: "无法复制笔记图片，请重试", details: nil))
+      }
     }
 
     let panelChannel = FlutterMethodChannel(name: "comicnotes/panel", binaryMessenger: glassRegistrar.messenger)

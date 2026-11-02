@@ -85,7 +85,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text(note.body));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('回到漫画'));
+      await tester.tap(find.byTooltip('回到漫画'));
       await tester.pumpAndSettle();
       expect(find.text('2 / 2'), findsOneWidget);
       expect(store.forDocument(id).single.body, note.body);

@@ -2,6 +2,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'note_controls.dart';
 
 String noteTitle(Annotation note) {
   if (note.body.trim().isNotEmpty) return note.body;
@@ -132,14 +133,24 @@ class NoteComposerState extends State<NoteComposer> {
                   SizedBox(height: 200, child: widget.preview),
                 ],
                 const SizedBox(height: 20),
+                Text(
+                  '感想',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: CNPalette.of(context).textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 6),
                 TextField(
                   key: const ValueKey('note-body'),
                   controller: _body,
                   enabled: !_saving,
                   minLines: 4,
                   maxLines: 12,
-                  decoration: const InputDecoration(
-                    labelText: '感想（可选）',
+                  style: const TextStyle(fontSize: 13, height: 1.6),
+                  decoration: noteFieldDecoration(
+                    context,
                     hintText: '可以只收藏画面，稍后再整理',
                   ),
                 ),
@@ -181,6 +192,13 @@ class NoteComposerState extends State<NoteComposer> {
                 child: const Text('取消'),
               ),
               FilledButton(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(62, 28),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                ),
                 onPressed: _saving ? null : _save,
                 child: Text(_saving ? '正在保存…' : '保存'),
               ),
@@ -229,14 +247,21 @@ class NoteTagField extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Text(
+            '标签（可选）',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: CNPalette.of(context).textSecondary,
+            ),
+          ),
+          const SizedBox(height: 6),
           TextField(
             key: const ValueKey('note-tags'),
             controller: controller,
             enabled: enabled,
-            decoration: const InputDecoration(
-              labelText: '标签（可选）',
-              hintText: '输入标签，用逗号分隔',
-            ),
+            style: const TextStyle(fontSize: 13),
+            decoration: noteFieldDecoration(context, hintText: '输入标签，用逗号分隔'),
           ),
           if (matching.isNotEmpty) ...[
             const SizedBox(height: 8),
