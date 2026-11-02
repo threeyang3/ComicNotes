@@ -67,17 +67,25 @@ void main() {
       );
       await tester.tap(find.text('笔记'));
       await tester.pumpAndSettle();
-      expect(find.text('笔记图库'), findsOneWidget);
+      expect(find.text('笔记工作区'), findsOneWidget);
       expect(find.text(note.body), findsOneWidget);
       expect(catalog.entries.single.progress!.pageIndex, 0);
-      await tester.enterText(find.byType(TextField), 'missing');
+      await tester.enterText(
+        find.byKey(const ValueKey('note-search')),
+        'missing',
+      );
+      await tester.pump(const Duration(milliseconds: 220));
       await tester.pumpAndSettle();
       expect(find.text('没有找到匹配的笔记'), findsOneWidget);
-      await tester.enterText(find.byType(TextField), 'Gallery Comic');
+      await tester.enterText(
+        find.byKey(const ValueKey('note-search')),
+        'Gallery Comic',
+      );
+      await tester.pump(const Duration(milliseconds: 220));
       await tester.pumpAndSettle();
       await tester.tap(find.text(note.body));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('回到漫画'));
+      await tester.tap(find.byTooltip('回到漫画'));
       await tester.pumpAndSettle();
       expect(find.text('2 / 2'), findsOneWidget);
       expect(store.forDocument(id).single.body, note.body);
@@ -128,18 +136,18 @@ void main() {
     expect(find.text('预览暂不可用'), findsOneWidget);
     await tester.tap(find.text('Still readable'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('编辑'));
-    await tester.pumpAndSettle();
     await tester.enterText(
-      find.widgetWithText(TextField, 'Still readable'),
+      find.byKey(const ValueKey('note-body')),
       'Edited note',
     );
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('关闭详情'));
+    await tester.pumpAndSettle();
     expect(find.text('Edited note'), findsOneWidget);
     await tester.tap(find.text('Edited note'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('删除'));
+    await tester.tap(find.byTooltip('删除'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('删除笔记'));
     await tester.pumpAndSettle();
@@ -621,7 +629,8 @@ void main() {
     expect(find.text('2 / 2'), findsOneWidget);
     expect(catalog.entries.single.progress?.pageIndex, 1);
     await tester.pageBack();
-    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.byType(ComicReaderScreen), findsNothing);
     expect(find.text('1 卷 · 已读 100%'), findsOneWidget);
 
     await tester.tap(find.byTooltip('导入漫画'));
@@ -693,59 +702,74 @@ void main() {
       await tester.pump();
       expect(find.text('1 / 2'), findsOneWidget);
 
-      final noteModeButton = tester.widget<IconButton>(
-        find.byWidgetPredicate(
-          (widget) => widget is IconButton && widget.tooltip == '选择区域添加批注',
+      await tester.tap(find.byTooltip('画面笔记'));
+      await tester.pump();
+      final canvasBeforeNote = tester.widget<AnnotationCanvas>(
+        find.byType(AnnotationCanvas).first,
+      );
+      // Both capability branches now use the same draft and side editor. Reset
+      // before rendering: native platform views themselves belong to host tests.
+      CNNativeGlass.available = nativeEditor;
+      try {
+        canvasBeforeNote.onRegionCreated!(NormalizedRect(.2, .2, .7, .65));
+      } finally {
+        CNNativeGlass.available = false;
+      }
+      await tester.pump();
+      expect(find.byKey(const ValueKey('note-body')), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '保存'))
+            .onPressed,
+        isNotNull,
+        reason: 'A picture collection can be saved without a body',
+      );
+      expect(
+        annotationStore.forDocument(catalog.entries.single.document.id),
+        isEmpty,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('note-body')),
+        'Character reveal',
+      );
+      await tester.enterText(find.byKey(const ValueKey('note-tags')), '表情, 构图');
+      // Let the import snackbar clear before using the bottom editor actions.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(find.text('放弃未保存的修改？'), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('取消'),
         ),
       );
-      noteModeButton.onPressed!.call();
-      await tester.pump();
-      final readerBeforeNote = tester.widget<ComicReaderScreen>(
-        find.byType(ComicReaderScreen),
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('note-body')))
+            .controller!
+            .text,
+        'Character reveal',
       );
-      if (nativeEditor) {
-        CNNativeGlass.available = true;
-        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          const MethodChannel('comicnotes/note-editor'),
-          (call) async {
-            expect(call.method, 'create');
-            expect(call.arguments['page'], 1);
-            return 'Character reveal';
-          },
-        );
-        addTearDown(() {
-          CNNativeGlass.available = false;
-          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-            const MethodChannel('comicnotes/note-editor'),
-            null,
-          );
-        });
-      }
-      late Future<Annotation?> noteFuture;
+      expect(
+        annotationStore.forDocument(catalog.entries.single.document.id),
+        isEmpty,
+      );
+      // Start the save in real async time as well: its file and isolate
+      // continuations must not remain scheduled on the widget fake clock.
       await tester.runAsync(() async {
-        noteFuture = readerBeforeNote.onRegionCreated!.call(
-          0,
-          const PageId('test-page-1'),
-          NormalizedRect(.2, .2, .7, .65),
-        );
+        await tester.tap(find.widgetWithText(FilledButton, '保存'));
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        while (annotationStore
+                .forDocument(catalog.entries.single.document.id)
+                .isEmpty &&
+            DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
       });
-      await tester.pump();
-
-      if (!nativeEditor) {
-        expect(find.text('添加笔记'), findsOneWidget);
-        expect(
-          tester
-              .widget<FilledButton>(find.widgetWithText(FilledButton, '保存笔记'))
-              .onPressed,
-          isNull,
-        );
-        await tester.enterText(find.byType(TextField), 'Character reveal');
-        await tester.pump();
-        await tester.tap(find.text('保存笔记'));
-        await tester.pump();
-      }
-      await tester.runAsync(() => noteFuture);
-      CNNativeGlass.available = false;
+      await tester.pumpAndSettle();
 
       final saved = annotationStore.forPublication(
         catalog.entries.single.publication.id.value,
@@ -754,11 +778,38 @@ void main() {
       expect(saved.single.body, 'Character reveal');
       expect(saved.single.pageIndex, 0);
       expect(saved.single.region, isNotNull);
+      expect(saved.single.pageId, const PageId('test-page-1'));
+      expect(saved.single.kind, AnnotationKind.region);
+      expect(saved.single.tags, ['构图', '表情']);
+      expect(
+        saved.single.region!.toJson(),
+        NormalizedRect(.2, .2, .7, .65).toJson(),
+      );
+      expect(
+        SqliteAnnotationStore(
+          database,
+        ).forDocument(saved.single.documentId).single.toJson(),
+        saved.single.toJson(),
+      );
+
       expect(
         Directory(
           '${attachmentRoot.path}/note-attachments',
         ).listSync().whereType<Directory>(),
         hasLength(1),
+      );
+
+      final savedAttachment = Directory(
+        '${attachmentRoot.path}/note-attachments',
+      ).listSync().whereType<Directory>().single;
+      final crop = img.decodePng(
+        File('${savedAttachment.path}/image.png').readAsBytesSync(),
+      )!;
+      expect(crop.width, 400);
+      expect(crop.height, 450);
+      expect(
+        File('${savedAttachment.path}/source.json').readAsStringSync(),
+        contains('test-page-1'),
       );
 
       await tester.pageBack();

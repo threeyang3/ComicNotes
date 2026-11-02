@@ -5,12 +5,198 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:image/image.dart' as img;
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:comicnotes_reader/src/reader_navigator.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  Annotation draft(
+    int page,
+    PageId pageId,
+    NormalizedRect? region,
+    AnnotationKind kind,
+  ) {
+    final now = DateTime.utc(2026, 11, 2);
+    return Annotation(
+      id: 'capture-$page-${kind.name}',
+      documentId: 'memory-document',
+      pageId: pageId,
+      pageIndex: page,
+      kind: kind,
+      body: '',
+      region: region,
+      createdAt: now,
+      updatedAt: now,
+    );
+  }
+
+  testWidgets(
+    'quick capture saves an empty region note; bookmark has no region',
+    (tester) async {
+      await _setViewport(tester);
+      final saved = <Annotation>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TestDocument(4),
+            createAnnotation: draft,
+            onSaveAnnotation: (note) async => saved.add(note),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('收藏画面'));
+      await tester.pump();
+      final region = NormalizedRect(.2, .3, .7, .8);
+      tester
+          .widget<AnnotationCanvas>(find.byType(AnnotationCanvas).first)
+          .onRegionCreated!(region);
+      await tester.pumpAndSettle();
+      expect(saved, hasLength(1));
+      expect(saved.single.kind, AnnotationKind.region);
+      expect(saved.single.body, isEmpty);
+      expect(saved.single.pageId, const PageId('page-1'));
+      expect(saved.single.region!.toJson(), region.toJson());
+      expect(find.text('已收藏画面'), findsOneWidget);
+      await tester.tap(find.byTooltip('页面书签'));
+      await tester.pumpAndSettle();
+      expect(saved, hasLength(2));
+      expect(saved.last.kind, AnnotationKind.bookmark);
+      expect(saved.last.region, isNull);
+      expect(saved.last.pageId, const PageId('page-1'));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'side editor remains anchored while paging; typing does not trigger reader shortcuts; cancel writes nothing',
+    (tester) async {
+      await _setViewport(tester);
+      final saved = <Annotation>[];
+      Annotation? editing;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TestDocument(4),
+            createAnnotation: draft,
+            onSaveAnnotation: (note) async => saved.add(note),
+            annotationEditorBuilder: (context, note, cancel, complete) {
+              editing = note;
+              return Column(
+                children: [
+                  Text('draft:${note.pageId.value}'),
+                  const TextField(key: ValueKey('capture-body')),
+                  TextButton(onPressed: cancel, child: const Text('取消采集')),
+                ],
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('画面笔记'));
+      await tester.pump();
+      final region = NormalizedRect(.2, .2, .6, .6);
+      tester
+          .widget<AnnotationCanvas>(find.byType(AnnotationCanvas).first)
+          .onRegionCreated!(region);
+      await tester.pumpAndSettle();
+      expect(editing!.pageId, const PageId('page-1'));
+      expect(saved, isEmpty);
+      final origin = editing;
+      await tester.tap(find.byTooltip('下一页'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 4'), findsOneWidget);
+      expect(identical(editing, origin), isTrue);
+      expect(editing!.region!.toJson(), region.toJson());
+      await tester.tap(find.byKey(const ValueKey('capture-body')));
+      await tester.enterText(
+        find.byKey(const ValueKey('capture-body')),
+        'g f 0',
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyG);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 4'), findsOneWidget);
+      expect(find.byType(ReaderNavigator), findsNothing);
+      expect(find.byTooltip('显示工具栏'), findsNothing);
+      await tester.tap(find.text('取消采集'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('capture-body')), findsNothing);
+      expect(saved, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('failed quick capture retains the source region for retry', (
+    tester,
+  ) async {
+    await _setViewport(tester);
+    var attempts = 0;
+    final saved = <Annotation>[];
+    final attempted = <Annotation>[];
+    Future<void> save(Annotation note) async {
+      attempted.add(note);
+      if (++attempts == 1) throw StateError('disk full');
+      saved.add(note);
+    }
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: _TestDocument(4),
+          createAnnotation: draft,
+          onSaveAnnotation: save,
+          annotationEditorBuilder: (context, note, cancel, complete) => Column(
+            children: [
+              Text('retry:${note.pageId.value}'),
+              TextButton(
+                onPressed: () async {
+                  await save(note);
+                  complete(note);
+                },
+                child: const Text('重试采集'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('收藏画面'));
+    await tester.pump();
+    final region = NormalizedRect(.1, .2, .6, .7);
+    tester
+        .widget<AnnotationCanvas>(find.byType(AnnotationCanvas).first)
+        .onRegionCreated!(region);
+    await tester.pumpAndSettle();
+    expect(saved, isEmpty);
+    expect(find.text('retry:page-1'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<AnnotationCanvas>(find.byType(AnnotationCanvas).first)
+          .regions
+          .single
+          .toJson(),
+      region.toJson(),
+    );
+    await tester.tap(find.byTooltip('下一页'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 4'), findsOneWidget);
+    await tester.tap(find.text('重试采集'));
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(saved.single.id, attempted.first.id);
+    expect(saved.single.pageId, const PageId('page-1'));
+    expect(saved.single.region!.toJson(), region.toJson());
+    expect(find.text('retry:page-1'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
   for (final rtl in [false, true]) {
     testWidgets(
       'trackpad turns once, respects direction and ignores pinch ($rtl)',

@@ -1,0 +1,214 @@
+import 'package:comicnotes_application/comicnotes_application.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/foundation.dart';
+
+import 'note_editor.dart';
+
+/// Values shared by the inline workspace and its AppKit filter sheet.
+class NoteFilterValues {
+  const NoteFilterValues({
+    this.scope = 'all',
+    this.kind = 'all',
+    this.sort = 'updatedAt',
+    this.tagMatch = 'all',
+    this.reference,
+    this.page,
+    this.tags = const [],
+  });
+
+  final String scope, kind, sort, tagMatch;
+  final String? reference, page;
+  final List<String> tags;
+}
+
+class NoteFilterPage {
+  const NoteFilterPage({required this.id, required this.label});
+  final String id, label;
+}
+
+class NoteFilterSource {
+  const NoteFilterSource({
+    required this.id,
+    required this.title,
+    this.pages = const [],
+  });
+  final String id, title;
+  final List<NoteFilterPage> pages;
+}
+
+Future<void> showNativeNoteFilters({
+  required NoteFilterValues values,
+  required List<NoteFilterSource> sources,
+  required List<String> recentTags,
+  required ValueChanged<NoteFilterValues> onChanged,
+  required VoidCallback onClear,
+}) async {
+  var current = values;
+  late CNNativePanel panel;
+
+  NoteFilterSource? source() =>
+      sources.where((source) => source.id == current.reference).firstOrNull;
+
+  Map<String, Object?> choice(
+    String id,
+    String label,
+    String value,
+    Map<String, String> options,
+  ) => {
+    'type': 'choice',
+    'id': id,
+    'label': label,
+    'value': value,
+    'options': [
+      for (final entry in options.entries)
+        {'value': entry.key, 'label': entry.value},
+    ],
+  };
+
+  List<Map<String, Object?>> items() {
+    final reference = source();
+    return [
+      {'type': 'heading', 'label': '来源'},
+      choice('scope', '来源范围', current.scope, const {
+        'all': '全部',
+        'series': '当前作品',
+        'volume': '当前卷',
+        'page': '当前页',
+      }),
+      if (current.scope != 'all') ...[
+        if (sources.isNotEmpty)
+          choice('reference', '参考出处', current.reference ?? '', {
+            for (final source in sources) source.id: source.title,
+          })
+        else
+          {'label': '书库中还没有可供筛选的作品。'},
+        if (current.scope == 'page')
+          if (reference != null && reference.pages.isNotEmpty)
+            choice('page', '页面', current.page ?? '', {
+              for (final page in reference.pages) page.id: page.label,
+            })
+          else
+            {'label': '在笔记详情中选择「以此出处筛选」可指定页面。'},
+      ],
+      {'type': 'heading', 'label': '内容'},
+      choice('kind', '内容类型', current.kind, const {
+        'all': '全部类型',
+        'region': '区域摘录',
+        'pageNote': '整页笔记',
+        'bookmark': '页面书签',
+      }),
+      choice('sort', '排序', current.sort, const {
+        'updatedAt': '最近更新',
+        'createdAt': '最近创建',
+        'readingOrder': '作品内阅读顺序',
+      }),
+      {'type': 'heading', 'label': '标签'},
+      choice('tagMatch', '标签匹配方式', current.tagMatch, const {
+        'all': '同时包含所有标签',
+        'any': '包含任意标签',
+      }),
+      {'label': current.tags.isEmpty ? '未限定标签' : current.tags.join('、')},
+      {'type': 'button', 'id': 'tags', 'label': '选择筛选标签…'},
+      {'type': 'button', 'id': 'clear', 'label': '清除筛选'},
+    ];
+  }
+
+  panel = CNNativePanel(
+    title: '筛选笔记',
+    items: items(),
+    onAction: (id, value) async {
+      if (id == 'clear') {
+        current = NoteFilterValues(
+          reference: current.reference,
+          page: current.page,
+        );
+        onClear();
+        await panel.update(items());
+        return;
+      }
+      if (id == 'tags') {
+        final result = await CNNativeForms.show(
+          title: '筛选标签',
+          message: '输入标签，用逗号分隔。清空后查看全部标签。',
+          submit: '应用筛选',
+          inlineTitle: true,
+          fields: [_tagField(current.tags.join(', '), recentTags)],
+        );
+        if (result == null) return;
+        current = NoteFilterValues(
+          scope: current.scope,
+          kind: current.kind,
+          sort: current.sort,
+          tagMatch: current.tagMatch,
+          reference: current.reference,
+          page: current.page,
+          tags: parseNoteTags(result['tags'] as String? ?? ''),
+        );
+      } else {
+        if (value is! String) return;
+        var reference = current.reference;
+        var page = current.page;
+        if (id == 'reference') {
+          final selected = sources
+              .where((source) => source.id == value)
+              .firstOrNull;
+          if (selected == null) return;
+          reference = selected.id;
+          // Page identities belong to their source. Never retain a page from
+          // another volume when the reference changes.
+          page = selected.pages.firstOrNull?.id;
+        } else if (id == 'scope' && reference == null && sources.isNotEmpty) {
+          reference = sources.first.id;
+          page = sources.first.pages.firstOrNull?.id;
+        }
+        current = NoteFilterValues(
+          scope: id == 'scope' ? value : current.scope,
+          kind: id == 'kind' ? value : current.kind,
+          sort: id == 'sort' ? value : current.sort,
+          tagMatch: id == 'tagMatch' ? value : current.tagMatch,
+          reference: reference,
+          page: id == 'page' ? value : page,
+          tags: current.tags,
+        );
+      }
+      onChanged(current);
+      await panel.update(items());
+    },
+  );
+  await panel.show();
+}
+
+Future<List<String>?> showNativeBatchNoteTags({
+  required NoteTagOperation operation,
+  required int count,
+  required List<String> recentTags,
+}) async {
+  final label = switch (operation) {
+    NoteTagOperation.add => '添加标签',
+    NoteTagOperation.remove => '移除标签',
+    NoteTagOperation.replace => '替换全部标签',
+  };
+  final explanation = switch (operation) {
+    NoteTagOperation.add => '原有标签会保留，只添加下方标签。',
+    NoteTagOperation.remove => '只移除下方标签，其他标签会保留。',
+    NoteTagOperation.replace => '原有全部标签会被替换；留空将清空标签。',
+  };
+  final result = await CNNativeForms.show(
+    title: label,
+    message: '已选 $count 则笔记。$explanation',
+    submit: label,
+    destructive: operation == NoteTagOperation.replace,
+    inlineTitle: true,
+    fields: [_tagField('', recentTags)],
+  );
+  return result == null ? null : parseNoteTags(result['tags'] as String? ?? '');
+}
+
+Map<String, Object?> _tagField(String value, List<String> suggestions) => {
+  'id': 'tags',
+  'type': 'tags',
+  'label': '标签',
+  'value': value,
+  'placeholder': '输入标签，用逗号分隔',
+  'suggestions': suggestions,
+};

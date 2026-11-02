@@ -151,7 +151,13 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
                             final (note, page) = notes[index];
                             return ListTile(
                               title: Text(
-                                note.body,
+                                note.body.isNotEmpty
+                                    ? note.body
+                                    : switch (note.kind) {
+                                        AnnotationKind.region => '画面收藏',
+                                        AnnotationKind.pageNote => '整页笔记',
+                                        AnnotationKind.bookmark => '页面书签',
+                                      },
                                 maxLines: 3,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontSize: 13),

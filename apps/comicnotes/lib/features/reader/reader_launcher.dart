@@ -1,7 +1,8 @@
 import '../notes/note_attachments.dart';
 import '../notes/note_export_service.dart';
-import 'package:flutter/services.dart';
-import 'package:comicnotes_design/comicnotes_design.dart';
+import 'dart:typed_data';
+import 'package:comicnotes_application/comicnotes_application.dart';
+import '../notes/note_editor.dart';
 import 'package:flutter/material.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -31,10 +32,22 @@ class ReaderLauncher {
     bool Function()? isCurrent,
     ValueChanged<bool>? onLoading,
     Annotation? targetAnnotation,
+    PageId? targetPageId,
+    bool lookupOnly = false,
   }) async {
     bool active() => context.mounted && (isCurrent?.call() ?? true);
     final entry = catalog.entries.where((e) => e.document.id == id).firstOrNull;
-    if (entry == null) return;
+    if (entry == null) {
+      if (active() && (targetPageId != null || targetAnnotation != null)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('这则摘录对应的漫画不在当前资料库中。已保存的摘录仍可在 Eagle 查看。'),
+          ),
+        );
+      }
+      return;
+    }
+    var recordProgress = !lookupOnly;
     final siblings =
         catalog.entries.where((e) => e.series.id == entry.series.id).toList()
           ..sort((a, b) {
@@ -86,6 +99,12 @@ class ReaderLauncher {
     }
 
     try {
+      if (targetAnnotation != null &&
+          (targetAnnotation.documentId != id ||
+              (targetPageId != null &&
+                  targetAnnotation.pageId != targetPageId))) {
+        throw const ReaderSourceUnavailable('摘录的文档或页面标识不匹配，未打开其他页面。');
+      }
       document = await openDocument(id);
       finishLoading();
       if (!active()) return;
@@ -97,12 +116,19 @@ class ReaderLauncher {
       final stableIndex = document.documentPages.indexWhere(
         (p) => p.id == entry.progress?.pageId,
       );
+      final targetIndex = targetPageId == null
+          ? null
+          : document.documentPages.indexWhere((p) => p.id == targetPageId);
+      if (targetIndex != null && targetIndex < 0) {
+        throw const ReaderSourceUnavailable('摘录对应的稳定页面已不可用，未跳到其他页。请检查原文件版本。');
+      }
       final page =
-          (targetAnnotation != null
-                  ? notePageIndex(document, targetAnnotation)
-                  : stableIndex >= 0
-                  ? stableIndex
-                  : entry.progress?.pageIndex ?? 0)
+          (targetIndex ??
+                  (targetAnnotation != null
+                      ? notePageIndex(document, targetAnnotation)
+                      : stableIndex >= 0
+                      ? stableIndex
+                      : entry.progress?.pageIndex ?? 0))
               .clamp(0, document.pageCount - 1)
               .toInt();
       final opened = document;
@@ -137,7 +163,8 @@ class ReaderLauncher {
           annotations.add(annotation);
         }
       }
-      if (entry.progress case final progress? when progress.pageId == null) {
+      if (entry.progress case final progress?
+          when progress.pageId == null && recordProgress) {
         catalog.updateProgress(
           DocumentProgress(
             documentId: progress.documentId,
@@ -148,6 +175,21 @@ class ReaderLauncher {
           ),
         );
       }
+      final editorKey = GlobalKey<NoteComposerState>();
+      Future<void> saveAnnotation(Annotation note) =>
+          _saveAnnotation(entry, note, opened);
+      void saveProgress(int pageIndex) {
+        if (!recordProgress) return;
+        catalog.updateProgress(
+          DocumentProgress(
+            documentId: entry.document.id,
+            pageId: opened.pageAt(pageIndex).id,
+            pageIndex: pageIndex,
+            updatedAt: DateTime.now().toUtc(),
+          ),
+        );
+      }
+
       nextDocument = await Navigator.of(context).push<DocumentId>(
         MaterialPageRoute<DocumentId>(
           builder: (readerContext) {
@@ -190,34 +232,48 @@ class ReaderLauncher {
               title: entry.series.title,
               subtitle: entry.publication.title,
               initialPage: page,
-              annotations: annotations,
-              onRegionCreated: (pageIndex, pageId, region) => _createAnnotation(
-                context,
-                entry,
-                pageIndex,
-                pageId,
-                region,
-                opened,
-              ),
-              onPageChanged: (pageIndex) {
-                catalog.updateProgress(
-                  DocumentProgress(
-                    documentId: entry.document.id,
-                    pageId: opened.pageAt(pageIndex).id,
-                    pageIndex: pageIndex,
-                    updatedAt: DateTime.now().toUtc(),
-                  ),
-                );
+              sourceAnnotation: targetAnnotation,
+              lookupOnly: lookupOnly,
+              onContinueReading: (pageIndex) {
+                recordProgress = true;
+                saveProgress(pageIndex);
               },
+              annotations: annotations,
+              createAnnotation: (pageIndex, pageId, region, kind) =>
+                  _createAnnotation(entry, pageIndex, pageId, region, kind),
+              onSaveAnnotation: saveAnnotation,
+              confirmDiscardAnnotation: () async =>
+                  await editorKey.currentState?.confirmDiscard() ?? true,
+              annotationEditorBuilder: (context, note, onCancel, onSaved) =>
+                  NoteComposer(
+                    key: editorKey,
+                    note: note,
+                    onSave: saveAnnotation,
+                    onCancel: onCancel,
+                    onSaved: onSaved,
+                    recentTags: annotationStore.recentTags(),
+                    source:
+                        '${entry.series.title} · ${entry.publication.title} · 第 ${note.pageIndex! + 1} 页',
+                    preview: note.kind == AnnotationKind.bookmark
+                        ? null
+                        : _AnnotationPreview(note: note, document: opened),
+                  ),
+              onPageChanged: saveProgress,
             );
           },
         ),
       );
     } catch (error) {
       if (context.mounted && active()) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(sourceMessage(error))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              error is ReaderSourceUnavailable
+                  ? error.message
+                  : sourceMessage(error),
+            ),
+          ),
+        );
       }
     } finally {
       finishLoading();
@@ -233,121 +289,110 @@ class ReaderLauncher {
         nextDocument,
         isCurrent: isCurrent,
         onLoading: onLoading,
+        lookupOnly: !recordProgress,
       );
     }
   }
 
-  Future<Annotation?> _createAnnotation(
-    BuildContext context,
+  Annotation _createAnnotation(
     LibraryEntry entry,
     int pageIndex,
     PageId pageId,
-    NormalizedRect region,
-    ComicDocument document,
-  ) async {
-    final pendingBody = CNNativeGlass.available
-        ? const MethodChannel('comicnotes/note-editor').invokeMethod<String>(
-            'create',
-            {'title': entry.series.title, 'page': pageIndex + 1},
-          )
-        : showDialog<String>(
-            context: context,
-            builder: (context) => const _AnnotationBodyDialog(),
-          );
-    final body = await pendingBody;
-    if (body == null || body.trim().isEmpty) return null;
+    NormalizedRect? region,
+    AnnotationKind kind,
+  ) {
     final now = DateTime.now().toUtc();
-    final annotation = Annotation(
+    return Annotation(
       id: 'annotation-${now.microsecondsSinceEpoch}',
       documentId: entry.document.id,
       pageId: pageId,
       publicationId: entry.publication.id,
       pageIndex: pageIndex,
-      kind: AnnotationKind.region,
-      body: body.trim(),
+      kind: kind,
+      body: '',
       region: region,
       createdAt: now,
       updatedAt: now,
     );
-    try {
-      if (attachments != null) {
-        await attachments!.save(
-          annotation,
-          ResolvedAnnotationImage(
-            bytes: await document.readPage(pageIndex),
-            quality: entry.document.format == DocumentFormat.pdf
-                ? AnnotationImageQuality.displayCache
-                : AnnotationImageQuality.original,
-            warning: entry.document.format == DocumentFormat.pdf
-                ? '图片来自 PDF 页面渲染'
-                : null,
-            provenance: {
-              'seriesTitle': entry.series.title,
-              'publicationTitle': entry.publication.title,
-              'fingerprint': document.fingerprint,
-              'pageIndex': pageIndex,
+  }
+
+  Future<void> _saveAnnotation(
+    LibraryEntry entry,
+    Annotation note,
+    ComicDocument document,
+  ) async {
+    await NoteService(annotationStore).save(
+      note,
+      prepareAttachment:
+          attachments == null || note.kind == AnnotationKind.bookmark
+          ? null
+          : (note) async {
+              await attachments!.save(
+                note,
+                ResolvedAnnotationImage(
+                  bytes: await document.readPage(note.pageIndex!),
+                  quality: entry.document.format == DocumentFormat.pdf
+                      ? AnnotationImageQuality.displayCache
+                      : AnnotationImageQuality.original,
+                  warning: entry.document.format == DocumentFormat.pdf
+                      ? '图片来自 PDF 页面渲染'
+                      : null,
+                  provenance: {
+                    'seriesTitle': entry.series.title,
+                    'publicationTitle': entry.publication.title,
+                    'fingerprint': document.fingerprint,
+                    'pageIndex': note.pageIndex,
+                  },
+                ),
+              );
             },
-          ),
-        );
-      }
-      annotationStore.save(annotation);
-      return annotation;
-    } catch (_) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('笔记未保存：无法保存图片或笔记，请检查存储空间后重试。')),
-        );
-      }
-      return null;
-    }
+    );
   }
 }
 
-class _AnnotationBodyDialog extends StatefulWidget {
-  const _AnnotationBodyDialog();
-
-  @override
-  State<_AnnotationBodyDialog> createState() => _AnnotationBodyDialogState();
+class ReaderSourceUnavailable implements Exception {
+  const ReaderSourceUnavailable(this.message);
+  final String message;
 }
 
-class _AnnotationBodyDialogState extends State<_AnnotationBodyDialog> {
-  final _body = TextEditingController();
+class _AnnotationPreview extends StatefulWidget {
+  const _AnnotationPreview({required this.note, required this.document});
+  final Annotation note;
+  final ComicDocument document;
 
   @override
-  void dispose() {
-    _body.dispose();
-    super.dispose();
-  }
+  State<_AnnotationPreview> createState() => _AnnotationPreviewState();
+}
+
+class _AnnotationPreviewState extends State<_AnnotationPreview> {
+  late final Future<Uint8List> _image = _load();
+
+  Future<Uint8List> _load() async => cropAnnotationImage(
+    widget.note,
+    ResolvedAnnotationImage(
+      bytes: await widget.document.readPage(widget.note.pageIndex!),
+      quality: AnnotationImageQuality.original,
+    ),
+  );
 
   @override
-  Widget build(BuildContext context) => CNDialog(
-    title: const Text(
-      '添加笔记',
-      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+  Widget build(BuildContext context) => SizedBox(
+    height: 180,
+    width: double.infinity,
+    child: FutureBuilder<Uint8List>(
+      future: _image,
+      builder: (context, snapshot) {
+        if (snapshot.hasData) {
+          return Image.memory(
+            snapshot.data!,
+            fit: BoxFit.contain,
+            cacheWidth: 720,
+          );
+        }
+        return Center(
+          child: Text(snapshot.hasError ? '选区预览暂不可用，仍可重试保存' : '正在加载选区…'),
+        );
+      },
     ),
-    content: SizedBox(
-      width: 420,
-      child: TextField(
-        controller: _body,
-        onChanged: (_) => setState(() {}),
-        autofocus: true,
-        style: const TextStyle(fontSize: 14, height: 1.5),
-        minLines: 4,
-        maxLines: 8,
-        decoration: const InputDecoration(hintText: '记录你对这一区域的想法'),
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
-      ),
-      FilledButton(
-        onPressed: _body.text.trim().isEmpty
-            ? null
-            : () => Navigator.pop(context, _body.text),
-        child: const Text('保存笔记'),
-      ),
-    ],
   );
 }

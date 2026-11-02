@@ -4,6 +4,34 @@ import Security
 import PDFKit
 import AuthenticationServices
 
+// Full-resolution excerpt images for paste targets such as Notes and Eagle.
+// Prepare every representation before replacing any existing pasteboard data.
+private enum ManjianImageClipboard {
+  enum Failure: Error {
+    case invalidImage, encodingFailed, writeFailed
+    var code: String { self == .invalidImage ? "invalid_image" : "clipboard_failed" }
+    var message: String {
+      switch self {
+      case .invalidImage: return "笔记图片无法解码"
+      case .encodingFailed: return "无法准备笔记图片"
+      case .writeFailed: return "无法写入系统剪贴板，请重试"
+      }
+    }
+  }
+
+  static func write(_ png: Data, to pasteboard: NSPasteboard = .general) throws {
+    let signature: [UInt8] = [137, 80, 78, 71, 13, 10, 26, 10]
+    guard png.starts(with: signature), let bitmap = NSBitmapImageRep(data: png),
+          bitmap.pixelsWide > 0, bitmap.pixelsHigh > 0 else { throw Failure.invalidImage }
+    guard let encodedPNG = bitmap.representation(using: .png, properties: [:]),
+          let tiff = bitmap.representation(using: .tiff, properties: [:]) else { throw Failure.encodingFailed }
+    let item = NSPasteboardItem()
+    guard item.setData(encodedPNG, forType: .png), item.setData(tiff, forType: .tiff) else { throw Failure.encodingFailed }
+    pasteboard.clearContents()
+    guard pasteboard.writeObjects([item]) else { throw Failure.writeFailed }
+  }
+}
+
 class MainFlutterWindow: NSWindow, ASWebAuthenticationPresentationContextProviding {
   private var authorizationSession: ASWebAuthenticationSession?
   private var authorizationGeneration = UUID()
@@ -17,12 +45,35 @@ class MainFlutterWindow: NSWindow, ASWebAuthenticationPresentationContextProvidi
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    let sourceLinksChannel = FlutterMethodChannel(name: "comicnotes/source-links", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    AppDelegate.sourceLinks.bind { url in sourceLinksChannel.invokeMethod("open", arguments: url) }
+    sourceLinksChannel.setMethodCallHandler { call, result in
+      if call.method == "ready" { result(AppDelegate.sourceLinks.ready()) }
+      else if call.method == "pause" { AppDelegate.sourceLinks.pause(); result(nil) }
+      else { result(FlutterMethodNotImplemented) }
+    }
     let glassRegistrar = flutterViewController.registrar(forPlugin: "ManjianNativeGlass")
     glassRegistrar.register(ManjianGlassFactory(messenger: glassRegistrar.messenger), withId: "comicnotes/native-glass")
     let glassChannel = FlutterMethodChannel(name: "comicnotes/native-glass", binaryMessenger: glassRegistrar.messenger)
     glassChannel.setMethodCallHandler { call, result in
       if call.method == "available" { if #available(macOS 26.0, *) { result(true) } else { result(false) } }
       else { result(FlutterMethodNotImplemented) }
+    }
+
+    let imageClipboardChannel = FlutterMethodChannel(name: "comicnotes/image-clipboard", binaryMessenger: glassRegistrar.messenger)
+    imageClipboardChannel.setMethodCallHandler { call, result in
+      guard call.method == "writeImage" else { result(FlutterMethodNotImplemented); return }
+      guard let args = call.arguments as? [String: Any], let png = args["png"] as? FlutterStandardTypedData else {
+        result(FlutterError(code: "invalid_image", message: "笔记图片为空", details: nil)); return
+      }
+      do {
+        try ManjianImageClipboard.write(png.data)
+        result(nil)
+      } catch let error as ManjianImageClipboard.Failure {
+        result(FlutterError(code: error.code, message: error.message, details: nil))
+      } catch {
+        result(FlutterError(code: "clipboard_failed", message: "无法复制笔记图片，请重试", details: nil))
+      }
     }
 
     let panelChannel = FlutterMethodChannel(name: "comicnotes/panel", binaryMessenger: glassRegistrar.messenger)
@@ -420,7 +471,31 @@ private final class ManjianGlassView: NSView {
       let label = item["label"] as? String ?? ""
       let kind = item["kind"] as? String ?? ""
       let view: NSView
-      if kind == "label" {
+      if kind == "menu", item["presentation"] as? String == "popup" {
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        popup.font = .systemFont(ofSize: 13)
+        popup.menu?.autoenablesItems = false
+        popup.identifier = NSUserInterfaceItemIdentifier(id)
+        popup.setAccessibilityLabel(label)
+        popup.toolTip = label
+        popup.isEnabled = item["enabled"] as? Bool ?? true
+        popup.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        popup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        popup.cell?.lineBreakMode = .byTruncatingMiddle
+        for option in item["options"] as? [[String:Any]] ?? [] {
+          // Adding by title removes an existing equal title. Source labels can
+          // repeat across files, so keep each stable option identity in NSMenu.
+          let entry = NSMenuItem(title: option["label"] as? String ?? "", action: nil, keyEquivalent: "")
+          entry.representedObject = option["id"]
+          entry.isEnabled = option["enabled"] as? Bool ?? true
+          popup.menu?.addItem(entry)
+          if option["checked"] as? Bool == true { popup.select(entry) }
+        }
+        popup.target = self
+        popup.action = #selector(choosePopup(_:))
+        popup.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        view = popup
+      } else if kind == "label" {
         let field = NSTextField(labelWithString: label)
         field.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         field.alignment = .center
@@ -475,6 +550,7 @@ private final class ManjianGlassView: NSView {
     else { channel.invokeMethod("action", arguments: ["id":id]) }
   }
   @objc func choose(_ sender: NSMenuItem) { channel.invokeMethod("action", arguments: ["id":sender.representedObject as? String ?? ""]) }
+  @objc func choosePopup(_ sender: NSPopUpButton) { channel.invokeMethod("action", arguments: ["id":sender.selectedItem?.representedObject as? String ?? ""]) }
   @objc func slide(_ sender: NSSlider) { channel.invokeMethod("action", arguments: ["id":sender.identifier!.rawValue,"value":sender.doubleValue]) }
 }
 
@@ -656,6 +732,20 @@ private final class ManjianNoteEditor: NSObject, NSTextViewDelegate {
 }
 
 
+private final class ManjianTagTokenCompletions: NSObject, NSTokenFieldDelegate {
+  let suggestions: [String]
+  init(suggestions: [String]) { self.suggestions = suggestions }
+
+  func tokenField(_ tokenField: NSTokenField, completionsForSubstring substring: String,
+                  indexOfToken tokenIndex: Int, indexOfSelectedItem selectedIndex: UnsafeMutablePointer<Int>?) -> [Any]? {
+    selectedIndex?.pointee = -1
+    let selected = tokenField.objectValue as? [String] ?? []
+    return Array(suggestions.filter {
+      !selected.contains($0) && $0.localizedCaseInsensitiveContains(substring)
+    }.prefix(12))
+  }
+}
+
 /// Native AppKit sheets keep system typography, focus, menus and button behavior.
 private func showManjianForm(window: NSWindow, args: [String:Any], result: @escaping FlutterResult) {
   let alert = NSAlert()
@@ -700,8 +790,9 @@ private func showManjianForm(window: NSWindow, args: [String:Any], result: @esca
       if let options = field["options"] as? [[String:String]] {
         let popup = NSPopUpButton(frame: .zero, pullsDown: false)
         for option in options {
-          popup.addItem(withTitle: option["label"] ?? "")
-          popup.lastItem?.representedObject = option["value"] ?? ""
+          let entry = NSMenuItem(title: option["label"] ?? "", action: nil, keyEquivalent: "")
+          entry.representedObject = option["value"] ?? ""
+          popup.menu?.addItem(entry)
         }
         if let index = options.firstIndex(where: { $0["value"] == value }) { popup.selectItem(at: index) }
         popup.widthAnchor.constraint(equalToConstant: 360).isActive = true
@@ -709,6 +800,28 @@ private func showManjianForm(window: NSWindow, args: [String:Any], result: @esca
         readers[id] = { popup.selectedItem?.representedObject as? String ?? "" }
         firstResponder = firstResponder ?? popup
         height += 36
+      } else if field["type"] as? String == "tags" {
+        let input = NSTokenField(frame: .zero)
+        input.font = .systemFont(ofSize: 13)
+        input.tokenStyle = .rounded
+        input.tokenizingCharacterSet = CharacterSet(charactersIn: ",，\n")
+        input.objectValue = value.components(separatedBy: input.tokenizingCharacterSet)
+          .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        input.placeholderString = field["placeholder"] as? String
+        input.setAccessibilityLabel(field["label"] as? String)
+        input.cell?.wraps = true
+        input.widthAnchor.constraint(equalToConstant: 360).isActive = true
+        input.heightAnchor.constraint(equalToConstant: 54).isActive = true
+        let completions = ManjianTagTokenCompletions(suggestions: field["suggestions"] as? [String] ?? [])
+        input.delegate = completions
+        form.addArrangedSubview(input)
+        readers[id] = { [completions] in
+          withExtendedLifetime(completions) {
+            (input.objectValue as? [String])?.joined(separator: ", ") ?? input.stringValue
+          }
+        }
+        firstResponder = firstResponder ?? input
+        height += 64
       } else if field["multiline"] as? Bool == true {
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 360, height: 130))
         scroll.hasVerticalScroller = true
@@ -750,6 +863,8 @@ private func showManjianForm(window: NSWindow, args: [String:Any], result: @esca
   func present() {
     alert.beginSheetModal(for: window) { response in
       guard response == .alertFirstButtonReturn else { result(nil); return }
+      // Commit a token still being edited before reading the represented tags.
+      alert.window.makeFirstResponder(nil)
       let values = readers.mapValues { $0().trimmingCharacters(in: .whitespacesAndNewlines) }
       for field in fields {
         guard let id = field["id"] as? String else { continue }
@@ -892,13 +1007,22 @@ private final class ManjianLivePanel: NSObject {
       } else if kind == "choice" {
         let row = NSStackView()
         row.orientation = .horizontal
+        row.alignment = .centerY
+        row.distribution = .fill
         row.spacing = 12
         let label = NSTextField(labelWithString: title)
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
         let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        popup.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        popup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        popup.cell?.lineBreakMode = .byTruncatingMiddle
+        popup.widthAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
         for choice in item["options"] as? [[String:String]] ?? [] {
-          popup.addItem(withTitle: choice["label"] ?? "")
-          popup.lastItem?.representedObject = choice["value"] ?? ""
-          if choice["value"] == item["value"] as? String { popup.select(popup.lastItem) }
+          let entry = NSMenuItem(title: choice["label"] ?? "", action: nil, keyEquivalent: "")
+          entry.representedObject = choice["value"] ?? ""
+          popup.menu?.addItem(entry)
+          if choice["value"] == item["value"] as? String { popup.select(entry) }
         }
         popup.identifier = NSUserInterfaceItemIdentifier(id)
         popup.target = self

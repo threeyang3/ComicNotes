@@ -8,6 +8,8 @@ environment:
 
 dependencies:
   crypto: ^3.0.3
+  comicnotes_annotations:
+    path: ../comicnotes_annotations
   comicnotes_core:
     path: ../comicnotes_core
   comicnotes_documents:

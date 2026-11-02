@@ -1,0 +1,245 @@
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:sqlite3/sqlite3.dart';
+import 'package:test/test.dart';
+
+Annotation note(
+  String id, {
+  String document = 'doc-1',
+  String page = 'page-1',
+  int? pageIndex = 1,
+  AnnotationKind kind = AnnotationKind.region,
+  String body = '',
+  List<String> tags = const [],
+  int created = 1,
+  int updated = 1,
+  double top = .2,
+  double left = .1,
+}) => Annotation(
+  id: id,
+  documentId: document,
+  pageId: page,
+  pageIndex: pageIndex,
+  kind: kind,
+  body: body,
+  tags: tags,
+  region: kind == AnnotationKind.region
+      ? NormalizedRect(left, top, .9, .9)
+      : null,
+  createdAt: DateTime.utc(2026, 11, 2, created),
+  updatedAt: DateTime.utc(2026, 11, 2, updated),
+);
+
+List<String> ids(List<Annotation> notes) =>
+    notes.map((n) => n.id.value).toList();
+
+void main() {
+  for (final sqlite in [false, true]) {
+    group(sqlite ? 'SQLite workspace query' : 'Memory workspace query', () {
+      late AnnotationStore store;
+      Database? database;
+      setUp(() {
+        if (sqlite) {
+          database = sqlite3.openInMemory();
+          store = SqliteAnnotationStore(database!);
+        } else {
+          store = MemoryAnnotationStore();
+        }
+        store.saveAll([
+          note('a', body: 'Smile', tags: ['表情', '心动'], updated: 2),
+          note('b', page: 'page-2', pageIndex: 2, tags: ['表情'], created: 2),
+          note(
+            'c',
+            document: 'doc-2',
+            tags: ['心动'],
+            kind: AnnotationKind.bookmark,
+            updated: 3,
+          ),
+          note(
+            'd',
+            document: 'doc-2',
+            body: '構圖',
+            tags: ['构图'],
+            kind: AnnotationKind.pageNote,
+            created: 3,
+            updated: 4,
+          ),
+        ]);
+      });
+      tearDown(() => database?.dispose());
+
+      test('scope, page, kind and all tags combine before pagination', () {
+        final query = AnnotationQuery(
+          documentIds: [const DocumentId('doc-1')],
+          pageId: const PageId('page-1'),
+          kinds: [AnnotationKind.region],
+          tags: ['表情', '心动'],
+          limit: 1,
+        );
+        expect(ids(store.query(query)), ['a']);
+        expect(store.count(query), 1);
+        expect(store.query(AnnotationQuery(documentIds: [])), isEmpty);
+        expect(store.count(AnnotationQuery(annotationIds: [])), 0);
+        expect(
+          ids(
+            store.query(
+              AnnotationQuery(annotationIds: [const AnnotationId('d')]),
+            ),
+          ),
+          ['d'],
+        );
+      });
+
+      test('all and any tag modes differ without duplicates', () {
+        expect(ids(store.query(AnnotationQuery(tags: ['表情', '心动']))), ['a']);
+        expect(
+          ids(
+            store.query(
+              AnnotationQuery(
+                tags: ['表情', '心动'],
+                tagMatch: AnnotationTagMatch.any,
+              ),
+            ),
+          ),
+          ['c', 'a', 'b'],
+        );
+      });
+
+      test('text searches bodies and tags or catalog source title matches', () {
+        expect(ids(store.query(AnnotationQuery(text: 'SMILE'))), ['a']);
+        expect(ids(store.query(AnnotationQuery(text: '构图'))), ['d']);
+        expect(
+          ids(
+            store.query(
+              AnnotationQuery(
+                text: 'smile',
+                sourceMatchDocumentIds: [const DocumentId('doc-2')],
+              ),
+            ),
+          ),
+          ['d', 'c', 'a'],
+        );
+        expect(ids(store.query(AnnotationQuery(text: '%_'))), isEmpty);
+      });
+
+      test('stable paging and count apply the same filters', () {
+        final first = AnnotationQuery(limit: 2);
+        final second = AnnotationQuery(offset: 2, limit: 2);
+        expect(ids(store.query(first)), ['d', 'c']);
+        expect(ids(store.query(second)), ['a', 'b']);
+        expect(store.count(second), 4);
+        expect(
+          ids(store.query(AnnotationQuery(sort: AnnotationSort.createdAt))),
+          ['d', 'b', 'a', 'c'],
+        );
+      });
+
+      test(
+        'timestamp ordering keeps microseconds across ISO precision changes',
+        () {
+          final older = note('older');
+          final newer = Annotation.fromJson({
+            ...note('newer').toJson(),
+            'updatedAt': older.updatedAt
+                .add(const Duration(microseconds: 1))
+                .toIso8601String(),
+          });
+          store.saveAll([older, newer]);
+          final query = AnnotationQuery(annotationIds: [older.id, newer.id]);
+          expect(ids(store.query(query)), ['newer', 'older']);
+        },
+      );
+
+      test('reading order follows volume then page and selection position', () {
+        store.saveAll([
+          note('e', pageIndex: 1, top: .1, left: .3),
+          note('f', pageIndex: 1, top: .1, left: .2),
+          note('g', pageIndex: null),
+        ]);
+        final query = AnnotationQuery(
+          documentOrder: [const DocumentId('doc-2'), const DocumentId('doc-1')],
+          sort: AnnotationSort.readingOrder,
+        );
+        expect(ids(store.query(query)), ['c', 'd', 'f', 'e', 'a', 'b', 'g']);
+      });
+
+      test('recent tags are distinct and limited by most recent note edit', () {
+        expect(store.recentTags(limit: 2), ['构图', '心动']);
+        expect(store.recentTags(limit: 0), isEmpty);
+        store.delete('d');
+        expect(store.recentTags(), ['心动', '表情']);
+      });
+
+      test('lazy batch failure cannot partially save earlier elements', () {
+        Iterable<Annotation> failing() sync* {
+          yield note('new');
+          throw StateError('validation failed');
+        }
+
+        expect(() => store.saveAll(failing()), throwsStateError);
+        expect(store.count(AnnotationQuery()), 4);
+      });
+    });
+  }
+
+  test('SQLite failed write rolls back annotations and tag index together', () {
+    final database = sqlite3.openInMemory();
+    addTearDown(database.dispose);
+    final store = SqliteAnnotationStore(database);
+    final original = note('a', body: 'original', tags: ['old']);
+    store.save(original);
+    database.execute(
+      '''CREATE TRIGGER reject_tag BEFORE INSERT ON annotation_tags
+      WHEN NEW.tag = 'reject' BEGIN SELECT RAISE(ABORT, 'test failure'); END''',
+    );
+    expect(
+      () => store.saveAll([
+        note('a', body: 'edited', tags: ['new']),
+        note('b', tags: ['reject']),
+      ]),
+      throwsA(isA<SqliteException>()),
+    );
+    expect(store.forDocument('doc-1').single.toJson(), original.toJson());
+    expect(ids(store.query(AnnotationQuery(tags: ['old']))), ['a']);
+    expect(store.query(AnnotationQuery(tags: ['new'])), isEmpty);
+  });
+
+  test(
+    'SQLite repairs missing legacy tag relations once without editing content',
+    () {
+      final database = sqlite3.openInMemory();
+      addTearDown(database.dispose);
+      final initial = SqliteAnnotationStore(database);
+      final old = note('old', body: 'legacy note', tags: ['表情', '心动']);
+      final partial = note('partial', tags: ['构图', '伏笔']);
+      initial.saveAll([old, partial]);
+      database.execute('DELETE FROM annotation_tags WHERE annotation_id = ?', [
+        'old',
+      ]);
+      database.execute(
+        'DELETE FROM annotation_tags WHERE annotation_id = ? AND tag = ?',
+        ['partial', '伏笔'],
+      );
+
+      final repaired = SqliteAnnotationStore(database);
+      expect(ids(repaired.query(AnnotationQuery(tags: ['表情', '心动']))), ['old']);
+      expect(ids(repaired.query(AnnotationQuery(tags: ['构图', '伏笔']))), [
+        'partial',
+      ]);
+      expect(repaired.recentTags().toSet(), {'表情', '心动', '构图', '伏笔'});
+      expect(repaired.forDocument('doc-1').map((n) => n.toJson()).toList(), [
+        old.toJson(),
+        partial.toJson(),
+      ]);
+      final changes = database
+          .select('SELECT total_changes() AS changes')
+          .single['changes'];
+      SqliteAnnotationStore(database);
+      expect(
+        database.select('SELECT total_changes() AS changes').single['changes'],
+        changes,
+      );
+    },
+  );
+}

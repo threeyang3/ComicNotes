@@ -65,6 +65,7 @@ abstract final class CNNativeGlass {
       return {
         CupertinoIcons.chevron_left: 'chevron.left',
         CupertinoIcons.chevron_right: 'chevron.right',
+        CupertinoIcons.chevron_down: 'chevron.down',
         CupertinoIcons.sort_down: 'line.3.horizontal.decrease',
         CupertinoIcons.arrow_up_arrow_down: 'arrow.up.arrow.down',
         CupertinoIcons.slider_horizontal_3: 'slider.horizontal.3',
@@ -73,6 +74,7 @@ abstract final class CNNativeGlass {
         CupertinoIcons.collections: 'rectangle.stack',
         CupertinoIcons.plus: 'plus',
         CupertinoIcons.square_arrow_down: 'square.and.arrow.down',
+        CupertinoIcons.square_arrow_up: 'square.and.arrow.up',
         CupertinoIcons.book: 'book',
         CupertinoIcons.arrow_up_left_arrow_down_right:
             'arrow.up.left.and.arrow.down.right',

@@ -301,7 +301,7 @@ void main() {
         catalog.entries.single.progress!.pageId,
         entry.documentPages[1].id,
       );
-      await tester.tap(find.byTooltip('选择区域添加批注'));
+      await tester.tap(find.byTooltip('画面笔记'));
       await tester.pumpAndSettle();
       await pumpReal(tester);
       final canvas = find.byType(AnnotationCanvas).hitTestable().first;
@@ -318,10 +318,17 @@ void main() {
       );
       await gesture.up();
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).last, 'Remote note');
+      await tester.enterText(
+        find.byKey(const ValueKey('note-body')),
+        'Remote note',
+      );
+      await tester.enterText(find.byKey(const ValueKey('note-tags')), '远程, 构图');
       await tester.pump();
-      await tester.tap(find.text('保存笔记'));
-      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        await tester.tap(find.widgetWithText(FilledButton, '保存'));
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      });
+      await pumpReal(tester);
       expect(
         SqliteAnnotationStore(db).forDocument(entry.document.id),
         hasLength(1),
@@ -356,6 +363,10 @@ void main() {
       expect(
         SqliteAnnotationStore(db).forDocument(entry.document.id).single.body,
         'Remote note',
+      );
+      expect(
+        SqliteAnnotationStore(db).forDocument(entry.document.id).single.tags,
+        ['构图', '远程'],
       );
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();

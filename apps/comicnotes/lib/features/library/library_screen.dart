@@ -7,6 +7,7 @@ import 'series_detail_header.dart';
 import 'shelf_grid.dart';
 import 'series_cover.dart';
 import 'resizable_sidebar.dart';
+import 'genre_tags_page.dart';
 import '../notes/note_attachments.dart';
 import '../sources/remote_preparation_controller.dart';
 import 'series_editor.dart';
@@ -25,6 +26,8 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import '../reader/reader_launcher.dart';
 import '../notes/notes_gallery.dart';
+import '../notes/note_source_link.dart';
+import '../notes/note_source_links.dart';
 import '../backup/backup_sheet.dart';
 import '../backup/library_backup.dart';
 import '../reader/reader_preferences_store.dart';
@@ -79,6 +82,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
   );
   String _filter = '全部';
+  final _notesKey = GlobalKey<NotesGalleryState>();
   bool _opening = false;
   bool _listView = false;
   bool _singleBooks = false;
@@ -99,6 +103,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ));
 
   static const _menu = MethodChannel('comicnotes/menu');
+  late final _sourceLinks = NoteSourceLinks(onOpen: _openSourceUrl);
+  int _sourceRequest = 0;
   @override
   void initState() {
     super.initState();
@@ -111,6 +117,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await _importCbz();
       }
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _sourceLinks.start();
+    });
   }
 
   void _refreshPreparation() {
@@ -119,6 +128,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   void dispose() {
+    _sourceLinks.dispose();
     _menu.setMethodCallHandler(null);
     widget.preparations?.removeListener(_refreshPreparation);
     widget.sources?.discovery?.removeListener(_refreshPreparation);
@@ -126,7 +136,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     super.dispose();
   }
 
-  void _selectSection(String value) {
+  void _selectSection(String value) async {
+    if (_filter == '笔记' && value != '笔记') {
+      if (!(await _notesKey.currentState?.confirmLeave() ?? true) || !mounted) {
+        return;
+      }
+    }
     // Navigation intent is synchronous; disposal happens in a later frame.
     ++_navigation;
     if (_filter == '网盘来源') widget.sources?.leave();
@@ -156,8 +171,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
             if (tag is String && tag.trim().isNotEmpty) tag.trim(),
         },
     };
-    final tags = tagsBySeries.values.expand((tags) => tags).toSet().toList()
-      ..sort();
+    final tagCounts = <String, int>{};
+    for (final seriesTags in tagsBySeries.values) {
+      for (final tag in seriesTags) {
+        tagCounts.update(tag, (count) => count + 1, ifAbsent: () => 1);
+      }
+    }
     final entries = filterLibraryEntries(
       selectedShelf == null
           ? _catalog.entries
@@ -249,7 +268,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ),
               onAdd: _addPublication,
               onImport: _importCbz,
-              tags: tags,
               shelves: _catalog.shelves,
               onCreateShelf: _createShelf,
               onRenameShelf: (shelf) async {
@@ -273,12 +291,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
           Expanded(
             child: _filter == '笔记'
                 ? NotesGallery(
+                    key: _notesKey,
                     catalog: _catalog,
                     store: widget.annotationStore,
                     attachments: _noteAttachments,
                     openDocument: widget.openDocument,
                     onRead: (entry, note) =>
                         _openEntry(entry, targetAnnotation: note),
+                  )
+                : _filter == '题材标签'
+                ? GenreTagsPage(
+                    tagCounts: tagCounts,
+                    onSelected: (tag) => _selectSection('tag:$tag'),
                   )
                 : _filter == '网盘来源' && widget.sources != null
                 ? SourcesScreen(
@@ -301,6 +325,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _LibraryHeader(
+                        onAllTags: _filter.startsWith('tag:')
+                            ? () => _selectSection('题材标签')
+                            : null,
                         title:
                             selectedShelf?.title ??
                             (_filter.startsWith('tag:')
@@ -739,6 +766,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _openEntry(
     LibraryEntry entry, {
     Annotation? targetAnnotation,
+    PageId? targetPageId,
+    bool lookupOnly = false,
   }) async {
     final navigation = ++_navigation;
     await ReaderLauncher(
@@ -751,6 +780,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       context,
       entry.document.id,
       targetAnnotation: targetAnnotation,
+      targetPageId: targetPageId,
+      lookupOnly: lookupOnly,
       isCurrent: () => mounted && navigation == _navigation,
       onLoading: (loading) {
         if (mounted && navigation == _navigation) {
@@ -759,6 +790,60 @@ class _LibraryScreenState extends State<LibraryScreen> {
       },
     );
     if (mounted) setState(() {});
+  }
+
+  Future<void> _openSourceUrl(String raw) async {
+    final request = ++_sourceRequest;
+    late NoteSourceLink link;
+    try {
+      link = NoteSourceLink.parse(raw);
+    } on FormatException {
+      _showMessage('无法打开这个来源链接。请从 Eagle 重新点击来源。');
+      return;
+    }
+    final entry = _catalog.entries
+        .where((entry) => entry.document.id == link.documentId)
+        .firstOrNull;
+    if (entry == null) {
+      _showMessage('这份原作不在当前漫笺资料库中。已导入 Eagle 的图片仍可查看。');
+      return;
+    }
+    final note = widget.annotationStore
+        .query(AnnotationQuery(annotationIds: [link.annotationId], limit: 1))
+        .firstOrNull;
+    if (note != null &&
+        (note.documentId != link.documentId || note.pageId != link.pageId)) {
+      _showMessage('来源链接与当前笔记不一致，未跳转到其他页面。');
+      return;
+    }
+    if (!(await _notesKey.currentState?.confirmLeave() ?? true) ||
+        !mounted ||
+        request != _sourceRequest) {
+      return;
+    }
+    final navigator = Navigator.of(context);
+    final homeRoute = ModalRoute.of(context);
+    if (homeRoute?.isCurrent == false) {
+      if (!await navigator.maybePop() ||
+          !mounted ||
+          request != _sourceRequest) {
+        if (mounted) _showMessage('请先保存并关闭当前编辑区，再点击来源链接。');
+        return;
+      }
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || request != _sourceRequest) return;
+      if (homeRoute?.isCurrent == false) {
+        _showMessage('请先保存并关闭当前编辑区，再点击来源链接。');
+        return;
+      }
+    }
+    if (!mounted || request != _sourceRequest) return;
+    await _openEntry(
+      entry,
+      targetAnnotation: note,
+      targetPageId: link.pageId,
+      lookupOnly: true,
+    );
   }
 
   void _showMessage(String message) {
@@ -784,7 +869,6 @@ class _LibraryRail extends StatelessWidget {
     required this.onDeleteShelf,
     required this.onRenameShelf,
     required this.onMoveShelf,
-    required this.tags,
   });
 
   final double width;
@@ -793,7 +877,6 @@ class _LibraryRail extends StatelessWidget {
   final ValueChanged<String> onSelected;
   final VoidCallback onAdd;
   final VoidCallback onImport;
-  final List<String> tags;
   final List<Shelf> shelves;
   final VoidCallback onCreateShelf;
   final ValueChanged<Shelf> onDeleteShelf, onRenameShelf;
@@ -849,54 +932,12 @@ class _LibraryRail extends StatelessWidget {
                           selected: selected == label,
                           onTap: () => onSelected(label),
                         ),
-                      ListTileTheme(
-                        minLeadingWidth: 18,
-                        horizontalTitleGap: 9,
-                        child: ExpansionTile(
-                          dense: true,
-                          minTileHeight: 32,
-                          visualDensity: const VisualDensity(vertical: -2),
-                          tilePadding: const EdgeInsets.symmetric(
-                            horizontal: CNSpace.xs,
-                          ),
-                          iconColor: CNPalette.of(context).textSecondary,
-                          collapsedIconColor: CNPalette.of(
-                            context,
-                          ).textSecondary,
-                          shape: const RoundedRectangleBorder(
-                            borderRadius: CNRadius.item,
-                          ),
-                          collapsedShape: const RoundedRectangleBorder(
-                            borderRadius: CNRadius.item,
-                          ),
-                          leading: Icon(
-                            CupertinoIcons.tag,
-                            size: 17,
-                            color: CNPalette.of(context).textSecondary,
-                          ),
-                          title: Text(
-                            '题材标签',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                          initiallyExpanded: selected.startsWith('tag:'),
-                          children: [
-                            if (tags.isEmpty)
-                              const Padding(
-                                padding: EdgeInsets.all(12),
-                                child: Text(
-                                  '匹配 Bangumi 作品后，题材标签会显示在这里。',
-                                  style: TextStyle(fontSize: 12),
-                                ),
-                              ),
-                            for (final tag in tags)
-                              CNSidebarItem(
-                                label: tag,
-                                icon: CupertinoIcons.tag,
-                                selected: selected == 'tag:$tag',
-                                onTap: () => onSelected('tag:$tag'),
-                              ),
-                          ],
-                        ),
+                      CNSidebarItem(
+                        label: '题材标签',
+                        icon: CupertinoIcons.tag,
+                        selected:
+                            selected == '题材标签' || selected.startsWith('tag:'),
+                        onTap: () => onSelected('题材标签'),
                       ),
                     ],
                   ),
@@ -1002,8 +1043,10 @@ class _LibraryHeader extends StatelessWidget {
     required this.onCoverWidth,
     required this.onAdd,
     required this.onImport,
+    this.onAllTags,
   });
   final String title;
+  final VoidCallback? onAllTags;
   final int count;
   final bool listView;
   final bool singleBooks;
@@ -1021,8 +1064,14 @@ class _LibraryHeader extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.end,
           children: [
+            if (onAllTags != null)
+              TextButton.icon(
+                onPressed: onAllTags,
+                icon: const Icon(CupertinoIcons.chevron_left, size: 13),
+                label: const Text('全部题材标签'),
+              ),
+            const Spacer(),
             CNGlass(
               radius: 20,
               child: Row(
