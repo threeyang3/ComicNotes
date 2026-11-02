@@ -83,6 +83,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _listView = false;
   bool _singleBooks = false;
   _LibrarySort _sort = _LibrarySort.recentRead;
+  _VolumeSort _volumeSort = _VolumeSort.numberAscending;
   double _coverWidth = 160;
   int _navigation = 0;
   late final CoverCache? _covers =
@@ -418,6 +419,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ]),
                 builder: (context, _) => _SeriesDetailScreen(
                   discovery: widget.sources?.discovery,
+                  sort: _volumeSort,
+                  onSort: (value) => refresh(() => _volumeSort = value),
                   summary:
                       _catalog.seriesSummaries
                           .where((s) => s.series.id == summary.series.id)
@@ -1359,6 +1362,51 @@ class _PublicationList extends StatelessWidget {
   );
 }
 
+enum _VolumeSort {
+  numberAscending('卷号升序'),
+  numberDescending('卷号降序'),
+  recentRead('最近阅读'),
+  recentAdded('最近添加'),
+  filename('文件名');
+
+  const _VolumeSort(this.label);
+  final String label;
+}
+
+int _compareSeriesVolumes(_VolumeSort sort, LibraryEntry a, LibraryEntry b) {
+  final aTitle = a.document.title ?? a.publication.title;
+  final bTitle = b.document.title ?? b.publication.title;
+  final aNumber = a.publication.number ?? ImportTitle.parse(aTitle).number;
+  final bNumber = b.publication.number ?? ImportTitle.parse(bTitle).number;
+  final numberOrder = aNumber == null
+      ? (bNumber == null ? 0 : 1)
+      : bNumber == null
+      ? -1
+      : aNumber.compareTo(bNumber);
+  final titleOrder = aTitle.toLowerCase().compareTo(bTitle.toLowerCase());
+  final aRead = a.progress?.updatedAt;
+  final bRead = b.progress?.updatedAt;
+  final order = switch (sort) {
+    _VolumeSort.numberAscending => numberOrder,
+    _VolumeSort.numberDescending =>
+      aNumber == null || bNumber == null ? numberOrder : -numberOrder,
+    _VolumeSort.recentRead =>
+      aRead == null
+          ? (bRead == null ? 0 : 1)
+          : bRead == null
+          ? -1
+          : bRead.compareTo(aRead),
+    _VolumeSort.recentAdded => b.document.createdAt.compareTo(
+      a.document.createdAt,
+    ),
+    _VolumeSort.filename => titleOrder,
+  };
+  if (order != 0) return order;
+  if (numberOrder != 0) return numberOrder;
+  if (titleOrder != 0) return titleOrder;
+  return a.document.id.value.compareTo(b.document.id.value);
+}
+
 class _SeriesDetailScreen extends StatelessWidget {
   final ComicDiscovery? discovery;
   final CoverCache? covers;
@@ -1368,6 +1416,8 @@ class _SeriesDetailScreen extends StatelessWidget {
     this.covers,
     this.offline,
     required this.summary,
+    required this.sort,
+    required this.onSort,
     required this.onOpen,
     this.onContinue,
     required this.shelves,
@@ -1380,6 +1430,8 @@ class _SeriesDetailScreen extends StatelessWidget {
   });
 
   final SeriesSummary summary;
+  final _VolumeSort sort;
+  final ValueChanged<_VolumeSort> onSort;
   final VoidCallback onEdit;
   final ValueChanged<LibraryEntry> onMove;
   final ValueChanged<LibraryEntry> onEdition;
@@ -1393,15 +1445,7 @@ class _SeriesDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final documents = [...summary.documents]
-      ..sort((a, b) {
-        final publicationOrder = a.publication.sortOrder.compareTo(
-          b.publication.sortOrder,
-        );
-        if (publicationOrder != 0) return publicationOrder;
-        return (a.document.title ?? a.publication.title).compareTo(
-          b.document.title ?? b.publication.title,
-        );
-      });
+      ..sort((a, b) => _compareSeriesVolumes(sort, a, b));
     final selectedShelves = seriesShelves.toSet();
     return Scaffold(
       appBar: CNGlassAppBar(
@@ -1554,6 +1598,34 @@ class _SeriesDetailScreen extends StatelessWidget {
                           color: CNPalette.of(context).textSecondary,
                         ),
                       ),
+                      const Spacer(),
+                      Text(
+                        sort.label,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: CNPalette.of(context).textSecondary,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      CNGlass(
+                        background: false,
+                        child: PopupMenuButton<_VolumeSort>(
+                          tooltip: '卷册排序',
+                          icon: const Icon(
+                            CupertinoIcons.arrow_up_arrow_down,
+                            size: 16,
+                          ),
+                          onSelected: onSort,
+                          itemBuilder: (_) => [
+                            for (final value in _VolumeSort.values)
+                              CNCheckedMenuItem(
+                                value: value,
+                                checked: value == sort,
+                                child: Text(value.label),
+                              ),
+                          ],
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -1617,8 +1689,9 @@ class _SeriesVolumeRow extends StatelessWidget {
     final parsed = ImportTitle.parse(
       entry.document.title ?? entry.publication.title,
     );
-    final title = parsed.number != null
-        ? '第 ${parsed.number} 卷'
+    final number = entry.publication.number ?? parsed.number;
+    final title = number != null
+        ? '第 $number 卷'
         : entry.document.title == null
         ? entry.publication.title
         : parsed.publication;
@@ -1670,13 +1743,11 @@ class _SeriesVolumeRow extends StatelessWidget {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                if (edition != null) ...[
-                  const SizedBox(height: 3),
-                  Text(
-                    edition,
-                    style: TextStyle(fontSize: 11, color: palette.textTertiary),
-                  ),
-                ],
+                const SizedBox(height: 3),
+                Text(
+                  '版本：${edition ?? '未指定'}',
+                  style: TextStyle(fontSize: 11, color: palette.textTertiary),
+                ),
                 const SizedBox(height: 5),
                 Row(
                   children: [

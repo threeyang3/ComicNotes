@@ -151,6 +151,171 @@ void main() {
     }
   }
 
+  testWidgets(
+    'volume versions stay explicit and sorting only changes display order',
+    (tester) async {
+      tester.view.physicalSize = const Size(960, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final catalog = SqliteLibraryCatalog(db);
+      final series = Series(id: const SeriesId('sort'), title: '卷册排序测试');
+      final books = [
+        (
+          id: 'a',
+          title: 'M系列（台版）第01卷',
+          number: 1,
+          added: 1,
+          read: 2,
+          edition: null,
+          manual: false,
+        ),
+        (
+          id: 'b',
+          title: 'Z系列_02.cbz',
+          number: null,
+          added: 3,
+          read: 1,
+          edition: null,
+          manual: false,
+        ),
+        (
+          id: 'c',
+          title: 'A系列_10.cbz',
+          number: null,
+          added: 2,
+          read: null,
+          edition: '日版',
+          manual: false,
+        ),
+        (
+          id: 'd',
+          title: 'B系列（台版）第03卷',
+          number: 3,
+          added: 4,
+          read: null,
+          edition: null,
+          manual: true,
+        ),
+        (
+          id: 'e',
+          title: '番外',
+          number: null,
+          added: 5,
+          read: 3,
+          edition: '自制全彩',
+          manual: true,
+        ),
+      ];
+      for (final book in books) {
+        catalog.add(
+          LibraryEntry(
+            series: series,
+            publication: Publication(
+              id: PublicationId('p-${book.id}'),
+              seriesId: series.id,
+              title: book.title,
+              number: book.number,
+              sortOrder: book.number ?? 0,
+            ),
+            document: Document(
+              id: DocumentId(book.id),
+              format: DocumentFormat.cbz,
+              pageCount: 10,
+              title: book.title,
+              createdAt: DateTime.utc(2026, 11, book.added),
+            ),
+            edition: book.edition,
+            editionIsManual: book.manual,
+            progress: book.read == null
+                ? null
+                : DocumentProgress(
+                    documentId: DocumentId(book.id),
+                    pageIndex: 1,
+                    updatedAt: DateTime.utc(2026, 11, book.read!),
+                  ),
+          ),
+        );
+      }
+      String identity() => jsonEncode({
+        for (final table in [
+          'series',
+          'publications',
+          'documents',
+          'publication_documents',
+          'document_editions',
+          'reading_progress',
+        ])
+          table: [
+            for (final row in db.select('SELECT * FROM $table ORDER BY rowid'))
+              Map<String, Object?>.from(row),
+          ],
+      });
+      final before = identity();
+      await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.tap(find.text(series.title));
+      await tester.pumpAndSettle();
+      Finder row(String id) => find.byKey(ValueKey(DocumentId(id)));
+      List<String> order() => books.map((book) => book.id).toList()
+        ..sort(
+          (a, b) => tester
+              .getTopLeft(row(a))
+              .dy
+              .compareTo(tester.getTopLeft(row(b)).dy),
+        );
+      for (final pair in [
+        ('a', '台版'),
+        ('b', '未指定'),
+        ('c', '日版'),
+        ('d', '未指定'),
+        ('e', '自制全彩'),
+      ]) {
+        expect(
+          find.descendant(
+            of: row(pair.$1),
+            matching: find.text('版本：${pair.$2}'),
+          ),
+          findsOneWidget,
+        );
+      }
+      expect(order(), ['a', 'b', 'd', 'c', 'e']);
+      await tester.tap(find.byTooltip('卷册排序'));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(order(), ['a', 'b', 'd', 'c', 'e']);
+      for (final choice in [
+        ('卷号降序', ['c', 'd', 'b', 'a', 'e']),
+        ('最近阅读', ['e', 'a', 'b', 'd', 'c']),
+        ('最近添加', ['e', 'd', 'b', 'c', 'a']),
+        ('文件名', ['c', 'd', 'a', 'b', 'e']),
+        ('卷号升序', ['a', 'b', 'd', 'c', 'e']),
+      ]) {
+        await tester.tap(find.byTooltip('卷册排序'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(choice.$1).last);
+        await tester.pumpAndSettle();
+        expect(order(), choice.$2, reason: choice.$1);
+        expect(identity(), before);
+      }
+      await tester.tap(find.byTooltip('卷册排序'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('卷号降序').last);
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(series.title));
+      await tester.pumpAndSettle();
+      expect(order(), ['c', 'd', 'b', 'a', 'e']);
+      expect(find.text('卷号降序'), findsOneWidget);
+      expect(identity(), before);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('volume menu keeps actions scoped to the selected file', (
     tester,
   ) async {

@@ -66,6 +66,7 @@ abstract final class CNNativeGlass {
         CupertinoIcons.chevron_left: 'chevron.left',
         CupertinoIcons.chevron_right: 'chevron.right',
         CupertinoIcons.sort_down: 'line.3.horizontal.decrease',
+        CupertinoIcons.arrow_up_arrow_down: 'arrow.up.arrow.down',
         CupertinoIcons.slider_horizontal_3: 'slider.horizontal.3',
         CupertinoIcons.square_grid_2x2: 'square.grid.2x2',
         CupertinoIcons.list_bullet: 'list.bullet',

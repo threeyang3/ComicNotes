@@ -102,7 +102,7 @@ void main() {
                 PopupMenuButton<String>(
                   tooltip: '排序',
                   onSelected: (value) => selected = value,
-                  icon: const Icon(CupertinoIcons.sort_down),
+                  icon: const Icon(CupertinoIcons.arrow_up_arrow_down),
                   itemBuilder: (_) => [
                     CNCheckedMenuItem(
                       value: 'title',
@@ -125,6 +125,7 @@ void main() {
     await tester.pump();
     final view = tester.widget<AppKitView>(find.byType(AppKitView));
     final params = view.creationParams! as Map;
+    expect((params['items'] as List).single['symbol'], 'arrow.up.arrow.down');
     final options = (params['items'] as List).single['options'] as List;
     expect(options[0]['label'], '书名');
     expect(options[0]['checked'], true);
