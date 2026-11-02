@@ -1,3 +1,5 @@
+import 'series_cover.dart';
+import 'resizable_sidebar.dart';
 import '../notes/note_attachments.dart';
 import '../sources/remote_preparation_controller.dart';
 import 'series_editor.dart';
@@ -195,32 +197,43 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return Scaffold(
       body: Row(
         children: [
-          _LibraryRail(
-            selected: _filter,
-            onSelected: _selectSection,
-            onSources: widget.sources == null
+          ResizableSidebar(
+            preferencesFile: widget.documentsDirectory == null
                 ? null
-                : () => _selectSection('网盘来源'),
-            onAccounts: widget.onAccounts,
-            onBackup: widget.documentsDirectory == null
-                ? null
-                : () => showBackupPanel(
-                    context,
-                    LibraryBackup(p.dirname(widget.documentsDirectory!)),
-                    () => widget.offline?.active != null,
+                : File(
+                    p.join(
+                      p.dirname(widget.documentsDirectory!),
+                      'sidebar-width.txt',
+                    ),
                   ),
-            onAdd: _addPublication,
-            onImport: _importCbz,
-            shelves: _catalog.shelves,
-            onCreateShelf: _createShelf,
-            onDeleteShelf: (shelf) {
-              _catalog.deleteShelf(shelf.id);
-              setState(() {
-                if (_filter == 'shelf:${shelf.id.value}') {
-                  _filter = '全部';
-                }
-              });
-            },
+            builder: (width) => _LibraryRail(
+              width: width,
+              selected: _filter,
+              onSelected: _selectSection,
+              onSources: widget.sources == null
+                  ? null
+                  : () => _selectSection('网盘来源'),
+              onAccounts: widget.onAccounts,
+              onBackup: widget.documentsDirectory == null
+                  ? null
+                  : () => showBackupPanel(
+                      context,
+                      LibraryBackup(p.dirname(widget.documentsDirectory!)),
+                      () => widget.offline?.active != null,
+                    ),
+              onAdd: _addPublication,
+              onImport: _importCbz,
+              shelves: _catalog.shelves,
+              onCreateShelf: _createShelf,
+              onDeleteShelf: (shelf) {
+                _catalog.deleteShelf(shelf.id);
+                setState(() {
+                  if (_filter == 'shelf:${shelf.id.value}') {
+                    _filter = '全部';
+                  }
+                });
+              },
+            ),
           ),
           Expanded(
             child: _filter == '笔记'
@@ -289,13 +302,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 covers: _covers,
                                 onOpen: _showSeries,
                                 onRead: (summary) => _openEntry(
-                                  summary.lastRead ?? _coverEntry(summary),
+                                  summary.lastRead ?? firstSeriesEntry(summary),
                                 ),
                               )
                             : _PublicationGrid(
                                 coverWidth: _coverWidth,
                                 onRead: (summary) => _openEntry(
-                                  summary.lastRead ?? _coverEntry(summary),
+                                  summary.lastRead ?? firstSeriesEntry(summary),
                                 ),
                                 series: visibleSeries,
                                 covers: _covers,
@@ -650,6 +663,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
 class _LibraryRail extends StatelessWidget {
   const _LibraryRail({
+    required this.width,
     this.onSources,
     this.onAccounts,
     this.onBackup,
@@ -662,6 +676,7 @@ class _LibraryRail extends StatelessWidget {
     required this.onDeleteShelf,
   });
 
+  final double width;
   final VoidCallback? onSources, onAccounts, onBackup;
   final String selected;
   final ValueChanged<String> onSelected;
@@ -675,6 +690,7 @@ class _LibraryRail extends StatelessWidget {
   Widget build(BuildContext context) {
     const sections = ['全部', '正在阅读', '未读', '笔记'];
     return CNSidebar(
+      width: width,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -964,23 +980,6 @@ class _PublicationGrid extends StatelessWidget {
   );
 }
 
-LibraryEntry _coverEntry(SeriesSummary summary) {
-  final entries = [...summary.publications]
-    ..sort((a, b) {
-      final order = a.publication.sortOrder.compareTo(b.publication.sortOrder);
-      if (order != 0) return order;
-      final number = (a.publication.number ?? 1 << 30).compareTo(
-        b.publication.number ?? 1 << 30,
-      );
-      if (number != 0) return number;
-      final created = a.document.createdAt.compareTo(b.document.createdAt);
-      return created != 0
-          ? created
-          : a.document.id.value.compareTo(b.document.id.value);
-    });
-  return entries.first;
-}
-
 class _PublicationTile extends StatelessWidget {
   const _PublicationTile({
     required this.summary,
@@ -996,7 +995,7 @@ class _PublicationTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final primary = _coverEntry(summary);
+    final primary = seriesCoverEntry(summary);
     final progress = summary.lastRead?.progress;
     return GestureDetector(
       onSecondaryTapDown: (details) =>
@@ -1074,7 +1073,7 @@ class _PublicationList extends StatelessWidget {
     separatorBuilder: (_, _) => const Divider(height: 1),
     itemBuilder: (context, index) {
       final summary = series[index];
-      final primary = _coverEntry(summary);
+      final primary = seriesCoverEntry(summary);
       return GestureDetector(
         onSecondaryTapDown: (details) => _showSeriesMenu(
           context,
@@ -1201,7 +1200,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                           aspectRatio: CNLayout.posterAspectRatio,
                           child: ComicCover(
                             title: summary.series.title,
-                            document: _coverEntry(summary).document,
+                            document: seriesCoverEntry(summary).document,
                             cache: covers,
                           ),
                         ),

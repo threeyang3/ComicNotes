@@ -158,6 +158,21 @@ void main() {
       expect(device.interval.inSeconds, 7);
     },
   );
+  test('identity falls back to Baidu name and accepts HTTPS avatar', () async {
+    payload = {
+      'errno': 0,
+      'uk': 100,
+      'netdisk_name': ' ',
+      'baidu_name': '测试账号',
+      'avatar_url': 'https://example.com/avatar.png',
+    };
+    final identity = await exchange.identity(
+      'fake',
+      CancellationController().token,
+    );
+    expect(identity.name, '测试账号');
+    expect(identity.avatarUrl?.scheme, 'https');
+  });
   test('C10 verified numeric uk is preserved as decimal string', () async {
     payload = {'errno': 0, 'uk': 9007199254740993, 'netdisk_name': 'Synthetic'};
     final identity = await exchange.identity(

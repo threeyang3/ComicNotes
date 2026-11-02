@@ -126,6 +126,8 @@ class AccountController extends AccountModel {
   AccountProblem? _configurationProblem;
   final Future<void> Function(Uri) _browser;
   final Map<SourceId, RefreshingBaiduCredentialProvider> _providers = {};
+  final _profiles = <SourceId, ProviderIdentity>{};
+  bool _refreshingProfiles = false;
   bool _alive = true;
   void _notify() {
     if (_alive) notifyListeners();
@@ -191,7 +193,9 @@ class AccountController extends AccountModel {
     for (final row in accounts.records.all())
       AccountRow(
         row.id.value,
-        row.displayName.trim().isEmpty ? '百度网盘' : row.displayName,
+        row.displayName.trim().isEmpty
+            ? '百度账号 ${row.accountId}'
+            : row.displayName,
         _problem(_providers[row.id]?.problem ?? accounts.problems[row.id]) ??
             switch (row.lifecycle) {
               SourceLifecycle.pending => '连接保存待完成',
@@ -200,8 +204,47 @@ class AccountController extends AccountModel {
               SourceLifecycle.disconnected => '已断开',
               SourceLifecycle.repairRequired => '需要修复或重新授权',
             },
+        accountId: row.accountId,
+        avatarUrl: _profiles[row.id]?.avatarUrl,
       ),
   ];
+  @override
+  Future<void> refreshProfiles() async {
+    if (_refreshingProfiles || _busy || _exchange == null) return;
+    _refreshingProfiles = true;
+    try {
+      for (final record in accounts.records.all()) {
+        final provider = _providers[record.id];
+        if (!record.enabled || provider == null) continue;
+        try {
+          final token = await provider.accessToken();
+          final profile = await _exchange!.identity(
+            token,
+            CancellationController().token,
+          );
+          if (!_alive) return;
+          final current = accounts.records
+              .all()
+              .where((r) => r.id == record.id)
+              .firstOrNull;
+          if (current == null ||
+              !current.enabled ||
+              current.generation != record.generation ||
+              profile.id != current.accountId) {
+            continue;
+          }
+          _profiles[record.id] = profile;
+          accounts.records.save(current.change(displayName: profile.name));
+        } catch (_) {
+          // A profile lookup is optional: preserve the saved identity and login.
+        }
+      }
+    } finally {
+      _refreshingProfiles = false;
+      _notify();
+    }
+  }
+
   static String? _problem(AccountProblem? p) => p == null
       ? null
       : switch (p) {
@@ -271,6 +314,7 @@ class AccountController extends AccountModel {
       _status = '授权未完成，请重试';
     } finally {
       _busy = false;
+      unawaited(refreshProfiles());
       _display = null;
       unawaited(_closeBrowser());
       _notify();

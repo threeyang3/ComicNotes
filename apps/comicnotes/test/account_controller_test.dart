@@ -42,6 +42,8 @@ class Exchange implements BaiduTokenExchange {
   @override
   String get profileId => 'development:fixture';
   int begins = 0;
+  ProviderIdentity profile = const ProviderIdentity('100', 'Fixture');
+  bool profileFails = false;
   @override
   Future<DeviceChallenge> begin(CancellationToken token) async {
     begins++;
@@ -74,11 +76,42 @@ class Exchange implements BaiduTokenExchange {
   Future<ProviderIdentity> identity(
     String accessToken,
     CancellationToken token,
-  ) async => const ProviderIdentity('100', 'Fixture');
+  ) async {
+    if (profileFails) throw StateError('offline');
+    return profile;
+  }
 }
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'profile refresh updates saved name, checks identity and tolerates offline',
+    () async {
+      final records = Records();
+      final exchange = Exchange();
+      final controller = AccountController(
+        records: records,
+        credentials: Credentials(),
+        registry: SourceRegistry(),
+        exchange: exchange,
+        debug: true,
+      );
+      addTearDown(controller.dispose);
+      await controller.connect();
+      await Future<void>.delayed(Duration.zero);
+      exchange.profile = const ProviderIdentity('100', '更新的昵称');
+      await controller.refreshProfiles();
+      expect(records.all().single.displayName, '更新的昵称');
+      expect(controller.rows.single.accountId, '100');
+      exchange.profile = const ProviderIdentity('200', '其他账号');
+      await controller.refreshProfiles();
+      expect(records.all().single.displayName, '更新的昵称');
+      exchange.profileFails = true;
+      await controller.refreshProfiles();
+      expect(records.all().single.enabled, isTrue);
+      expect(records.all().single.displayName, '更新的昵称');
+    },
+  );
   test(
     'explicit retry restores an account after Keychain access consent',
     () async {

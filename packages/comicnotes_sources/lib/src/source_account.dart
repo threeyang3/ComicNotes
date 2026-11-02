@@ -60,6 +60,7 @@ class SourceAccount {
   final SourceLifecycle lifecycle;
   final bool enabled;
   SourceAccount change({
+    String? displayName,
     SourceLifecycle? lifecycle,
     bool? enabled,
     int? generation,
@@ -68,7 +69,7 @@ class SourceAccount {
     provider: provider,
     accountId: accountId,
     authProfileId: authProfileId,
-    displayName: displayName,
+    displayName: displayName ?? this.displayName,
     credentialRef: credentialRef,
     createdAt: createdAt,
     updatedAt: DateTime.now().toUtc(),

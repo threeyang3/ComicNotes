@@ -700,7 +700,48 @@ private final class ManjianLivePanel: NSObject {
       let id = item["id"] as? String ?? ""
       let enabled = item["enabled"] as? Bool ?? true
       let view: NSView
-      if kind == "button" {
+      if kind == "account" {
+        let card = NSStackView()
+        card.orientation = .horizontal
+        card.spacing = 16
+        card.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        card.wantsLayer = true
+        card.layer?.cornerRadius = 12
+        card.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+        let avatar = NSImageView()
+        avatar.image = NSImage(systemSymbolName: "person.crop.circle.fill", accessibilityDescription: "账号头像")
+        avatar.contentTintColor = .secondaryLabelColor
+        avatar.imageScaling = .scaleProportionallyUpOrDown
+        avatar.wantsLayer = true
+        avatar.layer?.cornerRadius = 24
+        avatar.layer?.masksToBounds = true
+        avatar.widthAnchor.constraint(equalToConstant: 48).isActive = true
+        avatar.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        if let raw = item["avatar"] as? String, let url = URL(string: raw), url.scheme == "https" {
+          URLSession.shared.dataTask(with: url) { [weak avatar] data, _, _ in
+            guard let data, data.count < 4_000_000, let image = NSImage(data: data) else { return }
+            DispatchQueue.main.async { avatar?.image = image; avatar?.contentTintColor = nil }
+          }.resume()
+        }
+        let details = NSStackView()
+        details.orientation = .vertical
+        details.alignment = .leading
+        details.spacing = 5
+        let name = NSTextField(wrappingLabelWithString: title)
+        name.font = .systemFont(ofSize: 18, weight: .semibold)
+        name.isSelectable = true
+        details.addArrangedSubview(name)
+        for text in [item["subtitle"] as? String ?? "", item["status"] as? String ?? ""] {
+          let label = NSTextField(wrappingLabelWithString: text)
+          label.font = .systemFont(ofSize: 12)
+          label.textColor = .secondaryLabelColor
+          label.isSelectable = true
+          details.addArrangedSubview(label)
+        }
+        card.addArrangedSubview(avatar)
+        card.addArrangedSubview(details)
+        view = card
+      } else if kind == "button" {
         let button = NSButton(title: title, target: self, action: #selector(buttonAction(_:)))
         button.bezelStyle = .rounded
         button.identifier = NSUserInterfaceItemIdentifier(id)
