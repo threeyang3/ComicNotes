@@ -401,6 +401,7 @@ void main() {
     catalog.setSeriesOnShelf(const ShelfId('f'), const SeriesId('s'), true);
     db.execute('DROP TABLE want_to_read_series');
     db.execute('DROP TABLE shelf_exclusions');
+    db.execute('DROP TABLE comic_scan_reports');
     db.execute('PRAGMA user_version=10');
     catalog = SqliteLibraryCatalog(db);
     expect(db.userVersion, comicNotesSchemaVersion);

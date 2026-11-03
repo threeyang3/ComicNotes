@@ -18,10 +18,12 @@ class SourcesScreen extends StatefulWidget {
     required this.controller,
     required this.onAccounts,
     required this.onShow,
+    this.onOpenSeries,
   });
   final SourcesController controller;
   final VoidCallback? onAccounts;
   final ValueChanged<LibraryEntry> onShow;
+  final ValueChanged<String>? onOpenSeries;
   @override
   State<SourcesScreen> createState() => _SourcesScreenState();
 }
@@ -288,6 +290,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
                             builder: (_) => DiscoveryScreen(
                               controller: discovery,
                               initialRoot: root,
+                              onOpenSeries: widget.onOpenSeries,
                             ),
                           ),
                         );

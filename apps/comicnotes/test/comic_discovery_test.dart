@@ -1,19 +1,25 @@
-import 'package:flutter/material.dart';
-import 'package:comicnotes/features/discovery/discovery_screen.dart';
-import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
-import 'package:flutter_test/flutter_test.dart';
-import 'package:sqlite3/sqlite3.dart';
-import 'package:comicnotes_core/comicnotes_core.dart';
-import 'package:comicnotes_database/comicnotes_database.dart';
-import 'package:comicnotes_application/comicnotes_application.dart';
+
 import 'package:comicnotes/features/discovery/comic_discovery.dart';
+import 'package:comicnotes/features/discovery/discovery_screen.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
+import 'package:comicnotes/features/discovery/scan_report.dart';
 import 'package:comicnotes/features/discovery/series_metadata.dart';
 import 'package:comicnotes/features/discovery/series_metadata_panel.dart';
 import 'package:comicnotes/features/library/import_title.dart';
+import 'package:comicnotes/features/library/series_resource_overview.dart';
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
+
 import 'remote_fixture.dart';
 
 SourceEntry file(String id, String name) => SourceEntry(
@@ -27,12 +33,14 @@ SourceEntry file(String id, String name) => SourceEntry(
 class MetadataFixture implements SeriesMetadataProvider {
   bool fail = false;
   int searches = 0;
+  Future<void> Function()? beforeSearch;
   @override
   Future<List<SeriesMetadata>> search(
     String query, {
     bool refresh = false,
   }) async {
     searches++;
+    await beforeSearch?.call();
     if (fail) throw StateError('offline');
     return [
       SeriesMetadata({
@@ -70,10 +78,28 @@ void main() {
   late ComicDiscovery model;
   late MetadataFixture metadata;
   late ComicRoot root;
-  setUp(() {
-    db = sqlite3.openInMemory();
+  Directory? temporaryDirectory;
+  ScanItem item(String locator) =>
+      model.items(root.id).singleWhere((item) => item.locator == locator);
+  ScanReport report() => store.scanReport(root.id)!;
+  void openDatabase(Database database) {
+    db = database;
     catalog = SqliteLibraryCatalog(db);
     store = DiscoveryStore(db);
+    model = ComicDiscovery(
+      store: store,
+      registry: registry,
+      catalog: catalog,
+      importer: AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: (_) async {},
+      ),
+      metadata: metadata,
+    );
+  }
+
+  setUp(() {
+    temporaryDirectory = null;
     remote = RemoteFixture(Uint8List(0));
     registry = SourceRegistry([remote]);
     metadata = MetadataFixture();
@@ -89,22 +115,13 @@ void main() {
       file('two', 'Series_02.pdf'),
       file('text', 'readme.txt'),
     ];
-    model = ComicDiscovery(
-      store: store,
-      registry: registry,
-      catalog: catalog,
-      importer: AddRemotePublication(
-        catalog: catalog,
-        validateFirstPage: (_) async {},
-      ),
-      metadata: metadata,
-    );
+    openDatabase(sqlite3.openInMemory());
     root = model.add(remote.id.value, 'root', '漫画');
   });
-  tearDown(() {
+  tearDown(() async {
     model.dispose();
-
     db.dispose();
+    await temporaryDirectory?.delete(recursive: true);
   });
   testWidgets('publication reference displays only the saved metadata', (
     tester,
@@ -229,12 +246,117 @@ void main() {
     expect(tester.takeException(), isNull);
     final confirm = find.text('确认本组并加入书库');
     await tester.ensureVisible(confirm);
+    await tester.pumpAndSettle();
     await tester.tap(confirm);
     await tester.pumpAndSettle();
     expect(catalog.entries.length, 2);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('latest results separate old pending files from new files', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final files = remote.directories[SourceLocator('folder')]!;
+    final newFile = files.removeAt(1);
+    await tester.runAsync(() => model.scan(root));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DiscoveryScreen(controller: model, initialRoot: root.id),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('首次扫描 · 建立目录记录'), findsOneWidget);
+    expect(find.text('Series_01.cbz'), findsOneWidget);
+
+    await tester.tap(find.text('暂不处理'));
+    await tester.pumpAndSettle();
+    expect(find.text('Series_01.cbz'), findsNothing);
+    expect(item('one').pending, isTrue);
+
+    await tester.runAsync(() => model.scan(root));
+    await tester.pumpAndSettle();
+    expect(find.text('本次无新增，仍有 1 项待处理。'), findsOneWidget);
+    await tester.tap(find.text('本次变化'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂无本次变化。'), findsOneWidget);
+
+    files.add(newFile);
+    await tester.runAsync(() => model.scan(root));
+    await tester.pumpAndSettle();
+    expect(find.text('Series_01.cbz'), findsNothing);
+    expect(find.text('Series_02.pdf'), findsOneWidget);
+    final confirm = find.text('确认本组并加入书库');
+    await tester.ensureVisible(confirm);
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(catalog.entries, hasLength(1));
+    expect(item('two').state, 'imported');
+    expect(item('one').pending, isTrue);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('latest outcomes show source facts and open the added work', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.runAsync(() async {
+      await model.scan(root);
+      await model.confirm(root, 'Series');
+      remote.directories[SourceLocator('folder')] = [
+        SourceEntry(
+          locator: SourceLocator('one'),
+          name: 'Series_01.cbz',
+          kind: SourceEntryKind.file,
+          size: 110,
+          revision: 'v2',
+        ),
+        file('three', 'Series_03.cbz'),
+      ];
+      await model.scan(root);
+    });
+    final reads = remote.reads;
+    final opens = remote.opens;
+    final searches = metadata.searches;
+    String? openedSeries;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DiscoveryScreen(
+          controller: model,
+          initialRoot: root.id,
+          onOpenSeries: (value) => openedSeries = value,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('大小：100 字节 → 110 字节'), findsOneWidget);
+    expect(find.text('修订：v1 → v2'), findsOneWidget);
+    expect(find.text('完整扫描未找到'), findsOneWidget);
+    expect(find.textContaining('判定未找到：'), findsOneWidget);
+    expect(find.text('本次已自动加入'), findsOneWidget);
+    await tester.tap(find.text('查看作品'));
+    expect(openedSeries, catalog.seriesSummaries.single.series.id.value);
+
+    await tester.tap(find.text('忽略当前变化'));
+    await tester.pumpAndSettle();
+    expect(find.text('修订：v1 → v2'), findsNothing);
+    await tester.tap(find.text('本次变化'));
+    await tester.pumpAndSettle();
+    expect(find.text('已忽略本次变化提醒'), findsOneWidget);
+    expect(remote.reads, reads);
+    expect(remote.opens, opens);
+    expect(metadata.searches, searches);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   test('v7 migration preserves document and progress identities', () async {
     await model.scan(root);
     await model.confirm(root, 'Series');
@@ -251,6 +373,7 @@ void main() {
       'shelf_exclusions',
       'shelf_documents',
       'document_editions',
+      'comic_scan_reports',
       'comic_scan_items',
       'comic_scan_rules',
       'comic_roots',
@@ -287,6 +410,14 @@ void main() {
     () async {
       await model.scan(root);
       expect(model.items(root.id).length, 2);
+      expect(report().outcome, ScanOutcome.complete);
+      expect(report().baseline, isTrue);
+      expect(report().discovered, {'one', 'two'});
+      expect(report().lastCompleteAt, isNotNull);
+      await model.scan(root);
+      expect(report().baseline, isFalse);
+      expect(report().discovered, isEmpty);
+      expect(model.items(root.id).where((item) => item.pending).length, 2);
       expect(remote.opens, 0);
       expect(remote.reads, 0);
       expect(catalog.entries, isEmpty);
@@ -306,9 +437,13 @@ void main() {
         file('three', 'Series_03.epub'),
       );
       await model.scan(root);
+      expect(report().discovered, {'three'});
+      expect(report().autoAdded, {'three'});
       expect(catalog.entries.length, 3);
       expect(catalog.entries.any((e) => e.document.id == originalId), isTrue);
       await model.scan(root);
+      expect(report().discovered, isEmpty);
+      expect(report().autoAdded, isEmpty);
       expect(catalog.entries.length, 3);
       expect(remote.opens, 0);
       final overlap = model.add(remote.id.value, 'folder', 'Series');
@@ -337,30 +472,174 @@ void main() {
     );
   });
   test(
-    'partial errors never mark unvisited files missing and changed files stay flagged',
+    'partial or cancelled enumeration never advances confirmed absences',
     () async {
       await model.scan(root);
       await model.confirm(root, 'Series');
+      final files = remote.directories[SourceLocator('folder')]!;
+      files.removeWhere((entry) => entry.locator.value == 'one');
+      await model.scan(root);
+      final completeAt = report().lastCompleteAt;
+      final firstMissingAt = item('one').missingAt;
+      final secondSeenAt = item('two').lastSeenAt;
+      expect(report().missing, {'one'});
+      expect(item('one').isMissing, isTrue);
+      expect(firstMissingAt, isNotNull);
+      expect(secondSeenAt, isNotNull);
+
+      final unavailable = SourceLocator('unavailable');
+      remote.directories[SourceLocator('root')]!.add(
+        SourceEntry(
+          locator: unavailable,
+          name: '无法访问的目录',
+          kind: SourceEntryKind.directory,
+        ),
+      );
+      files.removeWhere((entry) => entry.locator.value == 'two');
+      files.add(file('new', 'Another Series_01.cbz'));
       remote.listOverride = (location) async {
-        throw StateError('unavailable');
+        if (location == unavailable) throw StateError('unavailable');
+        return remote.directories[location] ?? [];
       };
       await model.scan(root);
-      expect(model.items(root.id).any((i) => i.state == 'missing'), isFalse);
+      expect(report().outcome, ScanOutcome.partial);
+      expect(report().lastCompleteAt, completeAt);
+      expect(report().issues, isNotEmpty);
+      expect(report().discovered, {'new'});
+      expect(report().missing, isEmpty);
+      expect(item('one').missingAt, firstMissingAt);
+      expect(item('two').isMissing, isFalse);
+      expect(item('two').lastSeenAt, secondSeenAt);
+      expect(item('new').pending, isTrue);
+
+      final entered = Completer<void>();
+      final gate = Completer<List<SourceEntry>>();
+      files.add(file('before-cancel', 'Third Series_01.cbz'));
+      remote.listOverride = (location) async {
+        if (location == unavailable) {
+          entered.complete();
+          return gate.future;
+        }
+        return remote.directories[location] ?? [];
+      };
+      final scanning = model.scan(root);
+      await entered.future;
+      model.cancel();
+      gate.complete([]);
+      await scanning;
+      expect(report().outcome, ScanOutcome.cancelled);
+      expect(report().lastCompleteAt, completeAt);
+      expect(report().discovered, {'before-cancel'});
+      expect(report().missing, isEmpty);
+      expect(item('one').missingAt, firstMissingAt);
+      expect(item('two').isMissing, isFalse);
+      expect(item('before-cancel').pending, isTrue);
+
       remote.listOverride = null;
-      remote.directories[SourceLocator('folder')]![0] = SourceEntry(
-        locator: SourceLocator('one'),
+      await model.scan(root);
+      expect(report().outcome, ScanOutcome.complete);
+      expect(report().discovered, isEmpty);
+      expect(report().missing, {'two'});
+      expect(item('one').missingAt, firstMissingAt);
+      expect(item('two').isMissing, isTrue);
+      expect(catalog.entries.length, 2);
+    },
+  );
+  test(
+    'source changes preserve identity and acknowledgement only mutes the observed version',
+    () async {
+      await model.scan(root);
+      await model.confirm(root, 'Series');
+      final locator = SourceLocator('one');
+      final original = catalog.findRemote(remote.id, locator)!;
+      final id = original.document.id;
+      const page = DocumentPage(
+        id: PageId('saved-page'),
+        pageIndex: 0,
+        sourceName: 'page.png',
+        locator: SourcePageLocator(
+          entryName: 'page.png',
+          entryOccurrence: 0,
+          archiveOrder: 0,
+          uncompressedSize: 100,
+          crc32: 123,
+        ),
+      );
+      catalog.completePreparation(
+        Document(
+          id: id,
+          format: original.document.format,
+          pageCount: 1,
+          fingerprint: 'original-fingerprint',
+        ),
+        [page],
+      );
+      final timestamp = DateTime.utc(2026);
+      catalog.updateProgress(
+        DocumentProgress(
+          documentId: id,
+          pageIndex: 0,
+          pageId: page.id,
+          updatedAt: timestamp,
+        ),
+      );
+      final annotations = SqliteAnnotationStore(db);
+      annotations.save(
+        Annotation(
+          id: 'saved-note',
+          documentId: id,
+          pageId: page.id,
+          kind: AnnotationKind.bookmark,
+          body: '保留原作笔记',
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        ),
+      );
+      final files = remote.directories[SourceLocator('folder')]!;
+      SourceEntry changedFile(int size, String revision) => SourceEntry(
+        locator: locator,
         name: 'Series_01.cbz',
         kind: SourceEntryKind.file,
-        size: 101,
-        revision: 'v2',
+        size: size,
+        revision: revision,
       );
+      files[0] = changedFile(101, 'v2');
       await model.scan(root);
+      expect(report().changed, {'one'});
+      expect(item('one').hasUnacknowledgedChange, isTrue);
+      expect(item('one').sourceChange, containsPair('oldSize', 100));
+      expect(item('one').sourceChange, containsPair('newSize', 101));
+      expect(item('one').sourceChange, containsPair('oldRevision', 'v1'));
+      expect(item('one').sourceChange, containsPair('newRevision', 'v2'));
       await model.scan(root);
-      expect(
-        model.items(root.id).firstWhere((i) => i.locator == 'one').state,
-        'changed',
-      );
+      expect(report().changed, isEmpty);
+      expect(item('one').hasUnacknowledgedChange, isTrue);
+      model.acknowledgeChange(root.id, item('one'));
+      expect(item('one').hasUnacknowledgedChange, isFalse);
+
+      model.dispose();
+      openDatabase(db);
+      root = store.roots.single;
+      await model.scan(root);
+      expect(report().changed, isEmpty);
+      expect(item('one').hasUnacknowledgedChange, isFalse);
+      files[0] = changedFile(101, 'v3');
+      await model.scan(root);
+      expect(report().changed, {'one'});
+      expect(item('one').hasUnacknowledgedChange, isTrue);
+      expect(item('one').sourceChange, containsPair('newRevision', 'v3'));
+
+      final retained = catalog.findRemote(remote.id, locator)!;
+      expect(retained.document.id, id);
+      expect(retained.document.fingerprint, 'original-fingerprint');
+      expect(retained.replica?.fingerprint, 'original-fingerprint');
+      expect(retained.documentPages.single.id, page.id);
+      expect(retained.progress?.pageId, page.id);
+      expect(retained.progress?.updatedAt, timestamp);
+      expect(annotations.forDocument(id).single.body, '保留原作笔记');
       expect(catalog.entries.length, 2);
+      expect(remote.opens, 0);
+      expect(remote.reads, 0);
     },
   );
   test(
@@ -369,6 +648,10 @@ void main() {
       metadata.fail = true;
       await model.scan(root);
       expect(model.matchingErrors, isNotEmpty);
+      expect(report().outcome, ScanOutcome.complete);
+      expect(report().lastCompleteAt, isNotNull);
+      expect(report().issues, isEmpty);
+      expect(report().matchingFailures, 1);
       await model.confirm(root, 'Series');
       final original = catalog.seriesSummaries.single.series;
       store.applyMetadata(original.id.value, {
@@ -402,31 +685,114 @@ void main() {
       expect(updated.coverUri.toString(), 'comicnotes-document/one');
     },
   );
+  test('split groups do not create ambiguous auto rules', () async {
+    await model.scan(root);
+    final items = model.items(root.id);
+    items.last.data['series'] = 'Split';
+    model.save(root.id, items.last);
+    await model.confirm(root, 'Series');
+    await model.confirm(root, 'Split');
+    expect(store.rule(root.id, items.first.ruleKey), isNull);
+    remote.directories[SourceLocator('folder')]!.add(
+      file('three', 'Series_03.cbz'),
+    );
+    await model.scan(root);
+    expect(catalog.entries.length, 2);
+    expect(item('three').pending, isTrue);
+  });
   test(
-    'split groups do not create ambiguous auto rules; exclusion persists',
+    'a missing excluded file remains excluded after database reopen and return',
     () async {
+      final directory = temporaryDirectory = await Directory.systemTemp
+          .createTemp('b2-scan-');
+      final databasePath = '${directory.path}/library.sqlite';
+      model.dispose();
+      db.dispose();
+      openDatabase(sqlite3.open(databasePath));
+      root = model.add(remote.id.value, 'root', '漫画');
+
+      final files = remote.directories[SourceLocator('folder')]!;
+      final excluded = file('exclude', 'Series_03.cbz');
+      files.add(excluded);
       await model.scan(root);
-      final items = model.items(root.id);
-      items.last.data['series'] = 'Split';
-      model.save(root.id, items.last);
+      model.setExcluded(root.id, item('exclude'), true);
       await model.confirm(root, 'Series');
-      await model.confirm(root, 'Split');
-      expect(store.rule(root.id, items.first.ruleKey), isNull);
-      remote.directories[SourceLocator('folder')]!.add(
-        file('three', 'Series_03.cbz'),
-      );
+      expect(store.rule(root.id, item('exclude').ruleKey), isNotNull);
+
+      files.remove(excluded);
       await model.scan(root);
+      expect(item('exclude').isMissing, isTrue);
+      expect(item('exclude').state, 'excluded');
+      model.dispose();
+      db.dispose();
+      openDatabase(sqlite3.open(databasePath));
+      root = store.roots.single;
+      expect(item('exclude').isMissing, isTrue);
+      expect(item('exclude').state, 'excluded');
+
+      files.add(excluded);
+      await model.scan(root);
+      expect(item('exclude').isMissing, isFalse);
+      expect(item('exclude').state, 'excluded');
+      expect(report().discovered, isEmpty);
+      expect(report().autoAdded, isEmpty);
       expect(catalog.entries.length, 2);
-      final third = model
-          .items(root.id)
-          .firstWhere((i) => i.locator == 'three');
-      third.data['state'] = 'excluded';
-      model.save(root.id, third);
+    },
+  );
+  test(
+    'a candidate only fills a resource gap after registration succeeds',
+    () async {
+      final files = remote.directories[SourceLocator('folder')] = [
+        file('one', 'Series 台版第1卷.cbz'),
+        file('three', 'Series 台版第3卷.cbz'),
+      ];
       await model.scan(root);
-      expect(
-        model.items(root.id).firstWhere((i) => i.locator == 'three').state,
-        'excluded',
-      );
+      await model.confirm(root, 'Series');
+      SeriesResourceEdition edition() => SeriesResourceOverview(
+        catalog.seriesSummaries.single.documents,
+        availableLocalDocuments: {},
+      ).editions.single;
+
+      expect(edition().gaps, [(first: 2, last: 2)]);
+      db.execute('''
+        CREATE TRIGGER block_new_document BEFORE INSERT ON documents
+        BEGIN SELECT RAISE(ABORT, 'test registration failure'); END
+      ''');
+      files.add(file('two', 'Series 台版第2卷.cbz'));
+      await model.scan(root);
+      expect(report().outcome, ScanOutcome.complete);
+      expect(report().discovered, {'two'});
+      expect(report().autoAdded, isEmpty);
+      expect(item('two').pending, isTrue);
+      expect(edition().gaps, [(first: 2, last: 2)]);
+
+      db.execute('DROP TRIGGER block_new_document');
+      await model.confirm(root, 'Series');
+      expect(edition().gaps, isEmpty);
+      expect(edition().registeredVolumes, [1, 2, 3]);
+      expect(remote.opens, 0);
+      expect(remote.reads, 0);
+    },
+  );
+  test(
+    'cancelling matching does not cancel the completed directory scan',
+    () async {
+      final entered = Completer<void>();
+      final gate = Completer<void>();
+      metadata.beforeSearch = () {
+        entered.complete();
+        return gate.future;
+      };
+      final scanning = model.scan(root);
+      await entered.future;
+      model.cancel();
+      gate.complete();
+      await scanning;
+      expect(report().outcome, ScanOutcome.complete);
+      expect(report().lastCompleteAt, isNotNull);
+      expect(report().followUpInterrupted, isTrue);
+      expect(report().matchingFailures, 0);
+      expect(model.items(root.id).where((item) => item.pending).length, 2);
     },
   );
   test(
@@ -442,6 +808,9 @@ void main() {
       expect(catalog.entries, isEmpty);
       expect(model.items(root.id), isEmpty);
       expect(store.roots.single.status, contains('取消'));
+      expect(report().outcome, ScanOutcome.cancelled);
+      expect(report().lastCompleteAt, isNull);
+      expect(report().missing, isEmpty);
     },
   );
   test(

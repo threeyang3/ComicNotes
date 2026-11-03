@@ -11,6 +11,7 @@ import '../library/volume_display_name.dart';
 import '../sources/source_errors.dart';
 import 'bangumi_account.dart';
 import 'discovery_store.dart';
+import 'scan_report.dart';
 import 'series_metadata.dart';
 
 class ScanItem {
@@ -25,7 +26,16 @@ class ScanItem {
   String? get edition => normalizeDocumentEdition(data['edition'] as String?);
   int? get number => data['number'] as int?;
   String? get target => data['target'] as String?;
-  bool get pending => state == 'pending' || state == 'conflict';
+  bool get isMissing => state == 'missing' || missingAt != null;
+  DateTime? get lastSeenAt => _date('lastSeenAt');
+  DateTime? get missingAt => _date('missingAt');
+  Map<String, dynamic>? get sourceChange =>
+      data['sourceChange'] as Map<String, dynamic>?;
+  bool get hasUnacknowledgedChange =>
+      !isMissing && state == 'changed' && data['changeAcknowledged'] != true;
+  bool get pending => !isMissing && (state == 'pending' || state == 'conflict');
+
+  DateTime? _date(String key) => DateTime.tryParse(data[key] as String? ?? '');
 }
 
 class ComicDiscovery extends ChangeNotifier {
@@ -68,6 +78,19 @@ class ComicDiscovery extends ChangeNotifier {
     changed();
   }
 
+  void acknowledgeChange(String root, ScanItem item) {
+    if (busy || !item.hasUnacknowledgedChange) return;
+    item.data['changeAcknowledged'] = true;
+    save(root, item);
+  }
+
+  void setExcluded(String root, ScanItem item, bool excluded) {
+    if (busy || (excluded ? !item.pending : item.state != 'excluded')) return;
+    item.data['state'] = excluded ? 'excluded' : 'pending';
+    item.data.remove('message');
+    save(root, item);
+  }
+
   void remove(String root) {
     if (busy) return;
     store.remove(root);
@@ -93,13 +116,14 @@ class ComicDiscovery extends ChangeNotifier {
 
   Future<void> scan(ComicRoot root) async {
     if (busy) return;
+    final report = store.beginScan(root.id);
     final op = _operation = CancellationController();
     error = null;
     store.status(root.id, '正在扫描');
     changed();
     final seen = <String>{};
     final visited = <String>{};
-    final issues = <String>[];
+    final prior = {for (final item in items(root.id)) item.locator: item};
     try {
       final binding = SourceBinding(
         registry,
@@ -124,74 +148,47 @@ class ComicDiscovery extends ChangeNotifier {
           );
         } catch (e) {
           binding.check(op.token);
-          issues.add('${folder.name}：${sourceMessage(e)}');
+          report.issues.add('${folder.name}：${sourceMessage(e)}');
+          store.saveScanReport(root.id, report);
           continue;
         }
-        final prior = {for (final i in items(root.id)) i.locator: i};
-        for (final file in files) {
-          binding.check(op.token);
-          if (file.kind == SourceEntryKind.directory) {
-            queue.add((locator: file.locator.value, name: file.name));
-            continue;
+        final observed = <Map<String, dynamic>>[];
+        try {
+          for (final file in files) {
+            binding.check(op.token);
+            if (file.kind == SourceEntryKind.directory) {
+              queue.add((locator: file.locator.value, name: file.name));
+              continue;
+            }
+            if (remoteDocumentFormat(file.name) == null ||
+                !seen.add(file.locator.value)) {
+              continue;
+            }
+            observed.add(
+              _observe(root, folder, file, prior[file.locator.value], report),
+            );
           }
-          if (remoteDocumentFormat(file.name) == null) continue;
-          seen.add(file.locator.value);
-          final hint = ImportTitle.forScan(file.name, folder.name);
-          final existing = catalog.findRemote(
-            SourceId(root.sourceId),
-            file.locator,
-          );
-          final old = prior[file.locator.value];
-          final modified =
-              old != null &&
-              ((old.data['revision'] != null &&
-                      file.revision != null &&
-                      old.data['revision'] != file.revision) ||
-                  (old.data['size'] != null &&
-                      file.size != null &&
-                      old.data['size'] != file.size));
-          final state = existing != null
-              ? (modified || old?.state == 'changed' ? 'changed' : 'imported')
-              : old?.state == 'excluded'
-              ? 'excluded'
-              : 'pending';
-          final item = ScanItem({
-            'locator': file.locator.value,
-            'name': file.name,
-            'parent': folder.locator,
-            'series': old?.series ?? hint.series,
-            'title': old?.title ?? hint.publication,
-            'number': old == null ? hint.number : old.number,
-            'edition': existing != null
-                ? fileEdition(existing)
-                : old?.data.containsKey('edition') == true
-                ? old!.edition
-                : hint.edition,
-            'editionManual':
-                existing?.editionIsManual ??
-                old?.data['editionManual'] ??
-                false,
-            'size': file.size,
-            'revision': file.revision,
-            'rule':
-                old?.ruleKey ??
-                jsonEncode([folder.locator, matchName(hint.series)]),
-            'state': state,
-            'target': existing?.series.id.value ?? old?.target,
-            if (modified) 'message': '远程文件已变化，保留原有文档与笔记，请单独检查。',
-          });
-          store.saveItem(root.id, item.data);
+        } finally {
+          store.saveScanBatch(root.id, report, observed);
         }
       }
       binding.check(op.token);
-      if (issues.isEmpty) {
-        for (final item in items(root.id)) {
-          if (!seen.contains(item.locator)) {
-            item.data['state'] = 'missing';
-            store.saveItem(root.id, item.data);
-          }
+      final finished = report.finishedAt = DateTime.now().toUtc();
+      final complete = report.issues.isEmpty;
+      report.outcome = complete ? ScanOutcome.complete : ScanOutcome.partial;
+      report.followUpPending = true;
+      final missing = <Map<String, dynamic>>[];
+      if (complete) {
+        report.lastCompleteAt = finished;
+        for (final item in prior.values) {
+          if (seen.contains(item.locator) || item.isMissing) continue;
+          item.data['missingAt'] = finished.toIso8601String();
+          if (item.state != 'excluded') report.missing.add(item.locator);
+          missing.add(item.data);
         }
       }
+      store.saveScanBatch(root.id, report, missing);
+
       final pending = items(
         root.id,
       ).where((i) => i.pending && seen.contains(i.locator)).toList();
@@ -209,15 +206,14 @@ class ComicDiscovery extends ChangeNotifier {
           store.saveItem(root.id, item.data);
         }
       }
-      var added = 0;
-      for (final item in items(
-        root.id,
-      ).where((i) => i.pending && seen.contains(i.locator))) {
+      for (final item in pending) {
         await _yield(op.token);
         binding.check(op.token);
         final target = store.rule(root.id, item.ruleKey);
         if (target == null ||
             item.number == null ||
+            item.data['assignmentManual'] == true ||
+            (item.target != null && item.target != target) ||
             !catalog.seriesSummaries.any((s) => s.series.id.value == target)) {
           continue;
         }
@@ -229,8 +225,14 @@ class ComicDiscovery extends ChangeNotifier {
           continue;
         }
         try {
-          await _register(root, binding, item, target, op.token);
-          added++;
+          await _register(
+            root,
+            binding,
+            item,
+            target,
+            op.token,
+            report: report,
+          );
         } catch (e) {
           binding.check(op.token);
           item.data['message'] = sourceMessage(e);
@@ -239,32 +241,124 @@ class ComicDiscovery extends ChangeNotifier {
       }
       store.status(
         root.id,
-        issues.isEmpty ? '扫描完成 · 自动加入 $added 卷' : '部分目录失败 · 自动加入 $added 卷',
+        complete
+            ? '扫描完成 · 自动加入 ${report.autoAdded.length} 个文件'
+            : '部分目录失败 · 自动加入 ${report.autoAdded.length} 个文件',
       );
-      error = issues.isEmpty ? null : issues.join('\n');
+      error = complete ? null : report.issues.join('\n');
       changed();
-      final groups = items(
-        root.id,
-      ).where((i) => i.pending).map((i) => i.series).toSet();
+      final groups = pending
+          .where((i) => i.pending)
+          .map((i) => i.series)
+          .toSet();
       for (final title in groups) {
         await _yield(op.token);
         binding.check(op.token);
         progress = '匹配作品：$title';
         changed();
         await lookup(root.id, title, token: op.token);
+        if (matchingErrors.containsKey(groupKey(root.id, title))) {
+          report.matchingFailures++;
+          store.saveScanReport(root.id, report);
+        }
       }
     } catch (e) {
       error = op.token.isCancelled ? '扫描已取消，已加入的漫画仍保留。' : sourceMessage(e);
-      store.status(
-        root.id,
-        op.token.isCancelled ? '已取消 · 可重新扫描' : '扫描未完成 · 请重试',
-      );
+      if (report.outcome == ScanOutcome.running) {
+        report.finishedAt = DateTime.now().toUtc();
+        report.outcome = op.token.isCancelled
+            ? ScanOutcome.cancelled
+            : ScanOutcome.failed;
+        store.status(
+          root.id,
+          op.token.isCancelled ? '已取消 · 可重新扫描' : '扫描未完成 · 请重试',
+        );
+      } else {
+        report.followUpInterrupted = true;
+        store.status(root.id, '目录扫描已结束 · 后续处理未完成');
+      }
     } finally {
-      _operation = null;
-      progress = '';
-      onRegistered?.call();
-      changed();
+      report.followUpPending = false;
+      try {
+        store.saveScanReport(root.id, report);
+      } finally {
+        _operation = null;
+        progress = '';
+        onRegistered?.call();
+        changed();
+      }
     }
+  }
+
+  Map<String, dynamic> _observe(
+    ComicRoot root,
+    ({String locator, String name}) folder,
+    SourceEntry file,
+    ScanItem? old,
+    ScanReport report,
+  ) {
+    final hint = ImportTitle.forScan(file.name, folder.name);
+    final existing = catalog.findRemote(SourceId(root.sourceId), file.locator);
+    final locator = file.locator.value;
+    final excluded = old?.state == 'excluded';
+    final oldSize =
+        old?.data['size'] as int? ?? existing?.document.expectedRemoteSize;
+    final oldRevision =
+        old?.data['revision'] as String? ??
+        existing?.document.expectedRemoteRevision;
+    final modified =
+        existing != null &&
+        !excluded &&
+        ((oldRevision != null &&
+                file.revision != null &&
+                oldRevision != file.revision) ||
+            (oldSize != null && file.size != null && oldSize != file.size));
+    if (old == null && existing == null) report.discovered.add(locator);
+    if (modified) report.changed.add(locator);
+    final data = <String, dynamic>{
+      ...?old?.data,
+      'locator': locator,
+      'name': file.name,
+      'parent': folder.locator,
+      'series': old?.series ?? hint.series,
+      'title': old?.title ?? hint.publication,
+      'number': old == null ? hint.number : old.number,
+      'edition': existing != null
+          ? fileEdition(existing)
+          : old?.data.containsKey('edition') == true
+          ? old!.edition
+          : hint.edition,
+      'editionManual':
+          existing?.editionIsManual ?? old?.data['editionManual'] ?? false,
+      'size': file.size ?? oldSize,
+      'revision': file.revision ?? oldRevision,
+      'rule':
+          old?.ruleKey ?? jsonEncode([folder.locator, matchName(hint.series)]),
+      'state': excluded
+          ? 'excluded'
+          : existing == null
+          ? 'pending'
+          : modified || old?.state == 'changed'
+          ? 'changed'
+          : 'imported',
+      'target': existing?.series.id.value ?? old?.target,
+      'lastSeenAt': report.startedAt.toIso8601String(),
+      if (modified) ...{
+        'sourceChange': {
+          'oldSize': oldSize,
+          'newSize': file.size,
+          'oldRevision': oldRevision,
+          'newRevision': file.revision,
+        },
+        'changeAcknowledged': false,
+        'message': '来源元信息发生变化，请核对原文件。',
+      },
+    }..remove('missingAt');
+    if (!modified &&
+        (old?.state == 'conflict' || data['state'] == 'imported')) {
+      data.remove('message');
+    }
+    return data;
   }
 
   bool _sameEdition(String? a, String? b) =>
@@ -298,8 +392,9 @@ class ComicDiscovery extends ChangeNotifier {
     SourceBinding binding,
     ScanItem item,
     String? target,
-    CancellationToken token,
-  ) async {
+    CancellationToken token, {
+    ScanReport? report,
+  }) async {
     final result = await importer.register(
       binding: binding,
       entry: SourceEntry(
@@ -327,7 +422,12 @@ class ComicDiscovery extends ChangeNotifier {
         manual: item.data['editionManual'] == true,
       );
     }
-    store.saveItem(root.id, item.data);
+    if (report == null) {
+      store.saveItem(root.id, item.data);
+    } else {
+      if (result.created) report.autoAdded.add(item.locator);
+      store.saveScanBatch(root.id, report, [item.data]);
+    }
   }
 
   Future<List<SeriesMetadata>> searchMetadata(
@@ -370,7 +470,11 @@ class ComicDiscovery extends ChangeNotifier {
     changed();
   }
 
-  Future<void> confirm(ComicRoot root, String title) async {
+  Future<void> confirm(
+    ComicRoot root,
+    String title, {
+    Set<String>? locators,
+  }) async {
     if (busy) return;
     final op = _operation = CancellationController();
     error = null;
@@ -380,9 +484,14 @@ class ComicDiscovery extends ChangeNotifier {
         registry,
         registry.require(SourceId(root.sourceId)),
       );
-      final group = items(
-        root.id,
-      ).where((i) => i.series == title && i.pending).toList();
+      final group = items(root.id)
+          .where(
+            (i) =>
+                i.series == title &&
+                i.pending &&
+                (locators?.contains(i.locator) ?? true),
+          )
+          .toList();
       String? newTarget;
       final fresh = group.every((i) => i.target == null);
       for (final item in group) {

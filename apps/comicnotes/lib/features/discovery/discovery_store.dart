@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 
+import 'scan_report.dart';
+
 class ComicRoot {
   ComicRoot(
     this.id,
@@ -20,6 +22,22 @@ class DiscoveryStore {
     db.execute(
       "UPDATE comic_roots SET status='扫描中断 · 请重新扫描' WHERE status='正在扫描'",
     );
+    for (final row in db.select(
+      'SELECT root_id, data FROM comic_scan_reports',
+    )) {
+      final report = _decodeReport(row['data'] as String);
+      if (report.outcome != ScanOutcome.running && !report.followUpPending) {
+        continue;
+      }
+      if (report.outcome == ScanOutcome.running) {
+        report.outcome = ScanOutcome.interrupted;
+      }
+      if (report.followUpPending) {
+        report.followUpPending = false;
+        report.followUpInterrupted = true;
+      }
+      saveScanReport(row['root_id'] as String, report);
+    }
   }
   final Database db;
   List<ComicRoot> get roots => [
@@ -49,6 +67,53 @@ class DiscoveryStore {
     'UPDATE comic_roots SET status=?, updated_at=? WHERE id=?',
     [status, DateTime.now().toUtc().toIso8601String(), id],
   );
+
+  ScanReport? scanReport(String root) {
+    final row = db.select(
+      'SELECT data FROM comic_scan_reports WHERE root_id=?',
+      [root],
+    ).firstOrNull;
+    return row == null ? null : _decodeReport(row['data'] as String);
+  }
+
+  ScanReport beginScan(String root) {
+    final lastCompleteAt = scanReport(root)?.lastCompleteAt;
+    final report = ScanReport(
+      startedAt: DateTime.now().toUtc(),
+      baseline: lastCompleteAt == null,
+      lastCompleteAt: lastCompleteAt,
+    );
+    saveScanReport(root, report);
+    return report;
+  }
+
+  void saveScanReport(String root, ScanReport report) => db.execute(
+    'INSERT OR REPLACE INTO comic_scan_reports (root_id, data) VALUES (?,?)',
+    [root, jsonEncode(report.toJson())],
+  );
+
+  void saveScanBatch(
+    String root,
+    ScanReport report,
+    Iterable<Map<String, dynamic>> items,
+  ) {
+    db.execute('SAVEPOINT comic_scan_batch');
+    try {
+      for (final item in items) {
+        saveItem(root, item);
+      }
+      saveScanReport(root, report);
+      db.execute('RELEASE SAVEPOINT comic_scan_batch');
+    } catch (_) {
+      db.execute('ROLLBACK TO SAVEPOINT comic_scan_batch');
+      db.execute('RELEASE SAVEPOINT comic_scan_batch');
+      rethrow;
+    }
+  }
+
+  static ScanReport _decodeReport(String data) =>
+      ScanReport.fromJson(jsonDecode(data) as Map<String, dynamic>);
+
   List<Map<String, dynamic>> items(String root) => [
     for (final r in db.select(
       'SELECT data FROM comic_scan_items WHERE root_id=? ORDER BY locator',

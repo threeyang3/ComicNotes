@@ -9,15 +9,20 @@ import '../library/import_title.dart';
 import 'bangumi_match_dialog.dart';
 import 'comic_discovery.dart';
 import 'discovery_store.dart';
+import 'scan_report.dart';
+
+enum _ScanView { pending, changes, all }
 
 class DiscoveryScreen extends StatefulWidget {
   const DiscoveryScreen({
     super.key,
     required this.controller,
     this.initialRoot,
+    this.onOpenSeries,
   });
   final ComicDiscovery controller;
   final String? initialRoot;
+  final ValueChanged<String>? onOpenSeries;
   @override
   State<DiscoveryScreen> createState() => _DiscoveryScreenState();
 }
@@ -25,7 +30,7 @@ class DiscoveryScreen extends StatefulWidget {
 class _DiscoveryScreenState extends State<DiscoveryScreen> {
   ComicDiscovery get model => widget.controller;
   String? selected;
-  bool pendingOnly = true;
+  _ScanView _view = _ScanView.pending;
   @override
   void initState() {
     super.initState();
@@ -169,6 +174,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     for (final item in items.where((i) => i.pending)) {
       item.data['series'] = (result['name'] as String).trim();
       item.data['target'] = result['target'] == '' ? null : result['target'];
+      item.data['assignmentManual'] = true;
       if (single) {
         item.data['edition'] = result['edition'];
         item.data['editionManual'] = true;
@@ -205,11 +211,6 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     builder: (context, _) {
       final roots = model.store.roots;
       final root = roots.where((r) => r.id == selected).firstOrNull;
-      final files = root == null ? <ScanItem>[] : model.items(root.id);
-      final groups = <String, List<ScanItem>>{};
-      for (final file in files.where((f) => !pendingOnly || f.pending)) {
-        groups.putIfAbsent(file.series, () => []).add(file);
-      }
       return Scaffold(
         appBar: AppBar(
           title: const Text('漫画目录'),
@@ -234,7 +235,10 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                       leading: const Icon(CupertinoIcons.folder),
                       title: Text(r.name),
                       subtitle: Text(r.status),
-                      onTap: () => setState(() => selected = r.id),
+                      onTap: () => setState(() {
+                        selected = r.id;
+                        _view = _ScanView.pending;
+                      }),
                     ),
                   if (roots.isEmpty)
                     const Padding(
@@ -248,229 +252,442 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
             Expanded(
               child: root == null
                   ? const Center(child: Text('选择一个漫画目录'))
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.all(20),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      root.name,
-                                      style: Theme.of(
-                                        context,
-                                      ).textTheme.headlineSmall,
-                                    ),
-                                  ),
-                                  FilledButton.icon(
-                                    onPressed: model.busy
-                                        ? null
-                                        : () => model.scan(root),
-                                    icon: const Icon(
-                                      CupertinoIcons.arrow_clockwise,
-                                    ),
-                                    label: const Text('扫描更新'),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  TextButton(
-                                    onPressed: model.busy
-                                        ? null
-                                        : () {
-                                            model.remove(root.id);
-                                            setState(() => selected = null);
-                                          },
-                                    child: const Text('移除目录'),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                '${root.status} · ${files.length} 个文件 · ${files.where((f) => f.pending).length} 项待确认',
-                              ),
-                              const Text(
-                                '移除目录不会删除书库内容。在线查询仅发送作品名。',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                              if (model.busy) ...[
-                                const SizedBox(height: 8),
-                                const LinearProgressIndicator(),
-                                Text(model.progress),
-                              ],
-                              if (model.error != null)
-                                Text(
-                                  model.error!,
-                                  style: TextStyle(
-                                    color: Theme.of(context).colorScheme.error,
-                                  ),
-                                ),
-                              Row(
-                                children: [
-                                  Switch(
-                                    value: pendingOnly,
-                                    onChanged: (v) =>
-                                        setState(() => pendingOnly = v),
-                                  ),
-                                  const Text('只显示待确认'),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                        Expanded(
-                          child: ListView(
-                            children: [
-                              if (groups.isEmpty)
-                                const Padding(
-                                  padding: EdgeInsets.all(32),
-                                  child: Text('暂无待处理内容。可扫描目录或关闭筛选查看全部文件。'),
-                                ),
-                              for (final entry in groups.entries)
-                                _group(root, entry.key, entry.value),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
+                  : _results(root),
             ),
           ],
         ),
       );
     },
   );
-  Widget _group(ComicRoot root, String title, List<ScanItem> items) {
-    final key = model.groupKey(root.id, title);
-    final candidates = model.candidates[key] ?? [];
-    final selected = model.selectedMetadata[key];
-    final pending = items.any((i) => i.pending);
+
+  Widget _results(ComicRoot root) {
+    final files = model.items(root.id);
+    final report = model.store.scanReport(root.id);
+    final candidates = <String, List<ScanItem>>{};
+    final conflicts = <String, List<ScanItem>>{};
+    final changed = <ScanItem>[];
+    final missing = <ScanItem>[];
+    final autoAdded = <ScanItem>[];
+    final other = <ScanItem>[];
+    var pendingCount = 0;
+    var newPendingCount = 0;
+    for (final item in files) {
+      final newFile = report?.discovered.contains(item.locator) ?? false;
+      final newChange = report?.changed.contains(item.locator) ?? false;
+      final newMissing = report?.missing.contains(item.locator) ?? false;
+      final added = report?.autoAdded.contains(item.locator) ?? false;
+      if (item.pending || item.hasUnacknowledgedChange) pendingCount++;
+      if (item.pending && newFile) newPendingCount++;
+
+      if (item.isMissing &&
+          item.state != 'excluded' &&
+          (_view != _ScanView.changes || newMissing)) {
+        missing.add(item);
+      } else if (!item.isMissing &&
+          (_view == _ScanView.changes
+              ? newChange
+              : item.hasUnacknowledgedChange)) {
+        changed.add(item);
+      } else if (added) {
+        autoAdded.add(item);
+      } else if (item.pending && (_view != _ScanView.changes || newFile)) {
+        final groups = item.state == 'conflict' ? conflicts : candidates;
+        groups.putIfAbsent(item.series, () => []).add(item);
+      } else if (_view == _ScanView.all ||
+          (_view == _ScanView.changes && newFile)) {
+        other.add(item);
+      }
+    }
     final seriesTitles = {
       for (final summary in model.catalog.seriesSummaries)
         summary.series.id.value: summary.series.title,
     };
+    final hasResults =
+        candidates.isNotEmpty ||
+        conflicts.isNotEmpty ||
+        changed.isNotEmpty ||
+        missing.isNotEmpty ||
+        autoAdded.isNotEmpty ||
+        other.isNotEmpty;
+    return ListView(
+      key: ValueKey(root.id),
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+      children: [
+        Text(root.name, style: Theme.of(context).textTheme.headlineSmall),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            FilledButton.icon(
+              onPressed: model.busy ? null : () => model.scan(root),
+              icon: const Icon(CupertinoIcons.arrow_clockwise),
+              label: const Text('扫描更新'),
+            ),
+            TextButton(
+              onPressed: model.busy
+                  ? null
+                  : () {
+                      model.remove(root.id);
+                      setState(() => selected = null);
+                    },
+              child: const Text('移除目录'),
+            ),
+          ],
+        ),
+        const Text('移除目录不会删除书库内容。在线查询仅发送作品名。', style: TextStyle(fontSize: 12)),
+        if (model.busy) ...[
+          const SizedBox(height: 8),
+          const LinearProgressIndicator(),
+          Text(model.progress),
+        ],
+        if (model.error case final error?
+            when error != report?.issues.join('\n'))
+          Text(
+            error,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        const SizedBox(height: 16),
+        _report(report, pendingCount, newPendingCount),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final (view, label) in [
+              (_ScanView.pending, '待处理'),
+              (_ScanView.changes, '本次变化'),
+              (_ScanView.all, '查看全部'),
+            ])
+              ChoiceChip(
+                label: Text(label),
+                selected: _view == view,
+                onSelected: (_) => setState(() => _view = view),
+              ),
+          ],
+        ),
+        if (!hasResults)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: Text(switch (_view) {
+              _ScanView.pending => '暂无待处理内容。',
+              _ScanView.changes => '暂无本次变化。',
+              _ScanView.all => '暂无文件记录。请扫描目录。',
+            }),
+          ),
+        if (candidates.isNotEmpty) ...[
+          _heading('新发现、待确认'),
+          for (final entry in candidates.entries)
+            _group(root, entry.key, entry.value, seriesTitles),
+        ],
+        if (conflicts.isNotEmpty) ...[
+          _heading('归属或同卷冲突'),
+          for (final entry in conflicts.entries)
+            _group(root, entry.key, entry.value, seriesTitles),
+        ],
+        if (changed.isNotEmpty) ...[
+          _heading('来源可能变化'),
+          const Text('忽略当前变化只会停止提醒，原作身份校验保持有效。'),
+          for (final item in changed)
+            _item(root, item, seriesTitles, showChange: true),
+        ],
+        if (missing.isNotEmpty) ...[
+          _heading('完整扫描未找到'),
+          Text('扫描范围：${root.name}及其子目录。可重新扫描，书库记录仍保留。'),
+          for (final item in missing) _item(root, item, seriesTitles),
+        ],
+        if (autoAdded.isNotEmpty) ...[
+          _heading('本次已自动加入'),
+          for (final item in autoAdded)
+            _item(root, item, seriesTitles, openSeries: true),
+        ],
+        if (other.isNotEmpty) ...[
+          _heading('其他文件'),
+          for (final item in other)
+            _item(
+              root,
+              item,
+              seriesTitles,
+              showChange: item.state == 'changed',
+            ),
+        ],
+      ],
+    );
+  }
+
+  Widget _heading(String title) => Padding(
+    padding: const EdgeInsets.only(top: 16, bottom: 6),
+    child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+  );
+
+  Widget _report(ScanReport? report, int pendingCount, int newPendingCount) {
+    final theme = Theme.of(context);
     return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('最近扫描结果', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 4),
+            if (report == null)
+              Text(
+                pendingCount == 0
+                    ? '暂无扫描结果。'
+                    : '暂无本次变化记录，仍有 $pendingCount 项待处理。',
+              )
+            else ...[
+              if (report.baseline) const Text('首次扫描 · 建立目录记录'),
+              Text(_scanSummary(report, pendingCount, newPendingCount)),
+              Text(
+                '最近扫描：${_date(report.startedAt)} · ${_outcome(report.outcome)}',
+              ),
+              if (report.lastCompleteAt case final complete?)
+                Text('最近完整扫描：${_date(complete)}'),
+              if (report.outcome != ScanOutcome.complete &&
+                  report.outcome != ScanOutcome.running)
+                const Text('目录未完成扫描，本次未判定新增缺失。'),
+              if (report.matchingFailures > 0)
+                Text('部分作品资料匹配未完成（${report.matchingFailures} 项）。'),
+              if (report.followUpInterrupted) const Text('扫描后的资料匹配或登记已中断。'),
+              if (report.issues.isNotEmpty)
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: Text('查看扫描问题（${report.issues.length}）'),
+                  expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final issue in report.issues)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(issue),
+                      ),
+                  ],
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _scanSummary(
+    ScanReport report,
+    int pendingCount,
+    int newPendingCount,
+  ) {
+    final found = report.discovered.length;
+    final discovery = switch ((report.outcome, report.baseline, found)) {
+      (ScanOutcome.running, _, 0) => '正在扫描目录',
+      (_, true, _) => '本次发现 $found 个文件',
+      (_, false, 0) => '本次无新增',
+      (_, false, _) => '本次新发现 $found 个文件',
+    };
+    return [
+      '$discovery，仍有 $pendingCount 项待处理。',
+      if (report.autoAdded.isNotEmpty)
+        '${report.autoAdded.length} 个文件已按确认规则加入。',
+      if (newPendingCount > 0) '本次发现的文件中有 $newPendingCount 个待确认。',
+      if (report.changed.isNotEmpty) '${report.changed.length} 个文件的来源元信息发生变化。',
+      if (report.missing.isNotEmpty) '${report.missing.length} 个文件在本次完整扫描中未找到。',
+    ].join(' ');
+  }
+
+  String _date(DateTime date) {
+    final local = date.toLocal();
+    final l10n = MaterialLocalizations.of(context);
+    return '${l10n.formatCompactDate(local)} '
+        '${l10n.formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
+  }
+
+  String _outcome(ScanOutcome outcome) => switch (outcome) {
+    ScanOutcome.running => '扫描中',
+    ScanOutcome.complete => '目录扫描完成',
+    ScanOutcome.partial => '部分目录扫描失败',
+    ScanOutcome.cancelled => '已取消',
+    ScanOutcome.failed => '扫描失败',
+    ScanOutcome.interrupted => '扫描中断',
+  };
+
+  Widget _group(
+    ComicRoot root,
+    String title,
+    List<ScanItem> items,
+    Map<String, String> seriesTitles,
+  ) {
+    final key = model.groupKey(root.id, title);
+    final candidates = model.candidates[key] ?? [];
+    final selected = model.selectedMetadata[key];
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 4),
       child: ExpansionTile(
-        initiallyExpanded: pending,
+        key: ValueKey((root.id, _view, items.first.state, title)),
+        initiallyExpanded: true,
         title: Text(title),
         subtitle: Text(
           '${items.length} 个文件${selected == null ? '' : ' · ${selected.title}'}',
         ),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         children: [
-          if (pending)
-            Wrap(
-              spacing: 8,
-              children: [
-                TextButton(
-                  onPressed: model.busy ? null : () => edit(root, items),
-                  child: const Text('修改分组 / 选择已有系列'),
-                ),
-                TextButton(
-                  onPressed: model.busy ? null : () => search(root, title),
-                  child: const Text('查找 Bangumi 作品'),
-                ),
-              ],
-            ),
-          if (pending) ...[
-            if (model.matchingErrors[key] != null)
-              Text(model.matchingErrors[key]!),
-            for (final candidate in candidates)
-              BangumiCandidateRow(
-                candidate: candidate,
-                selected: selected?.id == candidate.id,
-                onSelected: model.busy
-                    ? null
-                    : () {
-                        model.selectedMetadata[key] = candidate;
-                        model.changed();
-                      },
+          Wrap(
+            spacing: 8,
+            children: [
+              TextButton(
+                onPressed: model.busy ? null : () => edit(root, items),
+                child: const Text('修改分组 / 选择已有系列'),
               ),
-            ListTile(
-              title: const Text('暂不匹配，直接入库'),
-              trailing: selected == null
-                  ? const Icon(CupertinoIcons.checkmark_circle_fill)
-                  : const Icon(CupertinoIcons.circle),
-              onTap: model.busy
+              TextButton(
+                onPressed: model.busy ? null : () => search(root, title),
+                child: const Text('查找 Bangumi 作品'),
+              ),
+              Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => ExpansibleController.of(context).collapse(),
+                  child: const Text('暂不处理'),
+                ),
+              ),
+            ],
+          ),
+          if (model.matchingErrors[key] case final message?) Text(message),
+          for (final candidate in candidates)
+            BangumiCandidateRow(
+              candidate: candidate,
+              selected: selected?.id == candidate.id,
+              onSelected: model.busy
                   ? null
                   : () {
-                      model.selectedMetadata.remove(key);
+                      model.selectedMetadata[key] = candidate;
                       model.changed();
                     },
             ),
-          ],
-          for (final item in items)
-            ListTile(
-              dense: true,
-              title: Text(
-                ImportTitle.displayName(
-                  seriesTitles[item.target] ?? item.series,
-                  ImportTitle.fileStem(item.title),
-                  item.number,
-                ),
-              ),
-              subtitle: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    [
-                      item.edition ?? '版本未指定',
-                      if (remoteDocumentFormat(item.name) case final format?)
-                        format.name.toUpperCase(),
-                      if (item.pending && item.number == null) '卷号待确认',
-                      _state(item.state),
-                    ].join(' · '),
-                  ),
-                  Text(item.name),
-                  if (item.data['message'] case final String message)
-                    Text(message),
-                ],
-              ),
-              trailing: Wrap(
-                children: [
-                  if (item.pending)
-                    IconButton(
-                      tooltip: '编辑 / 拆分分组',
-                      onPressed: model.busy
-                          ? null
-                          : () => edit(root, [item], single: true),
-                      icon: const Icon(CupertinoIcons.pencil, size: 18),
+          ListTile(
+            title: const Text('暂不匹配，直接入库'),
+            trailing: selected == null
+                ? const Icon(CupertinoIcons.checkmark_circle_fill)
+                : const Icon(CupertinoIcons.circle),
+            onTap: model.busy
+                ? null
+                : () {
+                    model.selectedMetadata.remove(key);
+                    model.changed();
+                  },
+          ),
+          for (final item in items) _item(root, item, seriesTitles),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton(
+              onPressed: model.busy
+                  ? null
+                  : () => model.confirm(
+                      root,
+                      title,
+                      locators: items.map((item) => item.locator).toSet(),
                     ),
-                  if (item.pending || item.state == 'excluded')
-                    TextButton(
-                      onPressed: model.busy
-                          ? null
-                          : () {
-                              item.data['state'] = item.pending
-                                  ? 'excluded'
-                                  : 'pending';
-                              model.save(root.id, item);
-                            },
-                      child: Text(item.pending ? '排除' : '恢复'),
-                    ),
-                ],
-              ),
+              child: const Text('确认本组并加入书库'),
             ),
-          if (pending)
-            Align(
-              alignment: Alignment.centerRight,
-              child: FilledButton(
-                onPressed: model.busy ? null : () => model.confirm(root, title),
-                child: const Text('确认本组并加入书库'),
-              ),
-            ),
+          ),
         ],
       ),
     );
   }
 
+  Widget _item(
+    ComicRoot root,
+    ScanItem item,
+    Map<String, String> seriesTitles, {
+    bool showChange = false,
+    bool openSeries = false,
+  }) {
+    final target = item.target;
+    final series = seriesTitles[target] ?? item.series;
+    final change = showChange ? item.sourceChange : null;
+    final missing = item.isMissing && item.state != 'excluded';
+    final actions = [
+      if (item.pending)
+        IconButton(
+          tooltip: '编辑 / 拆分分组',
+          onPressed: model.busy ? null : () => edit(root, [item], single: true),
+          icon: const Icon(CupertinoIcons.pencil, size: 18),
+        ),
+      if (item.pending || item.state == 'excluded')
+        TextButton(
+          onPressed: model.busy
+              ? null
+              : () => model.setExcluded(root.id, item, item.pending),
+          child: Text(item.pending ? '排除' : '恢复'),
+        ),
+      if (showChange && item.hasUnacknowledgedChange)
+        TextButton(
+          onPressed: model.busy
+              ? null
+              : () => model.acknowledgeChange(root.id, item),
+          child: const Text('忽略当前变化'),
+        ),
+      if (openSeries &&
+          target != null &&
+          seriesTitles.containsKey(target) &&
+          widget.onOpenSeries != null)
+        TextButton(
+          onPressed: () => widget.onOpenSeries!(target),
+          child: const Text('查看作品'),
+        ),
+    ];
+    return ListTile(
+      dense: true,
+      title: Text(
+        ImportTitle.displayName(
+          series,
+          ImportTitle.fileStem(item.title),
+          item.number,
+        ),
+      ),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            [
+              item.edition ?? '版本未指定',
+              if (remoteDocumentFormat(item.name) case final format?)
+                format.name.toUpperCase(),
+              if (item.pending && item.number == null) '卷号待确认',
+              if (missing) '未找到' else _state(item.state),
+            ].join(' · '),
+          ),
+          Text(item.name),
+          if (openSeries) Text('已加入作品：$series'),
+          if (item.data['message'] case final String message) Text(message),
+          if (missing) ...[
+            if (item.lastSeenAt case final seen?) Text('上次发现：${_date(seen)}'),
+            if (item.missingAt case final missingAt?)
+              Text('判定未找到：${_date(missingAt)}'),
+          ],
+          if (change != null) ...[
+            if (change['oldSize'] != null || change['newSize'] != null)
+              Text(
+                '大小：${_size(change['oldSize'])} → ${_size(change['newSize'])}',
+              ),
+            if (change['oldRevision'] != null || change['newRevision'] != null)
+              Text(
+                '修订：${change['oldRevision'] ?? '未知'} → '
+                '${change['newRevision'] ?? '未知'}',
+              ),
+            if (!item.hasUnacknowledgedChange) const Text('已忽略本次变化提醒'),
+          ],
+          if (actions.isNotEmpty) Wrap(spacing: 4, children: actions),
+        ],
+      ),
+    );
+  }
+
+  String _size(Object? bytes) => bytes is int
+      ? '${MaterialLocalizations.of(context).formatDecimal(bytes)} 字节'
+      : '未知';
+
   String _state(String state) => switch (state) {
     'imported' => '已入库',
     'excluded' => '已排除',
-    'missing' => '本次未找到',
-    'changed' => '文件已变化',
+    'missing' => '未找到',
+    'changed' => '来源可能变化',
     'conflict' => '卷号冲突，请确认',
     _ => '待确认',
   };
