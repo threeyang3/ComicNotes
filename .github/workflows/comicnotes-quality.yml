@@ -1,11 +1,8 @@
 name: ComicNotes quality
 
 on:
-  push:
-    branches: [main]
-    paths: ['apps/comicnotes/**', 'packages/comicnotes_*/**', 'pubspec.*', 'analysis_options.yaml', 'tools/check_comicnotes.sh', 'tools/keychain_smoke/**', 'tools/keychain_helper/**', 'tools/install_manjian_local.sh', '.github/workflows/comicnotes-quality.yml', '!**/*.md']
   pull_request:
-    paths: ['apps/comicnotes/**', 'packages/comicnotes_*/**', 'pubspec.*', 'analysis_options.yaml', 'tools/check_comicnotes.sh', 'tools/keychain_smoke/**', 'tools/keychain_helper/**', 'tools/install_manjian_local.sh', '.github/workflows/comicnotes-quality.yml', '!**/*.md']
+    branches: [main]
   workflow_dispatch:
     inputs:
       macos:
@@ -22,6 +19,7 @@ jobs:
   scope:
     runs-on: ubuntu-latest
     outputs:
+      dart: ${{ steps.scope.outputs.dart }}
       macos: ${{ steps.scope.outputs.macos }}
     steps:
       - uses: actions/checkout@v4
@@ -29,22 +27,45 @@ jobs:
           fetch-depth: 0
       - id: scope
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MANUAL_MACOS: ${{ inputs.macos }}
           EVENT: ${{ github.event_name }}
         run: |
           if [[ "$EVENT" == workflow_dispatch ]]; then
+            echo 'dart=true' >> "$GITHUB_OUTPUT"
             echo "macos=${MANUAL_MACOS:-false}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Run the required workflow on every PR. Only applicable jobs need a build runner.
+          changes="$RUNNER_TEMP/comicnotes-changes"
+          git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA" -- \
+            ':(glob)apps/comicnotes/**' ':(glob)packages/comicnotes_*/**' \
+            ':(glob)pubspec.*' analysis_options.yaml tools/check_comicnotes.sh \
+            ':(glob)tools/keychain_smoke/**' ':(glob)tools/keychain_helper/**' \
+            tools/install_manjian_local.sh .github/workflows/comicnotes-quality.yml \
+            ':(exclude,glob)**/*.md' > "$changes"
+          if [[ ! -s "$changes" ]]; then
+            printf 'dart=false\nmacos=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA" -- \
+            ':(glob)apps/comicnotes/macos/**' ':(glob)apps/comicnotes/integration_test/**' \
+            ':(glob)apps/comicnotes/lib/platform/**' ':(glob)tools/keychain_smoke/**' \
+            ':(glob)tools/keychain_helper/**' ':(glob)**/pubspec.*' \
+            tools/install_manjian_local.sh .github/workflows/comicnotes-quality.yml \
+            ':(exclude,glob)**/*.md' > "$changes"
+          echo 'dart=true' >> "$GITHUB_OUTPUT"
+          if [[ -s "$changes" ]]; then
+            echo 'macos=true' >> "$GITHUB_OUTPUT"
           else
-            git diff --name-only "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/comicnotes-changes"
-            if grep -Eq '(^apps/comicnotes/(macos/|integration_test/|lib/platform/)|^tools/keychain_(smoke|helper)/|^tools/install_manjian_local.sh$|(^|/)pubspec\.|^\.github/workflows/comicnotes-quality.yml$)' "$RUNNER_TEMP/comicnotes-changes"; then
-              echo 'macos=true' >> "$GITHUB_OUTPUT"
-            else
-              echo 'macos=false' >> "$GITHUB_OUTPUT"
-            fi
+            echo 'macos=false' >> "$GITHUB_OUTPUT"
           fi
   dart:
+    needs: scope
+    if: needs.scope.outputs.dart == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
