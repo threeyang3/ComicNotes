@@ -12,6 +12,9 @@ abstract interface class AnnotationStore {
   /// latest edit and ID.
   List<Annotation> sourceRepresentatives();
   List<Annotation> query(AnnotationQuery query);
+
+  /// Returns only the IDs, with the same filtering, order and pagination.
+  List<AnnotationId> queryIds(AnnotationQuery query);
   int count(AnnotationQuery query);
   List<String> recentTags({int limit = 24});
   void save(Annotation annotation);
@@ -57,10 +60,17 @@ class MemoryAnnotationStore implements AnnotationStore {
   };
 
   @override
-  List<Annotation> query(AnnotationQuery query) {
+  List<Annotation> query(AnnotationQuery query) =>
+      List.unmodifiable(_page(query));
+
+  @override
+  List<AnnotationId> queryIds(AnnotationQuery query) =>
+      List.unmodifiable(_page(query).map((note) => note.id));
+
+  Iterable<Annotation> _page(AnnotationQuery query) {
     final matches = _annotations.where(query.matches).toList()
       ..sort(query.compare);
-    return List.unmodifiable(matches.skip(query.offset).take(query.limit));
+    return matches.skip(query.offset).take(query.limit);
   }
 
   @override

@@ -39,7 +39,16 @@ class SqliteAnnotationStore implements AnnotationStore {
       .toList();
 
   @override
-  List<Annotation> query(AnnotationQuery query) {
+  List<Annotation> query(AnnotationQuery query) =>
+      _selectQuery('a.*', query).map(_decode).toList();
+
+  @override
+  List<AnnotationId> queryIds(AnnotationQuery query) => _selectQuery(
+    'a.id',
+    query,
+  ).map((row) => AnnotationId(row['id'] as String)).toList();
+
+  ResultSet _selectQuery(String columns, AnnotationQuery query) {
     final parameters = <Object?>[];
     final where = _where(query, parameters);
     final order = switch (query.sort) {
@@ -47,11 +56,10 @@ class SqliteAnnotationStore implements AnnotationStore {
       AnnotationSort.createdAt => '${_timestamp('a.created_at')} DESC, a.id',
       AnnotationSort.readingOrder => _readingOrder(query, parameters),
     };
-    final rows = _database.select(
-      'SELECT a.* FROM annotations a WHERE $where ORDER BY $order LIMIT ? OFFSET ?',
+    return _database.select(
+      'SELECT $columns FROM annotations a WHERE $where ORDER BY $order LIMIT ? OFFSET ?',
       [...parameters, query.limit, query.offset],
     );
-    return rows.map(_decode).toList();
   }
 
   @override

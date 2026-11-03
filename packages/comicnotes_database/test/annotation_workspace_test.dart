@@ -136,6 +136,74 @@ void main() {
       });
 
       test(
+        'ID queries keep filtered order across the workspace page boundary',
+        () {
+          String batchId(int i) => 'batch-${i.toString().padLeft(2, '0')}';
+          final docs = [const DocumentId('doc-2'), const DocumentId('doc-1')];
+          store.saveAll([
+            for (var i = 50; i >= 0; i--)
+              note(
+                batchId(i),
+                document: docs[i % 2].value,
+                body: i.isOdd ? 'DETAIL' : '',
+                tags: ['review', 'frame'],
+              ),
+            note('other-tag', body: 'detail', tags: ['review']),
+            note('other-text', body: 'unrelated', tags: ['review', 'frame']),
+            note(
+              'other-document',
+              document: 'doc-3',
+              body: 'detail',
+              tags: ['review', 'frame'],
+            ),
+            Annotation.fromJson({
+              ...note(
+                'trashed',
+                body: 'detail',
+                tags: ['review', 'frame'],
+              ).toJson(),
+              'deletedAt': DateTime.utc(2026, 11, 3).toIso8601String(),
+            }),
+          ]);
+          AnnotationQuery filter(
+            AnnotationSort sort, {
+            int offset = 0,
+            int limit = 51,
+          }) => AnnotationQuery(
+            documentIds: docs,
+            documentOrder: docs,
+            tags: ['review', 'frame'],
+            text: 'detail',
+            sourceMatchDocumentIds: [docs.first],
+            sort: sort,
+            offset: offset,
+            limit: limit,
+          );
+          List<String> queryIds(AnnotationQuery query) =>
+              store.queryIds(query).map((id) => id.value).toList();
+          final reading = filter(AnnotationSort.readingOrder);
+          final readingIds = [
+            for (var i = 0; i <= 50; i += 2) batchId(i),
+            for (var i = 1; i <= 50; i += 2) batchId(i),
+          ];
+          expect(queryIds(reading), readingIds);
+          expect(queryIds(reading), ids(store.query(reading)));
+          expect(
+            queryIds(filter(AnnotationSort.readingOrder, limit: 48)),
+            readingIds.take(48),
+          );
+          expect(
+            queryIds(filter(AnnotationSort.readingOrder, offset: 48)),
+            readingIds.skip(48),
+          );
+          expect(
+            queryIds(filter(AnnotationSort.updatedAt)),
+            List.generate(51, batchId),
+          );
+        },
+      );
+
+      test(
         'timestamp ordering keeps microseconds across ISO precision changes',
         () {
           final older = note('older');
@@ -182,6 +250,20 @@ void main() {
       });
     });
   }
+
+  test('SQLite ID selection does not decode annotation payloads', () {
+    final database = sqlite3.openInMemory();
+    addTearDown(database.dispose);
+    final store = SqliteAnnotationStore(database);
+    store.save(note('a'));
+    database.execute('UPDATE annotations SET style_json = ? WHERE id = ?', [
+      '{',
+      'a',
+    ]);
+    final query = AnnotationQuery();
+    expect(() => store.query(query), throwsFormatException);
+    expect(store.queryIds(query), [const AnnotationId('a')]);
+  });
 
   test('SQLite failed write rolls back annotations and tag index together', () {
     final database = sqlite3.openInMemory();
