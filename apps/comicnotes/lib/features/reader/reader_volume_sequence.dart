@@ -24,6 +24,10 @@ class ReaderVolumeSequence {
       for (final entries in byVolume.values)
         _VolumeGroup(entries, excludingDocument: current.document.id),
     ].where((group) => group.candidates.isNotEmpty).toList();
+    final volumes = [currentGroup, ...groups]..sort(_compareGroups);
+    final targets = List<ReaderVolumeTarget>.unmodifiable(
+      volumes.map((group) => group.target()),
+    );
     final positions = <int, List<_VolumeGroup>>{};
     for (final group in [currentGroup, ...groups]) {
       if (group.position case final position?) {
@@ -45,7 +49,12 @@ class ReaderVolumeSequence {
         });
     final currentPosition = currentGroup.position;
     if (currentPosition == null) {
-      return ReaderVolumeSequence._(null, null, List.unmodifiable(unordered));
+      return ReaderVolumeSequence._(
+        null,
+        null,
+        List.unmodifiable(unordered),
+        targets,
+      );
     }
     final ordered = positions.keys.toList()..sort();
     final previous = ordered
@@ -74,16 +83,25 @@ class ReaderVolumeSequence {
       adjacent(previous, forwards: false),
       adjacent(next, forwards: true),
       List.unmodifiable(unordered),
+      targets,
     );
   }
 
-  const ReaderVolumeSequence._(this.previous, this.next, this.unordered);
+  const ReaderVolumeSequence._(
+    this.previous,
+    this.next,
+    this.unordered,
+    this.volumes,
+  );
 
   final ReaderVolumeTarget? previous;
   final ReaderVolumeTarget? next;
 
   /// These titles have no unique position relative to the current volume.
   final List<ReaderVolumeTarget> unordered;
+
+  /// All titles in the current series, including all files of the open volume.
+  final List<ReaderVolumeTarget> volumes;
 }
 
 class ReaderVolumeTarget {
@@ -94,6 +112,7 @@ class ReaderVolumeTarget {
   final ({int first, int last})? gap;
 
   String get title => _volumeTitle(publication);
+  bool get isNumbered => confirmedVolumeNumber(publication) != null;
 
   LibraryEntry? preferred(LibraryEntry current, {DocumentId? remembered}) {
     final chosen = candidates
@@ -121,6 +140,18 @@ String readerVolumeTitle(LibraryEntry entry) {
   final edition = readerVolumeEdition(entry);
   return edition == null ? title : '$title · $edition';
 }
+
+String readerVolumeDetails(LibraryEntry entry) => [
+  entry.document.title ?? entry.publication.title,
+  entry.document.format.name.toUpperCase(),
+  switch (entry.replica) {
+    null => '读取位置待确认',
+    final replica when replica.availability != DocumentAvailability.available =>
+      '当前副本暂不可用',
+    final replica when replica.kind == DocumentReplicaKind.remote => '远程副本',
+    _ => '本地副本',
+  },
+].join(' · ');
 
 String _volumeTitle(Publication publication) {
   final number = confirmedVolumeNumber(publication);
@@ -155,6 +186,22 @@ class _VolumeGroup {
 
   ReaderVolumeTarget target({({int first, int last})? gap}) =>
       ReaderVolumeTarget._(publication, candidates, gap);
+}
+
+int _compareGroups(_VolumeGroup a, _VolumeGroup b) {
+  final aPosition = a.position;
+  final bPosition = b.position;
+  final order = switch ((aPosition, bPosition)) {
+    (final a?, final b?) => a.compareTo(b),
+    (null, null) => 0,
+    (null, _) => 1,
+    (_, null) => -1,
+  };
+  if (order != 0) return order;
+  final titleOrder = a.publication.title.compareTo(b.publication.title);
+  return titleOrder != 0
+      ? titleOrder
+      : a.publication.id.value.compareTo(b.publication.id.value);
 }
 
 int? _readingPosition(List<LibraryEntry> entries) {

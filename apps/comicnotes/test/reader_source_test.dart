@@ -206,7 +206,9 @@ void main() {
       );
       await tester.tap(find.text('查阅'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('整页笔记'));
+      await tester.tap(find.byTooltip('添加笔记'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('整页笔记'));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const ValueKey('note-title')),

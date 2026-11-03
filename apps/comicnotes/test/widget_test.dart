@@ -229,9 +229,7 @@ void main() {
         tester.widget<PageView>(find.byType(PageView)).scrollDirection,
         Axis.vertical,
       );
-      await tester.tap(find.byTooltip('切换卷册'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('上一卷：Volume 1'));
+      await tester.tap(find.byTooltip('上一卷'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('从上次位置打开'));
       await _pumpReaderVolume(tester, 'Volume 1');
@@ -748,7 +746,10 @@ void main() {
       await tester.pump();
       expect(find.text('1 / 2'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('画面笔记'));
+      await tester.tap(find.byTooltip('添加笔记'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('画面笔记'));
+      await tester.pumpAndSettle();
       await tester.pump();
       final canvasBeforeNote = tester.widget<AnnotationCanvas>(
         find.byType(AnnotationCanvas).first,

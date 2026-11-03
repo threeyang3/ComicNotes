@@ -12,6 +12,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import '../sources/source_errors.dart';
 import 'reader_preferences_store.dart';
+import 'reader_volume_picker.dart';
 import 'reader_volume_sequence.dart';
 import 'reader_volume_preparation.dart';
 import '../notes/note_previews.dart' show notePageIndex;
@@ -73,7 +74,7 @@ class ReaderLauncher {
       StateSetter refresh, {
       required _ReaderVolume current,
       ReaderVolumeTarget? target,
-      List<ReaderVolumeTarget> unordered = const [],
+      List<ReaderVolumeTarget> volumes = const [],
       String pickerTitle = '选择下一卷版本',
     }) async {
       if (switching ||
@@ -86,23 +87,28 @@ class ReaderLauncher {
       var committed = false;
       try {
         final selection = target == null
-            ? await _chooseVolume(readerContext, unordered)
+            ? await showReaderVolumePicker(
+                readerContext,
+                volumes,
+                current.entry,
+              )
             : null;
-        target ??= selection;
+        target ??= selection?.target;
         if (target == null ||
             !readerContext.mounted ||
             !onReader(readerContext)) {
           return;
         }
         final publication = target.publication.id;
-        var candidate =
-            failed.contains(publication) && target.candidates.length > 1
-            ? null
-            : target.preferred(
-                current.entry,
-                remembered: remembered[publication],
-              );
-        final explicitlySelected = candidate == null;
+        var candidate = selection?.entry;
+        if (candidate == null &&
+            !(failed.contains(publication) && target.candidates.length > 1)) {
+          candidate = target.preferred(
+            current.entry,
+            remembered: remembered[publication],
+          );
+        }
+        final explicitlySelected = selection != null || candidate == null;
         candidate ??= await _chooseVersion(readerContext, target, pickerTitle);
         if (candidate == null ||
             !readerContext.mounted ||
@@ -206,6 +212,9 @@ class ReaderLauncher {
               );
               final previous = sequence.previous;
               final next = sequence.next;
+              final canChoose =
+                  sequence.volumes.length > 1 ||
+                  sequence.volumes.single.candidates.length > 1;
               String label(ReaderVolumeTarget target) {
                 final candidate = target.preferred(
                   current.entry,
@@ -255,17 +264,16 @@ class ReaderLauncher {
                           target: next,
                         ),
                       ),
-                onChoose: sequence.unordered.isEmpty
-                    ? null
-                    : () => unawaited(
+                onChoose: canChoose
+                    ? () => unawaited(
                         switchVolume(
                           readerContext,
                           refresh,
                           current: current,
-                          unordered: sequence.unordered,
-                          pickerTitle: '选择卷册版本',
+                          volumes: sequence.volumes,
                         ),
-                      ),
+                      )
+                    : null,
                 loadingLabel: loadingLabel,
                 onCancel: pending == null || pending!.token.isCancelled
                     ? null
@@ -560,27 +568,6 @@ class ReaderLauncher {
     );
   }
 
-  Future<ReaderVolumeTarget?> _chooseVolume(
-    BuildContext context,
-    List<ReaderVolumeTarget> volumes,
-  ) => showDialog<ReaderVolumeTarget>(
-    context: context,
-    builder: (context) => SimpleDialog(
-      title: const Text('选择卷册'),
-      children: [
-        for (final volume in volumes)
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, volume),
-            child: Text(volume.title),
-          ),
-        SimpleDialogOption(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('取消换卷'),
-        ),
-      ],
-    ),
-  );
-
   Future<LibraryEntry?> _chooseVersion(
     BuildContext context,
     ReaderVolumeTarget target,
@@ -596,7 +583,7 @@ class ReaderLauncher {
             child: ListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(readerVolumeTitle(entry)),
-              subtitle: Text(_versionDetails(entry)),
+              subtitle: Text(readerVolumeDetails(entry)),
             ),
           ),
         SimpleDialogOption(
@@ -606,19 +593,6 @@ class ReaderLauncher {
       ],
     ),
   );
-
-  static String _versionDetails(LibraryEntry entry) => [
-    entry.document.title ?? entry.publication.title,
-    entry.document.format.name.toUpperCase(),
-    switch (entry.replica) {
-      null => '读取位置待确认',
-      final replica
-          when replica.availability != DocumentAvailability.available =>
-        '当前副本暂不可用',
-      final replica when replica.kind == DocumentReplicaKind.remote => '远程副本',
-      _ => '本地副本',
-    },
-  ].join(' · ');
 
   Future<_SwitchDraft?> _draftChoice(BuildContext context) =>
       showDialog<_SwitchDraft>(

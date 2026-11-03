@@ -21,6 +21,15 @@ void main() {
     final fixture = _Fixture([first, second, third]);
     await fixture.mount(tester);
     final firstProgress = fixture.progress(first);
+    final chooseVolume = tester.getCenter(find.byTooltip('选择卷册'));
+    final previousVolume = tester.getCenter(find.byTooltip('上一卷'));
+    final previousPage = tester.getCenter(find.byTooltip('上一页'));
+    final nextPage = tester.getCenter(find.byTooltip('下一页'));
+    final nextVolume = tester.getCenter(find.byTooltip('下一卷'));
+    expect(chooseVolume.dx, lessThan(previousVolume.dx));
+    expect(previousVolume.dx, lessThan(previousPage.dx));
+    expect(nextVolume.dx, greaterThan(nextPage.dx));
+    expect(nextVolume.dy, previousVolume.dy);
 
     await _nextVolume(tester);
     await _waitForDocument(tester, second);
@@ -226,6 +235,41 @@ void main() {
     expect(fixture.progress(colored), isNull);
   });
 
+  testWidgets('volume picker defaults to the reading edition and changes it', (
+    tester,
+  ) async {
+    final first = _VolumeDocument('first', 1, edition: '台版');
+    final taiwanese = _VolumeDocument('taiwanese', 2, edition: '台版');
+    final japanese = _VolumeDocument('japanese', 2, edition: '日版');
+    final third = _VolumeDocument('third', 3, edition: '日版');
+    final fixture = _Fixture([first, taiwanese, japanese, third]);
+    final opened = <DocumentId>[];
+    await fixture.mount(
+      tester,
+      openVolumeDocument: (id, _) async {
+        opened.add(id);
+        return fixture.document(id);
+      },
+    );
+
+    await tester.tap(find.byTooltip('选择卷册'));
+    await tester.pumpAndSettle();
+    expect(find.text('选择卷册'), findsOneWidget);
+    expect(find.text('当前阅读'), findsOneWidget);
+    expect(find.text('第 2 卷 · 台版'), findsOneWidget);
+    expect(find.text('其他版别'), findsOneWidget);
+    expect(find.text('第 3 卷 · 日版'), findsOneWidget);
+    expect(find.text('第 2 卷 · 日版'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('reader-volume-edition')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('日版').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('第 2 卷 · 日版'));
+    await _waitForDocument(tester, japanese);
+    expect(opened, [japanese.id]);
+  });
+
   for (final decision in ['取消换卷', '放弃并继续', '保存后继续']) {
     testWidgets('draft choice $decision handles a failed switch', (
       tester,
@@ -241,8 +285,7 @@ void main() {
           return fixture.document(id);
         },
       );
-      await tester.tap(find.byTooltip('整页笔记'));
-      await tester.pumpAndSettle();
+      await _openPageNote(tester);
       final body = find.byKey(const ValueKey('note-body'));
       await tester.enterText(body, '换卷前的笔记');
       await _nextVolume(tester);
@@ -285,8 +328,7 @@ void main() {
         return fixture.document(id);
       },
     );
-    await tester.tap(find.byTooltip('整页笔记'));
-    await tester.pumpAndSettle();
+    await _openPageNote(tester);
     final body = find.byKey(const ValueKey('note-body'));
     await tester.enterText(body, '尚未保存');
     await _nextVolume(tester);
@@ -302,10 +344,15 @@ void main() {
 }
 
 Future<void> _nextVolume(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('切换卷册'));
-  await tester.pumpAndSettle();
-  await tester.tap(find.textContaining(RegExp(r'^下一卷：')));
+  await tester.tap(find.byTooltip('下一卷'));
   await tester.pump();
+}
+
+Future<void> _openPageNote(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('添加笔记'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('整页笔记'));
+  await tester.pumpAndSettle();
 }
 
 ComicReaderScreen _reader(WidgetTester tester) =>

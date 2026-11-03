@@ -313,7 +313,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
             const VerticalDivider(width: 1),
             SizedBox(
               width: (constraints.maxWidth * .32).clamp(280, 380),
-              child: editor,
+              child: SafeArea(
+                left: false,
+                right: false,
+                bottom: false,
+                child: editor,
+              ),
             ),
           ],
         );
@@ -355,7 +360,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   bool _focusMode = false;
   bool _ownsFullscreen = false;
   bool _openingFullscreen = false;
+  int _fullscreenIntent = 0;
   static const _readerWindow = MethodChannel('comicnotes/reader-window');
+  bool get _supportsFullscreen =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
   Offset _doubleTapPosition = Offset.zero;
 
   ReaderPreferences get _preferences => ReaderPreferences(
@@ -642,82 +650,19 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     return result == null ? null : int.tryParse(result);
   }
 
-  Future<void> _nativeTools() async {
+  Future<void> _nativePictureTools() async {
     late CNNativePanel panel;
     List<Map<String, Object?>> items() => [
       {
         'type': 'choice',
-        'id': 'preset',
-        'label': '阅读预设',
-        'value':
-            ReaderPreset.values
-                .where((p) => p.matches(_preferences))
-                .firstOrNull
-                ?.name ??
-            '',
-        'options': [
-          {'value': '', 'label': '自定义'},
-          for (final preset in ReaderPreset.values)
-            {'value': preset.name, 'label': preset.label},
-        ],
-      },
-      {
-        'type': 'choice',
-        'id': 'direction',
-        'label': '阅读方向',
-        'value': _direction.name,
-        'options': [
-          {'value': 'rightToLeft', 'label': '从右往左'},
-          {'value': 'leftToRight', 'label': '从左往右'},
-        ],
-      },
-      {
-        'type': 'choice',
-        'id': 'layout',
-        'label': '翻页方式',
-        'value': _layout.name,
-        'options': [
-          {'value': 'horizontal', 'label': '横向翻页'},
-          {'value': 'vertical', 'label': '纵向翻页'},
-          {'value': 'continuous', 'label': '连续滚动'},
-        ],
-      },
-      {
-        'type': 'choice',
         'id': 'fit',
-        'label': '适应画面',
+        'label': '页面适配',
         'value': _fit.name,
         'options': [
-          {'value': 'page', 'label': '整页'},
-          {'value': 'width', 'label': '宽度'},
-          {'value': 'height', 'label': '高度'},
+          for (final fit in ReaderFit.values)
+            {'value': fit.name, 'label': fit.label},
         ],
       },
-      {
-        'type': 'toggle',
-        'id': 'doublePage',
-        'label': '双页显示（独立于预设）',
-        'value': _doublePage,
-      },
-      {
-        'type': 'toggle',
-        'id': 'coverAlone',
-        'label': '封面单独显示',
-        'value': _coverAlone,
-      },
-      {
-        'type': 'toggle',
-        'id': 'splitWide',
-        'label': '裁剪宽幅双页图',
-        'value': _splitWidePages,
-      },
-      {
-        'type': 'toggle',
-        'id': 'swapSplitHalves',
-        'label': '裁剪后左右调换',
-        'value': _swapSplitHalves,
-      },
-      {'label': '宽幅裁剪在单页翻页模式生效。连续滚动按单页显示，保留双页设置。'},
       {'type': 'heading', 'label': '缩放 ${(_zoomScale * 100).round()}%'},
       {
         'type': 'slider',
@@ -738,48 +683,26 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         'value': _brightness,
       },
       {'label': '仅调整阅读画面，不改变系统亮度。'},
-      {'type': 'button', 'id': 'focus', 'label': _focusMode ? '显示工具栏' : '沉浸阅读'},
-      if (widget.onSetDefaults != null)
-        {'type': 'button', 'id': 'defaults', 'label': '将当前设置设为全局默认'},
-      if (widget.onResetPreferences != null)
-        {'type': 'button', 'id': 'reset', 'label': '本系列恢复全局默认'},
       {'label': 'G 页面与笔记 · ＋ / － 缩放 · 0 重置 · F 沉浸阅读'},
     ];
     panel = CNNativePanel(
-      title: '阅读工具',
+      title: '画面调整',
       items: items(),
       onAction: (id, value) async {
         if (!mounted) {
           await panel.close();
           return;
         }
-        if (id == 'preset') {
-          if (value != '')
-            _selectPreset(ReaderPreset.values.byName(value as String));
-        } else if (id == 'zoom' || id == 'resetZoom') {
-          _zoom(id == 'resetZoom' ? 1 : (value as num).toDouble());
-        } else if (id == 'defaults') {
-          widget.onSetDefaults?.call(_preferences);
-        } else if (id == 'focus') {
-          _setFocusMode(!_focusMode);
-          await panel.close();
-          return;
-        } else {
-          final preferences = id == 'reset'
-              ? widget.onResetPreferences!()
-              : ReaderPreferences.fromJson({
-                  ..._preferences.toJson(),
-                  id: value,
-                });
-          if (id == 'brightness') {
-            setState(() => _brightness = preferences.brightness);
-            _savePreferences();
-          } else {
-            _changeDisplay(
-              () => _applyPreferences(preferences),
-              savePreferences: id != 'reset',
-            );
-          }
+        switch (id) {
+          case 'fit':
+            final fit = ReaderFit.values.byName(value as String);
+            _changeDisplay(() => _fit = fit);
+          case 'zoom':
+            _zoom((value as num).toDouble());
+          case 'resetZoom':
+            _zoom(1);
+          case 'brightness':
+            _setReadingBrightness((value as num).toDouble());
         }
         await panel.update(items());
       },
@@ -788,14 +711,19 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     if (mounted) _focusNode.requestFocus();
   }
 
-  Future<void> _openTools() => CNNativeForms.available
-      ? _nativeTools()
+  void _setReadingBrightness(double value) {
+    setState(() => _brightness = value.clamp(.2, 1));
+    _savePreferences();
+  }
+
+  Future<void> _openPictureTools() => CNNativeForms.available
+      ? _nativePictureTools()
       : showDialog<void>(
           context: context,
           builder: (context) => StatefulBuilder(
             builder: (context, refresh) => CNDialog(
               title: const Text(
-                '阅读工具',
+                '画面调整',
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
               ),
               content: SizedBox(
@@ -805,90 +733,16 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('阅读预设', style: TextStyle(fontSize: 13)),
-                      DropdownButton<ReaderPreset>(
-                        isExpanded: true,
-                        underline: const SizedBox.shrink(),
-                        borderRadius: BorderRadius.circular(10),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        value: ReaderPreset.values
-                            .where((p) => p.matches(_preferences))
-                            .firstOrNull,
-                        hint: const Text('自定义设置'),
-                        items: [
-                          for (final preset in ReaderPreset.values)
-                            DropdownMenuItem(
-                              value: preset,
-                              child: Text(preset.label),
-                            ),
+                      const Text('页面适配', style: TextStyle(fontSize: 13)),
+                      const SizedBox(height: 8),
+                      SegmentedButton<ReaderFit>(
+                        segments: [
+                          for (final fit in ReaderFit.values)
+                            ButtonSegment(value: fit, label: Text(fit.label)),
                         ],
-                        onChanged: (preset) {
-                          if (preset == null) return;
-                          _selectPreset(preset);
-                          refresh(() {});
-                        },
-                      ),
-                      Text(
-                        ReaderPreset.values
-                                .where((p) => p.matches(_preferences))
-                                .firstOrNull
-                                ?.description ??
-                            '已微调，可从阅读布局继续调整',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        '自动记住到本系列；亮度保持不变。',
-                        style: TextStyle(fontSize: 11),
-                      ),
-                      const Divider(height: 24),
-                      const Text('页面显示（独立于预设）', style: TextStyle(fontSize: 13)),
-                      const SizedBox(height: 10),
-                      SegmentedButton<bool>(
-                        segments: const [
-                          ButtonSegment(value: false, label: Text('单页')),
-                          ButtonSegment(value: true, label: Text('双页')),
-                        ],
-                        selected: {_doublePage},
-                        onSelectionChanged: (value) {
-                          _changeDisplay(() => _doublePage = value.single);
-                          refresh(() {});
-                        },
-                      ),
-                      if (_layout == ReaderLayout.continuous)
-                        const Text(
-                          '连续滚动暂按单页显示；双页选择会保留。',
-                          style: TextStyle(fontSize: 11),
-                        ),
-                      SwitchListTile.adaptive(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                          '裁剪宽幅双页图',
-                          style: TextStyle(fontSize: 13),
-                        ),
-                        subtitle: const Text(
-                          '沿中线分成左右两半，单页翻页模式生效',
-                          style: TextStyle(fontSize: 11),
-                        ),
-                        value: _splitWidePages,
-                        onChanged: (value) {
-                          _changeDisplay(() => _splitWidePages = value);
-                          refresh(() {});
-                        },
-                      ),
-                      SwitchListTile.adaptive(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                          '裁剪后左右调换',
-                          style: TextStyle(fontSize: 13),
-                        ),
-                        subtitle: const Text(
-                          '交换两半的阅读先后，不镜像图片',
-                          style: TextStyle(fontSize: 11),
-                        ),
-                        value: _swapSplitHalves,
-                        onChanged: (value) {
-                          _changeDisplay(() => _swapSplitHalves = value);
+                        selected: {_fit},
+                        onSelectionChanged: (selected) {
+                          _changeDisplay(() => _fit = selected.single);
                           refresh(() {});
                         },
                       ),
@@ -942,8 +796,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                         divisions: 16,
                         label: '${(_brightness * 100).round()}%',
                         onChanged: (value) {
-                          setState(() => _brightness = value);
-                          _savePreferences();
+                          _setReadingBrightness(value);
                           refresh(() {});
                         },
                       ),
@@ -951,37 +804,6 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                         '只调整阅读画面，不改变系统亮度。',
                         style: TextStyle(fontSize: 11),
                       ),
-                      const SizedBox(height: 16),
-                      TextButton.icon(
-                        onPressed: () {
-                          _setFocusMode(!_focusMode);
-                          Navigator.pop(context);
-                        },
-                        icon: const Icon(CupertinoIcons.eye, size: 16),
-                        label: Text(_focusMode ? '显示工具栏' : '沉浸阅读'),
-                      ),
-                      if (widget.onSetDefaults != null)
-                        TextButton(
-                          onPressed: () {
-                            widget.onSetDefaults!(_preferences);
-                            ScaffoldMessenger.of(this.context).showSnackBar(
-                              const SnackBar(content: Text('已设为全局默认')),
-                            );
-                          },
-                          child: const Text('将当前设置设为全局默认'),
-                        ),
-                      if (widget.onResetPreferences != null)
-                        TextButton(
-                          onPressed: () {
-                            final defaults = widget.onResetPreferences!();
-                            _changeDisplay(
-                              () => _applyPreferences(defaults),
-                              savePreferences: false,
-                            );
-                            refresh(() {});
-                          },
-                          child: const Text('本系列恢复全局默认'),
-                        ),
                       const Divider(),
                       const Text('''G  页面与笔记
 ＋ / －  缩放    0  重置
@@ -1003,6 +825,215 @@ F  沉浸阅读    Esc  恢复工具栏
             ),
           ),
         );
+
+  Widget _readingLayoutMenu() => PopupMenuButton<Object>(
+    tooltip: '阅读布局',
+    enabled: !_volumeBusy,
+    icon: const Icon(CupertinoIcons.book),
+    onSelected: _selectLayoutAction,
+    itemBuilder: (_) => [
+      CNCheckedMenuItem(
+        value: 'horizontal',
+        checked: _layout == ReaderLayout.horizontal,
+        child: const Text('水平翻页'),
+      ),
+      CNCheckedMenuItem(
+        value: 'vertical',
+        checked: _layout == ReaderLayout.vertical,
+        child: const Text('垂直翻页'),
+      ),
+      CNCheckedMenuItem(
+        value: 'continuous',
+        checked: _layout == ReaderLayout.continuous,
+        child: const Text('连续滚动'),
+      ),
+      const PopupMenuDivider(height: 8),
+      CNCheckedMenuItem(
+        value: 'ltr',
+        checked: _direction == ComicReadingDirection.leftToRight,
+        child: const Text('从左向右'),
+      ),
+      CNCheckedMenuItem(
+        value: 'rtl',
+        checked: _direction == ComicReadingDirection.rightToLeft,
+        child: const Text('从右向左'),
+      ),
+      const PopupMenuDivider(height: 8),
+      CNCheckedMenuItem(
+        value: 'single',
+        checked: !_doublePage,
+        child: const Text('单页'),
+      ),
+      CNCheckedMenuItem(
+        value: 'double',
+        checked: _doublePage,
+        child: const Text('双页'),
+      ),
+      if (_usesSpreads) ...[
+        PopupMenuItem(
+          height: 30,
+          value: 'pairPrevious',
+          enabled: _spreadStart(_page) > 0,
+          child: const Text('双页配对前移一页'),
+        ),
+        PopupMenuItem(
+          height: 30,
+          value: 'pairNext',
+          enabled: _spreadStart(_page) + 1 < widget.document.pageCount,
+          child: const Text('双页配对后移一页'),
+        ),
+      ],
+      CNCheckedMenuItem(
+        value: 'cover',
+        checked: _coverAlone,
+        child: const Text('双页时封面独立（关闭以错位配对）'),
+      ),
+      CNCheckedMenuItem(
+        value: 'split',
+        checked: _splitWidePages,
+        child: const Text('宽页分半阅读'),
+      ),
+      if (_splitWidePages)
+        CNCheckedMenuItem(
+          value: 'swapSplit',
+          checked: _swapSplitHalves,
+          child: const Text('裁剪后左右调换'),
+        ),
+      const PopupMenuDivider(height: 8),
+      for (final preset in ReaderPreset.values)
+        CNCheckedMenuItem(
+          value: preset,
+          checked: preset.matches(_preferences),
+          child: Text(preset.label),
+        ),
+      const PopupMenuDivider(height: 8),
+      const PopupMenuItem(height: 30, value: 'picture', child: Text('画面调整…')),
+      if (widget.onSetDefaults != null)
+        const PopupMenuItem(
+          height: 30,
+          value: 'defaults',
+          child: Text('将当前设置设为全局默认'),
+        ),
+      if (widget.onResetPreferences != null)
+        const PopupMenuItem(
+          height: 30,
+          value: 'reset',
+          child: Text('本系列恢复全局默认'),
+        ),
+    ],
+  );
+
+  void _selectLayoutAction(Object action) {
+    if (_volumeBusy) return;
+    switch (action) {
+      case ReaderPreset preset:
+        _selectPreset(preset);
+        return;
+      case 'picture':
+        unawaited(_openPictureTools());
+        return;
+      case 'defaults':
+        widget.onSetDefaults?.call(_preferences);
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('已设为全局默认')));
+        return;
+      case 'reset':
+        if (widget.onResetPreferences?.call() case final defaults?) {
+          _changeDisplay(
+            () => _applyPreferences(defaults),
+            savePreferences: false,
+          );
+        }
+        return;
+    }
+    _changeDisplay(() {
+      switch (action) {
+        case 'horizontal':
+          _layout = ReaderLayout.horizontal;
+        case 'vertical':
+          _layout = ReaderLayout.vertical;
+        case 'continuous':
+          _layout = ReaderLayout.continuous;
+        case 'ltr':
+          _direction = ComicReadingDirection.leftToRight;
+        case 'rtl':
+          _direction = ComicReadingDirection.rightToLeft;
+        case 'single':
+          _doublePage = false;
+        case 'double':
+          _doublePage = true;
+        case 'cover':
+          _coverAlone = !_coverAlone;
+        case 'pairPrevious':
+          _shiftPair(-1);
+        case 'pairNext':
+          _shiftPair(1);
+        case 'swapSplit':
+          _swapSplitHalves = !_swapSplitHalves;
+        case 'split':
+          _splitWidePages = !_splitWidePages;
+      }
+    });
+  }
+
+  void _toggleAnnotationSelection({required bool quick}) {
+    setState(() {
+      final wasActive = _annotationMode && _quickCapture == quick;
+      _quickCapture = quick;
+      _annotationMode = !wasActive;
+    });
+  }
+
+  Widget _annotationMenu() {
+    if (widget.createAnnotation == null) {
+      return IconButton(
+        tooltip: _annotationMode ? '退出批注模式' : '选择区域添加批注',
+        onPressed: _canCapture
+            ? () => _toggleAnnotationSelection(quick: false)
+            : null,
+        color: _annotationMode ? CNPalette.of(context).accent : null,
+        icon: const Icon(CupertinoIcons.pencil),
+      );
+    }
+    return PopupMenuButton<_ReaderCapture>(
+      tooltip: '添加笔记',
+      enabled: _canCapture,
+      icon: Icon(
+        CupertinoIcons.pencil,
+        color: _annotationMode ? CNPalette.of(context).accent : null,
+      ),
+      itemBuilder: (_) => [
+        for (final action in _ReaderCapture.values)
+          if (action != _ReaderCapture.cancel || _annotationMode)
+            CNCheckedMenuItem(
+              value: action,
+              checked:
+                  _annotationMode &&
+                  action ==
+                      (_quickCapture
+                          ? _ReaderCapture.quick
+                          : _ReaderCapture.region),
+              child: Text(action.label),
+            ),
+      ],
+      onSelected: (action) {
+        if (!_canCapture) return;
+        switch (action) {
+          case _ReaderCapture.quick:
+            _toggleAnnotationSelection(quick: true);
+          case _ReaderCapture.region:
+            _toggleAnnotationSelection(quick: false);
+          case _ReaderCapture.page:
+            unawaited(_capture(_page, null, kind: AnnotationKind.pageNote));
+          case _ReaderCapture.bookmark:
+            unawaited(_capture(_page, null, kind: AnnotationKind.bookmark));
+          case _ReaderCapture.cancel:
+            setState(() => _annotationMode = false);
+        }
+      },
+    );
+  }
 
   Offset _trackpadPan = Offset.zero;
   bool _trackpadCanTurn = false;
@@ -1236,30 +1267,29 @@ F  沉浸阅读    Esc  恢复工具栏
 
   void _setFocusMode(bool active) {
     if (active == _focusMode) return;
-    _preservePosition();
     setState(() {
       _focusMode = active;
       _scrubPage = null;
     });
     _focusNode.requestFocus();
-    if (!active && _ownsFullscreen) unawaited(_exitFullscreen());
   }
 
   Future<void> _enterFullscreenFocus() async {
     if (_openingFullscreen || _volumeBusy) return;
     _openingFullscreen = true;
+    final intent = ++_fullscreenIntent;
     _setFocusMode(true);
     try {
       final entered = await _readerWindow.invokeMethod<bool>('enterFullscreen');
-      if (entered == true) {
-        if (mounted && !_leavingReader && _focusMode) {
+      if (entered == true && intent == _fullscreenIntent) {
+        if (mounted && !_leavingReader) {
           _ownsFullscreen = true;
         } else {
           await _exitFullscreen();
         }
       }
     } catch (_) {
-      if (!mounted || !_focusMode) return;
+      if (!mounted || intent != _fullscreenIntent) return;
       _setFocusMode(false);
       ScaffoldMessenger.of(
         context,
@@ -1270,6 +1300,7 @@ F  沉浸阅读    Esc  恢复工具栏
   }
 
   Future<void> _exitFullscreen() async {
+    _fullscreenIntent++;
     _ownsFullscreen = false;
     try {
       await _readerWindow.invokeMethod<bool>('exitFullscreen');
@@ -1303,9 +1334,10 @@ F  沉浸阅读    Esc  恢复工具栏
       case LogicalKeyboardKey.escape:
         if (_volumeBusy) {
           widget.onCancelVolume?.call();
-          return;
+          if (!_ownsFullscreen && !_openingFullscreen) return;
         }
         _setFocusMode(false);
+        if (_supportsFullscreen) unawaited(_exitFullscreen());
         if (_annotationMode) setState(() => _annotationMode = false);
         return;
       case LogicalKeyboardKey.equal:
@@ -1356,6 +1388,9 @@ F  沉浸阅读    Esc  恢复工具栏
   @override
   Widget build(BuildContext context) {
     final current = widget.document.pages[_page];
+    final background = Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xff191919)
+        : const Color(0xffe9e9e7);
     final visiblePageIndexes = _layout == ReaderLayout.continuous
         ? Iterable<int>.generate(widget.document.pages.length)
         : _pagesFor(_page);
@@ -1385,9 +1420,8 @@ F  沉浸阅读    Esc  恢复工具栏
         autofocus: true,
         onKeyEvent: _handleKey,
         child: Scaffold(
-          backgroundColor: Theme.of(context).brightness == Brightness.dark
-              ? const Color(0xff191919)
-              : const Color(0xffe9e9e7),
+          extendBodyBehindAppBar: true,
+          backgroundColor: background,
           appBar: _focusMode
               ? null
               : CNGlassAppBar(
@@ -1426,454 +1460,259 @@ F  沉浸阅读    Esc  恢复工具栏
                       ],
                     ),
                     actions: [
-                      if (widget.onPreviousVolume != null ||
-                          widget.onNextVolume != null ||
-                          widget.onChooseVolume != null)
-                        PopupMenuButton<String>(
-                          tooltip: '切换卷册',
-                          icon: const Icon(CupertinoIcons.collections),
-                          enabled: _canChangeVolume,
-                          onSelected: (value) {
-                            if (!_canChangeVolume) return;
-                            switch (value) {
-                              case 'previous':
-                                widget.onPreviousVolume?.call();
-                              case 'next':
-                                widget.onNextVolume?.call();
-                              case 'choose':
-                                widget.onChooseVolume?.call();
-                            }
-                          },
-                          itemBuilder: (_) => [
-                            PopupMenuItem(
-                              value: 'previous',
-                              enabled: widget.onPreviousVolume != null,
-                              child: Text(
-                                widget.previousVolumeTitle == null
-                                    ? '上一卷'
-                                    : '上一卷：${widget.previousVolumeTitle}',
-                              ),
-                            ),
-                            PopupMenuItem(
-                              value: 'next',
-                              enabled: widget.onNextVolume != null,
-                              child: Text(
-                                widget.nextVolumeTitle == null
-                                    ? '下一卷'
-                                    : '下一卷：${widget.nextVolumeTitle}',
-                              ),
-                            ),
-                            if (widget.onChooseVolume != null)
-                              const PopupMenuItem(
-                                value: 'choose',
-                                child: Text('选择卷册…'),
-                              ),
-                          ],
-                        ),
                       IconButton(
                         tooltip: '页面与笔记',
                         onPressed: _volumeBusy ? null : _openNavigator,
                         icon: const Icon(CupertinoIcons.list_bullet),
                       ),
                       IconButton(
-                        tooltip: '阅读工具',
-                        onPressed: _volumeBusy ? null : _openTools,
-                        icon: const Icon(CupertinoIcons.slider_horizontal_3),
-                      ),
-                      IconButton(
                         tooltip: '查看整页',
                         onPressed: _volumeBusy ? null : _viewFullPage,
                         icon: const Icon(CupertinoIcons.viewfinder),
                       ),
-                      PopupMenuButton<String>(
-                        tooltip: '阅读布局',
-                        enabled: !_volumeBusy,
-                        icon: const Icon(CupertinoIcons.book),
-                        onSelected: (value) => _changeDisplay(() {
-                          switch (value) {
-                            case 'horizontal':
-                              _layout = ReaderLayout.horizontal;
-                            case 'vertical':
-                              _layout = ReaderLayout.vertical;
-                            case 'continuous':
-                              _layout = ReaderLayout.continuous;
-                            case 'ltr':
-                              _direction = ComicReadingDirection.leftToRight;
-                            case 'rtl':
-                              _direction = ComicReadingDirection.rightToLeft;
-                            case 'single':
-                              _doublePage = false;
-                            case 'double':
-                              _doublePage = true;
-                            case 'cover':
-                              _coverAlone = !_coverAlone;
-                            case 'pairPrevious':
-                              _shiftPair(-1);
-                            case 'pairNext':
-                              _shiftPair(1);
-                            case 'swapSplit':
-                              _swapSplitHalves = !_swapSplitHalves;
-                            case 'split':
-                              _splitWidePages = !_splitWidePages;
-                          }
-                        }),
-                        itemBuilder: (context) => [
-                          CNCheckedMenuItem(
-                            value: 'horizontal',
-                            checked: _layout == ReaderLayout.horizontal,
-                            child: const Text('水平翻页'),
-                          ),
-                          CNCheckedMenuItem(
-                            value: 'vertical',
-                            checked: _layout == ReaderLayout.vertical,
-                            child: const Text('垂直翻页'),
-                          ),
-                          CNCheckedMenuItem(
-                            value: 'continuous',
-                            checked: _layout == ReaderLayout.continuous,
-                            child: const Text('连续滚动'),
-                          ),
-                          const PopupMenuDivider(height: 8),
-                          CNCheckedMenuItem(
-                            value: 'ltr',
-                            checked:
-                                _direction == ComicReadingDirection.leftToRight,
-                            child: const Text('从左向右'),
-                          ),
-                          CNCheckedMenuItem(
-                            value: 'rtl',
-                            checked:
-                                _direction == ComicReadingDirection.rightToLeft,
-                            child: const Text('从右向左'),
-                          ),
-                          const PopupMenuDivider(height: 8),
-                          CNCheckedMenuItem(
-                            value: 'single',
-                            checked: !_doublePage,
-                            child: const Text('单页'),
-                          ),
-                          CNCheckedMenuItem(
-                            value: 'double',
-                            checked: _doublePage,
-                            child: const Text('双页'),
-                          ),
-                          PopupMenuItem(
-                            value: 'pairPrevious',
-                            enabled: _usesSpreads && _spreadStart(_page) > 0,
-                            child: const Text('双页配对前移一页'),
-                          ),
-                          PopupMenuItem(
-                            value: 'pairNext',
-                            enabled:
-                                _usesSpreads &&
-                                _spreadStart(_page) + 1 <
-                                    widget.document.pageCount,
-                            child: const Text('双页配对后移一页'),
-                          ),
-                          CNCheckedMenuItem(
-                            value: 'cover',
-                            checked: _coverAlone,
-                            child: const Text('双页时封面独立（关闭以错位配对）'),
-                          ),
-                          CNCheckedMenuItem(
-                            value: 'split',
-                            checked: _splitWidePages,
-                            child: const Text('宽页分半阅读'),
-                          ),
-                        ],
-                      ),
-                      PopupMenuButton<ReaderFit>(
-                        tooltip: '页面适配',
-                        enabled: !_volumeBusy,
-                        initialValue: _fit,
-                        onSelected: (fit) => _changeDisplay(() => _fit = fit),
-                        itemBuilder: (context) => [
-                          for (final entry in const {
-                            ReaderFit.page: '适合整页',
-                            ReaderFit.height: '适合高度',
-                            ReaderFit.width: '适合宽度',
-                          }.entries)
-                            CNCheckedMenuItem(
-                              value: entry.key,
-                              checked: _fit == entry.key,
-                              child: Text(entry.value),
-                            ),
-                        ],
-                        icon: const Icon(
-                          CupertinoIcons.arrow_up_left_arrow_down_right,
-                        ),
-                      ),
-                      if (!kIsWeb &&
-                          defaultTargetPlatform == TargetPlatform.macOS)
-                        PopupMenuButton<bool>(
-                          tooltip: '沉浸阅读',
-                          enabled: !_volumeBusy,
-                          icon: const Icon(CupertinoIcons.eye),
-                          onSelected: (fullscreen) {
-                            if (_volumeBusy) return;
-                            if (fullscreen) {
-                              unawaited(_enterFullscreenFocus());
-                            } else {
-                              _setFocusMode(true);
-                            }
-                          },
-                          itemBuilder: (_) => const [
-                            PopupMenuItem(value: false, child: Text('窗口沉浸')),
-                            PopupMenuItem(value: true, child: Text('全屏沉浸')),
-                          ],
-                        )
-                      else
+                      _readingLayoutMenu(),
+                      if (_supportsFullscreen)
                         IconButton(
-                          tooltip: '沉浸阅读',
-                          onPressed: _volumeBusy
-                              ? null
-                              : () => _setFocusMode(true),
-                          icon: const Icon(CupertinoIcons.eye),
+                          tooltip: '全屏沉浸',
+                          onPressed: _volumeBusy ? null : _enterFullscreenFocus,
+                          icon: const Icon(
+                            CupertinoIcons.arrow_up_left_arrow_down_right,
+                          ),
                         ),
-                      if (widget.createAnnotation != null) ...[
-                        IconButton(
-                          tooltip: '收藏画面',
-                          onPressed: !_canCapture
-                              ? null
-                              : () => setState(() {
-                                  final active =
-                                      _annotationMode && _quickCapture;
-                                  _quickCapture = true;
-                                  _annotationMode = !active;
-                                }),
-                          color: _annotationMode && _quickCapture
-                              ? CNPalette.of(context).accent
-                              : null,
-                          icon: const Icon(CupertinoIcons.photo_on_rectangle),
-                        ),
-                        IconButton(
-                          tooltip: '整页笔记',
-                          onPressed: !_canCapture
-                              ? null
-                              : () => _capture(
-                                  _page,
-                                  null,
-                                  kind: AnnotationKind.pageNote,
-                                ),
-                          icon: const Icon(CupertinoIcons.doc_text),
-                        ),
-                        IconButton(
-                          tooltip: '页面书签',
-                          onPressed: !_canCapture
-                              ? null
-                              : () => _capture(
-                                  _page,
-                                  null,
-                                  kind: AnnotationKind.bookmark,
-                                ),
-                          icon: const Icon(CupertinoIcons.bookmark),
-                        ),
-                      ],
-                      IconButton(
-                        tooltip: _annotationMode
-                            ? '退出批注模式'
-                            : widget.createAnnotation == null
-                            ? '选择区域添加批注'
-                            : '画面笔记',
-                        onPressed: !_canCapture
-                            ? null
-                            : () => setState(() {
-                                final active =
-                                    _annotationMode && !_quickCapture;
-                                _quickCapture = false;
-                                _annotationMode = !active;
-                              }),
-                        color: _annotationMode
-                            ? CNPalette.of(context).accent
-                            : null,
-                        style: IconButton.styleFrom(
-                          backgroundColor: _annotationMode
-                              ? CNPalette.of(context).selected
-                              : null,
-                        ),
-                        icon: const Icon(CupertinoIcons.pencil),
-                      ),
+                      _annotationMenu(),
                       const SizedBox(width: 12),
                     ],
                   ),
                 ),
           body: _withAnnotationEditor(
             Stack(
+              fit: StackFit.expand,
               children: [
-                Column(
-                  children: [
-                    if (_lookupOnly)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 4,
+                _viewport(
+                  Builder(
+                    builder: (context) {
+                      if (_layout == ReaderLayout.continuous) {
+                        return NotificationListener<ScrollNotification>(
+                          onNotification: (notification) {
+                            if (notification is ScrollStartNotification &&
+                                notification.dragDetails != null) {
+                              _forgetAnchor();
+                            }
+                            if (notification is ScrollUpdateNotification &&
+                                !_restoringScroll &&
+                                _pendingAnchor == null) {
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                _updateContinuousPage();
+                              });
+                            }
+                            return false;
+                          },
+                          child: _continuousPages(pageRegions),
+                        );
+                      }
+                      return PageView.builder(
+                        key: ValueKey(_paging),
+                        controller: _pageController,
+                        // The viewport handles trackpad gestures once at their end.
+                        scrollBehavior: const MaterialScrollBehavior().copyWith(
+                          dragDevices: {
+                            PointerDeviceKind.touch,
+                            PointerDeviceKind.mouse,
+                            PointerDeviceKind.stylus,
+                            PointerDeviceKind.invertedStylus,
+                          },
                         ),
-                        child: Row(
-                          children: [
-                            const Expanded(
-                              child: Text(
-                                '查阅笔记出处 · 暂不更新阅读进度',
-                                style: TextStyle(fontSize: 12),
+                        itemCount: _displayCount,
+                        scrollDirection: _layout == ReaderLayout.horizontal
+                            ? Axis.horizontal
+                            : Axis.vertical,
+                        reverse:
+                            _direction == ComicReadingDirection.rightToLeft,
+                        physics:
+                            _annotationMode ||
+                                _zoomScale > 1.01 ||
+                                (_splitWidePages && _currentPageIsWide)
+                            ? const NeverScrollableScrollPhysics()
+                            : null,
+                        onPageChanged: (position) {
+                          if (position != _positionForPage(_page)) {
+                            _setPage(_pageAtPosition(position));
+                          }
+                        },
+                        itemBuilder: (context, position) {
+                          final pages = _pagesFor(_pageAtPosition(position));
+                          return Center(
+                            child: Builder(
+                              builder: (context) => FutureBuilder<List<Uint8List>>(
+                                // Each viewport owns bytes for its own page(s).
+                                // A late remote response cannot be relabelled as
+                                // the current page by a shared outer snapshot.
+                                key: ValueKey(pages.join(',')),
+                                future: _loadSpreadBytes(
+                                  _pageAtPosition(position),
+                                ),
+                                builder: (context, pageSnapshot) {
+                                  if (pageSnapshot.hasError) {
+                                    return Center(
+                                      child: Text(
+                                        _pageError(pageSnapshot.error),
+                                      ),
+                                    );
+                                  }
+                                  if (!pageSnapshot.hasData) {
+                                    return const Center(
+                                      child: CircularProgressIndicator(),
+                                    );
+                                  }
+                                  return _pageStrip(
+                                    pages,
+                                    pageSnapshot.data!,
+                                    pageRegions,
+                                  );
+                                },
                               ),
                             ),
-                            TextButton(
-                              onPressed: _volumeBusy ? null : _continueReading,
-                              child: const Text('继续阅读'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    if (_annotationMode)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Text(
-                          _quickCapture
-                              ? '拖动框选画面后直接收藏 · 点击收藏按钮退出'
-                              : '拖动框选画面，在侧栏记录笔记 · 点击铅笔退出',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: CNPalette.of(context).textSecondary,
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+                if (!_focusMode) ...[
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: 100,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              background.withValues(alpha: .92),
+                              background.withValues(alpha: 0),
+                            ],
                           ),
                         ),
                       ),
-                    Expanded(
-                      child: _viewport(
-                        Builder(
-                          builder: (context) {
-                            if (_layout == ReaderLayout.continuous) {
-                              return NotificationListener<ScrollNotification>(
-                                onNotification: (notification) {
-                                  if (notification is ScrollStartNotification &&
-                                      notification.dragDetails != null) {
-                                    _forgetAnchor();
-                                  }
-                                  if (notification
-                                          is ScrollUpdateNotification &&
-                                      !_restoringScroll &&
-                                      _pendingAnchor == null) {
-                                    WidgetsBinding.instance
-                                        .addPostFrameCallback((_) {
-                                          _updateContinuousPage();
-                                        });
-                                  }
-                                  return false;
-                                },
-                                child: _continuousPages(pageRegions),
-                              );
-                            }
-                            return PageView.builder(
-                              key: ValueKey(_paging),
-                              controller: _pageController,
-                              // The viewport handles trackpad gestures once at their end.
-                              scrollBehavior: const MaterialScrollBehavior()
-                                  .copyWith(
-                                    dragDevices: {
-                                      PointerDeviceKind.touch,
-                                      PointerDeviceKind.mouse,
-                                      PointerDeviceKind.stylus,
-                                      PointerDeviceKind.invertedStylus,
-                                    },
-                                  ),
-                              itemCount: _displayCount,
-                              scrollDirection:
-                                  _layout == ReaderLayout.horizontal
-                                  ? Axis.horizontal
-                                  : Axis.vertical,
-                              reverse:
-                                  _direction ==
-                                  ComicReadingDirection.rightToLeft,
-                              physics:
-                                  _annotationMode ||
-                                      _zoomScale > 1.01 ||
-                                      (_splitWidePages && _currentPageIsWide)
-                                  ? const NeverScrollableScrollPhysics()
-                                  : null,
-                              onPageChanged: (position) {
-                                if (position != _positionForPage(_page)) {
-                                  _setPage(_pageAtPosition(position));
-                                }
-                              },
-                              itemBuilder: (context, position) {
-                                final pages = _pagesFor(
-                                  _pageAtPosition(position),
-                                );
-                                return Center(
-                                  child: Builder(
-                                    builder: (context) => FutureBuilder<List<Uint8List>>(
-                                      // Each viewport owns bytes for its own page(s).
-                                      // A late remote response cannot be relabelled as
-                                      // the current page by a shared outer snapshot.
-                                      key: ValueKey(pages.join(',')),
-                                      future: _loadSpreadBytes(
-                                        _pageAtPosition(position),
-                                      ),
-                                      builder: (context, pageSnapshot) {
-                                        if (pageSnapshot.hasError) {
-                                          return Center(
-                                            child: Text(
-                                              _pageError(pageSnapshot.error),
-                                            ),
-                                          );
-                                        }
-                                        if (!pageSnapshot.hasData) {
-                                          return const Center(
-                                            child: CircularProgressIndicator(),
-                                          );
-                                        }
-                                        return _pageStrip(
-                                          pages,
-                                          pageSnapshot.data!,
-                                          pageRegions,
-                                        );
-                                      },
-                                    ),
-                                  ),
-                                );
-                              },
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                    if (_layout != ReaderLayout.continuous &&
-                        _atLastStep &&
-                        _hasVolumeEnd)
-                      _volumeEnd(),
-                    if (!_focusMode)
-                      _PageScrubber(
-                        loadPreview: _bytesForPage,
-                        page: _scrubPage ?? _page,
-                        pageLabel: _scrubPage == null
-                            ? _pageLabel
-                            : '${_scrubPage! + 1} / ${widget.document.pages.length}',
-                        direction: _direction,
-                        onPrevious: _atFirstStep ? null : _previousReadingStep,
-                        onNext: _atLastStep ? null : _nextReadingStep,
-                        pageCount: widget.document.pages.length,
-                        onChanged: (page) => setState(() => _scrubPage = page),
-                        onChangeEnd: (page) {
-                          setState(() => _scrubPage = null);
-                          _setPage(page);
-                        },
-                      ),
-                  ],
-                ),
-                if (_focusMode)
-                  Positioned(
-                    top: 12,
-                    right: 12,
-                    child: IconButton.filledTonal(
-                      tooltip: '显示工具栏',
-                      onPressed: () => _setFocusMode(false),
-                      icon: const Icon(CupertinoIcons.eye_slash, size: 17),
                     ),
                   ),
-                if (widget.volumeLoadingLabel case final label?)
                   Positioned(
-                    top: _focusMode ? 58 : 12,
-                    left: 12,
-                    right: 12,
-                    child: Align(child: _volumeLoading(label)),
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_layout != ReaderLayout.continuous &&
+                            _atLastStep &&
+                            _hasVolumeEnd)
+                          Material(
+                            color: background.withValues(alpha: .94),
+                            borderRadius: CNRadius.control,
+                            child: _volumeEnd(),
+                          ),
+                        _PageScrubber(
+                          loadPreview: _bytesForPage,
+                          page: _scrubPage ?? _page,
+                          pageLabel: _scrubPage == null
+                              ? _pageLabel
+                              : '${_scrubPage! + 1} / ${widget.document.pages.length}',
+                          direction: _direction,
+                          showVolumeControls:
+                              widget.onPreviousVolume != null ||
+                              widget.onNextVolume != null ||
+                              widget.onChooseVolume != null,
+                          onPreviousVolume: _canChangeVolume
+                              ? widget.onPreviousVolume
+                              : null,
+                          onNextVolume: _canChangeVolume
+                              ? widget.onNextVolume
+                              : null,
+                          onChooseVolume: _canChangeVolume
+                              ? widget.onChooseVolume
+                              : null,
+                          previousVolumeTitle: widget.previousVolumeTitle,
+                          nextVolumeTitle: widget.nextVolumeTitle,
+                          onPrevious: _atFirstStep
+                              ? null
+                              : _previousReadingStep,
+                          onNext: _atLastStep ? null : _nextReadingStep,
+                          pageCount: widget.document.pages.length,
+                          onChanged: (page) =>
+                              setState(() => _scrubPage = page),
+                          onChangeEnd: (page) {
+                            setState(() => _scrubPage = null);
+                            _setPage(page);
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                if (_lookupOnly || _annotationMode || _volumeBusy)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: SafeArea(
+                      bottom: false,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_lookupOnly)
+                            Material(
+                              color: background.withValues(alpha: .94),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 4,
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Expanded(
+                                      child: Text(
+                                        '查阅笔记出处 · 暂不更新阅读进度',
+                                        style: TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                    TextButton(
+                                      onPressed: _volumeBusy
+                                          ? null
+                                          : _continueReading,
+                                      child: const Text('继续阅读'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          if (_annotationMode)
+                            Material(
+                              color: background.withValues(alpha: .94),
+                              borderRadius: CNRadius.control,
+                              child: Padding(
+                                padding: const EdgeInsets.all(8),
+                                child: Text(
+                                  _quickCapture
+                                      ? '拖动框选画面后直接收藏 · 按 Esc 取消选区'
+                                      : '拖动框选画面，在侧栏记录笔记 · 按 Esc 取消选区',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: CNPalette.of(context).textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          if (widget.volumeLoadingLabel case final label?)
+                            Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: _volumeLoading(label),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
               ],
             ),
@@ -2283,6 +2122,7 @@ F  沉浸阅读    Esc  恢复工具栏
       return ListView.builder(
         key: const ValueKey(0),
         controller: _continuousController,
+        padding: EdgeInsets.zero,
         physics: physics,
         itemCount: widget.document.pageCount,
         itemBuilder: (_, index) => _continuousItem(index, pageRegions),
@@ -2334,7 +2174,17 @@ F  沉浸阅读    Esc  恢复工具栏
       final page = _continuousPage(index, snapshot.data!, pageRegions);
       if (!_hasVolumeEnd || index != widget.document.pageCount - 1) return page;
       return Column(
-        children: [page, if (_continuousLastImageReady) _volumeEnd()],
+        children: [
+          page,
+          if (_continuousLastImageReady) ...[
+            _volumeEnd(),
+            SizedBox(
+              height:
+                  _PageScrubber.overlayHeight +
+                  MediaQuery.paddingOf(context).bottom,
+            ),
+          ],
+        ],
       );
     },
   );
@@ -2406,10 +2256,24 @@ F  沉浸阅读    Esc  恢复工具栏
       readerPageDecodeWidth(MediaQuery.sizeOf(context).width);
 }
 
+enum _ReaderCapture {
+  quick('收藏画面'),
+  region('画面笔记'),
+  page('整页笔记'),
+  bookmark('页面书签'),
+  cancel('退出批注模式');
+
+  const _ReaderCapture(this.label);
+  final String label;
+}
+
 enum ReaderFit {
-  page,
-  height,
-  width;
+  page('适合整页'),
+  height('适合高度'),
+  width('适合宽度');
+
+  const ReaderFit(this.label);
+  final String label;
 
   BoxFit get boxFit => switch (this) {
     ReaderFit.page => BoxFit.contain,
@@ -2641,6 +2505,10 @@ class _SplitHalfPainter extends CustomPainter {
 }
 
 class _PageScrubber extends StatefulWidget {
+  static const barHeight = 38.0;
+  static const barPadding = EdgeInsets.fromLTRB(16, 10, 16, 16);
+  static double get overlayHeight => barHeight + barPadding.vertical;
+
   const _PageScrubber({
     required this.loadPreview,
     required this.page,
@@ -2651,12 +2519,21 @@ class _PageScrubber extends StatefulWidget {
     required this.direction,
     required this.onPrevious,
     required this.onNext,
+    required this.showVolumeControls,
+    this.onPreviousVolume,
+    this.onNextVolume,
+    this.onChooseVolume,
+    this.previousVolumeTitle,
+    this.nextVolumeTitle,
   });
 
   final Future<Uint8List> Function(int) loadPreview;
   final String pageLabel;
   final ComicReadingDirection direction;
   final VoidCallback? onPrevious, onNext;
+  final bool showVolumeControls;
+  final VoidCallback? onPreviousVolume, onNextVolume, onChooseVolume;
+  final String? previousVolumeTitle, nextVolumeTitle;
   final int page;
   final int pageCount;
   final ValueChanged<int> onChanged;
@@ -2668,7 +2545,6 @@ class _PageScrubber extends StatefulWidget {
 
 class _PageScrubberState extends State<_PageScrubber> {
   final _portal = OverlayPortalController();
-  final _anchor = GlobalKey();
   final _slider = GlobalKey();
   Timer? _debounce;
   int? _previewPage;
@@ -2721,14 +2597,19 @@ class _PageScrubberState extends State<_PageScrubber> {
   }
 
   Widget _previewOverlay(BuildContext context) {
-    final box = _anchor.currentContext!.findRenderObject()! as RenderBox;
+    final box = _slider.currentContext!.findRenderObject()! as RenderBox;
     final origin = box.localToGlobal(Offset.zero);
     final width = MediaQuery.sizeOf(context).width;
     final fraction = widget.pageCount > 1
         ? (_previewPage ?? 0) / (widget.pageCount - 1)
         : 0.0;
-    final left = (origin.dx + 48 + fraction * (box.size.width - 160) - 70)
-        .clamp(8.0, (width - 148).clamp(8.0, double.infinity));
+    final trackInset = (box.size.width / 2).clamp(0.0, 24.0);
+    final left =
+        (origin.dx +
+                trackInset +
+                fraction * (box.size.width - 2 * trackInset) -
+                70)
+            .clamp(8.0, (width - 148).clamp(8.0, double.infinity));
     return Positioned(
       left: left,
       top: (origin.dy - 214).clamp(8.0, double.infinity),
@@ -2798,6 +2679,22 @@ class _PageScrubberState extends State<_PageScrubber> {
     );
   }
 
+  Widget _volumeButton(
+    String tooltip,
+    IconData icon,
+    VoidCallback? onPressed, {
+    String? title,
+  }) => Semantics(
+    hint: title,
+    child: IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: Icon(icon, size: 18),
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 34, height: 38),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => OverlayPortal(
     controller: _portal,
@@ -2825,16 +2722,35 @@ class _PageScrubberState extends State<_PageScrubber> {
         top: false,
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480),
+            constraints: BoxConstraints(
+              maxWidth: widget.showVolumeControls ? 560 : 480,
+            ),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 10, 24, 16),
+              padding: _PageScrubber.barPadding,
               child: CNGlass(
-                key: _anchor,
                 useNative: false,
                 child: SizedBox(
-                  height: 38,
+                  height: _PageScrubber.barHeight,
                   child: Row(
                     children: [
+                      if (widget.showVolumeControls) ...[
+                        _volumeButton(
+                          '选择卷册',
+                          CupertinoIcons.collections,
+                          widget.onChooseVolume,
+                        ),
+                        _volumeButton(
+                          '上一卷',
+                          Icons.skip_previous_rounded,
+                          widget.onPreviousVolume,
+                          title: widget.previousVolumeTitle,
+                        ),
+                        const VerticalDivider(
+                          width: 6,
+                          indent: 9,
+                          endIndent: 9,
+                        ),
+                      ],
                       IconButton(
                         tooltip: '上一页',
                         onPressed: widget.onPrevious,
@@ -2887,6 +2803,19 @@ class _PageScrubberState extends State<_PageScrubber> {
                               : CupertinoIcons.chevron_left,
                         ),
                       ),
+                      if (widget.showVolumeControls) ...[
+                        const VerticalDivider(
+                          width: 6,
+                          indent: 9,
+                          endIndent: 9,
+                        ),
+                        _volumeButton(
+                          '下一卷',
+                          Icons.skip_next_rounded,
+                          widget.onNextVolume,
+                          title: widget.nextVolumeTitle,
+                        ),
+                      ],
                     ],
                   ),
                 ),

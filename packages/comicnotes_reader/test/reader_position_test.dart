@@ -48,7 +48,11 @@ void main() {
       reason: 'Resize should preserve the source pixels under the viewport.',
     );
 
-    await _choose(tester, '页面适配', '适合高度');
+    await _choose(tester, '阅读布局', '画面调整…');
+    await tester.tap(find.text('适合高度'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('完成'));
+    await _settleImages(tester);
     expect(
       _sourcePointAtCenter(tester, document.bytes.first).dy,
       closeTo(before.dy, .04),
@@ -91,31 +95,21 @@ void main() {
     await _settleImages(tester);
     final before = _sourcePointAtCenter(tester, document.bytes.first);
 
-    await tester.tap(find.byTooltip('沉浸阅读'));
-    await _settleImages(tester);
-    expect(find.byType(AppBar), findsNothing);
-    expect(find.byTooltip('下一页'), findsNothing);
-    expect(
-      _sourcePointAtCenter(tester, document.bytes.first).dy,
-      closeTo(before.dy, .04),
-    );
-
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await _settleImages(tester);
-    expect(find.byTooltip('沉浸阅读'), findsOneWidget);
-    expect(find.byTooltip('下一页'), findsOneWidget);
-
+    final viewport = find.byKey(const ValueKey('reader-trackpad'));
+    final viewportBounds = tester.getRect(viewport);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
     await _settleImages(tester);
     expect(find.byType(AppBar), findsNothing);
-    await tester.tap(find.byTooltip('显示工具栏'));
+    expect(find.byTooltip('下一页'), findsNothing);
+    expect(tester.getRect(viewport), viewportBounds);
+    expect(_sourcePointAtCenter(tester, document.bytes.first), before);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await _settleImages(tester);
     expect(find.byType(AppBar), findsOneWidget);
     expect(find.byTooltip('下一页'), findsOneWidget);
-    expect(
-      _sourcePointAtCenter(tester, document.bytes.first).dy,
-      closeTo(before.dy, .04),
-    );
+    expect(tester.getRect(viewport), viewportBounds);
+    expect(_sourcePointAtCenter(tester, document.bytes.first), before);
     await tester.tapAt(_viewCenter(tester) + const Offset(300, 0));
     await tester.pump(kDoubleTapTimeout);
     expect(find.byType(AppBar), findsOneWidget);
@@ -124,11 +118,13 @@ void main() {
     await tester.pump(kDoubleTapTimeout);
     await _settleImages(tester);
     expect(find.byType(AppBar), findsNothing);
+    expect(tester.getRect(viewport), viewportBounds);
 
     await tester.tapAt(_viewCenter(tester));
     await tester.pump(kDoubleTapTimeout);
     await _settleImages(tester);
     expect(find.byTooltip('下一页'), findsOneWidget);
+    expect(tester.getRect(viewport), viewportBounds);
     expect(
       _sourcePointAtCenter(tester, document.bytes.first).dy,
       closeTo(before.dy, .04),
@@ -308,7 +304,7 @@ void main() {
     final before = _sourcePointAtCenter(tester, document.bytes.first);
     expect(before.dy, closeTo(.65, .025));
 
-    await tester.tap(find.byTooltip('画面笔记'));
+    await _choose(tester, '添加笔记', '画面笔记');
     await _settleImages(tester);
     final region = NormalizedRect(.35, .62, .68, .68);
     final canvas = tester.widget<AnnotationCanvas>(
@@ -497,7 +493,7 @@ void main() {
     await tester.tap(find.byTooltip('下一页'));
     await tester.pumpAndSettle();
     expect(find.text('1b / 2'), findsOneWidget);
-    await tester.tap(find.byTooltip('画面笔记'));
+    await _choose(tester, '添加笔记', '画面笔记');
     await tester.pump();
     tester
         .widget<AnnotationCanvas>(find.byType(AnnotationCanvas).hitTestable())
@@ -510,8 +506,7 @@ void main() {
     final draftField = find.byKey(const ValueKey('preview-test-draft'));
     await tester.enterText(draftField, '保留输入');
 
-    await tester.tap(find.byTooltip('阅读工具'));
-    await tester.pumpAndSettle();
+    await _choose(tester, '阅读布局', '画面调整…');
     await tester.tap(find.byTooltip('放大'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('完成'));

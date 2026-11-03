@@ -307,7 +307,9 @@ void main() {
         catalog.entries.single.progress!.pageId,
         entry.documentPages[1].id,
       );
-      await tester.tap(find.byTooltip('画面笔记'));
+      await tester.tap(find.byTooltip('添加笔记'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('画面笔记'));
       await tester.pumpAndSettle();
       await pumpReal(tester);
       final canvas = find.byType(AnnotationCanvas).hitTestable().first;
