@@ -11,6 +11,7 @@ class NativeSettingsController {
     required this.appPreferences,
     required this.readerPreferences,
     this.onAccounts,
+    this.onBangumi,
     this.onBackup,
     this.onNotes,
     MethodChannel channel = const MethodChannel('comicnotes/settings'),
@@ -21,19 +22,21 @@ class NativeSettingsController {
 
   final AppPreferencesStore appPreferences;
   final ReaderPreferencesStore readerPreferences;
-  final VoidCallback? onAccounts, onBackup, onNotes;
+  final VoidCallback? onAccounts, onBangumi, onBackup, onNotes;
   final MethodChannel _channel;
   bool _closed = false;
 
   Map<String, Object?> get snapshot => {
     'appearance': appPreferences.value.theme.name,
     'startupPage': appPreferences.value.startupPage.name,
+    'communityTagVisibility': appPreferences.value.communityTagVisibility.name,
     'reader': {
       ...readerPreferences.defaults.toJson(),
       'direction': readerPreferences.defaults.direction ?? 'document',
     },
     'actions': {
       'accounts': onAccounts != null,
+      'bangumi': onBangumi != null,
       'backup': onBackup != null,
       'notes': onNotes != null,
     },
@@ -61,6 +64,7 @@ class NativeSettingsController {
       final id = arguments is Map ? arguments['id'] : null;
       final callback = switch (id) {
         'accounts' => onAccounts,
+        'bangumi' => onBangumi,
         'backup' => onBackup,
         'notes' => onNotes,
         _ => null,
@@ -83,6 +87,10 @@ class NativeSettingsController {
         appPreferences.setTheme(_enum(ThemeMode.values, value));
       } else if (key == 'startupPage') {
         appPreferences.setStartupPage(_enum(AppStartupPage.values, value));
+      } else if (key == 'communityTagVisibility') {
+        appPreferences.setCommunityTagVisibility(
+          _enum(CommunityTagVisibility.values, value),
+        );
       } else if (key.startsWith('reader.')) {
         final field = key.substring('reader.'.length);
         Object? validated;

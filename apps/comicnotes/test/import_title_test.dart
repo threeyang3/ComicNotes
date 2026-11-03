@@ -19,6 +19,10 @@ void main() {
       expect(ImportTitle.parse('漫画 第十二卷').number, 12);
       expect(ImportTitle.parse('Comic Vol. 02.epub').series, 'Comic');
       expect(ImportTitle.parse('Comic Vol. 02.epub').number, 2);
+      final parenthesized = ImportTitle.parse('SPY×FAMILY (13) [日版].epub');
+      expect(parenthesized.series, 'SPY×FAMILY');
+      expect(parenthesized.number, 13);
+      expect(parenthesized.edition, '日版');
     },
   );
   test('numbers and ambiguous unmarked titles remain intact', () {
@@ -27,5 +31,8 @@ void main() {
     expect(ImportTitle.parse('Rev2').series, 'Rev2');
     expect(ImportTitle.parse('漫画 2024').series, '漫画 2024');
     expect(ImportTitle.parse('漫画 第1话').series, '漫画 第1话');
+    expect(ImportTitle.parse('Comic (86).cbz').number, isNull);
+    expect(ImportTitle.parse('Comic (2024) [日版].cbz').number, isNull);
+    expect(ImportTitle.parse('《漫画》[彩版].cbz').publication, '漫画');
   });
 }

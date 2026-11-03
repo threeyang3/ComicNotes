@@ -5,20 +5,39 @@ import 'package:flutter/material.dart';
 
 enum AppStartupPage { home, library, search, notes }
 
+enum CommunityTagVisibility {
+  automatic,
+  alwaysShow,
+  alwaysHide;
+
+  bool shows({required bool hasPersonalTags}) => switch (this) {
+    automatic => !hasPersonalTags,
+    alwaysShow => true,
+    alwaysHide => false,
+  };
+}
+
 class AppPreferences {
   const AppPreferences({
     this.theme = ThemeMode.system,
     this.startupPage = AppStartupPage.home,
+    this.communityTagVisibility = CommunityTagVisibility.automatic,
   });
 
   final ThemeMode theme;
   final AppStartupPage startupPage;
+  final CommunityTagVisibility communityTagVisibility;
 
-  AppPreferences copyWith({ThemeMode? theme, AppStartupPage? startupPage}) =>
-      AppPreferences(
-        theme: theme ?? this.theme,
-        startupPage: startupPage ?? this.startupPage,
-      );
+  AppPreferences copyWith({
+    ThemeMode? theme,
+    AppStartupPage? startupPage,
+    CommunityTagVisibility? communityTagVisibility,
+  }) => AppPreferences(
+    theme: theme ?? this.theme,
+    startupPage: startupPage ?? this.startupPage,
+    communityTagVisibility:
+        communityTagVisibility ?? this.communityTagVisibility,
+  );
 
   factory AppPreferences.fromJson(Map<String, dynamic> json) => AppPreferences(
     theme:
@@ -31,11 +50,19 @@ class AppPreferences {
             .where((value) => value.name == json['startupPage'])
             .firstOrNull ??
         AppStartupPage.home,
+    communityTagVisibility:
+        CommunityTagVisibility.values
+            .where((value) => value.name == json['communityTagVisibility'])
+            .firstOrNull ??
+        (json['showCommunityTagsWithPersonal'] == true
+            ? CommunityTagVisibility.alwaysShow
+            : CommunityTagVisibility.automatic),
   );
 
   Map<String, Object> toJson() => {
     'theme': theme.name,
     'startupPage': startupPage.name,
+    'communityTagVisibility': communityTagVisibility.name,
   };
 }
 
@@ -65,9 +92,13 @@ class AppPreferencesStore extends ChangeNotifier {
   void setTheme(ThemeMode value) => _save(_value.copyWith(theme: value));
   void setStartupPage(AppStartupPage value) =>
       _save(_value.copyWith(startupPage: value));
+  void setCommunityTagVisibility(CommunityTagVisibility value) =>
+      _save(_value.copyWith(communityTagVisibility: value));
 
   void _save(AppPreferences next) {
-    if (next.theme == _value.theme && next.startupPage == _value.startupPage) {
+    if (next.theme == _value.theme &&
+        next.startupPage == _value.startupPage &&
+        next.communityTagVisibility == _value.communityTagVisibility) {
       return;
     }
     if (file case final target?) {

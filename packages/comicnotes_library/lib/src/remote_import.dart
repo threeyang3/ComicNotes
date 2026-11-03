@@ -12,6 +12,7 @@ class RemoteImport {
     this.deferred = false,
     this.seriesId,
     this.newSeriesTitle,
+    this.volumeNumber,
   }) : pages = List.unmodifiable(pages);
   final bool deferred;
   final Document document;
@@ -20,6 +21,7 @@ class RemoteImport {
   final String title;
   final SeriesId? seriesId;
   final String? newSeriesTitle;
+  final int? volumeNumber;
 
   LibraryEntry entry(Series series) => LibraryEntry(
     series: series,
@@ -27,6 +29,8 @@ class RemoteImport {
       id: PublicationId(generateUuidV4()),
       seriesId: series.id,
       title: title.trim(),
+      number: volumeNumber,
+      sortOrder: volumeNumber ?? 0,
     ),
     document: document,
     replica: replica,
@@ -34,6 +38,7 @@ class RemoteImport {
   );
   void validate() {
     if (title.trim().isEmpty ||
+        (volumeNumber != null && volumeNumber! < 0) ||
         (seriesId == null && (newSeriesTitle?.trim().isEmpty ?? true)) ||
         document.pageCount != pages.length ||
         (deferred

@@ -180,6 +180,10 @@ class MainFlutterWindow: NSWindow, ASWebAuthenticationPresentationContextProvidi
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(FlutterError(code: "unavailable", message: "Window unavailable", details: nil)); return }
       let args = call.arguments as? [String: String] ?? [:]
+      if call.method == "openBangumiTokenPage" {
+        guard let url = URL(string: "https://next.bgm.tv/demo/access-token") else { result(false); return }
+        result(NSWorkspace.shared.open(url)); return
+      }
       if call.method == "openMetadataLink" {
         guard let raw = args["url"], let url = URL(string: raw),
           url.scheme == "https", url.host == "bgm.tv", url.query == nil,

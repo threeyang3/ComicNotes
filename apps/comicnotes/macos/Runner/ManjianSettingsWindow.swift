@@ -147,6 +147,11 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
         choice("启动页面：", key: "startupPage", options: [("home", "主页"), ("library", "全部漫画"), ("search", "搜索"), ("notes", "笔记")]),
       ])
       explanation("外观立即生效。启动页面会在下次启动漫笺时打开。")
+      section("作品详情", [
+        choice("社区标签：", key: "communityTagVisibility", options: [
+          ("automatic", "自动（有个人标签时隐藏）"), ("alwaysShow", "始终显示"), ("alwaysHide", "始终隐藏"),
+        ]),
+      ])
     case .reading:
       section("默认阅读方式", [
         choice("页面适应：", key: "reader.fit", options: [("page", "整页"), ("height", "适合高度"), ("width", "适合宽度")]),
@@ -164,6 +169,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     case .data:
       section("数据与账号", [
         actionRow("来源账号", detail: "管理网盘登录与连接。", id: "accounts", button: "管理账号…"),
+        actionRow("Bangumi 账号", detail: "读取个人收藏标签和阅读进度。", id: "bangumi", button: "管理连接…"),
         actionRow("完整资料库", detail: "备份或恢复书库、进度与设置。", id: "backup", button: "备份与恢复…"),
         actionRow("笔记独立备份", detail: "打开笔记工作区的备份与附件管理。", id: "notes", button: "前往笔记…"),
       ])

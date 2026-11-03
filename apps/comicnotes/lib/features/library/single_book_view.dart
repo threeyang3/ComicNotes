@@ -6,6 +6,7 @@ import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import 'document_edition_editor.dart';
 import 'shelf_grid.dart';
+import 'volume_display_name.dart';
 
 class SingleBookView extends StatelessWidget {
   const SingleBookView({
@@ -39,9 +40,7 @@ class SingleBookView extends StatelessWidget {
     Widget item(BuildContext context, int index) {
       final entry = entries[index];
       final edition = fileEdition(entry);
-      final title = entry.publication.number == null
-          ? entry.publication.title
-          : '第 ${entry.publication.number} 卷';
+      final title = volumeDisplayName(entry, includeSeries: true);
       final status = entry.progress == null
           ? '未读'
           : entry.progress!.completed
@@ -49,6 +48,7 @@ class SingleBookView extends StatelessWidget {
           : '已读 ${(entry.progressFraction * 100).round()}%';
       final subtitle = [
         ?edition,
+        entry.document.format.name.toUpperCase(),
         status,
         if (downloaded.contains(entry.document.id)) '已下载',
         if (imported.contains(entry.document.id)) '本地导入',
@@ -102,11 +102,7 @@ class SingleBookView extends StatelessWidget {
         return ListTile(
           key: ValueKey(entry.document.id),
           leading: SizedBox(width: 40, height: 60, child: cover),
-          title: Text(
-            '${entry.series.title} · $title',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+          title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(subtitle),
           trailing: menu,
           onTap: () => onRead(entry),
@@ -116,7 +112,7 @@ class SingleBookView extends StatelessWidget {
         key: ValueKey(entry.document.id),
         alignMetadata: true,
         cover: cover,
-        title: '${entry.series.title} · $title',
+        title: title,
         subtitle: subtitle,
         placeholderSeed: entry.document.id.value,
         trailing: SizedBox(

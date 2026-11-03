@@ -1,5 +1,9 @@
 import '../discovery/discovery_screen.dart';
+import '../library/document_edition_editor.dart' show fileEdition;
 import '../library/import_title.dart';
+import '../library/volume_display_name.dart';
+import 'package:comicnotes_application/comicnotes_application.dart'
+    show remoteDocumentFormat;
 import 'package:flutter/material.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
@@ -53,13 +57,19 @@ class _SourcesScreenState extends State<SourcesScreen> {
         .where((s) => s.series.title.trim() == dialog.suggestedSeries.trim())
         .toList();
     final selected = matches.length == 1 ? matches.single.series.id.value : '';
-    final title = dialog.entry.name.replaceFirst(
-      RegExp(r'\.(cbz|epub|mobi|pdf)$', caseSensitive: false),
-      '',
-    );
+    final title = dialog.initialVolumeTitle;
+    final seriesTitle = matches.length == 1
+        ? matches.single.series.title
+        : dialog.suggestedSeries;
     final values = await CNNativeForms.show(
       title: dialog.count == null ? '加入资料库' : '导入 ${dialog.count} 本漫画',
-      message: '加入书库后后台准备页数和封面，打开时优先加载。',
+      message: [
+        '加入书库后后台准备页数和封面，打开时优先加载。',
+        '初始预览（按所选系列统一命名）',
+        for (final (file, hint) in dialog.books.take(3))
+          '${_previewTitle(seriesTitle, hint)}\n${_previewDetails(file, hint)}',
+        if (dialog.books.length > 3) '另有 ${dialog.books.length - 3} 本',
+      ].join('\n\n'),
       submit: '加入书库',
       fields: [
         {
@@ -79,7 +89,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
           'requiredWhen': 'series',
         },
         if (dialog.count == null)
-          {'id': 'title', 'label': '卷册名称', 'value': title, 'required': true},
+          {'id': 'title', 'label': '卷册标题', 'value': title, 'required': true},
       ],
     );
     if (values == null) return null;
@@ -97,13 +107,17 @@ class _SourcesScreenState extends State<SourcesScreen> {
         .where((e) => _selected.contains(e.locator))
         .toList();
     if (files.isEmpty) return;
+    final books = [for (final file in files) (file, model.importTitle(file))];
+    final series = books.map((book) => book.$2.series).toSet();
     final draft = await _showRemoteDraft(
       _AddRemoteDialog(
-        entry: files.first,
+        books: books,
         catalog: model.catalog,
-        suggestedSeries: model.path.length > 1
+        suggestedSeries: series.length == 1
+            ? series.single
+            : model.path.length > 1
             ? ImportTitle.parse(model.path.last.name).series
-            : ImportTitle.parse(files.first.name).series,
+            : books.first.$2.series,
         count: files.length,
       ),
     );
@@ -131,11 +145,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
             'label':
                 '新增 $added 本，已在资料库 $existing 本，失败 $failed 本，未处理 ${files.length - results.length} 本。',
           },
-          for (final item in results)
-            {
-              'label':
-                  '${item.file.name}\n${item.error ?? (item.result!.created ? '已加入书库' : '已在资料库，保留原有系列与进度')}',
-            },
+          for (final item in results) {'label': _batchResultLabel(item)},
         ],
         onAction: (_, _) async {},
       ).show();
@@ -159,9 +169,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
                 for (final item in results)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(
-                      '${item.file.name}\n${item.error ?? (item.result!.created ? '已加入书库' : '已在资料库，保留原有系列与进度')}',
-                    ),
+                    child: Text(_batchResultLabel(item)),
                   ),
               ],
             ),
@@ -188,13 +196,12 @@ class _SourcesScreenState extends State<SourcesScreen> {
   Future<void> _add(SourceEntry entry) async {
     final navigation = _navigation;
     final selection = model.selected;
+    final hint = model.importTitle(entry);
     final draft = await _showRemoteDraft(
       _AddRemoteDialog(
-        entry: entry,
+        books: [(entry, hint)],
         catalog: model.catalog,
-        suggestedSeries: ImportTitle.parse(entry.name).number == null
-            ? model.path.last.name
-            : ImportTitle.parse(entry.name).series,
+        suggestedSeries: hint.series,
       ),
     );
     if (draft == null ||
@@ -821,6 +828,47 @@ class _SourcesScreenState extends State<SourcesScreen> {
   }
 }
 
+String _batchResultLabel(BatchImportItem item) {
+  final result = item.result;
+  if (result == null) return '${item.file.name}\n${item.error}';
+  return [
+    volumeDisplayName(result.entry, includeSeries: true),
+    [
+      ?fileEdition(result.entry),
+      result.entry.document.format.name.toUpperCase(),
+    ].join(' · '),
+    '原文件：${item.file.name}',
+    result.created ? '已加入书库' : '已在资料库，保留原有系列与进度',
+  ].join('\n');
+}
+
+String _previewTitle(String series, ImportTitle hint, {String? editedTitle}) {
+  final title = editedTitle?.trim() ?? hint.publication;
+  final number = editedTitle == null
+      ? hint.number
+      : ImportTitle.parse(title).number;
+  return ImportTitle.displayName(series, title, number);
+}
+
+String _previewDetails(
+  SourceEntry file,
+  ImportTitle hint, {
+  String? editedTitle,
+}) {
+  final format = remoteDocumentFormat(file.name);
+  final number = editedTitle == null
+      ? hint.number
+      : ImportTitle.parse(editedTitle).number;
+  return [
+    [
+      ?hint.edition,
+      if (format != null) format.name.toUpperCase(),
+      if (number == null) '卷号待确认',
+    ].join(' · '),
+    '原文件：${file.name}',
+  ].join('\n');
+}
+
 class _AddDraft {
   _AddDraft(this.title, this.series, this.newSeries);
   final String title;
@@ -830,26 +878,28 @@ class _AddDraft {
 
 class _AddRemoteDialog extends StatefulWidget {
   const _AddRemoteDialog({
-    required this.entry,
+    required this.books,
     required this.catalog,
     required this.suggestedSeries,
     this.count,
   });
-  final SourceEntry entry;
+  final List<(SourceEntry, ImportTitle)> books;
   final LibraryCatalog catalog;
   final String suggestedSeries;
   final int? count;
+  String get initialVolumeTitle {
+    final hint = books.first.$2;
+    return hint.number == null
+        ? hint.publication
+        : ImportTitle.volumeLabel(hint.number!);
+  }
+
   @override
   State<_AddRemoteDialog> createState() => _AddRemoteDialogState();
 }
 
 class _AddRemoteDialogState extends State<_AddRemoteDialog> {
-  late final _title = TextEditingController(
-    text: widget.entry.name.replaceFirst(
-      RegExp(r'\.(cbz|epub|mobi|pdf)$', caseSensitive: false),
-      '',
-    ),
-  );
+  late final _title = TextEditingController(text: widget.initialVolumeTitle);
   late final _series = TextEditingController(text: widget.suggestedSeries);
   final _form = GlobalKey<FormState>();
   SeriesId? _selected;
@@ -879,66 +929,98 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => CNDialog(
-    title: Text(widget.count == null ? '加入资料库' : '导入 ${widget.count} 本漫画'),
-    content: SizedBox(
-      width: 420,
-      child: SingleChildScrollView(
-        child: Form(
-          key: _form,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('加入书库后后台准备页数和封面，打开时优先加载。在线阅读需要联网。'),
-              const SizedBox(height: 20),
-              DropdownButtonFormField<SeriesId>(
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: '目标系列'),
-                initialValue: _selected,
-                items: [
-                  const DropdownMenuItem(value: null, child: Text('新建系列')),
-                  for (final summary in widget.catalog.seriesSummaries)
-                    DropdownMenuItem(
-                      value: summary.series.id,
-                      child: Text(
-                        summary.series.title,
-                        overflow: TextOverflow.ellipsis,
+  Widget build(BuildContext context) {
+    final selectedSeries = widget.catalog.seriesSummaries
+        .where((s) => s.series.id == _selected)
+        .firstOrNull
+        ?.series
+        .title;
+    final previewSeries = selectedSeries ?? _series.text.trim();
+    final editedTitle = widget.count == null ? _title.text : null;
+    return CNDialog(
+      title: Text(widget.count == null ? '加入资料库' : '导入 ${widget.count} 本漫画'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Form(
+            key: _form,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('加入书库后后台准备页数和封面，打开时优先加载。在线阅读需要联网。'),
+                const SizedBox(height: 20),
+                DropdownButtonFormField<SeriesId>(
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: '目标系列'),
+                  initialValue: _selected,
+                  items: [
+                    const DropdownMenuItem(value: null, child: Text('新建系列')),
+                    for (final summary in widget.catalog.seriesSummaries)
+                      DropdownMenuItem(
+                        value: summary.series.id,
+                        child: Text(
+                          summary.series.title,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ),
+                  ],
+                  onChanged: (id) => setState(() => _selected = id),
+                ),
+                if (_selected == null) ...[
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _series,
+                    decoration: const InputDecoration(labelText: '新系列标题'),
+                    onChanged: (_) => setState(() {}),
+                    validator: (v) =>
+                        v == null || v.trim().isEmpty ? '请填写标题' : null,
+                  ),
                 ],
-                onChanged: (id) => setState(() => _selected = id),
-              ),
-              if (_selected == null) ...[
+                if (widget.count == null) ...[
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _title,
+                    autofocus: true,
+                    decoration: const InputDecoration(labelText: '卷册标题'),
+                    onChanged: (_) => setState(() {}),
+                    validator: (v) =>
+                        v == null || v.trim().isEmpty ? '请填写标题' : null,
+                    onFieldSubmitted: (_) => _submit(),
+                  ),
+                ],
                 const SizedBox(height: 16),
-                TextFormField(
-                  controller: _series,
-                  decoration: const InputDecoration(labelText: '新系列标题'),
-                  validator: (v) =>
-                      v == null || v.trim().isEmpty ? '请填写标题' : null,
-                ),
+                for (final (file, hint) in widget.books.take(3))
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      _previewTitle(
+                        previewSeries,
+                        hint,
+                        editedTitle: editedTitle,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      _previewDetails(file, hint, editedTitle: editedTitle),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                if (widget.books.length > 3)
+                  Text('另有 ${widget.books.length - 3} 本'),
               ],
-              if (widget.count == null) ...[
-                const SizedBox(height: 16),
-                TextFormField(
-                  controller: _title,
-                  autofocus: true,
-                  decoration: const InputDecoration(labelText: '卷册标题'),
-                  validator: (v) =>
-                      v == null || v.trim().isEmpty ? '请填写标题' : null,
-                  onFieldSubmitted: (_) => _submit(),
-                ),
-              ],
-            ],
+            ),
           ),
         ),
       ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
-      ),
-      FilledButton(onPressed: _submit, child: const Text('加入书库')),
-    ],
-  );
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('加入书库')),
+      ],
+    );
+  }
 }

@@ -144,11 +144,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('导入 2 本漫画'), findsOneWidget);
     expect(find.widgetWithText(TextFormField, '卷册标题'), findsNothing);
+    expect(find.text('漫画 · 第 1 卷'), findsOneWidget);
+    expect(find.textContaining('原文件：漫画 第1卷.cbz'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextFormField, '新系列标题'), '自选系列');
+    await tester.pump();
+    expect(find.text('自选系列 · 第 1 卷'), findsOneWidget);
     await tester.tap(find.text('加入书库'));
     await tester.pumpAndSettle();
     expect(find.text('导入结果'), findsOneWidget);
     expect(find.textContaining('新增 2 本'), findsOneWidget);
+    expect(find.textContaining('自选系列 · 第 1 卷'), findsOneWidget);
     expect(catalog.seriesSummaries.single.series.title, '自选系列');
     expect(catalog.entries, hasLength(2));
     await tester.tap(find.text('完成'));

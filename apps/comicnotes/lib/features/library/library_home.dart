@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import 'series_cover.dart';
+import 'volume_display_name.dart';
 
 /// A reading-focused landing page; collection membership is owned by the caller.
 class LibraryHome extends StatelessWidget {
@@ -362,7 +363,7 @@ class _HomePoster extends StatelessWidget {
     final entry = readingEntry ?? _coverEntry(summary);
     final reading = readingEntry != null;
     final primary = reading ? (opening ? null : onRead) : onShowSeries;
-    final volume = entry.document.title ?? entry.publication.title;
+    final volume = volumeDisplayName(entry);
     final progress = entry.progress;
     final position = !reading
         ? ''

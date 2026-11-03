@@ -333,12 +333,14 @@ void main() {
       id: const PublicationId('publication-1'),
       seriesId: series.id,
       title: 'Volume 1',
+      number: 1,
       sortOrder: 1,
     );
     final secondPublication = Publication(
       id: const PublicationId('publication-2'),
       seriesId: series.id,
       title: 'Volume 2',
+      number: 2,
       sortOrder: 2,
     );
     final firstDocument = Document(
@@ -385,6 +387,7 @@ void main() {
         series: series,
         publication: firstPublication,
         document: alternateDocument,
+        edition: '日版',
       ),
     ]);
     await tester.pumpWidget(
@@ -400,9 +403,21 @@ void main() {
     expect(find.text('Shared Series'), findsOneWidget);
     await tester.tap(find.text('Shared Series'));
     await tester.pumpAndSettle();
-    expect(find.text('Volume 1'), findsOneWidget);
-    expect(find.text('Volume 2'), findsOneWidget);
-    expect(find.text('Volume 1 Japanese edition'), findsOneWidget);
+    for (final (document, label) in [
+      (firstDocument, '第 1 卷'),
+      (alternateDocument, '第 1 卷'),
+      (secondDocument, '第 2 卷'),
+    ]) {
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey(document.id)),
+          matching: find.text(label),
+        ),
+        findsOneWidget,
+      );
+    }
+    expect(find.text('日版 · CBZ'), findsOneWidget);
+    expect(find.byTooltip('Volume 1 Japanese edition'), findsOneWidget);
     expect(find.text('继续阅读'), findsOneWidget);
 
     await tester.tap(find.text('继续阅读'));
@@ -496,7 +511,7 @@ void main() {
     expect(find.text('1 卷 · 未读'), findsOneWidget);
     await tester.tap(find.text('Blue Period').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ListTile, 'Volume 1'));
+    await tester.tap(find.widgetWithText(ListTile, '第 1 卷'));
     await tester.pumpAndSettle();
 
     expect(catalog.entries.single.progress, isNull);
@@ -565,7 +580,7 @@ void main() {
 
     await tester.tap(find.text('Legacy Series'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ListTile, 'Volume 1'));
+    await tester.tap(find.widgetWithText(ListTile, '第 1 卷'));
     await tester.pumpAndSettle();
 
     expect(

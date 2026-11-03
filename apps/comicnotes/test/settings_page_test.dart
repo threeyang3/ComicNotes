@@ -44,6 +44,11 @@ void main() {
       );
       await _choose(tester, 'startup', '搜索');
       expect(app.value.startupPage, AppStartupPage.search);
+      await _choose(tester, 'community-tag-visibility', '始终隐藏');
+      expect(
+        app.value.communityTagVisibility,
+        CommunityTagVisibility.alwaysHide,
+      );
       expect(find.byType(SettingsPage), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpWidget(

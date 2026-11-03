@@ -75,21 +75,25 @@ void main() {
     final first = calls.single.arguments as Map;
     expect(first['appearance'], 'system');
     expect(first['startupPage'], 'home');
+    expect(first['communityTagVisibility'], 'automatic');
     expect((first['reader'] as Map)['fit'], 'page');
     expect((first['reader'] as Map)['direction'], 'document');
     expect(first['actions'], {
       'accounts': false,
+      'bangumi': false,
       'backup': false,
       'notes': true,
     });
     await change('appearance', 'dark');
     await change('startupPage', 'search');
+    await change('communityTagVisibility', 'alwaysHide');
     expect(await controller!.show(), isTrue);
     expect((calls.last.arguments as Map)['appearance'], 'dark');
     expect((calls.last.arguments as Map)['startupPage'], 'search');
     final snapshot = await native('getSnapshot') as Map;
     expect(snapshot['appearance'], 'dark');
     expect(snapshot['startupPage'], 'search');
+    expect(snapshot['communityTagVisibility'], 'alwaysHide');
   });
 
   test(
@@ -110,6 +114,7 @@ void main() {
       final appearance = await change('appearance', 'light');
       expect(appearance['appearance'], 'light');
       await change('startupPage', 'notes');
+      await change('communityTagVisibility', 'alwaysShow');
       await change('reader.fit', 'width');
       await change('reader.layout', 'continuous');
       await change('reader.direction', 'leftToRight');
@@ -123,6 +128,10 @@ void main() {
       addTearDown(restoredApp.dispose);
       expect(restoredApp.value.theme, ThemeMode.light);
       expect(restoredApp.value.startupPage, AppStartupPage.notes);
+      expect(
+        restoredApp.value.communityTagVisibility,
+        CommunityTagVisibility.alwaysShow,
+      );
       final restored = ReaderPreferencesStore(file: reader.file);
       expect(restored.defaults.fit, 'width');
       expect(restored.defaults.layout, 'continuous');
@@ -194,6 +203,7 @@ void main() {
     for (final (key, value) in <(String, Object)>[
       ('appearance', 'sepia'),
       ('startupPage', 'unknown'),
+      ('communityTagVisibility', false),
       ('reader.fit', 'stretch'),
       ('reader.layout', 'unknown'),
       ('reader.direction', 'unknown'),
@@ -218,16 +228,19 @@ void main() {
   });
 
   test('only enabled native data actions execute', () async {
-    var accounts = 0, notes = 0;
+    var accounts = 0, bangumi = 0, notes = 0;
     controller = NativeSettingsController(
       appPreferences: app,
       readerPreferences: reader,
       onAccounts: () => accounts++,
+      onBangumi: () => bangumi++,
       onNotes: () => notes++,
     );
     await native('action', {'id': 'accounts'});
+    await native('action', {'id': 'bangumi'});
     await native('action', {'id': 'notes'});
     expect(accounts, 1);
+    expect(bangumi, 1);
     expect(notes, 1);
     for (final id in ['backup', 'unknown']) {
       await expectLater(

@@ -11,13 +11,14 @@ class SettingsPage extends StatefulWidget {
     required this.appPreferences,
     required this.readerPreferences,
     this.onAccounts,
+    this.onBangumi,
     this.onBackup,
     this.onNotes,
   });
 
   final AppPreferencesStore appPreferences;
   final ReaderPreferencesStore readerPreferences;
-  final VoidCallback? onAccounts, onBackup, onNotes;
+  final VoidCallback? onAccounts, onBangumi, onBackup, onNotes;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -106,6 +107,25 @@ class _SettingsPageState extends State<SettingsPage> {
                     },
                     (value) => _apply(
                       () => widget.appPreferences.setStartupPage(value),
+                    ),
+                  ),
+                ),
+                _row(
+                  '社区标签',
+                  detail: '设置作品详情中的社区标签显示方式。',
+                  control: _choice<CommunityTagVisibility>(
+                    'community-tag-visibility',
+                    '社区标签',
+                    app.communityTagVisibility,
+                    const {
+                      CommunityTagVisibility.automatic: '自动（有个人标签时隐藏）',
+                      CommunityTagVisibility.alwaysShow: '始终显示',
+                      CommunityTagVisibility.alwaysHide: '始终隐藏',
+                    },
+                    (value) => _apply(
+                      () => widget.appPreferences.setCommunityTagVisibility(
+                        value,
+                      ),
                     ),
                   ),
                 ),
@@ -221,6 +241,13 @@ class _SettingsPageState extends State<SettingsPage> {
                   CupertinoIcons.person_crop_circle,
                   widget.onAccounts,
                 ),
+                if (widget.onBangumi != null)
+                  _action(
+                    'Bangumi 账号',
+                    '读取个人收藏标签和阅读进度。',
+                    CupertinoIcons.book,
+                    widget.onBangumi,
+                  ),
                 _action(
                   '完整资料库备份与恢复',
                   '备份书库、阅读进度、笔记与设置。',
