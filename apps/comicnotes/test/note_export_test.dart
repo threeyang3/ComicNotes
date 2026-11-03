@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes/features/notes/note_export_service.dart';
+import 'package:comicnotes/features/notes/note_source_link.dart';
 
 void main() {
   late Directory root;
@@ -17,6 +18,8 @@ void main() {
       pageId: 'page-1',
       pageIndex: 0,
       kind: AnnotationKind.region,
+      title: '雨夜 <告别>',
+      reviewStatus: AnnotationReviewStatus.organized,
       body: '构图 **观察**',
       tags: ['构图'],
       region: NormalizedRect(.25, 0, .75, 1),
@@ -56,6 +59,14 @@ void main() {
       final markdown = File(first.markdownPath).readAsStringSync();
       expect(markdown, contains('漫画 · 第一卷'));
       expect(markdown, contains('assets/note-1.png'));
+      expect(markdown, contains('### 雨夜 \\<告别\\>'));
+      expect(markdown, contains('整理状态：已整理'));
+      final sourceLink = NoteSourceLink.parse(
+        RegExp(r'\[回到原作\]\(<([^>]+)>\)').firstMatch(markdown)!.group(1)!,
+      );
+      expect(sourceLink.documentId, note.documentId);
+      expect(sourceLink.annotationId, note.id);
+      expect(sourceLink.pageId, note.pageId);
       expect(markdown, isNot(contains('venera://')));
       final manifest = jsonDecode(
         File('${first.directory}/manifest.json').readAsStringSync(),
@@ -63,6 +74,10 @@ void main() {
       expect(manifest['format'], 'manjian-notes-export');
       expect(manifest['annotations'][0]['pageId'], 'page-1');
       expect(manifest['assets']['note-1']['sha256'], hasLength(64));
+      expect(
+        manifest['sourceLinks']['note-1'],
+        NoteSourceLink.fromAnnotation(note).uri.toString(),
+      );
       expect(root.listSync(), hasLength(2));
     },
   );

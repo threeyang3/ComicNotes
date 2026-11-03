@@ -11,7 +11,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import '../sources/source_errors.dart';
 import 'reader_preferences_store.dart';
-import '../notes/notes_gallery.dart' show notePageIndex;
+import '../notes/note_previews.dart' show notePageIndex;
 
 class ReaderLauncher {
   const ReaderLauncher({
@@ -111,6 +111,32 @@ class ReaderLauncher {
       if (document.id != entry.document.id) {
         throw StateError('Opened document identity does not match Catalog');
       }
+      var capturedFingerprint = targetAnnotation?.source?.fingerprint;
+      if (targetAnnotation != null && attachments != null) {
+        final attachment = await attachments!.inspect(targetAnnotation);
+        if (!active()) return;
+        if (attachment.state == NoteAttachmentState.anchorMismatch) {
+          throw const ReaderSourceUnavailable('笔记附件与原始出处不一致，未跳转。请先在笔记工作区检查出处。');
+        }
+        final attachmentFingerprint = attachment.fingerprint;
+        if (attachmentFingerprint != null && attachmentFingerprint.isNotEmpty) {
+          if (capturedFingerprint != null &&
+              capturedFingerprint.isNotEmpty &&
+              capturedFingerprint != attachmentFingerprint) {
+            throw const ReaderSourceUnavailable(
+              '笔记与附件的原始版本记录不一致，未跳转。请先在笔记工作区检查出处，已保存的摘录仍保留。',
+            );
+          }
+          capturedFingerprint = attachmentFingerprint;
+        }
+      }
+      if (capturedFingerprint != null &&
+          capturedFingerprint.isNotEmpty &&
+          capturedFingerprint != document.fingerprint) {
+        throw const ReaderSourceUnavailable(
+          '笔记来自其他文件版本，当前原作与收藏时的版本不一致，未跳转。已保存的摘录仍可在笔记工作区查看和导出。',
+        );
+      }
       catalog.saveDocumentPages(entry.document.id, document.documentPages);
       if (!context.mounted) return;
       final stableIndex = document.documentPages.indexWhere(
@@ -142,21 +168,10 @@ class ReaderLauncher {
             index >= 0 &&
             index < document.pageCount &&
             annotation.pageId.value == 'legacy-$index') {
-          final resolved = Annotation(
-            id: annotation.id,
-            documentId: annotation.documentId,
-            pageId: document.pageAt(index).id,
-            publicationId: annotation.publicationId,
-            pageIndex: index,
-            kind: annotation.kind,
-            body: annotation.body,
-            createdAt: annotation.createdAt,
-            updatedAt: annotation.updatedAt,
-            region: annotation.region,
-            style: annotation.style,
-            tags: annotation.tags,
-            coordinateSpaceVersion: annotation.coordinateSpaceVersion,
-          );
+          final resolved = Annotation.fromJson({
+            ...annotation.toJson(),
+            'pageId': document.pageAt(index).id.value,
+          });
           annotationStore.save(resolved);
           annotations.add(resolved);
         } else {
@@ -241,7 +256,14 @@ class ReaderLauncher {
               },
               annotations: annotations,
               createAnnotation: (pageIndex, pageId, region, kind) =>
-                  _createAnnotation(entry, pageIndex, pageId, region, kind),
+                  _createAnnotation(
+                    entry,
+                    pageIndex,
+                    pageId,
+                    region,
+                    kind,
+                    opened.fingerprint,
+                  ),
               onSaveAnnotation: saveAnnotation,
               confirmDiscardAnnotation: () async =>
                   await editorKey.currentState?.confirmDiscard() ?? true,
@@ -302,10 +324,11 @@ class ReaderLauncher {
     PageId pageId,
     NormalizedRect? region,
     AnnotationKind kind,
+    String? fingerprint,
   ) {
     final now = DateTime.now().toUtc();
     return Annotation(
-      id: 'annotation-${now.microsecondsSinceEpoch}',
+      id: 'annotation-${generateUuidV4()}',
       documentId: entry.document.id,
       pageId: pageId,
       publicationId: entry.publication.id,
@@ -315,6 +338,12 @@ class ReaderLauncher {
       region: region,
       createdAt: now,
       updatedAt: now,
+      source: AnnotationSourceSnapshot(
+        seriesTitle: entry.series.title,
+        publicationTitle: entry.publication.title,
+        fingerprint: fingerprint,
+        format: entry.document.format.name,
+      ),
     );
   }
 
@@ -323,31 +352,43 @@ class ReaderLauncher {
     Annotation note,
     ComicDocument document,
   ) async {
-    await NoteService(annotationStore).save(
-      note,
-      prepareAttachment:
-          attachments == null || note.kind == AnnotationKind.bookmark
-          ? null
-          : (note) async {
-              await attachments!.save(
-                note,
-                ResolvedAnnotationImage(
-                  bytes: await document.readPage(note.pageIndex!),
-                  quality: entry.document.format == DocumentFormat.pdf
-                      ? AnnotationImageQuality.displayCache
-                      : AnnotationImageQuality.original,
-                  warning: entry.document.format == DocumentFormat.pdf
-                      ? '图片来自 PDF 页面渲染'
-                      : null,
-                  provenance: {
-                    'seriesTitle': entry.series.title,
-                    'publicationTitle': entry.publication.title,
-                    'fingerprint': document.fingerprint,
-                    'pageIndex': note.pageIndex,
-                  },
-                ),
-              );
-            },
+    final service = NoteService(annotationStore);
+    final saved = note.source != null
+        ? note
+        : Annotation.fromJson({
+            ...note.toJson(),
+            'source': AnnotationSourceSnapshot(
+              seriesTitle: entry.series.title,
+              publicationTitle: entry.publication.title,
+              fingerprint: document.fingerprint,
+              format: entry.document.format.name,
+            ).toJson(),
+          });
+    if (attachments == null || saved.kind == AnnotationKind.bookmark) {
+      await service.save(saved);
+      return;
+    }
+    final page = notePageIndex(document, saved);
+    await attachments!.commit(
+      saved,
+      ResolvedAnnotationImage(
+        bytes: await document.readPage(page),
+        quality: entry.document.format == DocumentFormat.pdf
+            ? AnnotationImageQuality.displayCache
+            : AnnotationImageQuality.original,
+        warning: entry.document.format == DocumentFormat.pdf
+            ? '图片来自 PDF 页面渲染'
+            : null,
+        provenance: {
+          'seriesTitle': entry.series.title,
+          'publicationTitle': entry.publication.title,
+          'fingerprint': document.fingerprint,
+          'pageIndex': page,
+        },
+      ),
+      saveNote: () async {
+        await service.save(saved);
+      },
     );
   }
 }

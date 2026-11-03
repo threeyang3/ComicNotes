@@ -532,7 +532,7 @@ void main() {
       "INSERT INTO reading_progress VALUES ('document','page',0,'2026-01-01',0)",
     );
     db.execute(
-      "INSERT INTO annotations VALUES ('note','document','page',NULL,0,'text','keep',NULL,NULL,NULL,NULL,'{}',1,'[]','2026-01-01','2026-01-01')",
+      "INSERT INTO annotations (id,document_id,page_id,publication_id,page_index,kind,body,region_left,region_top,region_right,region_bottom,style_json,coordinate_space_version,tags_json,created_at,updated_at) VALUES ('note','document','page',NULL,0,'text','keep',NULL,NULL,NULL,NULL,'{}',1,'[]','2026-01-01','2026-01-01')",
     );
     final store = SqliteSourceAccountStore(db);
     final first = await connect();

@@ -39,6 +39,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(saved!.body, isEmpty);
       expect(saved!.tags, isEmpty);
+      expect(saved!.title, isEmpty);
+      expect(saved!.reviewStatus, AnnotationReviewStatus.inbox);
       expect(saved!.pageId.value, 'original-page');
       expect(noteTitle(saved!), '画面收藏');
     },
@@ -78,6 +80,54 @@ void main() {
     expect(attempts, 2);
     expect(saved!.tags, ['心动', '表情']);
     expect(saved!.region!.toJson(), draft().region!.toJson());
+  });
+
+  testWidgets(
+    'title and explicit review state are saved independently of body',
+    (tester) async {
+      Annotation? saved;
+      final key = GlobalKey<NoteComposerState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: NoteComposer(
+              key: key,
+              note: draft(),
+              onSave: (note) async => saved = note,
+              onCancel: () {},
+              onSaved: (_) {},
+            ),
+          ),
+        ),
+      );
+      expect(key.currentState!.isDirty, isFalse);
+      await tester.enterText(
+        find.byKey(const ValueKey('note-title')),
+        '雨夜中的告别',
+      );
+      await tester.ensureVisible(find.byTooltip('整理状态'));
+      await tester.tap(find.byTooltip('整理状态'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('已整理').last);
+      await tester.pumpAndSettle();
+      expect(key.currentState!.isDirty, isTrue);
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(saved!.title, '雨夜中的告别');
+      expect(saved!.body, isEmpty);
+      expect(saved!.reviewStatus, AnnotationReviewStatus.organized);
+      expect(saved!.pageId, draft().pageId);
+      expect(saved!.region!.toJson(), draft().region!.toJson());
+      expect(noteTitle(saved!), '雨夜中的告别');
+    },
+  );
+
+  test('empty title falls back to body, then kind', () {
+    expect(noteTitle(draft()), '画面收藏');
+    expect(
+      noteTitle(Annotation.fromJson({...draft().toJson(), 'body': '自动名称'})),
+      '自动名称',
+    );
   });
 
   testWidgets('cancel of untouched capture never saves', (tester) async {

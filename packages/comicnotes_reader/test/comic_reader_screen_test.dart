@@ -71,6 +71,60 @@ void main() {
   );
 
   testWidgets(
+    'whole page note opens an anchored draft without selection even after quick capture was armed',
+    (tester) async {
+      await _setViewport(tester);
+      final saved = <Annotation>[];
+      Annotation? editing;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TestDocument(4),
+            createAnnotation: draft,
+            onSaveAnnotation: (note) async => saved.add(note),
+            annotationEditorBuilder: (context, note, cancel, complete) {
+              editing = note;
+              return Column(
+                children: [
+                  Text('whole-page:${note.pageId.value}'),
+                  TextButton(
+                    onPressed: () {
+                      saved.add(note);
+                      complete(note);
+                    },
+                    child: const Text('保存整页'),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('收藏画面'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('整页笔记'));
+      await tester.pumpAndSettle();
+      expect(editing!.kind, AnnotationKind.pageNote);
+      expect(editing!.region, isNull);
+      expect(editing!.pageIndex, 0);
+      expect(editing!.pageId, const PageId('page-1'));
+      expect(saved, isEmpty);
+      final origin = editing;
+      await tester.tap(find.byTooltip('下一页'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 4'), findsOneWidget);
+      expect(editing, same(origin));
+      await tester.tap(find.text('保存整页'));
+      await tester.pumpAndSettle();
+      expect(saved.single.pageId, const PageId('page-1'));
+      expect(saved.single.pageIndex, 0);
+      expect(find.text('whole-page:page-1'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'side editor remains anchored while paging; typing does not trigger reader shortcuts; cancel writes nothing',
     (tester) async {
       await _setViewport(tester);

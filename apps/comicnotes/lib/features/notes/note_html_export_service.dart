@@ -6,6 +6,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'note_export_service.dart';
+import 'note_source_link.dart';
 
 class NoteHtmlExportResult {
   const NoteHtmlExportResult({
@@ -104,7 +105,9 @@ class NoteHtmlExportService {
         block.writeln(
           '<article id="note-$identity" data-annotation-id="$identity">',
         );
-        block.writeln('<h2>${_kind(note.kind)}</h2>');
+        block.writeln(
+          '<h2>${_escape.convert(note.title.trim().isEmpty ? _kind(note.kind) : note.title)}</h2>',
+        );
         if (imageData != null) {
           block.writeln(
             '<figure><img src="data:image/png;base64,$imageData" '
@@ -136,10 +139,16 @@ class NoteHtmlExportService {
         );
         block.writeln('<dt>笔记 ID</dt><dd>$identity</dd>');
         block.writeln(
+          '<dt>整理状态</dt><dd>${note.reviewStatus == AnnotationReviewStatus.organized ? '已整理' : '待整理'}</dd>',
+        );
+        block.writeln(
           '<dt>更新时间</dt><dd><time datetime="${note.updatedAt.toUtc().toIso8601String()}">'
           '${note.updatedAt.toUtc().toIso8601String()}</time></dd>',
         );
         block.writeln('</dl>');
+        block.writeln(
+          '<p><a href="${_escape.convert(NoteSourceLink.fromAnnotation(note).uri.toString())}">回到原作</a></p>',
+        );
         if (warning != null) {
           block.writeln('<p class="warning">${_escape.convert(warning)}</p>');
         }

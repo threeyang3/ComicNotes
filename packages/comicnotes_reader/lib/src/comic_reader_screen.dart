@@ -189,7 +189,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       return;
     }
     final draft = create(pageIndex, _pageIdAt(pageIndex), region, kind);
-    final saveImmediately = _quickCapture || kind == AnnotationKind.bookmark;
+    final saveImmediately =
+        (kind == AnnotationKind.region && _quickCapture) ||
+        kind == AnnotationKind.bookmark;
     setState(() {
       _draft = draft;
       _annotationMode = false;
@@ -1329,6 +1331,17 @@ F  专注模式    Esc  恢复工具栏
                           icon: const Icon(CupertinoIcons.photo_on_rectangle),
                         ),
                         IconButton(
+                          tooltip: '整页笔记',
+                          onPressed: _draft != null || _savingCapture
+                              ? null
+                              : () => _capture(
+                                  _page,
+                                  null,
+                                  kind: AnnotationKind.pageNote,
+                                ),
+                          icon: const Icon(CupertinoIcons.doc_text),
+                        ),
+                        IconButton(
                           tooltip: '页面书签',
                           onPressed: _draft != null || _savingCapture
                               ? null
@@ -1550,7 +1563,9 @@ F  专注模式    Esc  恢复工具栏
     );
   }
 
-  static String _noteTitle(Annotation note) => note.body.isNotEmpty
+  static String _noteTitle(Annotation note) => note.title.trim().isNotEmpty
+      ? note.title
+      : note.body.isNotEmpty
       ? note.body
       : switch (note.kind) {
           AnnotationKind.region => '画面收藏',

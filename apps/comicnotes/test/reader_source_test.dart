@@ -1,4 +1,8 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
+import 'package:comicnotes/features/notes/note_attachments.dart';
+import 'package:comicnotes/features/notes/note_export_service.dart';
 import 'package:comicnotes/features/reader/reader_launcher.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -10,6 +14,62 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
 void main() {
+  testWidgets(
+    'whole-page draft saves durable image and immutable source snapshot after paging',
+    (tester) async {
+      _viewport(tester);
+      final root = Directory.systemTemp.createTempSync('reader-whole-page-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final fixture = _Fixture();
+      final store = _RecordingStore();
+      final attachments = NoteAttachments(root.path);
+      await _launcher(
+        tester,
+        fixture,
+        page: const PageId('stable-1'),
+        store: store,
+        attachments: attachments,
+      );
+      await tester.tap(find.text('查阅'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('整页笔记'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('note-title')),
+        '一整页的回声',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('note-body')),
+        '分镜之间的呼应',
+      );
+      expect(store.count(AnnotationQuery()), 0);
+      await tester.tap(find.byTooltip('下一页'));
+      await tester.pumpAndSettle();
+      expect(find.text('3 / 3'), findsOneWidget);
+      await tester.tap(find.text('保存'));
+      await _pumpExternalWork(tester, () => store.saved.isCompleted);
+      final saved = await store.saved.future;
+      await tester.pumpAndSettle();
+      expect(saved.kind, AnnotationKind.pageNote);
+      expect(saved.region, isNull);
+      expect(saved.pageId, const PageId('stable-1'));
+      expect(saved.pageIndex, 1);
+      expect(saved.title, '一整页的回声');
+      expect(saved.body, '分镜之间的呼应');
+      expect(saved.source!.seriesTitle, 'Source Series');
+      expect(saved.source!.publicationTitle, 'Volume');
+      expect(saved.source!.fingerprint, 'source-fingerprint');
+      expect(saved.source!.format, 'cbz');
+      final image = await tester.runAsync(() => attachments.read(saved));
+      expect(image, isNotNull);
+      expect(image!.provenance!['pageIndex'], 1);
+      expect(image.provenance!['fingerprint'], saved.source!.fingerprint);
+      final pixels = img.decodePng(image.bytes)!;
+      expect([pixels.width, pixels.height], [400, 600]);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets(
     'source lookup uses stable page and preserves progress until continue',
     (tester) async {
@@ -114,6 +174,87 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('matching page identity cannot bypass a changed source version', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final fixture = _Fixture();
+    final note = Annotation.fromJson({
+      ...fixture.note.toJson(),
+      'source': const AnnotationSourceSnapshot(
+        seriesTitle: 'Source Series',
+        publicationTitle: 'Volume',
+        fingerprint: 'captured-old-version',
+        format: 'cbz',
+      ).toJson(),
+    });
+    await _launcher(tester, fixture, page: note.pageId, note: note);
+    await tester.tap(find.text('查阅'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ComicReaderScreen), findsNothing);
+    expect(find.textContaining('版本不一致，未跳转'), findsOneWidget);
+    expect(fixture.document.closed, isTrue);
+    expect(fixture.document.readPages, isEmpty);
+    expect(fixture.catalog.entries.single.progress, same(fixture.progress));
+  });
+
+  for (final conflictingSnapshot in [false, true]) {
+    testWidgets(
+      'attachment original version cannot be bypassed by snapshot ($conflictingSnapshot)',
+      (tester) async {
+        _viewport(tester);
+        final root = Directory.systemTemp.createTempSync('reader-old-version-');
+        addTearDown(() => root.deleteSync(recursive: true));
+        final fixture = _Fixture();
+        final note = conflictingSnapshot
+            ? Annotation.fromJson({
+                ...fixture.note.toJson(),
+                'source': const AnnotationSourceSnapshot(
+                  seriesTitle: 'Source Series',
+                  publicationTitle: 'Volume',
+                  fingerprint: 'source-fingerprint',
+                  format: 'cbz',
+                ).toJson(),
+              })
+            : fixture.note;
+        final attachments = NoteAttachments(root.path);
+        await tester.runAsync(
+          () => attachments.save(
+            note,
+            ResolvedAnnotationImage(
+              bytes: _Document._normal,
+              quality: AnnotationImageQuality.original,
+              provenance: {'fingerprint': 'captured-old-version'},
+            ),
+          ),
+        );
+        await _launcher(
+          tester,
+          fixture,
+          page: note.pageId,
+          note: note,
+          attachments: attachments,
+        );
+        await tester.tap(find.text('查阅'));
+        await _pumpExternalWork(
+          tester,
+          () => find
+              .textContaining(
+                conflictingSnapshot ? '原始版本记录不一致，未跳转' : '版本不一致，未跳转',
+              )
+              .evaluate()
+              .isNotEmpty,
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(ComicReaderScreen), findsNothing);
+        expect(fixture.document.closed, isTrue);
+        expect(fixture.document.readPages, isEmpty);
+        expect(fixture.catalog.entries.single.progress, same(fixture.progress));
+        expect(await tester.runAsync(() => attachments.read(note)), isNotNull);
+      },
+    );
+  }
 
   testWidgets('missing stable page does not fall back to stored index', (
     tester,
@@ -236,15 +377,37 @@ void _viewport(WidgetTester tester) {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
+Future<void> _pumpExternalWork(
+  WidgetTester tester,
+  bool Function() completed,
+) async {
+  final elapsed = Stopwatch()..start();
+  while (!completed() && elapsed.elapsed < const Duration(seconds: 5)) {
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+  }
+  await tester.pump();
+  expect(
+    completed(),
+    isTrue,
+    reason: 'external note image work did not complete',
+  );
+}
+
 Future<void> _launcher(
   WidgetTester tester,
   _Fixture fixture, {
   required PageId page,
   Annotation? note,
+  AnnotationStore? store,
+  NoteAttachments? attachments,
 }) async {
   final launcher = ReaderLauncher(
     catalog: fixture.catalog,
-    annotationStore: MemoryAnnotationStore([fixture.note]),
+    annotationStore: store ?? MemoryAnnotationStore([fixture.note]),
+    attachments: attachments,
     openDocument: (_) async {
       fixture.opens++;
       return fixture.document;
@@ -268,6 +431,16 @@ Future<void> _launcher(
       ),
     ),
   );
+}
+
+class _RecordingStore extends MemoryAnnotationStore {
+  final saved = Completer<Annotation>();
+
+  @override
+  void save(Annotation annotation) {
+    super.save(annotation);
+    if (!saved.isCompleted) saved.complete(annotation);
+  }
 }
 
 class _Fixture {

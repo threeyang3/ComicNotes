@@ -1010,14 +1010,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     try {
       link = NoteSourceLink.parse(raw);
     } on FormatException {
-      _showMessage('无法打开这个来源链接。请从 Eagle 重新点击来源。');
+      _showMessage('无法打开这个来源链接。请从导出的笔记重新点击来源。');
       return;
     }
     final entry = _catalog.entries
         .where((entry) => entry.document.id == link.documentId)
         .firstOrNull;
     if (entry == null) {
-      _showMessage('这份原作不在当前漫笺资料库中。已导入 Eagle 的图片仍可查看。');
+      _showMessage('这份原作不在当前漫笺资料库中。已保存的摘录仍可在笔记工作区查看。');
       return;
     }
     final note = widget.annotationStore

@@ -5,6 +5,7 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'note_controls.dart';
 
 String noteTitle(Annotation note) {
+  if (note.title.trim().isNotEmpty) return note.title;
   if (note.body.trim().isNotEmpty) return note.body;
   return switch (note.kind) {
     AnnotationKind.region => '画面收藏',
@@ -45,11 +46,15 @@ class NoteComposer extends StatefulWidget {
 }
 
 class NoteComposerState extends State<NoteComposer> {
+  late final _title = TextEditingController(text: widget.note.title);
   late final _body = TextEditingController(text: widget.note.body);
   late final _tags = TextEditingController(text: widget.note.tags.join(', '));
+  late var _reviewStatus = widget.note.reviewStatus;
   bool _saving = false;
   String? _error;
   bool get isDirty =>
+      _title.text != widget.note.title ||
+      _reviewStatus != widget.note.reviewStatus ||
       _body.text != widget.note.body ||
       _tags.text != widget.note.tags.join(', ');
 
@@ -59,7 +64,7 @@ class NoteComposerState extends State<NoteComposer> {
     return cnConfirm(
       context,
       title: '放弃未保存的修改？',
-      message: '正文和标签尚未保存。',
+      message: '标题、感想、标签或整理状态尚未保存。',
       confirm: '放弃修改',
       destructive: true,
     );
@@ -74,6 +79,8 @@ class NoteComposerState extends State<NoteComposer> {
     try {
       final edited = Annotation.fromJson({
         ...widget.note.toJson(),
+        'title': _title.text.trim(),
+        'reviewStatus': _reviewStatus.name,
         'body': _body.text.trim(),
         'tags': parseNoteTags(_tags.text),
         'updatedAt': DateTime.now().toUtc().toIso8601String(),
@@ -95,6 +102,7 @@ class NoteComposerState extends State<NoteComposer> {
 
   @override
   void dispose() {
+    _title.dispose();
     _body.dispose();
     _tags.dispose();
     super.dispose();
@@ -150,6 +158,8 @@ class NoteComposerState extends State<NoteComposer> {
                   ),
                 ],
                 const SizedBox(height: 20),
+                _NoteTitleField(controller: _title, enabled: !_saving),
+                const SizedBox(height: 16),
                 Text(
                   '感想',
                   style: TextStyle(
@@ -176,6 +186,14 @@ class NoteComposerState extends State<NoteComposer> {
                   controller: _tags,
                   suggestions: widget.recentTags,
                   enabled: !_saving,
+                ),
+                const SizedBox(height: 16),
+                IgnorePointer(
+                  ignoring: _saving,
+                  child: NoteReviewStatusField(
+                    value: _reviewStatus,
+                    onChanged: (value) => setState(() => _reviewStatus = value),
+                  ),
                 ),
                 if (_error != null) ...[
                   const SizedBox(height: 16),
@@ -219,6 +237,56 @@ class NoteComposerState extends State<NoteComposer> {
         ),
       ],
     ),
+  );
+}
+
+class _NoteTitleField extends StatelessWidget {
+  const _NoteTitleField({required this.controller, this.enabled = true});
+  final TextEditingController controller;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text(
+        '标题（可选）',
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+          color: CNPalette.of(context).textSecondary,
+        ),
+      ),
+      const SizedBox(height: 6),
+      TextField(
+        key: const ValueKey('note-title'),
+        controller: controller,
+        enabled: enabled,
+        style: const TextStyle(fontSize: 13),
+        decoration: noteFieldDecoration(context, hintText: '为画面起一个名字'),
+      ),
+    ],
+  );
+}
+
+class NoteReviewStatusField extends StatelessWidget {
+  const NoteReviewStatusField({
+    super.key,
+    required this.value,
+    required this.onChanged,
+  });
+  final AnnotationReviewStatus value;
+  final ValueChanged<AnnotationReviewStatus> onChanged;
+
+  @override
+  Widget build(BuildContext context) => NotePopup<AnnotationReviewStatus>(
+    label: '整理状态',
+    value: value,
+    options: const {
+      AnnotationReviewStatus.inbox: '待整理',
+      AnnotationReviewStatus.organized: '已整理',
+    },
+    onSelected: onChanged,
   );
 }
 
@@ -338,10 +406,13 @@ class NoteEditor extends StatefulWidget {
 }
 
 class _NoteEditorState extends State<NoteEditor> {
+  late final _title = TextEditingController(text: widget.note.title);
   late final _body = TextEditingController(text: widget.note.body);
   late final _tags = TextEditingController(text: widget.note.tags.join(', '));
+  late var _reviewStatus = widget.note.reviewStatus;
   @override
   void dispose() {
+    _title.dispose();
     _body.dispose();
     _tags.dispose();
     super.dispose();
@@ -356,6 +427,8 @@ class _NoteEditorState extends State<NoteEditor> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          _NoteTitleField(controller: _title),
+          const SizedBox(height: 16),
           Text(
             '感想',
             style: TextStyle(
@@ -374,6 +447,11 @@ class _NoteEditorState extends State<NoteEditor> {
           ),
           const SizedBox(height: 16),
           NoteTagField(controller: _tags),
+          const SizedBox(height: 16),
+          NoteReviewStatusField(
+            value: _reviewStatus,
+            onChanged: (value) => setState(() => _reviewStatus = value),
+          ),
         ],
       ),
     ),
@@ -387,6 +465,8 @@ class _NoteEditorState extends State<NoteEditor> {
           context,
           Annotation.fromJson({
             ...widget.note.toJson(),
+            'title': _title.text.trim(),
+            'reviewStatus': _reviewStatus.name,
             'body': _body.text.trim(),
             'tags': _tags.text
                 .split(RegExp('[,，]'))
@@ -414,6 +494,7 @@ Future<Annotation?> editNote(BuildContext context, Annotation note) async {
     title: '编辑笔记',
     message: note.pageIndex == null ? '' : '第 ${note.pageIndex! + 1} 页',
     fields: [
+      {'id': 'title', 'label': '标题（可选）', 'value': note.title},
       {'id': 'body', 'label': '笔记正文', 'value': note.body, 'multiline': true},
       {
         'id': 'tags',
@@ -422,11 +503,22 @@ Future<Annotation?> editNote(BuildContext context, Annotation note) async {
         'value': note.tags.join(', '),
         'suggestions': note.tags,
       },
+      {
+        'id': 'reviewStatus',
+        'label': '整理状态',
+        'value': note.reviewStatus.name,
+        'options': [
+          {'value': 'inbox', 'label': '待整理'},
+          {'value': 'organized', 'label': '已整理'},
+        ],
+      },
     ],
   );
   if (values == null) return null;
   return Annotation.fromJson({
     ...note.toJson(),
+    'title': (values['title'] as String? ?? note.title).trim(),
+    'reviewStatus': values['reviewStatus'] ?? note.reviewStatus.name,
     'body': values['body'],
     'tags': (values['tags'] as String)
         .split(RegExp('[,，]'))

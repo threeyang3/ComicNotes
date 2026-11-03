@@ -6,6 +6,8 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as image;
 import 'package:path/path.dart' as p;
+
+import 'note_source_link.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 // Adapted from fork/feat/annotation-poc annotation_export_service.dart.
@@ -168,7 +170,7 @@ class AnnotationExportService {
           '<!-- comicnote:annotation:${note.id.value}:start -->\n',
         );
         block.writeln(
-          '### ${_kind(note.kind)} · 第 ${(resolvedPageIndex == null ? '?' : '${resolvedPageIndex + 1}')} 张原图',
+          '### ${note.title.trim().isEmpty ? _kind(note.kind) : _inline(note.title)} · 第 ${(resolvedPageIndex == null ? '?' : '${resolvedPageIndex + 1}')} 张原图',
         );
         if (assetName != null) {
           block.writeln(
@@ -184,8 +186,12 @@ class AnnotationExportService {
           block.writeln('标签：${note.tags.map(_inline).join('、')}\n');
         }
         block.writeln(
+          '整理状态：${note.reviewStatus == AnnotationReviewStatus.organized ? '已整理' : '待整理'}\n',
+        );
+        block.writeln(
           '来源：${_inline(sourceTitles[note.documentId.value] ?? note.documentId.value)}，页面 ID ${_inline(note.pageId.value)}  ',
         );
+        block.writeln('[回到原作](<${NoteSourceLink.fromAnnotation(note).uri}>)\n');
         if (warning != null) block.writeln('> ${_inline(warning)}\n');
         block.writeln('<!-- comicnote:annotation:${note.id.value}:end -->');
         final value = block.toString();
@@ -205,6 +211,10 @@ class AnnotationExportService {
           'title': title,
           'exportedAt': DateTime.now().toUtc().toIso8601String(),
           'annotations': notes.map((n) => n.toJson()).toList(),
+          'sourceLinks': {
+            for (final note in notes)
+              note.id.value: NoteSourceLink.fromAnnotation(note).uri.toString(),
+          },
           'assets': assets,
           'managedBlockHashes': blocks,
         }),

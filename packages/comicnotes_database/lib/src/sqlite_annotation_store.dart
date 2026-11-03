@@ -24,6 +24,18 @@ class SqliteAnnotationStore implements AnnotationStore {
   final Database _database;
 
   @override
+  List<Annotation> sourceRepresentatives() => _database
+      .select('''SELECT * FROM (
+        SELECT a.*, ROW_NUMBER() OVER (
+          PARTITION BY a.document_id
+          ORDER BY (a.source_json IS NULL), ${_timestamp('a.updated_at')} DESC, a.id
+        ) AS source_rank
+        FROM annotations a
+      ) WHERE source_rank = 1 ORDER BY document_id''')
+      .map(_decode)
+      .toList();
+
+  @override
   List<Annotation> query(AnnotationQuery query) {
     final parameters = <Object?>[];
     final where = _where(query, parameters);
@@ -54,6 +66,18 @@ class SqliteAnnotationStore implements AnnotationStore {
 
   String _where(AnnotationQuery query, List<Object?> parameters) {
     final conditions = <String>[];
+    switch (query.deletion) {
+      case AnnotationDeletion.active:
+        conditions.add('a.deleted_at IS NULL');
+      case AnnotationDeletion.deleted:
+        conditions.add('a.deleted_at IS NOT NULL');
+      case AnnotationDeletion.all:
+        break;
+    }
+    if (query.reviewStatus case final status?) {
+      conditions.add('a.review_status = ?');
+      parameters.add(status.name);
+    }
     void inValues(String column, Iterable<Object> values) {
       final list = values.toList();
       if (list.isEmpty) {
@@ -99,11 +123,14 @@ class SqliteAnnotationStore implements AnnotationStore {
     }
     if (query.text.isNotEmpty) {
       final text = <String>[
+        "instr(lower(COALESCE(json_extract(a.source_json, '\$.seriesTitle'), '')), ?) > 0",
+        "instr(lower(COALESCE(json_extract(a.source_json, '\$.publicationTitle'), '')), ?) > 0",
+        'instr(lower(a.title), ?) > 0',
         'instr(lower(a.body), ?) > 0',
         'EXISTS (SELECT 1 FROM annotation_tags t WHERE t.annotation_id = a.id '
             'AND instr(lower(t.tag), ?) > 0)',
       ];
-      parameters.addAll([query.text, query.text]);
+      parameters.addAll(List.filled(5, query.text));
       if (query.sourceMatchDocumentIds.isNotEmpty) {
         text.add(
           'a.document_id IN '
@@ -138,7 +165,7 @@ class SqliteAnnotationStore implements AnnotationStore {
     return _database
         .select(
           '''SELECT t.tag FROM annotation_tags t
-      JOIN annotations a ON a.id = t.annotation_id
+      JOIN annotations a ON a.id = t.annotation_id WHERE a.deleted_at IS NULL
       GROUP BY t.tag ORDER BY MAX(${_timestamp('a.updated_at')}) DESC, t.tag LIMIT ?''',
           [limit],
         )
@@ -150,7 +177,7 @@ class SqliteAnnotationStore implements AnnotationStore {
   List<Annotation> forPublication(Object publicationId) {
     final rows = _database.select(
       '''SELECT * FROM annotations
-      WHERE publication_id = ? ORDER BY page_index, created_at, id''',
+      WHERE publication_id = ? AND deleted_at IS NULL ORDER BY page_index, created_at, id''',
       [publicationId.toString()],
     );
     return rows.map(_decode).toList();
@@ -160,7 +187,7 @@ class SqliteAnnotationStore implements AnnotationStore {
   List<Annotation> forDocument(Object documentId) {
     final rows = _database.select(
       '''SELECT * FROM annotations
-      WHERE document_id = ? ORDER BY page_index, created_at, id''',
+      WHERE document_id = ? AND deleted_at IS NULL ORDER BY page_index, created_at, id''',
       [documentId.toString()],
     );
     return rows.map(_decode).toList();
@@ -170,7 +197,7 @@ class SqliteAnnotationStore implements AnnotationStore {
   List<Annotation> forPage(Object documentId, Object pageId) {
     final rows = _database.select(
       '''SELECT * FROM annotations
-      WHERE document_id = ? AND page_id = ? ORDER BY created_at, id''',
+      WHERE document_id = ? AND page_id = ? AND deleted_at IS NULL ORDER BY created_at, id''',
       [asDocumentId(documentId).value, asPageId(pageId).value],
     );
     return rows.map(_decode).toList();
@@ -203,15 +230,18 @@ class SqliteAnnotationStore implements AnnotationStore {
       '''INSERT INTO annotations (
       id, document_id, page_id, publication_id, page_index, kind, body,
       region_left, region_top, region_right, region_bottom, style_json,
-      coordinate_space_version, tags_json, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      coordinate_space_version, tags_json, created_at, updated_at, title,
+      review_status, deleted_at, source_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET document_id=excluded.document_id,
       page_id=excluded.page_id, publication_id=excluded.publication_id,
       page_index=excluded.page_index, kind=excluded.kind, body=excluded.body,
       region_left=excluded.region_left, region_top=excluded.region_top,
       region_right=excluded.region_right, region_bottom=excluded.region_bottom,
       style_json=excluded.style_json, coordinate_space_version=excluded.coordinate_space_version,
-      tags_json=excluded.tags_json, updated_at=excluded.updated_at''',
+      tags_json=excluded.tags_json, updated_at=excluded.updated_at,
+      title=excluded.title, review_status=excluded.review_status,
+      deleted_at=excluded.deleted_at, source_json=excluded.source_json''',
       [
         annotation.id.value,
         annotation.documentId.value,
@@ -229,6 +259,12 @@ class SqliteAnnotationStore implements AnnotationStore {
         jsonEncode(annotation.tags),
         annotation.createdAt.toUtc().toIso8601String(),
         annotation.updatedAt.toUtc().toIso8601String(),
+        annotation.title,
+        annotation.reviewStatus.name,
+        annotation.deletedAt?.toUtc().toIso8601String(),
+        annotation.source == null
+            ? null
+            : jsonEncode(annotation.source!.toJson()),
       ],
     );
     _database.execute('DELETE FROM annotation_tags WHERE annotation_id = ?', [
@@ -244,9 +280,27 @@ class SqliteAnnotationStore implements AnnotationStore {
 
   @override
   void delete(Object annotationId) {
-    _database.execute('DELETE FROM annotations WHERE id = ?', [
-      annotationId.toString(),
-    ]);
+    deleteAll([annotationId]);
+  }
+
+  @override
+  void deleteAll(Iterable<Object> annotationIds) {
+    final ids = annotationIds.map(asAnnotationId).toSet();
+    _database.execute('SAVEPOINT annotation_delete_batch');
+    try {
+      for (final id in ids) {
+        _database.execute(
+          'DELETE FROM annotation_tags WHERE annotation_id = ?',
+          [id.value],
+        );
+        _database.execute('DELETE FROM annotations WHERE id = ?', [id.value]);
+      }
+      _database.execute('RELEASE SAVEPOINT annotation_delete_batch');
+    } catch (_) {
+      _database.execute('ROLLBACK TO SAVEPOINT annotation_delete_batch');
+      _database.execute('RELEASE SAVEPOINT annotation_delete_batch');
+      rethrow;
+    }
   }
 
   Annotation _decode(Row row) => Annotation.fromJson({
@@ -257,6 +311,12 @@ class SqliteAnnotationStore implements AnnotationStore {
     'pageIndex': row['page_index'],
     'kind': row['kind'],
     'body': row['body'],
+    'title': row['title'],
+    'reviewStatus': row['review_status'],
+    'deletedAt': row['deleted_at'],
+    'source': row['source_json'] == null
+        ? null
+        : jsonDecode(row['source_json'] as String),
     'region': row['region_left'] == null
         ? null
         : {

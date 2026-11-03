@@ -8,7 +8,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes/features/notes/note_attachments.dart';
 import 'package:comicnotes/features/notes/note_export_service.dart';
-import 'package:comicnotes/features/notes/notes_gallery.dart';
+import 'package:comicnotes/features/notes/note_previews.dart';
 
 void main() {
   test(

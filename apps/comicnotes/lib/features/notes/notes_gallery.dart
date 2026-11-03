@@ -17,6 +17,9 @@ import 'note_image_clipboard.dart';
 import 'note_html_export_service.dart';
 import 'eagle_export_service.dart';
 import 'note_native_panels.dart';
+import 'note_sources.dart';
+import 'note_backup.dart';
+import 'note_tag_manager.dart';
 export 'note_previews.dart';
 
 List<NoteGalleryItem> galleryNotes(
@@ -26,7 +29,6 @@ List<NoteGalleryItem> galleryNotes(
 ) {
   final entries = {for (final e in catalog.entries) e.document.id: e};
   AnnotationQuery query(int limit) => AnnotationQuery(
-    documentIds: entries.keys,
     text: text,
     sourceMatchDocumentIds: entries.values
         .where(
@@ -39,13 +41,21 @@ List<NoteGalleryItem> galleryNotes(
   );
   return store
       .query(query(store.count(query(1)).clamp(1, 1 << 30)))
-      .map((n) => NoteGalleryItem(entries[n.documentId]!, n))
+      .map(
+        (n) => NoteGalleryItem(
+          entries[n.documentId] ?? unavailableNoteSource(n),
+          n,
+          sourceAvailable: entries.containsKey(n.documentId),
+        ),
+      )
       .toList();
 }
 
 enum _Scope { all, series, volume, page }
 
 enum _ExportFormat { markdown, html, eagle }
+
+enum _Maintenance { backup, restore, attachments, tags }
 
 class NotesGallery extends StatefulWidget {
   const NotesGallery({
@@ -81,6 +91,8 @@ class NotesGalleryState extends State<NotesGallery> {
   String _query = '';
   _Scope _scope = _Scope.all;
   AnnotationKind? _kind;
+  AnnotationReviewStatus? _reviewStatus;
+  bool _trash = false, _maintaining = false;
   final _tags = <String>{};
   AnnotationTagMatch _tagMatch = AnnotationTagMatch.all;
   AnnotationSort _sort = AnnotationSort.updatedAt;
@@ -92,8 +104,11 @@ class NotesGalleryState extends State<NotesGallery> {
   static const _pageSize = 48;
   List<NoteGalleryItem> _items = [];
   List<LibraryEntry> _entries = [];
+  Map<DocumentId, LibraryEntry> _availableSources = {};
   List<String> _recentTags = [];
   NoteGalleryItem? _selected;
+  Future<NoteSourceHealth>? _selectedHealth;
+  bool _repairing = false;
   bool _inlineDetail = false;
   StateSetter? _filtersRefresh;
 
@@ -109,16 +124,20 @@ class NotesGalleryState extends State<NotesGallery> {
   AnnotationQuery _filter({int? limit, int? offset}) {
     final ref = _referenceEntry;
     return AnnotationQuery(
-      documentIds: _entries
-          .where(
-            (e) => switch (_scope) {
-              _Scope.all => true,
-              _Scope.series => e.series.id == ref?.series.id,
-              _Scope.volume => e.publication.id == ref?.publication.id,
-              _Scope.page => e.document.id == ref?.document.id,
-            },
-          )
-          .map((e) => e.document.id),
+      deletion: _trash ? AnnotationDeletion.deleted : AnnotationDeletion.active,
+      reviewStatus: _reviewStatus,
+      documentIds: _scope == _Scope.all
+          ? null
+          : _entries
+                .where(
+                  (e) => switch (_scope) {
+                    _Scope.all => true,
+                    _Scope.series => e.series.id == ref?.series.id,
+                    _Scope.volume => e.publication.id == ref?.publication.id,
+                    _Scope.page => e.document.id == ref?.document.id,
+                  },
+                )
+                .map((e) => e.document.id),
       pageId: _scope == _Scope.page
           ? _referencePage ?? const PageId('unavailable-page')
           : null,
@@ -141,7 +160,14 @@ class NotesGalleryState extends State<NotesGallery> {
   }
 
   void _reload({bool reset = true}) {
-    _entries = widget.catalog.entries.toList()
+    _availableSources = {
+      for (final entry in widget.catalog.entries) entry.document.id: entry,
+    };
+    final known = Map<DocumentId, LibraryEntry>.of(_availableSources);
+    for (final note in widget.store.sourceRepresentatives()) {
+      known.putIfAbsent(note.documentId, () => unavailableNoteSource(note));
+    }
+    _entries = known.values.toList()
       ..sort((a, b) {
         var order = a.series.title.compareTo(b.series.title);
         if (order == 0) {
@@ -176,13 +202,18 @@ class NotesGalleryState extends State<NotesGallery> {
     if (_page * _pageSize >= _total) {
       _page = _total == 0 ? 0 : (_total - 1) ~/ _pageSize;
     }
-    final byId = {for (final e in _entries) e.document.id: e};
-    _items = widget.store
-        .query(_filter())
-        .map((n) => NoteGalleryItem(byId[n.documentId]!, n))
-        .toList();
+    _items = widget.store.query(_filter()).map(_item).toList();
     _recentTags = widget.store.recentTags();
     if (reset && _scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  NoteGalleryItem _item(Annotation note) {
+    final available = _availableSources[note.documentId];
+    return NoteGalleryItem(
+      available ?? unavailableNoteSource(note),
+      note,
+      sourceAvailable: available != null,
+    );
   }
 
   void _setReference(LibraryEntry entry, [Annotation? note]) {
@@ -219,6 +250,7 @@ class NotesGalleryState extends State<NotesGallery> {
     _focus.requestFocus();
     setState(() {
       _selected = item;
+      _selectedHealth = _attachmentHealth(item);
       _inlineDetail = wide;
       _editorKey = GlobalKey();
     });
@@ -283,14 +315,16 @@ class NotesGalleryState extends State<NotesGallery> {
                     IconButton(
                       tooltip: '回到漫画',
                       icon: const Icon(CupertinoIcons.book, size: 17),
-                      onPressed: () async {
-                        if (!await _discard() || !mounted) return;
-                        await widget.onRead(item.entry, item.note);
-                        if (mounted) {
-                          setState(() => _reload(reset: false));
-                          refresh?.call();
-                        }
-                      },
+                      onPressed: !item.sourceAvailable || _trash
+                          ? null
+                          : () async {
+                              if (!await _discard() || !mounted) return;
+                              await widget.onRead(item.entry, item.note);
+                              if (mounted) {
+                                setState(() => _reload(reset: false));
+                                refresh?.call();
+                              }
+                            },
                     ),
                     IconButton(
                       tooltip: '复制图片',
@@ -314,9 +348,16 @@ class NotesGalleryState extends State<NotesGallery> {
                       }),
                     ),
                     IconButton(
-                      tooltip: '删除',
-                      icon: const Icon(CupertinoIcons.trash, size: 16),
-                      onPressed: () => _delete(item, close),
+                      tooltip: _trash ? '恢复笔记' : '删除',
+                      icon: Icon(
+                        _trash
+                            ? CupertinoIcons.arrow_uturn_left
+                            : CupertinoIcons.trash,
+                        size: 16,
+                      ),
+                      onPressed: _trash
+                          ? () => _restoreNotes([item.note], close: close)
+                          : () => _delete(item, close),
                     ),
                     IconButton(
                       tooltip: '关闭详情',
@@ -332,29 +373,38 @@ class NotesGalleryState extends State<NotesGallery> {
           ),
         ),
         const Divider(height: 1),
+        _healthPanel(item, refresh),
         Expanded(
-          child: NoteComposer(
-            key: _editorKey,
-            note: item.note,
-            recentTags: _recentTags,
-            source: '${item.entry.series.title}\n${_caption(item)}',
-            preview: item.note.kind == AnnotationKind.bookmark
-                ? null
-                : _preview(item, full: true),
-            onSave: (note) async {
-              _service.update(note, body: note.body, tags: note.tags);
-            },
-            onCancel: close,
-            onSaved: (note) {
-              setState(() {
-                _selected = NoteGalleryItem(item.entry, note);
-                _editorKey = GlobalKey();
-                _reload(reset: false);
-              });
-              refresh?.call();
-              _message('已保存笔记');
-            },
-          ),
+          child: _trash
+              ? _trashDetail(item, close)
+              : NoteComposer(
+                  key: _editorKey,
+                  note: item.note,
+                  recentTags: _recentTags,
+                  source: '${item.entry.series.title}\n${_caption(item)}',
+                  preview: item.note.kind == AnnotationKind.bookmark
+                      ? null
+                      : _preview(item, full: true),
+                  onSave: (note) async {
+                    _service.update(
+                      note,
+                      body: note.body,
+                      tags: note.tags,
+                      title: note.title,
+                      reviewStatus: note.reviewStatus,
+                    );
+                  },
+                  onCancel: close,
+                  onSaved: (note) {
+                    setState(() {
+                      _selected = _item(note);
+                      _editorKey = GlobalKey();
+                      _reload(reset: false);
+                    });
+                    refresh?.call();
+                    _message('已保存笔记');
+                  },
+                ),
         ),
       ],
     );
@@ -365,7 +415,7 @@ class NotesGalleryState extends State<NotesGallery> {
     if (!await cnConfirm(
           context,
           title: '删除这则笔记？',
-          message: '截图和笔记可撤销恢复。',
+          message: '移入回收站，正文、截图和出处保留。可在回收站恢复，30 天后可清理。',
           confirm: '删除笔记',
           destructive: true,
         ) ||
@@ -382,7 +432,7 @@ class NotesGalleryState extends State<NotesGallery> {
       ScaffoldMessenger.of(context).clearSnackBars();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('已删除笔记'),
+          content: const Text('已移入回收站'),
           action: SnackBarAction(
             label: '撤销',
             onPressed: () {
@@ -398,6 +448,231 @@ class NotesGalleryState extends State<NotesGallery> {
       );
     } catch (_) {
       if (mounted) _message('删除未完成，请重试。');
+    }
+  }
+
+  Future<NoteSourceHealth> _attachmentHealth(NoteGalleryItem item) async =>
+      NoteSourceHealth(
+        attachment:
+            await widget.attachments?.inspect(item.note) ??
+            NoteAttachmentInspection(
+              state: item.note.kind == AnnotationKind.bookmark
+                  ? NoteAttachmentState.notRequired
+                  : NoteAttachmentState.missing,
+            ),
+        sourceState: item.sourceAvailable
+            ? NoteSourceState.notChecked
+            : NoteSourceState.unavailable,
+        capturedFingerprint: item.note.source?.fingerprint,
+      );
+
+  Widget _healthPanel(
+    NoteGalleryItem item,
+    VoidCallback? refresh,
+  ) => FutureBuilder<NoteSourceHealth>(
+    future: _selectedHealth,
+    builder: (context, snapshot) {
+      final health = snapshot.data;
+      if (health == null) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${health.attachmentLabel} · ${health.sourceLabel}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if (item.sourceAvailable &&
+                health.sourceState == NoteSourceState.notChecked)
+              TextButton(
+                onPressed: () {
+                  setState(() => _selectedHealth = _thumbnails.inspect(item));
+                  refresh?.call();
+                },
+                child: const Text('检查原作版本与页面'),
+              ),
+            if (health.capturedFingerprint != null ||
+                health.currentFingerprint != null)
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: const Text('来源版本', style: TextStyle(fontSize: 12)),
+                children: [
+                  SelectableText(
+                    '收藏时：${health.capturedFingerprint ?? '未记录'}\n当前：${health.currentFingerprint ?? '未验证'}',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                ],
+              ),
+            if (health.canRepair && !_trash)
+              TextButton(
+                key: const ValueKey('repair-note-attachment'),
+                onPressed: _repairing
+                    ? null
+                    : () async {
+                        if (!await _discard() || !mounted) return;
+                        setState(() => _repairing = true);
+                        refresh?.call();
+                        try {
+                          await _thumbnails.repair(item);
+                          if (mounted) {
+                            setState(
+                              () => _selectedHealth = _thumbnails.inspect(item),
+                            );
+                            _message('已从验证过的原始页面修复图片');
+                          }
+                        } catch (_) {
+                          if (mounted) _message('无法修复。需要收藏时的原作版本与精确页面，原附件已保留。');
+                        } finally {
+                          if (mounted) {
+                            setState(() => _repairing = false);
+                            refresh?.call();
+                          }
+                        }
+                      },
+                child: Text(_repairing ? '正在修复…' : '从原作修复附件'),
+              ),
+          ],
+        ),
+      );
+    },
+  );
+
+  Widget _trashDetail(
+    NoteGalleryItem item,
+    VoidCallback close,
+  ) => SingleChildScrollView(
+    padding: const EdgeInsets.all(20),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          noteTitle(item.note),
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: 12),
+        Text(
+          '${item.source}\n${_caption(item)}\n移入时间：${item.note.deletedAt?.toLocal().toString().split('.').first ?? ''}',
+        ),
+        if (item.note.kind != AnnotationKind.bookmark)
+          SizedBox(height: 220, child: _preview(item, full: true)),
+        SelectableText(item.note.body),
+        const SizedBox(height: 12),
+        Text(item.note.tags.join('、')),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 8,
+          children: [
+            FilledButton(
+              onPressed: () => _restoreNotes([item.note], close: close),
+              child: const Text('恢复笔记'),
+            ),
+            TextButton(
+              onPressed: () => _permanentDelete([item.note], close: close),
+              child: const Text('永久删除…'),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _restoreNotes(
+    List<Annotation> notes, {
+    VoidCallback? close,
+  }) async {
+    try {
+      final restored = _service.restoreAll(notes);
+      close?.call();
+      if (!mounted) return;
+      setState(() {
+        _selected = null;
+        _checked.clear();
+        _reload(reset: false);
+      });
+      _message('已恢复 ${restored.length} 则笔记');
+    } catch (_) {
+      if (mounted) _message('恢复未完成，回收站内容已保留。');
+    }
+  }
+
+  Future<void> _deleteSelected() async {
+    if (!await _discard() || !mounted) return;
+    final notes = _checked.values.toList();
+    if (!await cnConfirm(
+          context,
+          title: '删除 ${notes.length} 则笔记？',
+          message: '移入回收站后仍可恢复，正文、截图和出处会保留。',
+          confirm: '移入回收站',
+          destructive: true,
+        ) ||
+        !mounted) {
+      return;
+    }
+    try {
+      final deleted = _service.deleteAll(notes);
+      setState(() {
+        _selected = null;
+        _checked.clear();
+        _reload(reset: false);
+      });
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('已移入回收站 ${deleted.length} 则'),
+            action: SnackBarAction(
+              label: '撤销',
+              onPressed: () => _restoreNotes(deleted),
+            ),
+          ),
+        );
+    } catch (_) {
+      if (mounted) _message('批量删除未完成，请重试。');
+    }
+  }
+
+  Future<void> _permanentDelete(
+    List<Annotation> notes, {
+    VoidCallback? close,
+  }) async {
+    if (!await cnConfirm(
+          context,
+          title: '永久删除 ${notes.length} 则笔记？',
+          message: '这些笔记将无法从回收站恢复。无引用的图片可随后在附件管理中清理。',
+          confirm: '永久删除',
+          destructive: true,
+        ) ||
+        !mounted) {
+      return;
+    }
+    try {
+      final deleted = _service.permanentlyDeleteAll(notes);
+      close?.call();
+      if (!mounted) return;
+      setState(() {
+        _selected = null;
+        _checked.clear();
+        _reload(reset: false);
+      });
+      _message('已永久删除 ${deleted.length} 则笔记');
+    } catch (_) {
+      if (mounted) _message('永久删除未完成，请重试。');
+    }
+  }
+
+  Future<void> _batchStatus(AnnotationReviewStatus status) async {
+    if (!await _discard() || !mounted) return;
+    try {
+      _service.changeReviewStatus(_checked.values.toList(), status);
+      setState(() {
+        _selected = null;
+        _checked.clear();
+        _reload(reset: false);
+      });
+      _message('已更新整理状态');
+    } catch (_) {
+      if (mounted) _message('整理状态未修改，请重试。');
     }
   }
 
@@ -449,11 +724,17 @@ class NotesGalleryState extends State<NotesGallery> {
       future: full ? _thumbnails.loadFull(item) : _thumbnails.load(item),
       builder: (context, snapshot) {
         if (snapshot.data != null) {
-          return Image.memory(
+          final image = Image.memory(
             snapshot.data!,
             fit: BoxFit.contain,
             cacheWidth: full ? 1400 : 400,
           );
+          return full
+              ? GestureDetector(
+                  onTap: () => _showFullImage(snapshot.data!),
+                  child: Tooltip(message: '点击查看完整图片', child: image),
+                )
+              : image;
         }
         return Center(
           child: Text(
@@ -466,6 +747,35 @@ class NotesGalleryState extends State<NotesGallery> {
       },
     );
   }
+
+  Future<void> _showFullImage(Uint8List bytes) => showDialog<void>(
+    context: context,
+    builder: (context) => Dialog(
+      child: SizedBox(
+        width: 1000,
+        height: (MediaQuery.sizeOf(context).height - 80).clamp(200, 1000),
+        child: Column(
+          children: [
+            Align(
+              alignment: Alignment.centerRight,
+              child: IconButton(
+                tooltip: '关闭完整图片',
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close),
+              ),
+            ),
+            Expanded(
+              child: InteractiveViewer(
+                minScale: .1,
+                maxScale: 8,
+                child: Center(child: Image.memory(bytes, fit: BoxFit.contain)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
   Widget _filters({bool heading = true}) {
     final available = {..._tags, ..._recentTags}.toList()..sort();
@@ -538,6 +848,21 @@ class NotesGalleryState extends State<NotesGallery> {
                   ),
               ],
             ],
+            const SizedBox(height: 18),
+            NotePopup<String>(
+              label: '整理状态',
+              value: _reviewStatus?.name ?? 'all',
+              options: const {
+                'all': '全部状态',
+                'inbox': '待整理',
+                'organized': '已整理',
+              },
+              onSelected: (value) => _change(
+                () => _reviewStatus = value == 'all'
+                    ? null
+                    : AnnotationReviewStatus.values.byName(value),
+              ),
+            ),
             const SizedBox(height: 18),
             NotePopup<String>(
               label: '内容类型',
@@ -650,6 +975,7 @@ class NotesGalleryState extends State<NotesGallery> {
     _tags.clear();
     _scope = _Scope.all;
     _kind = null;
+    _reviewStatus = null;
     _sort = AnnotationSort.updatedAt;
     _tagMatch = AnnotationTagMatch.all;
     _query = '';
@@ -695,6 +1021,13 @@ class NotesGalleryState extends State<NotesGallery> {
           overflow: TextOverflow.ellipsis,
           style: Theme.of(context).textTheme.bodySmall,
         ),
+        if (!item.sourceAvailable)
+          Text(
+            '原作不可用 · 摘录已独立保留',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         if (item.note.tags.isNotEmpty)
           Text(
             item.note.tags.join('、'),
@@ -814,7 +1147,7 @@ class NotesGalleryState extends State<NotesGallery> {
                       _kind == null &&
                       _tags.isEmpty &&
                       _query.isEmpty
-                  ? '所有笔记'
+                  ? (_trash ? '回收站' : '所有笔记')
                   : '筛选结果',
               style: TextStyle(
                 fontSize: 12,
@@ -840,51 +1173,88 @@ class NotesGalleryState extends State<NotesGallery> {
               ),
             if (_checked.isNotEmpty) ...[
               Text('已选 ${_checked.length} 则'),
-              CNGlass(
-                background: false,
-                child: PopupMenuButton<NoteTagOperation>(
-                  tooltip: '批量标签',
-                  icon: CNNativeGlass.available
-                      ? const Icon(CupertinoIcons.tag, size: 16)
-                      : null,
-                  onSelected: _batch,
+              if (!_trash)
+                CNGlass(
+                  background: false,
+                  child: PopupMenuButton<NoteTagOperation>(
+                    tooltip: '批量标签',
+                    icon: CNNativeGlass.available
+                        ? const Icon(CupertinoIcons.tag, size: 16)
+                        : null,
+                    onSelected: _batch,
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: NoteTagOperation.add,
+                        child: Text('添加标签'),
+                      ),
+                      PopupMenuItem(
+                        value: NoteTagOperation.remove,
+                        child: Text('移除标签'),
+                      ),
+                      PopupMenuItem(
+                        value: NoteTagOperation.replace,
+                        child: Text('替换全部标签'),
+                      ),
+                    ],
+                    child: CNNativeGlass.available
+                        ? null
+                        : Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 7,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(CupertinoIcons.tag, size: 14),
+                                const SizedBox(width: 6),
+                                const Text(
+                                  '批量标签',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                                const SizedBox(width: 6),
+                                const Icon(
+                                  CupertinoIcons.chevron_down,
+                                  size: 10,
+                                ),
+                              ],
+                            ),
+                          ),
+                  ),
+                ),
+              if (_trash) ...[
+                TextButton(
+                  onPressed: () => _restoreNotes(_checked.values.toList()),
+                  child: const Text('恢复所选'),
+                ),
+                TextButton(
+                  onPressed: () => _permanentDelete(_checked.values.toList()),
+                  child: const Text('永久删除所选…'),
+                ),
+              ] else ...[
+                TextButton(
+                  onPressed: _deleteSelected,
+                  child: const Text('删除所选…'),
+                ),
+                PopupMenuButton<AnnotationReviewStatus>(
+                  tooltip: '批量整理状态',
+                  onSelected: _batchStatus,
                   itemBuilder: (_) => const [
                     PopupMenuItem(
-                      value: NoteTagOperation.add,
-                      child: Text('添加标签'),
+                      value: AnnotationReviewStatus.inbox,
+                      child: Text('标为待整理'),
                     ),
                     PopupMenuItem(
-                      value: NoteTagOperation.remove,
-                      child: Text('移除标签'),
-                    ),
-                    PopupMenuItem(
-                      value: NoteTagOperation.replace,
-                      child: Text('替换全部标签'),
+                      value: AnnotationReviewStatus.organized,
+                      child: Text('标为已整理'),
                     ),
                   ],
-                  child: CNNativeGlass.available
-                      ? null
-                      : Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 7,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(CupertinoIcons.tag, size: 14),
-                              const SizedBox(width: 6),
-                              const Text(
-                                '批量标签',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                              const SizedBox(width: 6),
-                              const Icon(CupertinoIcons.chevron_down, size: 10),
-                            ],
-                          ),
-                        ),
+                  child: const Padding(
+                    padding: EdgeInsets.all(8),
+                    child: Text('整理状态', style: TextStyle(fontSize: 12)),
+                  ),
                 ),
-              ),
+              ],
               TextButton(
                 onPressed: () => setState(_checked.clear),
                 child: const Text('取消选择'),
@@ -901,7 +1271,7 @@ class NotesGalleryState extends State<NotesGallery> {
                           _tags.isEmpty &&
                           _scope == _Scope.all &&
                           _kind == null
-                      ? '还没有笔记\n阅读时框选画面，收藏你的想法。'
+                      ? (_trash ? '回收站为空' : '还没有笔记\n阅读时框选画面，收藏你的想法。')
                       : '没有找到匹配的笔记',
                   textAlign: TextAlign.center,
                 ),
@@ -969,6 +1339,7 @@ class NotesGalleryState extends State<NotesGallery> {
         values: NoteFilterValues(
           scope: _scope.name,
           kind: _kind?.name ?? 'all',
+          reviewStatus: _reviewStatus?.name ?? 'all',
           sort: _sort.name,
           tagMatch: _tagMatch.name,
           reference: _reference?.value,
@@ -1000,6 +1371,9 @@ class NotesGalleryState extends State<NotesGallery> {
             _kind = values.kind == 'all'
                 ? null
                 : AnnotationKind.values.byName(values.kind);
+            _reviewStatus = values.reviewStatus == 'all'
+                ? null
+                : AnnotationReviewStatus.values.byName(values.reviewStatus);
             _sort = AnnotationSort.values.byName(values.sort);
             _tagMatch = AnnotationTagMatch.values.byName(values.tagMatch);
             _reference = values.reference == null
@@ -1035,6 +1409,192 @@ class NotesGalleryState extends State<NotesGallery> {
       ),
     );
     _filtersRefresh = null;
+  }
+
+  List<Annotation> _allNotes() {
+    final count = widget.store.count(
+      AnnotationQuery(deletion: AnnotationDeletion.all),
+    );
+    return widget.store.query(
+      AnnotationQuery(
+        deletion: AnnotationDeletion.all,
+        limit: count.clamp(1, 1 << 30),
+      ),
+    );
+  }
+
+  Future<void> _maintain(_Maintenance action) async {
+    if (_maintaining || !await _discard() || !mounted) return;
+    if (action == _Maintenance.tags) {
+      await _manageTags();
+      return;
+    }
+    final attachments = widget.attachments;
+    if (attachments == null) {
+      _message('当前资料目录尚未就绪');
+      return;
+    }
+    setState(() => _maintaining = true);
+    try {
+      if (action == _Maintenance.attachments) {
+        await _manageAttachments(attachments);
+        return;
+      }
+      final directory = await getDirectoryPath(
+        confirmButtonText: action == _Maintenance.backup
+            ? '备份至此目录'
+            : '选择笔记备份目录',
+      );
+      if (directory == null || !mounted) return;
+      final backup = NoteBackup(
+        store: widget.store,
+        attachments: attachments,
+        catalog: widget.catalog,
+      );
+      if (action == _Maintenance.backup) {
+        final result = await backup.create(directory);
+        if (mounted) {
+          await _exportNotice(
+            '笔记独立备份完成',
+            '已备份 ${result.noteCount} 则笔记（含回收站）、图片与出处。\n${result.directory}${result.warnings.isEmpty ? '' : '\n${result.warnings.length} 则附件异常，文字已保留。'}',
+          );
+        }
+      } else {
+        if (!await cnConfirm(
+              context,
+              title: '恢复独立笔记备份？',
+              message: '仅添加新笔记与图片，不替换书库。相同笔记会跳过，冲突会报告并保留已有内容。',
+              confirm: '恢复笔记',
+            ) ||
+            !mounted) {
+          return;
+        }
+        final result = await backup.restore(directory);
+        if (!mounted) return;
+        setState(() {
+          _selected = null;
+          _reload();
+        });
+        await _exportNotice(
+          '笔记恢复完成',
+          '新增 ${result.created} 则，跳过 ${result.skipped} 则，冲突 ${result.conflicts.length} 则。'
+              '${result.conflicts.isEmpty ? '' : '\n保留已有笔记：${result.conflicts.join('、')}'}'
+              '${result.warnings.isEmpty ? '' : '\n${result.warnings.join('\n')}'}',
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        await _exportNotice(
+          '笔记维护未完成',
+          error is FormatException
+              ? error.message.toString()
+              : '操作失败，已有笔记未覆盖。请检查备份完整性和存储权限后重试。',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _maintaining = false);
+    }
+  }
+
+  Future<void> _manageAttachments(NoteAttachments attachments) async {
+    final stats = await attachments.statistics(_allNotes());
+    if (!mounted) return;
+    String size(num bytes) =>
+        '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MiB';
+    final action = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('笔记附件管理'),
+        content: SingleChildScrollView(
+          child: Text(
+            '笔记总数（含回收站）：${stats.noteCount}\n持久图片：${stats.imageCount}\n图片占用：${size(stats.totalBytes)}\n平均大小：${size(stats.averageBytes)}\n'
+            '缺失：${stats.missingCount} · 损坏：${stats.corruptCount} · 出处不匹配：${stats.anchorMismatchCount}\n'
+            '无引用附件：${stats.orphanCount}（${size(stats.orphanBytes)}）\n\n'
+            '回收仅处理超过 24 小时且未被任何笔记或回收站引用的受管图片。损坏附件可在详情中验证来源后修复。',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('关闭'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'expired'),
+            child: const Text('清理回收站满 30 天的笔记…'),
+          ),
+          FilledButton(
+            onPressed: stats.orphanCount == 0
+                ? null
+                : () => Navigator.pop(context, 'orphans'),
+            child: const Text('回收无引用附件…'),
+          ),
+        ],
+      ),
+    );
+    if (action == null || !mounted) return;
+    if (action == 'expired') {
+      final cutoff = DateTime.now().subtract(const Duration(days: 30));
+      final expired = _allNotes()
+          .where((n) => n.deletedAt != null && !n.deletedAt!.isAfter(cutoff))
+          .toList();
+      if (expired.isEmpty) {
+        _message('没有满 30 天的已删除笔记');
+        return;
+      }
+      await _permanentDelete(expired);
+    } else {
+      if (!await cnConfirm(
+            context,
+            title: '回收无引用的笔记附件？',
+            message: '只清理超过 24 小时、且当前笔记与回收站均未引用的图片。此操作不可撤销。',
+            confirm: '回收附件',
+            destructive: true,
+          ) ||
+          !mounted) {
+        return;
+      }
+      final count = await attachments.collectOrphans(currentNotes: _allNotes);
+      if (mounted) _message('已回收 $count 个无引用附件');
+    }
+  }
+
+  Future<void> _manageTags() async {
+    final counts = _service.tagCounts();
+    if (counts.isEmpty) {
+      _message('还没有标签');
+      return;
+    }
+    try {
+      final values = await showDialog<List<String>>(
+        context: context,
+        builder: (context) => NoteTagManager(counts: counts),
+      );
+      if (values == null || !mounted) return;
+      final sources = parseNoteTags(values[0]);
+      if (sources.isEmpty || sources.any((tag) => !counts.containsKey(tag))) {
+        _message('请选择存在的原标签');
+        return;
+      }
+      final changed = _service.mergeTags(sources, values[1]);
+      final selectedSource = _tags.any(sources.contains);
+      _tags.removeAll(sources);
+      if (selectedSource) _tags.add(values[1].trim());
+      setState(() {
+        _selected = null;
+        _reload();
+      });
+      _message('已更新 ${changed.length} 则笔记的标签');
+    } catch (_) {
+      if (mounted) _message('标签未修改。目标标签需要 1–64 字。');
+    }
+  }
+
+  Future<void> _toggleTrash() async {
+    if (!await _discard() || !mounted) return;
+    _change(() {
+      _trash = !_trash;
+      _selected = null;
+    });
   }
 
   Widget _toolbar(double width) => Padding(
@@ -1091,11 +1651,53 @@ class NotesGalleryState extends State<NotesGallery> {
                       size: 17,
                     ),
                   ),
+                  IconButton(
+                    tooltip: _trash ? '返回笔记' : '回收站',
+                    onPressed: _toggleTrash,
+                    icon: Icon(
+                      _trash
+                          ? CupertinoIcons.square_stack
+                          : CupertinoIcons.trash,
+                      size: 17,
+                    ),
+                  ),
+                  PopupMenuButton<_Maintenance>(
+                    tooltip: '笔记管理',
+                    enabled: !_maintaining && !_exporting,
+                    icon: const Icon(CupertinoIcons.ellipsis_circle, size: 17),
+                    onSelected: _maintain,
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(
+                        value: _Maintenance.tags,
+                        child: Text('标签管理…'),
+                      ),
+                      PopupMenuItem(
+                        value: _Maintenance.attachments,
+                        enabled: widget.attachments != null,
+                        child: const Text('附件与回收站管理…'),
+                      ),
+                      const PopupMenuDivider(),
+                      PopupMenuItem(
+                        value: _Maintenance.backup,
+                        enabled: widget.attachments != null,
+                        child: const Text('独立备份全部笔记…'),
+                      ),
+                      PopupMenuItem(
+                        value: _Maintenance.restore,
+                        enabled: widget.attachments != null,
+                        child: const Text('恢复笔记备份…'),
+                      ),
+                    ],
+                  ),
                   PopupMenuButton<_ExportFormat>(
                     tooltip: _checked.isEmpty
                         ? '导出当前结果（$_total）'
                         : '导出所选（${_checked.length}）',
-                    enabled: !_exporting && (_total > 0 || _checked.isNotEmpty),
+                    enabled:
+                        !_trash &&
+                        !_exporting &&
+                        !_maintaining &&
+                        (_total > 0 || _checked.isNotEmpty),
                     icon: const Icon(CupertinoIcons.square_arrow_up, size: 17),
                     onSelected: _export,
                     itemBuilder: (_) => const [
@@ -1136,7 +1738,7 @@ class NotesGalleryState extends State<NotesGallery> {
         ),
         const SizedBox(height: 10),
         Text(
-          '笔记工作区',
+          _trash ? '笔记回收站' : '笔记工作区',
           style: Theme.of(context).textTheme.displaySmall!.copyWith(
             fontSize: 28,
             letterSpacing: 0,
@@ -1247,32 +1849,28 @@ class NotesGalleryState extends State<NotesGallery> {
       final notes = widget.store.query(
         AnnotationQuery(annotationIds: _checked.keys, limit: _checked.length),
       );
-      return [
-        for (final note in notes)
-          NoteGalleryItem(
-            _entries.firstWhere((e) => e.document.id == note.documentId),
-            note,
-          ),
-      ];
+      return notes.map(_item).toList();
     }
     if (_total == 0) return [];
     return widget.store
         .query(_filter(offset: 0, limit: _total))
-        .map(
-          (note) => NoteGalleryItem(
-            _entries.firstWhere((e) => e.document.id == note.documentId),
-            note,
-          ),
-        )
+        .map(_item)
         .toList();
   }
 
   Future<ResolvedAnnotationImage> _resolveImage(Annotation note) async {
     final saved = await widget.attachments?.read(note);
     if (saved != null) return saved;
+    if (!_availableSources.containsKey(note.documentId)) {
+      throw StateError('原作不可用，且没有可读取的持久摘录图片');
+    }
     final entry = _entries.firstWhere((e) => e.document.id == note.documentId);
     final document = await widget.openDocument(note.documentId);
     try {
+      final captured = note.source?.fingerprint;
+      if (captured != null && captured != document.fingerprint) {
+        throw StateError('当前文件与收藏时的版本不一致，未重新生成摘录');
+      }
       final page = notePageIndex(document, note);
       final resolved = ResolvedAnnotationImage(
         bytes: await document.readPage(page),

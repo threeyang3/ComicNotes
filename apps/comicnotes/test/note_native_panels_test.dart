@@ -86,6 +86,7 @@ void main() {
           reference: 'a',
           page: 'a-9',
           tags: ['留白'],
+          reviewStatus: 'inbox',
         ),
         sources: sources,
         recentTags: const [],
@@ -99,6 +100,7 @@ void main() {
       expect(changes.single.reference, 'b');
       expect(changes.single.page, 'b-7');
       expect(changes.single.tags, ['留白']);
+      expect(changes.single.reviewStatus, 'inbox');
       expect(item('page')['value'], 'b-7');
       expect(item('page')['options'], [
         {'value': 'b-7', 'label': '第 8 页'},
@@ -110,9 +112,12 @@ void main() {
       await action('kind', 'region');
       await action('sort', 'readingOrder');
       await action('tagMatch', 'any');
+      await action('reviewStatus', 'organized');
       expect(changes.last.kind, 'region');
       expect(changes.last.sort, 'readingOrder');
       expect(changes.last.tagMatch, 'any');
+      expect(changes.last.reviewStatus, 'organized');
+      expect(item('reviewStatus')['value'], 'organized');
       expect(calls.where((call) => call.method == 'show'), hasLength(1));
       closed.complete(null);
       await result;
@@ -132,6 +137,7 @@ void main() {
         reference: 'a',
         page: 'a-9',
         tags: ['原有'],
+        reviewStatus: 'organized',
       );
       final result = showNativeNoteFilters(
         values: original,
@@ -150,6 +156,7 @@ void main() {
       formResult = {'tags': '构图，留白, 构图'};
       await action('tags');
       expect(changes.single.tags, ['构图', '留白']);
+      expect(changes.single.reviewStatus, 'organized');
       expect(original.tags, ['原有']);
       await action('clear');
       expect(resets, 1);
@@ -158,6 +165,7 @@ void main() {
       expect(item('kind')['value'], 'all');
       expect(item('sort')['value'], 'updatedAt');
       expect(item('tagMatch')['value'], 'all');
+      expect(item('reviewStatus')['value'], 'all');
       expect(items().any((item) => item['label'] == '未限定标签'), isTrue);
       closed.complete(null);
       await result;

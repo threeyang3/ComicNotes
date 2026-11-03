@@ -1,6 +1,6 @@
 import 'package:sqlite3/sqlite3.dart';
 
-const comicNotesSchemaVersion = 12;
+const comicNotesSchemaVersion = 13;
 
 void migrateComicNotesDatabase(Database database) {
   final current =
@@ -109,6 +109,35 @@ void migrateComicNotesDatabase(Database database) {
             series_id TEXT PRIMARY KEY NOT NULL REFERENCES series(id) ON DELETE CASCADE
           )''');
           version = 12;
+        case 12:
+          final columns = database
+              .select('PRAGMA table_info(annotations)')
+              .map((row) => row['name'])
+              .toSet();
+          if (!columns.contains('title')) {
+            database.execute(
+              "ALTER TABLE annotations ADD COLUMN title TEXT NOT NULL DEFAULT ''",
+            );
+          }
+          if (!columns.contains('review_status')) {
+            database.execute(
+              "ALTER TABLE annotations ADD COLUMN review_status TEXT NOT NULL DEFAULT 'inbox' CHECK(review_status IN ('inbox','organized'))",
+            );
+          }
+          if (!columns.contains('deleted_at')) {
+            database.execute(
+              'ALTER TABLE annotations ADD COLUMN deleted_at TEXT',
+            );
+          }
+          if (!columns.contains('source_json')) {
+            database.execute(
+              'ALTER TABLE annotations ADD COLUMN source_json TEXT',
+            );
+          }
+          database.execute(
+            'CREATE INDEX IF NOT EXISTS annotations_lifecycle ON annotations(deleted_at, updated_at)',
+          );
+          version = 13;
         default:
           throw StateError('No migration registered for schema $version');
       }
@@ -149,7 +178,10 @@ void _migrateV3ToV4(Database db) {
     tags_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
   )''');
   db.execute('''INSERT INTO unresolved_annotation_anchors
-    SELECT * FROM annotations WHERE document_id IS NULL OR page_id IS NULL''');
+    SELECT id, document_id, page_id, publication_id, page_index, kind, body,
+      region_left, region_top, region_right, region_bottom, style_json,
+      coordinate_space_version, tags_json, created_at, updated_at
+    FROM annotations WHERE document_id IS NULL OR page_id IS NULL''');
   db.execute(
     'DELETE FROM annotations WHERE document_id IS NULL OR page_id IS NULL',
   );

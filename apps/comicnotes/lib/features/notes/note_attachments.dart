@@ -1,15 +1,77 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
+
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:crypto/crypto.dart';
+import 'package:image/image.dart' as image;
 import 'package:path/path.dart' as p;
+
 import 'note_export_service.dart';
 
+enum NoteAttachmentState {
+  healthy,
+  missing,
+  corrupt,
+  anchorMismatch,
+  notRequired,
+}
+
+class NoteAttachmentInspection {
+  const NoteAttachmentInspection({
+    required this.state,
+    this.byteLength = 0,
+    this.provenance = const {},
+    this.message,
+    this.hasMetadata = false,
+  });
+
+  final NoteAttachmentState state;
+  final int byteLength;
+  final Map<String, Object?> provenance;
+  final String? message;
+  final bool hasMetadata;
+  String? get fingerprint => provenance['fingerprint'] is String
+      ? provenance['fingerprint'] as String
+      : null;
+
+  bool conflictsWithSource(Annotation note) {
+    final captured = fingerprint;
+    final snapshot = note.source?.fingerprint;
+    return captured != null &&
+        captured.isNotEmpty &&
+        snapshot != null &&
+        snapshot.isNotEmpty &&
+        captured != snapshot;
+  }
+}
+
+class NoteAttachmentStatistics {
+  const NoteAttachmentStatistics({
+    required this.noteCount,
+    required this.imageCount,
+    required this.totalBytes,
+    required this.orphanCount,
+    required this.orphanBytes,
+    required this.missingCount,
+    required this.corruptCount,
+    required this.anchorMismatchCount,
+  });
+
+  final int noteCount, imageCount, totalBytes, orphanCount, orphanBytes;
+  final int missingCount, corruptCount, anchorMismatchCount;
+  double get averageBytes => imageCount == 0 ? 0 : totalBytes / imageCount;
+}
+
 /// Durable crops, separate from evictable reading/cover caches.
-/// Source anchors remain authoritative; edits to body/tags do not change them.
+/// Source anchors remain authoritative; edits to content never change them.
 class NoteAttachments {
   const NoteAttachments(this.directory);
   final String directory;
+  static final _managedName = RegExp(r'^[a-f0-9]{64}$');
+  static final _writes = <String, Future<void>>{};
+  static final _imageName = RegExp(r'^image(?:-[a-f0-9]{64})?\.png$');
 
   String _anchor(Annotation note) => jsonEncode({
     'documentId': note.documentId.value,
@@ -17,36 +79,273 @@ class NoteAttachments {
     'region': note.toJson()['region'],
     'coordinateSpaceVersion': note.coordinateSpaceVersion,
   });
-  String _path(Annotation note) =>
-      p.join(directory, sha256.convert(utf8.encode(note.id.value)).toString());
+
+  String _name(Annotation note) =>
+      sha256.convert(utf8.encode(note.id.value)).toString();
+  String _path(Annotation note) => p.join(directory, _name(note));
+
+  /// Stable managed directory for validated archive staging and rollback.
+  String managedPath(Annotation note) => _path(note);
+
+  Future<T> _locked<T>(Annotation note, Future<T> Function() operation) =>
+      _lockedPath(_path(note), operation);
+
+  Future<T> _lockedPath<T>(String path, Future<T> Function() operation) async {
+    final key = p.normalize(p.absolute(path));
+    final previous = _writes[key] ?? Future<void>.value();
+    final task = previous.then((_) => operation());
+    final settled = task.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    _writes[key] = settled;
+    try {
+      return await task;
+    } finally {
+      if (identical(_writes[key], settled)) _writes.remove(key);
+    }
+  }
+
+  /// Save the durable crop before the atomic note-store write. Only a newly
+  /// created attachment is rolled back if that write fails; existing data stays.
+  Future<void> commit(
+    Annotation note,
+    ResolvedAnnotationImage image, {
+    required Future<void> Function() saveNote,
+  }) => _locked(note, () async {
+    final created =
+        await FileSystemEntity.type(_path(note), followLinks: false) ==
+        FileSystemEntityType.notFound;
+    await _save(note, image);
+    try {
+      await saveNote();
+    } catch (_) {
+      if (created && await Directory(_path(note)).exists()) {
+        await Directory(_path(note)).delete(recursive: true);
+      }
+      rethrow;
+    }
+  });
+
+  /// Restore validated PNG bytes without re-encoding: archive checksums and
+  /// original pixels remain identical across devices. Existing data is never
+  /// replaced. The return value identifies newly created directories for rollback.
+  Future<bool> restoreExact(
+    Annotation note,
+    ResolvedAnnotationImage restored,
+  ) => _locked(note, () async {
+    if (note.kind == AnnotationKind.bookmark) {
+      throw ArgumentError('页面书签无需图片附件');
+    }
+    if (!restored.alreadyCropped) {
+      throw ArgumentError('Restored attachment must already be cropped');
+    }
+    await Isolate.run(() => _validatePng(restored.bytes));
+    final existing = await read(note);
+    if (existing != null) {
+      if (sha256.convert(existing.bytes) != sha256.convert(restored.bytes)) {
+        throw StateError('已有笔记图片与备份不同，未覆盖');
+      }
+      return false;
+    }
+    if (await FileSystemEntity.type(_path(note), followLinks: false) !=
+        FileSystemEntityType.notFound) {
+      throw StateError('已有附件与备份冲突，未覆盖');
+    }
+    await _publishNew(note, restored, restored.bytes);
+    return true;
+  });
+
+  Future<void> discardNew(Annotation note, {required String expectedSha256}) =>
+      _locked(note, () async {
+        final metadata = await _metadata(note);
+        if (metadata == null ||
+            metadata['sha256'] != expectedSha256 ||
+            metadata['annotationId'] != note.id.value ||
+            metadata['anchor'] != _anchor(note)) {
+          throw StateError('附件内容已改变，未执行回滚删除');
+        }
+        if (await FileSystemEntity.type(_path(note), followLinks: false) !=
+            FileSystemEntityType.directory) {
+          throw StateError('附件路径已改变，未执行回滚删除');
+        }
+        await Directory(_path(note)).delete(recursive: true);
+      });
+
+  Future<Map<String, dynamic>?> _metadata(Annotation note) async {
+    final metadata = File(p.join(_path(note), 'source.json'));
+    if (await FileSystemEntity.type(metadata.path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      return null;
+    }
+    final json = jsonDecode(await metadata.readAsString());
+    if (json is! Map<String, dynamic>) {
+      throw const FormatException('笔记图片元数据格式错误');
+    }
+    return json;
+  }
+
+  String _imagePath(Annotation note, Map<String, dynamic> metadata) {
+    final imageName = metadata['imageFile'] ?? 'image.png';
+    if (imageName is! String || !_imageName.hasMatch(imageName)) {
+      throw const FormatException('笔记图片路径无效');
+    }
+    return p.join(_path(note), imageName);
+  }
+
+  Future<NoteAttachmentInspection> inspect(Annotation note) async {
+    if (note.kind == AnnotationKind.bookmark) {
+      return const NoteAttachmentInspection(
+        state: NoteAttachmentState.notRequired,
+      );
+    }
+    Map<String, dynamic>? metadata;
+    Map<String, Object?> provenance = const {};
+    var byteLength = 0;
+    try {
+      if (await FileSystemEntity.type(_path(note), followLinks: false) ==
+          FileSystemEntityType.link) {
+        throw const FormatException('附件目录不能是符号链接');
+      }
+      metadata = await _metadata(note);
+      if (metadata == null) {
+        return const NoteAttachmentInspection(
+          state: NoteAttachmentState.missing,
+          message: '尚无持久化图片或附件元数据缺失',
+        );
+      }
+      if (metadata['source'] is Map) {
+        provenance = Map<String, Object?>.from(metadata['source'] as Map);
+      }
+      if (metadata['annotationId'] != note.id.value ||
+          metadata['anchor'] != _anchor(note)) {
+        return NoteAttachmentInspection(
+          state: NoteAttachmentState.anchorMismatch,
+          provenance: provenance,
+          hasMetadata: true,
+          message: '附件与笔记的原始出处不匹配',
+        );
+      }
+      final file = File(_imagePath(note, metadata));
+      final type = await FileSystemEntity.type(file.path, followLinks: false);
+      if (type == FileSystemEntityType.notFound) {
+        return NoteAttachmentInspection(
+          state: NoteAttachmentState.missing,
+          provenance: provenance,
+          hasMetadata: true,
+          message: '笔记图片文件缺失',
+        );
+      }
+      if (type != FileSystemEntityType.file) {
+        throw const FormatException('笔记图片必须是普通文件');
+      }
+      final bytes = await file.readAsBytes();
+      byteLength = bytes.length;
+      if (sha256.convert(bytes).toString() != metadata['sha256']) {
+        throw const FormatException('笔记图片校验失败');
+      }
+      AnnotationImageQuality.values.byName(metadata['quality'] as String);
+      return NoteAttachmentInspection(
+        state: NoteAttachmentState.healthy,
+        byteLength: byteLength,
+        provenance: provenance,
+        hasMetadata: true,
+      );
+    } catch (error) {
+      return NoteAttachmentInspection(
+        state: NoteAttachmentState.corrupt,
+        byteLength: byteLength,
+        provenance: provenance,
+        hasMetadata: metadata != null,
+        message: error is FormatException ? error.message : '无法读取笔记图片',
+      );
+    }
+  }
 
   Future<ResolvedAnnotationImage?> read(Annotation note) async {
-    final root = _path(note);
-    final metadata = File(p.join(root, 'source.json'));
-    if (!await metadata.exists()) return null;
-    final json =
-        jsonDecode(await metadata.readAsString()) as Map<String, dynamic>;
-    if (json['anchor'] != _anchor(note)) return null;
-    final bytes = await File(p.join(root, 'image.png')).readAsBytes();
-    if (sha256.convert(bytes).toString() != json['sha256']) {
-      throw const FormatException('笔记图片校验失败');
+    final status = await inspect(note);
+    switch (status.state) {
+      case NoteAttachmentState.missing:
+      case NoteAttachmentState.anchorMismatch:
+      case NoteAttachmentState.notRequired:
+        return null;
+      case NoteAttachmentState.corrupt:
+        throw FormatException(status.message ?? '笔记图片校验失败');
+      case NoteAttachmentState.healthy:
+        final metadata = (await _metadata(note))!;
+        final bytes = await File(_imagePath(note, metadata)).readAsBytes();
+        if (sha256.convert(bytes).toString() != metadata['sha256']) {
+          throw const FormatException('笔记图片校验失败');
+        }
+        return ResolvedAnnotationImage(
+          bytes: bytes,
+          alreadyCropped: true,
+          quality: AnnotationImageQuality.values.byName(
+            metadata['quality'] as String,
+          ),
+          warning: metadata['warning'] as String?,
+          provenance: status.provenance,
+        );
     }
-    return ResolvedAnnotationImage(
-      bytes: bytes,
-      alreadyCropped: true,
-      quality: AnnotationImageQuality.values.byName(json['quality'] as String),
-      warning: json['warning'] as String?,
-      provenance: Map<String, Object?>.from(json['source'] as Map),
-    );
   }
+
+  Map<String, Object?> _source(
+    Annotation note,
+    ResolvedAnnotationImage image,
+  ) => {
+    ...?image.provenance,
+    'documentId': note.documentId.value,
+    'pageId': note.pageId.value,
+    'publicationId': note.publicationId?.value,
+    'pageIndex': image.provenance?['pageIndex'] ?? note.pageIndex,
+    'region': note.toJson()['region'],
+  };
+
+  Map<String, Object?> _record(
+    Annotation note,
+    ResolvedAnnotationImage image,
+    String digest, {
+    String? imageFile,
+  }) => {
+    'version': 1,
+    'annotationId': note.id.value,
+    'anchor': _anchor(note),
+    'sha256': digest,
+    'imageFile': ?imageFile,
+    'quality': image.quality.name,
+    'warning': image.warning,
+    'source': _source(note, image),
+  };
 
   Future<ResolvedAnnotationImage> save(
     Annotation note,
     ResolvedAnnotationImage image,
+  ) => _locked(note, () => _save(note, image));
+
+  Future<ResolvedAnnotationImage> _save(
+    Annotation note,
+    ResolvedAnnotationImage image,
   ) async {
+    if (note.kind == AnnotationKind.bookmark) {
+      throw ArgumentError('页面书签无需图片附件');
+    }
     final existing = await read(note);
     if (existing != null) return existing;
+    // Existing metadata carries the original version. Only an explicit repair
+    // may replace a missing image; ordinary preview loading cannot do that.
+    if (await FileSystemEntity.type(_path(note), followLinks: false) !=
+        FileSystemEntityType.notFound) {
+      throw StateError('附件已存在或缺失，请检查后显式修复');
+    }
     final bytes = await cropAnnotationImage(note, image);
+    return _publishNew(note, image, bytes);
+  }
+
+  Future<ResolvedAnnotationImage> _publishNew(
+    Annotation note,
+    ResolvedAnnotationImage image,
+    Uint8List bytes,
+  ) async {
     final parent = await Directory(directory).create(recursive: true);
     final staging = await parent.createTemp('.pending-');
     try {
@@ -54,22 +353,7 @@ class NoteAttachments {
         p.join(staging.path, 'image.png'),
       ).writeAsBytes(bytes, flush: true);
       await File(p.join(staging.path, 'source.json')).writeAsString(
-        jsonEncode({
-          'version': 1,
-          'annotationId': note.id.value,
-          'anchor': _anchor(note),
-          'sha256': sha256.convert(bytes).toString(),
-          'quality': image.quality.name,
-          'warning': image.warning,
-          'source': {
-            ...?image.provenance,
-            'documentId': note.documentId.value,
-            'pageId': note.pageId.value,
-            'publicationId': note.publicationId?.value,
-            'pageIndex': image.provenance?['pageIndex'] ?? note.pageIndex,
-            'region': note.toJson()['region'],
-          },
-        }),
+        jsonEncode(_record(note, image, sha256.convert(bytes).toString())),
         flush: true,
       );
       final target = Directory(_path(note));
@@ -83,5 +367,246 @@ class NoteAttachments {
     } finally {
       if (await staging.exists()) await staging.delete(recursive: true);
     }
+  }
+
+  /// Replace a damaged image after the caller verified the captured source.
+  /// The immutable image blob is published first; renaming source.json is the
+  /// commit point. Failure before that leaves the old attachment authoritative.
+  Future<ResolvedAnnotationImage> repair(
+    Annotation note,
+    ResolvedAnnotationImage image, {
+    required String expectedFingerprint,
+  }) => _locked(
+    note,
+    () => _repair(note, image, expectedFingerprint: expectedFingerprint),
+  );
+
+  Future<ResolvedAnnotationImage> _repair(
+    Annotation note,
+    ResolvedAnnotationImage image, {
+    required String expectedFingerprint,
+  }) async {
+    final status = await inspect(note);
+    if (status.conflictsWithSource(note)) {
+      throw StateError('笔记与附件记录的原始版本不一致，未替换附件');
+    }
+    final captured = status.fingerprint ?? note.source?.fingerprint;
+    if ((status.state != NoteAttachmentState.missing &&
+            status.state != NoteAttachmentState.corrupt) ||
+        expectedFingerprint.isEmpty ||
+        captured != expectedFingerprint ||
+        image.provenance?['fingerprint'] != expectedFingerprint ||
+        image.provenance?['pageId'] != note.pageId.value) {
+      throw StateError('无法验证原始文件版本与页面，未替换附件');
+    }
+    Map<String, dynamic>? originalMetadata;
+    try {
+      originalMetadata = await _metadata(note);
+    } on FormatException {
+      // A captured source snapshot can also validate recovery of lost metadata.
+    }
+    if ((originalMetadata != null &&
+            originalMetadata['anchor'] != _anchor(note)) ||
+        (originalMetadata == null &&
+            note.source?.fingerprint != expectedFingerprint)) {
+      throw StateError('笔记出处已改变或无法验证，未替换附件');
+    }
+    final targetType = await FileSystemEntity.type(
+      _path(note),
+      followLinks: false,
+    );
+    if (targetType != FileSystemEntityType.notFound &&
+        targetType != FileSystemEntityType.directory) {
+      throw StateError('附件路径无效，未替换附件');
+    }
+    final bytes = await cropAnnotationImage(note, image);
+    final digest = sha256.convert(bytes).toString();
+    final imageFile = 'image-$digest.png';
+    final target = await Directory(_path(note)).create(recursive: true);
+    final staging = await target.createTemp('.repair-');
+    try {
+      final stagedImage = File(p.join(staging.path, imageFile));
+      await stagedImage.writeAsBytes(bytes, flush: true);
+      final stagedMetadata = File(p.join(staging.path, 'source.json'));
+      await stagedMetadata.writeAsString(
+        jsonEncode(_record(note, image, digest, imageFile: imageFile)),
+        flush: true,
+      );
+      // Do not follow an externally introduced image symlink.
+      final newImagePath = p.join(target.path, imageFile);
+      if (await FileSystemEntity.type(newImagePath, followLinks: false) ==
+          FileSystemEntityType.link) {
+        throw StateError('附件图片路径被符号链接占用');
+      }
+      await stagedImage.rename(newImagePath);
+      await stagedMetadata.rename(p.join(target.path, 'source.json'));
+      String? previousImage;
+      try {
+        previousImage = originalMetadata == null
+            ? p.join(target.path, 'image.png')
+            : _imagePath(note, originalMetadata);
+      } on FormatException {
+        // Invalid old paths are retained, never followed during cleanup.
+      }
+      if (previousImage != null &&
+          previousImage != newImagePath &&
+          await File(previousImage).exists()) {
+        try {
+          await File(previousImage).delete();
+        } on FileSystemException {
+          // The committed metadata already points to the verified new blob.
+          // A stale old blob can be retained without losing the repaired image.
+        }
+      }
+      return (await read(note))!;
+    } finally {
+      if (await staging.exists()) await staging.delete(recursive: true);
+    }
+  }
+
+  Future<NoteAttachmentStatistics> statistics(
+    Iterable<Annotation> annotations,
+  ) async {
+    final notes = annotations.toList();
+    final names = notes.map(_name).toSet();
+    var missing = 0, corrupt = 0, mismatched = 0;
+    for (final note in notes) {
+      switch ((await inspect(note)).state) {
+        case NoteAttachmentState.missing:
+          missing++;
+        case NoteAttachmentState.corrupt:
+          corrupt++;
+        case NoteAttachmentState.anchorMismatch:
+          mismatched++;
+        case NoteAttachmentState.healthy:
+        case NoteAttachmentState.notRequired:
+          break;
+      }
+    }
+    var images = 0, bytes = 0, orphans = 0, orphanBytes = 0;
+    for (final child in await _managedDirectories()) {
+      var childBytes = 0, childImages = 0;
+      await for (final file in child.list(followLinks: false)) {
+        if (file is File && _imageName.hasMatch(p.basename(file.path))) {
+          childBytes += await file.length();
+          childImages++;
+        }
+      }
+      images += childImages;
+      bytes += childBytes;
+      if (!names.contains(p.basename(child.path))) {
+        orphans++;
+        orphanBytes += childBytes;
+      }
+    }
+    return NoteAttachmentStatistics(
+      noteCount: notes.length,
+      imageCount: images,
+      totalBytes: bytes,
+      orphanCount: orphans,
+      orphanBytes: orphanBytes,
+      missingCount: missing,
+      corruptCount: corrupt,
+      anchorMismatchCount: mismatched,
+    );
+  }
+
+  Future<List<Directory>> _managedDirectories() async {
+    final parent = Directory(directory);
+    if (!await parent.exists() ||
+        await FileSystemEntity.type(directory, followLinks: false) !=
+            FileSystemEntityType.directory) {
+      return const [];
+    }
+    return parent
+        .list(followLinks: false)
+        .where(
+          (child) =>
+              child is Directory &&
+              _managedName.hasMatch(p.basename(child.path)),
+        )
+        .cast<Directory>()
+        .toList();
+  }
+
+  /// Explicit maintenance only. The caller must include active AND trashed
+  /// annotations, re-read synchronously before each removal. Young attachments
+  /// are protected because saving an image precedes committing the note record.
+  Future<int> collectOrphans({
+    required Iterable<Annotation> Function() currentNotes,
+    Duration gracePeriod = const Duration(days: 1),
+    DateTime? now,
+  }) async {
+    if (gracePeriod.isNegative) throw ArgumentError.value(gracePeriod);
+    final cutoff = (now ?? DateTime.now()).subtract(gracePeriod);
+    var removed = 0;
+    for (final child in await _managedDirectories()) {
+      if (await _lockedPath(
+        child.path,
+        () => _collectOrphan(child, currentNotes, cutoff),
+      )) {
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  Future<bool> _collectOrphan(
+    Directory child,
+    Iterable<Annotation> Function() currentNotes,
+    DateTime cutoff,
+  ) async {
+    final name = p.basename(child.path);
+    if (currentNotes().any((note) => _name(note) == name)) return false;
+    final stat = await child.stat();
+    if (!stat.modified.isBefore(cutoff)) return false;
+    final metadata = File(p.join(child.path, 'source.json'));
+    if (await FileSystemEntity.type(metadata.path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      return false;
+    }
+    try {
+      final json = jsonDecode(await metadata.readAsString());
+      if (json is! Map ||
+          json['annotationId'] is! String ||
+          sha256
+                  .convert(utf8.encode(json['annotationId'] as String))
+                  .toString() !=
+              name) {
+        return false;
+      }
+    } catch (_) {
+      return false;
+    }
+    final entries = await child.list(followLinks: false).toList();
+    // An unknown entry may belong to another producer or an active repair.
+    if (entries.any(
+      (entry) =>
+          entry is! File ||
+          (p.basename(entry.path) != 'source.json' &&
+              !_imageName.hasMatch(p.basename(entry.path))),
+    )) {
+      return false;
+    }
+    if (currentNotes().any((note) => _name(note) == name)) return false;
+    if (await FileSystemEntity.type(child.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      return false;
+    }
+    await child.delete(recursive: true);
+    return true;
+  }
+}
+
+void _validatePng(Uint8List bytes) {
+  final decoder = image.PngDecoder();
+  final info = decoder.startDecode(bytes);
+  if (info == null ||
+      info.width < 1 ||
+      info.height < 1 ||
+      info.width * info.height > 40000000 ||
+      info.numFrames != 1 ||
+      decoder.decodeFrame(0) == null) {
+    throw const FormatException('备份附件不是有效的静态 PNG 图片');
   }
 }

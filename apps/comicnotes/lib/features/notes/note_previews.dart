@@ -12,9 +12,10 @@ import 'note_attachments.dart';
 import 'note_export_service.dart';
 
 class NoteGalleryItem {
-  const NoteGalleryItem(this.entry, this.note);
+  const NoteGalleryItem(this.entry, this.note, {this.sourceAvailable = true});
   final LibraryEntry entry;
   final Annotation note;
+  final bool sourceAvailable;
   String get source => '${entry.series.title} · ${entry.publication.title}';
 }
 
@@ -29,6 +30,57 @@ int notePageIndex(ComicDocument document, Annotation note) {
     return legacy;
   }
   throw StateError('笔记对应页面已不可用');
+}
+
+enum NoteSourceState {
+  notChecked,
+  verified,
+  unavailable,
+  versionMismatch,
+  pageMissing,
+  unverified,
+}
+
+class NoteSourceHealth {
+  const NoteSourceHealth({
+    required this.attachment,
+    required this.sourceState,
+    this.currentFingerprint,
+    String? capturedFingerprint,
+  }) : _capturedFingerprint = capturedFingerprint;
+
+  final NoteAttachmentInspection attachment;
+  final NoteSourceState sourceState;
+  final String? currentFingerprint;
+  final String? _capturedFingerprint;
+  String? get capturedFingerprint =>
+      attachment.fingerprint ?? _capturedFingerprint;
+  bool get canRepair =>
+      sourceState == NoteSourceState.verified &&
+      capturedFingerprint != null &&
+      capturedFingerprint!.isNotEmpty &&
+      (attachment.state == NoteAttachmentState.missing ||
+          attachment.state == NoteAttachmentState.corrupt);
+
+  String get sourceLabel => switch (sourceState) {
+    NoteSourceState.notChecked => '尚未检查当前原作版本与页面',
+    NoteSourceState.verified => '原始版本与页面已验证',
+    NoteSourceState.unavailable =>
+      attachment.state == NoteAttachmentState.healthy
+          ? '原作暂不可用，已保存的摘录仍可查看和导出'
+          : '原作暂不可用',
+    NoteSourceState.versionMismatch => '当前原作与收藏时版本不一致',
+    NoteSourceState.pageMissing => '原始页面无法精确定位',
+    NoteSourceState.unverified => '缺少收藏时的版本指纹，无法验证当前出处',
+  };
+
+  String get attachmentLabel => switch (attachment.state) {
+    NoteAttachmentState.healthy => '附件校验通过',
+    NoteAttachmentState.missing => '附件缺失',
+    NoteAttachmentState.corrupt => '附件校验失败',
+    NoteAttachmentState.anchorMismatch => '附件出处不匹配',
+    NoteAttachmentState.notRequired => '页面书签无需图片附件',
+  };
 }
 
 /// Serial image work with a byte-bounded LRU of small, encoded thumbnails.
@@ -99,6 +151,131 @@ class NoteThumbnails {
     });
   }
 
+  /// Check stored image and current source independently. Losing the source
+  /// never invalidates an otherwise healthy durable crop.
+  Future<NoteSourceHealth> inspect(NoteGalleryItem item) async {
+    final status =
+        await attachments?.inspect(item.note) ??
+        NoteAttachmentInspection(
+          state: item.note.kind == AnnotationKind.bookmark
+              ? NoteAttachmentState.notRequired
+              : NoteAttachmentState.missing,
+        );
+    if (status.conflictsWithSource(item.note)) {
+      return NoteSourceHealth(
+        attachment: status,
+        capturedFingerprint: item.note.source?.fingerprint,
+        sourceState: NoteSourceState.versionMismatch,
+      );
+    }
+    if (!item.sourceAvailable) {
+      return NoteSourceHealth(
+        attachment: status,
+        capturedFingerprint: item.note.source?.fingerprint,
+        sourceState: NoteSourceState.unavailable,
+      );
+    }
+    ComicDocument? document;
+    try {
+      document = await openDocument(item.note.documentId);
+      final current = document.fingerprint;
+      final captured = status.fingerprint ?? item.note.source?.fingerprint;
+      final exactPage = document.documentPages.any(
+        (page) => page.id == item.note.pageId,
+      );
+      return NoteSourceHealth(
+        attachment: status,
+        capturedFingerprint: item.note.source?.fingerprint,
+        currentFingerprint: current,
+        sourceState: captured == null || captured.isEmpty
+            ? NoteSourceState.unverified
+            : captured != current || document.id != item.note.documentId
+            ? NoteSourceState.versionMismatch
+            : !exactPage
+            ? NoteSourceState.pageMissing
+            : NoteSourceState.verified,
+      );
+    } catch (_) {
+      return NoteSourceHealth(
+        attachment: status,
+        capturedFingerprint: item.note.source?.fingerprint,
+        sourceState: NoteSourceState.unavailable,
+      );
+    } finally {
+      try {
+        await document?.close();
+      } catch (_) {}
+    }
+  }
+
+  /// Explicit recovery only. Page number alone is never enough to replace an
+  /// existing attachment, including legacy annotations without a stable PageId.
+  Future<void> repair(NoteGalleryItem item) {
+    final task = _queue.then((_) async {
+      if (_closed || attachments == null) throw StateError('附件存储不可用');
+      if (!item.sourceAvailable) throw StateError('原作不可用，无法修复附件');
+      final status = await attachments!.inspect(item.note);
+      if (status.conflictsWithSource(item.note)) {
+        throw StateError('笔记与附件记录的原始版本不一致，未替换附件');
+      }
+      final captured = status.fingerprint ?? item.note.source?.fingerprint;
+      if (captured == null ||
+          captured.isEmpty ||
+          (status.state != NoteAttachmentState.missing &&
+              status.state != NoteAttachmentState.corrupt)) {
+        throw StateError('缺少可靠的原始出处，无法修复附件');
+      }
+      ComicDocument? document;
+      try {
+        document = await openDocument(item.note.documentId);
+        if (document.fingerprint != captured ||
+            document.id != item.note.documentId) {
+          throw StateError('当前原作版本与收藏时不一致，未替换附件');
+        }
+        final page = document.documentPages.indexWhere(
+          (page) => page.id == item.note.pageId,
+        );
+        if (page < 0) throw StateError('原始页面无法精确定位，未替换附件');
+        final image = ResolvedAnnotationImage(
+          bytes: await document.readPage(page),
+          quality: item.entry.document.format == DocumentFormat.pdf
+              ? AnnotationImageQuality.displayCache
+              : AnnotationImageQuality.original,
+          provenance: {
+            'seriesTitle':
+                item.note.source?.seriesTitle ?? item.entry.series.title,
+            'publicationTitle':
+                item.note.source?.publicationTitle ??
+                item.entry.publication.title,
+            ...status.provenance,
+            'fingerprint': captured,
+            'pageId': item.note.pageId.value,
+            'pageIndex': page,
+          },
+        );
+        await attachments!.repair(
+          item.note,
+          image,
+          expectedFingerprint: captured,
+        );
+        invalidate(item);
+      } finally {
+        try {
+          await document?.close();
+        } catch (_) {}
+      }
+    });
+    _queue = task.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return task;
+  }
+
+  void invalidate(NoteGalleryItem item) {
+    final key = _key(item);
+    _cacheBytes -= _cache.remove(key)?.lengthInBytes ?? 0;
+    _pending.remove(key);
+    _fullPending.remove(key);
+  }
+
   Future<Uint8List?> _schedule(Future<Uint8List?> Function() work) {
     final task = _queue.then((_) async {
       if (_closed) return null;
@@ -131,8 +308,20 @@ class NoteThumbnails {
       final saved = await attachments?.read(item.note);
       if (_closed) return null;
       if (saved != null) return saved.bytes;
+      final status = await attachments?.inspect(item.note);
+      if ((status?.hasMetadata ?? false) ||
+          (attachments != null && item.note.source != null)) {
+        throw StateError('已保存附件缺失或出处不匹配，需要显式修复');
+      }
+      if (!item.sourceAvailable) return null;
       document = await openDocument(item.note.documentId);
       if (_closed) return null;
+      final expected =
+          item.note.source?.fingerprint ?? item.entry.document.fingerprint;
+      if (document.id != item.note.documentId ||
+          (expected != null && expected != document.fingerprint)) {
+        throw StateError('当前原作版本尚未验证，未生成替代附件');
+      }
       final page = notePageIndex(document, item.note);
       final bytes = await document.readPage(page);
       if (_closed) return null;

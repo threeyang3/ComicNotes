@@ -249,6 +249,174 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'orphan notes stay searchable and editable without a library entry',
+    (tester) async {
+      _viewport(tester);
+      final orphan = Annotation.fromJson({
+        ..._note(0).toJson(),
+        'title': '雨夜中的告别',
+        'source': const AnnotationSourceSnapshot(
+          seriesTitle: '已移除的作品',
+          publicationTitle: '旧版第一卷',
+          fingerprint: 'old-version',
+          format: 'cbz',
+        ).toJson(),
+      });
+      final store = MemoryAnnotationStore([orphan]);
+      final catalog = MemoryLibraryCatalog();
+      expect(galleryNotes(catalog, store, '雨夜').single.note.id, orphan.id);
+      expect(
+        galleryNotes(catalog, store, '已移除').single.sourceAvailable,
+        isFalse,
+      );
+      await _mount(tester, store, catalog: catalog);
+      expect(find.text('1 则笔记'), findsOneWidget);
+      await tester.tap(_card('雨夜中的告别'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<IconButton>(
+              find.ancestor(
+                of: find.byTooltip('回到漫画'),
+                matching: find.byType(IconButton),
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(find.textContaining('原作暂不可用'), findsOneWidget);
+      expect(find.textContaining('已移除的作品'), findsWidgets);
+      await tester.enterText(
+        find.byKey(const ValueKey('note-title')),
+        '仍然保留的收藏',
+      );
+      await tester.enterText(find.byKey(_bodyKey), '原作移除后继续整理');
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(store.forDocument('doc').single.title, '仍然保留的收藏');
+      expect(store.forDocument('doc').single.body, '原作移除后继续整理');
+      expect(
+        store.forDocument('doc').single.source!.fingerprint,
+        'old-version',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'batch trash persists beyond snackbar and supports selected restore and permanent removal',
+    (tester) async {
+      _viewport(tester);
+      final store = MemoryAnnotationStore([_note(0), _note(1), _note(2)]);
+      await _mount(tester, store);
+      await tester.tap(find.byType(Checkbox).at(0));
+      await tester.tap(find.byType(Checkbox).at(1));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('删除所选…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '移入回收站'));
+      await tester.pumpAndSettle();
+      expect(store.count(AnnotationQuery()), 1);
+      expect(
+        store.count(AnnotationQuery(deletion: AnnotationDeletion.deleted)),
+        2,
+      );
+      await tester.pump(const Duration(seconds: 8));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _mount(tester, store);
+      await tester.tap(find.byTooltip('回收站'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 则笔记'), findsOneWidget);
+      await tester.tap(find.byType(Checkbox).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('恢复所选'));
+      await tester.pumpAndSettle();
+      expect(store.count(AnnotationQuery()), 2);
+      expect(
+        store.count(AnnotationQuery(deletion: AnnotationDeletion.deleted)),
+        1,
+      );
+      await tester.tap(find.byType(Checkbox).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('永久删除所选…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '永久删除'));
+      await tester.pumpAndSettle();
+      expect(store.count(AnnotationQuery(deletion: AnnotationDeletion.all)), 2);
+      expect(find.text('回收站为空'), findsOneWidget);
+      await tester.tap(find.byTooltip('返回笔记'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 则笔记'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'bulk organized status is manual and tag merge preserves other labels',
+    (tester) async {
+      _viewport(tester);
+      final store = MemoryAnnotationStore([
+        _note(0, tags: ['表情', '保留']),
+        _note(1, tags: ['人物表情']),
+      ]);
+      await _mount(tester, store);
+      await tester.tap(find.byType(Checkbox).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('批量整理状态'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('标为已整理'));
+      await tester.pumpAndSettle();
+      expect(
+        store.forPage('doc', 'page-0').single.reviewStatus,
+        AnnotationReviewStatus.organized,
+      );
+      expect(
+        store.forPage('doc', 'page-1').single.reviewStatus,
+        AnnotationReviewStatus.inbox,
+      );
+      await tester.tap(find.byTooltip('笔记管理'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('标签管理…'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('manage-tags-from')),
+        '表情，人物表情',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('manage-tags-to')),
+        '神态',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, '应用'));
+      await tester.pumpAndSettle();
+      expect(store.forPage('doc', 'page-0').single.tags, ['保留', '神态']);
+      expect(store.forPage('doc', 'page-1').single.tags, ['神态']);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'orphan source directory keeps workspace result reads paginated',
+    (tester) async {
+      _viewport(tester);
+      final store = _QuerySizeStore([for (var i = 0; i < 200; i++) _note(i)]);
+      await _mount(tester, store, catalog: MemoryLibraryCatalog());
+      expect(find.text('200 则笔记'), findsOneWidget);
+      expect(store.queryLimits, isNotEmpty);
+      expect(store.queryLimits.every((limit) => limit <= 60), isTrue);
+      await tester.enterText(
+        find.byKey(const ValueKey('note-search')),
+        '画面随记 00',
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+      expect(find.text('1 则笔记'), findsOneWidget);
+      expect(store.queryLimits.every((limit) => limit <= 60), isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   if (capture) {
     for (final variant in ['light', 'dark', 'compact']) {
       testWidgets('capture $variant notes workspace', (tester) async {
@@ -307,6 +475,7 @@ Future<void> _mount(
   Future<void> Function(BuildContext, Annotation)? onRead,
   GlobalKey? boundary,
   bool dark = false,
+  LibraryCatalog? catalog,
 }) async {
   final series = Series(id: const SeriesId('series'), title: '画面的余韵');
   await tester.pumpWidget(
@@ -318,21 +487,23 @@ Future<void> _mount(
         home: Builder(
           builder: (context) => Scaffold(
             body: NotesGallery(
-              catalog: MemoryLibraryCatalog([
-                LibraryEntry(
-                  series: series,
-                  publication: Publication(
-                    id: const PublicationId('volume'),
-                    seriesId: series.id,
-                    title: '第一卷',
-                  ),
-                  document: Document(
-                    id: const DocumentId('doc'),
-                    format: DocumentFormat.cbz,
-                    pageCount: 24,
-                  ),
-                ),
-              ]),
+              catalog:
+                  catalog ??
+                  MemoryLibraryCatalog([
+                    LibraryEntry(
+                      series: series,
+                      publication: Publication(
+                        id: const PublicationId('volume'),
+                        seriesId: series.id,
+                        title: '第一卷',
+                      ),
+                      document: Document(
+                        id: const DocumentId('doc'),
+                        format: DocumentFormat.cbz,
+                        pageCount: 24,
+                      ),
+                    ),
+                  ]),
               store: store,
               openDocument: (_) async => throw StateError('source is offline'),
               onRead: (_, note) async => onRead?.call(context, note),
@@ -378,5 +549,15 @@ class _FailOnceStore extends MemoryAnnotationStore {
       throw StateError('synthetic save failure');
     }
     super.save(note);
+  }
+}
+
+class _QuerySizeStore extends MemoryAnnotationStore {
+  _QuerySizeStore(super.seed);
+  final queryLimits = <int>[];
+  @override
+  List<Annotation> query(AnnotationQuery query) {
+    queryLimits.add(query.limit);
+    return super.query(query);
   }
 }

@@ -6,12 +6,20 @@ abstract interface class AnnotationStore {
   List<Annotation> forPublication(Object publicationId);
   List<Annotation> forDocument(Object documentId);
   List<Annotation> forPage(Object documentId, Object pageId);
+
+  /// A lightweight source directory, including trash. Exactly one note per
+  /// document, preferring a saved source snapshot, then latest edit and ID.
+  List<Annotation> sourceRepresentatives();
   List<Annotation> query(AnnotationQuery query);
   int count(AnnotationQuery query);
   List<String> recentTags({int limit = 24});
   void save(Annotation annotation);
   void saveAll(Iterable<Annotation> annotations);
   void delete(Object annotationId);
+
+  /// Permanently remove the whole selection atomically. UI deletion goes
+  /// through NoteService so the recoverable annotation remains in the store.
+  void deleteAll(Iterable<Object> annotationIds);
 }
 
 class MemoryAnnotationStore implements AnnotationStore {
@@ -19,6 +27,25 @@ class MemoryAnnotationStore implements AnnotationStore {
     : _annotations = [...seed];
 
   final List<Annotation> _annotations;
+
+  @override
+  List<Annotation> sourceRepresentatives() {
+    final representatives = <DocumentId, Annotation>{};
+    for (final note in _annotations) {
+      final current = representatives[note.documentId];
+      if (current == null ||
+          (note.source != null && current.source == null) ||
+          ((note.source != null) == (current.source != null) &&
+              (note.updatedAt.isAfter(current.updatedAt) ||
+                  (note.updatedAt.isAtSameMomentAs(current.updatedAt) &&
+                      note.id.value.compareTo(current.id.value) < 0)))) {
+        representatives[note.documentId] = note;
+      }
+    }
+    final notes = representatives.values.toList()
+      ..sort((a, b) => a.documentId.value.compareTo(b.documentId.value));
+    return List.unmodifiable(notes);
+  }
 
   @override
   List<Annotation> query(AnnotationQuery query) {
@@ -35,6 +62,7 @@ class MemoryAnnotationStore implements AnnotationStore {
     if (limit < 0) throw ArgumentError.value(limit, 'limit');
     final recent = <String, DateTime>{};
     for (final note in _annotations) {
+      if (note.deletedAt != null) continue;
       for (final tag in note.tags) {
         if (recent[tag] == null || recent[tag]!.isBefore(note.updatedAt)) {
           recent[tag] = note.updatedAt;
@@ -53,8 +81,9 @@ class MemoryAnnotationStore implements AnnotationStore {
   List<Annotation> forPublication(Object publicationId) => List.unmodifiable(
     _annotations.where(
       (annotation) =>
+          annotation.deletedAt == null &&
           annotation.publicationId?.value ==
-          asPublicationId(publicationId).value,
+              asPublicationId(publicationId).value,
     ),
   );
 
@@ -62,6 +91,7 @@ class MemoryAnnotationStore implements AnnotationStore {
   List<Annotation> forDocument(Object documentId) => List.unmodifiable(
     _annotations.where(
       (annotation) =>
+          annotation.deletedAt == null &&
           annotation.documentId.value == asDocumentId(documentId).value,
     ),
   );
@@ -71,6 +101,7 @@ class MemoryAnnotationStore implements AnnotationStore {
       List.unmodifiable(
         _annotations.where(
           (annotation) =>
+              annotation.deletedAt == null &&
               annotation.documentId == asDocumentId(documentId) &&
               annotation.pageId == asPageId(pageId),
         ),
@@ -93,8 +124,12 @@ class MemoryAnnotationStore implements AnnotationStore {
 
   @override
   void delete(Object annotationId) {
-    _annotations.removeWhere(
-      (annotation) => annotation.id == asAnnotationId(annotationId),
-    );
+    deleteAll([annotationId]);
+  }
+
+  @override
+  void deleteAll(Iterable<Object> annotationIds) {
+    final ids = annotationIds.map(asAnnotationId).toSet();
+    _annotations.removeWhere((annotation) => ids.contains(annotation.id));
   }
 }

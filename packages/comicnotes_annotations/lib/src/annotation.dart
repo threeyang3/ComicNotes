@@ -4,6 +4,41 @@ import 'geometry.dart';
 
 enum AnnotationKind { region, pageNote, bookmark }
 
+/// Organization is an explicit user choice, independent of body or title.
+enum AnnotationReviewStatus { inbox, organized }
+
+/// Human-readable provenance retained even when the source leaves the library.
+/// This snapshot is not a Work identity and intentionally contains no locator,
+/// account credentials, or dependency on a live library record.
+class AnnotationSourceSnapshot {
+  const AnnotationSourceSnapshot({
+    required this.seriesTitle,
+    required this.publicationTitle,
+    this.fingerprint,
+    this.format,
+  });
+
+  final String seriesTitle;
+  final String publicationTitle;
+  final String? fingerprint;
+  final String? format;
+
+  factory AnnotationSourceSnapshot.fromJson(Map<String, Object?> json) =>
+      AnnotationSourceSnapshot(
+        seriesTitle: json['seriesTitle'] as String,
+        publicationTitle: json['publicationTitle'] as String,
+        fingerprint: json['fingerprint'] as String?,
+        format: json['format'] as String?,
+      );
+
+  Map<String, Object?> toJson() => {
+    'seriesTitle': seriesTitle,
+    'publicationTitle': publicationTitle,
+    'fingerprint': fingerprint,
+    'format': format,
+  };
+}
+
 class AnnotationStyle {
   const AnnotationStyle({
     this.color = 0xFF63B69D,
@@ -36,6 +71,10 @@ class Annotation {
     this.pageIndex,
     required this.kind,
     required this.body,
+    this.title = '',
+    this.reviewStatus = AnnotationReviewStatus.inbox,
+    this.deletedAt,
+    this.source,
     required this.createdAt,
     required this.updatedAt,
     this.region,
@@ -67,6 +106,10 @@ class Annotation {
   final int? pageIndex;
   final AnnotationKind kind;
   final String body;
+  final String title;
+  final AnnotationReviewStatus reviewStatus;
+  final DateTime? deletedAt;
+  final AnnotationSourceSnapshot? source;
   final DateTime createdAt;
   final DateTime updatedAt;
   final NormalizedRect? region;
@@ -82,6 +125,18 @@ class Annotation {
     pageIndex: (json['pageIndex'] as num?)?.toInt(),
     kind: AnnotationKind.values.byName(json['kind'] as String),
     body: json['body'] as String,
+    title: json['title'] as String? ?? '',
+    reviewStatus: json['reviewStatus'] == null
+        ? AnnotationReviewStatus.inbox
+        : AnnotationReviewStatus.values.byName(json['reviewStatus'] as String),
+    deletedAt: json['deletedAt'] == null
+        ? null
+        : DateTime.parse(json['deletedAt'] as String),
+    source: json['source'] == null
+        ? null
+        : AnnotationSourceSnapshot.fromJson(
+            Map<String, Object?>.from(json['source'] as Map),
+          ),
     region: json['region'] == null
         ? null
         : NormalizedRect.fromJson(
@@ -124,6 +179,10 @@ class Annotation {
     'pageIndex': pageIndex,
     'kind': kind.name,
     'body': body,
+    'title': title,
+    'reviewStatus': reviewStatus.name,
+    'deletedAt': deletedAt?.toUtc().toIso8601String(),
+    'source': source?.toJson(),
     'region': region?.toJson(),
     'style': style.toJson(),
     'tags': tags,
