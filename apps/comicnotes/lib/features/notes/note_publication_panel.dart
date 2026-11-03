@@ -237,6 +237,7 @@ class _PublicationPreviewSheetState extends State<_PublicationPreviewSheet> {
   bool _busy = false;
   bool _cancelRequested = false;
   bool _stale = false;
+  bool _legacyConfirmed = false;
   String? _error;
   AnnotationId? _failedId;
 
@@ -250,6 +251,7 @@ class _PublicationPreviewSheetState extends State<_PublicationPreviewSheet> {
     try {
       final result = await widget.service.publish(
         _preview,
+        confirmLegacyTarget: _legacyConfirmed,
         isCancelled: () => !mounted || _cancelRequested,
       );
       if (mounted) Navigator.pop(context, result);
@@ -287,6 +289,7 @@ class _PublicationPreviewSheetState extends State<_PublicationPreviewSheet> {
         _preview = preview;
         _stale = false;
         _failedId = null;
+        _legacyConfirmed = false;
       });
     } catch (error) {
       if (mounted) setState(() => _error = notePublicationError(error));
@@ -302,6 +305,7 @@ class _PublicationPreviewSheetState extends State<_PublicationPreviewSheet> {
       counts.update(item.status, (count) => count + 1, ifAbsent: () => 1);
     }
     final pending = counts[NotePublicationStatus.newItem] ?? 0;
+    final unchanged = counts[NotePublicationStatus.unchanged] ?? 0;
     final issues = _preview.items
         .where(
           (item) =>
@@ -323,9 +327,21 @@ class _PublicationPreviewSheetState extends State<_PublicationPreviewSheet> {
             SelectableText(_preview.path),
             const SizedBox(height: 10),
             Text(
-              '新增 $pending 则 · 已发布且未改动 ${counts[NotePublicationStatus.unchanged] ?? 0} 则',
+              '新增 $pending 则 · 笔记区块未改动 $unchanged 则',
               style: Theme.of(context).textTheme.titleSmall,
             ),
+            if (pending < _preview.items.length) const Text('已存在条目的外部图片未复核。'),
+            if (_preview.needsLegacyConfirmation)
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('确认这是移动或改名后的原随记'),
+                subtitle: const Text('已找到旧记录中的摘录。这份文件还没有随记标记，请确认文件路径。'),
+                value: _legacyConfirmed,
+                onChanged: _busy
+                    ? null
+                    : (value) =>
+                          setState(() => _legacyConfirmed = value ?? false),
+              ),
             if (issues.isNotEmpty) ...[
               const SizedBox(height: 8),
               for (final status in NotePublicationStatus.values)
@@ -373,7 +389,11 @@ class _PublicationPreviewSheetState extends State<_PublicationPreviewSheet> {
                 child: const Text('移除此条并重新预览'),
               ),
             FilledButton(
-              onPressed: _busy ? null : _publish,
+              onPressed:
+                  _busy ||
+                      (_preview.needsLegacyConfirmation && !_legacyConfirmed)
+                  ? null
+                  : _publish,
               child: Text(pending == 0 ? '完成' : '追加 $pending 则'),
             ),
           ],
@@ -385,7 +405,7 @@ class _PublicationPreviewSheetState extends State<_PublicationPreviewSheet> {
 
 String _statusLabel(NotePublicationStatus status) => switch (status) {
   NotePublicationStatus.newItem => '新增',
-  NotePublicationStatus.unchanged => '已发布且未改动',
+  NotePublicationStatus.unchanged => '笔记区块未改动',
   NotePublicationStatus.localModified => '本地内容已修改，未更新外部条目',
   NotePublicationStatus.externalModified => '随记条目已修改，保留外部内容',
   NotePublicationStatus.bothModified => '本地和随记条目均有修改，保留外部内容',
@@ -398,6 +418,7 @@ String notePublicationError(Object error) {
     return switch (code) {
       'targetChanged' => '随记在预览后发生变化，请刷新预览。',
       'targetMismatch' => '所选文件无法核对为原随记。请重新选择原文件。',
+      'legacyTargetUnconfirmed' => '请确认所选文件是移动或改名后的原随记。',
       'targetMissing' => '找不到原随记。请重新选择移动后的文件。',
       'targetNotWritable' => '这份随记当前不可写。请检查文件权限并重新授权所在文件夹。',
       'invalidSelection' => '当前选择中有无法识别的摘录，请重新选择后再试。',

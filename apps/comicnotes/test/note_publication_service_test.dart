@@ -287,15 +287,156 @@ void main() {
   );
 
   test(
+    'zero-add legacy preview leaves no binding before a rename and later append',
+    () async {
+      file.writeAsStringSync(_legacyMarkdown);
+      final knownTime = DateTime.utc(2024, 4, 3);
+      file.setLastModifiedSync(knownTime);
+      final existing = _note(1, bookmark: true);
+      final first = await service.publish(await preview([existing]));
+      expect(first.added, 0);
+      expect(first.recordPending, isFalse);
+      expect(file.readAsBytesSync(), utf8.encode(_legacyMarkdown));
+      expect(file.lastModifiedSync().toUtc(), knownTime);
+      expect(support.listSync(), isEmpty);
+
+      final moved = file.renameSync(p.join(directory.path, '改名.md'));
+      final reopenedStore = NotePublicationStore(support.path);
+      final reopened = NotePublicationService(
+        store: reopenedStore,
+        resolveImage: resolve,
+      );
+      final plan = await preview(
+        [existing, _note(2, bookmark: true)],
+        destination: moved,
+        withService: reopened,
+      );
+      expect(plan.newCount, 1);
+      expect((await reopened.publish(plan)).added, 1);
+      expect(moved.readAsStringSync(), startsWith(_legacyMarkdown));
+      expect(moved.readAsStringSync(), contains('manjian:work-note:v1:'));
+      expect(
+        reopenedStore.targetForScope(scope)?.path,
+        moved.resolveSymbolicLinksSync(),
+      );
+    },
+  );
+
+  test(
+    'recovering a historical binding requires complete old blocks and confirmation',
+    () async {
+      file.writeAsStringSync(_legacyMarkdown);
+      final originalPath = file.resolveSymbolicLinksSync();
+      await store.save(
+        target: NotePublicationTarget(
+          id: 'old-binding',
+          scopeKey: scope,
+          path: originalPath,
+        ),
+        records: [const NotePublicationRecord(annotationId: 'note-1')],
+      );
+      final note = _note(1, bookmark: true);
+      final copied = file.copySync(p.join(directory.path, '复制品.md'));
+      await expectLater(
+        preview([note], destination: copied),
+        throwsA(_error('targetMismatch')),
+      );
+      final moved = file.renameSync(p.join(directory.path, '新名称.md'));
+      copied.writeAsStringSync(
+        '# 其他内容\n<!-- comicnote:annotation:note-1:start -->',
+      );
+      await expectLater(
+        preview([note], destination: copied),
+        throwsA(_error('targetMismatch')),
+      );
+      final plan = await preview([note], destination: moved);
+      expect(plan.needsLegacyConfirmation, isTrue);
+      await expectLater(
+        service.publish(plan),
+        throwsA(_error('legacyTargetUnconfirmed')),
+      );
+      expect(store.targetForScope(scope)?.path, originalPath);
+      expect(moved.readAsStringSync(), _legacyMarkdown);
+
+      final oldPath = File(originalPath)..writeAsStringSync('# 同名新文件');
+      await expectLater(
+        service.publish(plan, confirmLegacyTarget: true),
+        throwsA(_error('targetChanged')),
+      );
+      oldPath.deleteSync();
+      final knownTime = DateTime.utc(2024, 4, 3);
+      moved.setLastModifiedSync(knownTime);
+      final confirmed = await service.publish(
+        await preview([note], destination: moved),
+        confirmLegacyTarget: true,
+      );
+      expect(confirmed.added, 0);
+      expect(confirmed.recordPending, isFalse);
+      expect(moved.lastModifiedSync().toUtc(), knownTime);
+      expect(moved.readAsStringSync(), _legacyMarkdown);
+      expect(
+        store.targetForScope(scope)?.path,
+        moved.resolveSymbolicLinksSync(),
+      );
+
+      final append = await preview([
+        note,
+        _note(2, bookmark: true),
+      ], destination: moved);
+      expect(append.needsLegacyConfirmation, isFalse);
+      expect((await service.publish(append)).added, 1);
+      expect(
+        moved.readAsStringSync(),
+        contains('manjian:work-note:v1:old-binding:'),
+      );
+    },
+  );
+
+  test(
+    'a case-only rename recovers a historical binding with confirmation',
+    () async {
+      final original = File(p.join(directory.path, 'legacy.md'))
+        ..writeAsStringSync(_legacyMarkdown);
+      final originalPath = original.resolveSymbolicLinksSync();
+      await store.save(
+        target: NotePublicationTarget(
+          id: 'old-binding',
+          scopeKey: scope,
+          path: originalPath,
+        ),
+        records: [const NotePublicationRecord(annotationId: 'note-1')],
+      );
+      final note = _note(1, bookmark: true);
+      final renamedPath = p.join(p.dirname(originalPath), 'Legacy.md');
+      if (!File(renamedPath).existsSync()) {
+        // On a case-sensitive volume, a separately copied file must not be
+        // accepted while the original is still there.
+        final copy = original.copySync(renamedPath);
+        await expectLater(
+          preview([note], destination: copy),
+          throwsA(_error('targetMismatch')),
+        );
+        copy.deleteSync();
+      }
+      final moved = original.renameSync(renamedPath);
+      final plan = await preview([note], destination: moved);
+      expect(plan.needsLegacyConfirmation, isTrue);
+      await expectLater(
+        service.publish(plan),
+        throwsA(_error('legacyTargetUnconfirmed')),
+      );
+      final result = await service.publish(plan, confirmLegacyTarget: true);
+      expect(result.added, 0);
+      expect(result.recordPending, isFalse);
+      expect(store.targetForScope(scope)?.path, renamedPath);
+      expect(moved.readAsStringSync(), _legacyMarkdown);
+    },
+  );
+
+  test(
     'legacy markers are not duplicated and relocation needs target identity',
     () async {
-      const legacy = '''
-# Existing
-<!-- comicnote:annotation:note-1:start -->
-旧快照手工内容
-<!-- comicnote:annotation:note-1:end -->
-''';
-      file.writeAsStringSync(legacy);
+      file.writeAsStringSync(_legacyMarkdown);
       final note = _note(1, bookmark: true);
       final first = await preview([note]);
       expect(
@@ -303,7 +444,7 @@ void main() {
         NotePublicationStatus.existingUnverified,
       );
       expect((await service.publish(first)).added, 0);
-      expect(file.readAsStringSync(), legacy);
+      expect(file.readAsStringSync(), _legacyMarkdown);
       await service.publish(await preview([note, _note(2, bookmark: true)]));
       final unrelated = File(p.join(directory.path, '另一份.md'))
         ..writeAsStringSync('# 另一份');
@@ -390,6 +531,13 @@ void main() {
     },
   );
 }
+
+const _legacyMarkdown = '''
+# Existing
+<!-- comicnote:annotation:note-1:start -->
+旧快照手工内容
+<!-- comicnote:annotation:note-1:end -->
+''';
 
 Annotation _note(int n, {bool bookmark = false, String? body}) => Annotation(
   id: 'note-$n',
