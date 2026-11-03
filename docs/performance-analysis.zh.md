@@ -144,6 +144,40 @@ Reader、app widget 测试和 `flutter analyze` 均已通过。`flutter build ma
 在 Flutter 3.41.4 的 `release_unpack_macos` 阶段误判 universal FlutterMacOS 架构
 （`lipo` 同时报告 `x86_64 arm64`），因此本轮没有得到可运行的 release 包或 idle CPU 结论。
 
+## A 批次阅读基线（2026-11-03）
+
+在 `1d79424` 用 Apple Silicon、macOS 26.6 和 Flutter 3.44.9 Debug
+测了 8 次开卷。测试通过 `ReaderLauncher` 打开合成 CBZ，以目标页面色带在
+实际 Flutter macOS 引擎中完成栅格化为终点。16 ms 轮询和像素读回计入耗时。
+
+| 场景 | 首屏 | 翻页或滚动 | 进程 RSS 峰值 / 关闭 1 秒后 |
+| --- | --- | --- | --- |
+| 本地高清 CBZ，12 张 2048×3072 | 进程首次 437 ms，重开 241／176 ms | 15 次翻页 118–185 ms | 389–409 / 353–370 MiB |
+| 模拟远端，每次范围读增加 35 ms | 359／254／339 ms | 15 次翻页 67–174 ms | 389–401 / 307–359 MiB |
+| 长图连续流，4 张 1536×8192 | 363／886 ms | 两次滚到下一色带 48／63 ms | 472–526 / 198–313 MiB |
+
+本地首次索引为 47 ms，重开为 9／5 ms。8 次退出后均确认文档数据源已关闭，
+退出期间没有新增源读取。本地闭卷后的 Flutter 全局图片缓存约 88 MiB，RSS 也含
+Debug 引擎和采样开销。进程内重开复用系统及 Flutter 缓存，固定延迟不代表真实网盘
+吞吐，三组数据适用于同条件复测。
+
+从仓库根目录执行以下命令。先启动过一次本机测试版以创建应用容器。
+
+```bash
+fixture_dir=$(mktemp -d "$HOME/Library/Containers/com.example.comicnotes/Data/tmp/reader-perf.XXXXXX")
+python3 tools/generate_reader_performance_fixtures.py "$fixture_dir"
+(
+  cd apps/comicnotes
+  flutter test -d macos integration_test/manual/reader_performance.dart \
+    --dart-define="READER_PERF_FIXTURES=$fixture_dir" --reporter expanded
+)
+```
+
+测量使用内存书库、笔记和阅读偏好，结果写入本次新建目录的
+`reader-perf-results-*.json`。每 20 ms 采样进程 RSS，同时记录末页稳定值、
+关闭后缓存字节数和源读取计数。复测时对齐 JSON 中的实际窗口尺寸和像素比例，
+并避免与其他测试并发。A3 可用同一脚本比较结果，再补充真实网络及 Profile 读数。
+
 ## 下一步
 
 接下来需要通过可运行的 macOS profile/release 构建对真实 198 页漫画测量：冷启动到首屏、连续翻页、
