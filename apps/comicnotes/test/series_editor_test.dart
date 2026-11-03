@@ -157,21 +157,24 @@ void main() {
           expect(find.text('https://bgm.tv/subject/240256'), findsNothing);
           expect(find.text('继续阅读').hitTestable(), findsOneWidget);
           expect(find.byTooltip('在线资料选项').hitTestable(), findsOneWidget);
+          final coverRail = find.byType(SeriesDetailCoverRail);
+          final resourcePanel = find.byType(SeriesResourceOverviewPanel);
+          final rail = tester.getRect(coverRail);
+          final resources = tester.getRect(resourcePanel);
           final cover = tester.getRect(
-            find.descendant(
-              of: find.byType(SeriesDetailCoverRail),
-              matching: find.byType(ComicCover),
-            ),
+            find.descendant(of: coverRail, matching: find.byType(ComicCover)),
           );
           final title = tester.getRect(find.text('我内心的糟糕念头'));
           final score = tester.getRect(find.text('8.2'));
           final tag = tester.getRect(find.text('恋爱'));
           if (narrow) {
             expect(title.bottom, lessThan(cover.top));
+            expect(rail.bottom, lessThanOrEqualTo(resources.top));
             expect(score.left, greaterThan(cover.right));
           } else {
             expect(title.top, closeTo(cover.top, 1));
             expect(title.left, greaterThan(cover.right));
+            expect(resources.left, greaterThan(rail.right));
             expect(cover.width, closeTo(208, 1));
             expect(score.left, lessThan(cover.right));
             expect(score.top, greaterThan(cover.bottom));
@@ -193,7 +196,6 @@ void main() {
           if (capture && !narrow) {
             await _captureDetail(tester, key, dark ? 'dark' : 'light');
           }
-          final resourcePanel = find.byType(SeriesResourceOverviewPanel);
           final resourceToggle = find.descendant(
             of: resourcePanel,
             matching: find.byIcon(Icons.expand_more),

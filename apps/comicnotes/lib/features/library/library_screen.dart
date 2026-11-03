@@ -2134,24 +2134,21 @@ class _SeriesDetailScreen extends StatelessWidget {
                 final compact = width < 650;
                 final railWidth = (width * .25).clamp(152.0, 208.0);
                 final header = SliverToBoxAdapter(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      SeriesDetailHeader(
-                        wantToRead: wantToRead,
-                        onToggleWantToRead: onToggleWantToRead,
-                        summary: summary,
-                        onContinue: onContinue,
-                        onStart: () => onOpen(firstSeriesEntry(summary)),
-                        discovery: discovery,
-                      ),
-                      SeriesResourceOverviewPanel(
-                        key: ValueKey(summary.series.id),
-                        overview: resourceOverview,
-                        discovery: discovery,
-                        seriesId: summary.series.id.value,
-                      ),
-                    ],
+                  child: SeriesDetailHeader(
+                    wantToRead: wantToRead,
+                    onToggleWantToRead: onToggleWantToRead,
+                    summary: summary,
+                    onContinue: onContinue,
+                    onStart: () => onOpen(firstSeriesEntry(summary)),
+                    discovery: discovery,
+                  ),
+                );
+                final resources = SliverToBoxAdapter(
+                  child: SeriesResourceOverviewPanel(
+                    key: ValueKey(summary.series.id),
+                    overview: resourceOverview,
+                    discovery: discovery,
+                    seriesId: summary.series.id.value,
                   ),
                 );
                 final coverRail = SeriesDetailCoverRail(
@@ -2247,6 +2244,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                                       padding: const EdgeInsets.only(top: 16),
                                       sliver: rail,
                                     ),
+                                    resources,
                                     ...volumeSlivers,
                                   ],
                                 )
@@ -2263,7 +2261,11 @@ class _SeriesDetailScreen extends StatelessWidget {
                                           left: 20,
                                         ),
                                         sliver: SliverMainAxisGroup(
-                                          slivers: [header, ...volumeSlivers],
+                                          slivers: [
+                                            header,
+                                            resources,
+                                            ...volumeSlivers,
+                                          ],
                                         ),
                                       ),
                                     ),
