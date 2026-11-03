@@ -200,6 +200,74 @@ void main() {
     },
   );
 
+  testWidgets(
+    'review crosses pages and keeps its order through guarded edits',
+    (tester) async {
+      _viewport(tester);
+      final store = _FailOnceStore([
+        for (var index = 0; index < 50; index++) _note(index, tags: ['保留']),
+      ]);
+      Annotation? opened;
+      await _mount(tester, store, onRead: (_, note) async => opened = note);
+      await tester.tap(find.byTooltip('切换列表'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilterChip, '保留'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('下一页结果'));
+      await tester.pumpAndSettle();
+      await tester.tap(_card(_title(48)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('回顾当前结果'));
+      await tester.pumpAndSettle();
+      expect(find.text('回顾 49 / 50'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      expect(find.text('回顾 48 / 50'), findsOneWidget);
+      expect(_body(tester), _title(47));
+
+      await tester.enterText(find.byKey(_bodyKey), '回顾时修改的草稿');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(find.text('回顾 48 / 50'), findsOneWidget);
+      expect(find.text('保存并继续'), findsNothing);
+      await tester.enterText(find.byKey(_tagsKey), '其他');
+      store.failNextSave = true;
+      await tester.tap(find.byTooltip('下一条'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存并继续'));
+      await tester.pumpAndSettle();
+      expect(find.text('回顾 48 / 50'), findsOneWidget);
+      expect(_body(tester), '回顾时修改的草稿');
+      expect(store.forPage('doc', 'page-47').single.body, _title(47));
+
+      await tester.tap(find.byTooltip('下一条'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存并继续'));
+      await tester.pumpAndSettle();
+      expect(find.text('回顾 49 / 50'), findsOneWidget);
+      expect(_body(tester), _title(48));
+      expect(store.forPage('doc', 'page-47').single.tags, ['其他']);
+
+      await tester.enterText(find.byKey(_bodyKey), '准备放弃的草稿');
+      await tester.tap(find.byTooltip('回到漫画'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('放弃并继续'));
+      await tester.pumpAndSettle();
+      expect(opened?.id.value, 'note-48');
+      expect(opened?.body, _title(48));
+      expect(_body(tester), _title(48));
+      expect(find.text('回顾 49 / 50'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('返回列表'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(_listKey), findsOneWidget);
+      expect(find.text('49 则笔记'), findsOneWidget);
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(_card(_title(49)), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('tag AND OR filters and batch adding preserve existing labels', (
     tester,
   ) async {

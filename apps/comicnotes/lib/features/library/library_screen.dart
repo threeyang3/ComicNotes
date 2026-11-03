@@ -43,6 +43,7 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import '../reader/reader_launcher.dart';
 import '../notes/notes_gallery.dart';
+import '../notes/saved_note_views.dart';
 import '../notes/note_source_link.dart';
 import '../notes/note_source_links.dart';
 import '../backup/backup_sheet.dart';
@@ -99,6 +100,16 @@ class LibraryScreen extends StatefulWidget {
 
 class _LibraryScreenState extends State<LibraryScreen> {
   late final LibraryCatalog _catalog = widget.catalog;
+  late final _savedNoteViews = SavedNoteViews(
+    file: widget.documentsDirectory == null
+        ? null
+        : File(
+            p.join(
+              p.dirname(widget.documentsDirectory!),
+              SavedNoteViews.fileName,
+            ),
+          ),
+  );
   late final _readerPreferences =
       widget.readerPreferences ??
       ReaderPreferencesStore(
@@ -549,9 +560,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         catalog: _catalog,
                         store: widget.annotationStore,
                         attachments: _noteAttachments,
+                        savedViews: _savedNoteViews,
                         openDocument: widget.openDocument,
-                        onRead: (entry, note) =>
-                            _openEntry(entry, targetAnnotation: note),
+                        onRead: (entry, note) => _openEntry(
+                          entry,
+                          targetAnnotation: note,
+                          lookupOnly: true,
+                        ),
                       )
                     : _filter == '题材标签'
                     ? GenreTagsPage(
