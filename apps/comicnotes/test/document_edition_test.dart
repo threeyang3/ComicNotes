@@ -83,6 +83,7 @@ void main() {
     db.execute('DROP TABLE shelf_exclusions');
     db.execute('DROP TABLE shelf_documents');
     db.execute('DROP TABLE document_editions');
+    db.execute('DROP TABLE comic_scan_reports');
     db.execute('PRAGMA user_version=8');
     catalog = SqliteLibraryCatalog(db);
     expect(catalog.entries.single.document.id, const DocumentId('a'));

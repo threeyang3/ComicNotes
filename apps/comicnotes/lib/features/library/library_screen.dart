@@ -554,6 +554,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ? SourcesScreen(
                         controller: widget.sources!,
                         onAccounts: widget.onAccounts,
+                        onOpenSeries: (id) {
+                          if (!mounted) return;
+                          final summary = _catalog.seriesSummaries
+                              .where((series) => series.series.id.value == id)
+                              .firstOrNull;
+                          if (summary != null) _showSeries(summary);
+                        },
                         onShow: (entry) {
                           if (!mounted ||
                               navigation != _navigation ||

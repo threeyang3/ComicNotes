@@ -6,6 +6,38 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('v13 migration keeps discovery data and leaves scan baseline unknown', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    migrateComicNotesDatabase(db);
+    db.execute('DROP TABLE comic_scan_reports');
+    db.execute('PRAGMA user_version = 13');
+    db.execute(
+      "INSERT INTO comic_roots VALUES ('root','source','folder','Folder','扫描完成','2026-10-01')",
+    );
+    db.execute('INSERT INTO comic_scan_items VALUES (?, ?, ?)', [
+      'root',
+      'file',
+      '{"locator":"file","status":"excluded"}',
+    ]);
+
+    migrateComicNotesDatabase(db);
+
+    expect(
+      db.select('PRAGMA user_version').single['user_version'],
+      comicNotesSchemaVersion,
+    );
+    expect(db.select('SELECT id, updated_at FROM comic_roots').single, {
+      'id': 'root',
+      'updated_at': '2026-10-01',
+    });
+    expect(
+      db.select('SELECT data FROM comic_scan_items').single['data'],
+      '{"locator":"file","status":"excluded"}',
+    );
+    expect(db.select('SELECT * FROM comic_scan_reports'), isEmpty);
+  });
+
   test(
     'v11 migration starts with an empty want to read list and retains rows',
     () {
@@ -72,6 +104,7 @@ void main() {
         ),
       );
       db.execute('DROP TABLE want_to_read_series');
+      db.execute('DROP TABLE comic_scan_reports');
       db.execute('PRAGMA user_version = 11');
       final before = {
         for (final table in db.select(
@@ -206,6 +239,7 @@ void main() {
       'shelf_exclusions',
       'shelf_documents',
       'document_editions',
+      'comic_scan_reports',
       'comic_scan_items',
       'comic_scan_rules',
       'comic_roots',
@@ -250,6 +284,7 @@ void main() {
       'shelf_exclusions',
       'shelf_documents',
       'document_editions',
+      'comic_scan_reports',
       'comic_scan_items',
       'comic_scan_rules',
       'comic_roots',

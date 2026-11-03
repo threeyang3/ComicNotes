@@ -211,6 +211,7 @@ void main() {
       ]) {
         db.execute('ALTER TABLE annotations DROP COLUMN $column');
       }
+      db.execute('DROP TABLE comic_scan_reports');
       db.execute('PRAGMA user_version = 12');
 
       final migrated = SqliteAnnotationStore(db).forDocument('document').single;
