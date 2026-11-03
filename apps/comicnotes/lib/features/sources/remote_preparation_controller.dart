@@ -15,6 +15,7 @@ class RemotePreparationController extends ChangeNotifier {
     required this.registry,
     required this.importer,
     required this.openRaw,
+    this.openRawCancellable,
     this.covers,
   }) {
     _subscription = registry.changes.listen((_) => schedule());
@@ -24,6 +25,11 @@ class RemotePreparationController extends ChangeNotifier {
   final SourceRegistry registry;
   final AddRemotePublication importer;
   final Future<ComicDocument> Function(DocumentId) openRaw;
+  final Future<ComicDocument> Function(
+    DocumentId, {
+    CancellationToken? cancellation,
+  })?
+  openRawCancellable;
   final CoverCache? covers;
   late final StreamSubscription<void> _subscription;
   final Map<DocumentId, Future<void>> _inFlight = {};
@@ -35,10 +41,10 @@ class RemotePreparationController extends ChangeNotifier {
 
   String status(Document document) => !document.needsPreparation
       ? '${document.pageCount} 页'
-      : document.preparationError != null
-      ? '解析失败 · 点击重试'
       : _inFlight.containsKey(document.id)
       ? '正在解析页数与封面…'
+      : document.preparationError != null
+      ? '解析失败 · 点击重试'
       : '等待后台解析 · 可直接打开';
 
   LibraryEntry? _entry(DocumentId id) =>
@@ -88,20 +94,39 @@ class RemotePreparationController extends ChangeNotifier {
     }
   }
 
-  Future<void> _prepare(DocumentId id) =>
-      _inFlight[id] ??= _inspect(id).whenComplete(() {
-        _inFlight.remove(id);
-        _changed();
-      });
+  Future<void> _prepare(
+    DocumentId id, {
+    CancellationToken? cancellation,
+  }) async {
+    cancellation?.throwIfCancelled();
+    if (_inFlight[id] case final pending?) {
+      // Only the initiating operation controls a shared inspection.
+      await (cancellation?.wait(pending) ?? pending);
+      return;
+    }
+    if (_entry(id)?.document.needsPreparation != true) return;
+    final operation = CancellationController();
+    final stopOnCancel = cancellation?.onCancel(operation.cancel);
+    final stopOnDispose = _lifetime.token.onCancel(operation.cancel);
+    final pending = _inspect(id, operation.token);
+    _inFlight[id] = pending;
+    _changed();
+    try {
+      await pending;
+    } finally {
+      stopOnCancel?.call();
+      stopOnDispose();
+      _inFlight.remove(id);
+      _changed();
+    }
+  }
 
-  Future<void> _inspect(DocumentId id) async {
+  Future<void> _inspect(DocumentId id, CancellationToken cancellation) async {
     final entry = _entry(id);
     if (entry == null || !entry.document.needsPreparation) return;
     try {
       final replica = entry.replica!;
       final source = registry.require(replica.sourceId);
-      catalog.setPreparationError(id, null);
-      _changed();
       await importer.execute(
         binding: SourceBinding(registry, source),
         entry: SourceEntry(
@@ -121,17 +146,23 @@ class RemotePreparationController extends ChangeNotifier {
         ),
         title: entry.publication.title,
         seriesId: entry.series.id,
-        cancellation: _lifetime.token,
+        cancellation: cancellation,
       );
     } catch (error) {
-      if (!_disposed) catalog.setPreparationError(id, sourceMessage(error));
+      if (!_disposed && !cancellation.isCancelled) {
+        catalog.setPreparationError(id, sourceMessage(error));
+      }
       rethrow;
     }
   }
 
   /// Pause new background work for the entire reader lifetime. An in-flight
   /// background request may finish; it cannot prevent a different book opening.
-  Future<ComicDocument> open(DocumentId id) async {
+  Future<ComicDocument> open(
+    DocumentId id, {
+    CancellationToken? cancellation,
+  }) async {
+    cancellation?.throwIfCancelled();
     _foreground++;
     var released = false;
     void release() {
@@ -141,11 +172,21 @@ class RemotePreparationController extends ChangeNotifier {
       schedule();
     }
 
+    ComicDocument? document;
     try {
-      await _prepare(id);
-      final document = await openRaw(id);
+      await _prepare(id, cancellation: cancellation);
+      cancellation?.throwIfCancelled();
+      final cancellable = openRawCancellable;
+      document = cancellation != null && cancellable != null
+          ? await cancellable(id, cancellation: cancellation)
+          : await openRaw(id);
+      cancellation?.throwIfCancelled();
       return LeasedDocument(document, release);
     } catch (_) {
+      // Never abandon an opener that may still return an owned document.
+      try {
+        await document?.close();
+      } catch (_) {}
       release();
       rethrow;
     }

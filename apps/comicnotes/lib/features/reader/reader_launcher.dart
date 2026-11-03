@@ -1,5 +1,6 @@
 import '../notes/note_attachments.dart';
 import '../notes/note_export_service.dart';
+import 'dart:async';
 import 'dart:typed_data';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import '../notes/note_editor.dart';
@@ -11,6 +12,8 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import '../sources/source_errors.dart';
 import 'reader_preferences_store.dart';
+import 'reader_volume_sequence.dart';
+import 'reader_volume_preparation.dart';
 import '../notes/note_previews.dart' show notePageIndex;
 
 class ReaderLauncher {
@@ -18,6 +21,7 @@ class ReaderLauncher {
     required this.catalog,
     required this.annotationStore,
     required this.openDocument,
+    this.openVolumeDocument,
     this.preferences,
     this.attachments,
   });
@@ -26,6 +30,8 @@ class ReaderLauncher {
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final Future<ComicDocument> Function(DocumentId) openDocument;
+  final Future<ComicDocument> Function(DocumentId, CancellationToken)?
+  openVolumeDocument;
   Future<void> open(
     BuildContext context,
     DocumentId id, {
@@ -36,65 +42,275 @@ class ReaderLauncher {
     bool lookupOnly = false,
   }) async {
     bool active() => context.mounted && (isCurrent?.call() ?? true);
-    final entry = catalog.entries.where((e) => e.document.id == id).firstOrNull;
+    final entry = _entry(id);
     if (entry == null) {
       if (active() && (targetPageId != null || targetAnnotation != null)) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('这则摘录对应的漫画不在当前资料库中。已保存的摘录仍可在 Eagle 查看。'),
-          ),
-        );
+        _message(context, '这则摘录对应的漫画不在当前资料库中。已保存的摘录仍可在 Eagle 查看。');
       }
       return;
     }
-    var recordProgress = !lookupOnly;
-    final siblings =
-        catalog.entries.where((e) => e.series.id == entry.series.id).toList()
-          ..sort((a, b) {
-            final order = a.publication.sortOrder.compareTo(
-              b.publication.sortOrder,
-            );
-            if (order != 0) return order;
-            final number = (a.publication.number ?? 1 << 30).compareTo(
-              b.publication.number ?? 1 << 30,
-            );
-            if (number != 0) return number;
-            final created = a.document.createdAt.compareTo(
-              b.document.createdAt,
-            );
-            return created != 0
-                ? created
-                : a.document.id.value.compareTo(b.document.id.value);
-          });
-    // Alternate files of the same publication are not another volume.
-    final seen = <PublicationId>{};
-    siblings.removeWhere(
-      (e) =>
-          (e.publication.id == entry.publication.id && e.document.id != id) ||
-          !seen.add(e.publication.id),
-    );
-    final index = siblings.indexWhere((e) => e.document.id == id);
-    DocumentId? nextDocument;
-    void updatePreferences(VoidCallback save) {
+    _ReaderVolume? volume;
+    CancellationController? pending;
+    var switching = false;
+    String? loadingLabel;
+    final remembered = <PublicationId, DocumentId>{};
+    final failed = <PublicationId>{};
+    var loading = true;
+    onLoading?.call(true);
+    void finishLoading() {
+      if (!loading) return;
+      loading = false;
+      onLoading?.call(false);
+    }
+
+    bool onReader(BuildContext readerContext) =>
+        readerContext.mounted &&
+        active() &&
+        ModalRoute.of(readerContext)?.isCurrent == true;
+
+    Future<void> switchVolume(
+      BuildContext readerContext,
+      StateSetter refresh, {
+      required _ReaderVolume current,
+      ReaderVolumeTarget? target,
+      List<ReaderVolumeTarget> unordered = const [],
+      String pickerTitle = '选择下一卷版本',
+    }) async {
+      if (switching ||
+          !identical(volume, current) ||
+          !onReader(readerContext)) {
+        return;
+      }
+      switching = true;
+      _ReaderVolume? prepared;
+      var committed = false;
       try {
-        save();
-      } catch (_) {
-        if (active()) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(const SnackBar(content: Text('阅读设置未能保存，请检查本机存储权限。')));
+        final selection = target == null
+            ? await _chooseVolume(readerContext, unordered)
+            : null;
+        target ??= selection;
+        if (target == null ||
+            !readerContext.mounted ||
+            !onReader(readerContext)) {
+          return;
+        }
+        final publication = target.publication.id;
+        var candidate =
+            failed.contains(publication) && target.candidates.length > 1
+            ? null
+            : target.preferred(
+                current.entry,
+                remembered: remembered[publication],
+              );
+        final explicitlySelected = candidate == null;
+        candidate ??= await _chooseVersion(readerContext, target, pickerTitle);
+        if (candidate == null ||
+            !readerContext.mounted ||
+            !onReader(readerContext)) {
+          return;
+        }
+        final latest = _entry(candidate.document.id);
+        if (latest == null) {
+          _message(readerContext, '该文件已不在当前书库，可重新选择卷册。');
+          return;
+        }
+        if (latest.document.id == current.entry.document.id) return;
+        final start = latest.progress?.completed == true
+            ? await _restartChoice(readerContext, readerVolumeTitle(latest))
+            : false;
+        if (start == null ||
+            !readerContext.mounted ||
+            !onReader(readerContext)) {
+          return;
+        }
+        final editor = current.editorKey.currentState;
+        if (editor != null) {
+          if (editor.isSaving) return;
+          final choice = await _draftChoice(readerContext);
+          if (choice == null ||
+              !readerContext.mounted ||
+              !onReader(readerContext)) {
+            return;
+          }
+          if (choice == _SwitchDraft.save && !await editor.save()) return;
+          if (!readerContext.mounted || !onReader(readerContext)) return;
+        }
+        final operation = pending = CancellationController();
+        final title = readerVolumeTitle(latest);
+        final decodeWidth = (MediaQuery.sizeOf(readerContext).width * 2)
+            .round()
+            .clamp(1024, 4096);
+        refresh(() => loadingLabel = '正在打开 $title…');
+        try {
+          prepared = await _prepareVolume(
+            latest,
+            active: () =>
+                onReader(readerContext) && !operation.token.isCancelled,
+            recordProgress: current.recordProgress,
+            restart: start,
+            cancellation: operation.token,
+            decodeWidth: decodeWidth,
+          );
+        } catch (error) {
+          if (readerContext.mounted &&
+              onReader(readerContext) &&
+              !operation.token.isCancelled) {
+            failed.add(publication);
+            _message(readerContext, _readerMessage(error));
+          }
+          return;
+        }
+        if (operation.token.isCancelled ||
+            !readerContext.mounted ||
+            !onReader(readerContext)) {
+          return;
+        }
+        if (explicitlySelected) remembered[publication] = latest.document.id;
+        failed.remove(publication);
+        refresh(() {
+          volume = prepared;
+          committed = true;
+          loadingLabel = null;
+          pending = null;
+        });
+      } finally {
+        if (!committed) await prepared?.closeIfUnhanded();
+        switching = false;
+        pending = null;
+        if (readerContext.mounted &&
+            loadingLabel != null &&
+            ModalRoute.of(readerContext)?.isActive == true) {
+          refresh(() => loadingLabel = null);
         }
       }
     }
 
+    try {
+      volume = await _prepareVolume(
+        entry,
+        active: active,
+        recordProgress: !lookupOnly,
+        targetAnnotation: targetAnnotation,
+        targetPageId: targetPageId,
+        onOpened: finishLoading,
+      );
+      if (!context.mounted || !active()) return;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => StatefulBuilder(
+            builder: (readerContext, refresh) {
+              final current = volume!;
+              final sequence = ReaderVolumeSequence(
+                catalog.entries,
+                current.entry,
+              );
+              final previous = sequence.previous;
+              final next = sequence.next;
+              String label(ReaderVolumeTarget target) {
+                final candidate = target.preferred(
+                  current.entry,
+                  remembered: remembered[target.publication.id],
+                );
+                if (candidate != null &&
+                    !failed.contains(target.publication.id)) {
+                  return readerVolumeTitle(candidate);
+                }
+                if (target.candidates.length == 1) {
+                  return readerVolumeTitle(target.candidates.single);
+                }
+                return '${target.title} · 选择版本';
+              }
+
+              current.handedToReader = true;
+              return _readerScreen(
+                readerContext,
+                current,
+                previousTitle: previous == null ? null : label(previous),
+                nextTitle: next == null ? null : label(next),
+                nextWarning: switch (next?.gap) {
+                  (first: final first, last: final last) when first == last =>
+                    '当前未登记第 $first 卷',
+                  (first: final first, last: final last) =>
+                    '当前未登记第 $first–$last 卷',
+                  null => null,
+                },
+                onPrevious: previous == null
+                    ? null
+                    : () => unawaited(
+                        switchVolume(
+                          readerContext,
+                          refresh,
+                          current: current,
+                          target: previous,
+                          pickerTitle: '选择上一卷版本',
+                        ),
+                      ),
+                onNext: next == null
+                    ? null
+                    : () => unawaited(
+                        switchVolume(
+                          readerContext,
+                          refresh,
+                          current: current,
+                          target: next,
+                        ),
+                      ),
+                onChoose: sequence.unordered.isEmpty
+                    ? null
+                    : () => unawaited(
+                        switchVolume(
+                          readerContext,
+                          refresh,
+                          current: current,
+                          unordered: sequence.unordered,
+                          pickerTitle: '选择卷册版本',
+                        ),
+                      ),
+                loadingLabel: loadingLabel,
+                onCancel: pending == null || pending!.token.isCancelled
+                    ? null
+                    : () {
+                        pending?.cancel();
+                        refresh(() => loadingLabel = '正在取消换卷…');
+                      },
+              );
+            },
+          ),
+        ),
+      );
+    } catch (error) {
+      if (context.mounted && active()) _message(context, _readerMessage(error));
+    } finally {
+      pending?.cancel();
+      finishLoading();
+      await volume?.closeIfUnhanded();
+    }
+  }
+
+  LibraryEntry? _entry(DocumentId id) =>
+      catalog.entries.where((entry) => entry.document.id == id).firstOrNull;
+
+  Future<_ReaderVolume> _prepareVolume(
+    LibraryEntry entry, {
+    required bool Function() active,
+    required bool recordProgress,
+    Annotation? targetAnnotation,
+    PageId? targetPageId,
+    VoidCallback? onOpened,
+    bool restart = false,
+    CancellationToken? cancellation,
+    int? decodeWidth,
+  }) async {
+    final id = entry.document.id;
     ComicDocument? document;
-    var handedToReader = false;
-    var loading = true;
-    onLoading?.call(true);
-    void finishLoading() {
-      if (loading) {
-        loading = false;
-        onLoading?.call(false);
+    void ensureActive() {
+      cancellation?.throwIfCancelled();
+      if (!active()) {
+        throw const SourceException(
+          kind: SourceErrorKind.cancelled,
+          message: 'Reader is no longer active',
+          retryable: false,
+        );
       }
     }
 
@@ -105,17 +321,19 @@ class ReaderLauncher {
                   targetAnnotation.pageId != targetPageId))) {
         throw const ReaderSourceUnavailable('摘录的文档或页面标识不匹配，未打开其他页面。');
       }
-      document = await openDocument(id);
-      finishLoading();
-      if (!active()) return;
-      if (document.id != entry.document.id) {
-        throw StateError('Opened document identity does not match Catalog');
+      document = cancellation != null && openVolumeDocument != null
+          ? await openVolumeDocument!(id, cancellation)
+          : await openDocument(id);
+      onOpened?.call();
+      ensureActive();
+      if (document.id != id || document.pageCount == 0) {
+        throw const ReaderSourceUnavailable('打开的文件与书库记录不一致，或文件没有可阅读页面。');
       }
       var capturedFingerprint = targetAnnotation?.source?.fingerprint;
       final attachmentStore = attachments;
       if (targetAnnotation != null && attachmentStore != null) {
         var attachment = await attachmentStore.inspect(targetAnnotation);
-        if (!active()) return;
+        ensureActive();
         if (attachment.state == NoteAttachmentState.anchorMismatch) {
           await attachmentStore.migrateLegacyPage(
             targetAnnotation,
@@ -124,7 +342,7 @@ class ReaderLauncher {
           );
           attachment = await attachmentStore.inspect(targetAnnotation);
         }
-        if (!active()) return;
+        ensureActive();
         if (attachment.state == NoteAttachmentState.anchorMismatch) {
           throw const ReaderSourceUnavailable('笔记附件与原始出处不一致，未跳转。请先在笔记工作区检查出处。');
         }
@@ -147,8 +365,6 @@ class ReaderLauncher {
           '笔记来自其他文件版本，当前原作与收藏时的版本不一致，未跳转。已保存的摘录仍可在笔记工作区查看和导出。',
         );
       }
-      catalog.saveDocumentPages(entry.document.id, document.documentPages);
-      if (!context.mounted) return;
       final stableIndex = document.documentPages.indexWhere(
         (p) => p.id == entry.progress?.pageId,
       );
@@ -165,15 +381,31 @@ class ReaderLauncher {
         throw const ReaderSourceUnavailable('摘录对应的稳定页面已不可用，未跳到其他页。请检查原文件版本。');
       }
       final targetIndex = legacyTargetIndex ?? stableTargetIndex;
-      final page =
-          (targetIndex ??
-                  (targetAnnotation != null
-                      ? notePageIndex(document, targetAnnotation)
-                      : stableIndex >= 0
-                      ? stableIndex
-                      : entry.progress?.pageIndex ?? 0))
-              .clamp(0, document.pageCount - 1)
-              .toInt();
+      final page = restart
+          ? 0
+          : (targetIndex ??
+                    (targetAnnotation != null
+                        ? notePageIndex(document, targetAnnotation)
+                        : stableIndex >= 0
+                        ? stableIndex
+                        : entry.progress?.pageIndex ?? 0))
+                .clamp(0, document.pageCount - 1)
+                .toInt();
+      final readerPreferences =
+          preferences?.forSeries(entry.series.id.value) ??
+          const ReaderPreferences();
+      if (decodeWidth != null) {
+        final bytes = await prepareVolumeFirstScreen(
+          document,
+          page: page,
+          preferences: readerPreferences,
+          decodeWidth: decodeWidth,
+          cancellation: cancellation!,
+        );
+        ensureActive();
+        document = PreparedVolumeDocument(document, bytes);
+      }
+      catalog.saveDocumentPages(id, document.documentPages);
       final opened = document;
       final storedAnnotations = annotationStore.forDocument(
         entry.document.id.value,
@@ -199,152 +431,250 @@ class ReaderLauncher {
           // on a later open without making the document itself unavailable.
           annotations.add(annotation);
         }
-        if (!active()) return;
+        ensureActive();
       }
       final sourceAnnotation = targetAnnotation == null
           ? null
           : annotations.where((n) => n.id == targetAnnotation.id).firstOrNull ??
                 targetAnnotation;
-      if (entry.progress case final progress?
-          when progress.pageId == null && recordProgress) {
-        catalog.updateProgress(
-          DocumentProgress(
-            documentId: progress.documentId,
-            pageId: document.pageAt(page).id,
-            pageIndex: page,
-            updatedAt: progress.updatedAt,
-            completed: progress.completed,
-          ),
-        );
-      }
-      final editorKey = GlobalKey<NoteComposerState>();
-      Future<void> saveAnnotation(Annotation note) =>
-          _saveAnnotation(entry, note, opened);
-      void saveProgress(int pageIndex, {bool? completed}) {
-        if (!recordProgress) return;
-        catalog.updateProgress(
-          DocumentProgress(
-            documentId: entry.document.id,
-            pageId: opened.pageAt(pageIndex).id,
-            pageIndex: pageIndex,
-            updatedAt: DateTime.now().toUtc(),
-            completed: completed ?? pageIndex == opened.pageCount - 1,
-          ),
-        );
-      }
-
-      if (!context.mounted) return;
-      nextDocument = await Navigator.of(context).push<DocumentId>(
-        MaterialPageRoute<DocumentId>(
-          builder: (readerContext) {
-            handedToReader = true;
-            return ComicReaderScreen(
-              document: opened,
-              preferences:
-                  preferences?.forSeries(entry.series.id.value) ??
-                  const ReaderPreferences(),
-              onPreferencesChanged: preferences == null
-                  ? null
-                  : (value) => updatePreferences(
-                      () => preferences!.save(entry.series.id.value, value),
-                    ),
-              onSetDefaults: preferences == null
-                  ? null
-                  : (value) => updatePreferences(
-                      () => preferences!.setDefaults(value),
-                    ),
-              onResetPreferences: preferences == null
-                  ? null
-                  : () {
-                      updatePreferences(
-                        () => preferences!.reset(entry.series.id.value),
-                      );
-                      return preferences!.defaults;
-                    },
-              onPreviousVolume: index <= 0
-                  ? null
-                  : () => Navigator.pop(
-                      readerContext,
-                      siblings[index - 1].document.id,
-                    ),
-              onNextVolume: index >= siblings.length - 1
-                  ? null
-                  : () => Navigator.pop(
-                      readerContext,
-                      siblings[index + 1].document.id,
-                    ),
-              title: entry.series.title,
-              subtitle: entry.publication.title,
-              initialPage: page,
-              sourceAnnotation: sourceAnnotation,
-              lookupOnly: lookupOnly,
-              onContinueReading: (pageIndex) {
-                recordProgress = true;
-                saveProgress(pageIndex);
-              },
-              annotations: annotations,
-              createAnnotation: (pageIndex, pageId, region, kind) =>
-                  _createAnnotation(
-                    entry,
-                    pageIndex,
-                    pageId,
-                    region,
-                    kind,
-                    opened.fingerprint,
-                  ),
-              onSaveAnnotation: saveAnnotation,
-              confirmDiscardAnnotation: () async =>
-                  await editorKey.currentState?.confirmDiscard() ?? true,
-              annotationEditorBuilder: (context, note, onCancel, onSaved) =>
-                  NoteComposer(
-                    key: editorKey,
-                    note: note,
-                    onSave: saveAnnotation,
-                    onCancel: onCancel,
-                    onSaved: onSaved,
-                    recentTags: annotationStore.recentTags(),
-                    source:
-                        '${entry.series.title} · ${entry.publication.title} · 第 ${note.pageIndex! + 1} 页',
-                    preview: note.kind == AnnotationKind.bookmark
-                        ? null
-                        : _AnnotationPreview(note: note, document: opened),
-                  ),
-              onProgressChanged: (pageIndex, completed) =>
-                  saveProgress(pageIndex, completed: completed),
-            );
-          },
-        ),
+      final result = _ReaderVolume(
+        entry: entry,
+        document: opened,
+        page: page,
+        recordProgress: recordProgress,
+        annotations: annotations,
+        sourceAnnotation: sourceAnnotation,
       );
-    } catch (error) {
-      if (context.mounted && active()) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              error is ReaderSourceUnavailable
-                  ? error.message
-                  : sourceMessage(error),
-            ),
-          ),
-        );
-      }
+      document = null;
+      return result;
     } finally {
-      finishLoading();
-      if (!handedToReader && document != null) {
-        try {
-          await document.close();
-        } catch (_) {}
-      }
-    }
-    if (nextDocument != null && context.mounted && active()) {
-      await open(
-        context,
-        nextDocument,
-        isCurrent: isCurrent,
-        onLoading: onLoading,
-        lookupOnly: !recordProgress,
-      );
+      if (document != null) await _closeDocument(document);
     }
   }
+
+  ComicReaderScreen _readerScreen(
+    BuildContext context,
+    _ReaderVolume volume, {
+    String? previousTitle,
+    String? nextTitle,
+    String? nextWarning,
+    VoidCallback? onPrevious,
+    VoidCallback? onNext,
+    VoidCallback? onChoose,
+    String? loadingLabel,
+    VoidCallback? onCancel,
+  }) {
+    final entry = volume.entry;
+    final opened = volume.document;
+    final seriesId = entry.series.id.value;
+    void updatePreferences(VoidCallback save) {
+      try {
+        save();
+      } catch (_) {
+        if (context.mounted) _message(context, '阅读设置未能保存，请检查本机存储权限。');
+      }
+    }
+
+    Future<void> saveAnnotation(Annotation note) =>
+        _saveAnnotation(entry, note, opened);
+    void saveProgress(int page, {bool? completed}) {
+      if (!volume.recordProgress ||
+          !context.mounted ||
+          ModalRoute.of(context)?.isActive != true) {
+        return;
+      }
+      catalog.updateProgress(
+        DocumentProgress(
+          documentId: entry.document.id,
+          pageId: opened.pageAt(page).id,
+          pageIndex: page,
+          updatedAt: DateTime.now().toUtc(),
+          completed: completed ?? page == opened.pageCount - 1,
+        ),
+      );
+    }
+
+    return ComicReaderScreen(
+      key: ValueKey(entry.document.id),
+      document: opened,
+      preferences:
+          preferences?.forSeries(seriesId) ?? const ReaderPreferences(),
+      onPreferencesChanged: preferences == null
+          ? null
+          : (value) =>
+                updatePreferences(() => preferences!.save(seriesId, value)),
+      onSetDefaults: preferences == null
+          ? null
+          : (value) => updatePreferences(() => preferences!.setDefaults(value)),
+      onResetPreferences: preferences == null
+          ? null
+          : () {
+              updatePreferences(() => preferences!.reset(seriesId));
+              return preferences!.defaults;
+            },
+      onPreviousVolume: onPrevious,
+      previousVolumeTitle: previousTitle,
+      onNextVolume: onNext,
+      nextVolumeTitle: nextTitle,
+      nextVolumeWarning: nextWarning,
+      onChooseVolume: onChoose,
+      showVolumeEnd: true,
+      volumeLoadingLabel: loadingLabel,
+      onCancelVolume: onCancel,
+      title: entry.series.title,
+      subtitle: entry.publication.title,
+      initialPage: volume.page,
+      sourceAnnotation: volume.sourceAnnotation,
+      lookupOnly: !volume.recordProgress,
+      onContinueReading: (page) {
+        volume.recordProgress = true;
+        saveProgress(page);
+      },
+      annotations: volume.annotations,
+      createAnnotation: (page, pageId, region, kind) => _createAnnotation(
+        entry,
+        page,
+        pageId,
+        region,
+        kind,
+        opened.fingerprint,
+      ),
+      onSaveAnnotation: saveAnnotation,
+      confirmDiscardAnnotation: () async =>
+          await volume.editorKey.currentState?.confirmDiscard() ?? true,
+      annotationEditorBuilder: (context, note, onCancel, onSaved) => NoteComposer(
+        key: volume.editorKey,
+        note: note,
+        onSave: saveAnnotation,
+        onCancel: onCancel,
+        onSaved: onSaved,
+        recentTags: annotationStore.recentTags(),
+        source:
+            '${entry.series.title} · ${entry.publication.title} · 第 ${note.pageIndex! + 1} 页',
+        preview: note.kind == AnnotationKind.bookmark
+            ? null
+            : _AnnotationPreview(note: note, document: opened),
+      ),
+      onProgressChanged: (page, completed) =>
+          saveProgress(page, completed: completed),
+    );
+  }
+
+  Future<ReaderVolumeTarget?> _chooseVolume(
+    BuildContext context,
+    List<ReaderVolumeTarget> volumes,
+  ) => showDialog<ReaderVolumeTarget>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: const Text('选择卷册'),
+      children: [
+        for (final volume in volumes)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, volume),
+            child: Text(volume.title),
+          ),
+        SimpleDialogOption(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消换卷'),
+        ),
+      ],
+    ),
+  );
+
+  Future<LibraryEntry?> _chooseVersion(
+    BuildContext context,
+    ReaderVolumeTarget target,
+    String title,
+  ) => showDialog<LibraryEntry>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: Text(title),
+      children: [
+        for (final entry in target.candidates)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, entry),
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(readerVolumeTitle(entry)),
+              subtitle: Text(_versionDetails(entry)),
+            ),
+          ),
+        SimpleDialogOption(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消换卷'),
+        ),
+      ],
+    ),
+  );
+
+  static String _versionDetails(LibraryEntry entry) => [
+    entry.document.title ?? entry.publication.title,
+    entry.document.format.name.toUpperCase(),
+    switch (entry.replica) {
+      null => '读取位置待确认',
+      final replica
+          when replica.availability != DocumentAvailability.available =>
+        '当前副本暂不可用',
+      final replica when replica.kind == DocumentReplicaKind.remote => '远程副本',
+      _ => '本地副本',
+    },
+  ].join(' · ');
+
+  Future<_SwitchDraft?> _draftChoice(BuildContext context) =>
+      showDialog<_SwitchDraft>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('切换卷册前处理笔记'),
+          content: const Text('放弃草稿会在目标卷成功打开后生效。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消换卷'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, _SwitchDraft.discard),
+              child: const Text('放弃并继续'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, _SwitchDraft.save),
+              child: const Text('保存后继续'),
+            ),
+          ],
+        ),
+      );
+
+  Future<bool?> _restartChoice(BuildContext context, String title) =>
+      showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('$title 已读完'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消换卷'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('从上次位置打开'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('重新阅读'),
+            ),
+          ],
+        ),
+      );
+
+  static void _message(BuildContext context, String text) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  static String _readerMessage(Object error) => switch (error) {
+    ReaderSourceUnavailable() => error.message,
+    ComicDocumentFingerprintMismatch() => sourceMessage(error),
+    ComicDocumentException() => '页面读取或显示失败，文件可能已损坏。请重试或选择其他文件。',
+    _ => sourceMessage(error),
+  };
 
   Annotation _createAnnotation(
     LibraryEntry entry,
@@ -420,6 +750,40 @@ class ReaderLauncher {
         await service.save(saved);
       },
     );
+  }
+}
+
+enum _SwitchDraft { save, discard }
+
+class _ReaderVolume {
+  _ReaderVolume({
+    required this.entry,
+    required this.document,
+    required this.page,
+    required this.recordProgress,
+    required this.annotations,
+    required this.sourceAnnotation,
+  });
+
+  final LibraryEntry entry;
+  final ComicDocument document;
+  final int page;
+  final List<Annotation> annotations;
+  final Annotation? sourceAnnotation;
+  final editorKey = GlobalKey<NoteComposerState>();
+  bool recordProgress;
+  bool handedToReader = false;
+
+  Future<void> closeIfUnhanded() async {
+    if (!handedToReader) await _closeDocument(document);
+  }
+}
+
+Future<void> _closeDocument(ComicDocument document) async {
+  try {
+    await document.close();
+  } catch (_) {
+    // Closing a rejected volume must not interrupt the current reader.
   }
 }
 

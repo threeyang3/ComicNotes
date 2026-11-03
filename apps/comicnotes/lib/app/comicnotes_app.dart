@@ -28,6 +28,7 @@ class ComicNotesApp extends StatefulWidget {
     this.selectCbzPath,
     this.importCbz,
     this.openDocument,
+    this.openVolumeDocument,
     this.accounts,
     this.sources,
     this.offline,
@@ -44,6 +45,8 @@ class ComicNotesApp extends StatefulWidget {
   final Future<ImportedComicDocument> Function(String, String, DocumentId)?
   importCbz;
   final Future<ComicDocument> Function(DocumentId)? openDocument;
+  final Future<ComicDocument> Function(DocumentId, CancellationToken)?
+  openVolumeDocument;
   final SourcesController? sources;
   final OfflineCoordinator? offline;
   final RemotePreparationController? preparations;
@@ -105,7 +108,13 @@ class _ComicNotesAppState extends State<ComicNotesApp> {
     super.dispose();
   }
 
-  Future<ComicDocument> _open(DocumentId id) {
+  Future<ComicDocument> _open(
+    DocumentId id, {
+    CancellationToken? cancellation,
+  }) {
+    if (cancellation != null && widget.openVolumeDocument != null) {
+      return widget.openVolumeDocument!(id, cancellation);
+    }
     if (widget.openDocument != null) return widget.openDocument!(id);
     final store = MemoryDocumentStore(
       documents: widget.catalog.entries.map((e) => e.document),
@@ -119,7 +128,7 @@ class _ComicNotesAppState extends State<ComicNotesApp> {
       replicas: store,
       pageMaps: widget.catalog,
       sources: SourceRegistry([const LocalStorageSource()]),
-    ).execute(id);
+    ).execute(id, cancellation: cancellation);
   }
 
   @override
@@ -142,6 +151,7 @@ class _ComicNotesAppState extends State<ComicNotesApp> {
           selectCbzPath: widget.selectCbzPath,
           importCbz: widget.importCbz,
           openDocument: _open,
+          openVolumeDocument: (id, token) => _open(id, cancellation: token),
           sources: widget.sources,
           offline: widget.offline,
           preparations: widget.preparations,
