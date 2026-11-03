@@ -527,8 +527,10 @@ private final class ManjianGlassView: NSView {
         }
         popup.target = self
         popup.action = #selector(choosePopup(_:))
+        stack.addArrangedSubview(popup)
+        // AppKit requires a common ancestor before activating this constraint.
         popup.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        view = popup
+        continue
       } else if kind == "label" {
         let field = NSTextField(labelWithString: label)
         field.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)

@@ -72,7 +72,7 @@ void main() {
     },
   );
 
-  testWidgets('native menu retains labels, selection and disabled states', (
+  testWidgets('native controls retain symbols, selection and disabled states', (
     tester,
   ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -116,6 +116,26 @@ void main() {
                     ),
                   ],
                 ),
+                IconButton(
+                  tooltip: '查看整页',
+                  onPressed: () {},
+                  icon: const Icon(CupertinoIcons.viewfinder),
+                ),
+                IconButton(
+                  tooltip: '收藏画面',
+                  onPressed: () {},
+                  icon: const Icon(CupertinoIcons.photo_on_rectangle),
+                ),
+                IconButton(
+                  tooltip: '整页笔记',
+                  onPressed: () {},
+                  icon: const Icon(CupertinoIcons.doc_text),
+                ),
+                IconButton(
+                  tooltip: '沉浸阅读',
+                  onPressed: () {},
+                  icon: const Icon(CupertinoIcons.eye),
+                ),
               ],
             ),
           ),
@@ -125,8 +145,18 @@ void main() {
     await tester.pump();
     final view = tester.widget<AppKitView>(find.byType(AppKitView));
     final params = view.creationParams! as Map;
-    expect((params['items'] as List).single['symbol'], 'arrow.up.arrow.down');
-    final options = (params['items'] as List).single['options'] as List;
+    final items = params['items'] as List;
+    expect(
+      [for (final item in items) item['symbol']],
+      [
+        'arrow.up.arrow.down',
+        'viewfinder',
+        'photo.on.rectangle',
+        'doc.text',
+        'eye',
+      ],
+    );
+    final options = items.first['options'] as List;
     expect(options[0]['label'], '书名');
     expect(options[0]['checked'], true);
     expect(options[1]['enabled'], false);

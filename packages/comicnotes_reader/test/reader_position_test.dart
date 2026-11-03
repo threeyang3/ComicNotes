@@ -6,6 +6,7 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
@@ -58,6 +59,61 @@ void main() {
       _sourcePointAtCenter(tester, document.bytes.first).dy,
       closeTo(before.dy, .05),
       reason: 'Returning to continuous layout must not reset to the page top.',
+    );
+    expect(progress, [(0, false)]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('immersive reading hides controls and preserves the page point', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final document = _Document([(90, 350), (90, 180)]);
+    final progress = <(int, bool)>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: document,
+          preferences: const ReaderPreferences(layout: 'continuous'),
+          onProgressChanged: (page, completed) =>
+              progress.add((page, completed)),
+        ),
+      ),
+    );
+    await _settleImages(tester);
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+    final image = _paintedImage(tester, document.bytes.first);
+    final point = image.localToGlobal(Offset(0, image.size.height * .76));
+    scroll.position.jumpTo(
+      scroll.position.pixels + point.dy - _viewCenter(tester).dy,
+    );
+    await _settleImages(tester);
+    final before = _sourcePointAtCenter(tester, document.bytes.first);
+
+    await tester.tap(find.byTooltip('沉浸阅读'));
+    await _settleImages(tester);
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.byTooltip('下一页'), findsNothing);
+    expect(
+      _sourcePointAtCenter(tester, document.bytes.first).dy,
+      closeTo(before.dy, .04),
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settleImages(tester);
+    expect(find.byTooltip('沉浸阅读'), findsOneWidget);
+    expect(find.byTooltip('下一页'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await _settleImages(tester);
+    expect(find.byType(AppBar), findsNothing);
+    await tester.tap(find.byTooltip('显示工具栏'));
+    await _settleImages(tester);
+    expect(find.byType(AppBar), findsOneWidget);
+    expect(find.byTooltip('下一页'), findsOneWidget);
+    expect(
+      _sourcePointAtCenter(tester, document.bytes.first).dy,
+      closeTo(before.dy, .04),
     );
     expect(progress, [(0, false)]);
     expect(tester.takeException(), isNull);

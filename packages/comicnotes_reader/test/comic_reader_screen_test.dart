@@ -806,11 +806,11 @@ void main() {
       );
       expect(shade.color.a, closeTo(.5, .01));
       expect(positions, isEmpty);
-      await tester.tap(find.text('专注阅读'));
+      await tester.tap(find.text('沉浸阅读'));
       await tester.pumpAndSettle();
       expect(find.byTooltip('下一页'), findsNothing);
-      expect(find.text('显示工具栏'), findsOneWidget);
-      await tester.tap(find.text('显示工具栏'));
+      expect(find.byTooltip('显示工具栏'), findsOneWidget);
+      await tester.tap(find.byTooltip('显示工具栏'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('下一页'));
       await tester.pumpAndSettle();

@@ -733,12 +733,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         'value': _brightness,
       },
       {'label': '仅调整阅读画面，不改变系统亮度。'},
-      {'type': 'button', 'id': 'focus', 'label': _focusMode ? '显示工具栏' : '专注阅读'},
+      {'type': 'button', 'id': 'focus', 'label': _focusMode ? '显示工具栏' : '沉浸阅读'},
       if (widget.onSetDefaults != null)
         {'type': 'button', 'id': 'defaults', 'label': '将当前设置设为全局默认'},
       if (widget.onResetPreferences != null)
         {'type': 'button', 'id': 'reset', 'label': '本系列恢复全局默认'},
-      {'label': 'G 页面与笔记 · ＋ / － 缩放 · 0 重置 · F 专注模式'},
+      {'label': 'G 页面与笔记 · ＋ / － 缩放 · 0 重置 · F 沉浸阅读'},
     ];
     panel = CNNativePanel(
       title: '阅读工具',
@@ -756,7 +756,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         } else if (id == 'defaults') {
           widget.onSetDefaults?.call(_preferences);
         } else if (id == 'focus') {
-          setState(() => _focusMode = !_focusMode);
+          _setFocusMode(!_focusMode);
+          await panel.close();
+          return;
         } else {
           final preferences = id == 'reset'
               ? widget.onResetPreferences!()
@@ -947,14 +949,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                       const SizedBox(height: 16),
                       TextButton.icon(
                         onPressed: () {
-                          setState(() => _focusMode = !_focusMode);
+                          _setFocusMode(!_focusMode);
                           Navigator.pop(context);
                         },
-                        icon: const Icon(
-                          CupertinoIcons.arrow_up_left_arrow_down_right,
-                          size: 16,
-                        ),
-                        label: Text(_focusMode ? '显示工具栏' : '专注阅读'),
+                        icon: const Icon(CupertinoIcons.eye, size: 16),
+                        label: Text(_focusMode ? '显示工具栏' : '沉浸阅读'),
                       ),
                       if (widget.onSetDefaults != null)
                         TextButton(
@@ -981,7 +980,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                       const Divider(),
                       const Text('''G  页面与笔记
 ＋ / －  缩放    0  重置
-F  专注模式    Esc  恢复工具栏
+F  沉浸阅读    Esc  恢复工具栏
 方向键 / PgUp / PgDn  翻页
 双击画面放大，再双击恢复
 触控板双指滑动翻页，捏合缩放
@@ -1213,6 +1212,16 @@ F  专注模式    Esc  恢复工具栏
       _positionForPage(_page) == _displayCount - 1 &&
       (!_currentPageIsWide || _splitHalf == 1);
 
+  void _setFocusMode(bool active) {
+    if (active == _focusMode) return;
+    _preservePosition();
+    setState(() {
+      _focusMode = active;
+      _scrubPage = null;
+    });
+    _focusNode.requestFocus();
+  }
+
   void _handleKey(KeyEvent event) {
     final focused = FocusManager.instance.primaryFocus?.context;
     if (focused?.widget is EditableText ||
@@ -1230,17 +1239,15 @@ F  专注模式    Esc  恢复工具栏
         if (!_volumeBusy) unawaited(_openNavigator());
         return;
       case LogicalKeyboardKey.keyF:
-        setState(() => _focusMode = !_focusMode);
+        if (!_volumeBusy) _setFocusMode(!_focusMode);
         return;
       case LogicalKeyboardKey.escape:
         if (_volumeBusy) {
           widget.onCancelVolume?.call();
           return;
         }
-        setState(() {
-          _focusMode = false;
-          _annotationMode = false;
-        });
+        _setFocusMode(false);
+        if (_annotationMode) setState(() => _annotationMode = false);
         return;
       case LogicalKeyboardKey.equal:
       case LogicalKeyboardKey.numpadAdd:
@@ -1324,6 +1331,7 @@ F  专注模式    Esc  恢复工具栏
           appBar: _focusMode
               ? null
               : CNGlassAppBar(
+                  leadingBackground: false,
                   child: AppBar(
                     leading: BackButton(onPressed: _closeReader),
                     backgroundColor: Colors.transparent,
@@ -1534,6 +1542,13 @@ F  专注模式    Esc  恢复工具栏
                         icon: const Icon(
                           CupertinoIcons.arrow_up_left_arrow_down_right,
                         ),
+                      ),
+                      IconButton(
+                        tooltip: '沉浸阅读',
+                        onPressed: _volumeBusy
+                            ? null
+                            : () => _setFocusMode(true),
+                        icon: const Icon(CupertinoIcons.eye),
                       ),
                       if (widget.createAnnotation != null) ...[
                         IconButton(
@@ -1767,16 +1782,10 @@ F  专注模式    Esc  恢复工具栏
                   Positioned(
                     top: 12,
                     right: 12,
-                    child: FilledButton.tonalIcon(
-                      onPressed: () => setState(() => _focusMode = false),
-                      icon: const Icon(
-                        CupertinoIcons.arrow_down_right_arrow_up_left,
-                        size: 15,
-                      ),
-                      label: const Text(
-                        '显示工具栏',
-                        style: TextStyle(fontSize: 12),
-                      ),
+                    child: IconButton.filledTonal(
+                      tooltip: '显示工具栏',
+                      onPressed: () => _setFocusMode(false),
+                      icon: const Icon(CupertinoIcons.eye_slash, size: 17),
                     ),
                   ),
                 if (widget.volumeLoadingLabel case final label?)
