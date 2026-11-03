@@ -116,6 +116,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   void initState() {
     super.initState();
     _applyPreferences(widget.preferences);
+    if (_volumeBusy) _pageCache.setReadAheadPaused(true);
     _pageCache.focus(_pagesFor(_page));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _lookupOnly) return;
@@ -129,8 +130,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   @override
   void didUpdateWidget(covariant ComicReaderScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.volumeLoadingLabel == null && _volumeBusy) {
-      _focusNode.requestFocus();
+    if ((oldWidget.volumeLoadingLabel != null) != _volumeBusy) {
+      _pageCache.setReadAheadPaused(_leavingReader || _volumeBusy);
+      if (_volumeBusy) _focusNode.requestFocus();
     }
   }
 
@@ -144,6 +146,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   Annotation? _draft;
   bool _savingCapture = false;
   bool _allowClose = false;
+  bool _leavingReader = false;
   bool _continuousLastImageReady = false;
   bool get _volumeBusy => widget.volumeLoadingLabel != null;
   bool get _canChangeVolume => !_volumeBusy && !_savingCapture;
@@ -257,6 +260,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       return;
     }
     if (!mounted) return;
+    _pauseReadAheadForExit();
     setState(() => _allowClose = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -266,6 +270,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         Navigator.of(context).pop();
       }
     });
+  }
+
+  void _pauseReadAheadForExit() {
+    _leavingReader = true;
+    _pageCache.setReadAheadPaused(true);
   }
 
   Widget _withAnnotationEditor(Widget reader) {
@@ -1299,8 +1308,9 @@ F  专注模式    Esc  恢复工具栏
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
           unawaited(_closeReader());
-        } else if (_volumeBusy) {
-          widget.onCancelVolume?.call();
+        } else {
+          _pauseReadAheadForExit();
+          if (_volumeBusy) widget.onCancelVolume?.call();
         }
       },
       child: KeyboardListener(
@@ -2304,7 +2314,7 @@ F  专注模式    Esc  恢复工具栏
   }
 
   static int _cacheWidth(BuildContext context) =>
-      (MediaQuery.sizeOf(context).width * 2).round().clamp(1024, 4096);
+      readerPageDecodeWidth(MediaQuery.sizeOf(context).width);
 }
 
 enum ReaderFit {

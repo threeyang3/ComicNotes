@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:comicnotes/features/reader/reader_launcher.dart';
@@ -11,9 +10,11 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -28,34 +29,48 @@ const colors = [
 // Run explicitly with a generated fixture directory. See the performance doc.
 const fixtures = String.fromEnvironment('READER_PERF_FIXTURES');
 
+const surface = Size(1000, 720);
+const revision = String.fromEnvironment('READER_PERF_REVISION');
+const trials = int.fromEnvironment('READER_PERF_TRIALS', defaultValue: 3);
+
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  final binding = _ReaderPerformanceBinding();
   testWidgets(
     'measure the macOS reader raster path',
     (tester) async {
       expect(fixtures, isNotEmpty, reason: 'Set READER_PERF_FIXTURES.');
-      await tester.binding.setSurfaceSize(const Size(1000, 720));
+      expect(trials, greaterThan(0));
+      await binding.setSurfaceSize(surface);
       final results = <Map<String, Object?>>[];
-      for (final scenario in ['local', 'latency', 'long']) {
-        final id = DocumentId('perf-$scenario');
+      for (final scenario in ['local', 'latency', 'long', 'volumes']) {
         final series = Series(
           id: SeriesId('series-$scenario'),
           title: scenario,
         );
+        final ids = [
+          DocumentId('perf-$scenario'),
+          if (scenario == 'volumes') ...[
+            const DocumentId('perf-volume2'),
+            const DocumentId('perf-volume3'),
+          ],
+        ];
         final catalog = MemoryLibraryCatalog([
-          LibraryEntry(
-            series: series,
-            publication: Publication(
-              id: PublicationId('volume-$scenario'),
-              seriesId: series.id,
-              title: scenario,
+          for (final (index, id) in ids.indexed)
+            LibraryEntry(
+              series: series,
+              publication: Publication(
+                id: PublicationId('volume-${id.value}'),
+                seriesId: series.id,
+                title: '第 ${index + 1} 卷',
+                number: index + 1,
+                sortOrder: index + 1,
+              ),
+              document: Document(
+                id: id,
+                format: DocumentFormat.cbz,
+                pageCount: scenario == 'long' ? 4 : 12,
+              ),
             ),
-            document: Document(
-              id: id,
-              format: DocumentFormat.cbz,
-              pageCount: scenario == 'long' ? 4 : 12,
-            ),
-          ),
         ]);
         final preferences = ReaderPreferencesStore();
         if (scenario == 'long') {
@@ -64,62 +79,95 @@ void main() {
           );
         }
         final boundary = GlobalKey();
-        _ReadProbe? source;
-        int? openedUs;
+        final layoutSize = ValueNotifier(surface);
+        final documents = <_DocumentProbe>[];
+        Completer<void>? nextGate;
+        var breakNext = false;
+        var gateNextPageOne = false;
         var clock = Stopwatch();
         final launcher = ReaderLauncher(
           catalog: catalog,
           annotationStore: MemoryAnnotationStore(),
           preferences: preferences,
           openDocument: (id) async {
-            source = _ReadProbe(
-              await LocalFileDataSource.open(
-                '$fixtures/${scenario == 'long' ? 'long' : 'hd'}.cbz',
-              ),
+            final index = ids.indexOf(id);
+            final filename = breakNext
+                ? 'broken'
+                : scenario == 'long'
+                ? 'long'
+                : switch (index) {
+                    1 => 'volume2',
+                    2 => 'volume3',
+                    _ => 'hd',
+                  };
+            breakNext = false;
+            final source = _ReadProbe(
+              await LocalFileDataSource.open('$fixtures/$filename.cbz'),
               Duration(milliseconds: scenario == 'latency' ? 35 : 0),
             );
             final document = await CbzDocument.openSource(
-              source!,
+              source,
               id: id,
               pageMap: catalog.pagesForDocument(id),
             );
-            openedUs = clock.elapsedMicroseconds;
-            return document;
+            final measured = _DocumentProbe(
+              document,
+              source,
+              openedUs: clock.elapsedMicroseconds,
+              gate: nextGate,
+              gatedPage: gateNextPageOne ? 1 : 0,
+            );
+            nextGate = null;
+            gateNextPageOne = false;
+            documents.add(measured);
+            return measured;
           },
         );
         await tester.pumpWidget(
           RepaintBoundary(
             key: boundary,
             child: MaterialApp(
+              builder: (context, child) => ValueListenableBuilder(
+                valueListenable: layoutSize,
+                child: child,
+                builder: (context, size, child) => MediaQuery(
+                  data: MediaQuery.of(context).copyWith(size: size),
+                  child: child!,
+                ),
+              ),
               home: Scaffold(
                 body: Builder(
-                  builder: (context) {
-                    return Center(
-                      child: TextButton(
-                        onPressed: () => unawaited(launcher.open(context, id)),
-                        child: const Text('Open performance fixture'),
-                      ),
-                    );
-                  },
+                  builder: (context) => Center(
+                    child: TextButton(
+                      onPressed: () =>
+                          unawaited(launcher.open(context, ids.first)),
+                      child: const Text('Open performance fixture'),
+                    ),
+                  ),
                 ),
               ),
             ),
           ),
         );
         await tester.pumpAndSettle();
-        for (var trial = 0; trial < (scenario == 'long' ? 2 : 3); trial++) {
-          final prior = catalog.entries.single.progress;
-          if (prior != null) {
-            final pages = catalog.pagesForDocument(id);
-            catalog.updateProgress(
-              DocumentProgress(
-                documentId: id,
-                pageId: pages.first.id,
-                pageIndex: 0,
-                updatedAt: DateTime.now(),
-              ),
-            );
+        for (var trial = 1; trial <= trials; trial++) {
+          // Keep earlier session results and cache entries while resetting the
+          // in-memory library's reading position for this repeat.
+          for (final entry in catalog.entries) {
+            final pages = catalog.pagesForDocument(entry.document.id);
+            if (entry.progress != null && pages.isNotEmpty) {
+              catalog.updateProgress(
+                DocumentProgress(
+                  documentId: entry.document.id,
+                  pageId: pages.first.id,
+                  pageIndex: 0,
+                  updatedAt: DateTime.now(),
+                ),
+              );
+            }
           }
+          final physicalSize = tester.view.physicalSize;
+          final codecStart = binding.codecRequests.length;
           final rssBefore = ProcessInfo.currentRss;
           var peak = rssBefore;
           void sample() {
@@ -132,11 +180,18 @@ void main() {
             (_) => sample(),
           );
           try {
+            final oldReadGate = scenario == 'volumes'
+                ? Completer<void>()
+                : null;
+            nextGate = oldReadGate;
+            gateNextPageOne = oldReadGate != null;
             clock = Stopwatch()..start();
             await tester.tap(find.text('Open performance fixture'));
             final first = await _visible(tester, boundary, colors[0], clock);
-            final readsAtFirst = source!.reads;
-            final bytesAtFirst = source!.bytes;
+            final original = documents.last;
+            final readsAtFirst = original.source.reads;
+            final bytesAtFirst = original.source.bytes;
+            final codecsAtFirst = binding.codecRequests.length - codecStart;
             final readerContext = tester.element(
               find.byType(ComicReaderScreen),
             );
@@ -145,8 +200,39 @@ void main() {
               readerContext,
             );
             await tester.pumpAndSettle();
-            final actionTimes = <int>[];
+            final actions = <Map<String, Object?>>[];
+            Completer<void>? closeGate;
             if (scenario == 'long') {
+              for (final width in [
+                1001.0,
+                1002.0,
+                1003.0,
+                1004.0,
+                1005.0,
+                1006.0,
+                1040.0,
+              ]) {
+                final before = binding.codecRequests.length;
+                clock = Stopwatch()..start();
+                layoutSize.value = Size(width, surface.height);
+                await binding.setSurfaceSize(layoutSize.value);
+                final elapsed = await _visible(
+                  tester,
+                  boundary,
+                  colors[0],
+                  clock,
+                );
+                await tester.pumpAndSettle();
+                actions.add({
+                  'action': 'resize',
+                  'width': width,
+                  'rasterUs': elapsed,
+                  'codecStarts': binding.codecRequests.length - before,
+                });
+              }
+              layoutSize.value = surface;
+              await binding.setSurfaceSize(surface);
+              await _visible(tester, boundary, colors[0], Stopwatch()..start());
               final center = tester.getCenter(
                 find.byKey(const ValueKey('reader-trackpad')),
               );
@@ -157,77 +243,397 @@ void main() {
                   scrollDelta: const Offset(0, 3100),
                 ),
               );
-              actionTimes.add(
-                await _visible(tester, boundary, colors[1], clock),
+              actions.add({
+                'action': 'scroll',
+                'rasterUs': await _visible(tester, boundary, colors[1], clock),
+              });
+              await tester.tap(find.byTooltip('阅读布局'));
+              await tester.pumpAndSettle();
+              clock = Stopwatch()..start();
+              await tester.tap(find.text('水平翻页'));
+              await _waitUntil(
+                tester,
+                () => find.byType(PageView).evaluate().isNotEmpty,
+                'horizontal layout',
+              );
+              await tester.tap(find.byTooltip('阅读布局'));
+              await tester.pumpAndSettle();
+              await tester.tap(find.text('连续滚动'));
+              final elapsed = await _visible(
+                tester,
+                boundary,
+                colors[1],
+                clock,
+                ready: () => find.byType(PageView).evaluate().isEmpty,
+              );
+              actions.add({'action': 'layoutRoundTrip', 'rasterUs': elapsed});
+              clock = Stopwatch()..start();
+              await tester.sendKeyEvent(
+                LogicalKeyboardKey.equal,
+                physicalKey: PhysicalKeyboardKey.equal,
+              );
+              actions.add({
+                'action': 'zoom',
+                'rasterUs': await _visible(
+                  tester,
+                  boundary,
+                  colors[1],
+                  clock,
+                  ready: () =>
+                      tester
+                          .widget<InteractiveViewer>(
+                            find.byType(InteractiveViewer),
+                          )
+                          .transformationController!
+                          .value
+                          .getMaxScaleOnAxis() >
+                      1,
+                ),
+              });
+            } else if (scenario == 'volumes') {
+              await _waitUntil(
+                tester,
+                () => original.readStarts.contains(1),
+                'old speculative read',
+              );
+              final targetGate = Completer<void>();
+              nextGate = targetGate;
+              clock = await _startSwitch(tester);
+              await _waitUntil(
+                tester,
+                () =>
+                    documents.length == 2 &&
+                    documents.last.readStarts.contains(0),
+                'target first page',
+              );
+              final before = original.readStarts.length;
+              final codecsBefore = binding.codecRequests.length;
+              oldReadGate!.complete();
+              await Future<void>.delayed(const Duration(milliseconds: 180));
+              final oldPageStarts = original.readStarts.skip(before).toList();
+              targetGate.complete();
+              final elapsed = await _visible(
+                tester,
+                boundary,
+                colors[1],
+                clock,
+                document: ids[1],
+              );
+              actions.add({
+                'action': 'switchWithControlledHold',
+                'rasterUs': elapsed,
+                'oldPageStartsWhileTargetHeld': oldPageStarts,
+                'targetFirstPageReads': documents.last.readStarts
+                    .where((page) => page == 0)
+                    .length,
+                'codecStartsAfterRelease':
+                    binding.codecRequests.length - codecsBefore,
+              });
+              await _waitUntil(
+                tester,
+                () => original.source.closed,
+                'old source close',
+              );
+              final current = documents.last;
+              breakNext = true;
+              clock = await _startSwitch(tester);
+              await _waitUntil(
+                tester,
+                () => documents.length == 3 && documents.last.source.closed,
+                'bad target close',
+              );
+              actions.add({
+                'action': 'failedSwitch',
+                'retainedRasterUs': await _visible(
+                  tester,
+                  boundary,
+                  colors[1],
+                  clock,
+                  document: ids[1],
+                ),
+              });
+              final cancelGate = Completer<void>();
+              nextGate = cancelGate;
+              clock = await _startSwitch(tester);
+              await _waitUntil(
+                tester,
+                () =>
+                    documents.length == 4 &&
+                    documents.last.readStarts.contains(0),
+                'canceled target first page',
+              );
+              await tester.tap(find.text('取消换卷'));
+              cancelGate.complete();
+              await _waitUntil(
+                tester,
+                () => documents.last.source.closed,
+                'canceled source close',
+              );
+              actions.add({
+                'action': 'canceledSwitch',
+                'retainedRasterUs': await _visible(
+                  tester,
+                  boundary,
+                  colors[1],
+                  clock,
+                  document: ids[1],
+                ),
+              });
+              closeGate = Completer<void>();
+              nextGate = closeGate;
+              gateNextPageOne = true;
+              final codecBeforeSwitch = binding.codecRequests.length;
+              clock = await _startSwitch(tester);
+              final finalElapsed = await _visible(
+                tester,
+                boundary,
+                colors[2],
+                clock,
+                document: ids[2],
+              );
+              actions.add({
+                'action': 'switch',
+                'rasterUs': finalElapsed,
+                'targetFirstPageReads': documents.last.readStarts
+                    .where((page) => page == 0)
+                    .length,
+                'codecStarts': binding.codecRequests.length - codecBeforeSwitch,
+              });
+              await _waitUntil(
+                tester,
+                () => current.source.closed,
+                'second volume source close',
+              );
+              await _waitUntil(
+                tester,
+                () => documents.last.readStarts.contains(1),
+                'exit speculative read',
               );
             } else {
-              for (var page = 1; page <= 5; page++) {
+              for (var page = 1; page <= 4; page++) {
+                final state = original.readState(page);
                 clock = Stopwatch()..start();
                 await tester.tap(find.byTooltip('下一页'));
-                actionTimes.add(
-                  await _visible(tester, boundary, colors[page], clock),
-                );
+                actions.add({
+                  'action': 'turn',
+                  'target': page,
+                  'readStateAtAction': state,
+                  'rasterUs': await _visible(
+                    tester,
+                    boundary,
+                    colors[page],
+                    clock,
+                  ),
+                });
               }
+              final state = original.readState(11);
+              clock = Stopwatch()..start();
+              await tester.sendKeyEvent(
+                LogicalKeyboardKey.end,
+                physicalKey: PhysicalKeyboardKey.end,
+              );
+              actions.add({
+                'action': 'jump',
+                'target': 11,
+                'readStateAtAction': state,
+                'rasterUs': await _visible(tester, boundary, colors[5], clock),
+              });
             }
             await tester.pumpAndSettle();
             final rssStable = ProcessInfo.currentRss;
             sample();
-            final closeStartReads = source!.reads;
+            final current = documents.last;
+            final closeStartReads = current.source.reads;
+            final closeStartPages = current.readStarts.length;
+            final closeClock = Stopwatch()..start();
             await tester.pageBack();
+            closeGate?.complete();
+            await _waitUntil(
+              tester,
+              () => current.source.closed,
+              'reader close',
+            );
+            final closeElapsed = closeClock.elapsedMicroseconds;
             await tester.pumpAndSettle();
             await Future<void>.delayed(const Duration(seconds: 1));
+            final visited = documents.toList();
             final row = <String, Object?>{
               'scenario': scenario,
-              'trial': trial + 1,
+              'trial': trial,
               'windowWidth': windowSize.width,
               'windowHeight': windowSize.height,
               'devicePixelRatio': devicePixelRatio,
-              'openIndexedUs': openedUs,
+              'physicalViewWidth': physicalSize.width,
+              'physicalViewHeight': physicalSize.height,
+              'openIndexedUs': original.openedUs,
               'firstRasterUs': first,
-              'actionRasterUs': actionTimes,
+              'codecStartsAtFirst': codecsAtFirst,
+              'actions': actions,
               'readsAtFirst': readsAtFirst,
               'bytesAtFirst': bytesAtFirst,
-              'readsTotal': source!.reads,
-              'bytesTotal': source!.bytes,
-              'afterCloseReadStarts': source!.reads - closeStartReads,
-              'sourceClosed': source!.closed,
+              'codecRequests': binding.codecRequests.skip(codecStart).toList(),
+              'documents': visited
+                  .map((document) => document.toJson())
+                  .toList(),
+              'afterCloseRangeReadStarts':
+                  current.source.reads - closeStartReads,
+              'afterClosePageReadStarts': current.readStarts
+                  .skip(closeStartPages)
+                  .toList(),
+              'closeToSourceReleasedUs': closeElapsed,
               'rssBeforeBytes': rssBefore,
               'sampledPeakRssBytes': peak,
               'stableRssBytes': rssStable,
               'rssOneSecondAfterCloseBytes': ProcessInfo.currentRss,
-              'imageCacheBytesAfterClose':
-                  PaintingBinding.instance.imageCache.currentSizeBytes,
+              'imageCacheBytesAfterClose': binding.imageCache.currentSizeBytes,
+              'liveImagesAfterClose': binding.imageCache.liveImageCount,
             };
             results.add(row);
             debugPrint('READER_PERF ${jsonEncode(row)}');
-            expect(source!.closed, isTrue);
+            expect(visited.every((doc) => doc.source.closes == 1), isTrue);
             expect(find.byType(ComicReaderScreen), findsNothing);
+            documents.clear();
           } finally {
             sampler.cancel();
           }
         }
+        await tester.pumpWidget(const SizedBox());
+        layoutSize.dispose();
       }
-      await File(
-        '$fixtures/reader-perf-results-$pid.json',
-      ).writeAsString(jsonEncode(results));
-      await tester.pumpWidget(const SizedBox());
+      await File('$fixtures/reader-perf-results-$pid.json').writeAsString(
+        jsonEncode({
+          'revision': revision,
+          'profile': kProfileMode,
+          'os': Platform.operatingSystemVersion,
+          'samples': results,
+        }),
+      );
     },
     timeout: const Timeout(Duration(minutes: 5)),
   );
+}
+
+Future<Stopwatch> _startSwitch(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('切换卷册'));
+  await tester.pumpAndSettle();
+  final clock = Stopwatch()..start();
+  await tester.tap(find.textContaining(RegExp(r'^下一卷：')));
+  return clock;
+}
+
+Future<void> _waitUntil(
+  WidgetTester tester,
+  bool Function() ready,
+  String label,
+) async {
+  final clock = Stopwatch()..start();
+  while (!ready() && clock.elapsed < const Duration(seconds: 10)) {
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+  expect(ready(), isTrue, reason: 'Timed out waiting for $label');
+}
+
+class _ReaderPerformanceBinding extends IntegrationTestWidgetsFlutterBinding {
+  final codecRequests = <Map<String, int?>>[];
+
+  @override
+  Future<ui.Codec> instantiateImageCodecWithSize(
+    ui.ImmutableBuffer buffer, {
+    ui.TargetImageSizeCallback? getTargetSize,
+  }) => super.instantiateImageCodecWithSize(
+    buffer,
+    getTargetSize: (width, height) {
+      final target =
+          getTargetSize?.call(width, height) ?? const ui.TargetImageSize();
+      codecRequests.add({
+        'sourceWidth': width,
+        'sourceHeight': height,
+        'targetWidth': target.width,
+        'targetHeight': target.height,
+      });
+      return target;
+    },
+  );
+}
+
+class _DocumentProbe extends ComicDocument implements ComicPresentation {
+  _DocumentProbe(
+    this.inner,
+    this.source, {
+    required this.openedUs,
+    required this.gate,
+    required this.gatedPage,
+  });
+
+  final ComicDocument inner;
+  final _ReadProbe source;
+  final int openedUs;
+  final Completer<void>? gate;
+  final int gatedPage;
+  final readStarts = <int>[];
+  final completedPages = <int>{};
+
+  String readState(int index) => completedPages.contains(index)
+      ? 'read-complete'
+      : readStarts.contains(index)
+      ? 'in-flight'
+      : 'not-started';
+
+  Map<String, Object?> toJson() => {
+    'id': id.value,
+    'pageReadStarts': readStarts,
+    'rangeReadStarts': source.reads,
+    'rangeBytes': source.bytes,
+    'sourceCloses': source.closes,
+  };
+
+  @override
+  DocumentId get id => inner.id;
+  @override
+  String get fingerprint => inner.fingerprint;
+  @override
+  List<ComicPage> get pages => inner.pages;
+  @override
+  List<DocumentPage> get documentPages => inner.documentPages;
+  @override
+  bool get rightToLeft => inner.prefersRightToLeft;
+  @override
+  Future<Uint8List> readCover() => inner.coverBytes();
+  @override
+  Future<Uint8List> readPage(int index) async {
+    readStarts.add(index);
+    if (index == gatedPage) await gate?.future;
+    final bytes = await inner.readPage(index);
+    completedPages.add(index);
+    return bytes;
+  }
+
+  @override
+  FutureOr<void> close() => inner.close();
 }
 
 Future<int> _visible(
   WidgetTester tester,
   GlobalKey boundary,
   (int, int, int) expected,
-  Stopwatch clock,
-) async {
+  Stopwatch clock, {
+  DocumentId? document,
+  bool Function()? ready,
+}) async {
   final viewport = find.byKey(const ValueKey('reader-trackpad'));
   (int, int, int)? lastPixel;
   var sampleCount = 0;
   while (clock.elapsed < const Duration(seconds: 10)) {
     await tester.pump(const Duration(milliseconds: 16));
-    if (viewport.evaluate().length != 1) continue;
+    if (viewport.evaluate().length != 1 || ready?.call() == false) continue;
+    if (document != null &&
+        tester
+                .widget<ComicReaderScreen>(find.byType(ComicReaderScreen))
+                .document
+                .id !=
+            document) {
+      continue;
+    }
     final render =
         boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     final center = render.globalToLocal(tester.getCenter(viewport));
@@ -266,7 +672,8 @@ class _ReadProbe implements CancellableRandomAccessDataSource {
   final Duration delay;
   int reads = 0;
   int bytes = 0;
-  bool closed = false;
+  int closes = 0;
+  bool get closed => closes != 0;
   @override
   String get identifier => source.identifier;
   @override
@@ -299,6 +706,6 @@ class _ReadProbe implements CancellableRandomAccessDataSource {
   @override
   Future<void> close() async {
     await source.close();
-    closed = true;
+    closes++;
   }
 }

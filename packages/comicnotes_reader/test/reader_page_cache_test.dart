@@ -26,6 +26,10 @@ void main() {
       await cache.get(10);
       await cache.get(11);
       expect(reads, [10, 11, 12]);
+      cache.setReadAheadPaused(true);
+      cache.setReadAheadPaused(false);
+      await flush();
+      expect(reads, [10, 11, 12]);
       cache.focus([11]);
       await flush();
       expect(reads, contains(12));
@@ -80,6 +84,55 @@ void main() {
     expect(reads, [0, 1, 50, 51, 52, 53, 54, 55, 56, 49, 48]);
     cache.dispose();
   });
+
+  test(
+    'pausing read-ahead preserves foreground and resumes the latest queue',
+    () async {
+      final reads = <int>[];
+      final firstSpeculation = Completer<Uint8List>();
+      final latestSpeculation = Completer<Uint8List>();
+      final cache = ReaderPageCache(
+        pageCount: 20,
+        maxBytes: 4,
+        ahead: 2,
+        behind: 1,
+        readPage: (page) async {
+          reads.add(page);
+          return switch (page) {
+            1 => firstSpeculation.future,
+            9 => latestSpeculation.future,
+            _ => Uint8List.fromList([page]),
+          };
+        },
+      );
+      cache.focus([0]);
+      await flush();
+      expect(reads, [0, 1]);
+
+      cache.setReadAheadPaused(true);
+      cache.focus([10], backwards: true);
+      expect(await cache.get(10), [10]);
+      firstSpeculation.complete(Uint8List.fromList([1]));
+      await flush();
+      expect(reads, [0, 1, 10]);
+
+      cache.setReadAheadPaused(false);
+      await flush();
+      expect(reads, [0, 1, 10, 9]);
+      // Resume while oversized speculation from a previous focus is in flight.
+      cache.setReadAheadPaused(true);
+      cache.focus([15]);
+      expect(await cache.get(15), [15]);
+      cache.setReadAheadPaused(false);
+      await flush();
+      expect(reads, [0, 1, 10, 9, 15]);
+      latestSpeculation.complete(Uint8List.fromList([9, 9, 9, 9, 9]));
+      await flush();
+      expect(reads, [0, 1, 10, 9, 15, 16, 17, 14]);
+      expect(cache.cachedBytes, 4);
+      cache.dispose();
+    },
+  );
 
   test('single-flight and byte-bounded LRU', () async {
     final reads = <int>[];
