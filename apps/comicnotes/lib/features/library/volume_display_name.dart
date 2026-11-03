@@ -3,6 +3,9 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 
 import 'import_title.dart';
 
+int? confirmedVolumeNumber(Publication publication) =>
+    publication.type == PublicationType.volume ? publication.number : null;
+
 int? volumeNumber(LibraryEntry entry) =>
     entry.publication.number ??
     (entry.publication.type == PublicationType.volume &&

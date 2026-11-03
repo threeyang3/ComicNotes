@@ -11,7 +11,9 @@ import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes/features/discovery/comic_discovery.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/discovery/series_metadata.dart';
+import 'package:comicnotes/features/discovery/series_metadata_panel.dart';
 import 'package:comicnotes/features/library/import_title.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
 import 'remote_fixture.dart';
 
 SourceEntry file(String id, String name) => SourceEntry(
@@ -103,6 +105,71 @@ void main() {
     model.dispose();
 
     db.dispose();
+  });
+  testWidgets('publication reference displays only the saved metadata', (
+    tester,
+  ) async {
+    const seriesId = SeriesId('publication-reference');
+    catalog.add(
+      LibraryEntry(
+        series: Series(id: seriesId, title: 'Series'),
+        publication: const Publication(
+          id: PublicationId('publication'),
+          seriesId: seriesId,
+          title: 'Volume 1',
+        ),
+        document: Document(
+          id: const DocumentId('file'),
+          format: DocumentFormat.cbz,
+          pageCount: 1,
+        ),
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              SeriesPublicationStatus(
+                model: model,
+                seriesId: seriesId.value,
+                showUnknown: true,
+              ),
+              SeriesPublicationReferenceDetails(
+                model: model,
+                seriesId: seriesId.value,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.text('暂无出版参考'), findsOneWidget);
+    expect(find.text('出版资料来源 · Bangumi'), findsNothing);
+
+    store.applyMetadata(seriesId.value, {'id': 1});
+    model.changed();
+    await tester.pump();
+    expect(find.text('暂无出版参考'), findsOneWidget);
+
+    store.applyMetadata(seriesId.value, {
+      'id': 1,
+      'publicationStatus': 'ongoing',
+      'latestVerifiedVolume': 12,
+    });
+    db.execute('UPDATE series_metadata SET updated_at=? WHERE series_id=?', [
+      DateTime(2026, 11, 3, 14, 5).toUtc().toIso8601String(),
+      seriesId.value,
+    ]);
+    model.changed();
+    await tester.pump();
+    expect(find.text('连载中 · 更新至 12 卷'), findsOneWidget);
+    expect(find.text('出版资料来源 · Bangumi'), findsOneWidget);
+    expect(find.text('记录时间 · 2026-11-03 14:05'), findsOneWidget);
+    expect(find.text('出版资料未注明版别'), findsOneWidget);
+    expect(metadata.searches, 0);
+    expect(remote.opens, 0);
+    expect(remote.reads, 0);
   });
   test(
     'distinct editions of a volume coexist while duplicate editions need review',

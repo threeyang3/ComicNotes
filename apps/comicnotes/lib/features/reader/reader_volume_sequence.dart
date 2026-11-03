@@ -3,6 +3,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 
 import '../library/document_edition_editor.dart' show fileEdition;
 import '../library/import_title.dart' show ImportTitle;
+import '../library/volume_display_name.dart' show confirmedVolumeNumber;
 
 /// Volume ordering and version selection are separate from opening a replica.
 class ReaderVolumeSequence {
@@ -122,15 +123,12 @@ String readerVolumeTitle(LibraryEntry entry) {
 }
 
 String _volumeTitle(Publication publication) {
-  final number = _confirmedNumber(publication);
+  final number = confirmedVolumeNumber(publication);
   return number == null ? publication.title : ImportTitle.volumeLabel(number);
 }
 
-int? _confirmedNumber(Publication publication) =>
-    publication.type == PublicationType.volume ? publication.number : null;
-
 (int?, PublicationId?) _volumeKey(LibraryEntry entry) {
-  final number = _confirmedNumber(entry.publication);
+  final number = confirmedVolumeNumber(entry.publication);
   return (number, number == null ? entry.publication.id : null);
 }
 
@@ -153,14 +151,14 @@ class _VolumeGroup {
   final Publication publication;
   final List<LibraryEntry> candidates;
   final int? position;
-  int? get number => _confirmedNumber(publication);
+  int? get number => confirmedVolumeNumber(publication);
 
   ReaderVolumeTarget target({({int first, int last})? gap}) =>
       ReaderVolumeTarget._(publication, candidates, gap);
 }
 
 int? _readingPosition(List<LibraryEntry> entries) {
-  final number = _confirmedNumber(entries.first.publication);
+  final number = confirmedVolumeNumber(entries.first.publication);
   final explicit = {
     for (final entry in entries)
       if (entry.publication.sortOrder != 0 &&

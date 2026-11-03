@@ -8,20 +8,17 @@ import '../discovery/comic_discovery.dart';
 import '../discovery/series_metadata_panel.dart';
 import '../settings/app_preferences.dart';
 import 'series_cover.dart';
-import 'volume_display_name.dart';
 
 class SeriesDetailHeader extends StatelessWidget {
   const SeriesDetailHeader({
     super.key,
     required this.summary,
-    this.discovery,
     this.onContinue,
     this.wantToRead = false,
     this.onToggleWantToRead,
   });
 
   final SeriesSummary summary;
-  final ComicDiscovery? discovery;
   final VoidCallback? onContinue;
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
@@ -30,12 +27,6 @@ class SeriesDetailHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final secondary = TextStyle(fontSize: 12, color: palette.textSecondary);
-    final lastRead = summary.lastRead;
-    final progress = lastRead?.progress;
-    final localProgress = lastRead == null || progress == null
-        ? '本机 · ${summary.publicationCount} 卷 · ${summary.unreadCount} 卷未读'
-        : '本机 · ${volumeDisplayName(lastRead)} · '
-              '第 ${progress.pageIndex + 1} / ${lastRead.document.pageCount} 页';
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 440;
@@ -51,13 +42,6 @@ class SeriesDetailHeader extends StatelessWidget {
                 color: palette.textPrimary,
               ),
             ),
-            if (discovery case final model?) ...[
-              const SizedBox(height: 6),
-              SeriesPublicationStatus(
-                model: model,
-                seriesId: summary.series.id.value,
-              ),
-            ],
             const SizedBox(height: 10),
             Wrap(
               spacing: 12,
@@ -87,7 +71,6 @@ class SeriesDetailHeader extends StatelessWidget {
                       ],
                     ),
                   ),
-                Text(localProgress, style: secondary),
               ],
             ),
           ],

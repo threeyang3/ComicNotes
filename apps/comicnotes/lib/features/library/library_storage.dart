@@ -25,13 +25,16 @@ class LibraryStorage {
             replica.sourceId != const SourceId('local')) {
           continue;
         }
-        if (complete.contains(replica.id) &&
-            replica.availability == DocumentAvailability.available) {
+        final available =
+            replica.availability == DocumentAvailability.available;
+        if (complete.contains(replica.id) && available) {
           downloaded.add(entry.document.id);
+          availableLocal.add(entry.document.id);
         }
         if (!downloadReplicas.contains(replica.id) &&
             !replica.id.value.startsWith('offline-')) {
           imported.add(entry.document.id);
+          if (available) availableLocal.add(entry.document.id);
         }
       }
     }
@@ -39,4 +42,7 @@ class LibraryStorage {
 
   final downloaded = <DocumentId>{};
   final imported = <DocumentId>{};
+
+  /// Files with a local replica recorded as available, deduplicated by file.
+  final availableLocal = <DocumentId>{};
 }

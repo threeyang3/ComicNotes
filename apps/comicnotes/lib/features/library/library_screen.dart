@@ -6,6 +6,8 @@ import '../discovery/comic_discovery.dart';
 import '../discovery/bangumi_account.dart';
 import '../discovery/bangumi_account_dialog.dart';
 import 'series_detail_header.dart';
+import 'series_resource_overview.dart';
+import 'series_resource_overview_panel.dart';
 import 'shelf_grid.dart';
 import 'series_cover.dart';
 import 'resizable_sidebar.dart';
@@ -766,14 +768,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  SeriesSummary _seriesForView(SeriesSummary original) {
-    final current =
-        _catalog.seriesSummaries
-            .where((s) => s.series.id == original.series.id)
-            .firstOrNull ??
-        original;
+  SeriesSummary _seriesForView(SeriesSummary current, LibraryStorage storage) {
     if (!_storageShelf) return current;
-    final storage = _storage;
     final entries = filterLibraryEntries(
       current.documents,
       _filter,
@@ -814,8 +810,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   _storageRevision,
                 ]),
                 builder: (context, _) {
-                  final currentSummary = _seriesForView(summary);
-                  final storage = _storage;
+                  final fullSummary =
+                      _catalog.seriesSummaries
+                          .where(
+                            (series) => series.series.id == summary.series.id,
+                          )
+                          .firstOrNull ??
+                      summary;
+                  final storage = LibraryStorage(
+                    fullSummary.documents,
+                    offline: widget.offline,
+                  );
+                  final currentSummary = _seriesForView(fullSummary, storage);
                   return _SeriesDetailScreen(
                     wantToRead: _catalog.wantToReadSeriesIds.contains(
                       summary.series.id,
@@ -836,6 +842,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     sort: _volumeSort,
                     onSort: (value) => refresh(() => _volumeSort = value),
                     summary: currentSummary,
+                    resourceOverview: SeriesResourceOverview(
+                      fullSummary.documents,
+                      availableLocalDocuments: storage.availableLocal,
+                    ),
                     onEdit: () async {
                       final current = _catalog.seriesSummaries
                           .firstWhere((s) => s.series.id == summary.series.id)
@@ -1966,6 +1976,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     this.covers,
     this.offline,
     required this.summary,
+    required this.resourceOverview,
     required this.sort,
     required this.onSort,
     required this.onOpen,
@@ -1987,6 +1998,7 @@ class _SeriesDetailScreen extends StatelessWidget {
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
   final SeriesSummary summary;
+  final SeriesResourceOverview resourceOverview;
   final _VolumeSort sort;
   final ValueChanged<_VolumeSort> onSort;
   final VoidCallback onEdit;
@@ -2049,12 +2061,22 @@ class _SeriesDetailScreen extends StatelessWidget {
                 final compact = width < 650;
                 final railWidth = (width * .25).clamp(152.0, 208.0);
                 final header = SliverToBoxAdapter(
-                  child: SeriesDetailHeader(
-                    wantToRead: wantToRead,
-                    onToggleWantToRead: onToggleWantToRead,
-                    summary: summary,
-                    discovery: discovery,
-                    onContinue: onContinue,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SeriesDetailHeader(
+                        wantToRead: wantToRead,
+                        onToggleWantToRead: onToggleWantToRead,
+                        summary: summary,
+                        onContinue: onContinue,
+                      ),
+                      SeriesResourceOverviewPanel(
+                        key: ValueKey(summary.series.id),
+                        overview: resourceOverview,
+                        discovery: discovery,
+                        seriesId: summary.series.id.value,
+                      ),
+                    ],
                   ),
                 );
                 final coverRail = SeriesDetailCoverRail(
@@ -2222,7 +2244,7 @@ class _SeriesDetailScreen extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Text(
-                '${summary.publicationCount}',
+                '${summary.documents.length} 个文件',
                 style: TextStyle(fontSize: 12, color: palette.textSecondary),
               ),
               const Spacer(),
