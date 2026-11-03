@@ -165,6 +165,50 @@ class SeriesPublicationStatus extends StatelessWidget {
     super.key,
     required this.model,
     required this.seriesId,
+    this.showUnknown = false,
+  });
+
+  final ComicDiscovery model;
+  final String seriesId;
+  final bool showUnknown;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: model,
+    builder: (context, _) {
+      final data = model.store.metadata(seriesId);
+      if (!showUnknown) {
+        if (data == null) return const SizedBox.shrink();
+        if (!data.containsKey('publicationStatus')) {
+          return TextButton(
+            onPressed: model.busy
+                ? null
+                : () => model.refreshMetadata(seriesId),
+            style: TextButton.styleFrom(
+              padding: EdgeInsets.zero,
+              minimumSize: const Size(0, 28),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text('刷新在线资料以查看出版状态'),
+          );
+        }
+      }
+      final label = data == null ? null : SeriesMetadata(data).publicationLabel;
+      return Text(
+        label ?? (showUnknown ? '暂无出版参考' : '出版状态未收录'),
+        style: CNTypography.bodySecondary.copyWith(
+          color: CNPalette.of(context).textSecondary,
+        ),
+      );
+    },
+  );
+}
+
+class SeriesPublicationReferenceDetails extends StatelessWidget {
+  const SeriesPublicationReferenceDetails({
+    super.key,
+    required this.model,
+    required this.seriesId,
   });
 
   final ComicDiscovery model;
@@ -174,24 +218,24 @@ class SeriesPublicationStatus extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: model,
     builder: (context, _) {
-      final data = model.store.metadata(seriesId);
-      if (data == null) return const SizedBox.shrink();
-      if (!data.containsKey('publicationStatus')) {
-        return TextButton(
-          onPressed: model.busy ? null : () => model.refreshMetadata(seriesId),
-          style: TextButton.styleFrom(
-            padding: EdgeInsets.zero,
-            minimumSize: const Size(0, 28),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-          child: const Text('刷新在线资料以查看出版状态'),
-        );
-      }
-      return Text(
-        SeriesMetadata(data).publicationLabel ?? '出版状态未收录',
-        style: CNTypography.bodySecondary.copyWith(
-          color: CNPalette.of(context).textSecondary,
-        ),
+      final record = model.store.metadataRecord(seriesId);
+      if (record == null) return const SizedBox.shrink();
+      final time = DateTime.tryParse(record.recordedAt)?.toLocal();
+      final style = CNTypography.bodySecondary.copyWith(
+        color: CNPalette.of(context).textSecondary,
+      );
+      return Wrap(
+        spacing: 12,
+        runSpacing: 4,
+        children: [
+          Text('出版资料来源 · Bangumi', style: style),
+          if (time != null)
+            Text(
+              '记录时间 · ${time.toIso8601String().substring(0, 16).replaceFirst('T', ' ')}',
+              style: style,
+            ),
+          Text('出版资料未注明版别', style: style),
+        ],
       );
     },
   );

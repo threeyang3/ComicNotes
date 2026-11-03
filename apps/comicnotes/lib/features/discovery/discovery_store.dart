@@ -70,14 +70,23 @@ class DiscoveryStore {
     'INSERT OR REPLACE INTO comic_scan_rules VALUES (?,?,?)',
     [root, key, series],
   );
-  Map<String, dynamic>? metadata(String series) {
+  Map<String, dynamic>? metadata(String series) => metadataRecord(series)?.data;
+
+  ({Map<String, dynamic> data, String recordedAt})? metadataRecord(
+    String series,
+  ) {
     final value = db.select(
-      'SELECT data FROM series_metadata WHERE series_id=?',
+      'SELECT data, updated_at FROM series_metadata WHERE series_id=?',
       [series],
     ).firstOrNull;
     return value == null
         ? null
-        : Map<String, dynamic>.from(jsonDecode(value['data'] as String) as Map);
+        : (
+            data: Map<String, dynamic>.from(
+              jsonDecode(value['data'] as String) as Map,
+            ),
+            recordedAt: value['updated_at'] as String,
+          );
   }
 
   Object? cached(String key) {

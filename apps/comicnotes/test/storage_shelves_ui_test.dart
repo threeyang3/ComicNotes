@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
+import 'package:comicnotes/features/library/series_resource_overview_panel.dart';
 import 'package:comicnotes/features/library/single_book_view.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -181,6 +182,14 @@ void main() {
       expect(header.summary.documents.map((entry) => entry.document.id), [
         fixture.entry.document.id,
       ]);
+      final overview = tester
+          .widget<SeriesResourceOverviewPanel>(
+            find.byType(SeriesResourceOverviewPanel),
+          )
+          .overview;
+      expect(overview.fileCount, 2);
+      expect(overview.localFileCount, 1);
+      expect(find.text('全作品 · 2 个文件'), findsOneWidget);
       expect(find.text('仅显示「已下载」中的文件'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('volume-actions-undownloaded-document')),

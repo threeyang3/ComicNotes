@@ -18,6 +18,7 @@ void main() {
     final storage = _storage(fixture);
     expect(storage.downloaded, isEmpty);
     expect(storage.imported, isEmpty);
+    expect(storage.availableLocal, isEmpty);
   });
 
   test(
@@ -27,6 +28,7 @@ void main() {
       final id = fixture.entry.document.id;
       expect(_storage(fixture).downloaded, {id});
       expect(_storage(fixture).imported, isEmpty);
+      expect(_storage(fixture).availableLocal, {id});
 
       fixture.documents.saveReplica(
         DocumentReplica(
@@ -54,6 +56,7 @@ void main() {
       final storage = _storage(fixture);
       expect(storage.downloaded, {id});
       expect(storage.imported, {id});
+      expect(storage.availableLocal, {id});
       expect(
         fixture.documents
             .replicasForDocument(id)
@@ -64,6 +67,9 @@ void main() {
             .toSet(),
         {operation.replicaId, const DocumentReplicaId('imported-copy')},
       );
+      fixture.documents.removeReplica(operation.replicaId);
+      expect(_storage(fixture).downloaded, isEmpty);
+      expect(_storage(fixture).availableLocal, {id});
     },
   );
 
@@ -74,6 +80,7 @@ void main() {
       fixture.store.save(operation.change(ownsFinal: false));
       expect(_storage(fixture).downloaded, isEmpty);
       expect(_storage(fixture).imported, isEmpty);
+      expect(_storage(fixture).availableLocal, isEmpty);
       fixture.store.save(operation);
       final replica = fixture.documents
           .replicasForDocument(operation.documentId)
@@ -91,6 +98,7 @@ void main() {
       );
       expect(_storage(fixture).downloaded, isEmpty);
       expect(_storage(fixture).imported, isEmpty);
+      expect(_storage(fixture).availableLocal, isEmpty);
     },
   );
 
@@ -105,6 +113,7 @@ void main() {
         final storage = _storage(fixture);
         expect(storage.downloaded, isEmpty, reason: phase.name);
         expect(storage.imported, isEmpty, reason: phase.name);
+        expect(storage.availableLocal, isEmpty, reason: phase.name);
       }
     },
   );
@@ -120,6 +129,7 @@ void main() {
     );
     fixture.documents.saveReplica(replica);
     expect(_storage(fixture).imported, {fixture.entry.document.id});
+    expect(_storage(fixture).availableLocal, isEmpty);
     fixture.documents.removeReplica(replica.id);
     expect(_storage(fixture).imported, isEmpty);
     expect(fixture.catalog.entries, hasLength(1));
@@ -142,6 +152,7 @@ void main() {
     final storage = LibraryStorage([orphan]);
     expect(storage.downloaded, isEmpty);
     expect(storage.imported, isEmpty);
+    expect(storage.availableLocal, isEmpty);
   });
 
   test('storage filters select files before deriving series', () {
