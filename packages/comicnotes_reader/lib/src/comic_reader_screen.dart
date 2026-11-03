@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart'
     show RenderCustomPaint, RenderImage, ScrollCacheExtent;
@@ -352,6 +353,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   Size _viewportSize = Size.zero;
   double _zoomScale = 1, _brightness = 1;
   bool _focusMode = false;
+  bool _ownsFullscreen = false;
+  bool _openingFullscreen = false;
+  static const _readerWindow = MethodChannel('comicnotes/reader-window');
   Offset _doubleTapPosition = Offset.zero;
 
   ReaderPreferences get _preferences => ReaderPreferences(
@@ -577,6 +581,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
 
   void _focusImage(PointerDownEvent event) {
     if (_annotationMode || event.buttons != kPrimaryButton) return;
+    if (_canTapForFocusMode && _isViewportCenter(event.localPosition)) return;
     final pages = _layout == ReaderLayout.continuous
         ? [_closestContinuousPage(event.position)]
         : _pagesFor(_page);
@@ -1053,6 +1058,14 @@ F  沉浸阅读    Esc  恢复工具栏
         onPointerPanZoomUpdate: _trackpadUpdate,
         onPointerPanZoomEnd: _trackpadEnd,
         child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapUp: _canTapForFocusMode
+              ? (details) {
+                  if (_isViewportCenter(details.localPosition)) {
+                    _setFocusMode(!_focusMode);
+                  }
+                }
+              : null,
           onDoubleTapDown: _annotationMode
               ? null
               : (details) => _doubleTapPosition = details.localPosition,
@@ -1212,6 +1225,15 @@ F  沉浸阅读    Esc  恢复工具栏
       _positionForPage(_page) == _displayCount - 1 &&
       (!_currentPageIsWide || _splitHalf == 1);
 
+  bool get _canTapForFocusMode =>
+      !_annotationMode && _canCapture && !_leavingReader;
+
+  bool _isViewportCenter(Offset point) => Rect.fromCenter(
+    center: _viewportSize.center(Offset.zero),
+    width: (_viewportSize.width / 3).clamp(0.0, _usesSpreads ? 48.0 : 144.0),
+    height: (_viewportSize.height / 3).clamp(0.0, 180.0),
+  ).contains(point);
+
   void _setFocusMode(bool active) {
     if (active == _focusMode) return;
     _preservePosition();
@@ -1220,6 +1242,43 @@ F  沉浸阅读    Esc  恢复工具栏
       _scrubPage = null;
     });
     _focusNode.requestFocus();
+    if (!active && _ownsFullscreen) unawaited(_exitFullscreen());
+  }
+
+  Future<void> _enterFullscreenFocus() async {
+    if (_openingFullscreen || _volumeBusy) return;
+    _openingFullscreen = true;
+    _setFocusMode(true);
+    try {
+      final entered = await _readerWindow.invokeMethod<bool>('enterFullscreen');
+      if (entered == true) {
+        if (mounted && !_leavingReader && _focusMode) {
+          _ownsFullscreen = true;
+        } else {
+          await _exitFullscreen();
+        }
+      }
+    } catch (_) {
+      if (!mounted || !_focusMode) return;
+      _setFocusMode(false);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('无法进入全屏，请重试。')));
+    } finally {
+      _openingFullscreen = false;
+    }
+  }
+
+  Future<void> _exitFullscreen() async {
+    _ownsFullscreen = false;
+    try {
+      await _readerWindow.invokeMethod<bool>('exitFullscreen');
+    } catch (_) {
+      if (!mounted || _leavingReader) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('无法退出全屏，请使用系统全屏按钮。')));
+    }
   }
 
   void _handleKey(KeyEvent event) {
@@ -1283,6 +1342,7 @@ F  沉浸阅读    Esc  恢复工具栏
 
   @override
   void dispose() {
+    if (_ownsFullscreen) unawaited(_exitFullscreen());
     _sourceHighlightTimer?.cancel();
     _transform.dispose();
     _focusNode.dispose();
@@ -1543,13 +1603,33 @@ F  沉浸阅读    Esc  恢复工具栏
                           CupertinoIcons.arrow_up_left_arrow_down_right,
                         ),
                       ),
-                      IconButton(
-                        tooltip: '沉浸阅读',
-                        onPressed: _volumeBusy
-                            ? null
-                            : () => _setFocusMode(true),
-                        icon: const Icon(CupertinoIcons.eye),
-                      ),
+                      if (!kIsWeb &&
+                          defaultTargetPlatform == TargetPlatform.macOS)
+                        PopupMenuButton<bool>(
+                          tooltip: '沉浸阅读',
+                          enabled: !_volumeBusy,
+                          icon: const Icon(CupertinoIcons.eye),
+                          onSelected: (fullscreen) {
+                            if (_volumeBusy) return;
+                            if (fullscreen) {
+                              unawaited(_enterFullscreenFocus());
+                            } else {
+                              _setFocusMode(true);
+                            }
+                          },
+                          itemBuilder: (_) => const [
+                            PopupMenuItem(value: false, child: Text('窗口沉浸')),
+                            PopupMenuItem(value: true, child: Text('全屏沉浸')),
+                          ],
+                        )
+                      else
+                        IconButton(
+                          tooltip: '沉浸阅读',
+                          onPressed: _volumeBusy
+                              ? null
+                              : () => _setFocusMode(true),
+                          icon: const Icon(CupertinoIcons.eye),
+                        ),
                       if (widget.createAnnotation != null) ...[
                         IconButton(
                           tooltip: '收藏画面',

@@ -4,6 +4,7 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -115,8 +116,36 @@ void main() {
       _sourcePointAtCenter(tester, document.bytes.first).dy,
       closeTo(before.dy, .04),
     );
+    await tester.tapAt(_viewCenter(tester) + const Offset(300, 0));
+    await tester.pump(kDoubleTapTimeout);
+    expect(find.byType(AppBar), findsOneWidget);
+
+    await tester.tapAt(_viewCenter(tester));
+    await tester.pump(kDoubleTapTimeout);
+    await _settleImages(tester);
+    expect(find.byType(AppBar), findsNothing);
+
+    await tester.tapAt(_viewCenter(tester));
+    await tester.pump(kDoubleTapTimeout);
+    await _settleImages(tester);
+    expect(find.byTooltip('下一页'), findsOneWidget);
+    expect(
+      _sourcePointAtCenter(tester, document.bytes.first).dy,
+      closeTo(before.dy, .04),
+    );
     expect(progress, [(0, false)]);
     expect(tester.takeException(), isNull);
+
+    final center = _viewCenter(tester);
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tapAt(center);
+    await _settleImages(tester);
+    expect(find.byType(AppBar), findsOneWidget);
+    final viewer = tester.widget<InteractiveViewer>(
+      find.byType(InteractiveViewer),
+    );
+    expect(viewer.transformationController!.value.getMaxScaleOnAxis(), 2);
   });
 
   testWidgets('a continuous viewport chooses the page under its center', (
@@ -329,6 +358,15 @@ void main() {
     await _choose(tester, '阅读布局', '双页');
     expect(find.text('2-3 / 3'), findsOneWidget);
     _visibleImageCenter(tester, document.bytes[1]);
+
+    await tester.tapAt(_viewCenter(tester));
+    await tester.pump(kDoubleTapTimeout);
+    await _settleImages(tester);
+    expect(find.byType(AppBar), findsNothing);
+    await tester.tapAt(_viewCenter(tester));
+    await tester.pump(kDoubleTapTimeout);
+    await _settleImages(tester);
+    expect(find.text('2-3 / 3'), findsOneWidget);
 
     await tester.tapAt(_visibleImageCenter(tester, document.bytes[2]));
     await tester.pumpAndSettle();

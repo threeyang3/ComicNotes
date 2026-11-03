@@ -32,13 +32,16 @@ private enum ManjianImageClipboard {
   }
 }
 
-class MainFlutterWindow: NSWindow, ASWebAuthenticationPresentationContextProviding {
+class MainFlutterWindow: NSWindow, NSWindowDelegate, ASWebAuthenticationPresentationContextProviding {
   private var authorizationSession: ASWebAuthenticationSession?
   private var authorizationGeneration = UUID()
   func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { self }
   private var livePanel: ManjianLivePanel?
   private var noteEditor: ManjianNoteEditor?
   private var settingsWindow: ManjianSettingsWindow?
+  private var readerWindowChannel: FlutterMethodChannel?
+  private var fullscreenTransitionTarget: Bool?
+  private var pendingReaderFullscreen: Bool?
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -46,6 +49,16 @@ class MainFlutterWindow: NSWindow, ASWebAuthenticationPresentationContextProvidi
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    delegate = self
+    let readerWindowChannel = FlutterMethodChannel(name: "comicnotes/reader-window", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    self.readerWindowChannel = readerWindowChannel
+    readerWindowChannel.setMethodCallHandler { [weak self] call, result in
+      switch call.method {
+      case "enterFullscreen": result(self?.requestReaderFullscreen(true) ?? false)
+      case "exitFullscreen": result(self?.requestReaderFullscreen(false) ?? false)
+      default: result(FlutterMethodNotImplemented)
+      }
+    }
     let appearanceChannel = FlutterMethodChannel(name: "comicnotes/appearance", binaryMessenger: flutterViewController.engine.binaryMessenger)
     appearanceChannel.setMethodCallHandler { call, result in
       guard call.method == "setTheme" else { result(FlutterMethodNotImplemented); return }
@@ -288,6 +301,43 @@ class MainFlutterWindow: NSWindow, ASWebAuthenticationPresentationContextProvidi
     toolbarStyle = .unifiedCompact
     backgroundColor = .windowBackgroundColor
   }
+
+  private func requestReaderFullscreen(_ fullscreen: Bool) -> Bool {
+    let effectiveFullscreen = pendingReaderFullscreen ?? fullscreenTransitionTarget ?? styleMask.contains(.fullScreen)
+    guard fullscreen != effectiveFullscreen else { return false }
+    pendingReaderFullscreen = fullscreen
+    applyReaderFullscreenRequest()
+    return true
+  }
+
+  private func applyReaderFullscreenRequest() {
+    guard fullscreenTransitionTarget == nil, let target = pendingReaderFullscreen else { return }
+    pendingReaderFullscreen = nil
+    guard styleMask.contains(.fullScreen) != target else {
+      readerWindowChannel?.invokeMethod("fullscreenChanged", arguments: target)
+      return
+    }
+    fullscreenTransitionTarget = target
+    toggleFullScreen(nil)
+  }
+
+  private func finishFullscreenTransition(_ fullscreen: Bool) {
+    fullscreenTransitionTarget = nil
+    if let pendingReaderFullscreen, pendingReaderFullscreen != fullscreen {
+      // AppKit must finish handling the current transition before another begins.
+      DispatchQueue.main.async { [weak self] in self?.applyReaderFullscreenRequest() }
+    } else {
+      pendingReaderFullscreen = nil
+      readerWindowChannel?.invokeMethod("fullscreenChanged", arguments: fullscreen)
+    }
+  }
+
+  func windowWillEnterFullScreen(_ notification: Notification) { fullscreenTransitionTarget = true }
+  func windowWillExitFullScreen(_ notification: Notification) { fullscreenTransitionTarget = false }
+  func windowDidEnterFullScreen(_ notification: Notification) { finishFullscreenTransition(true) }
+  func windowDidExitFullScreen(_ notification: Notification) { finishFullscreenTransition(false) }
+  func windowDidFailToEnterFullScreen(_ window: NSWindow) { finishFullscreenTransition(false) }
+  func windowDidFailToExitFullScreen(_ window: NSWindow) { finishFullscreenTransition(true) }
 }
 
 // Core Graphics asks for byte ranges on the PDF worker queue. Flutter remains

@@ -827,6 +827,43 @@ void main() {
   );
 
   testWidgets(
+    'macOS immersion restores only fullscreen requested by the reader',
+    (tester) async {
+      await _setViewport(tester);
+      const channel = MethodChannel('comicnotes/reader-window');
+      final methods = <String>[];
+      var entered = true;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        methods.add(call.method);
+        return call.method == 'enterFullscreen' ? entered : true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        MaterialApp(home: ComicReaderScreen(document: _TestDocument(3))),
+      );
+      await tester.pumpAndSettle();
+
+      for (final ownsFullscreen in [true, false]) {
+        entered = ownsFullscreen;
+        await tester.tap(find.byTooltip('沉浸阅读'));
+        await tester.pumpAndSettle();
+        expect(find.text('窗口沉浸'), findsOneWidget);
+        await tester.tap(find.text('全屏沉浸'));
+        await tester.pumpAndSettle();
+        expect(find.byType(AppBar), findsNothing);
+        expect(find.byTooltip('下一页'), findsNothing);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('沉浸阅读'), findsOneWidget);
+      }
+      expect(methods, ['enterFullscreen', 'exitFullscreen', 'enterFullscreen']);
+    },
+    variant: TargetPlatformVariant({TargetPlatform.macOS}),
+  );
+
+  testWidgets(
     'slow remote page never displays preceding page bytes under new page number',
     (tester) async {
       await _setViewport(tester);
