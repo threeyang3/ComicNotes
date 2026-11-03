@@ -51,6 +51,7 @@ class NoteComposerState extends State<NoteComposer> {
   late final _tags = TextEditingController(text: widget.note.tags.join(', '));
   late var _reviewStatus = widget.note.reviewStatus;
   bool _saving = false;
+  bool get isSaving => _saving;
   String? _error;
   bool get isDirty =>
       _title.text != widget.note.title ||
@@ -70,8 +71,8 @@ class NoteComposerState extends State<NoteComposer> {
     );
   }
 
-  Future<void> _save() async {
-    if (_saving) return;
+  Future<bool> save() async {
+    if (_saving) return false;
     setState(() {
       _saving = true;
       _error = null;
@@ -87,6 +88,7 @@ class NoteComposerState extends State<NoteComposer> {
       });
       await widget.onSave(edited);
       if (mounted) widget.onSaved(edited);
+      return true;
     } catch (error) {
       if (mounted) {
         setState(
@@ -95,6 +97,7 @@ class NoteComposerState extends State<NoteComposer> {
               : '未能保存。输入和出处已保留，请检查存储后重试。',
         );
       }
+      return false;
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -111,8 +114,8 @@ class NoteComposerState extends State<NoteComposer> {
   @override
   Widget build(BuildContext context) => CallbackShortcuts(
     bindings: {
-      const SingleActivator(LogicalKeyboardKey.enter, meta: true): _save,
-      const SingleActivator(LogicalKeyboardKey.enter, control: true): _save,
+      const SingleActivator(LogicalKeyboardKey.enter, meta: true): save,
+      const SingleActivator(LogicalKeyboardKey.enter, control: true): save,
     },
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -229,7 +232,7 @@ class NoteComposerState extends State<NoteComposer> {
               ),
               FilledButton(
                 style: notePrimaryButtonStyle(),
-                onPressed: _saving ? null : _save,
+                onPressed: _saving ? null : save,
                 child: Text(_saving ? '正在保存…' : '保存'),
               ),
             ],

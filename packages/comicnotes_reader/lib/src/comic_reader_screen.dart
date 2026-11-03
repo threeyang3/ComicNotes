@@ -41,12 +41,24 @@ class ComicReaderScreen extends StatefulWidget {
     this.onResetPreferences,
     this.onPreviousVolume,
     this.onNextVolume,
+    this.onChooseVolume,
+    this.previousVolumeTitle,
+    this.nextVolumeTitle,
+    this.nextVolumeWarning,
+    this.showVolumeEnd = false,
+    this.volumeLoadingLabel,
+    this.onCancelVolume,
+    this.onReturnFromVolumeEnd,
   });
 
   final ReaderPreferences preferences;
   final ValueChanged<ReaderPreferences>? onPreferencesChanged, onSetDefaults;
   final ReaderPreferences Function()? onResetPreferences;
-  final VoidCallback? onPreviousVolume, onNextVolume;
+  final VoidCallback? onPreviousVolume, onNextVolume, onChooseVolume;
+  final String? previousVolumeTitle, nextVolumeTitle, nextVolumeWarning;
+  final bool showVolumeEnd;
+  final String? volumeLoadingLabel;
+  final VoidCallback? onCancelVolume, onReturnFromVolumeEnd;
   final ComicDocument document;
   final String? title;
   final String? subtitle;
@@ -114,6 +126,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     });
   }
 
+  @override
+  void didUpdateWidget(covariant ComicReaderScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.volumeLoadingLabel == null && _volumeBusy) {
+      _focusNode.requestFocus();
+    }
+  }
+
   late PageController _pageController = PageController(
     initialPage: _positionForPage(_page),
   );
@@ -124,6 +144,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   Annotation? _draft;
   bool _savingCapture = false;
   bool _allowClose = false;
+  bool _continuousLastImageReady = false;
+  bool get _volumeBusy => widget.volumeLoadingLabel != null;
+  bool get _canChangeVolume => !_volumeBusy && !_savingCapture;
+  bool get _canCapture => _canChangeVolume && _draft == null;
+  bool get _hasVolumeEnd => widget.showVolumeEnd || widget.onNextVolume != null;
   late bool _lookupOnly = widget.lookupOnly;
   bool _sourceHighlightVisible = true;
   bool _sourceHighlightStarted = false;
@@ -166,7 +191,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     NormalizedRect? region, {
     AnnotationKind kind = AnnotationKind.region,
   }) async {
-    if (_draft != null || _savingCapture) return;
+    if (!_canCapture) return;
     final create = widget.createAnnotation;
     if (create == null) {
       if (region == null) return;
@@ -224,8 +249,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     _focusNode.requestFocus();
   }
 
-  Future<void> _closeReader() async {
+  Future<void> _closeReader({VoidCallback? onClose}) async {
     if (_savingCapture) return;
+    if (_volumeBusy) widget.onCancelVolume?.call();
     if (_draft != null &&
         !(await widget.confirmDiscardAnnotation?.call() ?? false)) {
       return;
@@ -233,7 +259,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     if (!mounted) return;
     setState(() => _allowClose = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) Navigator.of(context).pop();
+      if (!mounted) return;
+      if (onClose != null) {
+        onClose();
+      } else {
+        Navigator.of(context).pop();
+      }
     });
   }
 
@@ -243,11 +274,17 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     if (draft == null || builder == null || _savingCapture) return reader;
     final editor = ColoredBox(
       color: Theme.of(context).colorScheme.surface,
-      child: builder(context, draft, () {
-        _preservePosition();
-        setState(() => _draft = null);
-        _focusNode.requestFocus();
-      }, _savedAnnotation),
+      child: IgnorePointer(
+        ignoring: _volumeBusy,
+        child: ExcludeFocus(
+          excluding: _volumeBusy,
+          child: builder(context, draft, () {
+            _preservePosition();
+            setState(() => _draft = null);
+            _focusNode.requestFocus();
+          }, _savedAnnotation),
+        ),
+      ),
     );
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1181,12 +1218,16 @@ F  专注模式    Esc  恢复工具栏
       return;
     switch (event.logicalKey) {
       case LogicalKeyboardKey.keyG:
-        unawaited(_openNavigator());
+        if (!_volumeBusy) unawaited(_openNavigator());
         return;
       case LogicalKeyboardKey.keyF:
         setState(() => _focusMode = !_focusMode);
         return;
       case LogicalKeyboardKey.escape:
+        if (_volumeBusy) {
+          widget.onCancelVolume?.call();
+          return;
+        }
         setState(() {
           _focusMode = false;
           _annotationMode = false;
@@ -1256,7 +1297,11 @@ F  专注模式    Esc  恢复工具栏
     return PopScope(
       canPop: _allowClose || (_draft == null && !_savingCapture),
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) unawaited(_closeReader());
+        if (!didPop) {
+          unawaited(_closeReader());
+        } else if (_volumeBusy) {
+          widget.onCancelVolume?.call();
+        }
       },
       child: KeyboardListener(
         focusNode: _focusNode,
@@ -1304,45 +1349,67 @@ F  专注模式    Esc  恢复工具栏
                     ),
                     actions: [
                       if (widget.onPreviousVolume != null ||
-                          widget.onNextVolume != null)
+                          widget.onNextVolume != null ||
+                          widget.onChooseVolume != null)
                         PopupMenuButton<String>(
                           tooltip: '切换卷册',
                           icon: const Icon(CupertinoIcons.collections),
-                          onSelected: _draft != null || _savingCapture
-                              ? null
-                              : (value) => value == 'previous'
-                                    ? widget.onPreviousVolume?.call()
-                                    : widget.onNextVolume?.call(),
+                          enabled: _canChangeVolume,
+                          onSelected: (value) {
+                            if (!_canChangeVolume) return;
+                            switch (value) {
+                              case 'previous':
+                                widget.onPreviousVolume?.call();
+                              case 'next':
+                                widget.onNextVolume?.call();
+                              case 'choose':
+                                widget.onChooseVolume?.call();
+                            }
+                          },
                           itemBuilder: (_) => [
                             PopupMenuItem(
                               value: 'previous',
                               enabled: widget.onPreviousVolume != null,
-                              child: const Text('上一卷'),
+                              child: Text(
+                                widget.previousVolumeTitle == null
+                                    ? '上一卷'
+                                    : '上一卷：${widget.previousVolumeTitle}',
+                              ),
                             ),
                             PopupMenuItem(
                               value: 'next',
                               enabled: widget.onNextVolume != null,
-                              child: const Text('下一卷'),
+                              child: Text(
+                                widget.nextVolumeTitle == null
+                                    ? '下一卷'
+                                    : '下一卷：${widget.nextVolumeTitle}',
+                              ),
                             ),
+                            if (widget.onChooseVolume != null)
+                              const PopupMenuItem(
+                                value: 'choose',
+                                child: Text('选择卷册…'),
+                              ),
                           ],
                         ),
                       IconButton(
                         tooltip: '页面与笔记',
-                        onPressed: _openNavigator,
+                        onPressed: _volumeBusy ? null : _openNavigator,
                         icon: const Icon(CupertinoIcons.list_bullet),
                       ),
                       IconButton(
                         tooltip: '阅读工具',
-                        onPressed: _openTools,
+                        onPressed: _volumeBusy ? null : _openTools,
                         icon: const Icon(CupertinoIcons.slider_horizontal_3),
                       ),
                       IconButton(
                         tooltip: '查看整页',
-                        onPressed: _viewFullPage,
+                        onPressed: _volumeBusy ? null : _viewFullPage,
                         icon: const Icon(CupertinoIcons.viewfinder),
                       ),
                       PopupMenuButton<String>(
                         tooltip: '阅读布局',
+                        enabled: !_volumeBusy,
                         icon: const Icon(CupertinoIcons.book),
                         onSelected: (value) => _changeDisplay(() {
                           switch (value) {
@@ -1439,6 +1506,7 @@ F  专注模式    Esc  恢复工具栏
                       ),
                       PopupMenuButton<ReaderFit>(
                         tooltip: '页面适配',
+                        enabled: !_volumeBusy,
                         initialValue: _fit,
                         onSelected: (fit) => _changeDisplay(() => _fit = fit),
                         itemBuilder: (context) => [
@@ -1460,7 +1528,7 @@ F  专注模式    Esc  恢复工具栏
                       if (widget.createAnnotation != null) ...[
                         IconButton(
                           tooltip: '收藏画面',
-                          onPressed: _draft != null || _savingCapture
+                          onPressed: !_canCapture
                               ? null
                               : () => setState(() {
                                   final active =
@@ -1475,7 +1543,7 @@ F  专注模式    Esc  恢复工具栏
                         ),
                         IconButton(
                           tooltip: '整页笔记',
-                          onPressed: _draft != null || _savingCapture
+                          onPressed: !_canCapture
                               ? null
                               : () => _capture(
                                   _page,
@@ -1486,7 +1554,7 @@ F  专注模式    Esc  恢复工具栏
                         ),
                         IconButton(
                           tooltip: '页面书签',
-                          onPressed: _draft != null || _savingCapture
+                          onPressed: !_canCapture
                               ? null
                               : () => _capture(
                                   _page,
@@ -1502,7 +1570,7 @@ F  专注模式    Esc  恢复工具栏
                             : widget.createAnnotation == null
                             ? '选择区域添加批注'
                             : '画面笔记',
-                        onPressed: _draft != null || _savingCapture
+                        onPressed: !_canCapture
                             ? null
                             : () => setState(() {
                                 final active =
@@ -1544,7 +1612,7 @@ F  专注模式    Esc  恢复工具栏
                               ),
                             ),
                             TextButton(
-                              onPressed: _continueReading,
+                              onPressed: _volumeBusy ? null : _continueReading,
                               child: const Text('继续阅读'),
                             ),
                           ],
@@ -1662,14 +1730,10 @@ F  专注模式    Esc  恢复工具栏
                         ),
                       ),
                     ),
-                    if (_atLastStep &&
-                        widget.onNextVolume != null &&
-                        _draft == null)
-                      TextButton.icon(
-                        onPressed: widget.onNextVolume,
-                        icon: const Icon(Icons.arrow_forward),
-                        label: const Text('本卷已读完 · 继续下一卷'),
-                      ),
+                    if (_layout != ReaderLayout.continuous &&
+                        _atLastStep &&
+                        _hasVolumeEnd)
+                      _volumeEnd(),
                     if (!_focusMode)
                       _PageScrubber(
                         loadPreview: _bytesForPage,
@@ -1705,6 +1769,13 @@ F  专注模式    Esc  恢复工具栏
                       ),
                     ),
                   ),
+                if (widget.volumeLoadingLabel case final label?)
+                  Positioned(
+                    top: _focusMode ? 58 : 12,
+                    left: 12,
+                    right: 12,
+                    child: Align(child: _volumeLoading(label)),
+                  ),
               ],
             ),
           ),
@@ -1722,6 +1793,84 @@ F  专注模式    Esc  恢复工具栏
           AnnotationKind.pageNote => '整页笔记',
           AnnotationKind.bookmark => '页面书签',
         };
+
+  Widget _volumeEnd() {
+    final nextTitle = widget.nextVolumeTitle;
+    final nextWarning = widget.nextVolumeWarning;
+    final next = widget.onNextVolume;
+    final choose = widget.onChooseVolume;
+    final returnToWork = widget.onReturnFromVolumeEnd;
+    final label = switch ((nextTitle, nextWarning)) {
+      (null, _) => '本卷已读完 · 继续下一卷',
+      (final title?, null) => '继续阅读：$title',
+      (final title?, _) => '下个已入库卷册：$title',
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            children: [
+              if (next != null)
+                TextButton.icon(
+                  onPressed: _canChangeVolume ? next : null,
+                  icon: const Icon(Icons.arrow_forward, size: 16),
+                  label: Text(label),
+                )
+              else if (choose != null)
+                TextButton(
+                  onPressed: _canChangeVolume ? choose : null,
+                  child: const Text('选择卷册…'),
+                )
+              else
+                const Text('当前书库没有后续卷册'),
+              if (widget.showVolumeEnd)
+                TextButton(
+                  onPressed: () => _closeReader(onClose: returnToWork),
+                  child: Text(returnToWork == null ? '结束阅读' : '返回作品详情'),
+                ),
+            ],
+          ),
+          if (nextWarning != null)
+            Text(
+              nextWarning,
+              style: Theme.of(context).textTheme.bodySmall,
+              textAlign: TextAlign.center,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _volumeLoading(String label) => Semantics(
+    liveRegion: true,
+    child: Material(
+      color: Theme.of(context).colorScheme.surfaceContainerHigh,
+      elevation: 2,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            const SizedBox.square(
+              dimension: 14,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            Text(label),
+            if (widget.onCancelVolume case final cancel?)
+              TextButton(onPressed: cancel, child: const Text('取消换卷')),
+          ],
+        ),
+      ),
+    ),
+  );
 
   Future<void> _viewFullPage() async {
     final page = _layout == ReaderLayout.continuous
@@ -1916,7 +2065,7 @@ F  专注模式    Esc  恢复工具栏
               _pageVisual(bytes[index], pages.length, pages[index]),
               Positioned.fill(
                 child: AnnotationCanvas(
-                  enabled: _annotationMode,
+                  enabled: _annotationMode && !_volumeBusy,
                   regions: _displayRegions(
                     pageRegions[pages[index]] ?? const [],
                   ),
@@ -2083,7 +2232,11 @@ F  专注模式    Esc  恢复工具栏
                 : const CircularProgressIndicator(),
           ),
         );
-      return _continuousPage(index, snapshot.data!, pageRegions);
+      final page = _continuousPage(index, snapshot.data!, pageRegions);
+      if (!_hasVolumeEnd || index != widget.document.pageCount - 1) return page;
+      return Column(
+        children: [page, if (_continuousLastImageReady) _volumeEnd()],
+      );
     },
   );
 
@@ -2106,11 +2259,23 @@ F  专注模式    Esc  恢复工具栏
               width: double.infinity,
               cacheWidth: _cacheWidth(context),
               filterQuality: FilterQuality.medium,
-              frameBuilder: _onImageFrame,
+              frameBuilder: (context, child, frame, synchronous) {
+                final ready = frame != null;
+                if (page == widget.document.pageCount - 1 &&
+                    _hasVolumeEnd &&
+                    ready != _continuousLastImageReady) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted && ready != _continuousLastImageReady) {
+                      setState(() => _continuousLastImageReady = ready);
+                    }
+                  });
+                }
+                return _onImageFrame(context, child, frame, synchronous);
+              },
             ),
             Positioned.fill(
               child: AnnotationCanvas(
-                enabled: _annotationMode,
+                enabled: _annotationMode && !_volumeBusy,
                 regions: pageRegions[page] ?? const [],
                 onRegionCreated: (region) => _capture(page, region),
               ),

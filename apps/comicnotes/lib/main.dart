@@ -36,6 +36,9 @@ Future<void> main() async {
       annotationStore: dependencies.annotationStore,
       documentsDirectory: dependencies.documentsDirectory,
       openDocument: (documentId) => dependencies.preparations.open(documentId),
+      openVolumeDocument: (documentId, cancellation) => dependencies
+          .preparations
+          .open(documentId, cancellation: cancellation),
       sources: dependencies.sources,
       preparations: dependencies.preparations,
       offline: dependencies.offline,

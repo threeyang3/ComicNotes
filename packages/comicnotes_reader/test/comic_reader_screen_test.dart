@@ -33,6 +33,140 @@ void main() {
   }
 
   testWidgets(
+    'volume preparation keeps the draft and disables repeat actions',
+    (tester) async {
+      await _setViewport(tester);
+      final document = _TestDocument(2);
+      final editor = TextEditingController();
+      addTearDown(editor.dispose);
+      var requests = 0;
+      var cancellations = 0;
+      var discardPrompts = 0;
+      String? loadingLabel;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StatefulBuilder(
+            builder: (context, refresh) => ComicReaderScreen(
+              document: document,
+              initialPage: 1,
+              createAnnotation: draft,
+              annotationEditorBuilder: (_, _, _, _) => TextField(
+                key: const ValueKey('volume-test-draft'),
+                controller: editor,
+              ),
+              confirmDiscardAnnotation: () async {
+                discardPrompts++;
+                return false;
+              },
+              nextVolumeTitle: '第 4 卷 · 台版',
+              nextVolumeWarning: '当前未登记第 3 卷',
+              showVolumeEnd: true,
+              onNextVolume: () => refresh(() {
+                requests++;
+                loadingLabel = '正在打开第 4 卷';
+              }),
+              volumeLoadingLabel: loadingLabel,
+              onCancelVolume: () => refresh(() {
+                cancellations++;
+                loadingLabel = null;
+              }),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('整页笔记'));
+      await tester.pumpAndSettle();
+      final field = find.byKey(const ValueKey('volume-test-draft'));
+      await tester.enterText(field, '未保存的笔记');
+      final editorState = tester.state<EditableTextState>(
+        find.byType(EditableText),
+      );
+      final endAction = find.text('下个已入库卷册：第 4 卷 · 台版');
+      expect(find.text('当前未登记第 3 卷'), findsOneWidget);
+      await tester.tap(endAction);
+      await tester.pump();
+
+      expect(find.text('正在打开第 4 卷'), findsOneWidget);
+      expect(find.text('取消换卷'), findsOneWidget);
+      final menu = tester.widget<PopupMenuButton<String>>(
+        find.widgetWithIcon(
+          PopupMenuButton<String>,
+          CupertinoIcons.collections,
+        ),
+      );
+      expect(menu.enabled, isFalse);
+      for (final action in ['页面与笔记', '阅读工具', '查看整页']) {
+        final button = find.byWidgetPredicate(
+          (widget) => widget is IconButton && widget.tooltip == action,
+        );
+        expect(tester.widget<IconButton>(button).onPressed, isNull);
+      }
+      await tester.tap(endAction, warnIfMissed: false);
+      await tester.tap(field, warnIfMissed: false);
+      await tester.pump();
+      expect(requests, 1);
+      expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText))
+            .focusNode
+            .hasFocus,
+        isFalse,
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(cancellations, 1);
+      expect(find.text('正在打开第 4 卷'), findsNothing);
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(
+        tester.state<EditableTextState>(find.byType(EditableText)),
+        same(editorState),
+      );
+      expect(editor.text, '未保存的笔记');
+
+      await tester.tap(endAction);
+      await tester.pump();
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(requests, 2);
+      expect(cancellations, 2);
+      expect(discardPrompts, 1);
+      expect(find.text('正在打开第 4 卷'), findsNothing);
+      expect(editor.text, '未保存的笔记');
+    },
+  );
+
+  testWidgets('continuous volume footer follows the decoded last image', (
+    tester,
+  ) async {
+    await _setViewport(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: _TallVolumeDocument(),
+          preferences: const ReaderPreferences(layout: 'continuous'),
+          showVolumeEnd: true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final image = tester.element(find.byType(Image).first);
+    await tester.runAsync(
+      () => precacheImage((image.widget as Image).image, image),
+    );
+    await tester.pumpAndSettle();
+    final scroller = tester.widget<ListView>(find.byType(ListView)).controller!;
+    expect(scroller.position.maxScrollExtent, greaterThan(800));
+    final footer = find.text('当前书库没有后续卷册').hitTestable();
+    expect(footer, findsNothing);
+    scroller.jumpTo(scroller.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(footer, findsOneWidget);
+    expect(find.text('结束阅读').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets(
     'quick capture saves an empty region note; bookmark has no region',
     (tester) async {
       await _setViewport(tester);
@@ -973,4 +1107,15 @@ class _DelayedDocument extends _TestDocument {
     if (index >= 2) await ready.future;
     return bytes[index];
   }
+}
+
+class _TallVolumeDocument extends _TestDocument {
+  _TallVolumeDocument() : super(1);
+
+  final _bytes = Uint8List.fromList(
+    img.encodePng(img.Image(width: 20, height: 100)),
+  );
+
+  @override
+  Future<Uint8List> readPage(int index) async => _bytes;
 }

@@ -1,0 +1,495 @@
+import 'dart:async';
+
+import 'package:comicnotes/features/reader/reader_launcher.dart';
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+
+void main() {
+  testWidgets('prepared target reuses its first page and replaces one route', (
+    tester,
+  ) async {
+    final first = _VolumeDocument('first', 1);
+    final second = _VolumeDocument('second', 2, resumePage: 1);
+    final third = _VolumeDocument('third', 3);
+    final fixture = _Fixture([first, second, third]);
+    await fixture.mount(tester);
+    final firstProgress = fixture.progress(first);
+
+    await _nextVolume(tester);
+    await _waitForDocument(tester, second);
+    expect(first.closes, 1);
+    expect(second.closes, 0);
+    expect(second.reads.where((index) => index == 1), hasLength(1));
+    expect(find.text('2 / 3'), findsOneWidget);
+    expect(fixture.progress(first), same(firstProgress));
+    expect(fixture.progress(first)?.completed, isFalse);
+
+    await _nextVolume(tester);
+    await _waitForDocument(tester, third);
+    expect([first.closes, second.closes, third.closes], [1, 1, 0]);
+    expect(third.reads.where((index) => index == 0), hasLength(1));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Open reader'), findsOneWidget);
+    expect(find.byType(ComicReaderScreen), findsNothing);
+    expect([first.closes, second.closes, third.closes], [1, 1, 1]);
+  });
+
+  testWidgets('cancelling a delayed open closes the late document once', (
+    tester,
+  ) async {
+    final first = _VolumeDocument('first', 1);
+    final second = _VolumeDocument('second', 2);
+    final fixture = _Fixture([first, second]);
+    final result = Completer<ComicDocument>();
+    CancellationToken? token;
+    var attempts = 0;
+    await fixture.mount(
+      tester,
+      openVolumeDocument: (id, cancellation) {
+        expect(id, second.id);
+        token = cancellation;
+        attempts++;
+        return result.future;
+      },
+    );
+    final firstState = tester.state(find.byType(ComicReaderScreen));
+    final progress = fixture.progress(first);
+    final next = _reader(tester).onNextVolume!;
+    next();
+    next();
+    await _pumpUntil(tester, () => token != null, 'target open');
+    expect(attempts, 1);
+    expect(find.text('取消换卷'), findsOneWidget);
+    expect(tester.state(find.byType(ComicReaderScreen)), same(firstState));
+    expect(fixture.progress(second), isNull);
+
+    await tester.tap(find.text('取消换卷'));
+    await tester.pump();
+    expect(token?.isCancelled, isTrue);
+    result.complete(second);
+    await _pumpUntil(tester, () => second.closes == 1, 'late target close');
+    await tester.pumpAndSettle();
+    expect(tester.state(find.byType(ComicReaderScreen)), same(firstState));
+    expect(_reader(tester).document.id, first.id);
+    expect(first.closes, 0);
+    expect(second.closes, 1);
+    expect(second.reads, isEmpty);
+    expect(fixture.progress(first), same(progress));
+    expect(fixture.progress(second), isNull);
+  });
+
+  testWidgets('leaving the reader cancels the in-flight target', (
+    tester,
+  ) async {
+    final first = _VolumeDocument('first', 1);
+    final second = _VolumeDocument('second', 2);
+    final fixture = _Fixture([first, second]);
+    final result = Completer<ComicDocument>();
+    CancellationToken? token;
+    await fixture.mount(
+      tester,
+      openVolumeDocument: (_, cancellation) {
+        token = cancellation;
+        return result.future;
+      },
+    );
+    await _nextVolume(tester);
+    await _pumpUntil(tester, () => token != null, 'target open');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(token?.isCancelled, isTrue);
+    expect(first.closes, 1);
+    expect(find.byType(ComicReaderScreen), findsNothing);
+
+    result.complete(second);
+    await _pumpUntil(tester, () => second.closes == 1, 'late target close');
+    expect(find.text('Open reader'), findsOneWidget);
+    expect(second.reads, isEmpty);
+    expect(fixture.progress(second), isNull);
+  });
+
+  testWidgets('restart keeps completed progress until the target opens', (
+    tester,
+  ) async {
+    final first = _VolumeDocument('first', 1);
+    final second = _VolumeDocument('second', 2, resumePage: 2, completed: true);
+    final fixture = _Fixture([first, second]);
+    final progress = fixture.progress(second);
+    final result = Completer<ComicDocument>();
+    var attempts = 0;
+    await fixture.mount(
+      tester,
+      openVolumeDocument: (_, _) {
+        attempts++;
+        return result.future;
+      },
+    );
+    await _nextVolume(tester);
+    await tester.pumpAndSettle();
+    expect(attempts, 0);
+    await tester.tap(find.text('重新阅读'));
+    await _pumpUntil(tester, () => attempts == 1, 'restart open');
+    expect(fixture.progress(second), same(progress));
+
+    result.complete(second);
+    await _waitForDocument(tester, second);
+    expect(find.text('1 / 3'), findsOneWidget);
+    expect(fixture.progress(second)?.pageId, second.pageAt(0).id);
+    expect(fixture.progress(second)?.completed, isFalse);
+  });
+
+  testWidgets('target decode failure leaves current state and zoom intact', (
+    tester,
+  ) async {
+    final first = _VolumeDocument('first', 1, resumePage: 1);
+    final invalid = _VolumeDocument('invalid', 2, invalid: true);
+    final fixture = _Fixture([first, invalid]);
+    await fixture.mount(tester);
+    final firstState = tester.state(find.byType(ComicReaderScreen));
+    final transform = tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+        .transformationController!;
+    await tester.sendKeyEvent(LogicalKeyboardKey.equal);
+    await tester.pump();
+    final zoom = transform.value.clone();
+    expect(zoom.getMaxScaleOnAxis(), greaterThan(1));
+    final progress = fixture.progress(first);
+
+    await _nextVolume(tester);
+    await _pumpUntil(tester, () => invalid.closes == 1, 'failed target close');
+    await tester.pumpAndSettle();
+    expect(tester.state(find.byType(ComicReaderScreen)), same(firstState));
+    expect(_reader(tester).document.id, first.id);
+    expect(find.text('2 / 3'), findsOneWidget);
+    expect(find.text('页面读取或显示失败，文件可能已损坏。请重试或选择其他文件。'), findsOneWidget);
+    expect(transform.value, zoom);
+    expect(invalid.reads, [0]);
+    expect(first.closes, 0);
+    expect(fixture.progress(first), same(progress));
+    expect(fixture.progress(invalid), isNull);
+  });
+
+  testWidgets('lookup stays untracked across a successful volume switch', (
+    tester,
+  ) async {
+    final first = _VolumeDocument('first', 1);
+    final second = _VolumeDocument('second', 2, resumePage: 1);
+    final fixture = _Fixture([first, second]);
+    final previousTargetProgress = fixture.progress(second);
+    await fixture.mount(tester, lookupOnly: true);
+    await _nextVolume(tester);
+    await _waitForDocument(tester, second);
+
+    expect(find.textContaining('暂不更新阅读进度'), findsOneWidget);
+    expect(fixture.progress(first), isNull);
+    expect(fixture.progress(second), same(previousTargetProgress));
+    await tester.tap(find.byTooltip('下一页'));
+    await tester.pumpAndSettle();
+    expect(fixture.progress(second), same(previousTargetProgress));
+    await tester.tap(find.text('继续阅读'));
+    await tester.pumpAndSettle();
+    expect(fixture.progress(second)?.pageIndex, 2);
+  });
+
+  testWidgets('a gap and different editions require an explicit choice', (
+    tester,
+  ) async {
+    final first = _VolumeDocument('first', 2, edition: '台版', resumePage: 2);
+    final japanese = _VolumeDocument('japanese', 4, edition: '日版');
+    final colored = _VolumeDocument('colored', 4, edition: '彩版');
+    final fixture = _Fixture([first, japanese, colored]);
+    final opened = <DocumentId>[];
+    await fixture.mount(
+      tester,
+      openVolumeDocument: (id, _) async {
+        opened.add(id);
+        return fixture.document(id);
+      },
+    );
+    expect(find.textContaining('下个已入库卷册：第 4 卷'), findsOneWidget);
+    expect(find.textContaining('未登记第 3 卷'), findsOneWidget);
+    await tester.tap(find.textContaining('下个已入库卷册：第 4 卷'));
+    await tester.pumpAndSettle();
+    expect(find.text('选择下一卷版本'), findsOneWidget);
+    expect(opened, isEmpty);
+    await tester.tap(find.textContaining('日版').last);
+    await _waitForDocument(tester, japanese);
+    expect(opened, [japanese.id]);
+    expect(fixture.progress(colored), isNull);
+  });
+
+  for (final decision in ['取消换卷', '放弃并继续', '保存后继续']) {
+    testWidgets('draft choice $decision handles a failed switch', (
+      tester,
+    ) async {
+      final first = _VolumeDocument('first', 1);
+      final invalid = _VolumeDocument('invalid', 2, invalid: true);
+      final fixture = _Fixture([first, invalid]);
+      var attempts = 0;
+      await fixture.mount(
+        tester,
+        openVolumeDocument: (id, _) async {
+          attempts++;
+          return fixture.document(id);
+        },
+      );
+      await tester.tap(find.byTooltip('整页笔记'));
+      await tester.pumpAndSettle();
+      final body = find.byKey(const ValueKey('note-body'));
+      await tester.enterText(body, '换卷前的笔记');
+      await _nextVolume(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(decision));
+      if (decision != '取消换卷') {
+        await _pumpUntil(
+          tester,
+          () => invalid.closes == 1,
+          'failed target close',
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(_reader(tester).document.id, first.id);
+      expect(attempts, decision == '取消换卷' ? 0 : 1);
+      final saved = fixture.notes.forDocument(first.id);
+      if (decision == '保存后继续') {
+        expect(body, findsNothing);
+        expect(saved.single.body, '换卷前的笔记');
+        expect(saved.single.pageId, first.pageAt(0).id);
+      } else {
+        expect(tester.widget<TextField>(body).controller?.text, '换卷前的笔记');
+        expect(saved, isEmpty);
+      }
+      expect(fixture.progress(invalid), isNull);
+    });
+  }
+
+  testWidgets('a failed draft save does not start opening the target', (
+    tester,
+  ) async {
+    final first = _VolumeDocument('first', 1);
+    final second = _VolumeDocument('second', 2);
+    final fixture = _Fixture([first, second], notes: _FailingNoteStore());
+    var attempts = 0;
+    await fixture.mount(
+      tester,
+      openVolumeDocument: (id, _) async {
+        attempts++;
+        return fixture.document(id);
+      },
+    );
+    await tester.tap(find.byTooltip('整页笔记'));
+    await tester.pumpAndSettle();
+    final body = find.byKey(const ValueKey('note-body'));
+    await tester.enterText(body, '尚未保存');
+    await _nextVolume(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存后继续'));
+    await tester.pumpAndSettle();
+    expect(_reader(tester).document.id, first.id);
+    expect(tester.widget<TextField>(body).controller?.text, '尚未保存');
+    expect(find.textContaining('未能保存。输入和出处已保留'), findsOneWidget);
+    expect(attempts, 0);
+    expect(fixture.progress(second), isNull);
+  });
+}
+
+Future<void> _nextVolume(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('切换卷册'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.textContaining(RegExp(r'^下一卷：')));
+  await tester.pump();
+}
+
+ComicReaderScreen _reader(WidgetTester tester) =>
+    tester.widget<ComicReaderScreen>(find.byType(ComicReaderScreen));
+
+Future<void> _waitForDocument(
+  WidgetTester tester,
+  _VolumeDocument target,
+) async {
+  await _pumpUntil(
+    tester,
+    () => _reader(tester).document.id == target.id,
+    target.id.value,
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _pumpUntil(
+  WidgetTester tester,
+  bool Function() ready,
+  String label,
+) async {
+  // Image decoding uses the real engine outside the widget test's fake clock.
+  for (var attempt = 0; attempt < 100; attempt++) {
+    await tester.pump(const Duration(milliseconds: 20));
+    if (ready()) return;
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+  }
+  fail('Timed out waiting for $label');
+}
+
+class _Fixture {
+  _Fixture(this.documents, {MemoryAnnotationStore? notes})
+    : notes = notes ?? MemoryAnnotationStore() {
+    final series = Series(id: const SeriesId('series'), title: 'Test Series');
+    catalog = MemoryLibraryCatalog([
+      for (final document in documents)
+        LibraryEntry(
+          series: series,
+          publication: Publication(
+            id: PublicationId(document.id.value),
+            seriesId: series.id,
+            title: 'Volume ${document.number}',
+            number: document.number,
+          ),
+          document: Document(
+            id: document.id,
+            title: document.id.value,
+            format: DocumentFormat.cbz,
+            pageCount: document.pageCount,
+          ),
+          edition: document.edition,
+          editionIsManual: true,
+          progress: document.resumePage == null
+              ? null
+              : DocumentProgress(
+                  documentId: document.id,
+                  pageId: document.pageAt(document.resumePage!).id,
+                  pageIndex: document.resumePage!,
+                  updatedAt: DateTime.utc(2026, 1, 1),
+                  completed: document.completed,
+                ),
+        ),
+    ]);
+  }
+
+  final List<_VolumeDocument> documents;
+  final MemoryAnnotationStore notes;
+  late final MemoryLibraryCatalog catalog;
+
+  _VolumeDocument document(DocumentId id) =>
+      documents.firstWhere((value) => value.id == id);
+
+  DocumentProgress? progress(_VolumeDocument value) => catalog.entries
+      .firstWhere((entry) => entry.document.id == value.id)
+      .progress;
+
+  Future<void> mount(
+    WidgetTester tester, {
+    bool lookupOnly = false,
+    Future<ComicDocument> Function(DocumentId, CancellationToken)?
+    openVolumeDocument,
+  }) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final launcher = ReaderLauncher(
+      catalog: catalog,
+      annotationStore: notes,
+      openDocument: (id) async => document(id),
+      openVolumeDocument: openVolumeDocument,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => launcher.open(
+                context,
+                documents.first.id,
+                lookupOnly: lookupOnly,
+              ),
+              child: const Text('Open reader'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open reader'));
+    await tester.pumpAndSettle();
+  }
+}
+
+class _FailingNoteStore extends MemoryAnnotationStore {
+  @override
+  void save(Annotation annotation) => throw StateError('Synthetic write error');
+}
+
+class _VolumeDocument extends ComicDocument {
+  _VolumeDocument(
+    String id,
+    this.number, {
+    this.edition,
+    this.resumePage,
+    this.invalid = false,
+    this.completed = false,
+  }) : id = DocumentId(id);
+
+  @override
+  final DocumentId id;
+  final int number;
+  final String? edition;
+  final int? resumePage;
+  final bool invalid;
+  final bool completed;
+  final reads = <int>[];
+  int closes = 0;
+
+  @override
+  String get fingerprint => 'fingerprint-${id.value}';
+
+  @override
+  late final List<ComicPage> pages = [
+    for (var i = 0; i < 3; i++)
+      ComicPage(
+        id: PageId('${id.value}-$i'),
+        index: i,
+        size: _image.length,
+        name: '$i.png',
+        locator: SourcePageLocator(
+          entryName: '$i.png',
+          entryOccurrence: 0,
+          archiveOrder: i,
+          uncompressedSize: _image.length,
+          crc32: 0,
+        ),
+      ),
+  ];
+
+  @override
+  List<DocumentPage> get documentPages => [
+    for (final page in pages)
+      DocumentPage(
+        id: page.id,
+        pageIndex: page.index,
+        sourceName: page.name,
+        locator: page.locator,
+      ),
+  ];
+
+  static final _image = Uint8List.fromList(
+    img.encodePng(img.Image(width: 32, height: 48)),
+  );
+
+  @override
+  Future<Uint8List> readPage(int index) async {
+    if (closes != 0) throw StateError('Read after close');
+    reads.add(index);
+    return invalid ? Uint8List.fromList([1, 2, 3]) : _image;
+  }
+
+  @override
+  void close() => closes++;
+}

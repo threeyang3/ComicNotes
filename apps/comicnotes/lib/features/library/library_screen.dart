@@ -60,6 +60,7 @@ class LibraryScreen extends StatefulWidget {
     this.selectCbzPath,
     this.importCbz,
     required this.openDocument,
+    this.openVolumeDocument,
     this.sources,
     this.offline,
     this.preparations,
@@ -78,6 +79,8 @@ class LibraryScreen extends StatefulWidget {
   final Future<ImportedComicDocument> Function(String, String, DocumentId)?
   importCbz;
   final Future<ComicDocument> Function(DocumentId) openDocument;
+  final Future<ComicDocument> Function(DocumentId, CancellationToken)?
+  openVolumeDocument;
   final SourcesController? sources;
   final OfflineCoordinator? offline;
   final RemotePreparationController? preparations;
@@ -1160,6 +1163,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       annotationStore: widget.annotationStore,
       attachments: _noteAttachments,
       openDocument: widget.openDocument,
+      openVolumeDocument: widget.openVolumeDocument,
     ).open(
       context,
       entry.document.id,

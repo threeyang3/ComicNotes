@@ -220,9 +220,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('下一页'));
       await tester.pumpAndSettle();
-      expect(find.text('本卷已读完 · 继续下一卷'), findsOneWidget);
-      await tester.tap(find.text('本卷已读完 · 继续下一卷'));
-      await tester.pumpAndSettle();
+      expect(find.text('继续阅读：Volume 2'), findsOneWidget);
+      await tester.tap(find.text('继续阅读：Volume 2'));
+      await _pumpReaderVolume(tester, 'Volume 2');
       expect(find.text('Volume 2'), findsOneWidget);
       expect(find.text('2 / 2'), findsOneWidget);
       expect(
@@ -231,8 +231,10 @@ void main() {
       );
       await tester.tap(find.byTooltip('切换卷册'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('上一卷'));
+      await tester.tap(find.text('上一卷：Volume 1'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('从上次位置打开'));
+      await _pumpReaderVolume(tester, 'Volume 1');
       expect(find.text('Volume 1'), findsOneWidget);
       expect(find.text('2 / 2'), findsOneWidget);
       expect(
@@ -876,6 +878,20 @@ void main() {
       ]);
     });
   }
+}
+
+Future<void> _pumpReaderVolume(WidgetTester tester, String title) async {
+  for (var attempt = 0; attempt < 100; attempt++) {
+    await tester.pump(const Duration(milliseconds: 20));
+    if (find.text(title).evaluate().isNotEmpty) {
+      await tester.pumpAndSettle();
+      return;
+    }
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+  }
+  fail('Reader did not open $title');
 }
 
 class _TestDocument extends ComicDocument {
