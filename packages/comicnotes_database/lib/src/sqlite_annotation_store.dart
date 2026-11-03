@@ -28,7 +28,10 @@ class SqliteAnnotationStore implements AnnotationStore {
       .select('''SELECT * FROM (
         SELECT a.*, ROW_NUMBER() OVER (
           PARTITION BY a.document_id
-          ORDER BY (a.source_json IS NULL), ${_timestamp('a.updated_at')} DESC, a.id
+          ORDER BY CASE WHEN json_type(a.source_json, '\$.seriesId') = 'text'
+                        AND json_extract(a.source_json, '\$.seriesId') <> ''
+                        THEN 0 ELSE 1 END,
+                   (a.source_json IS NULL), ${_timestamp('a.updated_at')} DESC, a.id
         ) AS source_rank
         FROM annotations a
       ) WHERE source_rank = 1 ORDER BY document_id''')

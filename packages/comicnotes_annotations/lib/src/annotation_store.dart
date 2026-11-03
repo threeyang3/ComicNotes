@@ -8,7 +8,8 @@ abstract interface class AnnotationStore {
   List<Annotation> forPage(Object documentId, Object pageId);
 
   /// A lightweight source directory, including trash. Exactly one note per
-  /// document, preferring a saved source snapshot, then latest edit and ID.
+  /// document, preferring a saved series identity, then a source snapshot,
+  /// latest edit and ID.
   List<Annotation> sourceRepresentatives();
   List<Annotation> query(AnnotationQuery query);
   int count(AnnotationQuery query);
@@ -33,9 +34,11 @@ class MemoryAnnotationStore implements AnnotationStore {
     final representatives = <DocumentId, Annotation>{};
     for (final note in _annotations) {
       final current = representatives[note.documentId];
+      final rank = _sourceRank(note);
+      final currentRank = current == null ? -1 : _sourceRank(current);
       if (current == null ||
-          (note.source != null && current.source == null) ||
-          ((note.source != null) == (current.source != null) &&
+          rank > currentRank ||
+          (rank == currentRank &&
               (note.updatedAt.isAfter(current.updatedAt) ||
                   (note.updatedAt.isAtSameMomentAs(current.updatedAt) &&
                       note.id.value.compareTo(current.id.value) < 0)))) {
@@ -46,6 +49,12 @@ class MemoryAnnotationStore implements AnnotationStore {
       ..sort((a, b) => a.documentId.value.compareTo(b.documentId.value));
     return List.unmodifiable(notes);
   }
+
+  static int _sourceRank(Annotation note) => switch (note.source) {
+    null => 0,
+    AnnotationSourceSnapshot(seriesId: null) => 1,
+    _ => 2,
+  };
 
   @override
   List<Annotation> query(AnnotationQuery query) {

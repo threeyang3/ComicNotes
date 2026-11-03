@@ -112,8 +112,18 @@ class ReaderLauncher {
         throw StateError('Opened document identity does not match Catalog');
       }
       var capturedFingerprint = targetAnnotation?.source?.fingerprint;
-      if (targetAnnotation != null && attachments != null) {
-        final attachment = await attachments!.inspect(targetAnnotation);
+      final attachmentStore = attachments;
+      if (targetAnnotation != null && attachmentStore != null) {
+        var attachment = await attachmentStore.inspect(targetAnnotation);
+        if (!active()) return;
+        if (attachment.state == NoteAttachmentState.anchorMismatch) {
+          await attachmentStore.migrateLegacyPage(
+            targetAnnotation,
+            document,
+            store: annotationStore,
+          );
+          attachment = await attachmentStore.inspect(targetAnnotation);
+        }
         if (!active()) return;
         if (attachment.state == NoteAttachmentState.anchorMismatch) {
           throw const ReaderSourceUnavailable('笔记附件与原始出处不一致，未跳转。请先在笔记工作区检查出处。');
@@ -142,12 +152,19 @@ class ReaderLauncher {
       final stableIndex = document.documentPages.indexWhere(
         (p) => p.id == entry.progress?.pageId,
       );
-      final targetIndex = targetPageId == null
+      final stableTargetIndex = targetPageId == null
           ? null
           : document.documentPages.indexWhere((p) => p.id == targetPageId);
-      if (targetIndex != null && targetIndex < 0) {
+      final legacyTargetIndex =
+          stableTargetIndex == -1 &&
+              targetAnnotation != null &&
+              (capturedFingerprint?.isNotEmpty ?? false)
+          ? resolveLegacyNotePage(targetAnnotation, document)?.pageIndex
+          : null;
+      if (stableTargetIndex == -1 && legacyTargetIndex == null) {
         throw const ReaderSourceUnavailable('摘录对应的稳定页面已不可用，未跳到其他页。请检查原文件版本。');
       }
+      final targetIndex = legacyTargetIndex ?? stableTargetIndex;
       final page =
           (targetIndex ??
                   (targetAnnotation != null
@@ -163,21 +180,31 @@ class ReaderLauncher {
       );
       final annotations = <Annotation>[];
       for (final annotation in storedAnnotations) {
-        final index = annotation.pageIndex;
-        if (index != null &&
-            index >= 0 &&
-            index < document.pageCount &&
-            annotation.pageId.value == 'legacy-$index') {
-          final resolved = Annotation.fromJson({
-            ...annotation.toJson(),
-            'pageId': document.pageAt(index).id.value,
-          });
-          annotationStore.save(resolved);
-          annotations.add(resolved);
-        } else {
+        try {
+          if (attachmentStore != null &&
+              annotation.kind != AnnotationKind.bookmark) {
+            final migrated = await attachmentStore.migrateLegacyPage(
+              annotation,
+              opened,
+              store: annotationStore,
+            );
+            if (migrated != null) annotations.add(migrated);
+          } else {
+            final resolved = resolveLegacyNotePage(annotation, opened);
+            if (resolved != null) annotationStore.save(resolved);
+            annotations.add(resolved ?? annotation);
+          }
+        } catch (_) {
+          // Keep the original record on a failed migration. It can be retried
+          // on a later open without making the document itself unavailable.
           annotations.add(annotation);
         }
+        if (!active()) return;
       }
+      final sourceAnnotation = targetAnnotation == null
+          ? null
+          : annotations.where((n) => n.id == targetAnnotation.id).firstOrNull ??
+                targetAnnotation;
       if (entry.progress case final progress?
           when progress.pageId == null && recordProgress) {
         catalog.updateProgress(
@@ -206,6 +233,7 @@ class ReaderLauncher {
         );
       }
 
+      if (!context.mounted) return;
       nextDocument = await Navigator.of(context).push<DocumentId>(
         MaterialPageRoute<DocumentId>(
           builder: (readerContext) {
@@ -248,7 +276,7 @@ class ReaderLauncher {
               title: entry.series.title,
               subtitle: entry.publication.title,
               initialPage: page,
-              sourceAnnotation: targetAnnotation,
+              sourceAnnotation: sourceAnnotation,
               lookupOnly: lookupOnly,
               onContinueReading: (pageIndex) {
                 recordProgress = true;
@@ -339,6 +367,7 @@ class ReaderLauncher {
       createdAt: now,
       updatedAt: now,
       source: AnnotationSourceSnapshot(
+        seriesId: entry.series.id,
         seriesTitle: entry.series.title,
         publicationTitle: entry.publication.title,
         fingerprint: fingerprint,
@@ -358,6 +387,7 @@ class ReaderLauncher {
         : Annotation.fromJson({
             ...note.toJson(),
             'source': AnnotationSourceSnapshot(
+              seriesId: entry.series.id,
               seriesTitle: entry.series.title,
               publicationTitle: entry.publication.title,
               fingerprint: document.fingerprint,

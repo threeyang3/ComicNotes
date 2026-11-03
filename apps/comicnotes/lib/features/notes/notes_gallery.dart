@@ -105,6 +105,7 @@ class NotesGalleryState extends State<NotesGallery> {
   List<NoteGalleryItem> _items = [];
   List<LibraryEntry> _entries = [];
   Map<DocumentId, LibraryEntry> _availableSources = {};
+  Map<DocumentId, ValueId> _seriesGroups = {};
   List<String> _recentTags = [];
   NoteGalleryItem? _selected;
   Future<NoteSourceHealth>? _selectedHealth;
@@ -132,7 +133,8 @@ class NotesGalleryState extends State<NotesGallery> {
                 .where(
                   (e) => switch (_scope) {
                     _Scope.all => true,
-                    _Scope.series => e.series.id == ref?.series.id,
+                    _Scope.series =>
+                      _seriesGroups[e.document.id] == _seriesGroups[_reference],
                     _Scope.volume => e.publication.id == ref?.publication.id,
                     _Scope.page => e.document.id == ref?.document.id,
                   },
@@ -164,8 +166,17 @@ class NotesGalleryState extends State<NotesGallery> {
       for (final entry in widget.catalog.entries) entry.document.id: entry,
     };
     final known = Map<DocumentId, LibraryEntry>.of(_availableSources);
+    // A fallback DocumentId never compares equal to a real SeriesId, even
+    // when their strings match. Neither kind of group re-associates a note.
+    _seriesGroups = _availableSources.map(
+      (documentId, entry) => MapEntry(documentId, entry.series.id),
+    );
     for (final note in widget.store.sourceRepresentatives()) {
       known.putIfAbsent(note.documentId, () => unavailableNoteSource(note));
+      _seriesGroups.putIfAbsent(
+        note.documentId,
+        () => note.source?.seriesId ?? note.documentId,
+      );
     }
     _entries = known.values.toList()
       ..sort((a, b) {
@@ -710,16 +721,18 @@ class NotesGalleryState extends State<NotesGallery> {
       _service.changeTags(_checked.values.toList(), tags, operation: operation);
       setState(() {
         _checked.clear();
+        _reload(reset: false);
         if (_selected case final item?) {
           final latest = widget.store
               .query(AnnotationQuery(annotationIds: [item.note.id], limit: 1))
               .firstOrNull;
           if (latest != null) {
-            _selected = NoteGalleryItem(item.entry, latest);
+            final updatedItem = _item(latest);
+            _selected = updatedItem;
+            _selectedHealth = _attachmentHealth(updatedItem);
             _editorKey = GlobalKey();
           }
         }
-        _reload(reset: false);
       });
       _message('已修改标签');
     } catch (_) {

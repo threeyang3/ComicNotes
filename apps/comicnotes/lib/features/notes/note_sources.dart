@@ -35,21 +35,32 @@ Annotation withNoteSource(
   Annotation note,
   LibraryEntry? entry, {
   Map<String, Object?> provenance = const {},
-}) => note.source != null || (entry == null && provenance.isEmpty)
-    ? note
-    : Annotation.fromJson({
-        ...note.toJson(),
-        'source': AnnotationSourceSnapshot(
-          seriesTitle:
-              provenance['seriesTitle'] as String? ??
-              entry?.series.title ??
-              '原作不可用',
-          publicationTitle:
-              provenance['publicationTitle'] as String? ??
-              entry?.publication.title ??
-              note.documentId.value,
-          // Current catalog metadata cannot prove the version at capture time.
-          fingerprint: provenance['fingerprint'] as String?,
-          format: entry?.document.format.name,
-        ).toJson(),
-      });
+}) {
+  final source = note.source;
+  final seriesId = entry?.series.id;
+  if (source != null) {
+    if (source.seriesId != null || seriesId == null) return note;
+    return Annotation.fromJson({
+      ...note.toJson(),
+      'source': {...source.toJson(), 'seriesId': seriesId.value},
+    });
+  }
+  if (entry == null && provenance.isEmpty) return note;
+  return Annotation.fromJson({
+    ...note.toJson(),
+    'source': AnnotationSourceSnapshot(
+      seriesId: seriesId,
+      seriesTitle:
+          provenance['seriesTitle'] as String? ??
+          entry?.series.title ??
+          '原作不可用',
+      publicationTitle:
+          provenance['publicationTitle'] as String? ??
+          entry?.publication.title ??
+          note.documentId.value,
+      // Current catalog metadata cannot prove the version at capture time.
+      fingerprint: provenance['fingerprint'] as String?,
+      format: entry?.document.format.name,
+    ).toJson(),
+  });
+}

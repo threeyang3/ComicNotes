@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:comicnotes/features/notes/note_attachments.dart';
+import 'package:comicnotes/features/notes/note_backup.dart';
 import 'package:comicnotes/features/notes/note_editor.dart';
 import 'package:comicnotes/features/notes/notes_gallery.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -300,6 +302,119 @@ void main() {
         store.forDocument('doc').single.source!.fingerprint,
         'old-version',
       );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'restored series scope spans volumes without merging same-name works',
+    (tester) async {
+      _viewport(tester);
+      final a = Series(id: const SeriesId('work-a'), title: '同名作品');
+      // This stable ID is also the fallback document ID of a legacy note.
+      final b = Series(id: const SeriesId('doc-3'), title: '同名作品');
+      LibraryEntry entry(int index, Series series, String title) =>
+          LibraryEntry(
+            series: series,
+            publication: Publication(
+              id: PublicationId('volume-$index'),
+              seriesId: series.id,
+              title: title,
+            ),
+            document: Document(
+              id: DocumentId('doc-$index'),
+              format: DocumentFormat.cbz,
+              pageCount: 10,
+            ),
+          );
+      final entries = [
+        entry(0, a, '第一卷'),
+        entry(1, a, '第二卷'),
+        entry(2, b, '另一卷'),
+      ];
+      final original = MemoryAnnotationStore([
+        for (var i = 0; i < 4; i++)
+          Annotation(
+            id: 'note-$i',
+            documentId: 'doc-$i',
+            publicationId: 'volume-$i',
+            pageId: 'page-$i',
+            kind: AnnotationKind.bookmark,
+            body: _title(i),
+            source: i == 0 || i == 3
+                ? AnnotationSourceSnapshot(
+                    seriesTitle: '同名作品',
+                    publicationTitle: i == 0 ? '第一卷' : '旧卷',
+                  )
+                : null,
+            createdAt: DateTime.utc(2026),
+            updatedAt: DateTime.utc(2026),
+          ),
+      ]);
+      final restored = MemoryAnnotationStore();
+      final emptyCatalog = MemoryLibraryCatalog();
+      await tester.runAsync(() async {
+        final root = await Directory.systemTemp.createTemp(
+          'note-series-restore-',
+        );
+        try {
+          final backup = await NoteBackup(
+            store: original,
+            attachments: NoteAttachments('${root.path}/original'),
+            catalog: MemoryLibraryCatalog(entries),
+          ).create(root.path);
+          final result = await NoteBackup(
+            store: restored,
+            attachments: NoteAttachments('${root.path}/restored'),
+            catalog: emptyCatalog,
+          ).restore(backup.directory);
+          expect(result.created, 4);
+        } finally {
+          await root.delete(recursive: true);
+        }
+      });
+      expect(emptyCatalog.entries, isEmpty);
+      expect(restored.forDocument('doc-0').single.source!.seriesId, a.id);
+      expect(restored.forDocument('doc-1').single.source!.seriesId, a.id);
+      expect(restored.forDocument('doc-2').single.source!.seriesId, b.id);
+      expect(restored.forDocument('doc-3').single.source!.seriesId, isNull);
+
+      Future<void> choose(String field, String label) async {
+        await tester.tap(find.byTooltip(field));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label).last);
+        await tester.pumpAndSettle();
+      }
+
+      await _mount(tester, restored, catalog: emptyCatalog);
+      await choose('来源范围', '当前作品');
+      await choose('参考出处', '同名作品 / 第一卷');
+      expect(find.text('2 则笔记'), findsOneWidget);
+      expect(find.text(_title(0)), findsOneWidget);
+      expect(find.text(_title(1)), findsOneWidget);
+      expect(find.text(_title(2)), findsNothing);
+      expect(find.text(_title(3)), findsNothing);
+
+      await choose('参考出处', '同名作品 / 另一卷');
+      expect(find.text('1 则笔记'), findsOneWidget);
+      expect(find.text(_title(2)), findsOneWidget);
+      expect(find.text(_title(3)), findsNothing);
+
+      await choose('参考出处', '同名作品 / 旧卷');
+      expect(find.text('1 则笔记'), findsOneWidget);
+      expect(find.text(_title(3)), findsOneWidget);
+      expect(find.text(_title(2)), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _mount(
+        tester,
+        restored,
+        catalog: MemoryLibraryCatalog([entries.first]),
+      );
+      await choose('来源范围', '当前作品');
+      await choose('参考出处', '同名作品 / 第一卷');
+      expect(find.text('2 则笔记'), findsOneWidget);
+      expect(find.text(_title(1)), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

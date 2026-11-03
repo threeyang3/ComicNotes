@@ -33,7 +33,72 @@ class NoteRestoreResult {
 class _BackupRecord {
   const _BackupRecord(this.note, this.image);
   final Annotation note;
-  final ResolvedAnnotationImage? image;
+  final _BackupImage? image;
+}
+
+class _BackupImage {
+  const _BackupImage({
+    required this.file,
+    required this.digest,
+    required this.quality,
+    required this.warning,
+    required this.provenance,
+  });
+
+  static const _maxBytes = 256 * 1024 * 1024;
+  final File file;
+  final String digest;
+  final AnnotationImageQuality quality;
+  final String? warning;
+  final Map<String, Object?>? provenance;
+
+  Stream<List<int>> _checkedChunks() async* {
+    // The manifest accepts only images/<sha256>.png. Check its directories and
+    // the file again on each read in case the selected backup has changed.
+    final images = file.parent;
+    if (await FileSystemEntity.type(images.parent.path, followLinks: false) !=
+            FileSystemEntityType.directory ||
+        await FileSystemEntity.type(images.path, followLinks: false) !=
+            FileSystemEntityType.directory ||
+        await FileSystemEntity.type(file.path, followLinks: false) !=
+            FileSystemEntityType.file) {
+      throw const FormatException('备份图片缺失或包含链接');
+    }
+    if (await file.length() > _maxBytes) {
+      throw const FormatException('备份图片过大');
+    }
+    var size = 0;
+    await for (final chunk in file.openRead()) {
+      size += chunk.length;
+      if (size > _maxBytes) throw const FormatException('备份图片过大');
+      yield chunk;
+    }
+  }
+
+  void _verify(Digest actual) {
+    if (actual.toString() != digest) {
+      throw const FormatException('备份图片校验失败；原笔记未修改');
+    }
+  }
+
+  Future<void> validate() async =>
+      _verify(await sha256.bind(_checkedChunks()).first);
+
+  Future<ResolvedAnnotationImage> read() async {
+    final buffer = BytesBuilder(copy: false);
+    await for (final chunk in _checkedChunks()) {
+      buffer.add(chunk);
+    }
+    final bytes = buffer.takeBytes();
+    _verify(sha256.convert(bytes));
+    return ResolvedAnnotationImage(
+      bytes: bytes,
+      alreadyCropped: true,
+      quality: quality,
+      warning: warning,
+      provenance: provenance,
+    );
+  }
 }
 
 /// Portable notes only: no library replacement, credentials, or original files.
@@ -188,7 +253,7 @@ class NoteBackup {
     final result = <_BackupRecord>[];
     for (final note in notes) {
       final asset = assets[note.id.value] as Map<String, dynamic>?;
-      ResolvedAnnotationImage? image;
+      _BackupImage? image;
       if (asset != null) {
         final digest = asset['sha256'] as String;
         final path = asset['path'] as String;
@@ -197,24 +262,9 @@ class NoteBackup {
             note.kind == AnnotationKind.bookmark) {
           throw const FormatException('无效的备份图片路径');
         }
-        final images = p.join(root, 'images');
-        final file = File(p.join(root, path));
-        if (await FileSystemEntity.type(images, followLinks: false) !=
-                FileSystemEntityType.directory ||
-            await FileSystemEntity.type(file.path, followLinks: false) !=
-                FileSystemEntityType.file) {
-          throw const FormatException('备份图片缺失或包含链接');
-        }
-        if (await file.length() > 256 * 1024 * 1024) {
-          throw const FormatException('备份图片过大');
-        }
-        final bytes = await file.readAsBytes();
-        if (sha256.convert(bytes).toString() != digest) {
-          throw const FormatException('备份图片校验失败；原笔记未修改');
-        }
-        image = ResolvedAnnotationImage(
-          bytes: Uint8List.fromList(bytes),
-          alreadyCropped: true,
+        image = _BackupImage(
+          file: File(p.join(root, path)),
+          digest: digest,
           quality: AnnotationImageQuality.values.byName(
             asset['quality'] as String,
           ),
@@ -223,6 +273,7 @@ class NoteBackup {
               ? null
               : Map<String, Object?>.from(asset['provenance'] as Map),
         );
+        await image.validate();
       }
       result.add(_BackupRecord(note, image));
     }
@@ -246,7 +297,7 @@ class NoteBackup {
           try {
             final saved = await attachments.read(existing);
             if (saved == null ||
-                sha256.convert(saved.bytes) != sha256.convert(image.bytes)) {
+                sha256.convert(saved.bytes).toString() != image.digest) {
               conflicts.add(existing.id.value);
               continue;
             }
@@ -265,7 +316,7 @@ class NoteBackup {
     try {
       for (final record in incoming) {
         if (record.image case final image?) {
-          if (await attachments.restoreExact(record.note, image)) {
+          if (await attachments.restoreExact(record.note, await image.read())) {
             installed.add(record);
           }
         } else if (record.note.kind != AnnotationKind.bookmark) {
@@ -298,7 +349,7 @@ class NoteBackup {
             0) {
           await attachments.discardNew(
             record.note,
-            expectedSha256: sha256.convert(record.image!.bytes).toString(),
+            expectedSha256: record.image!.digest,
           );
         }
       }
@@ -317,9 +368,15 @@ class NoteBackup {
     // A legacy backup can enrich display provenance without changing the note.
     // Missing optional snapshots do not turn identical user content into a
     // conflict; known, differing snapshots still do. Existing data stays intact.
-    if (existing.source == null || incoming.source == null) {
+    final currentSource = current['source'] as Map<String, Object?>?;
+    final restoredSource = restored['source'] as Map<String, Object?>?;
+    if (currentSource == null || restoredSource == null) {
       current.remove('source');
       restored.remove('source');
+    } else if (currentSource['seriesId'] == null ||
+        restoredSource['seriesId'] == null) {
+      currentSource.remove('seriesId');
+      restoredSource.remove('seriesId');
     }
     return jsonEncode(current) == jsonEncode(restored);
   }

@@ -851,11 +851,16 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('notes').first);
       await tester.pump();
-      await tester.tap(find.widgetWithText(ListTile, 'notes'));
-      await tester.pumpAndSettle();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 250)),
-      );
+      // Reopening can read the attachment metadata before pushing the reader.
+      await tester.runAsync(() async {
+        await tester.tap(find.widgetWithText(ListTile, 'notes'));
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        while (find.byType(ComicReaderScreen).evaluate().isEmpty &&
+            DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          await tester.pump();
+        }
+      });
       await tester.pumpAndSettle();
 
       final reader = tester.widget<ComicReaderScreen>(

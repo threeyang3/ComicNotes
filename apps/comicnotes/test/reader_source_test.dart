@@ -3,17 +3,191 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:comicnotes/features/notes/note_attachments.dart';
 import 'package:comicnotes/features/notes/note_export_service.dart';
+import 'package:comicnotes/features/notes/note_previews.dart';
 import 'package:comicnotes/features/reader/reader_launcher.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  testWidgets('reader upgrades a legacy page without changing its saved PNG', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final root = Directory.systemTemp.createTempSync('reader-legacy-page-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final fixture = _Fixture();
+    final legacy = _legacyNote(fixture);
+    final attachments = NoteAttachments('${root.path}/attachments');
+    final image = (await tester.runAsync(
+      () => _saveLegacyImage(attachments, fixture, legacy),
+    ))!;
+    final path = '${root.path}/notes.sqlite';
+    var database = sqlite3.open(path);
+    try {
+      final store = SqliteAnnotationStore(database)..save(legacy);
+      await _launcher(
+        tester,
+        fixture,
+        page: null,
+        store: store,
+        attachments: attachments,
+        lookupOnly: false,
+      );
+      await tester.tap(find.text('查阅'));
+      await _pumpExternalWork(
+        tester,
+        () =>
+            store.forDocument(legacy.documentId).single.pageId != legacy.pageId,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(ComicReaderScreen), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      database.dispose();
+      database = sqlite3.open(path);
+      final reopened = SqliteAnnotationStore(
+        database,
+      ).forDocument(legacy.documentId).single;
+      expect(reopened.toJson(), {...legacy.toJson(), 'pageId': 'stable-1'});
+      await tester.runAsync(() async {
+        final images = NoteAttachments(attachments.directory);
+        final digest = sha256.convert(image.bytes);
+        final stored = (await images.read(reopened))!;
+        expect(stored.provenance!['pageId'], 'stable-1');
+        expect(sha256.convert(stored.bytes), digest);
+        final previews = NoteThumbnails(
+          (_) async => throw StateError('No original file'),
+          attachments: images,
+        );
+        try {
+          final item = NoteGalleryItem(
+            fixture.catalog.entries.single,
+            reopened,
+            sourceAvailable: false,
+          );
+          expect(await previews.load(item), image.bytes);
+          // Copy uses the complete durable crop rather than the thumbnail.
+          expect(await previews.loadFull(item), image.bytes);
+        } finally {
+          previews.dispose();
+        }
+        final export =
+            await AnnotationExportService(
+              resolveImage: (note) async => (await images.read(note))!,
+            ).export(
+              destination: root.path,
+              title: 'Migrated note',
+              annotations: [reopened],
+            );
+        final exported = File('${export.directory}/assets/source-note.png');
+        expect(sha256.convert(await exported.readAsBytes()), digest);
+      });
+    } finally {
+      database.dispose();
+    }
+  });
+
+  test(
+    'legacy attachment stays readable after a failed write and can retry',
+    () async {
+      final root = Directory.systemTemp.createTempSync(
+        'reader-migration-retry-',
+      );
+      addTearDown(() => root.deleteSync(recursive: true));
+      final fixture = _Fixture();
+      final legacy = _legacyNote(fixture);
+      final attachments = NoteAttachments(root.path);
+      final image = await _saveLegacyImage(attachments, fixture, legacy);
+      final store = _FailingLegacyStore(legacy);
+      await expectLater(
+        attachments.migrateLegacyPage(legacy, fixture.document, store: store),
+        throwsStateError,
+      );
+      final reopened = NoteAttachments(root.path);
+      expect(store.forDocument(legacy.documentId).single.pageId, legacy.pageId);
+      final stillReadable = (await reopened.read(legacy))!;
+      expect(stillReadable.bytes, image.bytes);
+      expect(stillReadable.provenance!['pageId'], legacy.pageId.value);
+      final changedRegion = Annotation.fromJson({
+        ...legacy.toJson(),
+        'region': NormalizedRect(0, 0, .5, .5).toJson(),
+      });
+      expect(
+        (await reopened.inspect(changedRegion)).state,
+        NoteAttachmentState.anchorMismatch,
+      );
+      store.fail = false;
+      await reopened.migrateLegacyPage(
+        legacy,
+        _DifferentVersionDocument(),
+        store: store,
+      );
+      expect(store.forDocument(legacy.documentId).single.pageId, legacy.pageId);
+      final migrated = (await reopened.migrateLegacyPage(
+        legacy,
+        fixture.document,
+        store: store,
+      ))!;
+      expect(migrated.pageId, const PageId('stable-1'));
+      expect((await reopened.read(migrated))!.bytes, image.bytes);
+    },
+  );
+
+  for (final alreadyMigrated in [false, true]) {
+    testWidgets(
+      'verified source lookup keeps the legacy image (already migrated: $alreadyMigrated)',
+      (tester) async {
+        _viewport(tester);
+        final root = Directory.systemTemp.createTempSync(
+          'reader-old-migration-',
+        );
+        addTearDown(() => root.deleteSync(recursive: true));
+        final fixture = _Fixture();
+        final legacy = _legacyNote(fixture);
+        final stable = Annotation.fromJson({
+          ...legacy.toJson(),
+          'pageId': 'stable-1',
+        });
+        final attachments = NoteAttachments(root.path);
+        final image = (await tester.runAsync(
+          () => _saveLegacyImage(attachments, fixture, legacy),
+        ))!;
+        final target = alreadyMigrated ? stable : legacy;
+        await _launcher(
+          tester,
+          fixture,
+          page: target.pageId,
+          note: target,
+          store: MemoryAnnotationStore([target]),
+          attachments: attachments,
+        );
+        await tester.tap(find.text('查阅'));
+        await _pumpExternalWork(
+          tester,
+          () => find.byType(ComicReaderScreen).evaluate().isNotEmpty,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('2 / 3'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('source-region-highlight')),
+          findsOneWidget,
+        );
+        final read = (await tester.runAsync(() => attachments.read(stable)))!;
+        expect(read.provenance!['pageId'], stable.pageId.value);
+        expect(read.bytes, image.bytes);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   testWidgets(
     'whole-page draft saves durable image and immutable source snapshot after paging',
     (tester) async {
@@ -399,10 +573,11 @@ Future<void> _pumpExternalWork(
 Future<void> _launcher(
   WidgetTester tester,
   _Fixture fixture, {
-  required PageId page,
+  required PageId? page,
   Annotation? note,
   AnnotationStore? store,
   NoteAttachments? attachments,
+  bool lookupOnly = true,
 }) async {
   final launcher = ReaderLauncher(
     catalog: fixture.catalog,
@@ -423,7 +598,7 @@ Future<void> _launcher(
               fixture.document.id,
               targetPageId: page,
               targetAnnotation: note,
-              lookupOnly: true,
+              lookupOnly: lookupOnly,
             ),
             child: const Text('查阅'),
           ),
@@ -431,6 +606,49 @@ Future<void> _launcher(
       ),
     ),
   );
+}
+
+Annotation _legacyNote(_Fixture fixture) => Annotation.fromJson({
+  ...fixture.note.toJson(),
+  'pageId': 'legacy-1',
+  'pageIndex': 1,
+});
+
+Future<ResolvedAnnotationImage> _saveLegacyImage(
+  NoteAttachments attachments,
+  _Fixture fixture,
+  Annotation note,
+) async => attachments
+    .restoreExact(
+      note,
+      ResolvedAnnotationImage(
+        bytes: Uint8List.fromList(
+          img.encodePng(img.Image(width: 20, height: 30)),
+        ),
+        quality: AnnotationImageQuality.original,
+        alreadyCropped: true,
+        provenance: {
+          'fingerprint': fixture.document.fingerprint,
+          'pageIndex': 1,
+        },
+      ),
+    )
+    .then((_) async => (await attachments.read(note))!);
+
+class _FailingLegacyStore extends MemoryAnnotationStore {
+  _FailingLegacyStore(Annotation note) : super([note]);
+  var fail = true;
+
+  @override
+  void save(Annotation annotation) {
+    if (fail) throw StateError('synthetic note-store write failure');
+    super.save(annotation);
+  }
+}
+
+class _DifferentVersionDocument extends _Document {
+  @override
+  String get fingerprint => 'different-version';
 }
 
 class _RecordingStore extends MemoryAnnotationStore {

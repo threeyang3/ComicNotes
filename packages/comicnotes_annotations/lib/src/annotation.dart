@@ -7,19 +7,21 @@ enum AnnotationKind { region, pageNote, bookmark }
 /// Organization is an explicit user choice, independent of body or title.
 enum AnnotationReviewStatus { inbox, organized }
 
-/// Human-readable provenance retained even when the source leaves the library.
-/// This snapshot is not a Work identity and intentionally contains no locator,
-/// account credentials, or dependency on a live library record.
+/// Saved provenance retained even when the source leaves the library.
+/// The optional series ID groups offline notes without re-associating them.
+/// This snapshot contains no locator, credentials, or external Work identity.
 class AnnotationSourceSnapshot {
   const AnnotationSourceSnapshot({
     required this.seriesTitle,
     required this.publicationTitle,
+    this.seriesId,
     this.fingerprint,
     this.format,
   });
 
   final String seriesTitle;
   final String publicationTitle;
+  final SeriesId? seriesId;
   final String? fingerprint;
   final String? format;
 
@@ -27,6 +29,10 @@ class AnnotationSourceSnapshot {
       AnnotationSourceSnapshot(
         seriesTitle: json['seriesTitle'] as String,
         publicationTitle: json['publicationTitle'] as String,
+        seriesId: switch (json['seriesId']) {
+          final String id when id.isNotEmpty => SeriesId(id),
+          _ => null,
+        },
         fingerprint: json['fingerprint'] as String?,
         format: json['format'] as String?,
       );
@@ -34,6 +40,7 @@ class AnnotationSourceSnapshot {
   Map<String, Object?> toJson() => {
     'seriesTitle': seriesTitle,
     'publicationTitle': publicationTitle,
+    if (seriesId case final id?) 'seriesId': id.value,
     'fingerprint': fingerprint,
     'format': format,
   };

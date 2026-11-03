@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as image;
 import 'package:path/path.dart' as p;
@@ -64,6 +65,38 @@ class NoteAttachmentStatistics {
   double get averageBytes => imageCount == 0 ? 0 : totalBytes / imageCount;
 }
 
+Annotation? resolveLegacyNotePage(Annotation note, ComicDocument document) {
+  if (note.pageIndex == null ||
+      note.pageId.value != 'legacy-${note.pageIndex}') {
+    return null;
+  }
+  final page = _stablePageAtSavedIndex(note, document);
+  return page == null
+      ? null
+      : Annotation.fromJson({...note.toJson(), 'pageId': page.id.value});
+}
+
+ComicPage? _stablePageAtSavedIndex(Annotation note, ComicDocument document) {
+  final index = note.pageIndex;
+  final fingerprint = note.source?.fingerprint;
+  if (document.id != note.documentId ||
+      (fingerprint != null &&
+          fingerprint.isNotEmpty &&
+          fingerprint != document.fingerprint) ||
+      index == null ||
+      index < 0 ||
+      index >= document.pageCount) {
+    return null;
+  }
+  final page = document.pageAt(index);
+  if (page.index != index ||
+      page.id.value.isEmpty ||
+      page.id.value.startsWith('legacy-')) {
+    return null;
+  }
+  return page;
+}
+
 /// Durable crops, separate from evictable reading/cover caches.
 /// Source anchors remain authoritative; edits to content never change them.
 class NoteAttachments {
@@ -73,12 +106,33 @@ class NoteAttachments {
   static final _writes = <String, Future<void>>{};
   static final _imageName = RegExp(r'^image(?:-[a-f0-9]{64})?\.png$');
 
-  String _anchor(Annotation note) => jsonEncode({
+  String _anchor(Annotation note, {String? pageId}) => jsonEncode({
     'documentId': note.documentId.value,
-    'pageId': note.pageId.value,
+    'pageId': pageId ?? note.pageId.value,
     'region': note.toJson()['region'],
     'coordinateSpaceVersion': note.coordinateSpaceVersion,
   });
+
+  bool _matchesAnchor(Annotation note, Map<String, dynamic> metadata) {
+    if (metadata['annotationId'] != note.id.value) return false;
+    final anchor = _anchor(note);
+    if (metadata['anchor'] == anchor) return true;
+    final index = note.pageIndex;
+    final source = metadata['source'];
+    if (index == null ||
+        note.pageId.value != 'legacy-$index' ||
+        metadata['legacyAnchor'] != anchor ||
+        source is! Map ||
+        source['documentId'] != note.documentId.value ||
+        source['pageIndex'] != index) {
+      return false;
+    }
+    final pageId = source['pageId'];
+    return pageId is String &&
+        pageId.isNotEmpty &&
+        !pageId.startsWith('legacy-') &&
+        metadata['anchor'] == _anchor(note, pageId: pageId);
+  }
 
   String _name(Annotation note) =>
       sha256.convert(utf8.encode(note.id.value)).toString();
@@ -126,6 +180,100 @@ class NoteAttachments {
       rethrow;
     }
   });
+
+  /// Changes only the page identity, under the same lock as attachment writes.
+  /// Publishing both exact anchors before the database write leaves the old
+  /// note readable if that write fails or the app stops between the two steps.
+  Future<Annotation?> migrateLegacyPage(
+    Annotation note,
+    ComicDocument document, {
+    required AnnotationStore store,
+  }) async {
+    final page = _stablePageAtSavedIndex(note, document);
+    if (page == null) return note;
+    final legacyId = 'legacy-${page.index}';
+    final legacy = note.pageId.value == legacyId;
+    if (!legacy && note.pageId != page.id) return note;
+    return _locked(note, () async {
+      Annotation? current() => store
+          .query(AnnotationQuery(annotationIds: [note.id], limit: 1))
+          .firstOrNull;
+
+      final before = legacy ? current() : note;
+      if (before == null || _anchor(before) != _anchor(note)) return before;
+      final target = _path(before);
+      final type = await FileSystemEntity.type(target, followLinks: false);
+      if (legacy && type == FileSystemEntityType.notFound) {
+        // Resolve for display only. A preview may still save an attachment using
+        // the legacy record. Once present, it can be migrated with the record.
+        final latest = current();
+        return latest == null
+            ? null
+            : resolveLegacyNotePage(latest, document) ?? latest;
+      }
+      if (type != FileSystemEntityType.directory) return before;
+      final oldAnchor = _anchor(before, pageId: legacyId);
+      final newAnchor = _anchor(before, pageId: page.id.value);
+      final metadata = await _metadata(before);
+      if (metadata == null || metadata['annotationId'] != before.id.value) {
+        return before;
+      }
+      // Existing stable notes require only a metadata check. Reconcile only
+      // attachments left on their exact legacy anchor by an earlier reader.
+      if (!legacy && metadata['anchor'] != oldAnchor) return before;
+      final source = metadata['source'];
+      if (source is! Map ||
+          source['documentId'] != before.documentId.value ||
+          source['pageIndex'] != page.index) {
+        return before;
+      }
+      final storedFingerprint = source['fingerprint'];
+      final snapshotFingerprint = before.source?.fingerprint;
+      if ((storedFingerprint != null && storedFingerprint is! String) ||
+          (storedFingerprint is String &&
+              storedFingerprint.isNotEmpty &&
+              storedFingerprint != document.fingerprint) ||
+          (snapshotFingerprint != null &&
+              snapshotFingerprint.isNotEmpty &&
+              snapshotFingerprint != document.fingerprint) ||
+          (storedFingerprint != document.fingerprint &&
+              snapshotFingerprint != document.fingerprint) ||
+          document.fingerprint.isEmpty) {
+        return before;
+      }
+      if (metadata['anchor'] == oldAnchor && source['pageId'] == legacyId) {
+        final stage = await Directory(directory).createTemp('.migrate-page-');
+        try {
+          final pending = File(p.join(stage.path, 'source.json'));
+          await pending.writeAsString(
+            jsonEncode({
+              ...metadata,
+              'anchor': newAnchor,
+              'legacyAnchor': oldAnchor,
+              'source': {...source, 'pageId': page.id.value},
+            }),
+            flush: true,
+          );
+          await pending.rename(p.join(target, 'source.json'));
+        } finally {
+          await stage.delete(recursive: true);
+        }
+      } else if (metadata['anchor'] != newAnchor ||
+          metadata['legacyAnchor'] != oldAnchor ||
+          source['pageId'] != page.id.value) {
+        return before;
+      }
+      // Rebase only the verified page change onto any newer content edits.
+      final latest = current();
+      if (!legacy || latest == null || _anchor(latest) != oldAnchor) {
+        return latest;
+      }
+      final migrated = resolveLegacyNotePage(latest, document);
+      if (migrated == null || _anchor(migrated) != newAnchor) return latest;
+      store.save(migrated);
+      return migrated;
+    });
+  }
 
   /// Restore validated PNG bytes without re-encoding: archive checksums and
   /// original pixels remain identical across devices. Existing data is never
@@ -217,14 +365,16 @@ class NoteAttachments {
       if (metadata['source'] is Map) {
         provenance = Map<String, Object?>.from(metadata['source'] as Map);
       }
-      if (metadata['annotationId'] != note.id.value ||
-          metadata['anchor'] != _anchor(note)) {
+      if (!_matchesAnchor(note, metadata)) {
         return NoteAttachmentInspection(
           state: NoteAttachmentState.anchorMismatch,
           provenance: provenance,
           hasMetadata: true,
           message: '附件与笔记的原始出处不匹配',
         );
+      }
+      if (metadata['anchor'] != _anchor(note)) {
+        provenance = {...provenance, 'pageId': note.pageId.value};
       }
       final file = File(_imagePath(note, metadata));
       final type = await FileSystemEntity.type(file.path, followLinks: false);
@@ -272,7 +422,8 @@ class NoteAttachments {
       case NoteAttachmentState.corrupt:
         throw FormatException(status.message ?? '笔记图片校验失败');
       case NoteAttachmentState.healthy:
-        final metadata = (await _metadata(note))!;
+        final metadata = await _metadata(note);
+        if (metadata == null || !_matchesAnchor(note, metadata)) return null;
         final bytes = await File(_imagePath(note, metadata)).readAsBytes();
         if (sha256.convert(bytes).toString() != metadata['sha256']) {
           throw const FormatException('笔记图片校验失败');

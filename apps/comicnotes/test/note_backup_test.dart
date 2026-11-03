@@ -83,6 +83,22 @@ List<Annotation> _all(AnnotationStore store) {
   );
 }
 
+class _AfterImageInstalled extends NoteAttachments {
+  _AfterImageInstalled(super.directory, this.afterInstall);
+
+  final void Function(Annotation note) afterInstall;
+
+  @override
+  Future<bool> restoreExact(
+    Annotation note,
+    ResolvedAnnotationImage restored,
+  ) async {
+    final installed = await super.restoreExact(note, restored);
+    if (installed) afterInstall(note);
+    return installed;
+  }
+}
+
 void main() {
   late Directory root, backupParent;
   late NoteAttachments sourceImages, targetImages;
@@ -134,6 +150,39 @@ void main() {
       expect(result.conflicts, isEmpty);
       expect(_all(store).single.toJson(), note.toJson());
       expect((await sourceImages.read(note))!.bytes, orderedEquals(png));
+    },
+  );
+
+  test(
+    'missing series identity skips unchanged notes; differing IDs conflict',
+    () async {
+      Annotation withSeries(Annotation note, String id) => Annotation.fromJson({
+        ...note.toJson(),
+        'source': {...note.source!.toJson(), 'seriesId': id},
+      });
+
+      final legacy = _note('legacy-series');
+      final existing = withSeries(_note('conflicting-series'), 'series-b');
+      final archive = await backup([
+        withSeries(legacy, 'series-a'),
+        withSeries(existing, 'series-a'),
+      ]);
+      final target = MemoryAnnotationStore([legacy, existing]);
+      await targetImages.restoreExact(legacy, _image(png));
+      await targetImages.restoreExact(existing, _image(png));
+
+      final result = await NoteBackup(
+        store: target,
+        attachments: targetImages,
+      ).restore(archive.directory);
+
+      expect(result.created, 0);
+      expect(result.skipped, 1);
+      expect(result.conflicts, [existing.id.value]);
+      expect(
+        _all(target).map((note) => note.toJson()),
+        unorderedEquals([legacy.toJson(), existing.toJson()]),
+      );
     },
   );
 
@@ -494,4 +543,50 @@ void main() {
       expect(await targetImages.read(malformed), isNull);
     },
   );
+
+  for (final link in [false, true]) {
+    test(
+      'an image ${link ? 'replaced by a link' : 'changed'} after preflight rolls back earlier installations',
+      () async {
+        final notes = [_note('first-image'), _note('second-image')];
+        final archive = await backup(notes);
+        final assets = _manifest(archive.directory)['assets'] as Map;
+        // Two different notes refer to one deduplicated PNG. Even the second
+        // use of that file must be checked again before installing it.
+        final paths = assets.values.map((asset) => asset['path'] as String);
+        final image = File(p.join(archive.directory, paths.toSet().single));
+        final installed = <AnnotationId>[];
+        final target = MemoryAnnotationStore();
+        final attachments = _AfterImageInstalled(targetImages.directory, (
+          note,
+        ) {
+          installed.add(note.id);
+          if (installed.length != 1) return;
+          if (link) {
+            final outside = image.renameSync(p.join(root.path, 'outside.png'));
+            Link(image.path).createSync(outside.path);
+          } else {
+            image.writeAsBytesSync(_png(red: 210));
+          }
+        });
+
+        await expectLater(
+          NoteBackup(
+            store: target,
+            attachments: attachments,
+          ).restore(archive.directory),
+          throwsA(isA<FormatException>()),
+        );
+
+        expect(installed, hasLength(1));
+        expect(_all(target), isEmpty);
+        for (final note in notes) {
+          expect(
+            Directory(attachments.managedPath(note)).existsSync(),
+            isFalse,
+          );
+        }
+      },
+    );
+  }
 }

@@ -115,12 +115,18 @@ void main() {
             String document,
             int updated, {
             bool source = false,
+            String? seriesId,
             bool deleted = false,
             int microseconds = 0,
           }) => Annotation.fromJson({
             ...note(id).toJson(),
             'documentId': document,
-            'source': source ? note(id).source!.toJson() : null,
+            'source': source
+                ? {
+                    ...note(id).source!.toJson(),
+                    if (seriesId != null) 'seriesId': seriesId,
+                  }
+                : null,
             'deletedAt': deleted
                 ? DateTime.utc(2026, 11, 3).toIso8601String()
                 : null,
@@ -151,6 +157,14 @@ void main() {
             candidate('c-a', 'doc-c', 6, source: true),
             candidate('d-older', 'doc-d', 7, source: true),
             candidate('d-newer', 'doc-d', 7, source: true, microseconds: 1),
+            candidate('e-newer-legacy', 'doc-e', 9, source: true),
+            candidate(
+              'e-stable-series',
+              'doc-e',
+              8,
+              source: true,
+              seriesId: 'work-e',
+            ),
           ]);
 
           final directory = store.sourceRepresentatives();
@@ -159,18 +173,21 @@ void main() {
             'doc-b',
             'doc-c',
             'doc-d',
+            'doc-e',
           ]);
           expect(directory.map((n) => n.id.value), [
             'a-latest-source',
             'b-trashed',
             'c-a',
             'd-newer',
+            'e-stable-series',
           ]);
           expect(directory[1].deletedAt, isNotNull);
           expect(directory.first.source, isNotNull);
+          expect(directory.last.source!.seriesId!.value, 'work-e');
           expect(
             store.count(AnnotationQuery(deletion: AnnotationDeletion.all)),
-            9,
+            11,
           );
         },
       );
