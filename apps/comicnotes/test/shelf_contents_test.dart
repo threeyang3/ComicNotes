@@ -90,6 +90,7 @@ void main() {
     db.execute('DROP TABLE want_to_read_series');
     db.execute('DROP TABLE shelf_exclusions');
     db.execute('DROP TABLE shelf_documents');
+    db.execute('DROP TABLE download_queue_items');
     db.execute('DROP TABLE comic_scan_reports');
     db.execute('PRAGMA user_version=9');
     catalog = SqliteLibraryCatalog(db);

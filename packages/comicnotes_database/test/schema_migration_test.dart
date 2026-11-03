@@ -6,10 +6,41 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test(
+    'v14 migration keeps the scan report and starts with no download intent',
+    () {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      migrateComicNotesDatabase(db);
+      db.execute('DROP TABLE download_queue_items');
+      db.execute('PRAGMA user_version = 14');
+      db.execute(
+        "INSERT INTO comic_roots VALUES ('root','source','folder','Folder','扫描完成','2026-10-01')",
+      );
+      db.execute('INSERT INTO comic_scan_reports VALUES (?, ?)', [
+        'root',
+        '{"outcome":"complete"}',
+      ]);
+
+      migrateComicNotesDatabase(db);
+
+      expect(db.select('SELECT * FROM download_queue_items'), isEmpty);
+      expect(
+        db.select('SELECT data FROM comic_scan_reports').single['data'],
+        '{"outcome":"complete"}',
+      );
+      expect(
+        db.select('PRAGMA user_version').single['user_version'],
+        comicNotesSchemaVersion,
+      );
+    },
+  );
+
   test('v13 migration keeps discovery data and leaves scan baseline unknown', () {
     final db = sqlite3.openInMemory();
     addTearDown(db.dispose);
     migrateComicNotesDatabase(db);
+    db.execute('DROP TABLE download_queue_items');
     db.execute('DROP TABLE comic_scan_reports');
     db.execute('PRAGMA user_version = 13');
     db.execute(
@@ -104,6 +135,7 @@ void main() {
         ),
       );
       db.execute('DROP TABLE want_to_read_series');
+      db.execute('DROP TABLE download_queue_items');
       db.execute('DROP TABLE comic_scan_reports');
       db.execute('PRAGMA user_version = 11');
       final before = {
@@ -239,6 +271,7 @@ void main() {
       'shelf_exclusions',
       'shelf_documents',
       'document_editions',
+      'download_queue_items',
       'comic_scan_reports',
       'comic_scan_items',
       'comic_scan_rules',
@@ -284,6 +317,7 @@ void main() {
       'shelf_exclusions',
       'shelf_documents',
       'document_editions',
+      'download_queue_items',
       'comic_scan_reports',
       'comic_scan_items',
       'comic_scan_rules',

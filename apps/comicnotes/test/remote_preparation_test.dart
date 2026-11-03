@@ -341,6 +341,57 @@ void main() {
   });
 
   test(
+    'download inspection uses the selected replica without opening a reader',
+    () async {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final catalog = SqliteLibraryCatalog(db);
+      final documents = SqliteDocumentStore(db);
+      final archive = remoteArchive(count: 2);
+      final preferred = RemoteFixture(archive);
+      final selected = RemoteFixture(archive, id: const SourceId('account-B'));
+      final registry = SourceRegistry([preferred, selected]);
+      final importer = AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      );
+      final added = await register(importer, registry, preferred, 'volume');
+      final id = added.entry.document.id;
+      final replica = DocumentReplica(
+        id: const DocumentReplicaId('alternate'),
+        documentId: id,
+        sourceId: selected.id,
+        locator: SourceLocator('alternate'),
+        kind: DocumentReplicaKind.remote,
+        updatedAt: DateTime.utc(2000),
+      );
+      documents.saveReplica(replica);
+      expect(catalog.entries.single.replica?.sourceId, preferred.id);
+      final preparations = RemotePreparationController(
+        catalog: catalog,
+        registry: registry,
+        importer: importer,
+        openRaw: (_) =>
+            throw StateError('download preparation opened a reader'),
+      );
+      addTearDown(preparations.dispose);
+      await preparations.prepareForDownload(
+        id,
+        replica,
+        CancellationController().token,
+      );
+
+      expect(preparations.isReading, isFalse);
+      expect(catalog.entries.single.document.id, id);
+      expect(documents.documentById(id)?.pages, hasLength(2));
+      expect(documents.replicasForDocument(id), hasLength(2));
+      expect(preferred.opens, 0);
+      expect(selected.opens, 1);
+      expect(selected.closes, 1);
+    },
+  );
+
+  test(
     'cancelled raw opener closes a late document before releasing',
     () async {
       final db = sqlite3.openInMemory();

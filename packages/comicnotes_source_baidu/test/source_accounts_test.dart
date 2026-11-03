@@ -512,6 +512,7 @@ void main() {
       'shelf_exclusions',
       'shelf_documents',
       'document_editions',
+      'download_queue_items',
       'comic_scan_reports',
       'comic_scan_items',
       'comic_scan_rules',
