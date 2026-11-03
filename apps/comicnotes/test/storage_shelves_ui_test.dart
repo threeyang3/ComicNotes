@@ -189,7 +189,11 @@ void main() {
           .overview;
       expect(overview.fileCount, 2);
       expect(overview.localFileCount, 1);
-      expect(find.text('全作品 · 2 个文件'), findsOneWidget);
+      final resourceBar = find.byType(SeriesResourceOverviewPanel);
+      expect(
+        find.descendant(of: resourceBar, matching: find.text('2 个文件')),
+        findsOneWidget,
+      );
       expect(find.text('仅显示「已下载」中的文件'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('volume-actions-undownloaded-document')),

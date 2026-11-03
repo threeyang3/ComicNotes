@@ -12,7 +12,6 @@ import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
-import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:flutter/material.dart';
@@ -60,6 +59,40 @@ void main() {
       }
     }
   });
+  testWidgets(
+    'unmatched unread detail stays compact and opens the first volume',
+    (tester) async {
+      tester.view.physicalSize = const Size(960, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final fixture = _DetailFixture(matched: false, hasProgress: false);
+      addTearDown(fixture.dispose);
+      DocumentId? opened;
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: fixture.catalog,
+          sources: fixture.sources,
+          openDocument: (id) async {
+            opened = id;
+            throw const ComicDocumentException('Test source unavailable');
+          },
+        ),
+      );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('我内心的糟糕念头'));
+      await tester.pumpAndSettle();
+      expect(find.text('匹配在线资料').hitTestable(), findsOneWidget);
+      expect(find.text('暂无出版参考'), findsNothing);
+      expect(find.text('暂无评分'), findsNothing);
+      expect(find.text('未读 · 180 页').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('开始阅读'));
+      await tester.pumpAndSettle();
+      expect(opened, const DocumentId('d1'));
+    },
+  );
+
   for (final dark in [false, true]) {
     for (final narrow in [false, true]) {
       testWidgets(
@@ -166,7 +199,15 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(find.byTooltip('卷册操作'), findsNWidgets(3));
-          expect(find.text('180 页 · 未读').hitTestable(), findsOneWidget);
+          expect(
+            find
+                .descendant(
+                  of: find.byKey(const ValueKey(DocumentId('d3'))),
+                  matching: find.text('台版 · CBZ · 180 页'),
+                )
+                .hitTestable(),
+            findsOneWidget,
+          );
           for (final id in ['d1', 'd2', 'd3']) {
             final thumbnail = find.descendant(
               of: find.byKey(ValueKey(DocumentId(id))),
@@ -311,15 +352,15 @@ void main() {
         );
       for (final pair in [
         ('a', '台版'),
-        ('b', '未指定版本'),
+        ('b', null),
         ('c', '日版'),
-        ('d', '未指定版本'),
+        ('d', null),
         ('e', '自制全彩'),
       ]) {
         expect(
           find.descendant(
             of: row(pair.$1),
-            matching: find.text('${pair.$2} · CBZ'),
+            matching: find.text([?pair.$2, 'CBZ', '10 页'].join(' · ')),
           ),
           findsOneWidget,
         );
@@ -757,7 +798,11 @@ void main() {
 }
 
 class _DetailFixture {
-  _DetailFixture({String coverPath = ''}) {
+  _DetailFixture({
+    String coverPath = '',
+    bool matched = true,
+    bool hasProgress = true,
+  }) {
     catalog = SqliteLibraryCatalog(db);
     final series = Series(
       id: const SeriesId('detail'),
@@ -785,7 +830,7 @@ class _DetailFixture {
             pageCount: 180,
           ),
           edition: '台版',
-          progress: i == 3
+          progress: i == 3 || !hasProgress
               ? null
               : DocumentProgress(
                   documentId: DocumentId('d$i'),
@@ -800,16 +845,18 @@ class _DetailFixture {
       Shelf(id: const ShelfId('favorite'), title: '最爱的漫画', sortOrder: 1),
     );
     final store = DiscoveryStore(db);
-    store.applyMetadata('detail', {
-      'id': 240256,
-      'name': '僕の心のヤバイやつ',
-      'name_cn': series.title,
-      'author': series.author,
-      'aliases': <String>[],
-      'score': 8.2,
-      'votes': 1284,
-      'tags': ['恋爱', '漫画', '校园', '甜', '2018', '秋田书店'],
-    });
+    if (matched) {
+      store.applyMetadata('detail', {
+        'id': 240256,
+        'name': '僕の心のヤバイやつ',
+        'name_cn': series.title,
+        'author': series.author,
+        'aliases': <String>[],
+        'score': 8.2,
+        'votes': 1284,
+        'tags': ['恋爱', '漫画', '校园', '甜', '2018', '秋田书店'],
+      });
+    }
     final registry = SourceRegistry([const LocalStorageSource()]);
     final documents = SqliteDocumentStore(db);
     documents.saveReplica(

@@ -2142,6 +2142,8 @@ class _SeriesDetailScreen extends StatelessWidget {
                         onToggleWantToRead: onToggleWantToRead,
                         summary: summary,
                         onContinue: onContinue,
+                        onStart: () => onOpen(firstSeriesEntry(summary)),
+                        discovery: discovery,
                       ),
                       SeriesResourceOverviewPanel(
                         key: ValueKey(summary.series.id),
@@ -2198,6 +2200,9 @@ class _SeriesDetailScreen extends StatelessWidget {
                           _SeriesVolumeRow(
                             entry: entry,
                             covers: covers,
+                            showProgress:
+                                entry.document.id !=
+                                summary.lastRead?.document.id,
                             offline: offline,
                             downloadQueue: downloadQueue,
                             onOpen: () => onOpen(entry),
@@ -2316,11 +2321,6 @@ class _SeriesDetailScreen extends StatelessWidget {
                 '卷册与版本',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
               ),
-              const SizedBox(width: 8),
-              Text(
-                '${summary.documents.length} 个文件',
-                style: TextStyle(fontSize: 12, color: palette.textSecondary),
-              ),
               const Spacer(),
               Text(
                 sort.label,
@@ -2428,6 +2428,7 @@ class _SeriesDetailScreen extends StatelessWidget {
 class _SeriesVolumeRow extends StatelessWidget {
   const _SeriesVolumeRow({
     required this.entry,
+    required this.showProgress,
     this.covers,
     this.offline,
     this.downloadQueue,
@@ -2441,6 +2442,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   });
 
   final LibraryEntry entry;
+  final bool showProgress;
   final CoverCache? covers;
   final OfflineCoordinator? offline;
   final DownloadQueue? downloadQueue;
@@ -2465,7 +2467,10 @@ class _SeriesVolumeRow extends StatelessWidget {
     };
     final preparing = entry.document.needsPreparation;
     final progress =
-        !preparing && entry.progress != null && entry.document.pageCount > 0
+        showProgress &&
+            !preparing &&
+            entry.progress != null &&
+            entry.document.pageCount > 0
         ? ((entry.progress!.pageIndex + 1) / entry.document.pageCount).clamp(
             0.0,
             1.0,
@@ -2493,6 +2498,7 @@ class _SeriesVolumeRow extends StatelessWidget {
                 title: entry.publication.title,
                 document: entry.document,
                 cache: covers,
+                centerInFrame: true,
               ),
             ),
           ),
@@ -2515,45 +2521,50 @@ class _SeriesVolumeRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  '${edition ?? '未指定版本'} · $format',
+                  [
+                    ?edition,
+                    format,
+                    if (!preparing) '${entry.document.pageCount} 页',
+                  ].join(' · '),
                   style: TextStyle(fontSize: 11, color: palette.textTertiary),
                 ),
-                const SizedBox(height: 5),
-                Row(
-                  children: [
-                    if (progress != null) ...[
-                      SizedBox(
-                        width: 48,
-                        child: LinearProgressIndicator(
-                          value: progress,
-                          minHeight: 3,
-                          borderRadius: BorderRadius.circular(2),
-                          color: progressColor,
-                          backgroundColor: palette.progressTrack,
-                          semanticsLabel: '阅读进度',
+                if (preparing || progress != null) ...[
+                  const SizedBox(height: 5),
+                  Row(
+                    children: [
+                      if (progress != null) ...[
+                        SizedBox(
+                          width: 48,
+                          child: LinearProgressIndicator(
+                            value: progress,
+                            minHeight: 3,
+                            borderRadius: BorderRadius.circular(2),
+                            color: progressColor,
+                            backgroundColor: palette.progressTrack,
+                            semanticsLabel: '阅读进度',
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      Flexible(
+                        child: Text(
+                          preparing
+                              ? (entry.document.preparationError == null
+                                    ? (entry.document.format ==
+                                              DocumentFormat.pdf
+                                          ? '正在缓存 PDF 并解析 · 点击打开'
+                                          : '准备页数与封面 · 点击优先打开')
+                                    : '解析失败 · 点击重试')
+                              : '第 ${entry.progress!.pageIndex + 1} / ${entry.document.pageCount} 页',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: palette.textSecondary,
+                          ),
                         ),
                       ),
-                      const SizedBox(width: 8),
                     ],
-                    Flexible(
-                      child: Text(
-                        preparing
-                            ? (entry.document.preparationError == null
-                                  ? (entry.document.format == DocumentFormat.pdf
-                                        ? '正在缓存 PDF 并解析 · 点击打开'
-                                        : '准备页数与封面 · 点击优先打开')
-                                  : '解析失败 · 点击重试')
-                            : entry.progress == null
-                            ? '${entry.document.pageCount} 页 · 未读'
-                            : '第 ${entry.progress!.pageIndex + 1} / ${entry.document.pageCount} 页',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: palette.textSecondary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
                 if (imported)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),

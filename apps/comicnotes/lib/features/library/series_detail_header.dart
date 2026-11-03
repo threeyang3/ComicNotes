@@ -8,18 +8,23 @@ import '../discovery/comic_discovery.dart';
 import '../discovery/series_metadata_panel.dart';
 import '../settings/app_preferences.dart';
 import 'series_cover.dart';
+import 'volume_display_name.dart';
 
 class SeriesDetailHeader extends StatelessWidget {
   const SeriesDetailHeader({
     super.key,
     required this.summary,
     this.onContinue,
+    this.onStart,
+    this.discovery,
     this.wantToRead = false,
     this.onToggleWantToRead,
   });
 
   final SeriesSummary summary;
   final VoidCallback? onContinue;
+  final VoidCallback? onStart;
+  final ComicDiscovery? discovery;
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
 
@@ -27,6 +32,22 @@ class SeriesDetailHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final secondary = TextStyle(fontSize: 12, color: palette.textSecondary);
+    final reading = onContinue ?? onStart;
+    final current =
+        summary.lastRead ??
+        (summary.publications.isEmpty ? null : firstSeriesEntry(summary));
+    final pageCount = current?.document.pageCount ?? 0;
+    final pageIndex = current?.progress?.pageIndex;
+    final volume = current == null ? null : volumeDisplayName(current);
+    final position = [
+      if (pageIndex != null) ...[
+        if (volume != null && volume != summary.series.title) volume,
+        '第 ${pageIndex + 1}${pageCount > 0 ? ' / $pageCount' : ''} 页',
+      ] else ...[
+        '未读',
+        if (pageCount > 0) '$pageCount 页',
+      ],
+    ].join(' · ');
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 440;
@@ -42,17 +63,39 @@ class SeriesDetailHeader extends StatelessWidget {
                 color: palette.textPrimary,
               ),
             ),
+            if (discovery case final model?)
+              SeriesPublicationStatus(
+                model: model,
+                seriesId: summary.series.id.value,
+              ),
             const SizedBox(height: 10),
             Wrap(
               spacing: 12,
               runSpacing: 6,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (onContinue != null)
-                  FilledButton.icon(
-                    onPressed: onContinue,
-                    icon: const Icon(Icons.menu_book_rounded, size: 17),
-                    label: const Text('继续阅读'),
+                if (reading != null)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: reading,
+                        icon: const Icon(Icons.menu_book_rounded, size: 17),
+                        label: Text(onContinue == null ? '开始阅读' : '继续阅读'),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Tooltip(
+                          message: position,
+                          child: Text(
+                            position,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: secondary,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 if (onToggleWantToRead != null)
                   CNGlass(
@@ -106,14 +149,12 @@ class SeriesDetailCoverRail extends StatelessWidget {
       width: compact ? 88 : double.infinity,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(6),
-        child: AspectRatio(
-          aspectRatio: CNLayout.posterAspectRatio,
-          child: ComicCover(
-            title: series.title,
-            seriesCover: series.coverUri,
-            document: seriesCoverEntry(summary).document,
-            cache: covers,
-          ),
+        child: ComicCover(
+          title: series.title,
+          seriesCover: series.coverUri,
+          document: seriesCoverEntry(summary).document,
+          cache: covers,
+          adaptiveHeight: true,
         ),
       ),
     );

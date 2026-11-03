@@ -418,7 +418,7 @@ void main() {
         findsOneWidget,
       );
     }
-    expect(find.text('日版 · CBZ'), findsOneWidget);
+    expect(find.text('日版 · CBZ · 2 页'), findsOneWidget);
     expect(find.byTooltip('Volume 1 Japanese edition'), findsOneWidget);
     expect(find.text('继续阅读'), findsOneWidget);
 

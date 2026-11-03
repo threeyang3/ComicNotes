@@ -1,9 +1,60 @@
 import 'package:comicnotes/features/library/series_resource_overview.dart';
+import 'package:comicnotes/features/library/series_resource_overview_panel.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('resource bar scopes file counts and discloses internal gaps', (
+    tester,
+  ) async {
+    final taiwanOne = _entry('tw-one', number: 1, edition: '台版', readAt: 1);
+    final taiwanThree = _entry('tw-three', number: 3, edition: '台版');
+    final japanese = _entry('jp-two', number: 2, edition: '日版');
+    final overview = SeriesResourceOverview(
+      [taiwanOne, taiwanThree, japanese],
+      availableLocalDocuments: {japanese.document.id},
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SeriesResourceOverviewPanel(
+            overview: overview,
+            seriesId: 'series',
+          ),
+        ),
+      ),
+    );
+    final registered = find.text('已入库');
+    final local = find.text('本机可读');
+    final edition = find.byTooltip('资源版本范围');
+    final gap = find.text('第 2 卷未登记');
+    expect(find.text('资源概览'), findsNothing);
+    expect(find.text('2 个文件'), findsOneWidget);
+    expect(find.text('0 个文件'), findsOneWidget);
+    expect(
+      tester.getCenter(registered).dx,
+      lessThan(tester.getCenter(local).dx),
+    );
+    expect(tester.getCenter(local).dx, lessThan(tester.getCenter(edition).dx));
+    expect(gap, findsNothing);
+
+    await tester.tap(find.text('资源详情'));
+    await tester.pumpAndSettle();
+    expect(gap, findsOneWidget);
+    expect(find.textContaining('第 1 卷 · 无本机副本'), findsOneWidget);
+
+    await tester.tap(edition);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('日版'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 个文件'), findsNWidgets(2));
+    expect(gap, findsNothing);
+    expect(find.textContaining('第 2 卷 · 有本机副本'), findsOneWidget);
+  });
+
   test(
     'groups distinct documents and counts each numbered edition slot once',
     () {

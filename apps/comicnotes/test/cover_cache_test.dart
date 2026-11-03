@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:archive/archive.dart';
 import 'package:comicnotes/features/covers/cover_cache.dart';
 import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -97,6 +98,82 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'landscape page fills the detail width and centers in its thumbnail',
+    (tester) async {
+      const detailKey = ValueKey('detail-cover');
+      const thumbnailKey = ValueKey('volume-cover');
+      await tester.runAsync(() async {
+        final covers = cache();
+        addTearDown(covers.dispose);
+        final archive = Archive()
+          ..addFile(
+            ArchiveFile.bytes(
+              'cover.png',
+              img.encodePng(img.Image(width: 320, height: 160)),
+            ),
+          );
+        await source.writeAsBytes(ZipEncoder().encode(archive));
+        expect(await covers.load(record), isNotNull);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Column(
+                children: [
+                  SizedBox(
+                    width: 160,
+                    child: ComicCover(
+                      key: detailKey,
+                      document: record,
+                      title: '横向封面',
+                      cache: covers,
+                      adaptiveHeight: true,
+                    ),
+                  ),
+                  SizedBox(
+                    width: 40,
+                    height: 60,
+                    child: ComicCover(
+                      key: thumbnailKey,
+                      document: record,
+                      title: '卷册缩略图',
+                      cache: covers,
+                      centerInFrame: true,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        for (final key in [detailKey, thumbnailKey]) {
+          final image = find.descendant(
+            of: find.byKey(key),
+            matching: find.byType(Image),
+          );
+          await precacheImage(
+            tester.widget<Image>(image).image,
+            tester.element(image),
+          );
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byKey(detailKey)), const Size(160, 80));
+      expect(tester.getSize(find.byKey(thumbnailKey)), const Size(40, 60));
+      final thumbnail = tester.renderObject<RenderImage>(
+        find.descendant(
+          of: find.byKey(thumbnailKey),
+          matching: find.byType(RawImage),
+        ),
+      );
+      expect(thumbnail.fit, BoxFit.contain);
+      expect(thumbnail.alignment, Alignment.center);
+      expect(opens, 1);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   test(
     'existing book gets a real thumbnail; concurrent and restarted reads reuse disk',

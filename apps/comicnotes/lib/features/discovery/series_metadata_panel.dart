@@ -59,6 +59,10 @@ class SeriesMetadataPanel extends StatelessWidget {
           if (data == null)
             TextButton.icon(
               onPressed: model.busy ? null : () => match(context),
+              style: TextButton.styleFrom(
+                padding: EdgeInsets.zero,
+                alignment: Alignment.centerLeft,
+              ),
               icon: const Icon(Icons.auto_awesome_outlined, size: 16),
               label: const Text('匹配在线资料'),
             )
@@ -75,22 +79,21 @@ class SeriesMetadataPanel extends StatelessWidget {
               runSpacing: 2,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.star_rounded, color: gold, size: 15),
-                    const SizedBox(width: 4),
-                    Text(
-                      score != null && score > 0
-                          ? score.toStringAsFixed(1)
-                          : '暂无评分',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: gold,
+                if (score != null && score > 0)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.star_rounded, color: gold, size: 15),
+                      const SizedBox(width: 4),
+                      Text(
+                        score.toStringAsFixed(1),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: gold,
+                        ),
                       ),
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
                 TextButton(
                   onPressed: () => _openSource(data),
                   style: TextButton.styleFrom(
@@ -177,27 +180,27 @@ class SeriesPublicationStatus extends StatelessWidget {
     listenable: model,
     builder: (context, _) {
       final data = model.store.metadata(seriesId);
-      if (!showUnknown) {
-        if (data == null) return const SizedBox.shrink();
-        if (!data.containsKey('publicationStatus')) {
-          return TextButton(
-            onPressed: model.busy
-                ? null
-                : () => model.refreshMetadata(seriesId),
-            style: TextButton.styleFrom(
-              padding: EdgeInsets.zero,
-              minimumSize: const Size(0, 28),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            child: const Text('刷新在线资料以查看出版状态'),
-          );
-        }
-      }
       final label = data == null ? null : SeriesMetadata(data).publicationLabel;
-      return Text(
-        label ?? (showUnknown ? '暂无出版参考' : '出版状态未收录'),
-        style: CNTypography.bodySecondary.copyWith(
-          color: CNPalette.of(context).textSecondary,
+      if (label == null) {
+        return showUnknown ? const Text('暂无出版参考') : const SizedBox.shrink();
+      }
+      final color = Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFFA0DECB)
+          : const Color(0xFF1B6956);
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.circle, size: 6, color: color),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                label,
+                style: CNTypography.bodySecondary.copyWith(color: color),
+              ),
+            ),
+          ],
         ),
       );
     },
