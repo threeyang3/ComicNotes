@@ -1,0 +1,166 @@
+import 'dart:io';
+
+import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/reader/reader_preferences_store.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes/features/settings/settings_page.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  testWidgets(
+    'appearance updates the app immediately while startup selection waits for restart',
+    (tester) async {
+      _viewport(tester, const Size(1200, 900));
+      final app = AppPreferencesStore();
+      addTearDown(app.dispose);
+      final reader = ReaderPreferencesStore();
+      final catalog = MemoryLibraryCatalog();
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: catalog,
+          appPreferences: app,
+          readerPreferences: reader,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byWidgetPredicate(
+          (widget) => widget is CNSidebarItem && widget.label == '设置',
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _choose(tester, 'appearance', '深色');
+      expect(
+        tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
+        ThemeMode.dark,
+      );
+      expect(
+        Theme.of(tester.element(find.byType(SettingsPage))).brightness,
+        Brightness.dark,
+      );
+      await _choose(tester, 'startup', '搜索');
+      expect(app.value.startupPage, AppStartupPage.search);
+      await _choose(tester, 'community-tag-visibility', '始终隐藏');
+      expect(
+        app.value.communityTagVisibility,
+        CommunityTagVisibility.alwaysHide,
+      );
+      expect(find.byType(SettingsPage), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: catalog,
+          appPreferences: app,
+          readerPreferences: reader,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final selected = tester
+          .widgetList<CNSidebarItem>(find.byType(CNSidebarItem))
+          .where((item) => item.selected)
+          .single;
+      expect(selected.label, '搜索');
+      expect(find.byType(SettingsPage), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final dark in [false, true]) {
+    testWidgets(
+      'settings groups work in a narrow ${dark ? 'dark' : 'light'} page and retain series overrides',
+      (tester) async {
+        _viewport(tester, const Size(360, 680));
+        final app = AppPreferencesStore();
+        addTearDown(app.dispose);
+        final reader = ReaderPreferencesStore();
+        reader.save(
+          'custom',
+          const ReaderPreferences(direction: 'rightToLeft', doublePage: true),
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: dark ? CNTheme.dark() : CNTheme.light(),
+            home: Scaffold(
+              body: SettingsPage(
+                appPreferences: app,
+                readerPreferences: reader,
+              ),
+            ),
+          ),
+        );
+        await _choose(tester, 'layout', '连续滚动');
+        expect(reader.defaults.layout, 'continuous');
+        expect(reader.forSeries('custom').layout, 'horizontal');
+        expect(reader.forSeries('custom').direction, 'rightToLeft');
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('setting-double-page')),
+        );
+        await tester.tap(find.byKey(const ValueKey('setting-double-page')));
+        await tester.pumpAndSettle();
+        expect(reader.defaults.doublePage, isTrue);
+        await tester.ensureVisible(find.text('来源账号'));
+        await tester.pumpAndSettle();
+        final account = tester.widget<ListTile>(
+          find.ancestor(of: find.text('来源账号'), matching: find.byType(ListTile)),
+        );
+        expect(account.enabled, isFalse);
+        expect(account.onTap, isNull);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets(
+    'preference write failure reports an error without pretending the selection changed',
+    (tester) async {
+      _viewport(tester, const Size(900, 650));
+      final directory = Directory.systemTemp.createTempSync(
+        'settings-failure-',
+      );
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final target = Directory('${directory.path}/blocked')..createSync();
+      final app = AppPreferencesStore(file: File(target.path));
+      addTearDown(app.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light(),
+          home: Scaffold(
+            body: SettingsPage(
+              appPreferences: app,
+              readerPreferences: ReaderPreferencesStore(),
+            ),
+          ),
+        ),
+      );
+      await _choose(tester, 'appearance', '深色');
+      expect(find.textContaining('设置未能保存'), findsOneWidget);
+      expect(app.value.theme, ThemeMode.system);
+      expect(find.text('跟随系统'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+}
+
+void _viewport(WidgetTester tester, Size size) {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+Future<void> _choose(WidgetTester tester, String id, String value) async {
+  final control = find.byKey(ValueKey('setting-$id'));
+  await tester.ensureVisible(control);
+  await tester.pumpAndSettle();
+  await tester.tap(control);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(value).last);
+  await tester.pumpAndSettle();
+}

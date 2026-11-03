@@ -9,15 +9,18 @@ class ReaderPreferencesStore {
       try {
         final json =
             jsonDecode(file!.readAsStringSync()) as Map<String, dynamic>;
-        _defaults = ReaderPreferences.fromJson(
+        final defaults = ReaderPreferences.fromJson(
           json['defaults'] as Map<String, dynamic>,
         );
         final series = json['series'] as Map<String, dynamic>;
+        final overrides = <String, ReaderPreferences>{};
         for (final entry in series.entries) {
-          _series[entry.key] = ReaderPreferences.fromJson(
+          overrides[entry.key] = ReaderPreferences.fromJson(
             entry.value as Map<String, dynamic>,
           );
         }
+        _defaults = defaults;
+        _series.addAll(overrides);
       } on FormatException {
         /* Invalid preferences do not block reading. */
       } on FileSystemException {
@@ -33,32 +36,40 @@ class ReaderPreferencesStore {
   ReaderPreferences forSeries(String id) => _series[id] ?? _defaults;
   ReaderPreferences get defaults => _defaults;
   void save(String id, ReaderPreferences value) {
+    _persist(_defaults, {..._series, id: value});
     _series[id] = value;
-    _persist();
   }
 
   void setDefaults(ReaderPreferences value) {
+    _persist(value, _series);
     _defaults = value;
-    _persist();
   }
 
   void reset(String id) {
+    final next = Map<String, ReaderPreferences>.of(_series)..remove(id);
+    _persist(_defaults, next);
     _series.remove(id);
-    _persist();
   }
 
-  void _persist() {
+  void _persist(
+    ReaderPreferences defaults,
+    Map<String, ReaderPreferences> series,
+  ) {
     if (file == null) return;
     file!.parent.createSync(recursive: true);
     final temporary = File('${file!.path}.tmp');
-    temporary.writeAsStringSync(
-      jsonEncode({
-        'version': 1,
-        'defaults': _defaults.toJson(),
-        'series': _series.map((key, value) => MapEntry(key, value.toJson())),
-      }),
-      flush: true,
-    );
-    temporary.renameSync(file!.path);
+    try {
+      temporary.writeAsStringSync(
+        jsonEncode({
+          'version': 1,
+          'defaults': defaults.toJson(),
+          'series': series.map((key, value) => MapEntry(key, value.toJson())),
+        }),
+        flush: true,
+      );
+      temporary.renameSync(file!.path);
+    } finally {
+      if (temporary.existsSync()) temporary.deleteSync();
+    }
   }
 }

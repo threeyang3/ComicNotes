@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes/features/backup/library_backup.dart';
 
 void main() {
@@ -19,6 +21,24 @@ void main() {
     database.execute('PRAGMA journal_mode=WAL');
     database.execute('CREATE TABLE backup_probe (value TEXT)');
     database.execute("INSERT INTO backup_probe VALUES ('before')");
+    final catalog = SqliteLibraryCatalog(database);
+    const seriesId = SeriesId('wanted-series');
+    catalog.add(
+      LibraryEntry(
+        series: Series(id: seriesId, title: 'Wanted series'),
+        publication: Publication(
+          id: const PublicationId('publication'),
+          seriesId: seriesId,
+          title: 'Volume 1',
+        ),
+        document: Document(
+          id: const DocumentId('doc'),
+          format: DocumentFormat.cbz,
+          pageCount: 1,
+        ),
+      ),
+    );
+    catalog.setWantToRead(seriesId, true);
     SqliteAnnotationStore(database).save(
       Annotation(
         id: 'backup-note',
@@ -42,6 +62,9 @@ void main() {
     File(
       '${data.path}/reader-preferences.json',
     ).writeAsStringSync('{"series":{}}');
+    File(
+      '${data.path}/app-preferences.json',
+    ).writeAsStringSync('{"version":1,"theme":"dark","startupPage":"search"}');
     service = LibraryBackup(data.path);
   });
   tearDown(() {
@@ -57,9 +80,15 @@ void main() {
         copied.select('SELECT value FROM backup_probe').single['value'],
         'before',
       );
+      expect(SqliteLibraryCatalog(copied).wantToReadSeriesIds, {
+        const SeriesId('wanted-series'),
+      });
       copied.dispose();
       await service.prepareRestore(backup);
       database.execute("UPDATE backup_probe SET value='after'");
+      SqliteLibraryCatalog(
+        database,
+      ).setWantToRead(const SeriesId('wanted-series'), false);
       SqliteAnnotationStore(database).delete('backup-note');
       File(
         '${data.path}/documents/book.cbz',
@@ -70,11 +99,18 @@ void main() {
         File('${data.path}/note-attachments/note/image.png').readAsStringSync(),
         'saved crop',
       );
+      expect(
+        File('${data.path}/app-preferences.json').readAsStringSync(),
+        '{"version":1,"theme":"dark","startupPage":"search"}',
+      );
       database = sqlite3.open('${data.path}/comicnotes.sqlite');
       expect(
         database.select('SELECT value FROM backup_probe').single['value'],
         'before',
       );
+      expect(SqliteLibraryCatalog(database).wantToReadSeriesIds, {
+        const SeriesId('wanted-series'),
+      });
       expect(
         File('${data.path}/documents/book.cbz').readAsStringSync(),
         'comic data',
@@ -84,6 +120,7 @@ void main() {
         old.select('SELECT value FROM backup_probe').single['value'],
         'after',
       );
+      expect(SqliteLibraryCatalog(old).wantToReadSeriesIds, isEmpty);
       old.dispose();
       expect(
         File('$previous/documents/book.cbz').readAsStringSync(),

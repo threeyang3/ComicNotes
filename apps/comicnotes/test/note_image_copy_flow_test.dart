@@ -59,6 +59,58 @@ void main() {
   });
 
   testWidgets(
+    'bulk tagging an orphan keeps its source disabled and crop intact',
+    (tester) async {
+      _prepareMac(tester);
+      final fixture = await _fixture(tester);
+      final clipboard = _ClipboardSpy();
+      const forms = MethodChannel('comicnotes/forms');
+      messenger.setMockMethodCallHandler(imageChannel, clipboard.handle);
+      messenger.setMockMethodCallHandler(forms, (call) async {
+        expect(call.method, 'show');
+        expect(call.arguments['submit'], '添加标签');
+        return {'tags': '批量新增'};
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(imageChannel, null);
+        messenger.setMockMethodCallHandler(forms, null);
+      });
+      try {
+        await _mount(tester, fixture, sourceAvailable: false);
+        await tester.tap(find.text(fixture.note.body));
+        await tester.pumpAndSettle();
+        IconButton sourceButton() => tester.widget<IconButton>(
+          find.ancestor(
+            of: find.byTooltip('回到漫画'),
+            matching: find.byType(IconButton),
+          ),
+        );
+        expect(sourceButton().onPressed, isNull);
+        await tester.tap(find.byType(Checkbox));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('批量标签'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('添加标签'));
+        await tester.pumpAndSettle();
+        expect(sourceButton().onPressed, isNull);
+        expect(find.text('检查原作版本与页面'), findsNothing);
+        final saved = fixture.store.forDocument('document').single;
+        expect(saved.body, fixture.note.body);
+        expect(saved.tags.toSet(), {...fixture.note.tags, '批量新增'});
+        await _copy(tester, clipboard, () async {
+          await tester.tap(find.byTooltip('复制图片').last);
+        });
+        _expectOriginalPNG(clipboard.calls.single, fixture);
+        expect(fixture.sourceOpens, 0);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
+
+  testWidgets(
     'context menu copy reports native failure without changing a note',
     (tester) async {
       _prepareMac(tester);
@@ -195,7 +247,11 @@ Future<_Fixture> _fixture(WidgetTester tester) async {
   return fixture!;
 }
 
-Future<void> _mount(WidgetTester tester, _Fixture fixture) async {
+Future<void> _mount(
+  WidgetTester tester,
+  _Fixture fixture, {
+  bool sourceAvailable = true,
+}) async {
   final series = Series(id: const SeriesId('series'), title: '图文素材');
   await tester.pumpWidget(
     MaterialApp(
@@ -203,19 +259,20 @@ Future<void> _mount(WidgetTester tester, _Fixture fixture) async {
       home: Scaffold(
         body: NotesGallery(
           catalog: MemoryLibraryCatalog([
-            LibraryEntry(
-              series: series,
-              publication: Publication(
-                id: const PublicationId('volume'),
-                seriesId: series.id,
-                title: '第一卷',
+            if (sourceAvailable)
+              LibraryEntry(
+                series: series,
+                publication: Publication(
+                  id: const PublicationId('volume'),
+                  seriesId: series.id,
+                  title: '第一卷',
+                ),
+                document: Document(
+                  id: const DocumentId('document'),
+                  format: DocumentFormat.cbz,
+                  pageCount: 12,
+                ),
               ),
-              document: Document(
-                id: const DocumentId('document'),
-                format: DocumentFormat.cbz,
-                pageCount: 12,
-              ),
-            ),
           ]),
           store: fixture.store,
           attachments: NoteAttachments(fixture.attachments.directory),

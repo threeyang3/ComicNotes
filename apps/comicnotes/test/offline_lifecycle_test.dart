@@ -274,6 +274,7 @@ void main() {
       final identity = f.identity();
       f.db.execute('DROP TABLE offline_operations');
       for (final table in [
+        'want_to_read_series',
         'shelf_exclusions',
         'shelf_documents',
         'document_editions',
@@ -289,7 +290,10 @@ void main() {
       f.db.execute('PRAGMA user_version=5');
       f.db.dispose();
       f.openDb();
-      expect(f.db.select('PRAGMA user_version').single['user_version'], 11);
+      expect(
+        f.db.select('PRAGMA user_version').single['user_version'],
+        comicNotesSchemaVersion,
+      );
       expect(f.identity(), identity);
       f.db.dispose();
       f.openDb();
@@ -321,6 +325,8 @@ void main() {
         openDocument: (_) => opening = f.open(),
       );
       await tester.pumpWidget(app());
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       await tester.pumpAndSettle();
       await tester.tap(find.text('Series'));
       await tester.pumpAndSettle();
@@ -381,6 +387,8 @@ void main() {
         describeSources: () => [],
       );
       await tester.pumpWidget(app());
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       await tester.pumpAndSettle();
       await tester.tap(find.text('Series'));
       await tester.pumpAndSettle();

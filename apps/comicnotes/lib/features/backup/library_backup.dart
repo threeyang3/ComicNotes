@@ -18,6 +18,7 @@ class LibraryBackup {
   static const _files = [
     'comicnotes.sqlite',
     'reader-preferences.json',
+    'app-preferences.json',
     'sidebar-width.txt',
   ];
   static const _folders = ['documents', 'offline', 'note-attachments'];

@@ -27,6 +27,7 @@ class ComicReaderScreen extends StatefulWidget {
     this.title,
     this.subtitle,
     this.onPageChanged,
+    this.onProgressChanged,
     this.annotations = const [],
     this.onRegionCreated,
     this.createAnnotation,
@@ -53,6 +54,10 @@ class ComicReaderScreen extends StatefulWidget {
   final bool lookupOnly;
   final ValueChanged<int>? onContinueReading;
   final ValueChanged<int>? onPageChanged;
+
+  /// Reports the current page anchor and whether its visible group contains
+  /// the last page, including the first frame of normal reading.
+  final void Function(int pageIndex, bool completed)? onProgressChanged;
   final List<Annotation> annotations;
   final Future<Annotation?> Function(
     int pageIndex,
@@ -99,6 +104,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     super.initState();
     _applyPreferences(widget.preferences);
     _pageCache.focus(_pagesFor(_page));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _lookupOnly) return;
+      widget.onProgressChanged?.call(
+        _page,
+        _pagesFor(_page).contains(widget.document.pageCount - 1),
+      );
+    });
     if (_layout == ReaderLayout.continuous && _page > 0 && !_sourceCentered) {
       final initialPage = _page;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -138,11 +150,20 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     } else {
       widget.onPageChanged?.call(_page);
     }
+    widget.onProgressChanged?.call(
+      _page,
+      _pagesFor(_page).contains(widget.document.pageCount - 1),
+    );
     _focusNode.requestFocus();
   }
 
   void _reportPage(int page) {
-    if (!_lookupOnly) widget.onPageChanged?.call(page);
+    if (_lookupOnly) return;
+    widget.onPageChanged?.call(page);
+    widget.onProgressChanged?.call(
+      page,
+      _pagesFor(page).contains(widget.document.pageCount - 1),
+    );
   }
 
   Future<void> _capture(
@@ -168,7 +189,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       return;
     }
     final draft = create(pageIndex, _pageIdAt(pageIndex), region, kind);
-    final saveImmediately = _quickCapture || kind == AnnotationKind.bookmark;
+    final saveImmediately =
+        (kind == AnnotationKind.region && _quickCapture) ||
+        kind == AnnotationKind.bookmark;
     setState(() {
       _draft = draft;
       _annotationMode = false;
@@ -1308,6 +1331,17 @@ F  专注模式    Esc  恢复工具栏
                           icon: const Icon(CupertinoIcons.photo_on_rectangle),
                         ),
                         IconButton(
+                          tooltip: '整页笔记',
+                          onPressed: _draft != null || _savingCapture
+                              ? null
+                              : () => _capture(
+                                  _page,
+                                  null,
+                                  kind: AnnotationKind.pageNote,
+                                ),
+                          icon: const Icon(CupertinoIcons.doc_text),
+                        ),
+                        IconButton(
                           tooltip: '页面书签',
                           onPressed: _draft != null || _savingCapture
                               ? null
@@ -1529,7 +1563,9 @@ F  专注模式    Esc  恢复工具栏
     );
   }
 
-  static String _noteTitle(Annotation note) => note.body.isNotEmpty
+  static String _noteTitle(Annotation note) => note.title.trim().isNotEmpty
+      ? note.title
+      : note.body.isNotEmpty
       ? note.body
       : switch (note.kind) {
           AnnotationKind.region => '画面收藏',

@@ -33,6 +33,12 @@
                                 </connections>
                             </menuItem>
                             <menuItem isSeparatorItem="YES" id="VOq-y0-SEH" />
+                            <menuItem title="设置…" keyEquivalent="," id="mjn-settings">
+                                <connections>
+                                    <action selector="showManjianSettings:" target="Voe-Tx-rLC" id="mjn-settings-action" />
+                                </connections>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="mjn-settings-separator" />
                             <menuItem title="服务" id="NMo-om-nkz">
                                 <modifierMask key="keyEquivalentModifierMask" />
                                 <menu key="submenu" title="服务" systemMenu="services" id="hz9-B4-Xy5" />
@@ -70,6 +76,12 @@
                             <menuItem title="导入漫画…" keyEquivalent="o" id="mjn-import">
                                 <connections>
                                     <action selector="importComic:" target="Voe-Tx-rLC" id="mjn-import-action" />
+                                </connections>
+                            </menuItem>
+                            <menuItem title="搜索…" keyEquivalent="f" id="mjn-search">
+                                <modifierMask key="keyEquivalentModifierMask" shift="YES" command="YES" />
+                                <connections>
+                                    <action selector="showManjianSearch:" target="Voe-Tx-rLC" id="mjn-search-action" />
                                 </connections>
                             </menuItem>
                         </items>

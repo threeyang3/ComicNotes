@@ -1,0 +1,133 @@
+import 'dart:io';
+
+import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes/features/settings/native_appearance.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('comicnotes/appearance');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  test('native appearance forwards supported app themes', () async {
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    const appearance = NativeAppearance();
+    await appearance.setTheme(ThemeMode.light);
+    await appearance.setTheme(ThemeMode.dark);
+    await appearance.setTheme(ThemeMode.system);
+    expect(calls.map((call) => call.method), everyElement('setTheme'));
+    expect(calls.map((call) => call.arguments), ['light', 'dark', 'system']);
+  });
+
+  test(
+    'platforms without the native channel retain Flutter appearance support',
+    () async {
+      messenger.setMockMethodCallHandler(channel, null);
+      await expectLater(
+        const NativeAppearance().setTheme(ThemeMode.light),
+        completes,
+      );
+    },
+  );
+
+  test(
+    'native platform errors are propagated instead of treated as a missing plugin',
+    () async {
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => throw PlatformException(code: 'invalid_theme'),
+      );
+      await expectLater(
+        const NativeAppearance().setTheme(ThemeMode.dark),
+        throwsA(
+          isA<PlatformException>().having(
+            (error) => error.code,
+            'code',
+            'invalid_theme',
+          ),
+        ),
+      );
+    },
+  );
+
+  testWidgets(
+    'startup and successful theme changes sync native appearance and detach on disposal',
+    (tester) async {
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.arguments as String);
+        return null;
+      });
+      final preferences = AppPreferencesStore()..setTheme(ThemeMode.dark);
+      addTearDown(preferences.dispose);
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: MemoryLibraryCatalog(),
+          appPreferences: preferences,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(calls, ['dark']);
+      preferences.setStartupPage(AppStartupPage.search);
+      await tester.pumpAndSettle();
+      expect(calls, ['dark']);
+      preferences.setTheme(ThemeMode.light);
+      await tester.pumpAndSettle();
+      preferences.setTheme(ThemeMode.system);
+      await tester.pumpAndSettle();
+      expect(calls, ['dark', 'light', 'system']);
+      await tester.pumpWidget(const SizedBox.shrink());
+      preferences.setTheme(ThemeMode.dark);
+      await tester.pumpAndSettle();
+      expect(calls, ['dark', 'light', 'system']);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'failed preference persistence does not change native appearance',
+    (tester) async {
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.arguments as String);
+        return null;
+      });
+      final directory = Directory.systemTemp.createTempSync(
+        'native-appearance-',
+      );
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final file = File('${directory.path}/app-preferences.json');
+      final preferences = AppPreferencesStore(file: file)
+        ..setTheme(ThemeMode.dark);
+      addTearDown(preferences.dispose);
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: MemoryLibraryCatalog(),
+          appPreferences: preferences,
+        ),
+      );
+      await tester.pumpAndSettle();
+      file.deleteSync();
+      Directory(file.path).createSync();
+      expect(
+        () => preferences.setTheme(ThemeMode.light),
+        throwsA(isA<FileSystemException>()),
+      );
+      await tester.pumpAndSettle();
+      expect(calls, ['dark']);
+      expect(preferences.value.theme, ThemeMode.dark);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+}

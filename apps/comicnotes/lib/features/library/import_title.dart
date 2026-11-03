@@ -10,34 +10,41 @@ class ImportTitle {
   final String publication;
   final int? number;
 
+  static String fileStem(String filename) => filename
+      .trim()
+      .replaceFirst(RegExp(r'\.(cbz|pdf|epub|mobi)$', caseSensitive: false), '')
+      .trim();
+
+  static String volumeLabel(int number) => '第 $number 卷';
+
+  static String displayName(String series, String title, int? number) =>
+      number == null
+      ? title
+      : series.isEmpty
+      ? volumeLabel(number)
+      : '$series · ${volumeLabel(number)}';
+
   static ImportTitle forScan(String filename, String parent) {
     final folder = parse(
       parent.replaceAll(RegExp(r'\[(?:全|-)?\d+[卷巻册冊]\]$'), '').trim(),
     );
-    final stem = filename
-        .replaceFirst(
-          RegExp(r'\.(cbz|pdf|epub|mobi)$', caseSensitive: false),
-          '',
-        )
-        .trim();
+    final stem = fileStem(filename);
     final bare = RegExp(
       r'^(?:第\s*)?([0-9０-９一二三四五六七八九十百零〇两]+)(?:\s*[卷巻册冊])?$',
     ).firstMatch(stem);
-    if (bare != null) {
-      final number = _number(bare.group(1)!);
+    final bareNumber = bare == null ? null : _number(bare.group(1)!);
+    if (bareNumber != null && folder.series.isNotEmpty) {
       final edition = folder.edition;
       return ImportTitle(
         folder.series,
-        '${edition == null ? '' : '$edition · '}第 $number 卷',
-        number,
+        '${edition == null ? '' : '$edition · '}${volumeLabel(bareNumber)}',
+        bareNumber,
         edition,
       );
     }
     final result = parse(filename);
     final edition = folder.edition;
-    return edition != null &&
-            result.number != null &&
-            result.publication.startsWith('第')
+    return edition != null && result.number != null && result.edition == null
         ? ImportTitle(
             result.series,
             '$edition · ${result.publication}',
@@ -49,10 +56,8 @@ class ImportTitle {
 
   static ImportTitle parse(String filename) {
     final original = filename.trim();
-    var title = original.replaceFirst(
-      RegExp(r'\.(cbz|pdf|epub|mobi)$', caseSensitive: false),
-      '',
-    );
+    var title = fileStem(original);
+    final stem = title;
     final editionPattern = RegExp(
       r'[（(\[【]?\s*(台版|臺版|日版|港版|简体版|繁体版|简中|繁中|彩版|全彩版|黑白版)\s*[）)\]】]?\s*$',
     );
@@ -70,20 +75,22 @@ class ImportTitle {
     }
 
     stripEdition();
-    final numbered = RegExp(r'[_-](\d{1,3})$').firstMatch(title);
+    final numbered =
+        RegExp(r'[_-]([0-9０-９]{1,3})$').firstMatch(title) ??
+        (labels.isEmpty
+            ? null
+            : RegExp(r'\s*[（(]([0-9０-９]{1,3})[）)]$').firstMatch(title));
     if (numbered != null) {
       title = '${title.substring(0, numbered.start)} 第${numbered.group(1)}卷';
     }
     final volume = RegExp(
-      r'(?:第\s*([0-9０-９一二三四五六七八九十百零〇两]+)\s*[卷巻册冊]|(?:^|[\s._-])(?:vol(?:ume)?\.?|v)\s*(\d+))\s*$',
+      r'(?:第\s*([0-9０-９一二三四五六七八九十百零〇两]+)\s*[卷巻册冊]|(?:^|[\s._-])(?:vol(?:ume)?\.?|v)\s*([0-9０-９]+))\s*$',
       caseSensitive: false,
     ).firstMatch(title);
     int? number;
-    String? volumeText;
     if (volume != null) {
-      volumeText = volume.group(0)!.trim();
       number = _number(volume.group(1) ?? volume.group(2)!);
-      title = title.substring(0, volume.start).trim();
+      if (number != null) title = title.substring(0, volume.start).trim();
     }
     stripEdition();
     final edition = normalizeDocumentEdition(labels.join(' · '));
@@ -91,11 +98,11 @@ class ImportTitle {
     if (title.startsWith('《') && title.endsWith('》')) {
       title = title.substring(1, title.length - 1).trim();
     }
-    if (title.isEmpty) return ImportTitle(original, original, null);
-    final publication = volumeText == null
-        ? original
-        : '${edition == null ? '' : '$edition · '}第 ${number ?? volumeText} 卷';
-    return ImportTitle(title, publication, number, edition);
+    final series = title.isEmpty ? (stem.isEmpty ? original : stem) : title;
+    final publication = number == null
+        ? series
+        : '${edition == null ? '' : '$edition · '}${volumeLabel(number)}';
+    return ImportTitle(series, publication, number, edition);
   }
 
   static int? _number(String raw) {
@@ -118,6 +125,12 @@ class ImportTitle {
       '八': 8,
       '九': 9,
     };
+    if (!raw.contains('十') && !raw.contains('百')) {
+      final values = raw.split('').map((char) => digits[char]).toList();
+      return values.any((digit) => digit == null)
+          ? null
+          : int.tryParse(values.join());
+    }
     var total = 0, digit = 0;
     for (final char in raw.split('')) {
       if (digits.containsKey(char)) {

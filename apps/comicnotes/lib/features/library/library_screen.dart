@@ -3,18 +3,29 @@ import 'shelf_filter.dart';
 import 'single_book_view.dart';
 import 'document_edition_editor.dart';
 import '../discovery/comic_discovery.dart';
+import '../discovery/bangumi_account.dart';
+import '../discovery/bangumi_account_dialog.dart';
 import 'series_detail_header.dart';
 import 'shelf_grid.dart';
 import 'series_cover.dart';
 import 'resizable_sidebar.dart';
 import 'genre_tags_page.dart';
+import 'library_storage.dart';
+import 'library_home.dart';
+import 'local_import_removal.dart';
+import '../settings/app_preferences.dart';
+import '../settings/settings_page.dart';
+import '../settings/native_settings.dart';
+import '../search/global_search_page.dart';
 import '../notes/note_attachments.dart';
 import '../sources/remote_preparation_controller.dart';
 import 'series_editor.dart';
 import 'package:flutter/services.dart';
 import 'import_title.dart';
+import 'volume_display_name.dart';
 import '../documents/local_document_factory.dart';
 import 'dart:io';
+import 'dart:async';
 import '../covers/cover_cache.dart';
 import '../covers/comic_cover.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
@@ -36,6 +47,8 @@ import '../sources/sources_screen.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:path/path.dart' as p;
 
 class LibraryScreen extends StatefulWidget {
@@ -51,9 +64,13 @@ class LibraryScreen extends StatefulWidget {
     this.offline,
     this.preparations,
     this.onAccounts,
+    this.appPreferences,
+    this.readerPreferences,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
   final VoidCallback? onAccounts;
+  final AppPreferencesStore? appPreferences;
+  final ReaderPreferencesStore? readerPreferences;
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final String? documentsDirectory;
@@ -71,17 +88,63 @@ class LibraryScreen extends StatefulWidget {
 
 class _LibraryScreenState extends State<LibraryScreen> {
   late final LibraryCatalog _catalog = widget.catalog;
-  late final _readerPreferences = ReaderPreferencesStore(
-    file: widget.documentsDirectory == null
-        ? null
-        : File(
-            p.join(
-              p.dirname(widget.documentsDirectory!),
-              'reader-preferences.json',
-            ),
-          ),
-  );
-  String _filter = '全部';
+  late final _readerPreferences =
+      widget.readerPreferences ??
+      ReaderPreferencesStore(
+        file: widget.documentsDirectory == null
+            ? null
+            : File(
+                p.join(
+                  p.dirname(widget.documentsDirectory!),
+                  'reader-preferences.json',
+                ),
+              ),
+      );
+  late final _appPreferences =
+      widget.appPreferences ??
+      AppPreferencesStore(
+        file: widget.documentsDirectory == null
+            ? null
+            : File(
+                p.join(
+                  p.dirname(widget.documentsDirectory!),
+                  'app-preferences.json',
+                ),
+              ),
+      );
+  final _globalSearch = GlobalSearchController();
+  final _genreSearch = TextEditingController();
+  BangumiAccount? get _bangumi => widget.sources?.discovery?.bangumiAccount;
+
+  void _openBangumi() {
+    final account = _bangumi;
+    if (account != null) showBangumiAccountDialog(context, account);
+  }
+
+  NativeSettingsController? _nativeSettings;
+  NativeSettingsController get _settingsWindow =>
+      _nativeSettings ??= NativeSettingsController(
+        appPreferences: _appPreferences,
+        readerPreferences: _readerPreferences,
+        onAccounts: widget.onAccounts,
+        onBangumi: _bangumi == null ? null : _openBangumi,
+        onBackup: widget.documentsDirectory == null
+            ? null
+            : () => showBackupPanel(
+                context,
+                LibraryBackup(p.dirname(widget.documentsDirectory!)),
+                () => widget.offline?.active != null,
+              ),
+        onNotes: () async {
+          if (await _returnToLibrary('笔记') && mounted) {
+            await _selectSection('笔记');
+          }
+        },
+      );
+  bool get _useNativeSettings =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+  String _filter = '主页';
+  LibraryReadingFilter _readingFilter = LibraryReadingFilter.all;
   final _notesKey = GlobalKey<NotesGalleryState>();
   bool _opening = false;
   bool _listView = false;
@@ -90,6 +153,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
   _VolumeSort _volumeSort = _VolumeSort.numberAscending;
   double _coverWidth = 160;
   int _navigation = 0;
+  final _storageRevision = ValueNotifier(0);
+  StreamSubscription<void>? _offlineChanges;
+  String? _offlineActivity;
+  late final LocalImportRemoval? _localRemoval =
+      widget.offline == null || widget.documentsDirectory == null
+      ? null
+      : LocalImportRemoval(
+          replicas: widget.offline!.replicas,
+          usage: widget.offline!.usage,
+          offline: widget.offline!.store,
+          documentsDirectory: widget.documentsDirectory!,
+        );
   late final CoverCache? _covers =
       widget.preparations?.covers ??
       (widget.documentsDirectory == null
@@ -108,17 +183,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   void initState() {
     super.initState();
+    _filter = switch (_appPreferences.value.startupPage) {
+      AppStartupPage.home => '主页',
+      AppStartupPage.library => '全部',
+      AppStartupPage.search => '搜索',
+      AppStartupPage.notes => '笔记',
+    };
     widget.preparations?.addListener(_refreshPreparation);
     widget.sources?.discovery?.addListener(_refreshPreparation);
+    _offlineChanges = widget.offline?.changes.listen((_) => _offlineChanged());
     _menu.setMethodCallHandler((call) async {
       if (!mounted) return;
       if (call.method == 'importComic') {
         Navigator.of(context).popUntil((route) => route.isFirst);
         await _importCbz();
+      } else if (call.method == 'showSettings') {
+        await _openSettings();
+      } else if (call.method == 'showSearch') {
+        await _openSearch();
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _sourceLinks.start();
+      if (mounted) {
+        _sourceLinks.start();
+        if (_filter == '搜索') _globalSearch.focusNode.requestFocus();
+      }
     });
   }
 
@@ -126,17 +215,55 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (mounted) setState(() {});
   }
 
+  void _refreshStorage() {
+    if (!mounted) return;
+    _storageRevision.value++;
+    setState(() {});
+  }
+
+  void _offlineChanged() {
+    final offline = widget.offline;
+    final active = offline?.active;
+    final activity = active == null
+        ? null
+        : '${active.value}:${offline!.status(active)?.phase.name}';
+    // Byte progress belongs to the download control; shelf membership changes
+    // with lifecycle phases, without re-querying the whole library per block.
+    if (activity != null && activity == _offlineActivity) return;
+    _offlineActivity = activity;
+    _refreshStorage();
+  }
+
+  LibraryStorage get _storage =>
+      LibraryStorage(_catalog.entries, offline: widget.offline);
+  bool get _storageShelf => _filter == '已下载' || _filter == '本地导入';
+
   @override
   void dispose() {
     _sourceLinks.dispose();
     _menu.setMethodCallHandler(null);
     widget.preparations?.removeListener(_refreshPreparation);
     widget.sources?.discovery?.removeListener(_refreshPreparation);
+    _offlineChanges?.cancel();
+    _storageRevision.dispose();
+    _globalSearch.dispose();
+    _genreSearch.dispose();
+    _nativeSettings?.dispose();
+    if (widget.appPreferences == null) _appPreferences.dispose();
     if (widget.preparations == null) _covers?.dispose();
     super.dispose();
   }
 
-  void _selectSection(String value) async {
+  Future<void> _selectSection(
+    String value, {
+    LibraryReadingFilter reading = LibraryReadingFilter.all,
+    _LibrarySort? sort,
+    bool preferNativeSettings = true,
+  }) async {
+    if (value == '设置' && preferNativeSettings && _useNativeSettings) {
+      await _openSettings();
+      return;
+    }
     if (_filter == '笔记' && value != '笔记') {
       if (!(await _notesKey.currentState?.confirmLeave() ?? true) || !mounted) {
         return;
@@ -147,13 +274,60 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (_filter == '网盘来源') widget.sources?.leave();
     setState(() {
       _filter = value;
-      if (value == '最近阅读') _sort = _LibrarySort.recentRead;
+      _readingFilter = reading;
+      if (sort != null) _sort = sort;
+      if (value == '欲读清单') _singleBooks = false;
+      if (value == '已下载' || value == '本地导入') _singleBooks = true;
       _opening = false;
     });
+    if (value == '搜索') {
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted && _filter == '搜索') _globalSearch.focusNode.requestFocus();
+    }
+  }
+
+  Future<void> _openSettings() async {
+    if (_useNativeSettings) {
+      try {
+        if (await _settingsWindow.show()) return;
+      } catch (_) {
+        if (mounted) _showMessage('设置窗口未能打开，请关闭当前面板后重试。');
+        return;
+      }
+    }
+    if (!await _returnToLibrary('设置')) return;
+    await _selectSection('设置', preferNativeSettings: false);
+  }
+
+  Future<void> _openSearch() async {
+    if (!await _returnToLibrary('搜索')) return;
+    await _selectSection('搜索');
+  }
+
+  Future<bool> _returnToLibrary(String destination) async {
+    if (ModalRoute.of(context)?.isCurrent != false) return true;
+    final popped = await Navigator.of(context).maybePop();
+    if (!mounted) return false;
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return false;
+    if (!popped || ModalRoute.of(context)?.isCurrent == false) {
+      _showMessage('请先保存并关闭当前编辑区，再打开$destination。');
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _openSearchNote(Annotation note) async {
+    await _selectSection('笔记');
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted && _filter == '笔记') {
+      await _notesKey.currentState?.openAnnotation(note.id);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final storage = _storage;
     final navigation = _navigation;
     Shelf? selectedShelf;
     for (final shelf in _catalog.shelves) {
@@ -183,6 +357,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
           : _catalog.entriesOnShelf(selectedShelf.id),
       _filter,
       tagsBySeries: tagsBySeries,
+      downloaded: storage.downloaded,
+      imported: storage.imported,
+      wantToRead: _catalog.wantToReadSeriesIds,
+      reading: _readingFilter,
     );
     entries.sort((a, b) {
       int order;
@@ -239,187 +417,374 @@ class _LibraryScreenState extends State<LibraryScreen> {
           : a.series.id.value.compareTo(b.series.id.value);
     });
 
-    return Scaffold(
-      body: Row(
-        children: [
-          ResizableSidebar(
-            preferencesFile: widget.documentsDirectory == null
-                ? null
-                : File(
-                    p.join(
-                      p.dirname(widget.documentsDirectory!),
-                      'sidebar-width.txt',
-                    ),
-                  ),
-            builder: (width) => _LibraryRail(
-              width: width,
-              selected: _filter,
-              onSelected: _selectSection,
-              onSources: widget.sources == null
-                  ? null
-                  : () => _selectSection('网盘来源'),
-              onAccounts: widget.onAccounts,
-              onBackup: widget.documentsDirectory == null
-                  ? null
-                  : () => showBackupPanel(
-                      context,
-                      LibraryBackup(p.dirname(widget.documentsDirectory!)),
-                      () => widget.offline?.active != null,
-                    ),
-              onAdd: _addPublication,
-              onImport: _importCbz,
-              shelves: _catalog.shelves,
-              onCreateShelf: _createShelf,
-              onRenameShelf: (shelf) async {
-                await renameLibraryShelf(context, _catalog, shelf);
-                if (mounted) setState(() {});
-              },
-              onMoveShelf: (shelf, offset) {
-                _catalog.moveShelf(shelf.id, offset);
-                setState(() {});
-              },
-              onDeleteShelf: (shelf) {
-                _catalog.deleteShelf(shelf.id);
-                setState(() {
-                  if (_filter == 'shelf:${shelf.id.value}') {
-                    _filter = '全部';
-                  }
-                });
-              },
-            ),
-          ),
-          Expanded(
-            child: _filter == '笔记'
-                ? NotesGallery(
-                    key: _notesKey,
-                    catalog: _catalog,
-                    store: widget.annotationStore,
-                    attachments: _noteAttachments,
-                    openDocument: widget.openDocument,
-                    onRead: (entry, note) =>
-                        _openEntry(entry, targetAnnotation: note),
-                  )
-                : _filter == '题材标签'
-                ? GenreTagsPage(
-                    tagCounts: tagCounts,
-                    onSelected: (tag) => _selectSection('tag:$tag'),
-                  )
-                : _filter == '网盘来源' && widget.sources != null
-                ? SourcesScreen(
-                    controller: widget.sources!,
-                    onAccounts: widget.onAccounts,
-                    onShow: (entry) {
-                      if (!mounted ||
-                          navigation != _navigation ||
-                          _filter != '网盘来源') {
-                        return;
-                      }
-                      _selectSection('全部');
-                      final summary = _catalog.seriesSummaries.firstWhere(
-                        (s) => s.series.id == entry.series.id,
-                      );
-                      _showSeries(summary);
-                    },
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _LibraryHeader(
-                        onAllTags: _filter.startsWith('tag:')
-                            ? () => _selectSection('题材标签')
-                            : null,
-                        title:
-                            selectedShelf?.title ??
-                            (_filter.startsWith('tag:')
-                                ? _filter.substring(4)
-                                : _filter),
-                        onBatch: () async {
-                          await Navigator.of(context).push<bool>(
-                            MaterialPageRoute(
-                              builder: (_) => ShelfBatchScreen(
-                                catalog: _catalog,
-                                entries: entries,
-                                singleBooks: _singleBooks,
-                                currentShelf: selectedShelf,
-                              ),
-                            ),
-                          );
-                          if (mounted) setState(() {});
-                        },
-                        count: _singleBooks
-                            ? entries.length
-                            : visibleSeries.length,
-                        singleBooks: _singleBooks,
-                        onToggleUnit: () =>
-                            setState(() => _singleBooks = !_singleBooks),
-                        listView: _listView,
-                        sort: _sort,
-                        coverWidth: _coverWidth,
-                        onToggleView: () =>
-                            setState(() => _listView = !_listView),
-                        onSort: (value) => setState(() => _sort = value),
-                        onCoverWidth: (value) =>
-                            setState(() => _coverWidth = value),
-                        onAdd: _addPublication,
-                        onImport: _importCbz,
-                      ),
-                      if (_opening)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: 24,
-                            vertical: 6,
-                          ),
-                          child: Text(
-                            '正在准备漫画，请稍候…',
-                            style: TextStyle(fontSize: 13),
-                          ),
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.comma, meta: true):
+            _openSettings,
+        const SingleActivator(LogicalKeyboardKey.comma, control: true):
+            _openSettings,
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _openSearch,
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+            _openSearch,
+      },
+      child: Focus(
+        autofocus: true,
+        debugLabel: 'library-shell',
+        child: Scaffold(
+          body: Row(
+            children: [
+              ResizableSidebar(
+                preferencesFile: widget.documentsDirectory == null
+                    ? null
+                    : File(
+                        p.join(
+                          p.dirname(widget.documentsDirectory!),
+                          'sidebar-width.txt',
                         ),
-                      Expanded(
-                        child: entries.isEmpty
-                            ? _EmptyLibrary(
-                                filtered: _filter != '全部',
-                                onAdd: _addPublication,
-                                onImport: _importCbz,
-                              )
-                            : _singleBooks
-                            ? SingleBookView(
-                                entries: entries,
-                                listView: _listView,
-                                coverWidth: _coverWidth,
-                                covers: _covers,
-                                onRead: _openEntry,
-                                onShelves: _editBookShelves,
-                                onDetails: (entry) => _showSeries(
-                                  _catalog.seriesSummaries.firstWhere(
-                                    (s) => s.series.id == entry.series.id,
+                      ),
+                builder: (width) => _LibraryRail(
+                  width: width,
+                  selected: _filter,
+                  onSelected: _selectSection,
+                  onSources: widget.sources == null
+                      ? null
+                      : () => _selectSection('网盘来源'),
+                  onAccounts: widget.onAccounts,
+                  onBackup: widget.documentsDirectory == null
+                      ? null
+                      : () => showBackupPanel(
+                          context,
+                          LibraryBackup(p.dirname(widget.documentsDirectory!)),
+                          () => widget.offline?.active != null,
+                        ),
+                  onAdd: _addPublication,
+                  onImport: _importCbz,
+                  shelves: _catalog.shelves,
+                  onCreateShelf: _createShelf,
+                  onRenameShelf: (shelf) async {
+                    await renameLibraryShelf(context, _catalog, shelf);
+                    if (mounted) setState(() {});
+                  },
+                  onMoveShelf: (shelf, offset) {
+                    _catalog.moveShelf(shelf.id, offset);
+                    setState(() {});
+                  },
+                  onDeleteShelf: (shelf) {
+                    _catalog.deleteShelf(shelf.id);
+                    setState(() {
+                      if (_filter == 'shelf:${shelf.id.value}') {
+                        _filter = '全部';
+                      }
+                    });
+                  },
+                ),
+              ),
+              Expanded(
+                child: _filter == '设置'
+                    ? SettingsPage(
+                        appPreferences: _appPreferences,
+                        readerPreferences: _readerPreferences,
+                        onAccounts: widget.onAccounts,
+                        onBangumi: _bangumi == null ? null : _openBangumi,
+                        onBackup: widget.documentsDirectory == null
+                            ? null
+                            : () => showBackupPanel(
+                                context,
+                                LibraryBackup(
+                                  p.dirname(widget.documentsDirectory!),
+                                ),
+                                () => widget.offline?.active != null,
+                              ),
+                        onNotes: () => _selectSection('笔记'),
+                      )
+                    : _filter == '搜索'
+                    ? GlobalSearchPage(
+                        catalog: _catalog,
+                        store: widget.annotationStore,
+                        controller: _globalSearch,
+                        tagsBySeries: tagsBySeries,
+                        onOpenBook: _openEntry,
+                        onOpenNote: _openSearchNote,
+                      )
+                    : _filter == '主页'
+                    ? LibraryHome(
+                        series: _catalog.seriesSummaries,
+                        wantToRead: _catalog.wantToReadSeriesIds,
+                        covers: _covers,
+                        onRead: _openEntry,
+                        onShowSeries: _showSeries,
+                        onToggleWantToRead: (summary) =>
+                            _toggleWantToRead(summary.series.id),
+                        onShowLibrary: () => _selectSection('全部'),
+                        onShowWantToRead: () => _selectSection('欲读清单'),
+                        onShowReading: () => _selectSection(
+                          '全部',
+                          reading: LibraryReadingFilter.reading,
+                          sort: _LibrarySort.recentRead,
+                        ),
+                        onShowRecentAdded: () => _selectSection(
+                          '全部',
+                          sort: _LibrarySort.recentAdded,
+                        ),
+                        onImport: _importCbz,
+                        opening: _opening,
+                      )
+                    : _filter == '笔记'
+                    ? NotesGallery(
+                        key: _notesKey,
+                        catalog: _catalog,
+                        store: widget.annotationStore,
+                        attachments: _noteAttachments,
+                        openDocument: widget.openDocument,
+                        onRead: (entry, note) =>
+                            _openEntry(entry, targetAnnotation: note),
+                      )
+                    : _filter == '题材标签'
+                    ? GenreTagsPage(
+                        searchController: _genreSearch,
+                        tagCounts: tagCounts,
+                        onSelected: (tag) => _selectSection('tag:$tag'),
+                      )
+                    : _filter == '网盘来源' && widget.sources != null
+                    ? SourcesScreen(
+                        controller: widget.sources!,
+                        onAccounts: widget.onAccounts,
+                        onShow: (entry) {
+                          if (!mounted ||
+                              navigation != _navigation ||
+                              _filter != '网盘来源') {
+                            return;
+                          }
+                          _selectSection('全部');
+                          final summary = _catalog.seriesSummaries.firstWhere(
+                            (s) => s.series.id == entry.series.id,
+                          );
+                          _showSeries(summary);
+                        },
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _LibraryHeader(
+                            readingFilter: _readingFilter,
+                            onReadingFilter: (value) =>
+                                setState(() => _readingFilter = value),
+                            onAllTags: _filter.startsWith('tag:')
+                                ? () => _selectSection('题材标签')
+                                : null,
+                            title:
+                                selectedShelf?.title ??
+                                (_filter.startsWith('tag:')
+                                    ? _filter.substring(4)
+                                    : _filter),
+                            onBatch: () async {
+                              await Navigator.of(context).push<bool>(
+                                MaterialPageRoute(
+                                  builder: (_) => ShelfBatchScreen(
+                                    catalog: _catalog,
+                                    entries: entries,
+                                    singleBooks: _singleBooks,
+                                    currentShelf: selectedShelf,
                                   ),
                                 ),
-                              )
-                            : _listView
-                            ? _PublicationList(
-                                series: visibleSeries,
-                                covers: _covers,
-                                onOpen: _showSeries,
-                                onRead: (summary) => _openEntry(
-                                  summary.lastRead ?? firstSeriesEntry(summary),
-                                ),
-                              )
-                            : _PublicationGrid(
-                                coverWidth: _coverWidth,
-                                onRead: (summary) => _openEntry(
-                                  summary.lastRead ?? firstSeriesEntry(summary),
-                                ),
-                                series: visibleSeries,
-                                covers: _covers,
-                                onOpen: _showSeries,
+                              );
+                              if (mounted) setState(() {});
+                            },
+                            count: _singleBooks
+                                ? entries.length
+                                : visibleSeries.length,
+                            singleBooks: _singleBooks,
+                            onToggleUnit: () =>
+                                setState(() => _singleBooks = !_singleBooks),
+                            listView: _listView,
+                            sort: _sort,
+                            coverWidth: _coverWidth,
+                            onToggleView: () =>
+                                setState(() => _listView = !_listView),
+                            onSort: (value) => setState(() => _sort = value),
+                            onCoverWidth: (value) =>
+                                setState(() => _coverWidth = value),
+                            onAdd: _addPublication,
+                            onImport: _importCbz,
+                          ),
+                          if (_opening)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 24,
+                                vertical: 6,
                               ),
+                              child: Text(
+                                '正在准备漫画，请稍候…',
+                                style: TextStyle(fontSize: 13),
+                              ),
+                            ),
+                          Expanded(
+                            child: entries.isEmpty
+                                ? _EmptyLibrary(
+                                    storageScope: _storageShelf
+                                        ? _filter
+                                        : null,
+                                    wantToRead: _filter == '欲读清单',
+                                    readingFilter: _readingFilter,
+                                    onAll: () => _selectSection('全部'),
+                                    filtered: _filter != '全部',
+                                    onAdd: _addPublication,
+                                    onImport: _importCbz,
+                                  )
+                                : _singleBooks
+                                ? SingleBookView(
+                                    wantToRead: _catalog.wantToReadSeriesIds,
+                                    onToggleWantToRead: (entry) =>
+                                        _toggleWantToRead(entry.series.id),
+                                    downloaded: storage.downloaded,
+                                    imported: storage.imported,
+                                    onRemoveDownload: widget.offline == null
+                                        ? null
+                                        : _removeDownload,
+                                    onRemoveLocal: _localRemoval == null
+                                        ? null
+                                        : _removeLocal,
+                                    entries: entries,
+                                    listView: _listView,
+                                    coverWidth: _coverWidth,
+                                    covers: _covers,
+                                    onRead: _openEntry,
+                                    onShelves: _editBookShelves,
+                                    onDetails: (entry) => _showSeries(
+                                      _catalog.seriesSummaries.firstWhere(
+                                        (s) => s.series.id == entry.series.id,
+                                      ),
+                                    ),
+                                  )
+                                : _listView
+                                ? _PublicationList(
+                                    wantToRead: _catalog.wantToReadSeriesIds,
+                                    onToggleWantToRead: (summary) =>
+                                        _toggleWantToRead(summary.series.id),
+                                    series: visibleSeries,
+                                    covers: _covers,
+                                    onOpen: _showSeries,
+                                    onRead: (summary) => _openEntry(
+                                      summary.lastRead ??
+                                          firstSeriesEntry(summary),
+                                    ),
+                                  )
+                                : _PublicationGrid(
+                                    wantToRead: _catalog.wantToReadSeriesIds,
+                                    onToggleWantToRead: (summary) =>
+                                        _toggleWantToRead(summary.series.id),
+                                    coverWidth: _coverWidth,
+                                    onRead: (summary) => _openEntry(
+                                      summary.lastRead ??
+                                          firstSeriesEntry(summary),
+                                    ),
+                                    series: visibleSeries,
+                                    covers: _covers,
+                                    onOpen: _showSeries,
+                                  ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
+  }
+
+  void _toggleWantToRead(SeriesId id) {
+    try {
+      _catalog.setWantToRead(id, !_catalog.wantToReadSeriesIds.contains(id));
+      setState(() {});
+    } catch (_) {
+      _showMessage('欲读清单未能更新，请重试。');
+    }
+  }
+
+  Future<void> _removeDownload(LibraryEntry entry) async {
+    final offline = widget.offline;
+    if (offline == null) return;
+    try {
+      if (await removeDownloadedCopy(context, offline, entry.document.id) &&
+          mounted) {
+        _showMessage('已删除下载，书库记录、笔记和阅读进度已保留。');
+      }
+    } catch (error) {
+      if (mounted) {
+        _showMessage(
+          error is OfflineException && error.code == 'inUse'
+              ? '请先关闭正在打开或阅读的漫画，再删除文件。'
+              : '删除下载未完成，请重试。',
+        );
+      }
+    } finally {
+      _refreshStorage();
+    }
+  }
+
+  Future<void> _removeLocal(LibraryEntry entry) async {
+    final removal = _localRemoval;
+    if (removal == null) return;
+    final confirmed = await cnConfirm(
+      context,
+      title: '删除本地导入文件？',
+      message: '仅移除应用内的导入文件，保留书库记录、笔记和阅读进度。你当初选择的外部原文件不会删除。若没有其他副本，之后将暂时无法阅读。',
+      confirm: '仅删除本地文件',
+      destructive: true,
+    );
+    if (!confirmed || !mounted) return;
+    try {
+      final result = await removal.remove(entry.document.id);
+      if (mounted) {
+        _showMessage(
+          result.deletedFiles > 0
+              ? '已删除本地导入文件，笔记和阅读进度已保留。'
+              : '已移除本地来源，原文件、笔记和阅读进度均保留。',
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        final partial =
+            error is LocalImportRemovalException &&
+                (error.deletedFiles > 0 || error.detachedFiles > 0)
+            ? '已删除 ${error.deletedFiles} 个文件，已移除 ${error.detachedFiles} 个本地来源；其余操作未完成，可重试。书库记录、笔记和进度已保留。'
+            : null;
+        _showMessage(
+          (error is OfflineException && error.code == 'inUse') ||
+                  (error is LocalImportRemovalException &&
+                      error.code == 'inUse')
+              ? '请先关闭正在打开或阅读的漫画，再删除文件。'
+              : partial ?? '本地文件移除未完成，请重试；书库记录、笔记和阅读进度已保留。',
+        );
+      }
+    } finally {
+      _refreshStorage();
+    }
+  }
+
+  SeriesSummary _seriesForView(SeriesSummary original) {
+    final current =
+        _catalog.seriesSummaries
+            .where((s) => s.series.id == original.series.id)
+            .firstOrNull ??
+        original;
+    if (!_storageShelf) return current;
+    final storage = _storage;
+    final entries = filterLibraryEntries(
+      current.documents,
+      _filter,
+      downloaded: storage.downloaded,
+      imported: storage.imported,
+      reading: _readingFilter,
+    );
+    return entries.isEmpty
+        ? SeriesSummary(
+            series: current.series,
+            publications: const [],
+            documents: const [],
+          )
+        : summarizeSeries(entries).single;
   }
 
   Future<void> _editBookShelves(LibraryEntry entry) async {
@@ -443,69 +808,87 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 listenable: Listenable.merge([
                   widget.preparations,
                   widget.sources?.discovery,
+                  _storageRevision,
                 ]),
-                builder: (context, _) => _SeriesDetailScreen(
-                  discovery: widget.sources?.discovery,
-                  sort: _volumeSort,
-                  onSort: (value) => refresh(() => _volumeSort = value),
-                  summary:
-                      _catalog.seriesSummaries
-                          .where((s) => s.series.id == summary.series.id)
-                          .firstOrNull ??
-                      summary,
-                  onEdit: () async {
-                    final current = _catalog.seriesSummaries
-                        .firstWhere((s) => s.series.id == summary.series.id)
-                        .series;
-                    if (await editSeries(
-                          context,
-                          _catalog,
-                          current,
-                          onlineCover: Uri.tryParse(
-                            widget.sources?.discovery?.store.metadata(
-                                      current.id.value,
-                                    )?['coverLocal']
-                                    as String? ??
-                                '',
-                          ),
-                        ) &&
-                        context.mounted) {
+                builder: (context, _) {
+                  final currentSummary = _seriesForView(summary);
+                  final storage = _storage;
+                  return _SeriesDetailScreen(
+                    wantToRead: _catalog.wantToReadSeriesIds.contains(
+                      summary.series.id,
+                    ),
+                    onToggleWantToRead: () {
+                      _toggleWantToRead(summary.series.id);
                       refresh(() {});
-                    }
-                  },
-                  onBookShelves: (entry) async {
-                    await _editBookShelves(entry);
-                    if (context.mounted) refresh(() {});
-                  },
-                  onEdition: (entry) async {
-                    if (await editDocumentEdition(context, _catalog, entry) &&
-                        context.mounted) {
-                      refresh(() {});
-                    }
-                  },
-                  onMove: (entry) async {
-                    if (await moveToSeries(context, _catalog, entry) &&
-                        context.mounted) {
-                      Navigator.of(context).pop();
-                    }
-                  },
-                  covers: _covers,
-                  offline: widget.offline,
-                  onOpen: (entry) => Navigator.of(context).pop(entry),
-                  onContinue: summary.lastRead == null
-                      ? null
-                      : () => Navigator.of(context).pop(summary.lastRead),
-                  shelves: _catalog.shelves,
-                  seriesShelves: [
-                    for (final shelf in _catalog.shelves)
-                      if (_catalog
-                          .seriesOnShelf(shelf.id)
-                          .any((series) => series.id == summary.series.id))
-                        shelf.id,
-                  ],
-                  onShelvesChanged: (selected) =>
-                      _catalog.setSeriesShelves(summary.series.id, selected),
-                ),
+                    },
+                    storageScope: _storageShelf ? _filter : null,
+                    imported: storage.imported,
+                    downloaded: storage.downloaded,
+                    onRemoveLocal: _localRemoval == null ? null : _removeLocal,
+                    onRemoveDownload: widget.offline == null
+                        ? null
+                        : _removeDownload,
+                    discovery: widget.sources?.discovery,
+                    appPreferences: _appPreferences,
+                    sort: _volumeSort,
+                    onSort: (value) => refresh(() => _volumeSort = value),
+                    summary: currentSummary,
+                    onEdit: () async {
+                      final current = _catalog.seriesSummaries
+                          .firstWhere((s) => s.series.id == summary.series.id)
+                          .series;
+                      if (await editSeries(
+                            context,
+                            _catalog,
+                            current,
+                            onlineCover: Uri.tryParse(
+                              widget.sources?.discovery?.store.metadata(
+                                        current.id.value,
+                                      )?['coverLocal']
+                                      as String? ??
+                                  '',
+                            ),
+                          ) &&
+                          context.mounted) {
+                        refresh(() {});
+                      }
+                    },
+                    onBookShelves: (entry) async {
+                      await _editBookShelves(entry);
+                      if (context.mounted) refresh(() {});
+                    },
+                    onEdition: (entry) async {
+                      if (await editDocumentEdition(context, _catalog, entry) &&
+                          context.mounted) {
+                        refresh(() {});
+                      }
+                    },
+                    onMove: (entry) async {
+                      if (await moveToSeries(context, _catalog, entry) &&
+                          context.mounted) {
+                        Navigator.of(context).pop();
+                      }
+                    },
+                    covers: _covers,
+                    offline: widget.offline,
+                    onOpen: (entry) => Navigator.of(context).pop(entry),
+                    onContinue: currentSummary.lastRead == null
+                        ? null
+                        : () => Navigator.of(
+                            context,
+                          ).pop(currentSummary.lastRead),
+                    shelves: _catalog.shelves,
+                    seriesShelves: [
+                      for (final shelf in _catalog.shelves)
+                        if (_catalog
+                            .seriesOnShelf(shelf.id)
+                            .any((series) => series.id == summary.series.id))
+                          shelf.id,
+                    ],
+                    onShelvesChanged: (selected) =>
+                        _catalog.setSeriesShelves(summary.series.id, selected),
+                  );
+                },
               ),
             ),
       ),
@@ -721,33 +1104,34 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
       final documentPages = document.documentPages;
       final documentFingerprint = document.fingerprint;
-      _catalog.add(
-        LibraryEntry(
-          series: series,
-          publication: publication,
-          document: Document(
-            id: documentId,
-            format: LocalDocumentFactory.formatForPath(selectedPath),
-            title: basename,
-            pageCount: pageCount,
-            fingerprint: documentFingerprint,
-            pages: documentPages,
-            createdAt: now,
-          ),
-          documentPages: documentPages,
-          replica: DocumentReplica(
-            id: DocumentReplicaId('replica-${now.microsecondsSinceEpoch}'),
-            documentId: documentId,
-            sourceId: const SourceId('local'),
-            locator: SourceLocator(documentPath),
-            kind: DocumentReplicaKind.managedLocal,
-            updatedAt: now,
-          ),
+      final entry = LibraryEntry(
+        series: series,
+        publication: publication,
+        document: Document(
+          id: documentId,
+          format: LocalDocumentFactory.formatForPath(selectedPath),
+          title: basename,
+          pageCount: pageCount,
+          fingerprint: documentFingerprint,
+          pages: documentPages,
+          createdAt: now,
+        ),
+        documentPages: documentPages,
+        replica: DocumentReplica(
+          id: DocumentReplicaId('replica-${now.microsecondsSinceEpoch}'),
+          documentId: documentId,
+          sourceId: const SourceId('local'),
+          locator: SourceLocator(documentPath),
+          kind: DocumentReplicaKind.managedLocal,
+          updatedAt: now,
         ),
       );
+      _catalog.add(entry);
       if (!mounted) return;
       _selectSection('全部');
-      _showMessage('已导入 $pageCount 页');
+      _showMessage(
+        '已导入 ${volumeDisplayName(entry, includeSeries: true)} · $pageCount 页',
+      );
     } on ComicDocumentException catch (error) {
       _showMessage(error.message);
     } on FileSystemException catch (error) {
@@ -798,14 +1182,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     try {
       link = NoteSourceLink.parse(raw);
     } on FormatException {
-      _showMessage('无法打开这个来源链接。请从 Eagle 重新点击来源。');
+      _showMessage('无法打开这个来源链接。请从导出的笔记重新点击来源。');
       return;
     }
     final entry = _catalog.entries
         .where((entry) => entry.document.id == link.documentId)
         .firstOrNull;
     if (entry == null) {
-      _showMessage('这份原作不在当前漫笺资料库中。已导入 Eagle 的图片仍可查看。');
+      _showMessage('这份原作不在当前漫笺资料库中。已保存的摘录仍可在笔记工作区查看。');
       return;
     }
     final note = widget.annotationStore
@@ -884,7 +1268,6 @@ class _LibraryRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const sections = ['全部', '笔记'];
     return CNSidebar(
       width: width,
       child: Column(
@@ -895,21 +1278,49 @@ class _LibraryRail extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  CNSidebarItem(
+                    label: '搜索',
+                    icon: CupertinoIcons.search,
+                    selected: selected == '搜索',
+                    onTap: () => onSelected('搜索'),
+                  ),
+                  CNSidebarItem(
+                    label: '主页',
+                    icon: CupertinoIcons.house,
+                    selected: selected == '主页',
+                    onTap: () => onSelected('主页'),
+                  ),
+                  const SizedBox(height: 18),
                   CNSidebarSection(
                     title: '书库',
                     children: [
-                      for (final section in sections)
+                      for (final label in ['全部', '欲读清单', '已下载', '本地导入', '题材标签'])
                         CNSidebarItem(
-                          label: section,
-                          icon: switch (section) {
-                            '正在阅读' => CupertinoIcons.book,
-                            '未读' => CupertinoIcons.bookmark,
-                            '笔记' => CupertinoIcons.square_grid_2x2,
-                            _ => CupertinoIcons.square_stack_3d_up,
+                          label: label,
+                          icon: switch (label) {
+                            '全部' => CupertinoIcons.book,
+                            '欲读清单' => CupertinoIcons.bookmark,
+                            '已下载' => CupertinoIcons.cloud_download,
+                            '本地导入' => CupertinoIcons.folder,
+                            _ => CupertinoIcons.tag,
                           },
-                          selected: selected == section,
-                          onTap: () => onSelected(section),
+                          selected:
+                              selected == label ||
+                              (label == '题材标签' && selected.startsWith('tag:')),
+                          onTap: () => onSelected(label),
                         ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  CNSidebarSection(
+                    title: '工作区',
+                    children: [
+                      CNSidebarItem(
+                        label: '笔记',
+                        icon: CupertinoIcons.square_grid_2x2,
+                        selected: selected == '笔记',
+                        onTap: () => onSelected('笔记'),
+                      ),
                       if (onSources != null)
                         CNSidebarItem(
                           label: '网盘来源',
@@ -917,28 +1328,6 @@ class _LibraryRail extends StatelessWidget {
                           selected: selected == '网盘来源',
                           onTap: onSources!,
                         ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  CNSidebarSection(
-                    title: '智能书架',
-                    children: [
-                      for (final label in ['最近阅读', '正在阅读', '未读', '已读完'])
-                        CNSidebarItem(
-                          label: label,
-                          icon: label == '最近阅读'
-                              ? CupertinoIcons.clock
-                              : CupertinoIcons.book,
-                          selected: selected == label,
-                          onTap: () => onSelected(label),
-                        ),
-                      CNSidebarItem(
-                        label: '题材标签',
-                        icon: CupertinoIcons.tag,
-                        selected:
-                            selected == '题材标签' || selected.startsWith('tag:'),
-                        onTap: () => onSelected('题材标签'),
-                      ),
                     ],
                   ),
                   const SizedBox(height: 18),
@@ -994,6 +1383,12 @@ class _LibraryRail extends StatelessWidget {
               ),
             ),
           ),
+          CNSidebarItem(
+            label: '设置',
+            icon: CupertinoIcons.gear,
+            selected: selected == '设置',
+            onTap: () => onSelected('设置'),
+          ),
           if (onBackup != null)
             CNSidebarItem(
               label: '备份与恢复',
@@ -1030,6 +1425,8 @@ String _sortLabel(_LibrarySort sort) => switch (sort) {
 
 class _LibraryHeader extends StatelessWidget {
   const _LibraryHeader({
+    required this.readingFilter,
+    required this.onReadingFilter,
     required this.title,
     required this.count,
     required this.listView,
@@ -1045,6 +1442,8 @@ class _LibraryHeader extends StatelessWidget {
     required this.onImport,
     this.onAllTags,
   });
+  final LibraryReadingFilter readingFilter;
+  final ValueChanged<LibraryReadingFilter> onReadingFilter;
   final String title;
   final VoidCallback? onAllTags;
   final int count;
@@ -1059,19 +1458,30 @@ class _LibraryHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(32, 12, 24, 16),
+    padding: const EdgeInsets.fromLTRB(32, 24, 24, 20),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (onAllTags != null)
+          TextButton.icon(
+            onPressed: onAllTags,
+            icon: const Icon(CupertinoIcons.chevron_left, size: 13),
+            label: const Text('全部题材标签'),
+          ),
         Row(
           children: [
-            if (onAllTags != null)
-              TextButton.icon(
-                onPressed: onAllTags,
-                icon: const Icon(CupertinoIcons.chevron_left, size: 13),
-                label: const Text('全部题材标签'),
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.displaySmall!.copyWith(
+                  fontSize: 28,
+                  letterSpacing: 0,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-            const Spacer(),
+            ),
             CNGlass(
               radius: 20,
               child: Row(
@@ -1145,43 +1555,75 @@ class _LibraryHeader extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 10),
-        Text(
-          title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.displaySmall!.copyWith(
-            fontSize: 28,
-            letterSpacing: 0,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 16),
         Wrap(
-          spacing: 8,
+          spacing: 16,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            ChoiceChip(
-              label: const Text('系列'),
-              selected: !singleBooks,
-              onSelected: (_) {
-                if (singleBooks) onToggleUnit();
-              },
+            SizedBox(
+              width: 144,
+              child: CupertinoSlidingSegmentedControl<bool>(
+                groupValue: singleBooks,
+                children: const {
+                  false: Text('系列', style: TextStyle(fontSize: 12)),
+                  true: Text('单本', style: TextStyle(fontSize: 12)),
+                },
+                onValueChanged: (value) {
+                  if (value != null && value != singleBooks) onToggleUnit();
+                },
+              ),
             ),
-            ChoiceChip(
-              label: const Text('单本'),
-              selected: singleBooks,
-              onSelected: (_) {
-                if (!singleBooks) onToggleUnit();
-              },
+            CNGlass(
+              background: false,
+              child: PopupMenuButton<LibraryReadingFilter>(
+                tooltip: '筛选阅读状态',
+                initialValue: readingFilter,
+                onSelected: onReadingFilter,
+                itemBuilder: (_) => [
+                  for (final value in LibraryReadingFilter.values)
+                    CNCheckedMenuItem(
+                      value: value,
+                      checked: readingFilter == value,
+                      child: Text(value.label),
+                    ),
+                ],
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        CupertinoIcons.line_horizontal_3_decrease,
+                        size: 14,
+                        color: CNPalette.of(context).accent,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        readingFilter.label,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: CNPalette.of(context).accent,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      const Icon(CupertinoIcons.chevron_down, size: 10),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Text(
+              singleBooks ? '$count 本漫画' : '$count 个系列',
+              style: TextStyle(
+                fontSize: 12,
+                color: CNPalette.of(context).textSecondary,
+              ),
             ),
           ],
-        ),
-        const SizedBox(height: 5),
-        Text(
-          singleBooks ? '$count 本漫画' : '$count 个系列',
-          style: Theme.of(
-            context,
-          ).textTheme.labelMedium!.copyWith(fontWeight: FontWeight.w400),
         ),
       ],
     ),
@@ -1193,9 +1635,16 @@ class _EmptyLibrary extends StatelessWidget {
     required this.onAdd,
     required this.onImport,
     this.filtered = false,
+    this.wantToRead = false,
+    this.readingFilter = LibraryReadingFilter.all,
+    this.storageScope,
+    this.onAll,
   });
 
-  final bool filtered;
+  final bool filtered, wantToRead;
+  final LibraryReadingFilter readingFilter;
+  final String? storageScope;
+  final VoidCallback? onAll;
 
   final VoidCallback onAdd;
   final VoidCallback onImport;
@@ -1207,20 +1656,42 @@ class _EmptyLibrary extends StatelessWidget {
       size: 38,
       color: CNColors.accent,
     ),
-    title: filtered ? '这个书架还没有漫画' : '把喜欢的漫画放进书库',
-    description: filtered
-        ? '书架只展示符合条件或手动加入的漫画，全部漫画仍在书库中。'
-        : '导入漫画，继续阅读，并留下你的想法。',
-    primaryAction: FilledButton.icon(
-      onPressed: onImport,
-      icon: const Icon(CupertinoIcons.square_arrow_down, size: 18),
-      label: const Text('导入漫画'),
-    ),
+    title: wantToRead
+        ? '挑选下一部想读的作品'
+        : readingFilter != LibraryReadingFilter.all
+        ? '没有${readingFilter.label}的漫画'
+        : switch (storageScope) {
+            '已下载' => '还没有已下载的漫画',
+            '本地导入' => '还没有本地导入的漫画',
+            _ => filtered ? '这个书架还没有漫画' : '把喜欢的漫画放进书库',
+          },
+    description: wantToRead
+        ? '在作品菜单中选择“加入欲读清单”，慢慢安排接下来的阅读。清单由你手动整理。'
+        : readingFilter != LibraryReadingFilter.all
+        ? '可以切换阅读状态，或到全部漫画中浏览。'
+        : switch (storageScope) {
+            '已下载' => '在卷册详情下载到此设备后，会显示在这里。完整下载可在退出网盘账号后阅读。',
+            '本地导入' => '从本地导入漫画即可在这里查看。删除本地文件后，书库记录、笔记和进度仍会保留。',
+            _ =>
+              filtered ? '书架只展示符合条件或手动加入的漫画，全部漫画仍在书库中。' : '导入漫画，继续阅读，并留下你的想法。',
+          },
+    primaryAction:
+        wantToRead ||
+            readingFilter != LibraryReadingFilter.all ||
+            storageScope == '已下载'
+        ? FilledButton(onPressed: onAll, child: const Text('查看全部漫画'))
+        : FilledButton.icon(
+            onPressed: onImport,
+            icon: const Icon(CupertinoIcons.square_arrow_down, size: 18),
+            label: const Text('导入漫画'),
+          ),
   );
 }
 
 class _PublicationGrid extends StatelessWidget {
   const _PublicationGrid({
+    required this.wantToRead,
+    required this.onToggleWantToRead,
     required this.series,
     required this.coverWidth,
     required this.onRead,
@@ -1231,16 +1702,21 @@ class _PublicationGrid extends StatelessWidget {
   final double coverWidth;
   final ValueChanged<SeriesSummary> onRead;
 
+  final Set<SeriesId> wantToRead;
+  final ValueChanged<SeriesSummary> onToggleWantToRead;
   final List<SeriesSummary> series;
   final ValueChanged<SeriesSummary> onOpen;
 
   @override
   Widget build(BuildContext context) => ShelfGrid(
     coverWidth: coverWidth,
+    metadataMinHeight: CNNativeGlass.available ? 34 : 24,
     itemCount: series.length,
     itemBuilder: (context, index) => _PublicationTile(
       key: ValueKey(series[index].series.id.value),
       summary: series[index],
+      wantToRead: wantToRead.contains(series[index].series.id),
+      onToggleWantToRead: () => onToggleWantToRead(series[index]),
       covers: covers,
       onOpen: () => onOpen(series[index]),
       onRead: () => onRead(series[index]),
@@ -1251,6 +1727,8 @@ class _PublicationGrid extends StatelessWidget {
 class _PublicationTile extends StatelessWidget {
   const _PublicationTile({
     super.key,
+    required this.wantToRead,
+    required this.onToggleWantToRead,
     required this.summary,
     required this.onOpen,
     required this.onRead,
@@ -1258,6 +1736,8 @@ class _PublicationTile extends StatelessWidget {
   });
   final CoverCache? covers;
 
+  final bool wantToRead;
+  final VoidCallback onToggleWantToRead;
   final SeriesSummary summary;
   final VoidCallback onOpen;
   final VoidCallback onRead;
@@ -1267,19 +1747,32 @@ class _PublicationTile extends StatelessWidget {
     final primary = seriesCoverEntry(summary);
     final progress = summary.lastRead?.progress;
     return GestureDetector(
-      onSecondaryTapDown: (details) =>
-          _showSeriesMenu(context, details.globalPosition, onOpen, onRead),
+      onSecondaryTapDown: (details) => _showSeriesMenu(
+        context,
+        details.globalPosition,
+        onOpen,
+        onRead,
+        wantToRead,
+        onToggleWantToRead,
+      ),
       child: CNPosterCard(
         alignMetadata: true,
         trailing: SizedBox(
-          width: 24,
-          height: 24,
-          child: PopupMenuButton<String>(
-            tooltip: '更多操作',
-            padding: EdgeInsets.zero,
-            icon: const Icon(CupertinoIcons.ellipsis, size: 16),
-            itemBuilder: (_) => _seriesMenuItems(),
-            onSelected: (value) => value == 'read' ? onRead() : onOpen(),
+          width: CNNativeGlass.available ? 34 : 24,
+          height: CNNativeGlass.available ? 34 : 24,
+          child: CNGlass(
+            background: false,
+            child: PopupMenuButton<String>(
+              tooltip: '更多操作',
+              padding: EdgeInsets.zero,
+              icon: const Icon(CupertinoIcons.ellipsis, size: 16),
+              itemBuilder: (_) => _seriesMenuItems(wantToRead),
+              onSelected: (value) {
+                if (value == 'read') onRead();
+                if (value == 'details') onOpen();
+                if (value == 'want') onToggleWantToRead();
+              },
+            ),
           ),
         ),
         cover: ComicCover(
@@ -1300,9 +1793,14 @@ class _PublicationTile extends StatelessWidget {
   }
 }
 
-List<PopupMenuEntry<String>> _seriesMenuItems() => const [
-  PopupMenuItem(height: 32, value: 'read', child: Text('打开阅读')),
-  PopupMenuItem(height: 32, value: 'details', child: Text('查看卷册与书架')),
+List<PopupMenuEntry<String>> _seriesMenuItems(bool wantToRead) => [
+  const PopupMenuItem(height: 32, value: 'read', child: Text('打开阅读')),
+  PopupMenuItem(
+    height: 32,
+    value: 'want',
+    child: Text(wantToRead ? '移出欲读清单' : '加入欲读清单'),
+  ),
+  const PopupMenuItem(height: 32, value: 'details', child: Text('查看卷册与书架')),
 ];
 
 Future<void> _showSeriesMenu(
@@ -1310,6 +1808,8 @@ Future<void> _showSeriesMenu(
   Offset point,
   VoidCallback onOpen,
   VoidCallback onRead,
+  bool wantToRead,
+  VoidCallback onToggleWantToRead,
 ) async {
   final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
   final local = overlay.globalToLocal(point);
@@ -1319,20 +1819,25 @@ Future<void> _showSeriesMenu(
       Rect.fromLTWH(local.dx, local.dy, 0, 0),
       Offset.zero & overlay.size,
     ),
-    items: _seriesMenuItems(),
+    items: _seriesMenuItems(wantToRead),
   );
   if (!context.mounted) return;
   if (value == 'read') onRead();
   if (value == 'details') onOpen();
+  if (value == 'want') onToggleWantToRead();
 }
 
 class _PublicationList extends StatelessWidget {
   const _PublicationList({
+    required this.wantToRead,
+    required this.onToggleWantToRead,
     required this.series,
     required this.onOpen,
     required this.onRead,
     this.covers,
   });
+  final Set<SeriesId> wantToRead;
+  final ValueChanged<SeriesSummary> onToggleWantToRead;
   final List<SeriesSummary> series;
   final CoverCache? covers;
   final ValueChanged<SeriesSummary> onOpen;
@@ -1351,6 +1856,8 @@ class _PublicationList extends StatelessWidget {
           details.globalPosition,
           () => onOpen(summary),
           () => onRead(summary),
+          wantToRead.contains(summary.series.id),
+          () => onToggleWantToRead(summary),
         ),
         child: ListTile(
           key: ValueKey('series-row-${summary.series.id.value}'),
@@ -1378,11 +1885,18 @@ class _PublicationList extends StatelessWidget {
             '${summary.publicationCount} 卷 · ${summary.lastRead == null ? '未读' : '已读 ${(summary.progress * 100).round()}%'}',
           ),
           onTap: () => onOpen(summary),
-          trailing: PopupMenuButton<String>(
-            tooltip: '更多操作',
-            itemBuilder: (_) => _seriesMenuItems(),
-            onSelected: (value) =>
-                value == 'read' ? onRead(summary) : onOpen(summary),
+          trailing: CNGlass(
+            background: false,
+            child: PopupMenuButton<String>(
+              tooltip: '更多操作',
+              itemBuilder: (_) =>
+                  _seriesMenuItems(wantToRead.contains(summary.series.id)),
+              onSelected: (value) {
+                if (value == 'read') onRead(summary);
+                if (value == 'details') onOpen(summary);
+                if (value == 'want') onToggleWantToRead(summary);
+              },
+            ),
           ),
         ),
       );
@@ -1404,8 +1918,8 @@ enum _VolumeSort {
 int _compareSeriesVolumes(_VolumeSort sort, LibraryEntry a, LibraryEntry b) {
   final aTitle = a.document.title ?? a.publication.title;
   final bTitle = b.document.title ?? b.publication.title;
-  final aNumber = a.publication.number ?? ImportTitle.parse(aTitle).number;
-  final bNumber = b.publication.number ?? ImportTitle.parse(bTitle).number;
+  final aNumber = volumeNumber(a);
+  final bNumber = volumeNumber(b);
   final numberOrder = aNumber == null
       ? (bNumber == null ? 0 : 1)
       : bNumber == null
@@ -1437,10 +1951,14 @@ int _compareSeriesVolumes(_VolumeSort sort, LibraryEntry a, LibraryEntry b) {
 
 class _SeriesDetailScreen extends StatelessWidget {
   final ComicDiscovery? discovery;
+  final AppPreferencesStore appPreferences;
   final CoverCache? covers;
   final OfflineCoordinator? offline;
   const _SeriesDetailScreen({
+    this.wantToRead = false,
+    this.onToggleWantToRead,
     this.discovery,
+    required this.appPreferences,
     this.covers,
     this.offline,
     required this.summary,
@@ -1455,8 +1973,15 @@ class _SeriesDetailScreen extends StatelessWidget {
     required this.onMove,
     required this.onEdition,
     required this.onBookShelves,
+    this.storageScope,
+    this.imported = const {},
+    this.downloaded = const {},
+    this.onRemoveLocal,
+    this.onRemoveDownload,
   });
 
+  final bool wantToRead;
+  final VoidCallback? onToggleWantToRead;
   final SeriesSummary summary;
   final _VolumeSort sort;
   final ValueChanged<_VolumeSort> onSort;
@@ -1469,12 +1994,17 @@ class _SeriesDetailScreen extends StatelessWidget {
   final List<Shelf> shelves;
   final List<ShelfId> seriesShelves;
   final ValueChanged<Set<ShelfId>> onShelvesChanged;
+  final String? storageScope;
+  final Set<DocumentId> imported, downloaded;
+  final ValueChanged<LibraryEntry>? onRemoveLocal, onRemoveDownload;
 
   @override
   Widget build(BuildContext context) {
     final documents = [...summary.documents]
       ..sort((a, b) => _compareSeriesVolumes(sort, a, b));
-    final selectedShelves = seriesShelves.toSet();
+    final documentOrder = {
+      for (final (index, entry) in documents.indexed) entry.document.id: index,
+    };
     return Scaffold(
       appBar: CNGlassAppBar(
         child: AppBar(
@@ -1495,220 +2025,308 @@ class _SeriesDetailScreen extends StatelessWidget {
           ),
         ),
       ),
-      body: LayoutBuilder(
-        builder: (context, constraints) => Align(
-          alignment: Alignment.topCenter,
-          child: SizedBox(
-            width: constraints.maxWidth.clamp(0, 960),
-            height: constraints.maxHeight,
-            child: ListView(
-              children: [
-                SeriesDetailHeader(
+      body: summary.documents.isEmpty
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('「${storageScope ?? '当前书架'}」中已没有这部作品的文件。'),
+                  const SizedBox(height: 12),
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('返回书架'),
+                  ),
+                ],
+              ),
+            )
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                final width = constraints.maxWidth.clamp(0.0, 960.0);
+                final compact = width < 650;
+                final railWidth = (width * .25).clamp(152.0, 208.0);
+                final header = SliverToBoxAdapter(
+                  child: SeriesDetailHeader(
+                    wantToRead: wantToRead,
+                    onToggleWantToRead: onToggleWantToRead,
+                    summary: summary,
+                    discovery: discovery,
+                    onContinue: onContinue,
+                  ),
+                );
+                final coverRail = SeriesDetailCoverRail(
                   summary: summary,
+                  compact: compact,
                   covers: covers,
                   discovery: discovery,
-                  onContinue: onContinue,
-                ),
-                if (shelves.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(28, 20, 28, 0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              CupertinoIcons.bookmark,
-                              size: 15,
-                              color: CNPalette.of(context).accent,
-                            ),
-                            const SizedBox(width: 7),
-                            const Text(
-                              '收藏到书架',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
+                  appPreferences: appPreferences,
+                  shelfControls: shelves.isEmpty
+                      ? null
+                      : _shelfControls(context),
+                );
+                final rail = SliverToBoxAdapter(
+                  child: compact
+                      ? coverRail
+                      : DecoratedBox(
+                          decoration: BoxDecoration(
+                            border: Border(
+                              right: BorderSide(
+                                color: CNPalette.of(context).separator,
                               ),
                             ),
-                            const SizedBox(width: 10),
-                            Flexible(
-                              child: Text(
-                                '整系列，包含后续新卷',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: CNPalette.of(context).textTertiary,
-                                ),
-                              ),
-                            ),
-                          ],
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 16),
+                            child: coverRail,
+                          ),
                         ),
-                        const SizedBox(height: 10),
-                        StatefulBuilder(
-                          builder: (context, setState) => Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              for (final shelf in shelves)
-                                FilterChip(
-                                  label: Text(shelf.title),
-                                  selected: selectedShelves.contains(shelf.id),
-                                  backgroundColor: CNPalette.of(context).hover,
-                                  labelStyle: TextStyle(
-                                    fontSize: 12,
-                                    color: selectedShelves.contains(shelf.id)
-                                        ? CNPalette.of(context).accent
-                                        : CNPalette.of(context).textSecondary,
-                                  ),
-                                  checkmarkColor: CNPalette.of(context).accent,
-                                  selectedColor: CNPalette.of(
-                                    context,
-                                  ).accent.withValues(alpha: .16),
-                                  side: BorderSide(
-                                    color: CNPalette.of(context).separator,
-                                  ),
-                                  onSelected: (value) {
-                                    final updated = {...selectedShelves};
-                                    if (value) {
-                                      updated.add(shelf.id);
-                                    } else {
-                                      updated.remove(shelf.id);
-                                    }
-                                    try {
-                                      onShelvesChanged(updated);
-                                      setState(() {
-                                        selectedShelves
-                                          ..clear()
-                                          ..addAll(updated);
-                                      });
-                                    } catch (_) {
-                                      ScaffoldMessenger.of(
-                                        context,
-                                      ).showSnackBar(
-                                        const SnackBar(
-                                          content: Text('书架操作失败，请重试。'),
+                );
+                final volumeSlivers = [
+                  SliverToBoxAdapter(child: _volumeListHeading(context)),
+                  SliverList.builder(
+                    itemCount: documents.length,
+                    findChildIndexCallback: (key) => key is ValueKey<DocumentId>
+                        ? documentOrder[key.value]
+                        : null,
+                    itemBuilder: (context, index) {
+                      final entry = documents[index];
+                      return Column(
+                        key: ValueKey(entry.document.id),
+                        children: [
+                          Divider(
+                            height: 1,
+                            color: CNPalette.of(context).separator,
+                          ),
+                          _SeriesVolumeRow(
+                            entry: entry,
+                            covers: covers,
+                            offline: offline,
+                            onOpen: () => onOpen(entry),
+                            onBookShelves: () => onBookShelves(entry),
+                            onEdition: () => onEdition(entry),
+                            onMove: () => onMove(entry),
+                            imported: imported.contains(entry.document.id),
+                            onRemoveLocal:
+                                imported.contains(entry.document.id) &&
+                                    onRemoveLocal != null
+                                ? () => onRemoveLocal!(entry)
+                                : null,
+                            onRemoveDownload:
+                                downloaded.contains(entry.document.id) &&
+                                    onRemoveDownload != null
+                                ? () => onRemoveDownload!(entry)
+                                : null,
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ];
+                return Align(
+                  alignment: Alignment.topCenter,
+                  child: SizedBox(
+                    width: width,
+                    child: CustomScrollView(
+                      slivers: [
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(
+                            compact ? 16 : 24,
+                            20,
+                            compact ? 16 : 24,
+                            32,
+                          ),
+                          sliver: compact
+                              ? SliverMainAxisGroup(
+                                  slivers: [
+                                    header,
+                                    SliverPadding(
+                                      padding: const EdgeInsets.only(top: 16),
+                                      sliver: rail,
+                                    ),
+                                    ...volumeSlivers,
+                                  ],
+                                )
+                              : SliverCrossAxisGroup(
+                                  slivers: [
+                                    SliverConstrainedCrossAxis(
+                                      maxExtent: railWidth + 16,
+                                      sliver: rail,
+                                    ),
+                                    SliverCrossAxisExpanded(
+                                      flex: 1,
+                                      sliver: SliverPadding(
+                                        padding: const EdgeInsets.only(
+                                          left: 20,
                                         ),
-                                      );
-                                    }
-                                  },
+                                        sliver: SliverMainAxisGroup(
+                                          slivers: [header, ...volumeSlivers],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                            ],
-                          ),
                         ),
                       ],
                     ),
                   ),
-                if (summary.series.description?.trim().isNotEmpty ?? false)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(28, 26, 28, 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          '作品简介',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        SelectableText(
-                          summary.series.description!,
-                          style: TextStyle(
-                            fontSize: 13,
-                            height: 1.65,
-                            color: CNPalette.of(context).textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(28, 28, 28, 10),
-                  child: Row(
-                    children: [
-                      const Text(
-                        '卷册',
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        '${summary.publicationCount}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: CNPalette.of(context).textSecondary,
-                        ),
-                      ),
-                      const Spacer(),
-                      Text(
-                        sort.label,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: CNPalette.of(context).textSecondary,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      CNGlass(
-                        background: false,
-                        child: PopupMenuButton<_VolumeSort>(
-                          tooltip: '卷册排序',
-                          icon: const Icon(
-                            CupertinoIcons.arrow_up_arrow_down,
-                            size: 16,
-                          ),
-                          onSelected: onSort,
-                          itemBuilder: (_) => [
-                            for (final value in _VolumeSort.values)
-                              CNCheckedMenuItem(
-                                value: value,
-                                checked: value == sort,
-                                child: Text(value.label),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
+                );
+              },
+            ),
+    );
+  }
+
+  Widget _volumeListHeading(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final description = summary.series.description?.trim() ?? '';
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (description.isNotEmpty)
+            ExpansionTile(
+              title: const Text('作品简介', style: TextStyle(fontSize: 13)),
+              controlAffinity: ListTileControlAffinity.leading,
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 10),
+              minTileHeight: 34,
+              shape: const Border(),
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SelectableText(
+                  description,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.65,
+                    color: palette.textSecondary,
                   ),
                 ),
-                for (final entry in documents)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 18),
-                    child: Column(
-                      children: [
-                        Divider(
-                          height: 1,
-                          indent: 78,
-                          endIndent: 10,
-                          color: CNPalette.of(context).separator,
-                        ),
-                        _SeriesVolumeRow(
-                          key: ValueKey(entry.document.id),
-                          entry: entry,
-                          covers: covers,
-                          offline: offline,
-                          onOpen: () => onOpen(entry),
-                          onBookShelves: () => onBookShelves(entry),
-                          onEdition: () => onEdition(entry),
-                          onMove: () => onMove(entry),
-                        ),
-                      ],
-                    ),
-                  ),
-                const SizedBox(height: 32),
               ],
             ),
+          if (storageScope != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 6),
+              child: Text(
+                '仅显示「$storageScope」中的文件',
+                style: TextStyle(fontSize: 12, color: palette.textSecondary),
+              ),
+            ),
+          Row(
+            children: [
+              const Text(
+                '卷册与版本',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '${summary.publicationCount}',
+                style: TextStyle(fontSize: 12, color: palette.textSecondary),
+              ),
+              const Spacer(),
+              Text(
+                sort.label,
+                style: TextStyle(fontSize: 12, color: palette.textSecondary),
+              ),
+              const SizedBox(width: 6),
+              CNGlass(
+                background: false,
+                child: PopupMenuButton<_VolumeSort>(
+                  tooltip: '卷册排序',
+                  icon: const Icon(
+                    CupertinoIcons.arrow_up_arrow_down,
+                    size: 16,
+                  ),
+                  onSelected: onSort,
+                  itemBuilder: (_) => [
+                    for (final value in _VolumeSort.values)
+                      CNCheckedMenuItem(
+                        value: value,
+                        checked: value == sort,
+                        child: Text(value.label),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _shelfControls(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final selectedShelves = seriesShelves.toSet();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(CupertinoIcons.bookmark, size: 15, color: palette.accent),
+            const SizedBox(width: 7),
+            const Flexible(
+              child: Text(
+                '收藏到书架',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '整系列，包含后续新卷',
+          style: TextStyle(fontSize: 11, color: palette.textTertiary),
+        ),
+        const SizedBox(height: 8),
+        StatefulBuilder(
+          builder: (context, setState) => Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final shelf in shelves)
+                FilterChip(
+                  label: Text(shelf.title),
+                  selected: selectedShelves.contains(shelf.id),
+                  backgroundColor: palette.hover,
+                  labelStyle: TextStyle(
+                    fontSize: 12,
+                    color: selectedShelves.contains(shelf.id)
+                        ? palette.accent
+                        : palette.textSecondary,
+                  ),
+                  checkmarkColor: palette.accent,
+                  selectedColor: palette.accent.withValues(alpha: .16),
+                  side: BorderSide(color: palette.separator),
+                  onSelected: (value) {
+                    final updated = {...selectedShelves};
+                    if (value) {
+                      updated.add(shelf.id);
+                    } else {
+                      updated.remove(shelf.id);
+                    }
+                    try {
+                      onShelvesChanged(updated);
+                      setState(() {
+                        selectedShelves
+                          ..clear()
+                          ..addAll(updated);
+                      });
+                    } catch (_) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('书架操作失败，请重试。')),
+                      );
+                    }
+                  },
+                ),
+            ],
           ),
         ),
-      ),
+      ],
     );
   }
 }
 
 class _SeriesVolumeRow extends StatelessWidget {
   const _SeriesVolumeRow({
-    super.key,
     required this.entry,
     this.covers,
     this.offline,
@@ -1716,6 +2334,9 @@ class _SeriesVolumeRow extends StatelessWidget {
     required this.onBookShelves,
     required this.onEdition,
     required this.onMove,
+    this.imported = false,
+    this.onRemoveLocal,
+    this.onRemoveDownload,
   });
 
   final LibraryEntry entry;
@@ -1725,20 +2346,21 @@ class _SeriesVolumeRow extends StatelessWidget {
   final VoidCallback onBookShelves;
   final VoidCallback onEdition;
   final VoidCallback onMove;
+  final bool imported;
+  final VoidCallback? onRemoveLocal, onRemoveDownload;
 
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final parsed = ImportTitle.parse(
-      entry.document.title ?? entry.publication.title,
-    );
-    final number = entry.publication.number ?? parsed.number;
-    final title = number != null
-        ? '第 $number 卷'
-        : entry.document.title == null
-        ? entry.publication.title
-        : parsed.publication;
+    final title = volumeDisplayName(entry);
+    final originalTitle = entry.document.title ?? entry.publication.title;
     final edition = fileEdition(entry);
+    final format = switch (entry.document.format) {
+      DocumentFormat.folder => '图片目录',
+      DocumentFormat.imageSequence => '图片序列',
+      DocumentFormat.remotePages => '在线页面',
+      final format => format.name.toUpperCase(),
+    };
     final preparing = entry.document.needsPreparation;
     final progress =
         !preparing && entry.progress != null && entry.document.pageCount > 0
@@ -1755,16 +2377,16 @@ class _SeriesVolumeRow extends StatelessWidget {
       onTap: onOpen,
       hoverColor: palette.hover.withValues(alpha: .5),
       contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-      minTileHeight: 106,
-      minVerticalPadding: 14,
+      minTileHeight: 76,
+      minVerticalPadding: 8,
       horizontalTitleGap: 12,
       title: Row(
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: SizedBox(
-              width: 52,
-              height: 78,
+              width: 40,
+              height: 60,
               child: ComicCover(
                 title: entry.publication.title,
                 document: entry.document,
@@ -1772,23 +2394,26 @@ class _SeriesVolumeRow extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(width: 16),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
+                Tooltip(
+                  message: originalTitle == title ? '' : originalTitle,
+                  child: Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  '版本：${edition ?? '未指定'}',
+                  '${edition ?? '未指定版本'} · $format',
                   style: TextStyle(fontSize: 11, color: palette.textTertiary),
                 ),
                 const SizedBox(height: 5),
@@ -1827,7 +2452,20 @@ class _SeriesVolumeRow extends StatelessWidget {
                     ),
                   ],
                 ),
-                if (offline != null && !preparing) ...[
+                if (imported)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      '本地导入',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: palette.textSecondary,
+                      ),
+                    ),
+                  ),
+                if (offline != null &&
+                    !preparing &&
+                    (!imported || onRemoveDownload != null)) ...[
                   const SizedBox(height: 4),
                   OfflineActions(
                     coordinator: offline!,
@@ -1856,6 +2494,10 @@ class _SeriesVolumeRow extends StatelessWidget {
                 onEdition();
               case 'series':
                 onMove();
+              case 'removeLocal':
+                onRemoveLocal?.call();
+              case 'removeDownload':
+                onRemoveDownload?.call();
             }
           },
           itemBuilder: (_) => [
@@ -1874,6 +2516,20 @@ class _SeriesVolumeRow extends StatelessWidget {
                     Text(item.$2),
                   ],
                 ),
+              ),
+            if (onRemoveLocal != null || onRemoveDownload != null)
+              const PopupMenuDivider(),
+            if (onRemoveDownload != null)
+              const PopupMenuItem(
+                value: 'removeDownload',
+                height: 30,
+                child: Text('删除下载…'),
+              ),
+            if (onRemoveLocal != null)
+              const PopupMenuItem(
+                value: 'removeLocal',
+                height: 30,
+                child: Text('删除本地文件…'),
               ),
           ],
         ),

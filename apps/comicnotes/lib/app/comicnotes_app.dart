@@ -8,12 +8,18 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
+import 'dart:io';
+import 'dart:async';
+import 'package:path/path.dart' as p;
 
 import '../features/library/library_screen.dart';
 import '../features/accounts/account_model.dart';
 import '../features/accounts/account_sheet.dart';
+import '../features/settings/app_preferences.dart';
+import '../features/settings/native_appearance.dart';
+import '../features/reader/reader_preferences_store.dart';
 
-class ComicNotesApp extends StatelessWidget {
+class ComicNotesApp extends StatefulWidget {
   ComicNotesApp({
     super.key,
     required this.catalog,
@@ -26,6 +32,8 @@ class ComicNotesApp extends StatelessWidget {
     this.sources,
     this.offline,
     this.preparations,
+    this.appPreferences,
+    this.readerPreferences,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
   final AccountModel? accounts;
@@ -39,12 +47,69 @@ class ComicNotesApp extends StatelessWidget {
   final SourcesController? sources;
   final OfflineCoordinator? offline;
   final RemotePreparationController? preparations;
+  final AppPreferencesStore? appPreferences;
+  final ReaderPreferencesStore? readerPreferences;
+
+  @override
+  State<ComicNotesApp> createState() => _ComicNotesAppState();
+}
+
+class _ComicNotesAppState extends State<ComicNotesApp> {
+  File? _preferenceFile(String name) => widget.documentsDirectory == null
+      ? null
+      : File(p.join(p.dirname(widget.documentsDirectory!), name));
+
+  late final _appPreferences =
+      widget.appPreferences ??
+      AppPreferencesStore(file: _preferenceFile('app-preferences.json'));
+  late final _readerPreferences =
+      widget.readerPreferences ??
+      ReaderPreferencesStore(file: _preferenceFile('reader-preferences.json'));
+  final _nativeAppearance = const NativeAppearance();
+  ThemeMode? _nativeTheme;
+
+  @override
+  void initState() {
+    super.initState();
+    _appPreferences.addListener(_syncNativeAppearance);
+    _syncNativeAppearance();
+  }
+
+  void _syncNativeAppearance() {
+    final theme = _appPreferences.value.theme;
+    if (theme == _nativeTheme) return;
+    _nativeTheme = theme;
+    unawaited(
+      _nativeAppearance.setTheme(theme).catchError((
+        Object error,
+        StackTrace stack,
+      ) {
+        FlutterError.reportError(
+          FlutterErrorDetails(
+            exception: error,
+            stack: stack,
+            library: 'comicnotes appearance',
+            context: ErrorDescription(
+              'while updating the native app appearance',
+            ),
+          ),
+        );
+      }),
+    );
+  }
+
+  @override
+  void dispose() {
+    _appPreferences.removeListener(_syncNativeAppearance);
+    if (widget.appPreferences == null) _appPreferences.dispose();
+    super.dispose();
+  }
 
   Future<ComicDocument> _open(DocumentId id) {
-    if (openDocument != null) return openDocument!(id);
+    if (widget.openDocument != null) return widget.openDocument!(id);
     final store = MemoryDocumentStore(
-      documents: catalog.entries.map((e) => e.document),
-      replicas: catalog.entries
+      documents: widget.catalog.entries.map((e) => e.document),
+      replicas: widget.catalog.entries
           .map((e) => e.replica)
           .whereType<DocumentReplica>(),
     );
@@ -52,32 +117,37 @@ class ComicNotesApp extends StatelessWidget {
       factory: const LocalDocumentFactory(),
       documents: store,
       replicas: store,
-      pageMaps: catalog,
+      pageMaps: widget.catalog,
       sources: SourceRegistry([const LocalStorageSource()]),
     ).execute(id);
   }
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: '漫笺',
-    debugShowCheckedModeBanner: false,
-    theme: CNTheme.light(),
-    darkTheme: CNTheme.dark(),
-    themeMode: ThemeMode.system,
-    home: Builder(
-      builder: (context) => LibraryScreen(
-        onAccounts: accounts == null
-            ? null
-            : () => showAccountPanel(context, accounts!),
-        catalog: catalog,
-        annotationStore: annotationStore,
-        documentsDirectory: documentsDirectory,
-        selectCbzPath: selectCbzPath,
-        importCbz: importCbz,
-        openDocument: _open,
-        sources: sources,
-        offline: offline,
-        preparations: preparations,
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _appPreferences,
+    builder: (context, _) => MaterialApp(
+      title: '漫笺',
+      debugShowCheckedModeBanner: false,
+      theme: CNTheme.light(),
+      darkTheme: CNTheme.dark(),
+      themeMode: _appPreferences.value.theme,
+      home: Builder(
+        builder: (context) => LibraryScreen(
+          onAccounts: widget.accounts == null
+              ? null
+              : () => showAccountPanel(context, widget.accounts!),
+          catalog: widget.catalog,
+          annotationStore: widget.annotationStore,
+          documentsDirectory: widget.documentsDirectory,
+          selectCbzPath: widget.selectCbzPath,
+          importCbz: widget.importCbz,
+          openDocument: _open,
+          sources: widget.sources,
+          offline: widget.offline,
+          preparations: widget.preparations,
+          appPreferences: _appPreferences,
+          readerPreferences: _readerPreferences,
+        ),
       ),
     ),
   );

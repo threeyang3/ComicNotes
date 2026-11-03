@@ -32,6 +32,8 @@ void main() {
       ]);
       final ids = catalog.entries.map((e) => e.document.id).toList();
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       final originalWidth = tester
           .getSize(find.byType(CNPosterCard).first)
           .width;
@@ -98,6 +100,8 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(ComicNotesApp(catalog: MemoryLibraryCatalog()));
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
     expect(find.byTooltip('导入漫画').hitTestable(), findsOneWidget);
     expect(find.byTooltip('书库选项').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);

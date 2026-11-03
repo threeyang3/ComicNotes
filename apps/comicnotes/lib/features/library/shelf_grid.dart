@@ -9,10 +9,12 @@ class ShelfGrid extends StatelessWidget {
     required this.coverWidth,
     required this.itemCount,
     required this.itemBuilder,
+    this.metadataMinHeight = 24,
   });
   final double coverWidth;
   final int itemCount;
   final IndexedWidgetBuilder itemBuilder;
+  final double metadataMinHeight;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -34,7 +36,7 @@ class ShelfGrid extends StatelessWidget {
       );
       final titleHeight = MediaQuery.textScalerOf(context).scale(12) * 1.35 * 2;
       final subtitleHeight = math.max(
-        24.0,
+        metadataMinHeight,
         MediaQuery.textScalerOf(context).scale(12) * 1.5,
       );
       return GridView.builder(

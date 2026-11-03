@@ -65,6 +65,8 @@ void main() {
           openDocument: (id) async => _TestDocument('gallery', id: id),
         ),
       );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('笔记'));
       await tester.pumpAndSettle();
       expect(find.text('笔记工作区'), findsOneWidget);
@@ -261,6 +263,8 @@ void main() {
           openDocument: (id) async => _TestDocument('synthetic', id: id),
         ),
       );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       for (var i = 0; i < 2; i++) {
         await tester.tap(find.byTooltip('导入漫画'));
         await tester.pumpAndSettle();
@@ -288,6 +292,8 @@ void main() {
       tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       final sidebar = find.byType(CNSidebar);
       expect(Theme.of(tester.element(sidebar)).brightness, Brightness.light);
       expect(
@@ -307,6 +313,8 @@ void main() {
 
   testWidgets('shows an empty library before the first import', (tester) async {
     await tester.pumpWidget(ComicNotesApp(catalog: MemoryLibraryCatalog()));
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
     expect(find.text('把喜欢的漫画放进书库'), findsOneWidget);
   });
 
@@ -325,12 +333,14 @@ void main() {
       id: const PublicationId('publication-1'),
       seriesId: series.id,
       title: 'Volume 1',
+      number: 1,
       sortOrder: 1,
     );
     final secondPublication = Publication(
       id: const PublicationId('publication-2'),
       seriesId: series.id,
       title: 'Volume 2',
+      number: 2,
       sortOrder: 2,
     );
     final firstDocument = Document(
@@ -377,6 +387,7 @@ void main() {
         series: series,
         publication: firstPublication,
         document: alternateDocument,
+        edition: '日版',
       ),
     ]);
     await tester.pumpWidget(
@@ -386,13 +397,27 @@ void main() {
             _TestDocument('synthetic', id: id),
       ),
     );
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
 
     expect(find.text('Shared Series'), findsOneWidget);
     await tester.tap(find.text('Shared Series'));
     await tester.pumpAndSettle();
-    expect(find.text('Volume 1'), findsOneWidget);
-    expect(find.text('Volume 2'), findsOneWidget);
-    expect(find.text('Volume 1 Japanese edition'), findsOneWidget);
+    for (final (document, label) in [
+      (firstDocument, '第 1 卷'),
+      (alternateDocument, '第 1 卷'),
+      (secondDocument, '第 2 卷'),
+    ]) {
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey(document.id)),
+          matching: find.text(label),
+        ),
+        findsOneWidget,
+      );
+    }
+    expect(find.text('日版 · CBZ'), findsOneWidget);
+    expect(find.byTooltip('Volume 1 Japanese edition'), findsOneWidget);
     expect(find.text('继续阅读'), findsOneWidget);
 
     await tester.tap(find.text('继续阅读'));
@@ -437,6 +462,8 @@ void main() {
         ),
     ]);
     await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('新建书架'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField), 'Favorites');
@@ -467,6 +494,8 @@ void main() {
   ) async {
     final catalog = MemoryLibraryCatalog();
     await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('书库选项'));
     await tester.pumpAndSettle();
@@ -482,7 +511,7 @@ void main() {
     expect(find.text('1 卷 · 未读'), findsOneWidget);
     await tester.tap(find.text('Blue Period').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ListTile, 'Volume 1'));
+    await tester.tap(find.widgetWithText(ListTile, '第 1 卷'));
     await tester.pumpAndSettle();
 
     expect(catalog.entries.single.progress, isNull);
@@ -546,10 +575,12 @@ void main() {
             _TestDocument('synthetic', id: id),
       ),
     );
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Legacy Series'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ListTile, 'Volume 1'));
+    await tester.tap(find.widgetWithText(ListTile, '第 1 卷'));
     await tester.pumpAndSettle();
 
     expect(
@@ -590,6 +621,8 @@ void main() {
             _TestDocument('synthetic', id: id),
       ),
     );
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
 
     await tester.tap(find.widgetWithText(FilledButton, '导入漫画'));
     await tester.pump();
@@ -684,6 +717,8 @@ void main() {
               _TestDocument('synthetic', id: id, width: 800, height: 1000),
         ),
       );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
 
       await tester.tap(find.widgetWithText(FilledButton, '导入漫画'));
       await tester.pump();
@@ -816,11 +851,16 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('notes').first);
       await tester.pump();
-      await tester.tap(find.widgetWithText(ListTile, 'notes'));
-      await tester.pumpAndSettle();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 250)),
-      );
+      // Reopening can read the attachment metadata before pushing the reader.
+      await tester.runAsync(() async {
+        await tester.tap(find.widgetWithText(ListTile, 'notes'));
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        while (find.byType(ComicReaderScreen).evaluate().isEmpty &&
+            DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          await tester.pump();
+        }
+      });
       await tester.pumpAndSettle();
 
       final reader = tester.widget<ComicReaderScreen>(

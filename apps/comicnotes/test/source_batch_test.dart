@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
+import 'package:comicnotes/features/library/volume_display_name.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -49,6 +50,15 @@ void main() {
       expect(
         catalog.entries.map((e) => e.publication.title),
         containsAll(['台版 · 第 1 卷', '台版 · 第 2 卷']),
+      );
+      expect(catalog.entries.map((e) => e.publication.number), [1, 2]);
+      expect(catalog.entries.map((e) => e.document.title), [
+        '我内心的糟糕念头 台版第一卷',
+        '我内心的糟糕念头 台版第二卷',
+      ]);
+      expect(
+        catalog.entries.map((e) => volumeDisplayName(e, includeSeries: true)),
+        ['我内心的糟糕念头 · 第 1 卷', '我内心的糟糕念头 · 第 2 卷'],
       );
       final before = catalog.entries.toList();
       final opens = remote.opens;

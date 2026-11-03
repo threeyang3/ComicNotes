@@ -11,12 +11,13 @@ class NoteFilterValues {
     this.kind = 'all',
     this.sort = 'updatedAt',
     this.tagMatch = 'all',
+    this.reviewStatus = 'all',
     this.reference,
     this.page,
     this.tags = const [],
   });
 
-  final String scope, kind, sort, tagMatch;
+  final String scope, kind, sort, tagMatch, reviewStatus;
   final String? reference, page;
   final List<String> tags;
 }
@@ -97,6 +98,11 @@ Future<void> showNativeNoteFilters({
         'pageNote': '整页笔记',
         'bookmark': '页面书签',
       }),
+      choice('reviewStatus', '整理状态', current.reviewStatus, const {
+        'all': '全部状态',
+        'inbox': '待整理',
+        'organized': '已整理',
+      }),
       choice('sort', '排序', current.sort, const {
         'updatedAt': '最近更新',
         'createdAt': '最近创建',
@@ -140,6 +146,7 @@ Future<void> showNativeNoteFilters({
           kind: current.kind,
           sort: current.sort,
           tagMatch: current.tagMatch,
+          reviewStatus: current.reviewStatus,
           reference: current.reference,
           page: current.page,
           tags: parseNoteTags(result['tags'] as String? ?? ''),
@@ -166,6 +173,7 @@ Future<void> showNativeNoteFilters({
           kind: id == 'kind' ? value : current.kind,
           sort: id == 'sort' ? value : current.sort,
           tagMatch: id == 'tagMatch' ? value : current.tagMatch,
+          reviewStatus: id == 'reviewStatus' ? value : current.reviewStatus,
           reference: reference,
           page: id == 'page' ? value : page,
           tags: current.tags,

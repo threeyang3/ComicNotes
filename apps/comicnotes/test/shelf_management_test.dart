@@ -399,10 +399,11 @@ void main() {
       Shelf(id: const ShelfId('f'), title: 'Favorite', sortOrder: 2),
     );
     catalog.setSeriesOnShelf(const ShelfId('f'), const SeriesId('s'), true);
+    db.execute('DROP TABLE want_to_read_series');
     db.execute('DROP TABLE shelf_exclusions');
     db.execute('PRAGMA user_version=10');
     catalog = SqliteLibraryCatalog(db);
-    expect(db.userVersion, 11);
+    expect(db.userVersion, comicNotesSchemaVersion);
     expect(
       catalog.entriesOnShelf(const ShelfId('f')).single.progress?.pageIndex,
       3,
@@ -593,11 +594,20 @@ void main() {
         const shelfId = ShelfId('f');
         catalog.saveShelf(Shelf(id: shelfId, title: 'Favorite'));
         await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+        await tester.tap(find.text('全部').first);
+        await tester.pumpAndSettle();
         if (singleBooks) {
           await tester.tap(find.text('单本'));
           await tester.pumpAndSettle();
         }
-        await tester.tap(find.text('未读').first);
+        await tester.tap(find.byTooltip('筛选阅读状态'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.ancestor(
+            of: find.text('未读'),
+            matching: find.byWidgetPredicate((w) => w is CNCheckedMenuItem),
+          ),
+        );
         await tester.pumpAndSettle();
         expect(find.byType(CNPosterCard), findsOneWidget);
         await tester.tap(find.byTooltip('批量管理漫画'));
@@ -743,6 +753,8 @@ void main() {
       expect(catalog.shelves.single.sortOrder, 2);
       expect(catalog.entriesOnShelf(shelf.id), hasLength(1));
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       result = null;
       await tester.ensureVisible(find.text('新建书架'));
       await tester.tap(find.text('新建书架'));

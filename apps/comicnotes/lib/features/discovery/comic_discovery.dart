@@ -7,7 +7,9 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import '../library/import_title.dart';
+import '../library/volume_display_name.dart';
 import '../sources/source_errors.dart';
+import 'bangumi_account.dart';
 import 'discovery_store.dart';
 import 'series_metadata.dart';
 
@@ -33,6 +35,7 @@ class ComicDiscovery extends ChangeNotifier {
     required this.catalog,
     required this.importer,
     required this.metadata,
+    this.bangumiAccount,
     this.onRegistered,
     this.isReading,
   });
@@ -41,6 +44,7 @@ class ComicDiscovery extends ChangeNotifier {
   final LibraryCatalog catalog;
   final AddRemotePublication importer;
   final SeriesMetadataProvider metadata;
+  final BangumiAccount? bangumiAccount;
   final VoidCallback? onRegistered;
   final bool Function()? isReading;
   CancellationController? _operation;
@@ -157,7 +161,7 @@ class ComicDiscovery extends ChangeNotifier {
             'parent': folder.locator,
             'series': old?.series ?? hint.series,
             'title': old?.title ?? hint.publication,
-            'number': old?.number ?? hint.number,
+            'number': old == null ? hint.number : old.number,
             'edition': existing != null
                 ? fileEdition(existing)
                 : old?.data.containsKey('edition') == true
@@ -272,9 +276,7 @@ class ComicDiscovery extends ChangeNotifier {
     if (catalog.entries.any(
       (e) =>
           e.series.id.value == target &&
-          (e.publication.number ??
-                  ImportTitle.parse(e.publication.title).number) ==
-              item.number &&
+          volumeNumber(e) == item.number &&
           _sameEdition(fileEdition(e), item.edition) &&
           (e.replica?.sourceId.value != root.sourceId ||
               e.replica?.locator.value != item.locator),
@@ -308,6 +310,8 @@ class ComicDiscovery extends ChangeNotifier {
         revision: item.data['revision'] as String?,
       ),
       title: item.title,
+      originalTitle: ImportTitle.fileStem(item.name),
+      volumeNumber: item.number,
       seriesId: target == null ? null : SeriesId(target),
       newSeriesTitle: item.series,
       cancellation: token,
@@ -323,13 +327,20 @@ class ComicDiscovery extends ChangeNotifier {
         manual: item.data['editionManual'] == true,
       );
     }
-    if (result.created && item.number != null) {
-      store.db.execute(
-        'UPDATE publications SET number=?, sort_order=? WHERE id=?',
-        [item.number, item.number, result.entry.publication.id.value],
-      );
-    }
     store.saveItem(root.id, item.data);
+  }
+
+  Future<List<SeriesMetadata>> searchMetadata(
+    String query, {
+    bool refresh = false,
+  }) async {
+    final text = query.trim();
+    if (text.isEmpty) return const [];
+    final link = text.startsWith(RegExp(r'https?://', caseSensitive: false));
+    if (link || int.tryParse(text) != null) {
+      return [await metadata.subject(text, refresh: refresh)];
+    }
+    return metadata.search(text, refresh: refresh);
   }
 
   Future<void> lookup(
@@ -344,9 +355,7 @@ class ComicDiscovery extends ChangeNotifier {
       token?.throwIfCancelled();
       final text = (query ?? title).trim();
       if (text.isEmpty) return;
-      final values = text.startsWith('https://') || int.tryParse(text) != null
-          ? [await metadata.subject(text, refresh: refresh)]
-          : await metadata.search(text, refresh: refresh);
+      final values = await searchMetadata(text, refresh: refresh);
       token?.throwIfCancelled();
       if (_disposed) return;
       candidates[key] = values;
@@ -416,12 +425,7 @@ class ComicDiscovery extends ChangeNotifier {
       if (selected != null) {
         await _yield(op.token);
         binding.check(op.token);
-        var result = selected;
-        try {
-          result = await metadata.artwork(selected);
-        } catch (_) {
-          /* Text metadata remains useful. */
-        }
+        final result = await _completeMetadata(selected, op.token);
         binding.check(op.token);
         for (final target
             in group
@@ -448,10 +452,7 @@ class ComicDiscovery extends ChangeNotifier {
     changed();
     try {
       await _yield(op.token);
-      var value = selected;
-      try {
-        value = await metadata.artwork(value);
-      } catch (_) {}
+      final value = await _completeMetadata(selected, op.token);
       op.token.throwIfCancelled();
       store.applyMetadata(series, value.data);
     } catch (e) {
@@ -466,14 +467,12 @@ class ComicDiscovery extends ChangeNotifier {
     final old = store.metadata(series);
     if (old == null || busy) return;
     final op = _operation = CancellationController();
+    error = null;
     changed();
     try {
       await _yield(op.token);
-      var value = await metadata.subject('${old['id']}', refresh: true);
-      op.token.throwIfCancelled();
-      try {
-        value = await metadata.artwork(value);
-      } catch (_) {}
+      final updated = await metadata.subject('${old['id']}', refresh: true);
+      final value = await _completeMetadata(updated, op.token, refresh: true);
       op.token.throwIfCancelled();
       store.applyMetadata(series, value.data);
     } catch (e) {
@@ -484,10 +483,29 @@ class ComicDiscovery extends ChangeNotifier {
     }
   }
 
+  Future<SeriesMetadata> _completeMetadata(
+    SeriesMetadata value,
+    CancellationToken token, {
+    bool refresh = false,
+  }) async {
+    token.throwIfCancelled();
+    final provider = metadata;
+    if (provider is BangumiMetadataProvider) {
+      value = await provider.publication(value, refresh: refresh);
+    }
+    token.throwIfCancelled();
+    try {
+      return await provider.artwork(value);
+    } catch (_) {
+      return value;
+    }
+  }
+
   @override
   void dispose() {
     _disposed = true;
     cancel();
+    bangumiAccount?.dispose();
     if (metadata is BangumiMetadataProvider) {
       (metadata as BangumiMetadataProvider).dispose();
     }

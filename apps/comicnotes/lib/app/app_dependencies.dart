@@ -1,4 +1,5 @@
 import '../features/discovery/comic_discovery.dart';
+import '../features/discovery/bangumi_account.dart';
 import '../features/discovery/discovery_store.dart';
 import '../features/discovery/series_metadata.dart';
 import '../features/sources/remote_preparation_controller.dart';
@@ -109,11 +110,15 @@ Future<AppDependencies> openAppDependencies() async {
     covers: covers,
   );
   final discoveryStore = DiscoveryStore(database);
+  final bangumiAccount = BangumiAccount(
+    credentials: const KeychainCredentialStore(),
+  );
   final discovery = ComicDiscovery(
     store: discoveryStore,
     registry: sources,
     catalog: catalog,
     importer: importer,
+    bangumiAccount: bangumiAccount,
     metadata: BangumiMetadataProvider(
       discoveryStore,
       p.join(directory.path, 'metadata-covers'),
@@ -144,6 +149,7 @@ Future<AppDependencies> openAppDependencies() async {
     ],
   );
   unawaited(accounts.restore());
+  unawaited(bangumiAccount.restore());
   return AppDependencies(
     preparations: preparations,
     accounts: accounts,

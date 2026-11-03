@@ -60,6 +60,15 @@ final class OpenDocumentUseCase {
     while (true) {
       cancellation?.throwIfCancelled();
       final replica = resolver.resolve(candidates);
+      if (replica.kind == DocumentReplicaKind.remote &&
+          !sources.contains(replica.sourceId)) {
+        throw const SourceException(
+          kind: SourceErrorKind.unauthorized,
+          message:
+              'Remote source is signed out; reconnect it to read this file',
+          retryable: false,
+        );
+      }
       final storage = sources.require(replica.sourceId);
       if (!storage.capabilities.randomAccess) {
         throw const SourceException(

@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import '../settings/app_preferences.dart';
+import 'bangumi_collection_panel.dart';
+import 'bangumi_match_dialog.dart';
 import 'comic_discovery.dart';
 import 'series_metadata.dart';
 
@@ -14,84 +17,15 @@ class SeriesMetadataPanel extends StatelessWidget {
   final ComicDiscovery model;
   final String seriesId, title;
   Future<void> match(BuildContext context) async {
-    String? query;
-    if (CNNativeForms.available) {
-      final values = await CNNativeForms.show(
-        title: '匹配 Bangumi 漫画系列',
-        fields: [
-          {
-            'id': 'query',
-            'label': '作品名或条目链接',
-            'value': title,
-            'required': true,
-          },
-        ],
-      );
-      query = values?['query'] as String?;
-    } else {
-      query = await showDialog<String>(
-        context: context,
-        builder: (context) {
-          var text = title;
-          return CNDialog(
-            title: const Text('搜索漫画系列'),
-            content: TextFormField(
-              initialValue: title,
-              onChanged: (v) => text = v,
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, text),
-                child: const Text('搜索'),
-              ),
-            ],
-          );
-        },
-      );
-    }
-    if (query == null ||
-        query.trim().isEmpty ||
-        !context.mounted ||
-        model.busy) {
-      return;
-    }
-    await model.lookup('series:$seriesId', title, query: query, refresh: true);
-    if (!context.mounted) return;
-    final key = model.groupKey('series:$seriesId', title);
-    final candidates = model.candidates[key] ?? [];
-    final selected = await showDialog<SeriesMetadata>(
-      context: context,
-      builder: (context) => CNDialog(
-        title: const Text('选择作品系列'),
-        content: SizedBox(
-          width: 480,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (candidates.isEmpty)
-                  Text(model.matchingErrors[key] ?? '未找到漫画系列，可以换关键词或粘贴条目链接。'),
-                for (final value in candidates)
-                  ListTile(
-                    title: Text(value.title),
-                    subtitle: Text('${value.author}\n${value.url}'),
-                    onTap: () => Navigator.pop(context, value),
-                  ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
-          ),
-        ],
-      ),
+    if (model.busy) return;
+    final previous = model.store.metadata(seriesId);
+    final original = previous == null
+        ? ''
+        : SeriesMetadata(previous).originalTitle;
+    final selected = await showBangumiMatchDialog(
+      context,
+      title: original.isEmpty ? title : original,
+      search: (query) => model.searchMetadata(query, refresh: true),
     );
     if (selected != null && context.mounted) {
       await model.bindMetadata(seriesId, selected);
@@ -118,70 +52,61 @@ class SeriesMetadataPanel extends StatelessWidget {
       final palette = CNPalette.of(context);
       final gold = dark ? const Color(0xFFF1C46D) : const Color(0xFF996700);
       final score = data?['score'] as num?;
+      final publisher = data == null ? null : SeriesMetadata(data).publisher;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (data == null)
-            OutlinedButton.icon(
+            TextButton.icon(
               onPressed: model.busy ? null : () => match(context),
               icon: const Icon(Icons.auto_awesome_outlined, size: 16),
               label: const Text('匹配在线资料'),
             )
           else ...[
+            if (publisher != null)
+              Text(
+                publisher,
+                style: CNTypography.bodySecondary.copyWith(
+                  color: palette.textSecondary,
+                ),
+              ),
             Wrap(
-              spacing: 10,
-              runSpacing: 8,
+              spacing: 6,
+              runSpacing: 2,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 9,
-                  ),
-                  decoration: BoxDecoration(
-                    color: gold.withValues(alpha: dark ? .12 : .09),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.star_rounded, color: gold, size: 22),
-                      const SizedBox(width: 5),
-                      Text(
-                        score != null && score > 0
-                            ? score.toStringAsFixed(1)
-                            : '暂无评分',
-                        style: TextStyle(
-                          fontSize: score != null && score > 0 ? 24 : 13,
-                          fontWeight: FontWeight.w700,
-                          color: gold,
-                          height: 1,
-                        ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.star_rounded, color: gold, size: 15),
+                    const SizedBox(width: 4),
+                    Text(
+                      score != null && score > 0
+                          ? score.toStringAsFixed(1)
+                          : '暂无评分',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: gold,
                       ),
-                      const SizedBox(width: 10),
-                      Text(
-                        '${data['votes'] ?? 0} 人评分',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: palette.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-                TextButton.icon(
+                TextButton(
                   onPressed: () => _openSource(data),
                   style: TextButton.styleFrom(
                     foregroundColor: palette.textSecondary,
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    minimumSize: const Size(0, 28),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  icon: const Icon(Icons.open_in_new_rounded, size: 13),
-                  label: const Text('Bangumi'),
+                  child: const Text('Bangumi'),
                 ),
                 CNGlass(
                   background: false,
                   child: PopupMenuButton<String>(
                     tooltip: '在线资料选项',
                     enabled: !model.busy,
+                    padding: EdgeInsets.zero,
                     icon: Icon(
                       CupertinoIcons.ellipsis,
                       size: 17,
@@ -207,20 +132,11 @@ class SeriesMetadataPanel extends StatelessWidget {
                 ),
               ],
             ),
-            if ((data['tags'] as List? ?? []).isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 7,
-                runSpacing: 7,
-                children: [
-                  for (final tag
-                      in (data['tags'] as List? ?? []).whereType<String>().take(
-                        8,
-                      ))
-                    _MetadataTag(label: tag),
-                ],
+            if ((data['votes'] as num? ?? 0) > 0)
+              Text(
+                '${data['votes']} 人评分',
+                style: TextStyle(fontSize: 11, color: palette.textSecondary),
               ),
-            ],
           ],
           if (model.busy)
             const Padding(
@@ -244,46 +160,71 @@ class SeriesMetadataPanel extends StatelessWidget {
   );
 }
 
-class _MetadataTag extends StatelessWidget {
-  const _MetadataTag({required this.label});
-  final String label;
+class SeriesPublicationStatus extends StatelessWidget {
+  const SeriesPublicationStatus({
+    super.key,
+    required this.model,
+    required this.seriesId,
+  });
+
+  final ComicDiscovery model;
+  final String seriesId;
 
   @override
-  Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    const lightColors = [
-      Color(0xFF7254A4),
-      Color(0xFF2F7867),
-      Color(0xFFAD526D),
-      Color(0xFF456CA6),
-    ];
-    const darkColors = [
-      Color(0xFFC5AFE9),
-      Color(0xFF94CEB9),
-      Color(0xFFE5A2B6),
-      Color(0xFF9DBFEB),
-    ];
-    final index =
-        label.codeUnits.fold<int>(0, (sum, value) => sum + value) %
-        lightColors.length;
-    final color = (dark ? darkColors : lightColors)[index];
-    return Container(
-      constraints: const BoxConstraints(maxWidth: 180),
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: dark ? .13 : .09),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w500,
-          color: color,
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: model,
+    builder: (context, _) {
+      final data = model.store.metadata(seriesId);
+      if (data == null) return const SizedBox.shrink();
+      if (!data.containsKey('publicationStatus')) {
+        return TextButton(
+          onPressed: model.busy ? null : () => model.refreshMetadata(seriesId),
+          style: TextButton.styleFrom(
+            padding: EdgeInsets.zero,
+            minimumSize: const Size(0, 28),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: const Text('刷新在线资料以查看出版状态'),
+        );
+      }
+      return Text(
+        SeriesMetadata(data).publicationLabel ?? '出版状态未收录',
+        style: CNTypography.bodySecondary.copyWith(
+          color: CNPalette.of(context).textSecondary,
         ),
-      ),
-    );
-  }
+      );
+    },
+  );
+}
+
+class SeriesMetadataTagsPanel extends StatelessWidget {
+  const SeriesMetadataTagsPanel({
+    super.key,
+    required this.model,
+    required this.seriesId,
+    this.appPreferences,
+  });
+
+  final ComicDiscovery model;
+  final String seriesId;
+  final AppPreferencesStore? appPreferences;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: model,
+    builder: (context, _) {
+      final data = model.store.metadata(seriesId);
+      if (data == null) return const SizedBox.shrink();
+      final subjectId = data['id'];
+      final tags = data['tags'];
+      return BangumiCollectionPanel(
+        account: model.bangumiAccount,
+        subjectId: subjectId is int ? subjectId : null,
+        communityTags: tags is List
+            ? tags.whereType<String>().take(8).toList(growable: false)
+            : const [],
+        appPreferences: appPreferences,
+      );
+    },
+  );
 }

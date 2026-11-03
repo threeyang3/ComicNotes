@@ -39,4 +39,54 @@ void main() {
     final file = File('${dir.path}/preferences.json')..writeAsStringSync('{');
     expect(ReaderPreferencesStore(file: file).forSeries('a').fit, 'page');
   });
+
+  test('changing global reading defaults keeps existing series overrides', () {
+    final dir = Directory.systemTemp.createTempSync('reader-settings-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/preferences.json');
+    final store = ReaderPreferencesStore(file: file);
+    store.save(
+      'custom',
+      const ReaderPreferences(direction: 'rightToLeft', doublePage: true),
+    );
+    store.setDefaults(
+      const ReaderPreferences(
+        layout: 'continuous',
+        fit: 'width',
+        brightness: .7,
+      ),
+    );
+    final reopened = ReaderPreferencesStore(file: file);
+    expect(reopened.forSeries('custom').direction, 'rightToLeft');
+    expect(reopened.forSeries('custom').doublePage, isTrue);
+    expect(reopened.forSeries('new').layout, 'continuous');
+    expect(reopened.forSeries('new').brightness, .7);
+  });
+
+  test(
+    'failed reading preference mutations keep defaults and overrides unchanged',
+    () {
+      final dir = Directory.systemTemp.createTempSync('reader-settings-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/preferences.json');
+      final store = ReaderPreferencesStore(file: file);
+      store.save('custom', const ReaderPreferences(direction: 'rightToLeft'));
+      file.deleteSync();
+      Directory(file.path).createSync();
+      expect(
+        () => store.setDefaults(const ReaderPreferences(layout: 'continuous')),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(
+        () => store.save(
+          'custom',
+          const ReaderPreferences(direction: 'leftToRight'),
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(() => store.reset('custom'), throwsA(isA<FileSystemException>()));
+      expect(store.defaults.layout, 'horizontal');
+      expect(store.forSeries('custom').direction, 'rightToLeft');
+    },
+  );
 }

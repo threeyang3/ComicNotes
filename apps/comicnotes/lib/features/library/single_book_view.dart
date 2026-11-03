@@ -1,10 +1,12 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:flutter/material.dart';
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import 'document_edition_editor.dart';
 import 'shelf_grid.dart';
+import 'volume_display_name.dart';
 
 class SingleBookView extends StatelessWidget {
   const SingleBookView({
@@ -16,56 +18,91 @@ class SingleBookView extends StatelessWidget {
     required this.onRead,
     required this.onShelves,
     required this.onDetails,
+    this.downloaded = const {},
+    this.imported = const {},
+    this.onRemoveDownload,
+    this.onRemoveLocal,
+    this.wantToRead = const {},
+    this.onToggleWantToRead,
   });
   final List<LibraryEntry> entries;
   final bool listView;
   final double coverWidth;
   final CoverCache? covers;
   final ValueChanged<LibraryEntry> onRead, onShelves, onDetails;
+  final Set<DocumentId> downloaded, imported;
+  final ValueChanged<LibraryEntry>? onRemoveDownload, onRemoveLocal;
+  final Set<SeriesId> wantToRead;
+  final ValueChanged<LibraryEntry>? onToggleWantToRead;
 
   @override
   Widget build(BuildContext context) {
     Widget item(BuildContext context, int index) {
       final entry = entries[index];
       final edition = fileEdition(entry);
-      final title = entry.publication.number == null
-          ? entry.publication.title
-          : '第 ${entry.publication.number} 卷';
+      final title = volumeDisplayName(entry, includeSeries: true);
       final status = entry.progress == null
           ? '未读'
           : entry.progress!.completed
           ? '已读完'
           : '已读 ${(entry.progressFraction * 100).round()}%';
-      final subtitle = [?edition, status].join(' · ');
+      final subtitle = [
+        ?edition,
+        entry.document.format.name.toUpperCase(),
+        status,
+        if (downloaded.contains(entry.document.id)) '已下载',
+        if (imported.contains(entry.document.id)) '本地导入',
+      ].join(' · ');
       final cover = ComicCover(
         document: entry.document,
         title: entry.series.title,
         cache: covers,
       );
-      final menu = PopupMenuButton<String>(
-        tooltip: '单本操作',
-        padding: EdgeInsets.zero,
-        icon: const Icon(CupertinoIcons.ellipsis, size: 16),
-        itemBuilder: (_) => const [
-          PopupMenuItem(value: 'read', child: Text('打开阅读')),
-          PopupMenuItem(value: 'shelves', child: Text('加入书架…')),
-          PopupMenuItem(value: 'details', child: Text('查看所属系列')),
-        ],
-        onSelected: (value) {
-          if (value == 'read') onRead(entry);
-          if (value == 'shelves') onShelves(entry);
-          if (value == 'details') onDetails(entry);
-        },
+      final menu = CNGlass(
+        background: false,
+        child: PopupMenuButton<String>(
+          tooltip: '单本操作',
+          padding: EdgeInsets.zero,
+          icon: const Icon(CupertinoIcons.ellipsis, size: 16),
+          itemBuilder: (_) => [
+            const PopupMenuItem(value: 'read', child: Text('打开阅读')),
+            if (onToggleWantToRead != null)
+              PopupMenuItem(
+                value: 'wantToRead',
+                child: Text(
+                  wantToRead.contains(entry.series.id) ? '移出欲读清单' : '加入欲读清单',
+                ),
+              ),
+            const PopupMenuItem(value: 'shelves', child: Text('加入书架…')),
+            const PopupMenuItem(value: 'details', child: Text('查看所属系列')),
+            if ((downloaded.contains(entry.document.id) &&
+                    onRemoveDownload != null) ||
+                (imported.contains(entry.document.id) && onRemoveLocal != null))
+              const PopupMenuDivider(),
+            if (downloaded.contains(entry.document.id) &&
+                onRemoveDownload != null)
+              const PopupMenuItem(
+                value: 'removeDownload',
+                child: Text('删除下载…'),
+              ),
+            if (imported.contains(entry.document.id) && onRemoveLocal != null)
+              const PopupMenuItem(value: 'removeLocal', child: Text('删除本地文件…')),
+          ],
+          onSelected: (value) {
+            if (value == 'read') onRead(entry);
+            if (value == 'wantToRead') onToggleWantToRead?.call(entry);
+            if (value == 'shelves') onShelves(entry);
+            if (value == 'details') onDetails(entry);
+            if (value == 'removeDownload') onRemoveDownload?.call(entry);
+            if (value == 'removeLocal') onRemoveLocal?.call(entry);
+          },
+        ),
       );
       if (listView) {
         return ListTile(
           key: ValueKey(entry.document.id),
           leading: SizedBox(width: 40, height: 60, child: cover),
-          title: Text(
-            '${entry.series.title} · $title',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+          title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(subtitle),
           trailing: menu,
           onTap: () => onRead(entry),
@@ -75,10 +112,14 @@ class SingleBookView extends StatelessWidget {
         key: ValueKey(entry.document.id),
         alignMetadata: true,
         cover: cover,
-        title: '${entry.series.title} · $title',
+        title: title,
         subtitle: subtitle,
         placeholderSeed: entry.document.id.value,
-        trailing: SizedBox(width: 24, height: 24, child: menu),
+        trailing: SizedBox(
+          width: CNNativeGlass.available ? 34 : 24,
+          height: CNNativeGlass.available ? 34 : 24,
+          child: menu,
+        ),
         onTap: () => onRead(entry),
       );
     }
@@ -91,6 +132,7 @@ class SingleBookView extends StatelessWidget {
             separatorBuilder: (_, _) => const Divider(height: 1),
           )
         : ShelfGrid(
+            metadataMinHeight: CNNativeGlass.available ? 34 : 24,
             coverWidth: coverWidth,
             itemCount: entries.length,
             itemBuilder: item,

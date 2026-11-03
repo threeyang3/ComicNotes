@@ -19,7 +19,12 @@ void main() {
     'macOS edits use AppKit and preserve source anchors; cancel returns no changes',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-      Map<String, dynamic>? result = {'body': '修改后的笔记', 'tags': '构图，留白,构图'};
+      Map<String, dynamic>? result = {
+        'title': '雨夜中的告别',
+        'body': '修改后的笔记',
+        'tags': '构图，留白,构图',
+        'reviewStatus': 'organized',
+      };
       final calls = <MethodCall>[];
       messenger.setMockMethodCallHandler(channel, (call) async {
         calls.add(call);
@@ -50,6 +55,20 @@ void main() {
       final edited = (await editNote(context, note))!;
       expect(calls.single.method, 'show');
       expect(calls.single.arguments['title'], '编辑笔记');
+      final fields = (calls.single.arguments['fields'] as List).cast<Map>();
+      expect(
+        fields.singleWhere((field) => field['id'] == 'title')['value'],
+        '',
+      );
+      expect(
+        fields.singleWhere((field) => field['id'] == 'reviewStatus')['options'],
+        [
+          {'value': 'inbox', 'label': '待整理'},
+          {'value': 'organized', 'label': '已整理'},
+        ],
+      );
+      expect(edited.title, '雨夜中的告别');
+      expect(edited.reviewStatus, AnnotationReviewStatus.organized);
       expect(edited.body, '修改后的笔记');
       expect(edited.tags, ['构图', '留白']);
       expect(edited.id, note.id);

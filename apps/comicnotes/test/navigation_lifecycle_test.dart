@@ -20,6 +20,8 @@ class _CommittedImporter extends AddRemotePublication {
     required SourceBinding binding,
     required SourceEntry entry,
     required String title,
+    String? originalTitle,
+    int? volumeNumber,
     SeriesId? seriesId,
     String? newSeriesTitle,
     required CancellationToken cancellation,
@@ -28,6 +30,8 @@ class _CommittedImporter extends AddRemotePublication {
       binding: binding,
       entry: entry,
       title: title,
+      originalTitle: originalTitle,
+      volumeNumber: volumeNumber,
       seriesId: seriesId,
       newSeriesTitle: newSeriesTitle,
       cancellation: cancellation,
@@ -107,6 +111,8 @@ void main() {
       await tester.pumpWidget(
         ComicNotesApp(catalog: catalog, sources: sources),
       );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       await startAdd(tester);
       expect((committed ? afterCommit.reached : reached).isCompleted, isTrue);
       expect(catalog.entries.length, committed ? 1 : 0);
@@ -172,6 +178,8 @@ void main() {
             },
           ),
         );
+        await tester.tap(find.text('全部').first);
+        await tester.pumpAndSettle();
         Future<void> clickVolume(String name) async {
           await tester.tap(find.text('Series $name'));
           await tester.pumpAndSettle();

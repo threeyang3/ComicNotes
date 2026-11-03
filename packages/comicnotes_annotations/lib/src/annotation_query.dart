@@ -6,6 +6,8 @@ enum AnnotationTagMatch { all, any }
 
 enum AnnotationSort { updatedAt, createdAt, readingOrder }
 
+enum AnnotationDeletion { active, deleted, all }
+
 /// A store-level workspace query. An empty document/annotation selection matches
 /// nothing; null means unrestricted. Source title matches are resolved by the
 /// catalog and OR-ed with body/tag text matches before pagination.
@@ -14,6 +16,8 @@ class AnnotationQuery {
     Iterable<DocumentId>? documentIds,
     Iterable<AnnotationId>? annotationIds,
     this.pageId,
+    this.deletion = AnnotationDeletion.active,
+    this.reviewStatus,
     Iterable<AnnotationKind> kinds = const [],
     Iterable<String> tags = const [],
     this.tagMatch = AnnotationTagMatch.all,
@@ -40,6 +44,8 @@ class AnnotationQuery {
   final Set<DocumentId>? documentIds;
   final Set<AnnotationId>? annotationIds;
   final PageId? pageId;
+  final AnnotationDeletion deletion;
+  final AnnotationReviewStatus? reviewStatus;
   final Set<AnnotationKind> kinds;
   final Set<String> tags;
   final AnnotationTagMatch tagMatch;
@@ -50,6 +56,13 @@ class AnnotationQuery {
   final int offset, limit;
 
   bool matches(Annotation note) {
+    if (deletion == AnnotationDeletion.active && note.deletedAt != null) {
+      return false;
+    }
+    if (deletion == AnnotationDeletion.deleted && note.deletedAt == null) {
+      return false;
+    }
+    if (reviewStatus != null && reviewStatus != note.reviewStatus) return false;
     if (documentIds != null && !documentIds!.contains(note.documentId)) {
       return false;
     }
@@ -66,6 +79,9 @@ class AnnotationQuery {
     }
     return text.isEmpty ||
         sourceMatchDocumentIds.contains(note.documentId) ||
+        (note.source?.seriesTitle.toLowerCase().contains(text) ?? false) ||
+        (note.source?.publicationTitle.toLowerCase().contains(text) ?? false) ||
+        note.title.toLowerCase().contains(text) ||
         note.body.toLowerCase().contains(text) ||
         note.tags.any((tag) => tag.toLowerCase().contains(text));
   }

@@ -72,6 +72,10 @@ class SourcesController extends ChangeNotifier {
   int batchCompleted = 0, batchTotal = 0;
   String? importingName;
 
+  ImportTitle importTitle(SourceEntry file) => path.length > 1
+      ? ImportTitle.forScan(file.name, path.last.name)
+      : ImportTitle.parse(file.name);
+
   Future<List<BatchImportItem>> addBatch(
     List<SourceEntry> files, {
     SeriesId? seriesId,
@@ -104,17 +108,14 @@ class SourcesController extends ChangeNotifier {
             _notify();
             continue;
           }
-          final hint = ImportTitle.parse(file.name);
+          final hint = importTitle(file);
           final result =
               await (deferredImport ? importer.register : importer.execute)(
                 binding: binding,
                 entry: file,
-                title: hint.number == null
-                    ? file.name.replaceFirst(
-                        RegExp(r'\.(cbz|epub|mobi|pdf)$', caseSensitive: false),
-                        '',
-                      )
-                    : hint.publication,
+                title: hint.publication,
+                originalTitle: ImportTitle.fileStem(file.name),
+                volumeNumber: hint.number,
                 seriesId: target,
                 newSeriesTitle: newSeriesTitle,
                 cancellation: operation.token,
@@ -242,6 +243,8 @@ class SourcesController extends ChangeNotifier {
             binding: binding,
             entry: entry,
             title: title,
+            originalTitle: ImportTitle.fileStem(entry.name),
+            volumeNumber: ImportTitle.parse(title).number,
             seriesId: seriesId,
             newSeriesTitle: newSeriesTitle,
             cancellation: operation.token,

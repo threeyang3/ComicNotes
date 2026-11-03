@@ -1,0 +1,267 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/material.dart';
+
+import '../settings/app_preferences.dart';
+import 'bangumi_account.dart';
+import 'bangumi_account_dialog.dart';
+
+class BangumiCollectionPanel extends StatelessWidget {
+  const BangumiCollectionPanel({
+    super.key,
+    required this.account,
+    required this.subjectId,
+    required this.communityTags,
+    this.appPreferences,
+  });
+
+  final BangumiAccount? account;
+  final int? subjectId;
+  final List<String> communityTags;
+  final AppPreferencesStore? appPreferences;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([account, appPreferences]),
+    builder: (context, _) {
+      final account = this.account;
+      final profile = account?.profile;
+      final subjectId = this.subjectId;
+      final visibility =
+          appPreferences?.value.communityTagVisibility ??
+          CommunityTagVisibility.automatic;
+      final Widget content;
+      if (account != null && profile != null && subjectId != null) {
+        content = _CollectionDetails(
+          key: ValueKey((account, profile, subjectId)),
+          account: account,
+          subjectId: subjectId,
+          communityTags: communityTags,
+          visibility: visibility,
+        );
+      } else {
+        final canConnect =
+            account != null && subjectId != null && !account.busy;
+        final showCommunity =
+            communityTags.isNotEmpty &&
+            visibility.shows(hasPersonalTags: false);
+        if (!canConnect && !showCommunity) {
+          return const SizedBox.shrink();
+        }
+        content = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (canConnect)
+              TextButton(
+                onPressed: () => showBangumiAccountDialog(context, account),
+                child: Text(
+                  account.restoreError == null
+                      ? '连接 Bangumi 账号…'
+                      : '重新连接 Bangumi 账号…',
+                ),
+              ),
+            if (showCommunity) _CommunityTags(tags: communityTags),
+          ],
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SizedBox(height: 16),
+          Divider(height: 1, color: CNPalette.of(context).separator),
+          const SizedBox(height: 12),
+          content,
+        ],
+      );
+    },
+  );
+}
+
+class _CollectionDetails extends StatefulWidget {
+  const _CollectionDetails({
+    super.key,
+    required this.account,
+    required this.subjectId,
+    required this.communityTags,
+    required this.visibility,
+  });
+
+  final BangumiAccount account;
+  final int subjectId;
+  final List<String> communityTags;
+  final CommunityTagVisibility visibility;
+
+  @override
+  State<_CollectionDetails> createState() => _CollectionDetailsState();
+}
+
+class _CollectionDetailsState extends State<_CollectionDetails> {
+  late Future<BangumiCollection?> _collection = widget.account.collection(
+    widget.subjectId,
+  );
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<BangumiCollection?>(
+    future: _collection,
+    builder: (context, snapshot) {
+      final loading = snapshot.connectionState != ConnectionState.done;
+      final collection = snapshot.data;
+      final error = snapshot.error;
+      final palette = CNPalette.of(context);
+      final secondary = CNTypography.bodySecondary.copyWith(
+        color: palette.textSecondary,
+      );
+      final progress = [
+        if ((collection?.volumes ?? 0) > 0) '已读 ${collection!.volumes} 卷',
+        if ((collection?.chapters ?? 0) > 0) '已读 ${collection!.chapters} 话',
+      ];
+      final personalTags = collection?.tags ?? const <String>[];
+      final hasPersonalTags = personalTags.isNotEmpty;
+      final showCommunity =
+          widget.communityTags.isNotEmpty &&
+          widget.visibility.shows(hasPersonalTags: hasPersonalTags) &&
+          (!loading || widget.visibility == CommunityTagVisibility.alwaysShow);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 6,
+            runSpacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                '收藏',
+                style: CNTypography.label.copyWith(
+                  color: palette.textSecondary,
+                ),
+              ),
+              if (collection?.statusLabel != null || progress.isNotEmpty)
+                Text(
+                  [
+                    if (collection?.statusLabel case final String status)
+                      status,
+                    ...progress,
+                  ].join(' · '),
+                  style: secondary,
+                ),
+              IconButton(
+                tooltip: '刷新 Bangumi 收藏',
+                style: IconButton.styleFrom(
+                  minimumSize: const Size.square(28),
+                  padding: EdgeInsets.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: const Icon(CupertinoIcons.arrow_clockwise, size: 15),
+                onPressed: loading
+                    ? null
+                    : () => setState(() {
+                        _collection = widget.account.collection(
+                          widget.subjectId,
+                          refresh: true,
+                        );
+                      }),
+              ),
+            ],
+          ),
+          if (loading)
+            const SizedBox(
+              width: 120,
+              child: LinearProgressIndicator(minHeight: 2),
+            )
+          else if (error != null)
+            Text(
+              error is BangumiAccountException
+                  ? error.message
+                  : '暂时无法读取 Bangumi 收藏，请重试。',
+              style: secondary,
+            )
+          else if (collection == null)
+            Text('尚未收藏这部作品', style: secondary)
+          else if (progress.isEmpty)
+            Text('没有记录卷数或话数', style: secondary),
+          if (hasPersonalTags) ...[
+            const SizedBox(height: 4),
+            _ColoredTags(tags: personalTags),
+          ],
+          if (showCommunity) ...[
+            const SizedBox(height: 8),
+            _CommunityTags(tags: widget.communityTags),
+          ],
+        ],
+      );
+    },
+  );
+}
+
+class _CommunityTags extends StatelessWidget {
+  const _CommunityTags({required this.tags});
+
+  final List<String> tags;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '社区',
+          style: CNTypography.label.copyWith(color: palette.textSecondary),
+        ),
+        const SizedBox(height: 4),
+        _ColoredTags(tags: tags, muted: true),
+      ],
+    );
+  }
+}
+
+class _ColoredTags extends StatelessWidget {
+  const _ColoredTags({required this.tags, this.muted = false});
+
+  final List<String> tags;
+  final bool muted;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final palette = CNPalette.of(context);
+    const lightColors = [
+      Color(0xFF7254A4),
+      Color(0xFF2F7867),
+      Color(0xFFAD526D),
+      Color(0xFF456CA6),
+    ];
+    const darkColors = [
+      Color(0xFFC5AFE9),
+      Color(0xFF94CEB9),
+      Color(0xFFE5A2B6),
+      Color(0xFF9DBFEB),
+    ];
+    final colors = dark ? darkColors : lightColors;
+    return Wrap(
+      spacing: 7,
+      runSpacing: 6,
+      children: tags
+          .map((tag) {
+            final index = tag.codeUnits.fold(0, (sum, code) => sum + code);
+            final color = muted
+                ? palette.textSecondary
+                : colors[index % colors.length];
+            return Container(
+              constraints: const BoxConstraints(maxWidth: 180),
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: dark ? .13 : .09),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                tag,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: CNTypography.label.copyWith(color: color, fontSize: 11),
+              ),
+            );
+          })
+          .toList(growable: false),
+    );
+  }
+}

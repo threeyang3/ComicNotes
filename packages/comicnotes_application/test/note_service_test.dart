@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:test/test.dart';
@@ -190,6 +192,165 @@ void main() {
         isEmpty,
       );
       expect(store.forDocument('doc'), isEmpty);
+    },
+  );
+
+  test(
+    'delete and restore reload current content instead of old undo snapshots',
+    () async {
+      final original = note();
+      await service.save(original);
+      final latest = service.update(
+        original,
+        body: '最新感想',
+        tags: ['最新标签'],
+        title: '独立标题',
+        reviewStatus: AnnotationReviewStatus.organized,
+      );
+      service.delete(original);
+      final recycled = store
+          .query(AnnotationQuery(deletion: AnnotationDeletion.deleted))
+          .single;
+      expect(recycled.deletedAt, edited);
+      expect(recycled.body, latest.body);
+      final laterService = NoteService(
+        store,
+        now: () => edited.add(const Duration(days: 1)),
+      );
+      laterService.delete(original);
+      expect(
+        store
+            .query(AnnotationQuery(deletion: AnnotationDeletion.deleted))
+            .single
+            .deletedAt,
+        edited,
+      );
+      service.restore(original);
+      expect(store.forDocument('doc').single.toJson(), latest.toJson());
+    },
+  );
+
+  test('restoring after permanent removal cannot recreate a note', () async {
+    final original = note();
+    await service.save(original);
+    expect(service.permanentlyDeleteAll([original]), isEmpty);
+    expect(store.forDocument('doc'), hasLength(1));
+    service.delete(original);
+    expect(service.permanentlyDeleteAll([original]).single.id, original.id);
+    service.restore(original);
+    expect(store.count(AnnotationQuery(deletion: AnnotationDeletion.all)), 0);
+  });
+
+  test(
+    '30 day retention purges only expired trash on explicit request',
+    () async {
+      final original = note();
+      final now = DateTime.utc(2026, 12, 10);
+      final expired = Annotation.fromJson({
+        ...original.toJson(),
+        'id': 'expired',
+        'deletedAt': now.subtract(const Duration(days: 30)).toIso8601String(),
+      });
+      final recent = Annotation.fromJson({
+        ...original.toJson(),
+        'id': 'recent',
+        'deletedAt': now.subtract(const Duration(days: 29)).toIso8601String(),
+      });
+      store.saveAll([original, expired, recent]);
+      final maintenance = NoteService(store, now: () => now);
+      final removed = maintenance.purgeExpiredTrash();
+      expect(removed.map((note) => note.id.value), ['expired']);
+      expect(store.forDocument('doc').single.id, original.id);
+      expect(
+        store
+            .query(AnnotationQuery(deletion: AnnotationDeletion.deleted))
+            .single
+            .id
+            .value,
+        'recent',
+      );
+      expect(
+        () =>
+            maintenance.purgeExpiredTrash(retention: const Duration(days: -1)),
+        throwsArgumentError,
+      );
+    },
+  );
+
+  test(
+    'pending image preparation cannot resurrect a concurrently deleted note',
+    () async {
+      final original = note();
+      await service.save(original);
+      final gate = Completer<void>();
+      final saving = service.save(
+        original,
+        prepareAttachment: (_) => gate.future,
+      );
+      service.delete(original);
+      gate.complete();
+      await expectLater(saving, throwsStateError);
+      expect(store.forDocument('doc'), isEmpty);
+      expect(
+        store.count(AnnotationQuery(deletion: AnnotationDeletion.deleted)),
+        1,
+      );
+    },
+  );
+
+  test(
+    'manual review status is independent of content and preserves other edits',
+    () async {
+      final original = note();
+      await service.save(original);
+      service.update(original, body: '', tags: ['喜欢'], title: '空正文收藏');
+      service.changeReviewStatus([original], AnnotationReviewStatus.organized);
+      final organized = store.forDocument('doc').single;
+      expect(organized.reviewStatus, AnnotationReviewStatus.organized);
+      expect(organized.body, isEmpty);
+      expect(organized.title, '空正文收藏');
+      expect(organized.tags, ['喜欢']);
+      service.update(organized, body: '稍后补充感想', tags: organized.tags);
+      expect(
+        store.forDocument('doc').single.reviewStatus,
+        AnnotationReviewStatus.organized,
+      );
+    },
+  );
+
+  test(
+    'tag merge is global, deduplicated and excludes recycled notes',
+    () async {
+      final first = note();
+      final second = Annotation.fromJson({
+        ...first.toJson(),
+        'id': 'second',
+        'tags': ['表情特写', '人物表情'],
+      });
+      final recycled = Annotation.fromJson({
+        ...first.toJson(),
+        'id': 'recycled',
+        'deletedAt': edited.toIso8601String(),
+      });
+      store.saveAll([first, second, recycled]);
+      expect(service.tagCounts(), {'表情': 1, '表情特写': 1, '人物表情': 1});
+      service.mergeTags(['表情', '表情特写'], '人物表情');
+      expect(
+        store.forDocument('doc').map((note) => note.tags),
+        everyElement(['人物表情']),
+      );
+      expect(service.tagCounts(), {'人物表情': 2});
+      expect(
+        store
+            .query(AnnotationQuery(deletion: AnnotationDeletion.deleted))
+            .single
+            .tags,
+        ['表情'],
+      );
+      service.renameTag('人物表情', '角色');
+      expect(service.tagCounts(), {'角色': 2});
+      expect(() => service.renameTag('角色', ''), throwsArgumentError);
+      expect(service.tagCounts(), {'角色': 2});
     },
   );
 }

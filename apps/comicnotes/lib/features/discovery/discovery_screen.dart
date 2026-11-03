@@ -1,8 +1,12 @@
 import 'package:comicnotes_core/comicnotes_core.dart'
     show normalizeDocumentEdition;
+import 'package:comicnotes_application/comicnotes_application.dart'
+    show remoteDocumentFormat;
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import '../library/import_title.dart';
+import 'bangumi_match_dialog.dart';
 import 'comic_discovery.dart';
 import 'discovery_store.dart';
 
@@ -142,6 +146,15 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
       return;
     }
     if (single) {
+      final rawNumber = (result['number'] as String).trim();
+      final number = int.tryParse(rawNumber);
+      if (rawNumber.isNotEmpty && (number == null || number < 0)) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('卷号应为非负整数，也可留空。')));
+        return;
+      }
+      result['number'] = number;
       try {
         result['edition'] = normalizeDocumentEdition(
           result['edition'] as String?,
@@ -160,28 +173,30 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
         item.data['edition'] = result['edition'];
         item.data['editionManual'] = true;
         item.data['title'] = result['title'];
-        item.data['number'] = int.tryParse(result['number'] as String);
+        item.data['number'] = result['number'];
       }
       model.save(root.id, item);
     }
   }
 
   Future<void> search(ComicRoot root, String series) async {
-    final result = await form('查找 Bangumi 漫画系列', [
-      {
-        'id': 'query',
-        'label': '作品名、条目链接或 ID',
-        'value': series,
-        'required': true,
-      },
-    ]);
-    if (result == null || !mounted || model.busy) return;
-    await model.lookup(
-      root.id,
-      series,
-      query: result['query'] as String,
-      refresh: true,
+    if (model.busy) return;
+    final result = await showBangumiMatchDialog(
+      context,
+      title: series,
+      search: (query) => model.searchMetadata(query, refresh: true),
+      confirmLabel: '使用此候选',
     );
+    if (result == null || !mounted || model.busy) return;
+    final key = model.groupKey(root.id, series);
+    model.candidates[key] = [
+      result,
+      for (final candidate in model.candidates[key] ?? [])
+        if (candidate.id != result.id) candidate,
+    ];
+    model.selectedMetadata[key] = result;
+    model.matchingErrors.remove(key);
+    model.changed();
   }
 
   @override
@@ -331,6 +346,10 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     final candidates = model.candidates[key] ?? [];
     final selected = model.selectedMetadata[key];
     final pending = items.any((i) => i.pending);
+    final seriesTitles = {
+      for (final summary in model.catalog.seriesSummaries)
+        summary.series.id.value: summary.series.title,
+    };
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
       child: ExpansionTile(
@@ -351,7 +370,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                 ),
                 TextButton(
                   onPressed: model.busy ? null : () => search(root, title),
-                  child: const Text('搜索 / 粘贴 Bangumi 链接'),
+                  child: const Text('查找 Bangumi 作品'),
                 ),
               ],
             ),
@@ -359,23 +378,10 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
             if (model.matchingErrors[key] != null)
               Text(model.matchingErrors[key]!),
             for (final candidate in candidates)
-              ListTile(
-                leading: candidate.image == null
-                    ? const Icon(CupertinoIcons.book)
-                    : Image.network(
-                        candidate.image!,
-                        width: 36,
-                        height: 50,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) =>
-                            const Icon(CupertinoIcons.book),
-                      ),
-                title: Text(candidate.title),
-                subtitle: Text('${candidate.author}\n${candidate.url}'),
-                trailing: selected?.id == candidate.id
-                    ? const Icon(CupertinoIcons.checkmark_circle_fill)
-                    : const Icon(CupertinoIcons.circle),
-                onTap: model.busy
+              BangumiCandidateRow(
+                candidate: candidate,
+                selected: selected?.id == candidate.id,
+                onSelected: model.busy
                     ? null
                     : () {
                         model.selectedMetadata[key] = candidate;
@@ -398,9 +404,29 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
           for (final item in items)
             ListTile(
               dense: true,
-              title: Text(item.name),
-              subtitle: Text(
-                '${item.number == null ? item.title : '第 ${item.number} 卷'} · ${item.edition ?? '版本未指定'} · ${_state(item.state)}${item.data['message'] == null ? '' : '\n${item.data['message']}'}',
+              title: Text(
+                ImportTitle.displayName(
+                  seriesTitles[item.target] ?? item.series,
+                  ImportTitle.fileStem(item.title),
+                  item.number,
+                ),
+              ),
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    [
+                      item.edition ?? '版本未指定',
+                      if (remoteDocumentFormat(item.name) case final format?)
+                        format.name.toUpperCase(),
+                      if (item.pending && item.number == null) '卷号待确认',
+                      _state(item.state),
+                    ].join(' · '),
+                  ),
+                  Text(item.name),
+                  if (item.data['message'] case final String message)
+                    Text(message),
+                ],
               ),
               trailing: Wrap(
                 children: [

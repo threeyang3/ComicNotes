@@ -57,6 +57,20 @@ class AppDelegate: FlutterAppDelegate {
       .invokeMethod("importComic", arguments: nil)
   }
 
+  @IBAction func showManjianSettings(_ sender: Any?) {
+    invokeLibraryMenu("showSettings")
+  }
+
+  @IBAction func showManjianSearch(_ sender: Any?) {
+    invokeLibraryMenu("showSearch")
+  }
+
+  private func invokeLibraryMenu(_ method: String) {
+    guard let controller = NSApp.windows.compactMap({ $0.contentViewController as? FlutterViewController }).first else { return }
+    FlutterMethodChannel(name: "comicnotes/menu", binaryMessenger: controller.engine.binaryMessenger)
+      .invokeMethod(method, arguments: nil)
+  }
+
   @IBAction func showManjianAbout(_ sender: Any?) {
     NSApp.orderFrontStandardAboutPanel(options: [
       .applicationName: "漫笺 Manjian",

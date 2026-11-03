@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:comicnotes/features/notes/note_export_service.dart';
 import 'package:comicnotes/features/notes/note_html_export_service.dart';
+import 'package:comicnotes/features/notes/note_source_link.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -70,9 +71,33 @@ void main() {
       expect(html, contains('<dt>页面 ID</dt><dd>page-1</dd>'));
       expect(html, contains('<dt>页面</dt><dd>第 5 页</dd>'));
       expect(html, isNot(contains('venera://')));
-      expect(html, isNot(contains('manjian://')));
+      final sourceLink = NoteSourceLink.parse(
+        RegExp(
+          r'<a href="([^"]+)">回到原作</a>',
+        ).firstMatch(html)!.group(1)!.replaceAll('&amp;', '&'),
+      );
+      expect(sourceLink.documentId, note.documentId);
+      expect(sourceLink.annotationId, note.id);
+      expect(sourceLink.pageId, note.pageId);
       expect(html, contains("default-src 'none'"));
       expect(result.warnings, isEmpty);
+    },
+  );
+
+  test(
+    'independent title and manual review status are escaped and exported',
+    () async {
+      final titled = Annotation.fromJson({
+        ...note.toJson(),
+        'title': '<雨夜> & "告别"',
+        'reviewStatus': 'organized',
+      });
+      final result = await NoteHtmlExportService(
+        resolveImage: image,
+      ).export(destination: root.path, title: '随记', annotations: [titled]);
+      final html = File(result.htmlPath).readAsStringSync();
+      expect(html, contains('<h2>&lt;雨夜&gt; &amp; &quot;告别&quot;</h2>'));
+      expect(html, contains('<dt>整理状态</dt><dd>已整理</dd>'));
     },
   );
 

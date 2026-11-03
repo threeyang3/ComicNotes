@@ -7,6 +7,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -88,6 +89,95 @@ void main() {
   );
 
   testWidgets(
+    'tag search is prominent and keyboard accessible in a short narrow view',
+    (tester) async {
+      _viewport(tester, const Size(340, 260));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light(),
+          home: Scaffold(
+            body: GenreTagsPage(
+              tagCounts: const {'Manga': 2, '漫画': 1},
+              onSelected: (_) {},
+            ),
+          ),
+        ),
+      );
+      final field = find.byKey(const ValueKey('genre-tag-search'));
+      expect(
+        tester.getTopLeft(field).dy,
+        greaterThan(tester.getBottomLeft(find.text('题材标签')).dy),
+      );
+      expect(tester.getSize(field).width, greaterThan(250));
+      expect(tester.getSize(field).height, greaterThanOrEqualTo(40));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+      await tester.enterText(field, '  mAnGa  ');
+      await tester.pump();
+      expect(find.text('1 个匹配标签'), findsOneWidget);
+      expect(find.text('Manga'), findsOneWidget);
+      expect(find.text('漫画'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      expect(find.text('2 个标签'), findsOneWidget);
+      await tester.enterText(field, '没有此标签');
+      await tester.pump();
+      expect(find.text('没有找到匹配的标签'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'external tag query survives navigation and controller replacement',
+    (tester) async {
+      _viewport(tester, const Size(900, 650));
+      final original = TextEditingController(text: '冒险');
+      final replacement = TextEditingController(text: '校园');
+      addTearDown(original.dispose);
+      addTearDown(replacement.dispose);
+      Widget mount(TextEditingController? controller) => MaterialApp(
+        home: Scaffold(
+          body: GenreTagsPage(
+            key: const ValueKey('directory'),
+            tagCounts: const {'冒险': 2, '校园': 1},
+            onSelected: (_) {},
+            searchController: controller,
+          ),
+        ),
+      );
+      await tester.pumpWidget(mount(original));
+      expect(find.text('1 个匹配标签'), findsOneWidget);
+      expect(find.byKey(const ValueKey('genre-tag-冒险')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      original.text = '校园';
+      await tester.pumpWidget(mount(original));
+      expect(find.byKey(const ValueKey('genre-tag-校园')), findsOneWidget);
+      await tester.pumpWidget(mount(replacement));
+      original.text = '冒险';
+      await tester.pump();
+      expect(find.byKey(const ValueKey('genre-tag-校园')), findsOneWidget);
+      replacement.text = '冒险';
+      await tester.pump();
+      expect(find.byKey(const ValueKey('genre-tag-冒险')), findsOneWidget);
+      await tester.pumpWidget(mount(null));
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('genre-tag-search')))
+            .controller!
+            .text,
+        '冒险',
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      replacement.clear();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'sidebar opens genre directory and filtered books return without expanding it',
     (tester) async {
       _viewport(tester, const Size(1200, 900));
@@ -156,6 +246,14 @@ void main() {
       await tester.tap(find.text('全部题材标签'));
       await tester.pumpAndSettle();
       expect(find.byType(GenreTagsPage), findsOneWidget);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('genre-tag-search')))
+            .controller!
+            .text,
+        '共同',
+      );
+      expect(find.text('1 个匹配标签'), findsOneWidget);
       expect(
         catalog.entries.map((entry) => entry.document.id),
         entries.map((entry) => entry.document.id),

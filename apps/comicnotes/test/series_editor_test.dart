@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:ui' as ui;
+import 'package:comicnotes/features/covers/comic_cover.dart';
+import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes/features/library/series_cover.dart';
 import 'package:comicnotes/features/discovery/comic_discovery.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
@@ -104,6 +106,8 @@ void main() {
               ),
             ),
           );
+          await tester.tap(find.text('全部').first);
+          await tester.pumpAndSettle();
           await tester.tap(find.text('我内心的糟糕念头'));
           await tester.pumpAndSettle();
           if (capture && coverPath.isNotEmpty) {
@@ -119,6 +123,37 @@ void main() {
           expect(find.text('https://bgm.tv/subject/240256'), findsNothing);
           expect(find.text('继续阅读').hitTestable(), findsOneWidget);
           expect(find.byTooltip('在线资料选项').hitTestable(), findsOneWidget);
+          final cover = tester.getRect(
+            find.descendant(
+              of: find.byType(SeriesDetailCoverRail),
+              matching: find.byType(ComicCover),
+            ),
+          );
+          final title = tester.getRect(find.text('我内心的糟糕念头'));
+          final score = tester.getRect(find.text('8.2'));
+          final tag = tester.getRect(find.text('恋爱'));
+          if (narrow) {
+            expect(title.bottom, lessThan(cover.top));
+            expect(score.left, greaterThan(cover.right));
+          } else {
+            expect(title.top, closeTo(cover.top, 1));
+            expect(title.left, greaterThan(cover.right));
+            expect(cover.width, closeTo(208, 1));
+            expect(score.left, lessThan(cover.right));
+            expect(score.top, greaterThan(cover.bottom));
+          }
+          expect(tag.top, greaterThan(cover.bottom));
+          expect(tag.left, lessThan(cover.right));
+          final description = find.text(
+            fixture.catalog.entries.first.series.description!,
+          );
+          expect(description, findsNothing);
+          await tester.tap(find.text('作品简介'));
+          await tester.pumpAndSettle();
+          expect(description, findsOneWidget);
+          await tester.tap(find.text('作品简介'));
+          await tester.pumpAndSettle();
+          expect(description, findsNothing);
           expect(fixture.identity(), before);
           expect(tester.takeException(), isNull);
           if (capture && !narrow) {
@@ -132,6 +167,13 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.byTooltip('卷册操作'), findsNWidgets(3));
           expect(find.text('180 页 · 未读').hitTestable(), findsOneWidget);
+          for (final id in ['d1', 'd2', 'd3']) {
+            final thumbnail = find.descendant(
+              of: find.byKey(ValueKey(DocumentId(id))),
+              matching: find.byType(ComicCover),
+            );
+            expect(tester.widget<ComicCover>(thumbnail).document.id.value, id);
+          }
           expect(tester.takeException(), isNull);
           await Scrollable.ensureVisible(
             tester.element(find.text('想读')),
@@ -255,6 +297,8 @@ void main() {
       });
       final before = identity();
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       await tester.tap(find.text(series.title));
       await tester.pumpAndSettle();
       Finder row(String id) => find.byKey(ValueKey(DocumentId(id)));
@@ -267,15 +311,15 @@ void main() {
         );
       for (final pair in [
         ('a', '台版'),
-        ('b', '未指定'),
+        ('b', '未指定版本'),
         ('c', '日版'),
-        ('d', '未指定'),
+        ('d', '未指定版本'),
         ('e', '自制全彩'),
       ]) {
         expect(
           find.descendant(
             of: row(pair.$1),
-            matching: find.text('版本：${pair.$2}'),
+            matching: find.text('${pair.$2} · CBZ'),
           ),
           findsOneWidget,
         );
@@ -360,6 +404,8 @@ void main() {
       await tester.pumpWidget(
         ComicNotesApp(catalog: catalog, sources: fixture.sources),
       );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('我内心的糟糕念头'));
       await tester.pumpAndSettle();
       final want = find.widgetWithText(FilterChip, '想读');
@@ -429,6 +475,8 @@ void main() {
     await tester.pumpWidget(
       ComicNotesApp(catalog: fixture.catalog, sources: fixture.sources),
     );
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('我内心的糟糕念头'));
     await tester.pumpAndSettle();
     final actions = find.byKey(const ValueKey('volume-actions-d2'));
@@ -513,6 +561,8 @@ void main() {
       await tester.pumpWidget(
         ComicNotesApp(catalog: fixture.catalog, sources: fixture.sources),
       );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('我内心的糟糕念头'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Bangumi'));
@@ -600,6 +650,8 @@ void main() {
     (tester) async {
       final catalog = MemoryLibraryCatalog([entry()]);
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('旧系列'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('编辑系列'));
@@ -620,6 +672,9 @@ void main() {
         seriesCoverDocumentId(catalog.entries.single.series.coverUri),
         'book',
       );
+      expect(find.text('我的简介'), findsNothing);
+      await tester.tap(find.text('作品简介'));
+      await tester.pumpAndSettle();
       expect(find.text('我的简介'), findsOneWidget);
       await tester.tap(find.byTooltip('编辑系列'));
       await tester.pumpAndSettle();
