@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes/features/library/series_cover.dart';
+import 'package:comicnotes/features/library/series_resource_overview_panel.dart';
 import 'package:comicnotes/features/discovery/comic_discovery.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
@@ -192,6 +193,33 @@ void main() {
           if (capture && !narrow) {
             await _captureDetail(tester, key, dark ? 'dark' : 'light');
           }
+          final resourcePanel = find.byType(SeriesResourceOverviewPanel);
+          final resourceToggle = find.descendant(
+            of: resourcePanel,
+            matching: find.byIcon(Icons.expand_more),
+          );
+          await tester.ensureVisible(resourceToggle);
+          await tester.pumpAndSettle();
+          await tester.tap(resourceToggle);
+          await tester.pumpAndSettle();
+          final source = find.text('出版参考：Bangumi');
+          final fileStatus = find.text('有本机副本');
+          expect(fileStatus, findsOneWidget);
+          expect(
+            tester.getTopLeft(fileStatus).dy,
+            lessThan(tester.getTopLeft(source).dy),
+          );
+          expect(tester.takeException(), isNull);
+          if (capture) {
+            await _captureDetail(
+              tester,
+              key,
+              'expanded-${dark ? 'dark' : 'light'}-${narrow ? 'narrow' : 'wide'}',
+            );
+          }
+          await tester.tap(resourceToggle);
+          await tester.pumpAndSettle();
+          expect(source, findsNothing);
           await tester.scrollUntilVisible(
             find.byKey(const ValueKey('volume-actions-d3')),
             250,

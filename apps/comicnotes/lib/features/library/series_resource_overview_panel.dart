@@ -44,7 +44,6 @@ class _SeriesResourceOverviewPanelState
         overview.editions.first;
     final palette = CNPalette.of(context);
     final discovery = widget.discovery;
-    final otherEntries = selected.otherEntries.toSet();
     final scopeLabel = selected.edition ?? '版本未标记';
     final localColor = palette.dark
         ? const Color(0xFFA0DECB)
@@ -162,56 +161,25 @@ class _SeriesResourceOverviewPanelState
                 horizontal: 12,
                 vertical: 6,
               ),
-              childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
               shape: const Border(),
               collapsedShape: const Border(),
               expandedCrossAxisAlignment: CrossAxisAlignment.start,
               onExpansionChanged: (value) => setState(() => _expanded = value),
               children: _expanded
                   ? [
-                      const Divider(height: 12),
-                      DefaultTextStyle.merge(
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: palette.textSecondary,
-                        ),
-                        child: Wrap(
-                          spacing: 12,
-                          runSpacing: 4,
-                          children: [
-                            Text('版本 · $scopeLabel'),
-                            if (chooseEdition)
-                              Text('全作品 · ${overview.fileCount} 个文件'),
-                            if (selected.registeredVolumes.isNotEmpty)
-                              Text(
-                                '已登记 · ${_volumeLabel(selected.registeredVolumes)}',
-                              ),
-                            if (selected.localVolumes.isNotEmpty)
-                              Text(
-                                '本机 · ${_volumeLabel(selected.localVolumes)}',
-                              ),
-                            if (selected.otherEntries.isNotEmpty)
-                              Text(
-                                '特殊或待核对 · ${selected.otherEntries.length} 个文件',
-                              ),
-                            if (selected.gaps.isNotEmpty)
-                              Text(
-                                '第 ${_rangeText(selected.gaps, limit: selected.gaps.length)} 卷未登记',
-                              ),
-                          ],
-                        ),
+                      Divider(height: 12, color: palette.separator),
+                      _ResourceFiles(
+                        edition: selected,
+                        workFileCount: chooseEdition
+                            ? overview.fileCount
+                            : null,
+                        localColor: localColor,
                       ),
                       if (discovery != null)
                         SeriesPublicationReferenceDetails(
                           model: discovery,
                           seriesId: widget.seriesId,
-                        ),
-                      for (final entry in selected.entries)
-                        _fileDetails(
-                          context,
-                          selected,
-                          entry,
-                          otherEntries.contains(entry),
                         ),
                     ]
                   : const [],
@@ -221,41 +189,218 @@ class _SeriesResourceOverviewPanelState
       ),
     );
   }
+}
 
-  Widget _fileDetails(
-    BuildContext context,
-    SeriesResourceEdition scope,
-    LibraryEntry entry,
-    bool other,
-  ) {
+class _ResourceFiles extends StatelessWidget {
+  const _ResourceFiles({
+    required this.edition,
+    required this.workFileCount,
+    required this.localColor,
+  });
+
+  final SeriesResourceEdition edition;
+  final int? workFileCount;
+  final Color localColor;
+
+  @override
+  Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final title = _entryLabel(entry, other);
-    final filename = entry.document.title?.trim();
-    final state = [
-      if (scope.availableLocalDocuments.contains(entry.document.id))
-        '有本机副本'
-      else
-        '无本机副本',
-      if (entry.document.needsPreparation) '页数待解析',
-      if (other) '特殊或待核对',
-    ].join(' · ');
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Text(
-        [
-          title,
-          if (filename != null && filename.isNotEmpty && filename != title)
-            filename,
-          state,
-        ].join(' · '),
-        style: TextStyle(fontSize: 12, color: palette.textSecondary),
-      ),
+    final muted = TextStyle(fontSize: 12, color: palette.textSecondary);
+    final heading = muted.copyWith(
+      color: palette.textPrimary,
+      fontWeight: FontWeight.w600,
+    );
+    final warning = palette.dark
+        ? const Color(0xFFFFD188)
+        : const Color(0xFF8B570B);
+    final other = edition.otherEntries.toSet();
+    final volumes =
+        edition.entries.where((entry) => !other.contains(entry)).toList()
+          ..sort((a, b) {
+            final order = confirmedVolumeNumber(
+              a.publication,
+            )!.compareTo(confirmedVolumeNumber(b.publication)!);
+            return order == 0
+                ? a.document.id.value.compareTo(b.document.id.value)
+                : order;
+          });
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact =
+            constraints.maxWidth <
+            290 * MediaQuery.textScalerOf(context).scale(12) / 12;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('文件清单', style: heading),
+                  if (workFileCount case final count?)
+                    Text('全作品 $count 个文件', style: muted)
+                  else if (edition.edition == null)
+                    Text('版本未标记', style: muted),
+                ],
+              ),
+            ),
+            if (edition.gaps.isNotEmpty)
+              Container(
+                margin: const EdgeInsets.only(top: 2, bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: warning.withValues(alpha: palette.dark ? .12 : .08),
+                  borderRadius: CNRadius.surface,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.info_outline_rounded, size: 15, color: warning),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '第 ${_rangeText(edition.gaps)} 卷未登记',
+                        style: muted.copyWith(color: warning),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            for (final entry in volumes) _fileRow(entry, compact: compact),
+            if (edition.otherEntries.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 9, bottom: 3),
+                child: Text(
+                  '特殊或待核对（${edition.otherEntries.length}）',
+                  style: heading,
+                ),
+              ),
+              for (final entry in edition.otherEntries)
+                _fileRow(entry, compact: compact, other: true),
+            ],
+          ],
+        );
+      },
     );
   }
 
-  static String _entryLabel(LibraryEntry entry, bool other) => other
-      ? entry.publication.title
-      : ImportTitle.volumeLabel(confirmedVolumeNumber(entry.publication)!);
+  Widget _fileRow(
+    LibraryEntry entry, {
+    required bool compact,
+    bool other = false,
+  }) {
+    return _ResourceFileRow(
+      title: other
+          ? entry.publication.title
+          : ImportTitle.volumeLabel(confirmedVolumeNumber(entry.publication)!),
+      filename: entry.document.title?.trim(),
+      hasLocalCopy: edition.availableLocalDocuments.contains(entry.document.id),
+      needsPreparation: entry.document.needsPreparation,
+      localColor: localColor,
+      compact: compact,
+    );
+  }
+}
+
+class _ResourceFileRow extends StatelessWidget {
+  const _ResourceFileRow({
+    required this.title,
+    required this.filename,
+    required this.hasLocalCopy,
+    required this.needsPreparation,
+    required this.localColor,
+    required this.compact,
+  });
+
+  final String title;
+  final String? filename;
+  final bool hasLocalCopy;
+  final bool needsPreparation;
+  final Color localColor;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final secondary = TextStyle(fontSize: 11, color: palette.textSecondary);
+    final file = filename;
+    final statusColor = hasLocalCopy ? localColor : palette.textSecondary;
+    final status = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          hasLocalCopy
+              ? Icons.check_circle_outline
+              : Icons.remove_circle_outline,
+          size: 14,
+          color: statusColor,
+        ),
+        const SizedBox(width: 4),
+        Text(
+          hasLocalCopy ? '有本机副本' : '无本机副本',
+          style: secondary.copyWith(color: statusColor),
+        ),
+      ],
+    );
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: palette.separator)),
+      ),
+      padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
+      child: Row(
+        children: [
+          Icon(
+            Icons.description_outlined,
+            size: 16,
+            color: palette.textTertiary,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Tooltip(
+                  message: title,
+                  excludeFromSemantics: true,
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: palette.textPrimary,
+                    ),
+                  ),
+                ),
+                if (file != null && file.isNotEmpty && file != title)
+                  Tooltip(
+                    message: file,
+                    excludeFromSemantics: true,
+                    child: Text(
+                      file,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: secondary,
+                    ),
+                  ),
+                if (needsPreparation) Text('页数待解析', style: secondary),
+                if (compact)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: status,
+                  ),
+              ],
+            ),
+          ),
+          if (!compact) ...[const SizedBox(width: 12), status],
+        ],
+      ),
+    );
+  }
 }
 
 class _ResourceCount extends StatelessWidget {
@@ -311,29 +456,10 @@ class _ResourceCount extends StatelessWidget {
   }
 }
 
-String _volumeLabel(List<int> numbers) {
-  final ranges = <({int first, int last})>[];
-  var first = numbers.first;
-  var last = first;
-  for (final number in numbers.skip(1)) {
-    if (number - last != 1) {
-      ranges.add((first: first, last: last));
-      first = number;
-    }
-    last = number;
-  }
-  ranges.add((first: first, last: last));
-  return '第 ${_rangeText(ranges)} 卷';
-}
-
-String _rangeText(List<({int first, int last})> ranges, {int limit = 4}) {
-  final text = ranges
-      .take(limit)
-      .map(
-        (range) => range.first == range.last
-            ? '${range.first}'
-            : '${range.first}–${range.last}',
-      )
-      .join('、');
-  return ranges.length > limit ? '$text 等' : text;
-}
+String _rangeText(List<({int first, int last})> ranges) => ranges
+    .map(
+      (range) => range.first == range.last
+          ? '${range.first}'
+          : '${range.first}–${range.last}',
+    )
+    .join('、');

@@ -9,11 +9,19 @@ void main() {
   testWidgets('resource bar scopes file counts and discloses internal gaps', (
     tester,
   ) async {
+    const longFilename = '台湾版珍藏特刊与附录附赠插画以及未收入单行本的加笔故事.cbz';
     final taiwanOne = _entry('tw-one', number: 1, edition: '台版', readAt: 1);
     final taiwanThree = _entry('tw-three', number: 3, edition: '台版');
     final japanese = _entry('jp-two', number: 2, edition: '日版');
+    final special = _entry(
+      'tw-special',
+      title: '番外篇',
+      fileTitle: longFilename,
+      edition: '台版',
+      type: PublicationType.special,
+    );
     final overview = SeriesResourceOverview(
-      [taiwanOne, taiwanThree, japanese],
+      [special, taiwanThree, taiwanOne, japanese],
       availableLocalDocuments: {japanese.document.id},
     );
 
@@ -32,7 +40,7 @@ void main() {
     final edition = find.byTooltip('资源版本范围');
     final gap = find.text('第 2 卷未登记');
     expect(find.text('资源概览'), findsNothing);
-    expect(find.text('2 个文件'), findsOneWidget);
+    expect(find.text('3 个文件'), findsOneWidget);
     expect(find.text('0 个文件'), findsOneWidget);
     expect(
       tester.getCenter(registered).dx,
@@ -44,7 +52,34 @@ void main() {
     await tester.tap(find.text('资源详情'));
     await tester.pumpAndSettle();
     expect(gap, findsOneWidget);
-    expect(find.textContaining('第 1 卷 · 无本机副本'), findsOneWidget);
+    final first = find.text('第 1 卷');
+    final third = find.text('第 3 卷');
+    final review = find.text('特殊或待核对（1）');
+    final filename = find.byTooltip(longFilename);
+    final missing = find.text('无本机副本');
+    expect(tester.getTopLeft(first).dy, lessThan(tester.getTopLeft(third).dy));
+    expect(tester.getTopLeft(third).dy, lessThan(tester.getTopLeft(review).dy));
+    expect(
+      tester.getTopLeft(review).dy,
+      lessThan(tester.getTopLeft(filename).dy),
+    );
+    expect(missing, findsNWidgets(3));
+    expect(
+      tester.getTopLeft(missing.first).dx,
+      greaterThan(tester.getTopLeft(first).dx),
+    );
+
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(288, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(missing.first).dy,
+      greaterThan(tester.getBottomLeft(first).dy),
+    );
+    expect(tester.getRect(filename).right, lessThan(288));
+    expect(tester.takeException(), isNull);
 
     await tester.tap(edition);
     await tester.pumpAndSettle();
@@ -52,7 +87,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('1 个文件'), findsNWidgets(2));
     expect(gap, findsNothing);
-    expect(find.textContaining('第 2 卷 · 有本机副本'), findsOneWidget);
+    expect(find.text('第 2 卷'), findsOneWidget);
+    expect(find.text('有本机副本'), findsOneWidget);
+    expect(review, findsNothing);
   });
 
   test(

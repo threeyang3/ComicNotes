@@ -224,21 +224,29 @@ class SeriesPublicationReferenceDetails extends StatelessWidget {
       final record = model.store.metadataRecord(seriesId);
       if (record == null) return const SizedBox.shrink();
       final time = DateTime.tryParse(record.recordedAt)?.toLocal();
-      final style = CNTypography.bodySecondary.copyWith(
-        color: CNPalette.of(context).textSecondary,
-      );
-      return Wrap(
-        spacing: 12,
-        runSpacing: 4,
-        children: [
-          Text('出版资料来源 · Bangumi', style: style),
-          if (time != null)
-            Text(
-              '记录时间 · ${time.toIso8601String().substring(0, 16).replaceFirst('T', ' ')}',
-              style: style,
-            ),
-          Text('出版资料未注明版别', style: style),
-        ],
+      final palette = CNPalette.of(context);
+      final style = TextStyle(fontSize: 11, color: palette.textSecondary);
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 4),
+        padding: const EdgeInsets.only(top: 8),
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: palette.separator)),
+        ),
+        child: Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text('出版参考：Bangumi', style: style),
+            if (time != null)
+              Text(
+                '记录于 ${time.toIso8601String().substring(0, 16).replaceFirst('T', ' ')}',
+                style: style,
+              ),
+            Text('未注明版别', style: style),
+          ],
+        ),
       );
     },
   );
