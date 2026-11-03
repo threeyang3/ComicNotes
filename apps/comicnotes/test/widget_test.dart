@@ -466,18 +466,27 @@ void main() {
     await tester.pumpWidget(ComicNotesApp(catalog: catalog));
     await tester.tap(find.text('全部').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('新建书架'));
+    await tester.tap(find.text('Shelf Series'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('收藏到书架'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('新建书架…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(catalog.shelves, isEmpty);
+
+    await tester.tap(find.byTooltip('收藏到书架'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('新建书架…'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField), 'Favorites');
     await tester.tap(find.text('创建'));
     await tester.pumpAndSettle();
-    expect(catalog.shelves.single.title, 'Favorites');
-
-    await tester.tap(find.text('全部'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Shelf Series'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilterChip, 'Favorites'));
+    final shelf = catalog.shelves.single;
+    expect(shelf.title, 'Favorites');
+    expect(catalog.seriesOnShelf(shelf.id).single.id, series.id);
+    expect(find.text('作品详情'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Favorites'));

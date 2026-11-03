@@ -19,6 +19,7 @@ class SeriesDetailHeader extends StatelessWidget {
     this.discovery,
     this.wantToRead = false,
     this.onToggleWantToRead,
+    this.shelfMenu,
   });
 
   final SeriesSummary summary;
@@ -27,6 +28,7 @@ class SeriesDetailHeader extends StatelessWidget {
   final ComicDiscovery? discovery;
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
+  final Widget? shelfMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -97,22 +99,37 @@ class SeriesDetailHeader extends StatelessWidget {
                       ),
                     ],
                   ),
-                if (onToggleWantToRead != null)
-                  CNGlass(
-                    background: false,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: wantToRead ? '移出欲读清单' : '加入欲读清单',
-                          color: wantToRead ? palette.accent : null,
-                          onPressed: onToggleWantToRead,
-                          icon: const Icon(CupertinoIcons.bookmark, size: 17),
+                if (onToggleWantToRead != null || shelfMenu != null)
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (onToggleWantToRead != null)
+                        CNGlass(
+                          background: false,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: wantToRead ? '移出欲读清单' : '加入欲读清单',
+                                color: wantToRead ? palette.accent : null,
+                                onPressed: onToggleWantToRead,
+                                icon: const Icon(
+                                  CupertinoIcons.bookmark,
+                                  size: 17,
+                                ),
+                              ),
+                              if (!compact)
+                                Text(
+                                  wantToRead ? '已在欲读' : '加入欲读',
+                                  style: secondary,
+                                ),
+                            ],
+                          ),
                         ),
-                        if (!compact)
-                          Text(wantToRead ? '已在欲读' : '加入欲读', style: secondary),
-                      ],
-                    ),
+                      ?shelfMenu,
+                    ],
                   ),
               ],
             ),
@@ -131,7 +148,6 @@ class SeriesDetailCoverRail extends StatelessWidget {
     this.covers,
     this.discovery,
     this.appPreferences,
-    this.shelfControls,
   });
 
   final SeriesSummary summary;
@@ -139,7 +155,6 @@ class SeriesDetailCoverRail extends StatelessWidget {
   final CoverCache? covers;
   final ComicDiscovery? discovery;
   final AppPreferencesStore? appPreferences;
-  final Widget? shelfControls;
 
   @override
   Widget build(BuildContext context) {
@@ -203,10 +218,6 @@ class SeriesDetailCoverRail extends StatelessWidget {
             seriesId: series.id.value,
             appPreferences: appPreferences,
           ),
-        if (shelfControls case final controls?) ...[
-          const SizedBox(height: 16),
-          controls,
-        ],
       ],
     );
   }

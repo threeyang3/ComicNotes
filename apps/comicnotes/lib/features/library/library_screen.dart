@@ -967,8 +967,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             .any((series) => series.id == summary.series.id))
                           shelf.id,
                     ],
-                    onShelvesChanged: (selected) =>
-                        _catalog.setSeriesShelves(summary.series.id, selected),
+                    onToggleShelf: (shelfId) {
+                      final seriesId = summary.series.id;
+                      try {
+                        final included = _catalog
+                            .seriesOnShelf(shelfId)
+                            .any((series) => series.id == seriesId);
+                        _catalog.updateShelfMembership(
+                          shelfId,
+                          series: [seriesId],
+                          included: !included,
+                        );
+                        refresh(() {});
+                      } catch (_) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('书架操作失败，请重试。')),
+                        );
+                      }
+                    },
+                    onCreateShelf: () async {
+                      await _createShelf(
+                        dialogContext: context,
+                        initialSeries: summary.series.id,
+                      );
+                      if (context.mounted) refresh(() {});
+                    },
                   );
                 },
               ),
@@ -981,7 +1004,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _createShelf() async {
+  Future<void> _createShelf({
+    BuildContext? dialogContext,
+    SeriesId? initialSeries,
+  }) async {
+    final formContext = dialogContext ?? context;
     final formKey = GlobalKey<FormState>();
     var title = '';
     if (CNNativeForms.available) {
@@ -1001,7 +1028,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       title = values?['title'] as String? ?? '';
     } else {
       await showDialog<void>(
-        context: context,
+        context: formContext,
         builder: (context) {
           return CNDialog(
             title: const Text('新建书架'),
@@ -1036,7 +1063,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         },
       );
     }
-    if (title.isEmpty) return;
+    if (title.trim().isEmpty || !mounted || !formContext.mounted) return;
     final now = DateTime.now().toUtc();
     final shelf = Shelf(
       id: ShelfId('shelf-${now.microsecondsSinceEpoch}'),
@@ -1049,8 +1076,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
           1,
       createdAt: now,
     );
-    _catalog.saveShelf(shelf);
-    _selectSection('shelf:${shelf.id.value}');
+    try {
+      _catalog.saveShelf(shelf, initialSeries: initialSeries);
+    } catch (_) {
+      ScaffoldMessenger.of(
+        formContext,
+      ).showSnackBar(const SnackBar(content: Text('新建书架失败，请重试。')));
+      return;
+    }
+    if (initialSeries == null) _selectSection('shelf:${shelf.id.value}');
   }
 
   Future<void> _addPublication() async {
@@ -2036,7 +2070,8 @@ class _SeriesDetailScreen extends StatelessWidget {
     this.onContinue,
     required this.shelves,
     required this.seriesShelves,
-    required this.onShelvesChanged,
+    required this.onToggleShelf,
+    required this.onCreateShelf,
     required this.onEdit,
     required this.onMove,
     required this.onEdition,
@@ -2062,7 +2097,8 @@ class _SeriesDetailScreen extends StatelessWidget {
   final VoidCallback? onContinue;
   final List<Shelf> shelves;
   final List<ShelfId> seriesShelves;
-  final ValueChanged<Set<ShelfId>> onShelvesChanged;
+  final ValueChanged<ShelfId> onToggleShelf;
+  final VoidCallback onCreateShelf;
   final String? storageScope;
   final Set<DocumentId> imported, downloaded;
   final ValueChanged<LibraryEntry>? onRemoveLocal, onRemoveDownload;
@@ -2141,6 +2177,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                     onContinue: onContinue,
                     onStart: () => onOpen(firstSeriesEntry(summary)),
                     discovery: discovery,
+                    shelfMenu: _shelfMenu(context),
                   ),
                 );
                 final resources = SliverToBoxAdapter(
@@ -2157,9 +2194,6 @@ class _SeriesDetailScreen extends StatelessWidget {
                   covers: covers,
                   discovery: discovery,
                   appPreferences: appPreferences,
-                  shelfControls: shelves.isEmpty
-                      ? null
-                      : _shelfControls(context),
                 );
                 final rail = SliverToBoxAdapter(
                   child: compact
@@ -2355,74 +2389,53 @@ class _SeriesDetailScreen extends StatelessWidget {
     );
   }
 
-  Widget _shelfControls(BuildContext context) {
+  Widget _shelfMenu(BuildContext context) {
     final palette = CNPalette.of(context);
     final selectedShelves = seriesShelves.toSet();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(CupertinoIcons.bookmark, size: 15, color: palette.accent),
-            const SizedBox(width: 7),
-            const Flexible(
-              child: Text(
-                '收藏到书架',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-              ),
+    return PopupMenuButton<VoidCallback>(
+      position: PopupMenuPosition.under,
+      tooltip: '收藏到书架',
+      onSelected: (action) => action(),
+      itemBuilder: (context) => [
+        for (final shelf in shelves)
+          CNCheckedMenuItem(
+            value: () => onToggleShelf(shelf.id),
+            checked: selectedShelves.contains(shelf.id),
+            child: Flexible(
+              child: Text(shelf.title, overflow: TextOverflow.ellipsis),
             ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        Text(
-          '整系列，包含后续新卷',
-          style: TextStyle(fontSize: 11, color: palette.textTertiary),
-        ),
-        const SizedBox(height: 8),
-        StatefulBuilder(
-          builder: (context, setState) => Wrap(
-            spacing: 8,
-            runSpacing: 8,
+          ),
+        if (shelves.isNotEmpty) const PopupMenuDivider(height: 8),
+        PopupMenuItem(
+          value: onCreateShelf,
+          height: 30,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: const Row(
             children: [
-              for (final shelf in shelves)
-                FilterChip(
-                  label: Text(shelf.title),
-                  selected: selectedShelves.contains(shelf.id),
-                  backgroundColor: palette.hover,
-                  labelStyle: TextStyle(
-                    fontSize: 12,
-                    color: selectedShelves.contains(shelf.id)
-                        ? palette.accent
-                        : palette.textSecondary,
-                  ),
-                  checkmarkColor: palette.accent,
-                  selectedColor: palette.accent.withValues(alpha: .16),
-                  side: BorderSide(color: palette.separator),
-                  onSelected: (value) {
-                    final updated = {...selectedShelves};
-                    if (value) {
-                      updated.add(shelf.id);
-                    } else {
-                      updated.remove(shelf.id);
-                    }
-                    try {
-                      onShelvesChanged(updated);
-                      setState(() {
-                        selectedShelves
-                          ..clear()
-                          ..addAll(updated);
-                      });
-                    } catch (_) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('书架操作失败，请重试。')),
-                      );
-                    }
-                  },
-                ),
+              SizedBox(width: 22, child: Icon(CupertinoIcons.plus, size: 15)),
+              Text('新建书架…'),
             ],
           ),
         ),
       ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '收藏到书架',
+              style: TextStyle(fontSize: 12, color: palette.textSecondary),
+            ),
+            const SizedBox(width: 5),
+            Icon(
+              CupertinoIcons.chevron_down,
+              size: 11,
+              color: palette.textSecondary,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

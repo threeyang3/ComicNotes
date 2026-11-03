@@ -157,6 +157,13 @@ void main() {
           expect(find.text('https://bgm.tv/subject/240256'), findsNothing);
           expect(find.text('继续阅读').hitTestable(), findsOneWidget);
           expect(find.byTooltip('在线资料选项').hitTestable(), findsOneWidget);
+          final shelfMenu = find.byTooltip('收藏到书架');
+          final wantToRead = find.byTooltip('加入欲读清单');
+          expect(
+            tester.getTopLeft(shelfMenu).dx,
+            greaterThan(tester.getTopRight(wantToRead).dx),
+          );
+          expect(find.text('最爱的漫画'), findsNothing);
           final coverRail = find.byType(SeriesDetailCoverRail);
           final resourcePanel = find.byType(SeriesResourceOverviewPanel);
           final rail = tester.getRect(coverRail);
@@ -195,6 +202,23 @@ void main() {
           expect(tester.takeException(), isNull);
           if (capture && !narrow) {
             await _captureDetail(tester, key, dark ? 'dark' : 'light');
+          }
+          if (capture) {
+            final previousDisableShadows = debugDisableShadows;
+            debugDisableShadows = false;
+            try {
+              await tester.tap(shelfMenu);
+              await tester.pumpAndSettle();
+              await _captureDetail(
+                tester,
+                key,
+                'shelf-menu-${dark ? 'dark' : 'light'}-${narrow ? 'narrow' : 'wide'}',
+              );
+              await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+              await tester.pumpAndSettle();
+            } finally {
+              debugDisableShadows = previousDisableShadows;
+            }
           }
           final resourceToggle = find.descendant(
             of: resourcePanel,
@@ -247,11 +271,13 @@ void main() {
           }
           expect(tester.takeException(), isNull);
           await Scrollable.ensureVisible(
-            tester.element(find.text('想读')),
+            tester.element(shelfMenu),
             alignment: .5,
           );
           await tester.pumpAndSettle();
-          await tester.tap(find.widgetWithText(FilterChip, '想读'));
+          await tester.tap(shelfMenu);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('想读'));
           await tester.pumpAndSettle();
           expect(
             fixture.catalog.entriesOnShelf(const ShelfId('want')),
@@ -432,7 +458,7 @@ void main() {
   );
 
   testWidgets(
-    'detail shelf chips keep committed state after a SQLite failure',
+    'detail shelf menu keeps committed state after a SQLite failure',
     (tester) async {
       tester.view.physicalSize = const Size(960, 1000);
       tester.view.devicePixelRatio = 1;
@@ -479,12 +505,32 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('我内心的糟糕念头'));
       await tester.pumpAndSettle();
-      final want = find.widgetWithText(FilterChip, '想读');
-      await tester.ensureVisible(want);
+      final want = find.text('想读');
+      final favorite = find.text('最爱的漫画');
+      Future<void> openMenu() async {
+        await tester.tap(find.byTooltip('收藏到书架'));
+        await tester.pumpAndSettle();
+      }
+
+      bool? checked(Finder item) => tester
+          .widget<Semantics>(
+            find.ancestor(
+              of: item,
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is Semantics && widget.properties.checked != null,
+              ),
+            ),
+          )
+          .properties
+          .checked;
+
+      await openMenu();
       await tester.tap(want);
       await tester.pumpAndSettle();
       expect(find.text('书架操作失败，请重试。'), findsOneWidget);
-      expect(tester.widget<FilterChip>(want).selected, isTrue);
+      await openMenu();
+      expect(checked(want), isTrue);
       expect(
         catalog.seriesOnShelf(const ShelfId('want')).single.id,
         const SeriesId('detail'),
@@ -499,7 +545,6 @@ void main() {
       fixture.db.execute('DROP TRIGGER fail_detail');
       await tester.tap(want);
       await tester.pumpAndSettle();
-      expect(tester.widget<FilterChip>(want).selected, isFalse);
       expect(catalog.seriesOnShelf(const ShelfId('want')), isEmpty);
       expect(catalog.documentsOnShelf(const ShelfId('want')), isEmpty);
       expect(catalog.excludedFromShelf(const ShelfId('want')), isEmpty);
@@ -512,10 +557,10 @@ void main() {
             .value,
         'd3',
       );
-      final favorite = find.widgetWithText(FilterChip, '最爱的漫画');
+      await openMenu();
+      expect(checked(want), isFalse);
       await tester.tap(favorite);
       await tester.pumpAndSettle();
-      expect(tester.widget<FilterChip>(favorite).selected, isTrue);
       expect(catalog.entriesOnShelf(const ShelfId('favorite')), hasLength(3));
       expect(catalog.excludedFromShelf(const ShelfId('favorite')), isEmpty);
       expect(catalog.documentsOnShelf(const ShelfId('favorite')), {
@@ -526,8 +571,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('我内心的糟糕念头'));
       await tester.pumpAndSettle();
-      expect(tester.widget<FilterChip>(want).selected, isFalse);
-      expect(tester.widget<FilterChip>(favorite).selected, isTrue);
+      await openMenu();
+      expect(checked(want), isFalse);
+      expect(checked(favorite), isTrue);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },

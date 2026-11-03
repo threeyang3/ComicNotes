@@ -306,7 +306,14 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
   ];
 
   @override
-  void saveShelf(Shelf shelf) {
+  void saveShelf(Shelf shelf, {SeriesId? initialSeries}) {
+    if (initialSeries != null) {
+      commitShelfChanges([shelf.id], () {
+        saveShelf(shelf);
+        setSeriesOnShelf(shelf.id, initialSeries, true);
+      });
+      return;
+    }
     _database.execute(
       '''INSERT INTO shelves (id, title, sort_order, created_at)
       VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, sort_order=excluded.sort_order''',
