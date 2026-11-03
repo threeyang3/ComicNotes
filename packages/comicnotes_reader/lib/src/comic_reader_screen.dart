@@ -7,7 +7,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter/rendering.dart'
+    show RenderCustomPaint, RenderImage, ScrollCacheExtent;
 import 'package:flutter/services.dart';
 
 import 'annotation_canvas.dart';
@@ -111,18 +112,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         _pagesFor(_page).contains(widget.document.pageCount - 1),
       );
     });
-    if (_layout == ReaderLayout.continuous && _page > 0 && !_sourceCentered) {
-      final initialPage = _page;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_jumpContinuousToPage(initialPage, 0));
-      });
-    }
   }
 
   late PageController _pageController = PageController(
     initialPage: _positionForPage(_page),
   );
-  late final ScrollController _continuousController = ScrollController();
+  final _continuousController = ScrollController(keepScrollOffset: false);
   late final List<Annotation> _annotations = [...widget.annotations];
   bool _annotationMode = false;
   bool _quickCapture = false;
@@ -192,6 +187,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     final saveImmediately =
         (kind == AnnotationKind.region && _quickCapture) ||
         kind == AnnotationKind.bookmark;
+    if (!saveImmediately) _preservePosition();
     setState(() {
       _draft = draft;
       _annotationMode = false;
@@ -218,6 +214,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   }
 
   void _savedAnnotation(Annotation note) {
+    if (!_savingCapture) _preservePosition();
     setState(() {
       _annotations.removeWhere((value) => value.id == note.id);
       _annotations.add(note);
@@ -247,6 +244,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     final editor = ColoredBox(
       color: Theme.of(context).colorScheme.surface,
       child: builder(context, draft, () {
+        _preservePosition();
         setState(() => _draft = null);
         _focusNode.requestFocus();
       }, _savedAnnotation),
@@ -288,10 +286,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   bool _currentPageIsWide = false;
   int _splitHalf = 0;
   late final FocusNode _focusNode = FocusNode(debugLabel: 'comic-reader');
-  late final List<GlobalKey> _continuousPageKeys = List.generate(
-    widget.document.pages.length,
-    (_) => GlobalKey(),
-  );
+  final _viewportKey = GlobalKey();
+  final _pagedImages = <int, GlobalKey>{};
+  final _continuousImages = <int, GlobalKey>{};
+  // Keep the original point across reversible display changes, even when an
+  // unzoomed page cannot put that point at the center of the viewport.
+  _ReaderAnchor? _heldAnchor, _pendingAnchor, _lastAnchor;
+  bool _restoreScheduled = false, _restoringScroll = false;
   late final List<PageReference> _pageReferences = [
     for (var index = 0; index < widget.document.pageCount; index++)
       PageReference(
@@ -337,6 +338,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       _layoutEngine.pageAtPosition(_layoutEngine.positionForPage(page));
 
   void _zoom(double scale, {Offset? anchor}) {
+    _forgetAnchor();
     final target = scale.clamp(1.0, 4.0);
     final point = anchor ?? _viewportSize.center(Offset.zero);
     final scene = _transform.toScene(point);
@@ -364,7 +366,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
             ),
           );
     if (target != null && mounted) {
-      _setPage(_spreadStart(target));
+      _setPage(target);
       _focusNode.requestFocus();
     }
   }
@@ -376,23 +378,175 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       widget.document.pageCount - 1,
     );
     _coverAlone = target.isOdd;
-    _setPage(target);
+    _setPage(target, recordProgress: false);
   }
 
   void _selectPreset(ReaderPreset preset) {
+    _changeDisplay(() => _applyPreferences(preset.apply(_preferences)));
+  }
+
+  void _changeDisplay(VoidCallback change, {bool savePreferences = true}) {
+    _preservePosition();
+    final wasContinuous = _layout == ReaderLayout.continuous;
+    final oldPaging = _paging;
     setState(() {
-      _applyPreferences(preset.apply(_preferences));
-      _splitHalf = 0;
-      _currentPageIsWide = false;
+      change();
+      final anchor = _pendingAnchor;
+      if (anchor != null) _page = anchor.page;
+      if (_layout == ReaderLayout.continuous) {
+        if (!wasContinuous) _continuousOrigin = _page;
+        _currentPageIsWide = false;
+      } else {
+        if (anchor != null) _splitHalf = _halfFor(anchor.point.dx);
+        _currentPageIsWide =
+            _splitWidePages && !_usesSpreads && _currentPageIsWide;
+        if (_paging != oldPaging) _resetPageController();
+      }
       _scrubPage = null;
-      _resetPageController();
     });
-    _savePreferences();
+    if (savePreferences) _savePreferences();
     _pageCache.focus(_pagesFor(_page));
-    if (_layout == ReaderLayout.continuous) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_jumpContinuousToPage(_page, 0));
-      });
+  }
+
+  RenderBox? get _viewportBox {
+    final box = _viewportKey.currentContext?.findRenderObject();
+    return box is RenderBox && box.attached && box.hasSize ? box : null;
+  }
+
+  Map<int, GlobalKey> get _imageKeys =>
+      _layout == ReaderLayout.continuous ? _continuousImages : _pagedImages;
+
+  _ReaderImageGeometry? _geometryFor(int page) =>
+      _ReaderImageGeometry.from(_imageKeys[page]?.currentContext);
+
+  Offset? get _viewportCenter {
+    final viewport = _viewportBox;
+    return viewport?.localToGlobal(viewport.size.center(Offset.zero));
+  }
+
+  _ReaderAnchor? _capturePosition() {
+    final center = _viewportCenter;
+    if (center == null) return null;
+    final page = _layout == ReaderLayout.continuous
+        ? _closestContinuousPage(center)
+        : _page;
+    final point = _geometryFor(page)?.pointAt(center);
+    if (point == null) return null;
+    return (page: page, id: _pageIdAt(page), point: point);
+  }
+
+  int _closestContinuousPage(Offset reference) {
+    var closest = _page;
+    var distance = double.infinity;
+    for (final page in _continuousImages.keys) {
+      final bounds = _geometryFor(page)?.globalBounds;
+      if (bounds == null) continue;
+      final gap =
+          (bounds.top - reference.dy).clamp(0.0, double.infinity) +
+          (reference.dy - bounds.bottom).clamp(0.0, double.infinity);
+      if (gap < distance) {
+        closest = page;
+        distance = gap;
+        if (gap == 0) break;
+      }
+    }
+    return closest;
+  }
+
+  void _preservePosition() {
+    _pendingAnchor ??= _heldAnchor ?? _capturePosition() ?? _lastAnchor;
+    _scheduleRestore();
+  }
+
+  void _forgetAnchor() {
+    _pendingAnchor = null;
+    _heldAnchor = null;
+    _lastAnchor = null;
+  }
+
+  void _scheduleRestore() {
+    if (_restoreScheduled) return;
+    _restoreScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _restoreScheduled = false;
+      if (!mounted) return;
+      final anchor = _pendingAnchor;
+      if (anchor == null) {
+        _lastAnchor = _capturePosition();
+        return;
+      }
+      final viewport = _viewportBox;
+      final geometry = _geometryFor(anchor.page);
+      if (viewport == null ||
+          geometry == null ||
+          _pageIdAt(anchor.page) != anchor.id) {
+        return;
+      }
+      final continuous = _layout == ReaderLayout.continuous;
+      if (!continuous &&
+          geometry.source.width == .5 &&
+          _splitHalf != _halfFor(anchor.point.dx)) {
+        return;
+      }
+      final center = viewport.size.center(Offset.zero);
+      final point = viewport.globalToLocal(geometry.globalAt(anchor.point));
+      final scene = _transform.toScene(point);
+      final size = viewport.size;
+      final pan = _transform.value.getTranslation();
+      final scale = _zoomScale;
+      _pendingAnchor = null;
+      _heldAnchor = anchor;
+      _lastAnchor = anchor;
+      final x = (center.dx - scene.dx * scale)
+          .clamp(size.width * (1 - scale), 0.0)
+          .toDouble();
+      final y = continuous
+          ? pan.y.clamp(size.height * (1 - scale), 0.0).toDouble()
+          : (center.dy - scene.dy * scale)
+                .clamp(size.height * (1 - scale), 0.0)
+                .toDouble();
+      _transform.value = Matrix4.diagonal3Values(scale, scale, 1)
+        ..setTranslationRaw(x, y, 0);
+      if (continuous && _continuousController.hasClients) {
+        final position = _continuousController.position;
+        final target =
+            (position.pixels + (scene.dy * scale + y - center.dy) / scale)
+                .clamp(position.minScrollExtent, position.maxScrollExtent)
+                .toDouble();
+        _jumpContinuous(target);
+      }
+    });
+  }
+
+  void _jumpContinuous(double target) {
+    final position = _continuousController.position;
+    if ((target - position.pixels).abs() <= .5) return;
+    _restoringScroll = true;
+    try {
+      position.jumpTo(target);
+    } finally {
+      _restoringScroll = false;
+    }
+  }
+
+  void _focusImage(PointerDownEvent event) {
+    if (_annotationMode || event.buttons != kPrimaryButton) return;
+    final pages = _layout == ReaderLayout.continuous
+        ? [_closestContinuousPage(event.position)]
+        : _pagesFor(_page);
+    for (final page in pages) {
+      final image = _geometryFor(page);
+      if (image == null || !image.globalBounds.contains(event.position)) {
+        continue;
+      }
+      _pendingAnchor = null;
+      _heldAnchor = (
+        page: page,
+        id: _pageIdAt(page),
+        point: image.pointAt(event.position),
+      );
+      if (_usesSpreads && page != _page) setState(() => _page = page);
+      return;
     }
   }
 
@@ -564,20 +718,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                   ..._preferences.toJson(),
                   id: value,
                 });
-          setState(() {
-            _applyPreferences(preferences);
-            if (id != 'brightness') {
-              _currentPageIsWide = false;
-              _splitHalf = 0;
-              _resetPageController();
-            }
-          });
-          _savePreferences();
-          _pageCache.focus(_pagesFor(_page));
-          if (_layout == ReaderLayout.continuous && id != 'brightness') {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) unawaited(_jumpContinuousToPage(_page, 0));
-            });
+          if (id == 'brightness') {
+            setState(() => _brightness = preferences.brightness);
+            _savePreferences();
+          } else {
+            _changeDisplay(
+              () => _applyPreferences(preferences),
+              savePreferences: id != 'reset',
+            );
           }
         }
         await panel.update(items());
@@ -650,13 +798,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                         ],
                         selected: {_doublePage},
                         onSelectionChanged: (value) {
-                          setState(() {
-                            _doublePage = value.single;
-                            _currentPageIsWide = false;
-                            _splitHalf = 0;
-                            _resetPageController();
-                          });
-                          _savePreferences();
+                          _changeDisplay(() => _doublePage = value.single);
                           refresh(() {});
                         },
                       ),
@@ -677,12 +819,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                         ),
                         value: _splitWidePages,
                         onChanged: (value) {
-                          setState(() {
-                            _splitWidePages = value;
-                            _currentPageIsWide = false;
-                            _splitHalf = 0;
-                          });
-                          _savePreferences();
+                          _changeDisplay(() => _splitWidePages = value);
                           refresh(() {});
                         },
                       ),
@@ -698,11 +835,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                         ),
                         value: _swapSplitHalves,
                         onChanged: (value) {
-                          setState(() {
-                            _swapSplitHalves = value;
-                            _splitHalf = 0;
-                          });
-                          _savePreferences();
+                          _changeDisplay(() => _swapSplitHalves = value);
                           refresh(() {});
                         },
                       ),
@@ -791,10 +924,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                         TextButton(
                           onPressed: () {
                             final defaults = widget.onResetPreferences!();
-                            setState(() {
-                              _applyPreferences(defaults);
-                              _resetPageController();
-                            });
+                            _changeDisplay(
+                              () => _applyPreferences(defaults),
+                              savePreferences: false,
+                            );
                             refresh(() {});
                           },
                           child: const Text('本系列恢复全局默认'),
@@ -858,10 +991,19 @@ F  专注模式    Esc  恢复工具栏
   }
 
   Widget _viewport(Widget child) => LayoutBuilder(
+    key: _viewportKey,
     builder: (context, constraints) {
+      if (_viewportSize != constraints.biggest) {
+        _pendingAnchor ??= _heldAnchor ?? _lastAnchor;
+      }
       _viewportSize = constraints.biggest;
+      _scheduleRestore();
       return Listener(
         key: const ValueKey('reader-trackpad'),
+        onPointerDown: _focusImage,
+        onPointerSignal: (_) {
+          if (_layout == ReaderLayout.continuous) _forgetAnchor();
+        },
         onPointerPanZoomStart: _trackpadStart,
         onPointerPanZoomUpdate: _trackpadUpdate,
         onPointerPanZoomEnd: _trackpadEnd,
@@ -885,6 +1027,8 @@ F  专注模式    Esc  恢复工具栏
                 panEnabled: !_annotationMode && _zoomScale > 1.01,
                 scaleEnabled: !_annotationMode,
                 onInteractionUpdate: (_) {
+                  _forgetAnchor();
+                  _scheduleRestore();
                   final scale = _transform.value.getMaxScaleOnAxis();
                   if ((scale - _zoomScale).abs() > .01)
                     setState(() => _zoomScale = scale);
@@ -911,34 +1055,37 @@ F  专注模式    Esc  恢复工具栏
     },
   );
 
-  void _setPage(int page, {int initialSplitHalf = 0}) {
+  void _setPage(
+    int page, {
+    int initialSplitHalf = 0,
+    bool recordProgress = true,
+  }) {
     if (page < 0 || page >= widget.document.pages.length || page == _page)
       return;
     final previousPage = _page;
+    final returningToOrigin =
+        _layout == ReaderLayout.continuous && page == _continuousOrigin;
+    _forgetAnchor();
     setState(() {
       _page = page;
       _transform.value = Matrix4.identity();
       _zoomScale = 1;
       _splitHalf = initialSplitHalf;
       _currentPageIsWide = false;
-      if (_layout == ReaderLayout.continuous && _sourceCentered)
-        _continuousOrigin = page;
+      if (_layout == ReaderLayout.continuous) _continuousOrigin = page;
     });
     if (_pageController.hasClients) {
       _pageController.jumpToPage(_positionForPage(page));
     }
-    if (_layout == ReaderLayout.continuous) {
-      if (_sourceCentered) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _continuousController.hasClients)
-            _continuousController.jumpTo(0);
-        });
-      } else {
-        unawaited(_jumpContinuousToPage(page, previousPage));
-      }
+    if (returningToOrigin && _continuousController.hasClients) {
+      _jumpContinuous(0);
     }
     _pageCache.focus(_pagesFor(page), backwards: page < previousPage);
-    _reportPage(page);
+    if (recordProgress) {
+      _reportPage(page);
+    } else if (!_lookupOnly) {
+      widget.onPageChanged?.call(page);
+    }
   }
 
   void _moveSpread(int delta) {
@@ -949,6 +1096,7 @@ F  专注模式    Esc  恢复工具栏
 
   void _nextReadingStep() {
     if (_splitWidePages && _currentPageIsWide && _splitHalf == 0) {
+      _forgetAnchor();
       setState(() => _splitHalf = 1);
       return;
     }
@@ -959,6 +1107,7 @@ F  专注模式    Esc  恢复工具栏
 
   void _previousReadingStep() {
     if (_splitWidePages && _currentPageIsWide && _splitHalf == 1) {
+      _forgetAnchor();
       setState(() => _splitHalf = 0);
       return;
     }
@@ -974,12 +1123,15 @@ F  专注模式    Esc  恢复工具栏
   Future<Uint8List> _bytesForPage(int page) => _pageCache.get(page);
 
   void _resetPageController() {
-    _transform.value = Matrix4.identity();
-    _zoomScale = 1;
     final oldController = _pageController;
     _pageController = PageController(initialPage: _positionForPage(_page));
-    oldController.dispose();
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => oldController.dispose(),
+    );
   }
+
+  (ReaderLayout, ComicReadingDirection, bool, bool) get _paging =>
+      (_layout, _direction, _usesSpreads, _usesSpreads && _coverAlone);
 
   bool get _usesSpreads => _doublePage && _layout != ReaderLayout.continuous;
 
@@ -1184,10 +1336,15 @@ F  专注模式    Esc  恢复工具栏
                         onPressed: _openTools,
                         icon: const Icon(CupertinoIcons.slider_horizontal_3),
                       ),
+                      IconButton(
+                        tooltip: '查看整页',
+                        onPressed: _viewFullPage,
+                        icon: const Icon(CupertinoIcons.viewfinder),
+                      ),
                       PopupMenuButton<String>(
                         tooltip: '阅读布局',
                         icon: const Icon(CupertinoIcons.book),
-                        onSelected: (value) => setState(() {
+                        onSelected: (value) => _changeDisplay(() {
                           switch (value) {
                             case 'horizontal':
                               _layout = ReaderLayout.horizontal;
@@ -1202,10 +1359,7 @@ F  专注模式    Esc  恢复工具栏
                             case 'single':
                               _doublePage = false;
                             case 'double':
-                              _currentPageIsWide = false;
-                              _splitHalf = 0;
                               _doublePage = true;
-                              _page = _spreadStart(_page);
                             case 'cover':
                               _coverAlone = !_coverAlone;
                             case 'pairPrevious':
@@ -1214,15 +1368,9 @@ F  专注模式    Esc  恢复工具栏
                               _shiftPair(1);
                             case 'swapSplit':
                               _swapSplitHalves = !_swapSplitHalves;
-                              _splitHalf = 0;
                             case 'split':
                               _splitWidePages = !_splitWidePages;
-                              _currentPageIsWide = false;
-                              _splitHalf = 0;
                           }
-                          _resetPageController();
-                          _savePreferences();
-                          _pageCache.focus(_pagesFor(_page));
                         }),
                         itemBuilder: (context) => [
                           CNCheckedMenuItem(
@@ -1292,12 +1440,7 @@ F  专注模式    Esc  恢复工具栏
                       PopupMenuButton<ReaderFit>(
                         tooltip: '页面适配',
                         initialValue: _fit,
-                        onSelected: (fit) => setState(() {
-                          _fit = fit;
-                          _savePreferences();
-                          _transform.value = Matrix4.identity();
-                          _zoomScale = 1;
-                        }),
+                        onSelected: (fit) => _changeDisplay(() => _fit = fit),
                         itemBuilder: (context) => [
                           for (final entry in const {
                             ReaderFit.page: '适合整页',
@@ -1427,11 +1570,17 @@ F  专注模式    Esc  恢复工具栏
                             if (_layout == ReaderLayout.continuous) {
                               return NotificationListener<ScrollNotification>(
                                 onNotification: (notification) {
+                                  if (notification is ScrollStartNotification &&
+                                      notification.dragDetails != null) {
+                                    _forgetAnchor();
+                                  }
                                   if (notification
-                                      is ScrollUpdateNotification) {
+                                          is ScrollUpdateNotification &&
+                                      !_restoringScroll &&
+                                      _pendingAnchor == null) {
                                     WidgetsBinding.instance
                                         .addPostFrameCallback((_) {
-                                          _updateContinuousPage(context);
+                                          _updateContinuousPage();
                                         });
                                   }
                                   return false;
@@ -1440,9 +1589,7 @@ F  专注模式    Esc  恢复工具栏
                               );
                             }
                             return PageView.builder(
-                              key: ValueKey(
-                                '$_layout-$_direction-$_doublePage',
-                              ),
+                              key: ValueKey(_paging),
                               controller: _pageController,
                               // The viewport handles trackpad gestures once at their end.
                               scrollBehavior: const MaterialScrollBehavior()
@@ -1468,8 +1615,11 @@ F  专注模式    Esc  恢复工具栏
                                       (_splitWidePages && _currentPageIsWide)
                                   ? const NeverScrollableScrollPhysics()
                                   : null,
-                              onPageChanged: (position) =>
-                                  _setPage(_pageAtPosition(position)),
+                              onPageChanged: (position) {
+                                if (position != _positionForPage(_page)) {
+                                  _setPage(_pageAtPosition(position));
+                                }
+                              },
                               itemBuilder: (context, position) {
                                 final pages = _pagesFor(
                                   _pageAtPosition(position),
@@ -1534,7 +1684,7 @@ F  专注模式    Esc  恢复工具栏
                         onChanged: (page) => setState(() => _scrubPage = page),
                         onChangeEnd: (page) {
                           setState(() => _scrubPage = null);
-                          _setPage(_spreadStart(page));
+                          _setPage(page);
                         },
                       ),
                   ],
@@ -1573,6 +1723,55 @@ F  专注模式    Esc  恢复工具栏
           AnnotationKind.bookmark => '页面书签',
         };
 
+  Future<void> _viewFullPage() async {
+    final page = _layout == ReaderLayout.continuous
+        ? _capturePosition()?.page ?? _page
+        : _page;
+    final bytes = _bytesForPage(page);
+    final width = _cacheWidth(context) ~/ _pagesFor(page).length;
+    await showDialog<void>(
+      context: context,
+      // Keep the original viewport and its draft mounted behind the preview.
+      builder: (context) => Dialog(
+        key: const ValueKey('reader-full-page-preview'),
+        insetPadding: const EdgeInsets.all(24),
+        child: Column(
+          children: [
+            Align(
+              alignment: Alignment.centerRight,
+              child: IconButton(
+                tooltip: '关闭整页预览',
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close),
+              ),
+            ),
+            Expanded(
+              child: Center(
+                child: FutureBuilder<Uint8List>(
+                  future: bytes,
+                  builder: (_, snapshot) {
+                    if (snapshot.hasError) {
+                      return Text(_pageError(snapshot.error));
+                    }
+                    if (!snapshot.hasData) {
+                      return const CircularProgressIndicator();
+                    }
+                    return Image.memory(
+                      snapshot.data!,
+                      cacheWidth: width,
+                      fit: BoxFit.contain,
+                      filterQuality: FilterQuality.medium,
+                    );
+                  },
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   bool _annotationMatchesPage(Annotation annotation, int pageIndex) {
     // The app scopes annotations by document before opening the reader. A
     // reopened replica may have a different runtime document ID, so the
@@ -1582,40 +1781,6 @@ F  专注模式    Esc  恢复工具栏
   }
 
   PageId _pageIdAt(int pageIndex) => widget.document.pageAt(pageIndex).id;
-
-  Future<void> _ensureContinuousPageVisible(BuildContext pageContext) =>
-      Scrollable.ensureVisible(
-        pageContext,
-        alignment: .04,
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOut,
-      );
-
-  Future<void> _jumpContinuousToPage(int page, int previousPage) async {
-    final direction = page < previousPage ? -1 : 1;
-    for (var attempt = 0; attempt <= widget.document.pages.length; attempt++) {
-      if (!mounted || !_continuousController.hasClients) return;
-      final targetContext = _continuousPageKeys[page].currentContext;
-      if (targetContext != null) {
-        await _ensureContinuousPageVisible(targetContext);
-        return;
-      }
-      final position = _continuousController.position;
-      final target =
-          (_continuousController.offset +
-                  direction * position.viewportDimension * .8)
-              .clamp(position.minScrollExtent, position.maxScrollExtent)
-              .toDouble();
-      if (target != _continuousController.offset) {
-        await _continuousController.animateTo(
-          target,
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOut,
-        );
-      }
-      await WidgetsBinding.instance.endOfFrame;
-    }
-  }
 
   Future<void> _revealSourceRegion() async {
     if (_sourceRegionKey.currentContext case final target? when mounted) {
@@ -1714,28 +1879,16 @@ F  专注模式    Esc  恢复工具栏
         : '${first + 1}-${last + 1} / ${widget.document.pages.length}';
   }
 
-  void _updateContinuousPage(BuildContext context) {
-    if (!mounted || _layout != ReaderLayout.continuous) return;
-    final viewport = context.findRenderObject();
-    if (viewport is! RenderBox || !viewport.hasSize) return;
-    final centerY = viewport
-        .localToGlobal(Offset(0, viewport.size.height / 2))
-        .dy;
-    var closestPage = _page;
-    var closestDistance = double.infinity;
-    for (var index = 0; index < _continuousPageKeys.length; index++) {
-      final child = _continuousPageKeys[index].currentContext
-          ?.findRenderObject();
-      if (child is! RenderBox || !child.hasSize) continue;
-      final childCenter = child
-          .localToGlobal(Offset(0, child.size.height / 2))
-          .dy;
-      final distance = (childCenter - centerY).abs();
-      if (distance < closestDistance) {
-        closestDistance = distance;
-        closestPage = index;
-      }
-    }
+  void _updateContinuousPage() {
+    if (!mounted ||
+        _layout != ReaderLayout.continuous ||
+        _pendingAnchor != null ||
+        _heldAnchor != null)
+      return;
+    final center = _viewportCenter;
+    if (center == null) return;
+    final closestPage = _closestContinuousPage(center);
+    _lastAnchor = _capturePosition();
     if (closestPage == _page) return;
     final backwards = closestPage < _page;
     setState(() {
@@ -1812,6 +1965,13 @@ F  专注模式    Esc  恢复工具栏
     return halfIsLeft ? 0 : .5;
   }
 
+  int _halfFor(double originalX) {
+    if ((originalX - .5).abs() < 1e-6) return _splitHalf;
+    final firstIsLeft =
+        (_direction == ComicReadingDirection.leftToRight) != _swapSplitHalves;
+    return (originalX < .5) == firstIsLeft ? 0 : 1;
+  }
+
   void _onPageWidthDetected(int page, bool isWide) {
     if (!mounted || page != _page || _layout == ReaderLayout.continuous) return;
     final source = widget.sourceAnnotation;
@@ -1823,13 +1983,12 @@ F  专注模式    Esc  恢复工具栏
       if (sourcePage) _sourcePageWidthKnown = true;
       if (!isWide) _splitHalf = 0;
       if (source case final source?
-          when isWide && firstSourceDetection && source.region != null) {
-        final sourceIsLeft =
-            (source.region!.left + source.region!.right) / 2 < .5;
-        final firstIsLeft =
-            (_direction == ComicReadingDirection.leftToRight) !=
-            _swapSplitHalves;
-        _splitHalf = sourceIsLeft == firstIsLeft ? 0 : 1;
+          when isWide &&
+              firstSourceDetection &&
+              source.region != null &&
+              _pendingAnchor == null &&
+              _heldAnchor == null) {
+        _splitHalf = _halfFor((source.region!.left + source.region!.right) / 2);
       }
     });
   }
@@ -1841,6 +2000,7 @@ F  专注模式    Esc  恢复工具栏
         pageCount == 1 &&
         _layout != ReaderLayout.continuous) {
       return _SplitWidePageImage(
+        imageKey: _pagedImages.putIfAbsent(pageIndex, GlobalKey.new),
         bytes: bytes,
         cacheWidth: cacheWidth,
         fit: _fit.boxFit,
@@ -1848,22 +2008,32 @@ F  专注模式    Esc  恢复工具栏
         swapHalves: _swapSplitHalves,
         half: _splitHalf,
         onWideChanged: (isWide) => _onPageWidthDetected(pageIndex, isWide),
+        onPaintReady: _scheduleRestore,
       );
     }
     return Image.memory(
       bytes,
+      key: _pagedImages.putIfAbsent(pageIndex, GlobalKey.new),
       fit: _fit.boxFit,
+      excludeFromSemantics: true,
       cacheWidth: cacheWidth,
       filterQuality: FilterQuality.medium,
+      frameBuilder: _onImageFrame,
     );
+  }
+
+  Widget _onImageFrame(BuildContext _, Widget child, int? frame, bool __) {
+    if (frame != null) _scheduleRestore();
+    return child;
   }
 
   Widget _continuousPages(Map<int, List<NormalizedRect>> pageRegions) {
     final physics = _zoomScale > 1.01
         ? const NeverScrollableScrollPhysics()
         : null;
-    if (!_sourceCentered) {
+    if (!_sourceCentered && _continuousOrigin == 0) {
       return ListView.builder(
+        key: const ValueKey(0),
         controller: _continuousController,
         physics: physics,
         itemCount: widget.document.pageCount,
@@ -1874,6 +2044,7 @@ F  专注模式    Esc  恢复工具栏
     // so resolving a long page does not move the requested source out of view.
     final origin = _continuousOrigin;
     return CustomScrollView(
+      key: ValueKey(origin),
       controller: _continuousController,
       physics: physics,
       scrollCacheExtent: const ScrollCacheExtent.pixels(0),
@@ -1900,23 +2071,20 @@ F  专注模式    Esc  恢复工具栏
   Widget _continuousItem(
     int index,
     Map<int, List<NormalizedRect>> pageRegions,
-  ) => KeyedSubtree(
-    key: _continuousPageKeys[index],
-    child: FutureBuilder<Uint8List>(
-      future: _bytesForPage(index),
-      builder: (context, snapshot) {
-        if (!snapshot.hasData)
-          return SizedBox(
-            height: 240,
-            child: Center(
-              child: snapshot.hasError
-                  ? Text(_pageError(snapshot.error))
-                  : const CircularProgressIndicator(),
-            ),
-          );
-        return _continuousPage(index, snapshot.data!, pageRegions);
-      },
-    ),
+  ) => FutureBuilder<Uint8List>(
+    future: _bytesForPage(index),
+    builder: (context, snapshot) {
+      if (!snapshot.hasData)
+        return SizedBox(
+          height: 240,
+          child: Center(
+            child: snapshot.hasError
+                ? Text(_pageError(snapshot.error))
+                : const CircularProgressIndicator(),
+          ),
+        );
+      return _continuousPage(index, snapshot.data!, pageRegions);
+    },
   );
 
   Widget _continuousPage(
@@ -1932,10 +2100,13 @@ F  专注模式    Esc  恢复工具栏
           children: [
             Image.memory(
               bytes,
+              key: _continuousImages.putIfAbsent(page, GlobalKey.new),
               fit: BoxFit.fitWidth,
+              excludeFromSemantics: true,
               width: double.infinity,
               cacheWidth: _cacheWidth(context),
               filterQuality: FilterQuality.medium,
+              frameBuilder: _onImageFrame,
             ),
             Positioned.fill(
               child: AnnotationCanvas(
@@ -1987,8 +2158,87 @@ enum ReaderLayout { horizontal, vertical, continuous }
 
 enum ComicReadingDirection { leftToRight, rightToLeft }
 
+typedef _ReaderAnchor = ({int page, PageId id, Offset point});
+
+class _ReaderImageGeometry {
+  const _ReaderImageGeometry(this.box, this.source, this.destination);
+
+  final RenderBox box;
+  final Rect source;
+  final Rect destination;
+
+  static _ReaderImageGeometry? from(BuildContext? context) {
+    final box = context?.findRenderObject();
+    if (box is! RenderBox ||
+        !box.attached ||
+        !box.hasSize ||
+        box.size.isEmpty) {
+      return null;
+    }
+    final painter = box is RenderCustomPaint ? box.painter : null;
+    if (painter is _SplitHalfPainter) {
+      return _ReaderImageGeometry(
+        box,
+        Rect.fromLTWH(painter.half / 2, 0, .5, 1),
+        Offset.zero & box.size,
+      );
+    }
+    if (box is! RenderImage || box.image == null) return null;
+    final image = box.image!;
+    final size = Size(image.width / box.scale, image.height / box.scale);
+    final fitted = applyBoxFit(box.fit ?? BoxFit.scaleDown, size, box.size);
+    final alignment = box.alignment.resolve(box.textDirection);
+    final source = alignment.inscribe(fitted.source, Offset.zero & size);
+    return _ReaderImageGeometry(
+      box,
+      Rect.fromLTWH(
+        source.left / size.width,
+        source.top / size.height,
+        source.width / size.width,
+        source.height / size.height,
+      ),
+      alignment.inscribe(fitted.destination, Offset.zero & box.size),
+    );
+  }
+
+  Rect get globalBounds => Rect.fromPoints(
+    box.localToGlobal(destination.topLeft),
+    box.localToGlobal(destination.bottomRight),
+  );
+
+  Offset pointAt(Offset global) {
+    final local = box.globalToLocal(global);
+    return Offset(
+      source.left +
+          source.width *
+              ((local.dx - destination.left) / destination.width).clamp(
+                0.0,
+                1.0,
+              ),
+      source.top +
+          source.height *
+              ((local.dy - destination.top) / destination.height).clamp(
+                0.0,
+                1.0,
+              ),
+    );
+  }
+
+  Offset globalAt(Offset point) => box.localToGlobal(
+    Offset(
+      destination.left +
+          destination.width *
+              ((point.dx - source.left) / source.width).clamp(0.0, 1.0),
+      destination.top +
+          destination.height *
+              ((point.dy - source.top) / source.height).clamp(0.0, 1.0),
+    ),
+  );
+}
+
 class _SplitWidePageImage extends StatefulWidget {
   const _SplitWidePageImage({
+    required this.imageKey,
     required this.bytes,
     required this.cacheWidth,
     required this.fit,
@@ -1996,8 +2246,10 @@ class _SplitWidePageImage extends StatefulWidget {
     required this.half,
     required this.swapHalves,
     required this.onWideChanged,
+    required this.onPaintReady,
   });
 
+  final GlobalKey imageKey;
   final Uint8List bytes;
   final int cacheWidth;
   final BoxFit fit;
@@ -2005,6 +2257,7 @@ class _SplitWidePageImage extends StatefulWidget {
   final int half;
   final bool swapHalves;
   final ValueChanged<bool> onWideChanged;
+  final VoidCallback onPaintReady;
 
   @override
   State<_SplitWidePageImage> createState() => _SplitWidePageImageState();
@@ -2076,8 +2329,9 @@ class _SplitWidePageImageState extends State<_SplitWidePageImage> {
       }
       return const Center(child: CircularProgressIndicator());
     }
+    widget.onPaintReady();
     if (image.width <= image.height) {
-      return RawImage(image: image, fit: widget.fit);
+      return RawImage(key: widget.imageKey, image: image, fit: widget.fit);
     }
     return FittedBox(
       fit: widget.fit,
@@ -2085,6 +2339,7 @@ class _SplitWidePageImageState extends State<_SplitWidePageImage> {
         width: image.width / 2,
         height: image.height.toDouble(),
         child: CustomPaint(
+          key: widget.imageKey,
           painter: _SplitHalfPainter(
             image: image,
             half:

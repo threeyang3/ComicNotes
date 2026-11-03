@@ -379,6 +379,7 @@ void main() {
     await _setViewport(tester);
     ReaderPreferences? saved;
     final positions = <int>[];
+    final progress = <(int, bool)>[];
     await tester.pumpWidget(
       MaterialApp(
         home: ComicReaderScreen(
@@ -390,6 +391,8 @@ void main() {
           ),
           onPreferencesChanged: (value) => saved = value,
           onPageChanged: positions.add,
+          onProgressChanged: (page, completed) =>
+              progress.add((page, completed)),
         ),
       ),
     );
@@ -398,12 +401,14 @@ void main() {
     await _choose(tester, '双页配对后移一页');
     expect(find.text('3-4 / 8'), findsOneWidget);
     expect(positions.last, 2);
+    expect(progress, [(1, false)]);
     expect(saved!.coverAlone, isFalse);
     await tester.tap(find.byTooltip('下一页'));
     await tester.pumpAndSettle();
     expect(find.text('5-6 / 8'), findsOneWidget);
     await _choose(tester, '双页配对前移一页');
     expect(find.text('4-5 / 8'), findsOneWidget);
+    expect(progress, [(1, false), (4, false)]);
     expect(saved!.coverAlone, isTrue);
   });
 
