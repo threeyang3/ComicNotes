@@ -3,6 +3,8 @@ import '../features/discovery/bangumi_account.dart';
 import '../features/discovery/discovery_store.dart';
 import '../features/discovery/series_metadata.dart';
 import '../features/sources/remote_preparation_controller.dart';
+import '../features/offline/download_queue.dart';
+import '../features/offline/download_queue_store.dart';
 import '../features/backup/library_backup.dart';
 import '../features/covers/cover_cache.dart';
 import '../features/documents/local_document_factory.dart';
@@ -34,11 +36,13 @@ class AppDependencies {
     required this.accounts,
     required this.sources,
     required this.offline,
+    required this.downloadQueue,
     required this.preparations,
   });
 
   final RemotePreparationController preparations;
   final OfflineCoordinator offline;
+  final DownloadQueue downloadQueue;
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final String documentsDirectory;
@@ -110,6 +114,15 @@ Future<AppDependencies> openAppDependencies() async {
     openRawCancellable: opener.execute,
     covers: covers,
   );
+  final downloadQueue = DownloadQueue(
+    store: SqliteDownloadQueueStore(database),
+    offline: offline,
+    readingActivity: preparations,
+    isReading: () => preparations.isReading,
+    inspect: preparations.prepareForDownload,
+    accountActivity: accounts,
+    accountsRestoring: () => accounts.restoring,
+  )..recover();
   final discoveryStore = DiscoveryStore(database);
   final bangumiAccount = BangumiAccount(
     credentials: const KeychainCredentialStore(),
@@ -155,6 +168,7 @@ Future<AppDependencies> openAppDependencies() async {
     preparations: preparations,
     accounts: accounts,
     offline: offline,
+    downloadQueue: downloadQueue,
     sources: browsing,
     catalog: catalog,
     annotationStore: SqliteAnnotationStore(database),

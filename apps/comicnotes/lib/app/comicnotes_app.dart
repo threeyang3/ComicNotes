@@ -1,4 +1,5 @@
 import '../features/sources/remote_preparation_controller.dart';
+import '../features/offline/download_queue.dart';
 import '../features/documents/local_document_factory.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import '../features/sources/sources_controller.dart';
@@ -32,6 +33,7 @@ class ComicNotesApp extends StatefulWidget {
     this.accounts,
     this.sources,
     this.offline,
+    this.downloadQueue,
     this.preparations,
     this.appPreferences,
     this.readerPreferences,
@@ -49,6 +51,7 @@ class ComicNotesApp extends StatefulWidget {
   openVolumeDocument;
   final SourcesController? sources;
   final OfflineCoordinator? offline;
+  final DownloadQueue? downloadQueue;
   final RemotePreparationController? preparations;
   final AppPreferencesStore? appPreferences;
   final ReaderPreferencesStore? readerPreferences;
@@ -154,6 +157,7 @@ class _ComicNotesAppState extends State<ComicNotesApp> {
           openVolumeDocument: (id, token) => _open(id, cancellation: token),
           sources: widget.sources,
           offline: widget.offline,
+          downloadQueue: widget.downloadQueue,
           preparations: widget.preparations,
           appPreferences: _appPreferences,
           readerPreferences: _readerPreferences,

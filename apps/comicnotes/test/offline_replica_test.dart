@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
+import 'package:comicnotes/features/offline/download_queue.dart';
+import 'package:comicnotes/features/offline/download_queue_store.dart';
 import 'package:comicnotes/features/offline/offline_actions.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
@@ -14,6 +16,31 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'remote_fixture.dart';
+
+DownloadQueue queueForFixture(OfflineFixture fixture) => DownloadQueue(
+  store: SqliteDownloadQueueStore(fixture.db),
+  offline: fixture.coordinator,
+  readingActivity: const AlwaysStoppedAnimation(false),
+  isReading: () => false,
+  inspect: (_, _, _) async => fail('fixture is already inspected'),
+)..recover();
+
+Future<void> queuedState(
+  DownloadQueue queue,
+  DocumentId id,
+  DownloadQueueState state,
+) {
+  final reached = Completer<void>();
+  void check() {
+    if (queue.itemFor(id)?.state != state) return;
+    queue.removeListener(check);
+    reached.complete();
+  }
+
+  queue.addListener(check);
+  check();
+  return reached.future;
+}
 
 class ControlledRemote extends RemoteFixture {
   ControlledRemote(super.bytes);
@@ -285,6 +312,8 @@ void main() {
     tester,
   ) async {
     final identity = f.identity();
+    final queue = queueForFixture(f);
+    addTearDown(queue.dispose);
     await tester.pumpWidget(
       MaterialApp(
         theme: CNTheme.light(),
@@ -293,6 +322,7 @@ void main() {
             width: 300,
             child: OfflineActions(
               coordinator: f.coordinator,
+              queue: queue,
               documentId: f.entry.document.id,
               compact: true,
             ),
@@ -300,10 +330,23 @@ void main() {
         ),
       ),
     );
-    expect(find.text('下载到此设备'), findsOneWidget);
+    expect(find.text('加入队列'), findsOneWidget);
+    await tester.tap(find.text('加入队列'));
+    await tester.pumpAndSettle();
+    expect(f.coordinator.active, isNull);
+    expect(
+      queue.itemFor(f.entry.document.id)?.state,
+      DownloadQueueState.waiting,
+    );
+    expect(find.text('开始队列'), findsOneWidget);
     await tester.runAsync(() async {
-      await tester.tap(find.text('下载到此设备'));
-      await f.coordinator.download(f.entry.document.id);
+      final completed = queuedState(
+        queue,
+        f.entry.document.id,
+        DownloadQueueState.completed,
+      );
+      queue.start();
+      await completed.timeout(const Duration(seconds: 8));
     });
     await tester.pumpAndSettle();
     expect(

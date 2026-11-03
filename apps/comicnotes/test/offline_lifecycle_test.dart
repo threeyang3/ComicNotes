@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/offline/download_queue.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -10,7 +11,8 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
-import 'offline_replica_test.dart' show OfflineFixture;
+import 'offline_replica_test.dart'
+    show OfflineFixture, queueForFixture, queuedState;
 import 'remote_fixture.dart';
 import 'source_ui_test.dart' show pumpReal;
 
@@ -319,10 +321,14 @@ void main() {
         describeSources: () => [],
       );
       Future<ComicDocument>? opening;
+      final firstQueue = queueForFixture(f);
+      addTearDown(firstQueue.dispose);
+      var queue = firstQueue;
       Widget app() => ComicNotesApp(
         catalog: f.catalog,
         sources: sources,
         offline: f.coordinator,
+        downloadQueue: queue,
         annotationStore: SqliteAnnotationStore(f.db),
         openDocument: (_) => opening = f.open(),
       );
@@ -339,8 +345,12 @@ void main() {
           await release.future;
         }
       };
-      await tester.tap(find.text('下载到此设备'));
-      final pending = f.download();
+      final id = f.entry.document.id;
+      await tester.tap(find.text('加入队列'));
+      await tester.pumpAndSettle();
+      expect(queue.itemFor(id)?.state, DownloadQueueState.waiting);
+      expect(f.coordinator.active, isNull);
+      await tester.tap(find.text('开始队列'));
       await driveWork(tester, entered.future);
       await tester.pump();
       await tester.pageBack();
@@ -352,21 +362,39 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Series'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('取消下载'));
+      final pending = queuedState(queue, id, DownloadQueueState.cancelled);
+      await tester.tap(find.text('取消当前下载'));
       release.complete();
       await driveWork(tester, pending);
       await tester.pumpAndSettle();
       expect(find.text('已取消'), findsOneWidget);
       f.files.fault = 'write';
-      await tester.tap(find.text('从头重试'));
-      final failed = f.download();
+      final failed = queuedState(queue, id, DownloadQueueState.needsAttention);
+      await tester.tap(find.text('重试'));
       await driveWork(tester, failed);
       await tester.pumpAndSettle();
-      expect(find.textContaining('下载失败'), findsOneWidget);
+      expect(find.textContaining('待处理'), findsOneWidget);
+      expect(queue.running, isFalse, reason: 'disk full stops dispatch');
       f.files.fault = '';
-      await tester.tap(find.text('从头重试'));
-      final complete = f.download();
+      final complete = queuedState(queue, id, DownloadQueueState.completed);
+      await tester.tap(find.text('重试'));
+      await tester.pumpAndSettle();
+      expect(queue.itemFor(id)?.state, DownloadQueueState.waiting);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('已下载'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('队列'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('继续队列'));
       await driveWork(tester, complete);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('下载完成'), findsOneWidget);
+      await tester.tap(find.text('全部'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('系列'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Series'));
       await tester.pumpAndSettle();
       expect(find.text('已下载 · 离线可读'), findsOneWidget);
       expect(find.byType(ComicReaderScreen), findsNothing);
@@ -379,6 +407,10 @@ void main() {
       f.db.dispose();
       f.openDb();
       await tester.runAsync(f.coordinator.recover);
+      queue = queueForFixture(f);
+      addTearDown(queue.dispose);
+      expect(queue.running, isFalse);
+      expect(queue.itemFor(id)?.state, DownloadQueueState.completed);
       sources = SourcesController(
         registry: f.registry,
         catalog: f.catalog,
@@ -389,8 +421,17 @@ void main() {
         describeSources: () => [],
       );
       await tester.pumpWidget(app());
+      await tester.tap(find.text('已下载'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('队列'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('清除已结束记录'));
+      await tester.pumpAndSettle();
+      expect(queue.items, isEmpty);
+      expect(f.coordinator.status(id)?.phase, OfflinePhase.completed);
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
+      await tester.tap(find.text('系列'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Series'));
       await tester.pumpAndSettle();
@@ -425,6 +466,7 @@ void main() {
       await driveWork(tester, deleted);
       await tester.pumpAndSettle();
       expect(f.store.latest(f.entry.document.id)!.phase, OfflinePhase.deleted);
+      expect(queue.items, isEmpty);
       expect(f.catalog.entries, hasLength(1));
       expect(
         SqliteAnnotationStore(

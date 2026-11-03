@@ -32,6 +32,10 @@ import '../covers/cover_cache.dart';
 import '../covers/comic_cover.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import '../offline/offline_actions.dart';
+import '../offline/batch_download_picker.dart';
+import '../offline/download_queue.dart';
+import '../offline/download_queue_panel.dart';
+import '../offline/download_queue_ui.dart';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -65,6 +69,7 @@ class LibraryScreen extends StatefulWidget {
     this.openVolumeDocument,
     this.sources,
     this.offline,
+    this.downloadQueue,
     this.preparations,
     this.onAccounts,
     this.appPreferences,
@@ -85,6 +90,7 @@ class LibraryScreen extends StatefulWidget {
   openVolumeDocument;
   final SourcesController? sources;
   final OfflineCoordinator? offline;
+  final DownloadQueue? downloadQueue;
   final RemotePreparationController? preparations;
 
   @override
@@ -138,7 +144,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             : () => showBackupPanel(
                 context,
                 LibraryBackup(p.dirname(widget.documentsDirectory!)),
-                () => widget.offline?.active != null,
+                _downloadBusy,
               ),
         onNotes: () async {
           if (await _returnToLibrary('笔记') && mounted) {
@@ -154,6 +160,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _opening = false;
   bool _listView = false;
   bool _singleBooks = false;
+  bool _showDownloadQueue = false;
   _LibrarySort _sort = _LibrarySort.recentRead;
   _VolumeSort _volumeSort = _VolumeSort.numberAscending;
   double _coverWidth = 160;
@@ -242,6 +249,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
   LibraryStorage get _storage =>
       LibraryStorage(_catalog.entries, offline: widget.offline);
   bool get _storageShelf => _filter == '已下载' || _filter == '本地导入';
+  bool _downloadBusy() {
+    final queue = widget.downloadQueue;
+    return widget.offline?.active != null ||
+        queue?.active != null ||
+        (queue != null &&
+            queue.running &&
+            queue.items.any(
+              (item) => item.state == DownloadQueueState.waiting,
+            ));
+  }
 
   @override
   void dispose() {
@@ -454,14 +471,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   onSources: widget.sources == null
                       ? null
                       : () => _selectSection('网盘来源'),
-                  onAccounts: widget.onAccounts,
-                  onBackup: widget.documentsDirectory == null
-                      ? null
-                      : () => showBackupPanel(
-                          context,
-                          LibraryBackup(p.dirname(widget.documentsDirectory!)),
-                          () => widget.offline?.active != null,
-                        ),
                   onAdd: _addPublication,
                   onImport: _importCbz,
                   shelves: _catalog.shelves,
@@ -498,7 +507,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 LibraryBackup(
                                   p.dirname(widget.documentsDirectory!),
                                 ),
-                                () => widget.offline?.active != null,
+                                _downloadBusy,
                               ),
                         onNotes: () => _selectSection('笔记'),
                       )
@@ -577,124 +586,156 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     : Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          _LibraryHeader(
-                            readingFilter: _readingFilter,
-                            onReadingFilter: (value) =>
-                                setState(() => _readingFilter = value),
-                            onAllTags: _filter.startsWith('tag:')
-                                ? () => _selectSection('题材标签')
-                                : null,
-                            title:
-                                selectedShelf?.title ??
-                                (_filter.startsWith('tag:')
-                                    ? _filter.substring(4)
-                                    : _filter),
-                            onBatch: () async {
-                              await Navigator.of(context).push<bool>(
-                                MaterialPageRoute(
-                                  builder: (_) => ShelfBatchScreen(
-                                    catalog: _catalog,
-                                    entries: entries,
-                                    singleBooks: _singleBooks,
-                                    currentShelf: selectedShelf,
-                                  ),
+                          if (_filter == '已下载' && widget.downloadQueue != null)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(24, 16, 24, 4),
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: CupertinoSlidingSegmentedControl<bool>(
+                                  groupValue: _showDownloadQueue,
+                                  children: const {
+                                    false: Text('已在本机'),
+                                    true: Text('队列'),
+                                  },
+                                  onValueChanged: (value) {
+                                    if (value != null) {
+                                      setState(
+                                        () => _showDownloadQueue = value,
+                                      );
+                                    }
+                                  },
                                 ),
-                              );
-                              if (mounted) setState(() {});
-                            },
-                            count: _singleBooks
-                                ? entries.length
-                                : visibleSeries.length,
-                            singleBooks: _singleBooks,
-                            onToggleUnit: () =>
-                                setState(() => _singleBooks = !_singleBooks),
-                            listView: _listView,
-                            sort: _sort,
-                            coverWidth: _coverWidth,
-                            onToggleView: () =>
-                                setState(() => _listView = !_listView),
-                            onSort: (value) => setState(() => _sort = value),
-                            onCoverWidth: (value) =>
-                                setState(() => _coverWidth = value),
-                            onAdd: _addPublication,
-                            onImport: _importCbz,
-                          ),
-                          if (_opening)
-                            const Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: 24,
-                                vertical: 6,
-                              ),
-                              child: Text(
-                                '正在准备漫画，请稍候…',
-                                style: TextStyle(fontSize: 13),
                               ),
                             ),
-                          Expanded(
-                            child: entries.isEmpty
-                                ? _EmptyLibrary(
-                                    storageScope: _storageShelf
-                                        ? _filter
-                                        : null,
-                                    wantToRead: _filter == '欲读清单',
-                                    readingFilter: _readingFilter,
-                                    onAll: () => _selectSection('全部'),
-                                    filtered: _filter != '全部',
-                                    onAdd: _addPublication,
-                                    onImport: _importCbz,
-                                  )
-                                : _singleBooks
-                                ? SingleBookView(
-                                    wantToRead: _catalog.wantToReadSeriesIds,
-                                    onToggleWantToRead: (entry) =>
-                                        _toggleWantToRead(entry.series.id),
-                                    downloaded: storage.downloaded,
-                                    imported: storage.imported,
-                                    onRemoveDownload: widget.offline == null
-                                        ? null
-                                        : _removeDownload,
-                                    onRemoveLocal: _localRemoval == null
-                                        ? null
-                                        : _removeLocal,
-                                    entries: entries,
-                                    listView: _listView,
-                                    coverWidth: _coverWidth,
-                                    covers: _covers,
-                                    onRead: _openEntry,
-                                    onShelves: _editBookShelves,
-                                    onDetails: (entry) => _showSeries(
-                                      _catalog.seriesSummaries.firstWhere(
-                                        (s) => s.series.id == entry.series.id,
-                                      ),
+                          if (_filter == '已下载' &&
+                              _showDownloadQueue &&
+                              widget.downloadQueue != null)
+                            Expanded(
+                              child: DownloadQueuePanel(
+                                queue: widget.downloadQueue!,
+                                catalog: _catalog,
+                              ),
+                            )
+                          else ...[
+                            _LibraryHeader(
+                              readingFilter: _readingFilter,
+                              onReadingFilter: (value) =>
+                                  setState(() => _readingFilter = value),
+                              onAllTags: _filter.startsWith('tag:')
+                                  ? () => _selectSection('题材标签')
+                                  : null,
+                              title:
+                                  selectedShelf?.title ??
+                                  (_filter.startsWith('tag:')
+                                      ? _filter.substring(4)
+                                      : _filter),
+                              onBatch: () async {
+                                await Navigator.of(context).push<bool>(
+                                  MaterialPageRoute(
+                                    builder: (_) => ShelfBatchScreen(
+                                      catalog: _catalog,
+                                      entries: entries,
+                                      singleBooks: _singleBooks,
+                                      currentShelf: selectedShelf,
                                     ),
-                                  )
-                                : _listView
-                                ? _PublicationList(
-                                    wantToRead: _catalog.wantToReadSeriesIds,
-                                    onToggleWantToRead: (summary) =>
-                                        _toggleWantToRead(summary.series.id),
-                                    series: visibleSeries,
-                                    covers: _covers,
-                                    onOpen: _showSeries,
-                                    onRead: (summary) => _openEntry(
-                                      summary.lastRead ??
-                                          firstSeriesEntry(summary),
-                                    ),
-                                  )
-                                : _PublicationGrid(
-                                    wantToRead: _catalog.wantToReadSeriesIds,
-                                    onToggleWantToRead: (summary) =>
-                                        _toggleWantToRead(summary.series.id),
-                                    coverWidth: _coverWidth,
-                                    onRead: (summary) => _openEntry(
-                                      summary.lastRead ??
-                                          firstSeriesEntry(summary),
-                                    ),
-                                    series: visibleSeries,
-                                    covers: _covers,
-                                    onOpen: _showSeries,
                                   ),
-                          ),
+                                );
+                                if (mounted) setState(() {});
+                              },
+                              count: _singleBooks
+                                  ? entries.length
+                                  : visibleSeries.length,
+                              singleBooks: _singleBooks,
+                              onToggleUnit: () =>
+                                  setState(() => _singleBooks = !_singleBooks),
+                              listView: _listView,
+                              sort: _sort,
+                              coverWidth: _coverWidth,
+                              onToggleView: () =>
+                                  setState(() => _listView = !_listView),
+                              onSort: (value) => setState(() => _sort = value),
+                              onCoverWidth: (value) =>
+                                  setState(() => _coverWidth = value),
+                              onAdd: _addPublication,
+                              onImport: _importCbz,
+                            ),
+                            if (_opening)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: 24,
+                                  vertical: 6,
+                                ),
+                                child: Text(
+                                  '正在准备漫画，请稍候…',
+                                  style: TextStyle(fontSize: 13),
+                                ),
+                              ),
+                            Expanded(
+                              child: entries.isEmpty
+                                  ? _EmptyLibrary(
+                                      storageScope: _storageShelf
+                                          ? _filter
+                                          : null,
+                                      wantToRead: _filter == '欲读清单',
+                                      readingFilter: _readingFilter,
+                                      onAll: () => _selectSection('全部'),
+                                      filtered: _filter != '全部',
+                                      onAdd: _addPublication,
+                                      onImport: _importCbz,
+                                    )
+                                  : _singleBooks
+                                  ? SingleBookView(
+                                      wantToRead: _catalog.wantToReadSeriesIds,
+                                      onToggleWantToRead: (entry) =>
+                                          _toggleWantToRead(entry.series.id),
+                                      downloaded: storage.downloaded,
+                                      imported: storage.imported,
+                                      onRemoveDownload: widget.offline == null
+                                          ? null
+                                          : _removeDownload,
+                                      onRemoveLocal: _localRemoval == null
+                                          ? null
+                                          : _removeLocal,
+                                      entries: entries,
+                                      listView: _listView,
+                                      coverWidth: _coverWidth,
+                                      covers: _covers,
+                                      onRead: _openEntry,
+                                      onShelves: _editBookShelves,
+                                      onDetails: (entry) => _showSeries(
+                                        _catalog.seriesSummaries.firstWhere(
+                                          (s) => s.series.id == entry.series.id,
+                                        ),
+                                      ),
+                                    )
+                                  : _listView
+                                  ? _PublicationList(
+                                      wantToRead: _catalog.wantToReadSeriesIds,
+                                      onToggleWantToRead: (summary) =>
+                                          _toggleWantToRead(summary.series.id),
+                                      series: visibleSeries,
+                                      covers: _covers,
+                                      onOpen: _showSeries,
+                                      onRead: (summary) => _openEntry(
+                                        summary.lastRead ??
+                                            firstSeriesEntry(summary),
+                                      ),
+                                    )
+                                  : _PublicationGrid(
+                                      wantToRead: _catalog.wantToReadSeriesIds,
+                                      onToggleWantToRead: (summary) =>
+                                          _toggleWantToRead(summary.series.id),
+                                      coverWidth: _coverWidth,
+                                      onRead: (summary) => _openEntry(
+                                        summary.lastRead ??
+                                            firstSeriesEntry(summary),
+                                      ),
+                                      series: visibleSeries,
+                                      covers: _covers,
+                                      onOpen: _showSeries,
+                                    ),
+                            ),
+                          ],
                         ],
                       ),
               ),
@@ -891,6 +932,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     },
                     covers: _covers,
                     offline: widget.offline,
+                    downloadQueue: widget.downloadQueue,
                     onOpen: (entry) => Navigator.of(context).pop(entry),
                     onContinue: currentSummary.lastRead == null
                         ? null
@@ -1263,8 +1305,6 @@ class _LibraryRail extends StatelessWidget {
   const _LibraryRail({
     required this.width,
     this.onSources,
-    this.onAccounts,
-    this.onBackup,
     required this.selected,
     required this.onSelected,
     required this.onAdd,
@@ -1277,7 +1317,7 @@ class _LibraryRail extends StatelessWidget {
   });
 
   final double width;
-  final VoidCallback? onSources, onAccounts, onBackup;
+  final VoidCallback? onSources;
   final String selected;
   final ValueChanged<String> onSelected;
   final VoidCallback onAdd;
@@ -1410,22 +1450,6 @@ class _LibraryRail extends StatelessWidget {
             selected: selected == '设置',
             onTap: () => onSelected('设置'),
           ),
-          if (onBackup != null)
-            CNSidebarItem(
-              label: '备份与恢复',
-              icon: CupertinoIcons.arrow_clockwise,
-              selected: false,
-              onTap: onBackup!,
-            ),
-          if (onAccounts != null) ...[
-            const SizedBox(height: 12),
-            CNSidebarItem(
-              label: '来源账号',
-              icon: CupertinoIcons.person_crop_circle,
-              selected: false,
-              onTap: onAccounts!,
-            ),
-          ],
         ],
       ),
     );
@@ -1975,6 +1999,7 @@ class _SeriesDetailScreen extends StatelessWidget {
   final AppPreferencesStore appPreferences;
   final CoverCache? covers;
   final OfflineCoordinator? offline;
+  final DownloadQueue? downloadQueue;
   const _SeriesDetailScreen({
     this.wantToRead = false,
     this.onToggleWantToRead,
@@ -1982,6 +2007,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     required this.appPreferences,
     this.covers,
     this.offline,
+    this.downloadQueue,
     required this.summary,
     required this.resourceOverview,
     required this.sort,
@@ -2033,6 +2059,26 @@ class _SeriesDetailScreen extends StatelessWidget {
         child: AppBar(
           backgroundColor: Colors.transparent,
           actions: [
+            if (downloadQueue != null &&
+                documents.any(
+                  (entry) => supportsQueuedDownload(entry.document.format),
+                ))
+              TextButton.icon(
+                onPressed: () => showBatchDownloadPicker(
+                  context,
+                  queue: downloadQueue!,
+                  entries: [...documents]
+                    ..sort(
+                      (a, b) => _compareSeriesVolumes(
+                        _VolumeSort.numberAscending,
+                        a,
+                        b,
+                      ),
+                    ),
+                ),
+                icon: const Icon(CupertinoIcons.cloud_download, size: 17),
+                label: const Text('批量下载'),
+              ),
             IconButton(
               tooltip: '编辑系列',
               onPressed: onEdit,
@@ -2133,6 +2179,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                             entry: entry,
                             covers: covers,
                             offline: offline,
+                            downloadQueue: downloadQueue,
                             onOpen: () => onOpen(entry),
                             onBookShelves: () => onBookShelves(entry),
                             onEdition: () => onEdition(entry),
@@ -2363,6 +2410,7 @@ class _SeriesVolumeRow extends StatelessWidget {
     required this.entry,
     this.covers,
     this.offline,
+    this.downloadQueue,
     required this.onOpen,
     required this.onBookShelves,
     required this.onEdition,
@@ -2375,6 +2423,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   final LibraryEntry entry;
   final CoverCache? covers;
   final OfflineCoordinator? offline;
+  final DownloadQueue? downloadQueue;
   final VoidCallback onOpen;
   final VoidCallback onBookShelves;
   final VoidCallback onEdition;
@@ -2497,11 +2546,13 @@ class _SeriesVolumeRow extends StatelessWidget {
                     ),
                   ),
                 if (offline != null &&
-                    !preparing &&
                     (!imported || onRemoveDownload != null)) ...[
                   const SizedBox(height: 4),
                   OfflineActions(
                     coordinator: offline!,
+                    queue: supportsQueuedDownload(entry.document.format)
+                        ? downloadQueue
+                        : null,
                     documentId: entry.document.id,
                     compact: true,
                   ),
