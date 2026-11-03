@@ -62,6 +62,9 @@ void main() {
     File(
       '${data.path}/reader-preferences.json',
     ).writeAsStringSync('{"series":{}}');
+    File(
+      '${data.path}/app-preferences.json',
+    ).writeAsStringSync('{"version":1,"theme":"dark","startupPage":"search"}');
     service = LibraryBackup(data.path);
   });
   tearDown(() {
@@ -95,6 +98,10 @@ void main() {
       expect(
         File('${data.path}/note-attachments/note/image.png').readAsStringSync(),
         'saved crop',
+      );
+      expect(
+        File('${data.path}/app-preferences.json').readAsStringSync(),
+        '{"version":1,"theme":"dark","startupPage":"search"}',
       );
       database = sqlite3.open('${data.path}/comicnotes.sqlite');
       expect(

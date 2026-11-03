@@ -67,7 +67,7 @@ void main() {
       final destinations = tester.widgetList<CNSidebarItem>(
         find.byType(CNSidebarItem),
       );
-      expect(destinations.first.label, '主页');
+      expect(destinations.take(2).map((item) => item.label), ['搜索', '主页']);
       expect(destinations.where((e) => e.selected).single.label, '主页');
       expect(
         destinations.map((e) => e.label),

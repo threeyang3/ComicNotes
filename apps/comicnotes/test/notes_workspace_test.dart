@@ -381,6 +381,22 @@ void main() {
       await tester.tap(find.text('标签管理…'));
       await tester.pumpAndSettle();
       await tester.enterText(
+        find.byKey(const ValueKey('note-tag-search')),
+        '人物',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1 个匹配标签'), findsOneWidget);
+      await tester.tap(find.widgetWithText(ActionChip, '人物表情（1）'));
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('manage-tags-from')))
+            .controller!
+            .text,
+        '人物表情',
+      );
+      await tester.tap(find.byTooltip('清除笔记标签搜索'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
         find.byKey(const ValueKey('manage-tags-from')),
         '表情，人物表情',
       );

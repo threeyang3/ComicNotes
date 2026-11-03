@@ -1,0 +1,535 @@
+import 'dart:async';
+
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../notes/note_editor.dart' show noteTitle;
+import 'global_search_controller.dart';
+
+export 'global_search_controller.dart';
+
+/// Metadata search only: opening this page never reads a comic or its images.
+List<LibraryEntry> searchLibraryEntries(
+  Iterable<LibraryEntry> entries,
+  String text, {
+  Map<String, Set<String>> tagsBySeries = const {},
+}) {
+  final query = text.trim().toLowerCase();
+  if (query.isEmpty) return const [];
+  final matches = <DocumentId, LibraryEntry>{};
+  for (final entry in entries) {
+    final fields = [
+      entry.series.title,
+      entry.series.originalTitle ?? '',
+      entry.series.author ?? '',
+      entry.publication.title,
+      entry.document.title ?? '',
+      entry.edition ?? '',
+      ...?tagsBySeries[entry.series.id.value],
+    ];
+    if (fields.any((value) => value.toLowerCase().contains(query))) {
+      matches.putIfAbsent(entry.document.id, () => entry);
+    }
+  }
+  return matches.values.toList()..sort((a, b) {
+    var comparison = a.series.title.toLowerCase().compareTo(
+      b.series.title.toLowerCase(),
+    );
+    if (comparison == 0) {
+      comparison = a.publication.sortOrder.compareTo(b.publication.sortOrder);
+    }
+    if (comparison == 0) {
+      comparison = a.publication.title.compareTo(b.publication.title);
+    }
+    return comparison == 0
+        ? a.document.id.value.compareTo(b.document.id.value)
+        : comparison;
+  });
+}
+
+class GlobalSearchPage extends StatefulWidget {
+  const GlobalSearchPage({
+    super.key,
+    required this.catalog,
+    required this.store,
+    required this.controller,
+    required this.onOpenBook,
+    required this.onOpenNote,
+    this.tagsBySeries = const {},
+  });
+
+  final LibraryCatalog catalog;
+  final AnnotationStore store;
+  final GlobalSearchController controller;
+  final Map<String, Set<String>> tagsBySeries;
+  final Future<void> Function(LibraryEntry) onOpenBook;
+  final Future<void> Function(Annotation) onOpenNote;
+
+  @override
+  State<GlobalSearchPage> createState() => _GlobalSearchPageState();
+}
+
+class _GlobalSearchPageState extends State<GlobalSearchPage> {
+  static const _pageSize = 30;
+  late final _scroll = ScrollController(
+    initialScrollOffset: widget.controller.scrollOffset,
+  );
+  Timer? _debounce;
+  Map<DocumentId, LibraryEntry> _entries = {};
+  List<LibraryEntry> _books = [];
+  List<Annotation> _notes = [];
+  int _noteCount = 0;
+  bool _searching = false;
+  String? _error;
+  String? _opening;
+  String _loadedQuery = '';
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_changed);
+    _scroll.addListener(_rememberPosition);
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant GlobalSearchPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_changed);
+      widget.controller.addListener(_changed);
+    }
+    _load();
+  }
+
+  void _rememberPosition() => widget.controller.scrollOffset = _scroll.offset;
+
+  void _changed() {
+    _debounce?.cancel();
+    if (_loadedQuery == widget.controller.query ||
+        widget.controller.query.isEmpty) {
+      _load();
+      return;
+    }
+    setState(() => _searching = true);
+    _debounce = Timer(const Duration(milliseconds: 160), _load);
+  }
+
+  void _load() {
+    _debounce?.cancel();
+    final query = widget.controller.query;
+    try {
+      final entries = {
+        for (final entry in widget.catalog.entries) entry.document.id: entry,
+      };
+      final books = searchLibraryEntries(
+        entries.values,
+        query,
+        tagsBySeries: widget.tagsBySeries,
+      );
+      // Only titles describing the source are OR-ed into the note query.
+      // An author-only book match must not turn every note into a text match.
+      final sourceMatches = entries.values
+          .where(
+            (entry) => [
+              entry.series.title,
+              entry.publication.title,
+            ].any((title) => title.toLowerCase().contains(query.toLowerCase())),
+          )
+          .map((entry) => entry.document.id)
+          .toSet();
+      AnnotationQuery noteQuery({int offset = 0}) => AnnotationQuery(
+        text: query,
+        sourceMatchDocumentIds: sourceMatches,
+        offset: offset,
+        limit: _pageSize,
+      );
+      final noteCount = query.isEmpty ? 0 : widget.store.count(noteQuery());
+      final lastPage = noteCount == 0 ? 0 : (noteCount - 1) ~/ _pageSize;
+      final page = widget.controller.notePage.clamp(0, lastPage);
+      final notes =
+          query.isEmpty ||
+              widget.controller.scope == GlobalSearchScope.library ||
+              noteCount == 0
+          ? <Annotation>[]
+          : widget.store.query(noteQuery(offset: page * _pageSize));
+      setState(() {
+        _entries = entries;
+        _books = books;
+        _notes = notes;
+        _noteCount = noteCount;
+        _loadedQuery = query;
+        _searching = false;
+        _error = null;
+      });
+      if (widget.controller.scrollOffset == 0 && _scroll.hasClients) {
+        _scroll.jumpTo(0);
+      }
+    } catch (_) {
+      setState(() {
+        _searching = false;
+        _error = '暂时无法搜索。请重试，或检查资料库是否可用。';
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    widget.controller.removeListener(_changed);
+    _scroll
+      ..removeListener(_rememberPosition)
+      ..dispose();
+    super.dispose();
+  }
+
+  Future<void> _open(String key, Future<void> Function() action) async {
+    if (_opening != null) return;
+    setState(() => _opening = key);
+    var opened = false;
+    try {
+      await action();
+      opened = true;
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = '未能打开所选内容，请检查来源后重试。');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _opening = null);
+        if (opened) _load();
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final palette = CNPalette.of(context);
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): controller.clear,
+      },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(32, 24, 24, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '搜索',
+                  style: Theme.of(context).textTheme.displaySmall!.copyWith(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 680),
+                  child: TextField(
+                    key: const ValueKey('global-search-field'),
+                    controller: controller.field,
+                    focusNode: controller.focusNode,
+                    autofocus: true,
+                    textInputAction: TextInputAction.search,
+                    onSubmitted: (_) => _load(),
+                    decoration: InputDecoration(
+                      hintText: '搜索书库与笔记',
+                      prefixIcon: const Icon(CupertinoIcons.search, size: 18),
+                      suffixIcon: controller.field.text.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: '清除搜索',
+                              onPressed: controller.clear,
+                              icon: const Icon(
+                                CupertinoIcons.xmark_circle_fill,
+                                size: 17,
+                              ),
+                            ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                CupertinoSlidingSegmentedControl<GlobalSearchScope>(
+                  groupValue: controller.scope,
+                  children: const {
+                    GlobalSearchScope.all: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 12),
+                      child: Text('全部'),
+                    ),
+                    GlobalSearchScope.library: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 12),
+                      child: Text('书库'),
+                    ),
+                    GlobalSearchScope.notes: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 12),
+                      child: Text('笔记'),
+                    ),
+                  },
+                  onValueChanged: (scope) {
+                    if (scope != null) controller.setScope(scope);
+                  },
+                ),
+              ],
+            ),
+          ),
+          Divider(height: 1, color: palette.separator),
+          if (_opening != null) const LinearProgressIndicator(minHeight: 2),
+          Expanded(child: _content()),
+        ],
+      ),
+    );
+  }
+
+  Widget _content() {
+    final controller = widget.controller;
+    if (_searching) {
+      return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+    }
+    if (_error case final error?) {
+      return _message(
+        CupertinoIcons.exclamationmark_circle,
+        error,
+        action: TextButton(onPressed: _load, child: const Text('重试')),
+      );
+    }
+    if (_loadedQuery.isEmpty) {
+      return _message(
+        CupertinoIcons.search,
+        '查找书库与笔记',
+        detail: '输入作品、卷册、作者、标签，或笔记中的文字。',
+      );
+    }
+    final showBooks = controller.scope != GlobalSearchScope.notes;
+    final showNotes = controller.scope != GlobalSearchScope.library;
+    if ((!showBooks || _books.isEmpty) && (!showNotes || _noteCount == 0)) {
+      return _message(
+        CupertinoIcons.search,
+        '没有找到匹配的内容',
+        detail: '试试其他关键词，或切换搜索范围。',
+      );
+    }
+    final bookPageCount = (_books.length / _pageSize).ceil().clamp(1, 1 << 30);
+    final bookPage = controller.bookPage.clamp(0, bookPageCount - 1);
+    final notePageCount = (_noteCount / _pageSize).ceil().clamp(1, 1 << 30);
+    final notePage = controller.notePage.clamp(0, notePageCount - 1);
+    return ListView(
+      key: const PageStorageKey('global-search-results'),
+      controller: _scroll,
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 28),
+      children: [
+        if (showBooks) ...[
+          _heading('书库', '${_books.length} 本漫画'),
+          if (_books.isEmpty) _groupEmpty('没有匹配的漫画'),
+          for (final entry in _books.skip(bookPage * _pageSize).take(_pageSize))
+            _book(entry),
+          if (bookPageCount > 1)
+            _pagination('漫画', bookPage, bookPageCount, controller.setBookPage),
+        ],
+        if (showBooks && showNotes) const SizedBox(height: 24),
+        if (showNotes) ...[
+          _heading('笔记', '$_noteCount 则笔记'),
+          if (_noteCount == 0) _groupEmpty('没有匹配的笔记'),
+          for (final note in _notes) _note(note),
+          if (notePageCount > 1)
+            _pagination('笔记', notePage, notePageCount, controller.setNotePage),
+        ],
+      ],
+    );
+  }
+
+  Widget _heading(String title, String count) => Padding(
+    padding: const EdgeInsets.fromLTRB(8, 16, 8, 10),
+    child: Row(
+      children: [
+        Text(title, style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(width: 12),
+        Text(count, style: Theme.of(context).textTheme.bodySmall),
+      ],
+    ),
+  );
+
+  Widget _groupEmpty(String text) => Padding(
+    padding: const EdgeInsets.all(12),
+    child: Text(text, style: Theme.of(context).textTheme.bodySmall),
+  );
+
+  Widget _book(LibraryEntry entry) => _row(
+    key: ValueKey('search-book-${entry.document.id.value}'),
+    icon: CupertinoIcons.book,
+    title: entry.series.title,
+    subtitle: [
+      entry.publication.title,
+      if (entry.edition != null) entry.edition!,
+      if (entry.series.author != null) entry.series.author!,
+    ].join(' · '),
+    onTap: _opening == null
+        ? () => _open(
+            'book:${entry.document.id.value}',
+            () => widget.onOpenBook(entry),
+          )
+        : null,
+  );
+
+  Widget _note(Annotation note) {
+    final entry = _entries[note.documentId];
+    final source = entry == null
+        ? '${note.source?.seriesTitle ?? '原作不可用'} · ${note.source?.publicationTitle ?? note.documentId.value}'
+        : '${entry.series.title} · ${entry.publication.title}';
+    return _row(
+      key: ValueKey('search-note-${note.id.value}'),
+      icon: switch (note.kind) {
+        AnnotationKind.region => CupertinoIcons.photo,
+        AnnotationKind.pageNote => CupertinoIcons.doc_text,
+        AnnotationKind.bookmark => CupertinoIcons.bookmark,
+      },
+      title: noteTitle(note),
+      subtitle:
+          '$source${note.pageIndex == null ? '' : ' · 第 ${note.pageIndex! + 1} 页'}${entry == null ? ' · 原作不可用' : ''}',
+      detail: note.title.trim().isNotEmpty && note.body.trim().isNotEmpty
+          ? note.body
+          : note.tags.join('、'),
+      onTap: _opening == null
+          ? () => _open('note:${note.id.value}', () => widget.onOpenNote(note))
+          : null,
+    );
+  }
+
+  Widget _row({
+    required Key key,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    String? detail,
+    required VoidCallback? onTap,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 2),
+    child: Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        key: key,
+        borderRadius: BorderRadius.circular(8),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Icon(
+                  icon,
+                  size: 22,
+                  color: CNPalette.of(context).textSecondary,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyLarge,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    if (detail != null && detail.trim().isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        detail,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.only(top: 3),
+                child: Icon(CupertinoIcons.chevron_right, size: 13),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _pagination(
+    String label,
+    int page,
+    int count,
+    ValueChanged<int> change,
+  ) => Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        IconButton(
+          tooltip: '上一页$label结果',
+          onPressed: page == 0 ? null : () => change(page - 1),
+          icon: const Icon(CupertinoIcons.chevron_left, size: 16),
+        ),
+        Text(
+          '${page + 1} / $count',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        IconButton(
+          tooltip: '下一页$label结果',
+          onPressed: page + 1 >= count ? null : () => change(page + 1),
+          icon: const Icon(CupertinoIcons.chevron_right, size: 16),
+        ),
+      ],
+    ),
+  );
+
+  Widget _message(
+    IconData icon,
+    String text, {
+    String? detail,
+    Widget? action,
+  }) => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 34, color: CNPalette.of(context).textTertiary),
+          const SizedBox(height: 16),
+          Text(
+            text,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          if (detail != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              detail,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+          if (action != null) ...[const SizedBox(height: 12), action],
+        ],
+      ),
+    ),
+  );
+}

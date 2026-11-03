@@ -239,6 +239,19 @@ class NotesGalleryState extends State<NotesGallery> {
   Future<bool> _discard() async =>
       await _editorKey.currentState?.confirmDiscard() ?? true;
   Future<bool> confirmLeave() => _discard();
+
+  Future<void> openAnnotation(AnnotationId id) async {
+    final note = widget.store
+        .query(AnnotationQuery(annotationIds: [id], limit: 1))
+        .firstOrNull;
+    if (note == null || !mounted) {
+      if (mounted) _message('这则笔记已不存在或已移入回收站');
+      return;
+    }
+    final width = (context.findRenderObject() as RenderBox?)?.size.width ?? 0;
+    await _select(_item(note), width >= 1050);
+  }
+
   void _message(String text) {
     ScaffoldMessenger.of(context)
       ..clearSnackBars()

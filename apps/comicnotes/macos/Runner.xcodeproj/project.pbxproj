@@ -21,6 +21,7 @@
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
+		F3C000000000000000000003 /* ManjianSettingsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C000000000000000000004; };
 		F3C000000000000000000001 /* ComicNotesKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C000000000000000000002; };
 		331C80D8294CF71000263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C80D7294CF71000263BE5 /* RunnerTests.swift */; };
 		335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */; };
@@ -63,6 +64,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F3C000000000000000000004 /* ManjianSettingsWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManjianSettingsWindow.swift; sourceTree = "<group>"; };
 		F3C000000000000000000002 /* ComicNotesKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicNotesKeychain.swift; sourceTree = "<group>"; };
 		0FDFC7E9957FAC80A166DB67 /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		13A674F86F5DA06A9B9F452D /* Pods_RunnerTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RunnerTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -193,6 +195,7 @@
 			children = (
 				33CC10F02044A3C60003C045 /* AppDelegate.swift */,
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
+				F3C000000000000000000004 /* ManjianSettingsWindow.swift */,
 				F3C000000000000000000002 /* ComicNotesKeychain.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
@@ -441,6 +444,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
+				F3C000000000000000000003 /* ManjianSettingsWindow.swift in Sources */,
 				F3C000000000000000000001 /* ComicNotesKeychain.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,

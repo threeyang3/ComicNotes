@@ -38,6 +38,7 @@ class MainFlutterWindow: NSWindow, ASWebAuthenticationPresentationContextProvidi
   func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { self }
   private var livePanel: ManjianLivePanel?
   private var noteEditor: ManjianNoteEditor?
+  private var settingsWindow: ManjianSettingsWindow?
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -45,6 +46,35 @@ class MainFlutterWindow: NSWindow, ASWebAuthenticationPresentationContextProvidi
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    let appearanceChannel = FlutterMethodChannel(name: "comicnotes/appearance", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    appearanceChannel.setMethodCallHandler { call, result in
+      guard call.method == "setTheme" else { result(FlutterMethodNotImplemented); return }
+      guard let theme = call.arguments as? String else {
+        result(FlutterError(code: "invalid_theme", message: "无效的外观设置", details: nil)); return
+      }
+      // Flutter's platform handler runs on the macOS main thread. This affects
+      // only Manjian, including native menus, sheets and embedded controls.
+      switch theme {
+      case "system": NSApp.appearance = nil
+      case "light": NSApp.appearance = NSAppearance(named: .aqua)
+      case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+      default:
+        result(FlutterError(code: "invalid_theme", message: "不支持的外观设置", details: nil)); return
+      }
+      result(nil)
+    }
+    let settingsChannel = FlutterMethodChannel(name: "comicnotes/settings", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    settingsWindow = ManjianSettingsWindow(channel: settingsChannel)
+    settingsChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { result(FlutterError(code: "unavailable", message: "Window unavailable", details: nil)); return }
+      let args = call.arguments as? [String: Any] ?? [:]
+      switch call.method {
+      case "show": self.settingsWindow?.show(args); result(true)
+      case "update": self.settingsWindow?.update(args); result(nil)
+      case "close": self.settingsWindow?.close(); result(nil)
+      default: result(FlutterMethodNotImplemented)
+      }
+    }
     let sourceLinksChannel = FlutterMethodChannel(name: "comicnotes/source-links", binaryMessenger: flutterViewController.engine.binaryMessenger)
     AppDelegate.sourceLinks.bind { url in sourceLinksChannel.invokeMethod("open", arguments: url) }
     sourceLinksChannel.setMethodCallHandler { call, result in

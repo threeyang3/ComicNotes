@@ -1,0 +1,280 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:comicnotes/features/reader/reader_preferences_store.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes/features/settings/native_settings.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('comicnotes/settings');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  late List<MethodCall> calls;
+  late Directory directory;
+  late AppPreferencesStore app;
+  late ReaderPreferencesStore reader;
+  NativeSettingsController? controller;
+
+  setUp(() {
+    calls = [];
+    directory = Directory.systemTemp.createTempSync('manjian-native-settings-');
+    app = AppPreferencesStore(file: File('${directory.path}/app.json'));
+    reader = ReaderPreferencesStore(
+      file: File('${directory.path}/reader.json'),
+    );
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return call.method == 'show' ? true : null;
+    });
+  });
+  tearDown(() async {
+    controller?.dispose();
+    controller = null;
+    await Future<void>.delayed(Duration.zero);
+    app.dispose();
+    messenger.setMockMethodCallHandler(channel, null);
+    directory.deleteSync(recursive: true);
+  });
+
+  Future<Object?> native(String method, [Object? args]) async {
+    final result = Completer<Object?>();
+    // ignore: deprecated_member_use
+    messenger.handlePlatformMessage(
+      'comicnotes/settings',
+      const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)),
+      (bytes) {
+        if (bytes == null) {
+          result.completeError(MissingPluginException());
+          return;
+        }
+        try {
+          result.complete(const StandardMethodCodec().decodeEnvelope(bytes));
+        } catch (error, stack) {
+          result.completeError(error, stack);
+        }
+      },
+    );
+    return result.future;
+  }
+
+  Future<Map<dynamic, dynamic>> change(String key, Object value) async =>
+      (await native('change', {'key': key, 'value': value})) as Map;
+
+  test('native presentation and reopen use current saved snapshots', () async {
+    controller = NativeSettingsController(
+      appPreferences: app,
+      readerPreferences: reader,
+      onNotes: () {},
+    );
+    expect(await controller!.show(), isTrue);
+    final first = calls.single.arguments as Map;
+    expect(first['appearance'], 'system');
+    expect(first['startupPage'], 'home');
+    expect((first['reader'] as Map)['fit'], 'page');
+    expect((first['reader'] as Map)['direction'], 'document');
+    expect(first['actions'], {
+      'accounts': false,
+      'backup': false,
+      'notes': true,
+    });
+    await change('appearance', 'dark');
+    await change('startupPage', 'search');
+    expect(await controller!.show(), isTrue);
+    expect((calls.last.arguments as Map)['appearance'], 'dark');
+    expect((calls.last.arguments as Map)['startupPage'], 'search');
+    final snapshot = await native('getSnapshot') as Map;
+    expect(snapshot['appearance'], 'dark');
+    expect(snapshot['startupPage'], 'search');
+  });
+
+  test(
+    'native changes persist and retain separate series reading preferences',
+    () async {
+      reader.save(
+        'specific-series',
+        const ReaderPreferences(
+          fit: 'height',
+          direction: 'rightToLeft',
+          brightness: .8,
+        ),
+      );
+      controller = NativeSettingsController(
+        appPreferences: app,
+        readerPreferences: reader,
+      );
+      final appearance = await change('appearance', 'light');
+      expect(appearance['appearance'], 'light');
+      await change('startupPage', 'notes');
+      await change('reader.fit', 'width');
+      await change('reader.layout', 'continuous');
+      await change('reader.direction', 'leftToRight');
+      await change('reader.doublePage', true);
+      await change('reader.coverAlone', false);
+      await change('reader.splitWide', true);
+      await change('reader.swapSplitHalves', true);
+      final saved = await change('reader.brightness', .45);
+      expect((saved['reader'] as Map)['brightness'], .45);
+      final restoredApp = AppPreferencesStore(file: app.file);
+      addTearDown(restoredApp.dispose);
+      expect(restoredApp.value.theme, ThemeMode.light);
+      expect(restoredApp.value.startupPage, AppStartupPage.notes);
+      final restored = ReaderPreferencesStore(file: reader.file);
+      expect(restored.defaults.fit, 'width');
+      expect(restored.defaults.layout, 'continuous');
+      expect(restored.defaults.direction, 'leftToRight');
+      expect(restored.defaults.doublePage, isTrue);
+      expect(restored.defaults.coverAlone, isFalse);
+      expect(restored.defaults.splitWide, isTrue);
+      expect(restored.defaults.swapSplitHalves, isTrue);
+      expect(restored.defaults.brightness, .45);
+      expect(restored.forSeries('specific-series').fit, 'height');
+      expect(restored.forSeries('specific-series').direction, 'rightToLeft');
+      expect(restored.forSeries('specific-series').brightness, .8);
+      final followsDocument = await change('reader.direction', 'document');
+      expect(reader.defaults.direction, isNull);
+      expect((followsDocument['reader'] as Map)['direction'], 'document');
+    },
+  );
+
+  test('app write failure returns an error and retains saved values', () async {
+    app.setTheme(ThemeMode.light);
+    app.file!.deleteSync();
+    Directory(app.file!.path).createSync();
+    controller = NativeSettingsController(
+      appPreferences: app,
+      readerPreferences: reader,
+    );
+    await expectLater(
+      change('appearance', 'dark'),
+      throwsA(
+        isA<PlatformException>().having((e) => e.code, 'code', 'save_failed'),
+      ),
+    );
+    expect(app.value.theme, ThemeMode.light);
+    expect((await native('getSnapshot') as Map)['appearance'], 'light');
+  });
+
+  test(
+    'reader write failure does not drift defaults or overwrite a series override',
+    () async {
+      reader.setDefaults(const ReaderPreferences(fit: 'height'));
+      reader.save('series', const ReaderPreferences(fit: 'width'));
+      reader.file!.deleteSync();
+      Directory(reader.file!.path).createSync();
+      controller = NativeSettingsController(
+        appPreferences: app,
+        readerPreferences: reader,
+      );
+      await expectLater(
+        change('reader.fit', 'page'),
+        throwsA(
+          isA<PlatformException>().having((e) => e.code, 'code', 'save_failed'),
+        ),
+      );
+      expect(reader.defaults.fit, 'height');
+      expect(reader.forSeries('series').fit, 'width');
+      expect(
+        ((await native('getSnapshot') as Map)['reader'] as Map)['fit'],
+        'height',
+      );
+    },
+  );
+
+  test('unsupported or malformed values never become saved settings', () async {
+    controller = NativeSettingsController(
+      appPreferences: app,
+      readerPreferences: reader,
+    );
+    final original = controller!.snapshot;
+    for (final (key, value) in <(String, Object)>[
+      ('appearance', 'sepia'),
+      ('startupPage', 'unknown'),
+      ('reader.fit', 'stretch'),
+      ('reader.layout', 'unknown'),
+      ('reader.direction', 'unknown'),
+      ('reader.doublePage', 1),
+      ('reader.brightness', .1),
+      ('reader.brightness', 2),
+      ('reader.unknown', true),
+      ('unknown', true),
+    ]) {
+      await expectLater(
+        change(key, value),
+        throwsA(
+          isA<PlatformException>().having(
+            (e) => e.code,
+            'code',
+            'invalid_setting',
+          ),
+        ),
+      );
+      expect(controller!.snapshot, original);
+    }
+  });
+
+  test('only enabled native data actions execute', () async {
+    var accounts = 0, notes = 0;
+    controller = NativeSettingsController(
+      appPreferences: app,
+      readerPreferences: reader,
+      onAccounts: () => accounts++,
+      onNotes: () => notes++,
+    );
+    await native('action', {'id': 'accounts'});
+    await native('action', {'id': 'notes'});
+    expect(accounts, 1);
+    expect(notes, 1);
+    for (final id in ['backup', 'unknown']) {
+      await expectLater(
+        native('action', {'id': id}),
+        throwsA(
+          isA<PlatformException>().having((e) => e.code, 'code', 'unavailable'),
+        ),
+      );
+    }
+    expect(accounts, 1);
+    expect(notes, 1);
+  });
+
+  test(
+    'unavailable native presentation permits the compatibility page',
+    () async {
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => throw MissingPluginException(),
+      );
+      controller = NativeSettingsController(
+        appPreferences: app,
+        readerPreferences: reader,
+      );
+      expect(await controller!.show(), isFalse);
+    },
+  );
+
+  test(
+    'store updates reach native controls and disposal removes listeners',
+    () async {
+      controller = NativeSettingsController(
+        appPreferences: app,
+        readerPreferences: reader,
+      );
+      app.setTheme(ThemeMode.dark);
+      await Future<void>.delayed(Duration.zero);
+      expect(calls.last.method, 'update');
+      expect((calls.last.arguments as Map)['appearance'], 'dark');
+      controller!.dispose();
+      await Future<void>.delayed(Duration.zero);
+      final count = calls.length;
+      expect(calls.last.method, 'close');
+      app.setTheme(ThemeMode.light);
+      await Future<void>.delayed(Duration.zero);
+      expect(calls.length, count);
+      expect(await controller!.show(), isFalse);
+    },
+  );
+}
