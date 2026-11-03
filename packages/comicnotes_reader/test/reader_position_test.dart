@@ -520,7 +520,7 @@ void main() {
     final pageReads = document.readPages.where((page) => page == 0).length;
     final savedPreferences = preferences.length;
 
-    await tester.tap(find.byTooltip('查看整页'));
+    await _choose(tester, '分享', '仅放大查看');
     await _settleImages(tester);
     // The active page was painted as a split slice before the preview.
     // The preview should paint its full 2:1 original, without another read.

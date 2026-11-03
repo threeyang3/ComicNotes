@@ -1,8 +1,8 @@
 import 'package:comicnotes_core/comicnotes_core.dart'
     show normalizeDocumentEdition;
 
-/// Conservative filename hints. Only explicit volume markers and known edition
-/// labels are removed; numbers inside a title (e.g. 20世纪少年) stay intact.
+/// Conservative filename hints. Explicit volume markers, conventional numeric
+/// suffixes, and known edition labels can be removed from the work title.
 class ImportTitle {
   const ImportTitle(this.series, this.publication, this.number, [this.edition]);
   final String? edition;
@@ -29,11 +29,16 @@ class ImportTitle {
       parent.replaceAll(RegExp(r'\[(?:全|-)?\d+[卷巻册冊]\]$'), '').trim(),
     );
     final stem = fileStem(filename);
-    final bare = RegExp(
-      r'^(?:第\s*)?([0-9０-９一二三四五六七八九十百零〇两]+)(?:\s*[卷巻册冊])?$',
-    ).firstMatch(stem);
-    final bareNumber = bare == null ? null : _number(bare.group(1)!);
-    if (bareNumber != null && folder.series.isNotEmpty) {
+    final explicit = _explicitVolume.firstMatch(stem);
+    final bare = _bareNumber.firstMatch(stem);
+    final bareNumber = explicit?.start == 0
+        ? _number(explicit!.group(1) ?? explicit.group(2)!)
+        : bare == null
+        ? null
+        : _number(bare.group(1)!);
+    if (bareNumber != null &&
+        (explicit?.start == 0 || bareNumber < 1000) &&
+        folder.series.isNotEmpty) {
       final edition = folder.edition;
       return ImportTitle(
         folder.series,
@@ -75,26 +80,27 @@ class ImportTitle {
     }
 
     stripEdition();
-    final numbered =
-        RegExp(r'[_-]([0-9０-９]{1,3})$').firstMatch(title) ??
-        (labels.isEmpty
-            ? null
-            : RegExp(r'\s*[（(]([0-9０-９]{1,3})[）)]$').firstMatch(title));
-    if (numbered != null) {
-      title = '${title.substring(0, numbered.start)} 第${numbered.group(1)}卷';
-    }
-    final volume = RegExp(
-      r'(?:第\s*([0-9０-９一二三四五六七八九十百零〇两]+)\s*[卷巻册冊]|(?:^|[\s._-])(?:vol(?:ume)?\.?|v)\s*([0-9０-９]+))\s*$',
-      caseSensitive: false,
-    ).firstMatch(title);
+    final volume = _explicitVolume.firstMatch(title);
     int? number;
     if (volume != null) {
       number = _number(volume.group(1) ?? volume.group(2)!);
       if (number != null) title = title.substring(0, volume.start).trim();
+    } else {
+      final suffix =
+          _numericSuffix.firstMatch(title) ??
+          (labels.isEmpty ? null : _editionNumber.firstMatch(title));
+      if (suffix != null) {
+        final prefix = title.substring(0, suffix.start).trim();
+        if (prefix.isNotEmpty && !_nonVolumePrefix.hasMatch(prefix)) {
+          number = _number(suffix.group(1)!);
+          title = prefix;
+        }
+      }
     }
+    title = title.replaceFirst(_trailingSeparator, '');
     stripEdition();
     final edition = normalizeDocumentEdition(labels.join(' · '));
-    title = title.replaceAll(RegExp(r'[\s_\-—]+$'), '').trim();
+    title = title.replaceFirst(_trailingSeparator, '').trim();
     if (title.startsWith('《') && title.endsWith('》')) {
       title = title.substring(1, title.length - 1).trim();
     }
@@ -104,6 +110,23 @@ class ImportTitle {
         : '${edition == null ? '' : '$edition · '}${volumeLabel(number)}';
     return ImportTitle(series, publication, number, edition);
   }
+
+  static final _explicitVolume = RegExp(
+    r'(?:(?:第\s*|^|[\s._·-])([0-9０-９一二三四五六七八九十百零〇两]+)\s*[卷巻册冊]|'
+    r'(?:^|[\s._·-])(?:vol(?:ume)?\.?|v)\s*([0-9０-９]+))\s*$',
+    caseSensitive: false,
+  );
+  static final _bareNumber = RegExp(r'^(?:第\s*)?([0-9０-９一二三四五六七八九十百零〇两]+)$');
+  // An unpadded hyphenated number can be part of a title, such as ゴルゴ-13.
+  static final _numericSuffix = RegExp(r'(?:_|-(?=[0０]))([0-9０-９]{1,3})$');
+  static final _editionNumber = RegExp(r'\s*[（(]([0-9０-９]{1,3})[）)]$');
+  static final _nonVolumePrefix = RegExp(
+    r'(?:^|[\s._-])(?:19|20)[0-9]{2}(?:[-._][0-9]{1,2})?$|'
+    r'(?:^|[\s._-])(?:ch(?:apter)?|ep(?:isode)?|issue|part|rev(?:ision)?|vol(?:ume)?)\.?\s*[0-9０-９]*$|'
+    r'[0-9０-９一二三四五六七八九十]+\s*[话話章回期集卷巻册冊]$',
+    caseSensitive: false,
+  );
+  static final _trailingSeparator = RegExp(r'[\s·_\-—]+$');
 
   static int? _number(String raw) {
     final normalized = String.fromCharCodes(

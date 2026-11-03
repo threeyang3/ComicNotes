@@ -238,7 +238,7 @@ void main() {
   testWidgets('volume picker defaults to the reading edition and changes it', (
     tester,
   ) async {
-    final first = _VolumeDocument('first', 1, edition: '台版');
+    final first = _VolumeDocument('Volume 1', 1, edition: '台版');
     final taiwanese = _VolumeDocument('taiwanese', 2, edition: '台版');
     final japanese = _VolumeDocument('japanese', 2, edition: '日版');
     final third = _VolumeDocument('third', 3, edition: '日版');
@@ -254,8 +254,14 @@ void main() {
 
     await tester.tap(find.byTooltip('选择卷册'));
     await tester.pumpAndSettle();
+    final panel = find.byKey(const ValueKey('reader-volume-picker-panel'));
     expect(find.text('选择卷册'), findsOneWidget);
+    expect(tester.getSize(panel).height, lessThan(340));
     expect(find.text('当前阅读'), findsOneWidget);
+    expect(
+      find.descendant(of: panel, matching: find.textContaining('Volume 1')),
+      findsNothing,
+    );
     expect(find.text('第 2 卷 · 台版'), findsOneWidget);
     expect(find.text('其他版别'), findsOneWidget);
     expect(find.text('第 3 卷 · 日版'), findsOneWidget);

@@ -3,6 +3,9 @@ import FlutterMacOS
 import Security
 import PDFKit
 import AuthenticationServices
+import ImageIO
+import Photos
+import UniformTypeIdentifiers
 
 // Full-resolution excerpt images for paste targets such as Notes and Eagle.
 // Prepare every representation before replacing any existing pasteboard data.
@@ -32,7 +35,45 @@ private enum ManjianImageClipboard {
   }
 }
 
-class MainFlutterWindow: NSWindow, NSWindowDelegate, ASWebAuthenticationPresentationContextProviding {
+private enum ManjianReaderShare {
+  static func isPNG(_ png: Data) -> Bool {
+    guard let image = CGImageSourceCreateWithData(png as CFData, nil),
+          let type = CGImageSourceGetType(image) else { return false }
+    return (type as String) == UTType.png.identifier &&
+      CGImageSourceGetCount(image) == 1 && CGImageSourceGetStatus(image) == .statusComplete
+  }
+
+  static func saveToPhotos(_ png: Data, result: @escaping FlutterResult) {
+    func saveIfAuthorized(_ status: PHAuthorizationStatus) {
+      guard status == .authorized || status == .limited else {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "photos_denied", message: "请在系统设置中允许漫笺添加照片。", details: nil))
+        }
+        return
+      }
+      PHPhotoLibrary.shared().performChanges {
+        let options = PHAssetResourceCreationOptions()
+        options.uniformTypeIdentifier = UTType.png.identifier
+        options.originalFilename = "漫画页面.png"
+        PHAssetCreationRequest.forAsset().addResource(with: .photo, data: png, options: options)
+      } completionHandler: { success, _ in
+        DispatchQueue.main.async {
+          if success { result(nil) }
+          else { result(FlutterError(code: "photos_save_failed", message: "无法保存到照片，请重试。", details: nil)) }
+        }
+      }
+    }
+
+    let status = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+    if status == .notDetermined {
+      PHPhotoLibrary.requestAuthorization(for: .addOnly, handler: saveIfAuthorized)
+    } else {
+      saveIfAuthorized(status)
+    }
+  }
+}
+
+class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDelegate, ASWebAuthenticationPresentationContextProviding {
   private var authorizationSession: ASWebAuthenticationSession?
   private var authorizationGeneration = UUID()
   func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { self }
@@ -40,6 +81,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, ASWebAuthenticationPresenta
   private var noteEditor: ManjianNoteEditor?
   private var settingsWindow: ManjianSettingsWindow?
   private var readerWindowChannel: FlutterMethodChannel?
+  private var readerSharePicker: NSSharingServicePicker?
   private var fullscreenTransitionTarget: Bool?
   private var pendingReaderFullscreen: Bool?
   override func awakeFromNib() {
@@ -117,6 +159,28 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, ASWebAuthenticationPresenta
       } catch {
         result(FlutterError(code: "clipboard_failed", message: "无法复制笔记图片，请重试", details: nil))
       }
+    }
+
+    let readerShareChannel = FlutterMethodChannel(name: "comicnotes/reader-share", binaryMessenger: glassRegistrar.messenger)
+    readerShareChannel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "shareImage" || call.method == "saveToPhotos" else {
+        result(FlutterMethodNotImplemented); return
+      }
+      guard let args = call.arguments as? [String: Any],
+            let png = args["png"] as? FlutterStandardTypedData,
+            ManjianReaderShare.isPNG(png.data) else {
+        result(FlutterError(code: "invalid_image", message: "漫画图片无法解码。", details: nil)); return
+      }
+      if call.method == "saveToPhotos" {
+        ManjianReaderShare.saveToPhotos(png.data, result: result)
+        return
+      }
+      guard let self, let view = self.contentViewController?.view,
+            view.window === self, let image = NSImage(data: png.data) else {
+        result(FlutterError(code: "share_unavailable", message: "无法打开系统分享，请重试。", details: nil)); return
+      }
+      self.shareReaderImage(image, arguments: args, in: view)
+      result(nil)
     }
 
     let panelChannel = FlutterMethodChannel(name: "comicnotes/panel", binaryMessenger: glassRegistrar.messenger)
@@ -308,6 +372,35 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, ASWebAuthenticationPresenta
     pendingReaderFullscreen = fullscreen
     applyReaderFullscreenRequest()
     return true
+  }
+
+  private func shareReaderImage(_ image: NSImage, arguments: [String: Any], in view: NSView) {
+    var items: [Any] = [image]
+    if let text = arguments["text"] as? String,
+       !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      items.append(text)
+    }
+    let bounds = view.bounds
+    var anchor = view.convert(mouseLocationOutsideOfEventStream, from: nil)
+    if let x = arguments["anchorX"] as? Double,
+       let y = arguments["anchorY"] as? Double, x.isFinite, y.isFinite {
+      anchor = NSPoint(x: bounds.minX + x, y: view.isFlipped ? bounds.minY + y : bounds.maxY - y)
+    }
+    if !bounds.contains(anchor) { anchor = NSPoint(x: bounds.midX, y: bounds.midY) }
+
+    if #available(macOS 13.0, *) { readerSharePicker?.close() }
+    let picker = NSSharingServicePicker(items: items)
+    picker.delegate = self
+    readerSharePicker = picker
+    picker.show(
+      relativeTo: NSRect(origin: anchor, size: NSSize(width: 1, height: 1)),
+      of: view,
+      preferredEdge: view.isFlipped ? .maxY : .minY
+    )
+  }
+
+  func sharingServicePicker(_ sharingServicePicker: NSSharingServicePicker, didChoose service: NSSharingService?) {
+    if readerSharePicker === sharingServicePicker { readerSharePicker = nil }
   }
 
   private func applyReaderFullscreenRequest() {

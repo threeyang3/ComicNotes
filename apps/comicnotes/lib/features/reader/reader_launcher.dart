@@ -530,7 +530,9 @@ class ReaderLauncher {
       volumeLoadingLabel: loadingLabel,
       onCancelVolume: onCancel,
       title: entry.series.title,
-      subtitle: entry.publication.title,
+      subtitle: readerVolumeSuggestedNumber(entry) == null
+          ? entry.publication.title
+          : readerVolumeTitle(entry),
       initialPage: volume.page,
       sourceAnnotation: volume.sourceAnnotation,
       lookupOnly: !volume.recordProgress,

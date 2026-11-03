@@ -17,6 +17,7 @@ import 'reader_core.dart';
 import 'reader_preferences.dart';
 import 'reader_navigator.dart';
 import 'reader_page_cache.dart';
+import 'reader_share_image.dart';
 
 class ComicReaderScreen extends StatefulWidget {
   const ComicReaderScreen({
@@ -358,10 +359,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   Size _viewportSize = Size.zero;
   double _zoomScale = 1, _brightness = 1;
   bool _focusMode = false;
+  bool _sharingPage = false;
+  final _shareToolbar = GlobalKey();
   bool _ownsFullscreen = false;
   bool _openingFullscreen = false;
   int _fullscreenIntent = 0;
   static const _readerWindow = MethodChannel('comicnotes/reader-window');
+  static const _readerShare = MethodChannel('comicnotes/reader-share');
+  static const _imageClipboard = MethodChannel('comicnotes/image-clipboard');
   bool get _supportsFullscreen =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
   Offset _doubleTapPosition = Offset.zero;
@@ -1425,6 +1430,7 @@ F  沉浸阅读    Esc  恢复工具栏
           appBar: _focusMode
               ? null
               : CNGlassAppBar(
+                  key: _shareToolbar,
                   leadingBackground: false,
                   child: AppBar(
                     leading: BackButton(onPressed: _closeReader),
@@ -1465,11 +1471,6 @@ F  沉浸阅读    Esc  恢复工具栏
                         onPressed: _volumeBusy ? null : _openNavigator,
                         icon: const Icon(CupertinoIcons.list_bullet),
                       ),
-                      IconButton(
-                        tooltip: '查看整页',
-                        onPressed: _volumeBusy ? null : _viewFullPage,
-                        icon: const Icon(CupertinoIcons.viewfinder),
-                      ),
                       _readingLayoutMenu(),
                       if (_supportsFullscreen)
                         IconButton(
@@ -1480,6 +1481,7 @@ F  沉浸阅读    Esc  恢复工具栏
                           ),
                         ),
                       _annotationMenu(),
+                      _shareMenu(),
                       const SizedBox(width: 12),
                     ],
                   ),
@@ -1810,12 +1812,164 @@ F  沉浸阅读    Esc  恢复工具栏
     ),
   );
 
-  Future<void> _viewFullPage() async {
-    final page = _layout == ReaderLayout.continuous
-        ? _capturePosition()?.page ?? _page
-        : _page;
-    final bytes = _bytesForPage(page);
-    final width = _cacheWidth(context) ~/ _pagesFor(page).length;
+  Widget _shareMenu() => PopupMenuButton<_ReaderShareAction>(
+    tooltip: '分享',
+    enabled: !_volumeBusy && !_sharingPage,
+    icon: const Icon(CupertinoIcons.square_arrow_up),
+    itemBuilder: (_) => [
+      if (_supportsFullscreen) ...[
+        _shareItem(_ReaderShareAction.image, CupertinoIcons.square_arrow_up),
+        _shareItem(_ReaderShareAction.notes, CupertinoIcons.doc_text),
+        const PopupMenuDivider(height: 8),
+        _shareItem(
+          _ReaderShareAction.photos,
+          CupertinoIcons.photo_on_rectangle,
+        ),
+        _shareItem(_ReaderShareAction.copy, CupertinoIcons.doc_on_doc),
+        const PopupMenuDivider(height: 8),
+      ],
+      _shareItem(_ReaderShareAction.preview, CupertinoIcons.viewfinder),
+    ],
+    onSelected: _performShareAction,
+  );
+
+  PopupMenuItem<_ReaderShareAction> _shareItem(
+    _ReaderShareAction action,
+    IconData icon,
+  ) => PopupMenuItem(
+    value: action,
+    height: 32,
+    child: Row(
+      children: [
+        Icon(icon, size: 16),
+        const SizedBox(width: 10),
+        Text(action.label),
+      ],
+    ),
+  );
+
+  Future<void> _performShareAction(_ReaderShareAction action) async {
+    if (_volumeBusy || _sharingPage) return;
+    setState(() => _sharingPage = true);
+    try {
+      final page = _layout == ReaderLayout.continuous
+          ? _capturePosition()?.page ?? _page
+          : _page;
+      final spread = _pagesFor(page);
+      final pages = spread.length == 1
+          ? spread
+          : await _chooseSharePages(spread);
+      if (!mounted || _leavingReader || pages == null) return;
+      if (action == _ReaderShareAction.preview) {
+        await _viewFullPage(pages);
+        return;
+      }
+      final text = action == _ReaderShareAction.notes
+          ? _shareNotes(pages)
+          : null;
+      if (text == '') {
+        _shareMessage('所选页面没有可分享的文字笔记。');
+        return;
+      }
+      final bytes = await Future.wait(pages.map(_bytesForPage));
+      if (!mounted || _leavingReader || _volumeBusy) return;
+      final png = await encodeReaderShareImage(bytes);
+      if (!mounted ||
+          _leavingReader ||
+          _volumeBusy ||
+          ModalRoute.of(context)?.isCurrent == false)
+        return;
+
+      switch (action) {
+        case _ReaderShareAction.image:
+        case _ReaderShareAction.notes:
+          final toolbar = _shareToolbar.currentContext?.findRenderObject();
+          final anchor = toolbar is RenderBox && toolbar.hasSize
+              ? toolbar.localToGlobal(
+                  Offset(toolbar.size.width - 44, toolbar.size.height / 2),
+                )
+              : null;
+          await _readerShare.invokeMethod<void>('shareImage', {
+            'png': png,
+            if (text != null) 'text': text,
+            if (anchor != null) ...{'anchorX': anchor.dx, 'anchorY': anchor.dy},
+          });
+        case _ReaderShareAction.photos:
+          await _readerShare.invokeMethod<void>('saveToPhotos', {'png': png});
+          _shareMessage('已存入相册。');
+        case _ReaderShareAction.copy:
+          await _imageClipboard.invokeMethod<void>('writeImage', {'png': png});
+          _shareMessage('已复制漫画图片。');
+        case _ReaderShareAction.preview:
+          break;
+      }
+    } on PlatformException catch (error) {
+      _shareMessage(error.message ?? '无法完成此操作，请重试。');
+    } catch (_) {
+      _shareMessage('无法处理漫画图片，请重试。');
+    } finally {
+      if (mounted) setState(() => _sharingPage = false);
+    }
+  }
+
+  Future<List<int>?> _chooseSharePages(List<int> pages) =>
+      showDialog<List<int>>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('选择漫画页面'),
+          children: [
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, [pages.first]),
+              child: Text('左页（第 ${pages.first + 1} 页）'),
+            ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, [pages.last]),
+              child: Text('右页（第 ${pages.last + 1} 页）'),
+            ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, pages),
+              child: const Text('双页合并'),
+            ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消'),
+            ),
+          ],
+        ),
+      );
+
+  String _shareNotes(List<int> pages) {
+    final sections = <String>[];
+    for (final page in pages) {
+      final notes = <String>[];
+      for (final note in _annotations) {
+        if (note.deletedAt != null || !_annotationMatchesPage(note, page))
+          continue;
+        final title = note.title.trim();
+        final body = note.body.trim();
+        final text = [
+          if (title.isNotEmpty) title,
+          if (body.isNotEmpty) body,
+          if (note.tags.isNotEmpty) note.tags.map((tag) => '#$tag').join(' '),
+        ].join('\n');
+        if (text.isNotEmpty) notes.add(text);
+      }
+      if (notes.isNotEmpty)
+        sections.add('第 ${page + 1} 页\n${notes.join('\n\n')}');
+    }
+    return sections.join('\n\n');
+  }
+
+  void _shareMessage(String message) {
+    if (!mounted || _leavingReader) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _viewFullPage(List<int> pages) async {
+    final bytes = Future.wait(pages.map(_bytesForPage));
+    final width = _cacheWidth(context) ~/ pages.length;
     await showDialog<void>(
       context: context,
       // Keep the original viewport and its draft mounted behind the preview.
@@ -1833,24 +1987,35 @@ F  沉浸阅读    Esc  恢复工具栏
               ),
             ),
             Expanded(
-              child: Center(
-                child: FutureBuilder<Uint8List>(
-                  future: bytes,
-                  builder: (_, snapshot) {
-                    if (snapshot.hasError) {
-                      return Text(_pageError(snapshot.error));
-                    }
-                    if (!snapshot.hasData) {
-                      return const CircularProgressIndicator();
-                    }
-                    return Image.memory(
-                      snapshot.data!,
-                      cacheWidth: width,
-                      fit: BoxFit.contain,
-                      filterQuality: FilterQuality.medium,
-                    );
-                  },
-                ),
+              child: FutureBuilder<List<Uint8List>>(
+                future: bytes,
+                builder: (_, snapshot) {
+                  if (snapshot.hasError) {
+                    return Center(child: Text(_pageError(snapshot.error)));
+                  }
+                  if (!snapshot.hasData) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  return InteractiveViewer(
+                    maxScale: 5,
+                    child: Row(
+                      textDirection: TextDirection.ltr,
+                      children: [
+                        for (final page in snapshot.data!)
+                          Expanded(
+                            child: Center(
+                              child: Image.memory(
+                                page,
+                                cacheWidth: width,
+                                fit: BoxFit.contain,
+                                filterQuality: FilterQuality.medium,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                },
               ),
             ),
           ],
@@ -1991,9 +2156,8 @@ F  沉浸阅读    Esc  恢复工具栏
     Map<int, List<NormalizedRect>> pageRegions,
   ) => Row(
     mainAxisSize: MainAxisSize.min,
-    textDirection: _direction == ComicReadingDirection.leftToRight
-        ? TextDirection.ltr
-        : TextDirection.rtl,
+    // The layout engine already supplies pages in physical left-to-right order.
+    textDirection: TextDirection.ltr,
     children: [
       for (var index = 0; index < pages.length; index++)
         Flexible(
@@ -2254,6 +2418,17 @@ F  沉浸阅读    Esc  恢复工具栏
 
   static int _cacheWidth(BuildContext context) =>
       readerPageDecodeWidth(MediaQuery.sizeOf(context).width);
+}
+
+enum _ReaderShareAction {
+  image('分享图片…'),
+  notes('分享图片和笔记…'),
+  photos('存入相册'),
+  copy('复制漫画图片'),
+  preview('仅放大查看');
+
+  const _ReaderShareAction(this.label);
+  final String label;
 }
 
 enum _ReaderCapture {

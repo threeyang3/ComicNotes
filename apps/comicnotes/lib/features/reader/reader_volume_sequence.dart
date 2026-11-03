@@ -3,7 +3,8 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 
 import '../library/document_edition_editor.dart' show fileEdition;
 import '../library/import_title.dart' show ImportTitle;
-import '../library/volume_display_name.dart' show confirmedVolumeNumber;
+import '../library/volume_display_name.dart'
+    show confirmedVolumeNumber, volumeNumber;
 
 /// Volume ordering and version selection are separate from opening a replica.
 class ReaderVolumeSequence {
@@ -135,14 +136,26 @@ class ReaderVolumeTarget {
 String? readerVolumeEdition(LibraryEntry entry) =>
     normalizeDocumentEdition(fileEdition(entry));
 
+// Older imports used the same filename for the volume and its document.
+// Reuse its display hint without treating it as a confirmed reading order.
+int? readerVolumeSuggestedNumber(LibraryEntry entry) =>
+    entry.publication.type == PublicationType.volume &&
+        entry.publication.number == null &&
+        entry.document.title == entry.publication.title
+    ? volumeNumber(entry)
+    : null;
+
 String readerVolumeTitle(LibraryEntry entry) {
-  final title = _volumeTitle(entry.publication);
+  final suggestedNumber = readerVolumeSuggestedNumber(entry);
+  final title = suggestedNumber == null
+      ? _volumeTitle(entry.publication)
+      : ImportTitle.volumeLabel(suggestedNumber);
   final edition = readerVolumeEdition(entry);
   return edition == null ? title : '$title · $edition';
 }
 
-String readerVolumeDetails(LibraryEntry entry) => [
-  entry.document.title ?? entry.publication.title,
+String readerVolumeDetails(LibraryEntry entry, {bool includeTitle = true}) => [
+  if (includeTitle) entry.document.title ?? entry.publication.title,
   entry.document.format.name.toUpperCase(),
   switch (entry.replica) {
     null => '读取位置待确认',

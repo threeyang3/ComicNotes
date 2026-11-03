@@ -159,13 +159,13 @@ void main() {
 
       expect(find.text('正在打开第 4 卷'), findsOneWidget);
       expect(find.text('取消换卷'), findsOneWidget);
-      for (final action in ['阅读布局', '添加笔记']) {
+      for (final action in ['阅读布局', '添加笔记', '分享']) {
         final button = find.byWidgetPredicate(
           (widget) => widget is PopupMenuButton && widget.tooltip == action,
         );
         expect(tester.widget<PopupMenuButton>(button).enabled, isFalse);
       }
-      for (final action in ['页面与笔记', '查看整页', '下一卷']) {
+      for (final action in ['页面与笔记', '下一卷']) {
         final button = find.byWidgetPredicate(
           (widget) => widget is IconButton && widget.tooltip == action,
         );
@@ -867,6 +867,124 @@ void main() {
         'enterFullscreen',
         'exitFullscreen',
       ]);
+    },
+    variant: TargetPlatformVariant({TargetPlatform.macOS}),
+  );
+
+  testWidgets(
+    'reader shares original spread in visual order and saves one selected page',
+    (tester) async {
+      await _setViewport(tester);
+      const sharing = MethodChannel('comicnotes/reader-share');
+      const clipboard = MethodChannel('comicnotes/image-clipboard');
+      final calls = <MethodCall>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      for (final channel in [sharing, clipboard]) {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      }
+      final document = _DelayedDocument()..complete();
+      final now = DateTime.utc(2026);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            preferences: const ReaderPreferences(
+              direction: 'rightToLeft',
+              doublePage: true,
+              coverAlone: false,
+            ),
+            annotations: [
+              for (final (index, text) in [
+                (0, '右页笔记'),
+                (1, '左页笔记'),
+                (2, '其他页笔记'),
+              ])
+                Annotation(
+                  id: 'share-note-$index',
+                  documentId: document.id,
+                  pageId: document.pageAt(index).id,
+                  kind: AnnotationKind.pageNote,
+                  body: text,
+                  createdAt: now,
+                  updatedAt: now,
+                ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Finder pageImage(int index) => find.byWidgetPredicate((widget) {
+        if (widget is! Image) return false;
+        final provider = widget.image;
+        final memory = provider is ResizeImage
+            ? provider.imageProvider
+            : provider;
+        return memory is MemoryImage &&
+            identical(memory.bytes, document.bytes[index]);
+      });
+      for (final index in [0, 1]) {
+        final element = tester.element(pageImage(index));
+        await tester.runAsync(
+          () => precacheImage((element.widget as Image).image, element),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(
+        tester.getCenter(pageImage(1)).dx,
+        lessThan(tester.getCenter(pageImage(0)).dx),
+      );
+
+      Future<MethodCall> share(String action, String target) async {
+        final count = calls.length;
+        await tester.tap(find.byTooltip('分享'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(action));
+        await tester.pumpAndSettle();
+        expect(find.text('左页（第 2 页）'), findsOneWidget);
+        expect(find.text('右页（第 1 页）'), findsOneWidget);
+        await tester.tap(find.text(target));
+        for (
+          var attempt = 0;
+          attempt < 100 && calls.length == count;
+          attempt++
+        ) {
+          await tester.pump(const Duration(milliseconds: 16));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+        }
+        await tester.pumpAndSettle();
+        expect(calls, hasLength(count + 1));
+        return calls.last;
+      }
+
+      final merged = await share('分享图片和笔记…', '双页合并');
+      expect(merged.method, 'shareImage');
+      final args = merged.arguments as Map<Object?, Object?>;
+      expect(args['text'], '第 2 页\n左页笔记\n\n第 1 页\n右页笔记');
+      final spread = img.decodePng(args['png'] as Uint8List)!;
+      expect((spread.width, spread.height), (8, 2));
+      expect(spread.getPixel(0, 0).r, 10);
+      expect(spread.getPixel(4, 0).r, 0);
+
+      final saved = await share('存入相册', '右页（第 1 页）');
+      expect(saved.method, 'saveToPhotos');
+      final right = img.decodePng(
+        (saved.arguments as Map)['png'] as Uint8List,
+      )!;
+      expect((right.width, right.height, right.getPixel(0, 0).r), (4, 2, 0));
+      final copied = await share('复制漫画图片', '左页（第 2 页）');
+      expect(copied.method, 'writeImage');
+      final left = img.decodePng(
+        (copied.arguments as Map)['png'] as Uint8List,
+      )!;
+      expect((left.width, left.height, left.getPixel(0, 0).r), (4, 2, 10));
     },
     variant: TargetPlatformVariant({TargetPlatform.macOS}),
   );
