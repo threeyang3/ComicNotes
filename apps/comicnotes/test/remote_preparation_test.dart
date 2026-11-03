@@ -290,4 +290,121 @@ void main() {
       db.dispose();
     },
   );
+
+  test('cancelled foreground inspection preserves a pending entry', () async {
+    final catalog = MemoryLibraryCatalog();
+    final remote = RemoteFixture(remoteArchive(count: 2));
+    final registry = SourceRegistry([remote]);
+    final importer = AddRemotePublication(
+      catalog: catalog,
+      validateFirstPage: checkImage,
+    );
+    final added = await register(importer, registry, remote, 'one');
+    final id = added.entry.document.id;
+    // Cancelling a retry must preserve the original failure and must not
+    // publish a synthetic "cancelled" preparation failure.
+    catalog.setPreparationError(id, '此前的解析失败');
+    final entered = Completer<void>(), releaseOpen = Completer<void>();
+    remote.beforeOpen = () {
+      entered.complete();
+      return releaseOpen.future;
+    };
+    final coordinator = RemotePreparationController(
+      catalog: catalog,
+      registry: registry,
+      importer: importer,
+      openRaw: (_) => throw StateError('cancelled inspection must not open'),
+    );
+    addTearDown(coordinator.dispose);
+    final cancellation = CancellationController();
+    final result = expectLater(
+      coordinator.open(id, cancellation: cancellation.token),
+      throwsA(
+        isA<SourceException>().having(
+          (error) => error.kind,
+          'kind',
+          SourceErrorKind.cancelled,
+        ),
+      ),
+    );
+    await entered.future.timeout(const Duration(seconds: 5));
+    cancellation.cancel();
+    expect(coordinator.isReading, isTrue);
+    releaseOpen.complete();
+    await result;
+    expect(coordinator.isReading, isFalse);
+    expect(catalog.entries.single.document.needsPreparation, isTrue);
+    expect(catalog.entries.single.document.preparationError, '此前的解析失败');
+    expect(remote.opens, 1);
+    expect(remote.closes, 1);
+    expect(remote.reads, 0);
+  });
+
+  test(
+    'cancelled raw opener closes a late document before releasing',
+    () async {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final catalog = SqliteLibraryCatalog(db);
+      final remote = RemoteFixture(remoteArchive(count: 2));
+      final registry = SourceRegistry([remote]);
+      final importer = AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      );
+      final added = await register(importer, registry, remote, 'one');
+      final id = added.entry.document.id;
+      final store = SqliteDocumentStore(db);
+      final opener = OpenDocumentUseCase(
+        documents: store,
+        replicas: store,
+        pageMaps: catalog,
+        sources: registry,
+      );
+      final entered = Completer<CancellationToken?>();
+      final releaseOpen = Completer<void>();
+      final coordinator = RemotePreparationController(
+        catalog: catalog,
+        registry: registry,
+        importer: importer,
+        openRaw: opener.execute,
+        openRawCancellable: (id, {cancellation}) async {
+          // Model an underlying open that already acquired the document, and
+          // cannot cancel its return even after the caller cancels.
+          final document = await opener.execute(id);
+          entered.complete(cancellation);
+          await releaseOpen.future;
+          return document;
+        },
+      );
+      addTearDown(coordinator.dispose);
+      final initial = await coordinator.open(id);
+      await initial.close();
+      final closes = remote.closes;
+
+      final cancellation = CancellationController();
+      final result = expectLater(
+        coordinator.open(id, cancellation: cancellation.token),
+        throwsA(
+          isA<SourceException>().having(
+            (error) => error.kind,
+            'kind',
+            SourceErrorKind.cancelled,
+          ),
+        ),
+      );
+      expect(
+        await entered.future.timeout(const Duration(seconds: 5)),
+        same(cancellation.token),
+      );
+      cancellation.cancel();
+      expect(coordinator.isReading, isTrue);
+      expect(remote.closes, closes);
+      releaseOpen.complete();
+      await result;
+      expect(remote.closes, closes + 1);
+      expect(coordinator.isReading, isFalse);
+      expect(catalog.entries.single.document.preparationError, isNull);
+    },
+  );
 }

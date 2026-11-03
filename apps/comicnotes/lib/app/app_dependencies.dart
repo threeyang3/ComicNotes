@@ -107,6 +107,7 @@ Future<AppDependencies> openAppDependencies() async {
     registry: sources,
     importer: importer,
     openRaw: opener.execute,
+    openRawCancellable: opener.execute,
     covers: covers,
   );
   final discoveryStore = DiscoveryStore(database);
