@@ -146,6 +146,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
     required this.summary,
     required this.compact,
     this.covers,
+    this.cachedCoversOnly = false,
     this.discovery,
     this.appPreferences,
   });
@@ -153,6 +154,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
   final SeriesSummary summary;
   final bool compact;
   final CoverCache? covers;
+  final bool cachedCoversOnly;
   final ComicDiscovery? discovery;
   final AppPreferencesStore? appPreferences;
 
@@ -169,6 +171,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
           seriesCover: series.coverUri,
           document: seriesCoverEntry(summary).document,
           cache: covers,
+          cachedOnly: cachedCoversOnly,
           adaptiveHeight: true,
         ),
       ),

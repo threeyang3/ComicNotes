@@ -1,6 +1,8 @@
 import 'shelf_management.dart';
 import 'shelf_filter.dart';
 import 'single_book_view.dart';
+import 'library_resource_link.dart';
+import 'library_resource_link_menu.dart';
 import 'document_edition_editor.dart';
 import '../discovery/comic_discovery.dart';
 import '../discovery/bangumi_account.dart';
@@ -207,6 +209,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
   static const _menu = MethodChannel('comicnotes/menu');
   late final _sourceLinks = NoteSourceLinks(onOpen: _openSourceUrl);
   int _sourceRequest = 0;
+  ({Uri uri, int request, int navigation})? _activeSource;
+  Future<bool>? _sourceDeparture;
+  Future<bool> Function()? _closeReaderForSource;
+  Route<LibraryEntry>? _seriesRoute;
   @override
   void initState() {
     super.initState();
@@ -863,141 +869,141 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _showSeries(SeriesSummary summary) async {
+  Future<void> _showSeries(
+    SeriesSummary summary, {
+    bool fullSeries = false,
+  }) async {
     final navigation = ++_navigation;
-    final selected = await Navigator.of(context).push<LibraryEntry>(
-      PageRouteBuilder<LibraryEntry>(
-        transitionDuration: Duration.zero,
-        reverseTransitionDuration: Duration.zero,
-        pageBuilder: (context, animation, secondaryAnimation) =>
-            StatefulBuilder(
-              builder: (context, refresh) => ListenableBuilder(
-                listenable: Listenable.merge([
-                  widget.preparations,
-                  widget.sources?.discovery,
-                  _storageRevision,
-                ]),
-                builder: (context, _) {
-                  final fullSummary =
-                      _catalog.seriesSummaries
-                          .where(
-                            (series) => series.series.id == summary.series.id,
-                          )
-                          .firstOrNull ??
-                      summary;
-                  final storage = LibraryStorage(
-                    fullSummary.documents,
-                    offline: widget.offline,
-                  );
-                  final currentSummary = _seriesForView(fullSummary, storage);
-                  return _SeriesDetailScreen(
-                    wantToRead: _catalog.wantToReadSeriesIds.contains(
-                      summary.series.id,
-                    ),
-                    onToggleWantToRead: () {
-                      _toggleWantToRead(summary.series.id);
-                      refresh(() {});
-                    },
-                    storageScope: _storageShelf ? _filter : null,
-                    imported: storage.imported,
-                    downloaded: storage.downloaded,
-                    onRemoveLocal: _localRemoval == null ? null : _removeLocal,
-                    onRemoveDownload: widget.offline == null
-                        ? null
-                        : _removeDownload,
-                    discovery: widget.sources?.discovery,
-                    appPreferences: _appPreferences,
-                    sort: _volumeSort,
-                    onSort: (value) => refresh(() => _volumeSort = value),
-                    summary: currentSummary,
-                    resourceOverview: SeriesResourceOverview(
-                      fullSummary.documents,
-                      availableLocalDocuments: storage.availableLocal,
-                    ),
-                    onEdit: () async {
-                      final current = _catalog.seriesSummaries
-                          .firstWhere((s) => s.series.id == summary.series.id)
-                          .series;
-                      if (await editSeries(
-                            context,
-                            _catalog,
-                            current,
-                            onlineCover: Uri.tryParse(
-                              widget.sources?.discovery?.store.metadata(
-                                        current.id.value,
-                                      )?['coverLocal']
-                                      as String? ??
-                                  '',
-                            ),
-                          ) &&
-                          context.mounted) {
-                        refresh(() {});
-                      }
-                    },
-                    onBookShelves: (entry) async {
-                      await _editBookShelves(entry);
-                      if (context.mounted) refresh(() {});
-                    },
-                    onEdition: (entry) async {
-                      if (await editDocumentEdition(context, _catalog, entry) &&
-                          context.mounted) {
-                        refresh(() {});
-                      }
-                    },
-                    onMove: (entry) async {
-                      if (await moveToSeries(context, _catalog, entry) &&
-                          context.mounted) {
-                        Navigator.of(context).pop();
-                      }
-                    },
-                    covers: _covers,
-                    offline: widget.offline,
-                    downloadQueue: widget.downloadQueue,
-                    onOpen: (entry) => Navigator.of(context).pop(entry),
-                    onContinue: currentSummary.lastRead == null
-                        ? null
-                        : () => Navigator.of(
-                            context,
-                          ).pop(currentSummary.lastRead),
-                    shelves: _catalog.shelves,
-                    seriesShelves: [
-                      for (final shelf in _catalog.shelves)
-                        if (_catalog
-                            .seriesOnShelf(shelf.id)
-                            .any((series) => series.id == summary.series.id))
-                          shelf.id,
-                    ],
-                    onToggleShelf: (shelfId) {
-                      final seriesId = summary.series.id;
-                      try {
-                        final included = _catalog
-                            .seriesOnShelf(shelfId)
-                            .any((series) => series.id == seriesId);
-                        _catalog.updateShelfMembership(
-                          shelfId,
-                          series: [seriesId],
-                          included: !included,
-                        );
-                        refresh(() {});
-                      } catch (_) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('书架操作失败，请重试。')),
-                        );
-                      }
-                    },
-                    onCreateShelf: () async {
-                      await _createShelf(
-                        dialogContext: context,
-                        initialSeries: summary.series.id,
-                      );
-                      if (context.mounted) refresh(() {});
-                    },
-                  );
-                },
+    if (_opening) setState(() => _opening = false);
+    final route = PageRouteBuilder<LibraryEntry>(
+      transitionDuration: Duration.zero,
+      reverseTransitionDuration: Duration.zero,
+      pageBuilder: (context, animation, secondaryAnimation) => StatefulBuilder(
+        builder: (context, refresh) => ListenableBuilder(
+          listenable: Listenable.merge([
+            widget.preparations,
+            widget.sources?.discovery,
+            _storageRevision,
+          ]),
+          builder: (context, _) {
+            final fullSummary =
+                _catalog.seriesSummaries
+                    .where((series) => series.series.id == summary.series.id)
+                    .firstOrNull ??
+                summary;
+            final storage = LibraryStorage(
+              fullSummary.documents,
+              offline: widget.offline,
+            );
+            final currentSummary = fullSeries
+                ? fullSummary
+                : _seriesForView(fullSummary, storage);
+            return _SeriesDetailScreen(
+              wantToRead: _catalog.wantToReadSeriesIds.contains(
+                summary.series.id,
               ),
-            ),
+              onToggleWantToRead: () {
+                _toggleWantToRead(summary.series.id);
+                refresh(() {});
+              },
+              storageScope: !fullSeries && _storageShelf ? _filter : null,
+              imported: storage.imported,
+              downloaded: storage.downloaded,
+              onRemoveLocal: _localRemoval == null ? null : _removeLocal,
+              onRemoveDownload: widget.offline == null ? null : _removeDownload,
+              discovery: widget.sources?.discovery,
+              appPreferences: _appPreferences,
+              sort: _volumeSort,
+              onSort: (value) => refresh(() => _volumeSort = value),
+              summary: currentSummary,
+              resourceOverview: SeriesResourceOverview(
+                fullSummary.documents,
+                availableLocalDocuments: storage.availableLocal,
+              ),
+              onEdit: () async {
+                final current = _catalog.findSeries(summary.series.id);
+                if (current == null) return;
+                if (await editSeries(
+                      context,
+                      _catalog,
+                      current,
+                      onlineCover: Uri.tryParse(
+                        widget.sources?.discovery?.store.metadata(
+                                  current.id.value,
+                                )?['coverLocal']
+                                as String? ??
+                            '',
+                      ),
+                    ) &&
+                    context.mounted) {
+                  refresh(() {});
+                }
+              },
+              onBookShelves: (entry) async {
+                await _editBookShelves(entry);
+                if (context.mounted) refresh(() {});
+              },
+              onEdition: (entry) async {
+                if (await editDocumentEdition(context, _catalog, entry) &&
+                    context.mounted) {
+                  refresh(() {});
+                }
+              },
+              onMove: (entry) async {
+                if (await moveToSeries(context, _catalog, entry) &&
+                    context.mounted) {
+                  Navigator.of(context).pop();
+                }
+              },
+              covers: _covers,
+              fullSeries: fullSeries,
+              offline: widget.offline,
+              downloadQueue: widget.downloadQueue,
+              onOpen: (entry) => Navigator.of(context).pop(entry),
+              onContinue: currentSummary.lastRead == null
+                  ? null
+                  : () => Navigator.of(context).pop(currentSummary.lastRead),
+              shelves: _catalog.shelves,
+              seriesShelves: [
+                for (final shelf in _catalog.shelves)
+                  if (_catalog
+                      .seriesOnShelf(shelf.id)
+                      .any((series) => series.id == summary.series.id))
+                    shelf.id,
+              ],
+              onToggleShelf: (shelfId) {
+                final seriesId = summary.series.id;
+                try {
+                  final included = _catalog
+                      .seriesOnShelf(shelfId)
+                      .any((series) => series.id == seriesId);
+                  _catalog.updateShelfMembership(
+                    shelfId,
+                    series: [seriesId],
+                    included: !included,
+                  );
+                  refresh(() {});
+                } catch (_) {
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(const SnackBar(content: Text('书架操作失败，请重试。')));
+                }
+              },
+              onCreateShelf: () async {
+                await _createShelf(
+                  dialogContext: context,
+                  initialSeries: summary.series.id,
+                );
+                if (context.mounted) refresh(() {});
+              },
+            );
+          },
+        ),
       ),
     );
+    _seriesRoute = route;
+    final selected = await Navigator.of(context).push(route);
+    if (identical(_seriesRoute, route)) _seriesRoute = null;
     if (selected != null && mounted && navigation == _navigation) {
       await _openEntry(selected);
     }
@@ -1196,18 +1202,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
       final now = DateTime.now().toUtc();
       final basename = p.basenameWithoutExtension(selectedPath);
-      final title = ImportTitle.parse(basename);
-      final existing = _catalog.entries.where(
-        (entry) =>
-            entry.series.title.trim().toLowerCase() ==
-            title.series.trim().toLowerCase(),
-      );
-      final series = existing.isEmpty
-          ? Series(
-              id: SeriesId('series-${now.microsecondsSinceEpoch}'),
-              title: title.series,
+      final entries = _catalog.entries;
+      Series? findSeriesByTitle(String name) {
+        final normalized = name.trim().toLowerCase();
+        return entries
+            .where(
+              (entry) => entry.series.title.trim().toLowerCase() == normalized,
             )
-          : existing.first.series;
+            .firstOrNull
+            ?.series;
+      }
+
+      final title = ImportTitle.parse(
+        basename,
+        isKnownSeries: (name) => findSeriesByTitle(name) != null,
+      );
+      final series =
+          findSeriesByTitle(title.series) ??
+          Series(
+            id: SeriesId('series-${now.microsecondsSinceEpoch}'),
+            title: title.series,
+          );
       final pageCount = document.pages.length;
       final documentPath = imported.replicaLocation;
       await document.close();
@@ -1268,8 +1283,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     Annotation? targetAnnotation,
     PageId? targetPageId,
     bool lookupOnly = false,
+    bool fromStart = false,
   }) async {
     final navigation = ++_navigation;
+    Future<bool> Function()? closeForSource;
     await ReaderLauncher(
       preferences: _readerPreferences,
       catalog: _catalog,
@@ -1283,6 +1300,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       targetAnnotation: targetAnnotation,
       targetPageId: targetPageId,
       lookupOnly: lookupOnly,
+      fromStart: fromStart,
+      onSourceCloseAvailable: (close) =>
+          _closeReaderForSource = closeForSource = close,
+      onSourceLocationChanged: () {
+        if (_activeSource?.navigation == navigation) _activeSource = null;
+      },
       isCurrent: () => mounted && navigation == _navigation,
       onLoading: (loading) {
         if (mounted && navigation == _navigation) {
@@ -1290,61 +1313,128 @@ class _LibraryScreenState extends State<LibraryScreen> {
         }
       },
     );
+    if (identical(_closeReaderForSource, closeForSource)) {
+      _closeReaderForSource = null;
+    }
     if (mounted) setState(() {});
   }
 
   Future<void> _openSourceUrl(String raw) async {
-    final request = ++_sourceRequest;
-    late NoteSourceLink link;
+    final Uri uri;
+    final Future<void> Function() open;
     try {
-      link = NoteSourceLink.parse(raw);
+      if (raw.length <= 4096 && Uri.tryParse(raw)?.host == 'note') {
+        final link = NoteSourceLink.parse(raw);
+        final entry = _entryForSource(link.documentId);
+        if (entry == null) {
+          _showMessage('这份原作不在当前漫笺资料库中。已保存的摘录仍可在笔记工作区查看。');
+          return;
+        }
+        final note = widget.annotationStore
+            .query(
+              AnnotationQuery(annotationIds: [link.annotationId], limit: 1),
+            )
+            .firstOrNull;
+        if (note != null &&
+            (note.documentId != link.documentId ||
+                note.pageId != link.pageId)) {
+          _showMessage('来源链接与当前笔记不一致，未跳转到其他页面。');
+          return;
+        }
+        uri = link.uri;
+        open = () => _openEntry(
+          entry,
+          targetAnnotation: note,
+          targetPageId: link.pageId,
+          lookupOnly: true,
+        );
+      } else {
+        final link = LibraryResourceLink.parse(raw);
+        uri = link.uri;
+        switch (link) {
+          case SeriesResourceLink(:final seriesId):
+            final summary = _catalog.seriesSummaries
+                .where((summary) => summary.series.id == seriesId)
+                .firstOrNull;
+            final series = summary?.series ?? _catalog.findSeries(seriesId);
+            if (series == null) {
+              _showMessage('当前漫笺资料库中找不到链接对应的作品。');
+              return;
+            }
+            open = () => _showSeries(
+              summary ??
+                  SeriesSummary(
+                    series: series,
+                    publications: const [],
+                    documents: const [],
+                  ),
+              fullSeries: true,
+            );
+          case DocumentResourceLink(:final documentId):
+            final entry = _entryForSource(documentId);
+            if (entry == null) {
+              _showMessage('当前漫笺资料库中找不到链接指定的单本文件。');
+              return;
+            }
+            open = () => _openEntry(entry, fromStart: true);
+        }
+      }
     } on FormatException {
-      _showMessage('无法打开这个来源链接。请从导出的笔记重新点击来源。');
+      _showMessage('无法识别这个漫笺链接。请重新复制链接。');
       return;
     }
-    final entry = _catalog.entries
-        .where((entry) => entry.document.id == link.documentId)
-        .firstOrNull;
-    if (entry == null) {
-      _showMessage('这份原作不在当前漫笺资料库中。已保存的摘录仍可在笔记工作区查看。');
+    if (_sourceDeparture == null &&
+        _activeSource?.uri == uri &&
+        _activeSource?.navigation == _navigation) {
       return;
     }
-    final note = widget.annotationStore
-        .query(AnnotationQuery(annotationIds: [link.annotationId], limit: 1))
-        .firstOrNull;
-    if (note != null &&
-        (note.documentId != link.documentId || note.pageId != link.pageId)) {
-      _showMessage('来源链接与当前笔记不一致，未跳转到其他页面。');
-      return;
-    }
-    if (!(await _notesKey.currentState?.confirmLeave() ?? true) ||
+    final request = ++_sourceRequest;
+    final navigation = _navigation;
+    final departure = _sourceDeparture ??= _leaveForSource();
+    final canOpen = await departure;
+    if (identical(_sourceDeparture, departure)) _sourceDeparture = null;
+    if (!canOpen ||
         !mounted ||
-        request != _sourceRequest) {
+        request != _sourceRequest ||
+        navigation != _navigation) {
       return;
     }
+    final opening = open();
+    _activeSource = (uri: uri, request: request, navigation: _navigation);
+    try {
+      await opening;
+    } finally {
+      if (_activeSource?.request == request) _activeSource = null;
+    }
+  }
+
+  LibraryEntry? _entryForSource(DocumentId id) =>
+      _catalog.entries.where((entry) => entry.document.id == id).firstOrNull;
+
+  Future<bool> _leaveForSource() async {
+    bool blocked() {
+      _showMessage('请先完成当前操作，再打开漫笺链接。');
+      return false;
+    }
+
     final navigator = Navigator.of(context);
     final homeRoute = ModalRoute.of(context);
+    final notes = _notesKey.currentState;
+    if (notes?.publicationInProgress == true) return blocked();
     if (homeRoute?.isCurrent == false) {
-      if (!await navigator.maybePop() ||
-          !mounted ||
-          request != _sourceRequest) {
-        if (mounted) _showMessage('请先保存并关闭当前编辑区，再点击来源链接。');
-        return;
+      if (_seriesRoute?.isCurrent == true) {
+        navigator.pop();
+      } else if (notes?.detailDialogIsCurrent == true) {
+        return notes!.confirmExternalNavigation();
+      } else if (_closeReaderForSource case final close?) {
+        if (!await close()) return false;
+      } else {
+        return blocked();
       }
-      await WidgetsBinding.instance.endOfFrame;
-      if (!mounted || request != _sourceRequest) return;
-      if (homeRoute?.isCurrent == false) {
-        _showMessage('请先保存并关闭当前编辑区，再点击来源链接。');
-        return;
-      }
+      if (!mounted) return false;
+      if (homeRoute?.isCurrent == false) return blocked();
     }
-    if (!mounted || request != _sourceRequest) return;
-    await _openEntry(
-      entry,
-      targetAnnotation: note,
-      targetPageId: link.pageId,
-      lookupOnly: true,
-    );
+    return await notes?.confirmExternalNavigation() ?? true;
   }
 
   void _showMessage(String message) {
@@ -1849,6 +1939,7 @@ class _PublicationTile extends StatelessWidget {
       onSecondaryTapDown: (details) => _showSeriesMenu(
         context,
         details.globalPosition,
+        summary.series,
         onOpen,
         onRead,
         wantToRead,
@@ -1870,6 +1961,7 @@ class _PublicationTile extends StatelessWidget {
                 if (value == 'read') onRead();
                 if (value == 'details') onOpen();
                 if (value == 'want') onToggleWantToRead();
+                _copySeriesMenuLink(context, summary.series, value);
               },
             ),
           ),
@@ -1900,11 +1992,30 @@ List<PopupMenuEntry<String>> _seriesMenuItems(bool wantToRead) => [
     child: Text(wantToRead ? '移出欲读清单' : '加入欲读清单'),
   ),
   const PopupMenuItem(height: 32, value: 'details', child: Text('查看卷册与书架')),
+  const PopupMenuDivider(),
+  ..._seriesLinkMenuItems(),
 ];
+
+List<PopupMenuItem<String>> _seriesLinkMenuItems() => resourceLinkMenuItems(
+  uriAction: copyResourceUri,
+  markdownAction: copyResourceMarkdown,
+  uriLabel: '复制作品链接',
+);
+
+void _copySeriesMenuLink(BuildContext context, Series series, String? value) {
+  if (value == copyResourceUri || value == copyResourceMarkdown) {
+    copySeriesResourceLink(
+      context,
+      series,
+      markdown: value == copyResourceMarkdown,
+    );
+  }
+}
 
 Future<void> _showSeriesMenu(
   BuildContext context,
   Offset point,
+  Series series,
   VoidCallback onOpen,
   VoidCallback onRead,
   bool wantToRead,
@@ -1924,6 +2035,7 @@ Future<void> _showSeriesMenu(
   if (value == 'read') onRead();
   if (value == 'details') onOpen();
   if (value == 'want') onToggleWantToRead();
+  _copySeriesMenuLink(context, series, value);
 }
 
 class _PublicationList extends StatelessWidget {
@@ -1953,6 +2065,7 @@ class _PublicationList extends StatelessWidget {
         onSecondaryTapDown: (details) => _showSeriesMenu(
           context,
           details.globalPosition,
+          summary.series,
           () => onOpen(summary),
           () => onRead(summary),
           wantToRead.contains(summary.series.id),
@@ -1994,6 +2107,7 @@ class _PublicationList extends StatelessWidget {
                 if (value == 'read') onRead(summary);
                 if (value == 'details') onOpen(summary);
                 if (value == 'want') onToggleWantToRead(summary);
+                _copySeriesMenuLink(context, summary.series, value);
               },
             ),
           ),
@@ -2076,6 +2190,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     required this.onMove,
     required this.onEdition,
     required this.onBookShelves,
+    this.fullSeries = false,
     this.storageScope,
     this.imported = const {},
     this.downloaded = const {},
@@ -2099,6 +2214,7 @@ class _SeriesDetailScreen extends StatelessWidget {
   final List<ShelfId> seriesShelves;
   final ValueChanged<ShelfId> onToggleShelf;
   final VoidCallback onCreateShelf;
+  final bool fullSeries;
   final String? storageScope;
   final Set<DocumentId> imported, downloaded;
   final ValueChanged<LibraryEntry>? onRemoveLocal, onRemoveDownload;
@@ -2140,6 +2256,13 @@ class _SeriesDetailScreen extends StatelessWidget {
               onPressed: onEdit,
               icon: const Icon(CupertinoIcons.pencil),
             ),
+            PopupMenuButton<String>(
+              tooltip: '作品更多操作',
+              icon: const Icon(CupertinoIcons.ellipsis),
+              itemBuilder: (_) => _seriesLinkMenuItems(),
+              onSelected: (value) =>
+                  _copySeriesMenuLink(context, summary.series, value),
+            ),
           ],
           title: Text(
             '作品详情',
@@ -2151,19 +2274,24 @@ class _SeriesDetailScreen extends StatelessWidget {
         ),
       ),
       body: summary.documents.isEmpty
-          ? Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text('「${storageScope ?? '当前书架'}」中已没有这部作品的文件。'),
-                  const SizedBox(height: 12),
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('返回书架'),
-                  ),
-                ],
-              ),
-            )
+          ? fullSeries
+                ? CNEmptyState(
+                    title: summary.series.title,
+                    description: '这部作品暂无登记文件。',
+                  )
+                : Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('「${storageScope ?? '当前书架'}」中已没有这部作品的文件。'),
+                        const SizedBox(height: 12),
+                        TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text('返回书架'),
+                        ),
+                      ],
+                    ),
+                  )
           : LayoutBuilder(
               builder: (context, constraints) {
                 final width = constraints.maxWidth.clamp(0.0, 960.0);
@@ -2192,6 +2320,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                   summary: summary,
                   compact: compact,
                   covers: covers,
+                  cachedCoversOnly: fullSeries,
                   discovery: discovery,
                   appPreferences: appPreferences,
                 );
@@ -2231,6 +2360,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                           _SeriesVolumeRow(
                             entry: entry,
                             covers: covers,
+                            cachedCoversOnly: fullSeries,
                             showProgress:
                                 entry.document.id !=
                                 summary.lastRead?.document.id,
@@ -2445,6 +2575,7 @@ class _SeriesVolumeRow extends StatelessWidget {
     required this.entry,
     required this.showProgress,
     this.covers,
+    this.cachedCoversOnly = false,
     this.offline,
     this.downloadQueue,
     required this.onOpen,
@@ -2459,6 +2590,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   final LibraryEntry entry;
   final bool showProgress;
   final CoverCache? covers;
+  final bool cachedCoversOnly;
   final OfflineCoordinator? offline;
   final DownloadQueue? downloadQueue;
   final VoidCallback onOpen;
@@ -2513,6 +2645,7 @@ class _SeriesVolumeRow extends StatelessWidget {
                 title: entry.publication.title,
                 document: entry.document,
                 cache: covers,
+                cachedOnly: cachedCoversOnly,
                 centerInFrame: true,
               ),
             ),
@@ -2624,6 +2757,13 @@ class _SeriesVolumeRow extends StatelessWidget {
                 onEdition();
               case 'series':
                 onMove();
+              case copyResourceUri:
+              case copyResourceMarkdown:
+                copyDocumentResourceLink(
+                  context,
+                  entry,
+                  markdown: value == copyResourceMarkdown,
+                );
               case 'removeLocal':
                 onRemoveLocal?.call();
               case 'removeDownload':
@@ -2647,6 +2787,12 @@ class _SeriesVolumeRow extends StatelessWidget {
                   ],
                 ),
               ),
+            const PopupMenuDivider(),
+            ...resourceLinkMenuItems(
+              uriAction: copyResourceUri,
+              markdownAction: copyResourceMarkdown,
+              uriLabel: '复制单本首页链接',
+            ),
             if (onRemoveLocal != null || onRemoveDownload != null)
               const PopupMenuDivider(),
             if (onRemoveDownload != null)

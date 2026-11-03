@@ -219,6 +219,23 @@ void main() {
     },
   );
 
+  test('cache-only covers never open or repair a comic', () async {
+    final covers = cache();
+    addTearDown(covers.dispose);
+    expect(await covers.load(record, cachedOnly: true), isNull);
+    expect(opens, 0);
+
+    final cached = (await covers.load(record))!;
+    expect(opens, 1);
+    expect((await covers.load(record, cachedOnly: true))?.path, cached.path);
+
+    const broken = [1, 2, 3];
+    await cached.writeAsBytes(broken);
+    expect(await covers.load(record, cachedOnly: true), isNull);
+    expect(await cached.readAsBytes(), broken);
+    expect(opens, 1);
+  });
+
   test(
     'unavailable source fails softly and can retry when available',
     () async {

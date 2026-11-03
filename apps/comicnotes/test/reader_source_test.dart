@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
+import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/library/library_resource_link.dart';
 import 'package:comicnotes/features/notes/note_attachments.dart';
 import 'package:comicnotes/features/notes/note_export_service.dart';
 import 'package:comicnotes/features/notes/note_previews.dart';
+import 'package:comicnotes/features/notes/note_source_link.dart';
 import 'package:comicnotes/features/reader/reader_launcher.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -13,11 +15,269 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  testWidgets(
+    'cold series link opens the renamed full work over a storage shelf',
+    (tester) async {
+      _viewport(tester);
+      final fixture = _Fixture();
+      final original = fixture.catalog.entries.single;
+      final series = original.series;
+      final link = SeriesResourceLink(series.id).uri.toString();
+      fixture.catalog.add(
+        LibraryEntry(
+          series: series,
+          publication: Publication(
+            id: const PublicationId('other-volume'),
+            seriesId: series.id,
+            title: 'Other volume',
+            number: 2,
+          ),
+          document: Document(
+            id: const DocumentId('other-document'),
+            format: DocumentFormat.cbz,
+            pageCount: 3,
+          ),
+        ),
+      );
+      fixture.catalog.saveSeries(Series(id: series.id, title: 'Renamed work'));
+      final pending = Completer<String>();
+      _sourceInbox(tester, pending: pending.future);
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: fixture.catalog,
+          openDocument: (_) async {
+            fixture.opens++;
+            return fixture.document;
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('本地导入'));
+      await tester.pumpAndSettle();
+      pending.complete(link);
+      await tester.pumpAndSettle();
+      expect(find.text('Renamed work'), findsOneWidget);
+      expect(find.byKey(ValueKey(original.document.id)), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey(DocumentId('other-document'))),
+        findsOneWidget,
+      );
+      _sendSourceLink(tester, link);
+      await tester.pumpAndSettle();
+      expect(fixture.opens, 0);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('作品详情'), findsNothing);
+      expect(find.text('本地导入'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'document link opens page one without writing progress and preserves reader drafts',
+    (tester) async {
+      _viewport(tester);
+      final fixture = _Fixture();
+      final entry = fixture.catalog.entries.single;
+      final documentId = entry.document.id;
+      final progress = DocumentProgress(
+        documentId: documentId,
+        pageIndex: 2,
+        pageId: const PageId('stable-2'),
+        updatedAt: DateTime.utc(2025),
+        completed: true,
+      );
+      fixture.catalog.updateProgress(progress);
+      final note = fixture.note;
+      final openedIds = <DocumentId>[];
+      _sourceInbox(tester);
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: fixture.catalog,
+          annotationStore: MemoryAnnotationStore([note]),
+          openDocument: (id) async {
+            openedIds.add(id);
+            fixture.opens++;
+            return _Document();
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      final documentLink = DocumentResourceLink(documentId).uri.toString();
+      final seriesLink = SeriesResourceLink(entry.series.id).uri.toString();
+      _sendSourceLink(
+        tester,
+        'manjian://document?v=1&document=bad&open=resume',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('无法识别这个漫笺链接。请重新复制链接。'), findsOneWidget);
+      expect(fixture.opens, 0);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      _sendSourceLink(tester, documentLink);
+      await tester.pumpAndSettle();
+      final reader = find.byType(ComicReaderScreen);
+      expect(tester.widget<ComicReaderScreen>(reader).initialPage, 0);
+      expect(tester.widget<ComicReaderScreen>(reader).lookupOnly, isTrue);
+      _sendSourceLink(tester, documentLink);
+      await tester.pumpAndSettle();
+      expect(fixture.opens, 1);
+      await tester.tap(find.byTooltip('下一页'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 3'), findsOneWidget);
+      _sendSourceLink(tester, documentLink);
+      await tester.pumpAndSettle();
+      expect(find.text('1 / 3'), findsOneWidget);
+      expect(fixture.opens, 2);
+      await tester.tap(find.byTooltip('添加笔记'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('整页笔记'));
+      await tester.pumpAndSettle();
+      final body = find.byKey(const ValueKey('note-body'));
+      await tester.enterText(body, '尚未保存的笔记');
+      _sendSourceLink(tester, seriesLink);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('留在当前页'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(body).controller!.text, '尚未保存的笔记');
+      expect(
+        identical(fixture.catalog.entries.single.progress, progress),
+        isTrue,
+      );
+      _sendSourceLink(tester, seriesLink);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('放弃并继续'));
+      await tester.pumpAndSettle();
+      expect(find.text('作品详情'), findsOneWidget);
+      expect(fixture.opens, 2);
+      _sendSourceLink(
+        tester,
+        NoteSourceLink.fromAnnotation(note).uri.toString(),
+      );
+      await tester.pumpAndSettle();
+      final source = tester.widget<ComicReaderScreen>(reader);
+      expect(source.initialPage, 1);
+      expect(source.sourceAnnotation?.id, note.id);
+      expect(source.lookupOnly, isTrue);
+      expect(
+        identical(fixture.catalog.entries.single.progress, progress),
+        isTrue,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(reader, findsNothing);
+      _sendSourceLink(tester, documentLink);
+      await tester.pumpAndSettle();
+      expect(fixture.opens, 4);
+      expect(
+        identical(fixture.catalog.entries.single.progress, progress),
+        isTrue,
+      );
+      await tester.tap(find.text('继续阅读'));
+      await tester.pumpAndSettle();
+      final resumedProgress = fixture.catalog.entries.single.progress;
+      expect(resumedProgress?.pageIndex, 0);
+      expect(find.textContaining('查阅模式'), findsNothing);
+      _sendSourceLink(tester, documentLink);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('查阅模式'), findsOneWidget);
+      expect(find.text('1 / 3'), findsOneWidget);
+      expect(
+        identical(fixture.catalog.entries.single.progress, resumedProgress),
+        isTrue,
+      );
+      expect(openedIds, List.filled(5, documentId));
+
+      await tester.pageBack();
+      _sendSourceLink(tester, seriesLink);
+      await tester.pumpAndSettle();
+      expect(find.text('作品详情'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'newer live link supersedes both a slow open and the startup inbox',
+    (tester) async {
+      _viewport(tester);
+      final fixture = _Fixture();
+      final entry = fixture.catalog.entries.single;
+      final pending = Completer<String>();
+      final opening = Completer<ComicDocument>();
+      _sourceInbox(tester, pending: pending.future);
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: fixture.catalog,
+          openDocument: (_) {
+            fixture.opens++;
+            return opening.future;
+          },
+        ),
+      );
+      await tester.pump();
+      final document = DocumentResourceLink(entry.document.id).uri.toString();
+      _sendSourceLink(tester, document);
+      await tester.pump();
+      expect(fixture.opens, 1);
+      _sendSourceLink(
+        tester,
+        SeriesResourceLink(entry.series.id).uri.toString(),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('作品详情'), findsOneWidget);
+      pending.complete(document);
+      opening.complete(fixture.document);
+      await tester.pumpAndSettle();
+      expect(fixture.document.closed, isTrue);
+      expect(fixture.opens, 1);
+      expect(find.byType(ComicReaderScreen), findsNothing);
+      expect(find.text('作品详情'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'external link saves edits in the narrow note detail before leaving',
+    (tester) async {
+      _viewport(tester);
+      tester.view.physicalSize = const Size(920, 900);
+      final fixture = _Fixture();
+      final note = Annotation.fromJson({
+        ...fixture.note.toJson(),
+        'kind': 'bookmark',
+        'region': null,
+      });
+      final store = MemoryAnnotationStore([note]);
+      _sourceInbox(tester);
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: fixture.catalog, annotationStore: store),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('笔记'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(note.body));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
+      final body = find.byKey(const ValueKey('note-body'));
+      await tester.enterText(body, '先保存，再打开作品');
+      _sendSourceLink(
+        tester,
+        SeriesResourceLink(
+          fixture.catalog.entries.single.series.id,
+        ).uri.toString(),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存并继续'));
+      await tester.pumpAndSettle();
+      expect(store.query(AnnotationQuery()).single.body, '先保存，再打开作品');
+      expect(find.text('作品详情'), findsOneWidget);
+      expect(find.byType(Dialog), findsNothing);
+    },
+  );
+
   testWidgets('reader upgrades a legacy page without changing its saved PNG', (
     tester,
   ) async {
@@ -551,6 +811,27 @@ void _viewport(WidgetTester tester) {
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+const _sourceChannel = MethodChannel('comicnotes/source-links');
+
+void _sourceInbox(WidgetTester tester, {Future<String>? pending}) {
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(
+    _sourceChannel,
+    (call) async => call.method == 'ready' ? await pending : null,
+  );
+  addTearDown(() => messenger.setMockMethodCallHandler(_sourceChannel, null));
+}
+
+void _sendSourceLink(WidgetTester tester, String link) {
+  unawaited(
+    tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      _sourceChannel.name,
+      _sourceChannel.codec.encodeMethodCall(MethodCall('open', link)),
+      (_) {},
+    ),
+  );
 }
 
 Future<void> _pumpExternalWork(

@@ -12,6 +12,7 @@ abstract interface class LibraryCatalog {
   void completePreparation(Document document, List<DocumentPage> pages);
   void setPreparationError(DocumentId id, String? message);
   List<SeriesSummary> get seriesSummaries;
+  Series? findSeries(SeriesId id);
   DocumentId allocateDocumentId();
   void add(LibraryEntry entry);
   void saveSeries(Series series);
@@ -316,6 +317,10 @@ class MemoryLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
 
   @override
   List<SeriesSummary> get seriesSummaries => summarizeSeries(_entries);
+
+  @override
+  Series? findSeries(SeriesId id) =>
+      _entries.where((entry) => entry.series.id == id).firstOrNull?.series;
 
   @override
   List<Shelf> get shelves => List.unmodifiable(

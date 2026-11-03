@@ -12,6 +12,50 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
 void main() {
+  for (final exitsWithSystemButton in [false, true]) {
+    testWidgets('macOS fullscreen follows the reading route '
+        '(system exit: $exitsWithSystemButton)', (tester) async {
+      const channel = MethodChannel('comicnotes/reader-window');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final methods = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        methods.add(call.method);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final first = _VolumeDocument('first', 1);
+      final second = _VolumeDocument('second', 2);
+      final fixture = _Fixture([first, second]);
+      await fixture.mount(tester);
+      await tester.tap(find.byTooltip('全屏沉浸'));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.pumpAndSettle();
+      await _nextVolume(tester);
+      await _waitForDocument(tester, second);
+      expect(first.closes, 1);
+      expect(methods, ['enterFullscreen']);
+
+      if (exitsWithSystemButton) {
+        await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(
+            const MethodCall('fullscreenChanged', false),
+          ),
+          null,
+        );
+      }
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(second.closes, 1);
+      expect(methods, [
+        'enterFullscreen',
+        if (!exitsWithSystemButton) 'exitFullscreen',
+      ]);
+    }, variant: const TargetPlatformVariant({TargetPlatform.macOS}));
+  }
+
   testWidgets('prepared target reuses its first page and replaces one route', (
     tester,
   ) async {

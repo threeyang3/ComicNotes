@@ -53,4 +53,45 @@ void main() {
     }
     expect(ImportTitle.forScan('2024.cbz', '漫画').number, isNull);
   });
+
+  test('hyphenated volume hints continue past the zero-padded range', () {
+    for (final (suffix, number) in [('09', 9), ('10', 10), ('100', 100)]) {
+      final scanned = ImportTitle.forScan('漫画-$suffix.cbz', '漫画 [台版]');
+      expect(scanned.series, '漫画');
+      expect(scanned.number, number);
+      expect(scanned.edition, '台版');
+
+      final imported = ImportTitle.parse(
+        '《漫画》 [台版]-$suffix.cbz',
+        isKnownSeries: (title) => title == '漫画',
+      );
+      expect(imported.series, '漫画');
+      expect(imported.number, number);
+      expect(imported.edition, '台版');
+    }
+  });
+
+  test('a known complete title and dates win over a hyphenated hint', () {
+    final exact = ImportTitle.parse(
+      'ゴルゴ-13 [日版].cbz',
+      isKnownSeries: {'ゴルゴ', 'ゴルゴ-13'}.contains,
+    );
+    expect(exact.series, 'ゴルゴ-13');
+    expect(exact.number, isNull);
+    expect(exact.edition, '日版');
+    expect(ImportTitle.forScan('ゴルゴ-13.cbz', 'ゴルゴ-13').number, isNull);
+    expect(
+      ImportTitle.parse(
+        '漫画-2024.cbz',
+        isKnownSeries: (title) => title == '漫画',
+      ).number,
+      isNull,
+    );
+    final dated = ImportTitle.parse(
+      '漫画-2024-10.cbz',
+      isKnownSeries: (title) => title == '漫画-2024',
+    );
+    expect(dated.series, '漫画-2024-10');
+    expect(dated.number, isNull);
+  });
 }

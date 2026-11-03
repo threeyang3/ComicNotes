@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
+import 'library_resource_link_menu.dart';
 import 'series_cover.dart';
 import 'volume_display_name.dart';
 
@@ -335,7 +336,7 @@ class _HomeSectionState extends State<_HomeSection> {
   }
 }
 
-enum _HomeAction { read, details, wantToRead }
+enum _HomeAction { read, details, wantToRead, copyLink, copyMarkdownLink }
 
 class _HomePoster extends StatelessWidget {
   const _HomePoster({
@@ -465,6 +466,12 @@ class _HomePoster extends StatelessWidget {
                       height: 32,
                       child: Text(wanted ? '移出欲读清单' : '加入欲读清单'),
                     ),
+                    const PopupMenuDivider(),
+                    ...resourceLinkMenuItems(
+                      uriAction: _HomeAction.copyLink,
+                      markdownAction: _HomeAction.copyMarkdownLink,
+                      uriLabel: '复制作品链接',
+                    ),
                   ],
                   onSelected: (action) {
                     switch (action) {
@@ -474,6 +481,13 @@ class _HomePoster extends StatelessWidget {
                         onShowSeries();
                       case _HomeAction.wantToRead:
                         onToggleWantToRead();
+                      case _HomeAction.copyLink:
+                      case _HomeAction.copyMarkdownLink:
+                        copySeriesResourceLink(
+                          context,
+                          summary.series,
+                          markdown: action == _HomeAction.copyMarkdownLink,
+                        );
                     }
                   },
                 ),

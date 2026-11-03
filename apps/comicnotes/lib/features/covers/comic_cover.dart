@@ -10,6 +10,7 @@ class ComicCover extends StatefulWidget {
     required this.document,
     required this.title,
     this.cache,
+    this.cachedOnly = false,
     this.seriesCover,
     this.adaptiveHeight = false,
     this.centerInFrame = false,
@@ -18,6 +19,7 @@ class ComicCover extends StatefulWidget {
   final Document document;
   final String title;
   final CoverCache? cache;
+  final bool cachedOnly;
   final bool adaptiveHeight;
   final bool centerInFrame;
   @override
@@ -36,7 +38,7 @@ class _ComicCoverState extends State<ComicCover> {
     final cover = widget.seriesCover;
     _image = cover?.scheme == 'file' && File.fromUri(cover!).existsSync()
         ? null
-        : widget.cache?.load(widget.document);
+        : widget.cache?.load(widget.document, cachedOnly: widget.cachedOnly);
   }
 
   @override
@@ -44,6 +46,7 @@ class _ComicCoverState extends State<ComicCover> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.seriesCover != widget.seriesCover ||
         oldWidget.cache != widget.cache ||
+        oldWidget.cachedOnly != widget.cachedOnly ||
         oldWidget.document.id != widget.document.id ||
         oldWidget.document.fingerprint != widget.document.fingerprint) {
       _load();

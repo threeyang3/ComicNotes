@@ -47,7 +47,11 @@ class ImportTitle {
         edition,
       );
     }
-    final result = parse(filename);
+    final result = parse(
+      filename,
+      isKnownSeries: (series) =>
+          series.toLowerCase() == folder.series.toLowerCase(),
+    );
     final edition = folder.edition;
     return edition != null && result.number != null && result.edition == null
         ? ImportTitle(
@@ -59,36 +63,34 @@ class ImportTitle {
         : result;
   }
 
-  static ImportTitle parse(String filename) {
+  static ImportTitle parse(
+    String filename, {
+    bool Function(String)? isKnownSeries,
+  }) {
     final original = filename.trim();
     var title = fileStem(original);
     final stem = title;
-    final editionPattern = RegExp(
-      r'[（(\[【]?\s*(台版|臺版|日版|港版|简体版|繁体版|简中|繁中|彩版|全彩版|黑白版)\s*[）)\]】]?\s*$',
-    );
     final labels = <String>[];
-    void stripEdition() {
-      while (true) {
-        final match = editionPattern.firstMatch(title);
-        if (match == null) break;
-        labels.add(match.group(1)!);
-        title = title
-            .substring(0, match.start)
-            .replaceAll(RegExp(r'[\s·_-]+$'), '')
-            .trim();
-      }
-    }
 
-    stripEdition();
+    title = _stripEditions(title, labels);
     final volume = _explicitVolume.firstMatch(title);
     int? number;
     if (volume != null) {
       number = _number(volume.group(1) ?? volume.group(2)!);
       if (number != null) title = title.substring(0, volume.start).trim();
     } else {
-      final suffix =
+      var suffix =
           _numericSuffix.firstMatch(title) ??
           (labels.isEmpty ? null : _editionNumber.firstMatch(title));
+      if (suffix == null && isKnownSeries != null) {
+        final hyphen = _unpaddedHyphenSuffix.firstMatch(title);
+        if (hyphen != null && !isKnownSeries(_cleanSeriesTitle(title))) {
+          final prefix = _cleanSeriesTitle(
+            _stripEditions(title.substring(0, hyphen.start)),
+          );
+          if (isKnownSeries(prefix)) suffix = hyphen;
+        }
+      }
       if (suffix != null) {
         final prefix = title.substring(0, suffix.start).trim();
         if (prefix.isNotEmpty && !_nonVolumePrefix.hasMatch(prefix)) {
@@ -97,13 +99,9 @@ class ImportTitle {
         }
       }
     }
-    title = title.replaceFirst(_trailingSeparator, '');
-    stripEdition();
+    title = _stripEditions(title.replaceFirst(_trailingSeparator, ''), labels);
     final edition = normalizeDocumentEdition(labels.join(' · '));
-    title = title.replaceFirst(_trailingSeparator, '').trim();
-    if (title.startsWith('《') && title.endsWith('》')) {
-      title = title.substring(1, title.length - 1).trim();
-    }
+    title = _cleanSeriesTitle(title);
     final series = title.isEmpty ? (stem.isEmpty ? original : stem) : title;
     final publication = number == null
         ? series
@@ -119,7 +117,12 @@ class ImportTitle {
   static final _bareNumber = RegExp(r'^(?:第\s*)?([0-9０-９一二三四五六七八九十百零〇两]+)$');
   // An unpadded hyphenated number can be part of a title, such as ゴルゴ-13.
   static final _numericSuffix = RegExp(r'(?:_|-(?=[0０]))([0-9０-９]{1,3})$');
+  static final _unpaddedHyphenSuffix = RegExp(r'-([1-9１-９][0-9０-９]{0,2})$');
   static final _editionNumber = RegExp(r'\s*[（(]([0-9０-９]{1,3})[）)]$');
+  static final _editionPattern = RegExp(
+    r'[（(\[【]?\s*(台版|臺版|日版|港版|简体版|繁体版|简中|繁中|彩版|全彩版|黑白版)\s*[）)\]】]?\s*$',
+  );
+  static final _editionSeparator = RegExp(r'[\s·_-]+$');
   static final _nonVolumePrefix = RegExp(
     r'(?:^|[\s._-])(?:19|20)[0-9]{2}(?:[-._][0-9]{1,2})?$|'
     r'(?:^|[\s._-])(?:ch(?:apter)?|ep(?:isode)?|issue|part|rev(?:ision)?|vol(?:ume)?)\.?\s*[0-9０-９]*$|'
@@ -127,6 +130,24 @@ class ImportTitle {
     caseSensitive: false,
   );
   static final _trailingSeparator = RegExp(r'[\s·_\-—]+$');
+
+  static String _stripEditions(String title, [List<String>? labels]) {
+    while (true) {
+      final match = _editionPattern.firstMatch(title);
+      if (match == null) return title;
+      labels?.add(match.group(1)!);
+      title = title
+          .substring(0, match.start)
+          .replaceFirst(_editionSeparator, '');
+    }
+  }
+
+  static String _cleanSeriesTitle(String title) {
+    final cleaned = title.replaceFirst(_trailingSeparator, '').trim();
+    return cleaned.startsWith('《') && cleaned.endsWith('》')
+        ? cleaned.substring(1, cleaned.length - 1).trim()
+        : cleaned;
+  }
 
   static int? _number(String raw) {
     final normalized = String.fromCharCodes(

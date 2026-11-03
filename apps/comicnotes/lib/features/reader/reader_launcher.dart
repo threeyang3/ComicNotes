@@ -41,16 +41,23 @@ class ReaderLauncher {
     Annotation? targetAnnotation,
     PageId? targetPageId,
     bool lookupOnly = false,
+    bool fromStart = false,
+    ValueChanged<Future<bool> Function()>? onSourceCloseAvailable,
+    VoidCallback? onSourceLocationChanged,
   }) async {
+    assert(!fromStart || (targetAnnotation == null && targetPageId == null));
     bool active() => context.mounted && (isCurrent?.call() ?? true);
     final entry = _entry(id);
     if (entry == null) {
       if (active() && (targetPageId != null || targetAnnotation != null)) {
         _message(context, '这则摘录对应的漫画不在当前资料库中。已保存的摘录仍可在 Eagle 查看。');
+      } else if (active() && fromStart) {
+        _message(context, '当前漫笺资料库中找不到链接指定的单本文件。');
       }
       return;
     }
     _ReaderVolume? volume;
+    final fullscreen = ReaderFullscreenSession();
     CancellationController? pending;
     var switching = false;
     String? loadingLabel;
@@ -179,6 +186,7 @@ class ReaderLauncher {
           loadingLabel = null;
           pending = null;
         });
+        onSourceLocationChanged?.call();
       } finally {
         if (!committed) await prepared?.closeIfUnhanded();
         switching = false;
@@ -195,100 +203,129 @@ class ReaderLauncher {
       volume = await _prepareVolume(
         entry,
         active: active,
-        recordProgress: !lookupOnly,
+        recordProgress: !lookupOnly && !fromStart,
         targetAnnotation: targetAnnotation,
         targetPageId: targetPageId,
         onOpened: finishLoading,
+        restart: fromStart,
       );
       if (!context.mounted || !active()) return;
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(
-          builder: (_) => StatefulBuilder(
-            builder: (readerContext, refresh) {
-              final current = volume!;
-              final sequence = ReaderVolumeSequence(
-                catalog.entries,
+      final navigator = Navigator.of(context);
+      final route = MaterialPageRoute<void>(
+        builder: (_) => StatefulBuilder(
+          builder: (readerContext, refresh) {
+            final current = volume!;
+            final sequence = ReaderVolumeSequence(
+              catalog.entries,
+              current.entry,
+            );
+            final previous = sequence.previous;
+            final next = sequence.next;
+            final canChoose =
+                sequence.volumes.length > 1 ||
+                sequence.volumes.single.candidates.length > 1;
+            String label(ReaderVolumeTarget target) {
+              final candidate = target.preferred(
                 current.entry,
+                remembered: remembered[target.publication.id],
               );
-              final previous = sequence.previous;
-              final next = sequence.next;
-              final canChoose =
-                  sequence.volumes.length > 1 ||
-                  sequence.volumes.single.candidates.length > 1;
-              String label(ReaderVolumeTarget target) {
-                final candidate = target.preferred(
-                  current.entry,
-                  remembered: remembered[target.publication.id],
-                );
-                if (candidate != null &&
-                    !failed.contains(target.publication.id)) {
-                  return readerVolumeTitle(candidate);
-                }
-                if (target.candidates.length == 1) {
-                  return readerVolumeTitle(target.candidates.single);
-                }
-                return '${target.title} · 选择版本';
+              if (candidate != null &&
+                  !failed.contains(target.publication.id)) {
+                return readerVolumeTitle(candidate);
               }
+              if (target.candidates.length == 1) {
+                return readerVolumeTitle(target.candidates.single);
+              }
+              return '${target.title} · 选择版本';
+            }
 
-              current.handedToReader = true;
-              return _readerScreen(
-                readerContext,
-                current,
-                previousTitle: previous == null ? null : label(previous),
-                nextTitle: next == null ? null : label(next),
-                nextWarning: switch (next?.gap) {
-                  (first: final first, last: final last) when first == last =>
-                    '当前未登记第 $first 卷',
-                  (first: final first, last: final last) =>
-                    '当前未登记第 $first–$last 卷',
-                  null => null,
-                },
-                onPrevious: previous == null
-                    ? null
-                    : () => unawaited(
-                        switchVolume(
-                          readerContext,
-                          refresh,
-                          current: current,
-                          target: previous,
-                          pickerTitle: '选择上一卷版本',
-                        ),
+            current.handedToReader = true;
+            return _readerScreen(
+              readerContext,
+              current,
+              fullscreenSession: fullscreen,
+              previousTitle: previous == null ? null : label(previous),
+              nextTitle: next == null ? null : label(next),
+              nextWarning: switch (next?.gap) {
+                (first: final first, last: final last) when first == last =>
+                  '当前未登记第 $first 卷',
+                (first: final first, last: final last) =>
+                  '当前未登记第 $first–$last 卷',
+                null => null,
+              },
+              onPrevious: previous == null
+                  ? null
+                  : () => unawaited(
+                      switchVolume(
+                        readerContext,
+                        refresh,
+                        current: current,
+                        target: previous,
+                        pickerTitle: '选择上一卷版本',
                       ),
-                onNext: next == null
-                    ? null
-                    : () => unawaited(
-                        switchVolume(
-                          readerContext,
-                          refresh,
-                          current: current,
-                          target: next,
-                        ),
+                    ),
+              onNext: next == null
+                  ? null
+                  : () => unawaited(
+                      switchVolume(
+                        readerContext,
+                        refresh,
+                        current: current,
+                        target: next,
                       ),
-                onChoose: canChoose
-                    ? () => unawaited(
-                        switchVolume(
-                          readerContext,
-                          refresh,
-                          current: current,
-                          volumes: sequence.volumes,
-                        ),
-                      )
-                    : null,
-                loadingLabel: loadingLabel,
-                onCancel: pending == null || pending!.token.isCancelled
-                    ? null
-                    : () {
-                        pending?.cancel();
-                        refresh(() => loadingLabel = '正在取消换卷…');
-                      },
-              );
-            },
-          ),
+                    ),
+              onChoose: canChoose
+                  ? () => unawaited(
+                      switchVolume(
+                        readerContext,
+                        refresh,
+                        current: current,
+                        volumes: sequence.volumes,
+                      ),
+                    )
+                  : null,
+              loadingLabel: loadingLabel,
+              onSourceLocationChanged: onSourceLocationChanged,
+              onCancel: pending == null || pending!.token.isCancelled
+                  ? null
+                  : () {
+                      pending?.cancel();
+                      refresh(() => loadingLabel = '正在取消换卷…');
+                    },
+            );
+          },
         ),
       );
+      onSourceCloseAvailable?.call(() async {
+        bool canLeave() => route.isCurrent && active() && !switching;
+        bool blocked() {
+          _message(context, '请先完成当前操作，再打开漫笺链接。');
+          return false;
+        }
+
+        if (!canLeave()) return blocked();
+        final editor = volume!.editorKey.currentState;
+        if (editor == null) {
+          // A quick capture can be saving before the editor appears.
+          if (route.popDisposition != RoutePopDisposition.pop) return blocked();
+        } else {
+          if (editor.isSaving) return blocked();
+          final choice = await _draftChoice(context, externalLink: true);
+          if (choice == null || !canLeave()) return false;
+          if (choice == _SwitchDraft.save && !await editor.save()) return false;
+          if (!canLeave()) return false;
+        }
+        navigator.pop();
+        return true;
+      });
+      await navigator.push<void>(route);
     } catch (error) {
-      if (context.mounted && active()) _message(context, _readerMessage(error));
+      if (context.mounted && active()) {
+        final message = _readerMessage(error);
+        _message(context, fromStart ? '无法查阅链接指定的单本。$message' : message);
+      }
     } finally {
+      fullscreen.close();
       pending?.cancel();
       finishLoading();
       await volume?.closeIfUnhanded();
@@ -463,6 +500,7 @@ class ReaderLauncher {
   ComicReaderScreen _readerScreen(
     BuildContext context,
     _ReaderVolume volume, {
+    required ReaderFullscreenSession fullscreenSession,
     String? previousTitle,
     String? nextTitle,
     String? nextWarning,
@@ -471,6 +509,7 @@ class ReaderLauncher {
     VoidCallback? onChoose,
     String? loadingLabel,
     VoidCallback? onCancel,
+    VoidCallback? onSourceLocationChanged,
   }) {
     final entry = volume.entry;
     final opened = volume.document;
@@ -505,6 +544,7 @@ class ReaderLauncher {
     return ComicReaderScreen(
       key: ValueKey(entry.document.id),
       document: opened,
+      fullscreenSession: fullscreenSession,
       preferences:
           preferences?.forSeries(seriesId) ?? const ReaderPreferences(),
       onPreferencesChanged: preferences == null
@@ -536,7 +576,9 @@ class ReaderLauncher {
       initialPage: volume.page,
       sourceAnnotation: volume.sourceAnnotation,
       lookupOnly: !volume.recordProgress,
+      onLookupPageChanged: onSourceLocationChanged,
       onContinueReading: (page) {
+        onSourceLocationChanged?.call();
         volume.recordProgress = true;
         saveProgress(page);
       },
@@ -596,28 +638,30 @@ class ReaderLauncher {
     ),
   );
 
-  Future<_SwitchDraft?> _draftChoice(BuildContext context) =>
-      showDialog<_SwitchDraft>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('切换卷册前处理笔记'),
-          content: const Text('放弃草稿会在目标卷成功打开后生效。'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('取消换卷'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, _SwitchDraft.discard),
-              child: const Text('放弃并继续'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, _SwitchDraft.save),
-              child: const Text('保存后继续'),
-            ),
-          ],
+  Future<_SwitchDraft?> _draftChoice(
+    BuildContext context, {
+    bool externalLink = false,
+  }) => showDialog<_SwitchDraft>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(externalLink ? '打开链接前处理笔记' : '切换卷册前处理笔记'),
+      content: Text(externalLink ? '当前有一则尚未保存的笔记。' : '放弃草稿会在目标卷成功打开后生效。'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(externalLink ? '留在当前页' : '取消换卷'),
         ),
-      );
+        TextButton(
+          onPressed: () => Navigator.pop(context, _SwitchDraft.discard),
+          child: const Text('放弃并继续'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _SwitchDraft.save),
+          child: const Text('保存后继续'),
+        ),
+      ],
+    ),
+  );
 
   Future<bool?> _restartChoice(BuildContext context, String title) =>
       showDialog<bool>(
