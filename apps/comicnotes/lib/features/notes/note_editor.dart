@@ -29,16 +29,20 @@ class NoteComposer extends StatefulWidget {
     required this.onSave,
     required this.onCancel,
     required this.onSaved,
+    this.onConfirmCancel,
     this.recentTags = const [],
     this.preview,
+    this.previewHeight = 200,
     this.source,
   });
   final Annotation note;
   final Future<void> Function(Annotation) onSave;
   final VoidCallback onCancel;
+  final Future<bool> Function()? onConfirmCancel;
   final ValueChanged<Annotation> onSaved;
   final List<String> recentTags;
   final Widget? preview;
+  final double previewHeight;
   final String? source;
 
   @override
@@ -69,6 +73,16 @@ class NoteComposerState extends State<NoteComposer> {
       confirm: '放弃修改',
       destructive: true,
     );
+  }
+
+  void discardChanges() {
+    setState(() {
+      _title.text = widget.note.title;
+      _body.text = widget.note.body;
+      _tags.text = widget.note.tags.join(', ');
+      _reviewStatus = widget.note.reviewStatus;
+      _error = null;
+    });
   }
 
   Future<bool> save() async {
@@ -155,7 +169,10 @@ class NoteComposerState extends State<NoteComposer> {
                       color: Theme.of(context).colorScheme.surfaceContainerLow,
                       child: Padding(
                         padding: const EdgeInsets.all(8),
-                        child: SizedBox(height: 200, child: widget.preview),
+                        child: SizedBox(
+                          height: widget.previewHeight,
+                          child: widget.preview,
+                        ),
                       ),
                     ),
                   ),
@@ -224,7 +241,10 @@ class NoteComposerState extends State<NoteComposer> {
                 onPressed: _saving
                     ? null
                     : () async {
-                        if (await confirmDiscard() && mounted) {
+                        final confirmed =
+                            await (widget.onConfirmCancel?.call() ??
+                                confirmDiscard());
+                        if (confirmed && mounted) {
                           widget.onCancel();
                         }
                       },

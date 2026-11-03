@@ -138,9 +138,15 @@ class NoteThumbnails {
   }
 
   /// Only the selected detail requests the original crop; no full-image cache.
-  Future<Uint8List?> loadFull(NoteGalleryItem item) {
+  Future<Uint8List?> loadFull(
+    NoteGalleryItem item, {
+    CancellationToken? cancellation,
+  }) {
     if (_closed || item.note.kind == AnnotationKind.bookmark) {
       return Future.value();
+    }
+    if (cancellation != null) {
+      return _schedule(() => _readCrop(item, cancellation: cancellation));
     }
     final key = _key(item);
     return _fullPending.putIfAbsent(key, () {
@@ -302,20 +308,25 @@ class NoteThumbnails {
     _cacheBytes += bytes.lengthInBytes;
   }
 
-  Future<Uint8List?> _readCrop(NoteGalleryItem item) async {
+  Future<Uint8List?> _readCrop(
+    NoteGalleryItem item, {
+    CancellationToken? cancellation,
+  }) async {
     ComicDocument? document;
     try {
+      if (_closed || cancellation?.isCancelled == true) return null;
       final saved = await attachments?.read(item.note);
-      if (_closed) return null;
+      if (_closed || cancellation?.isCancelled == true) return null;
       if (saved != null) return saved.bytes;
       final status = await attachments?.inspect(item.note);
+      if (_closed || cancellation?.isCancelled == true) return null;
       if ((status?.hasMetadata ?? false) ||
           (attachments != null && item.note.source != null)) {
         throw StateError('已保存附件缺失或出处不匹配，需要显式修复');
       }
       if (!item.sourceAvailable) return null;
       document = await openDocument(item.note.documentId);
-      if (_closed) return null;
+      if (_closed || cancellation?.isCancelled == true) return null;
       final expected =
           item.note.source?.fingerprint ?? item.entry.document.fingerprint;
       if (document.id != item.note.documentId ||
@@ -324,7 +335,7 @@ class NoteThumbnails {
       }
       final page = notePageIndex(document, item.note);
       final bytes = await document.readPage(page);
-      if (_closed) return null;
+      if (_closed || cancellation?.isCancelled == true) return null;
       final resolved = ResolvedAnnotationImage(
         bytes: bytes,
         quality: item.entry.document.format == DocumentFormat.pdf

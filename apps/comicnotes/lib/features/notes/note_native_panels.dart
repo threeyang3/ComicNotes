@@ -79,6 +79,7 @@ Future<void> showNativeNoteFilters({
       if (current.scope != 'all') ...[
         if (sources.isNotEmpty)
           choice('reference', '参考出处', current.reference ?? '', {
+            if (current.reference == null) '': '请选择参考出处',
             for (final source in sources) source.id: source.title,
           })
         else
@@ -86,6 +87,8 @@ Future<void> showNativeNoteFilters({
         if (current.scope == 'page')
           if (reference != null && reference.pages.isNotEmpty)
             choice('page', '页面', current.page ?? '', {
+              if (!reference.pages.any((page) => page.id == current.page))
+                current.page ?? '': '请选择页面',
               for (final page in reference.pages) page.id: page.label,
             })
           else
@@ -153,6 +156,10 @@ Future<void> showNativeNoteFilters({
         );
       } else {
         if (value is! String) return;
+        if (id == 'page' &&
+            !(source()?.pages.any((page) => page.id == value) ?? false)) {
+          return;
+        }
         var reference = current.reference;
         var page = current.page;
         if (id == 'reference') {
@@ -164,7 +171,10 @@ Future<void> showNativeNoteFilters({
           // Page identities belong to their source. Never retain a page from
           // another volume when the reference changes.
           page = selected.pages.firstOrNull?.id;
-        } else if (id == 'scope' && reference == null && sources.isNotEmpty) {
+        } else if (id == 'scope' &&
+            value != current.scope &&
+            reference == null &&
+            sources.isNotEmpty) {
           reference = sources.first.id;
           page = sources.first.pages.firstOrNull?.id;
         }
