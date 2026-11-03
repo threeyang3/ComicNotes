@@ -32,7 +32,8 @@ class RemotePreparationController extends ChangeNotifier {
   openRawCancellable;
   final CoverCache? covers;
   late final StreamSubscription<void> _subscription;
-  final Map<DocumentId, Future<void>> _inFlight = {};
+  final Map<DocumentId, ({DocumentReplicaId source, Future<void> done})>
+  _inFlight = {};
   final _lifetime = CancellationController();
   bool _disposed = false, _running = false;
   int _foreground = 0;
@@ -97,19 +98,36 @@ class RemotePreparationController extends ChangeNotifier {
   Future<void> _prepare(
     DocumentId id, {
     CancellationToken? cancellation,
+    DocumentReplica? sourceReplica,
   }) async {
     cancellation?.throwIfCancelled();
     if (_inFlight[id] case final pending?) {
       // Only the initiating operation controls a shared inspection.
-      await (cancellation?.wait(pending) ?? pending);
-      return;
+      try {
+        await (cancellation?.wait(pending.done) ?? pending.done);
+        return;
+      } catch (_) {
+        cancellation?.throwIfCancelled();
+        // A failure on another replica does not invalidate the chosen one.
+        if (sourceReplica == null || pending.source == sourceReplica.id) {
+          rethrow;
+        }
+      }
     }
-    if (_entry(id)?.document.needsPreparation != true) return;
+    final entry = _entry(id);
+    if (entry == null || !entry.document.needsPreparation) return;
+    final replica = sourceReplica ?? entry.replica;
+    if (replica == null) throw const OfflineException('sourceUnavailable');
     final operation = CancellationController();
     final stopOnCancel = cancellation?.onCancel(operation.cancel);
     final stopOnDispose = _lifetime.token.onCancel(operation.cancel);
-    final pending = _inspect(id, operation.token);
-    _inFlight[id] = pending;
+    final pending = _inspect(
+      entry,
+      replica,
+      operation.token,
+      forDownload: sourceReplica != null,
+    );
+    _inFlight[id] = (source: replica.id, done: pending);
     _changed();
     try {
       await pending;
@@ -121,12 +139,23 @@ class RemotePreparationController extends ChangeNotifier {
     }
   }
 
-  Future<void> _inspect(DocumentId id, CancellationToken cancellation) async {
-    final entry = _entry(id);
-    if (entry == null || !entry.document.needsPreparation) return;
+  Future<void> _inspect(
+    LibraryEntry entry,
+    DocumentReplica replica,
+    CancellationToken cancellation, {
+    required bool forDownload,
+  }) async {
+    final id = entry.document.id;
     try {
-      final replica = entry.replica!;
+      if (forDownload &&
+          catalog.findRemote(replica.sourceId, replica.locator)?.document.id !=
+              id) {
+        throw const OfflineException('sourceUnavailable');
+      }
       final source = registry.require(replica.sourceId);
+      final useRegisteredVersion =
+          replica.id == entry.replica?.id &&
+          (forDownload || entry.document.preparationError == null);
       await importer.execute(
         binding: SourceBinding(registry, source),
         entry: SourceEntry(
@@ -137,10 +166,8 @@ class RemotePreparationController extends ChangeNotifier {
           // A user retry of an unparsed entry accepts the current remote version.
           // There is no established page identity yet; stat-before/after still
           // protects against a file changing during inspection.
-          size: entry.document.preparationError == null
-              ? entry.document.expectedRemoteSize
-              : null,
-          revision: entry.document.preparationError == null
+          size: useRegisteredVersion ? entry.document.expectedRemoteSize : null,
+          revision: useRegisteredVersion
               ? entry.document.expectedRemoteRevision
               : null,
         ),
@@ -156,6 +183,12 @@ class RemotePreparationController extends ChangeNotifier {
     }
   }
 
+  Future<void> prepareForDownload(
+    DocumentId id,
+    DocumentReplica replica,
+    CancellationToken cancellation,
+  ) => _prepare(id, cancellation: cancellation, sourceReplica: replica);
+
   /// Pause new background work for the entire reader lifetime. An in-flight
   /// background request may finish; it cannot prevent a different book opening.
   Future<ComicDocument> open(
@@ -164,6 +197,7 @@ class RemotePreparationController extends ChangeNotifier {
   }) async {
     cancellation?.throwIfCancelled();
     _foreground++;
+    _changed();
     var released = false;
     void release() {
       if (released) return;

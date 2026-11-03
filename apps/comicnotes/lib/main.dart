@@ -42,6 +42,7 @@ Future<void> main() async {
       sources: dependencies.sources,
       preparations: dependencies.preparations,
       offline: dependencies.offline,
+      downloadQueue: dependencies.downloadQueue,
     ),
   );
 }

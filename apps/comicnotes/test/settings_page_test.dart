@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/backup/backup_sheet.dart';
+import 'package:comicnotes/features/library/library_screen.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes/features/settings/settings_page.dart';
@@ -11,6 +13,57 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('sidebar routes accounts and backups through settings', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(1200, 900));
+    final directory = Directory.systemTemp.createTempSync('settings-entry-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final documents = Directory('${directory.path}/documents')..createSync();
+    var accountOpens = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CNTheme.light(),
+        home: LibraryScreen(
+          catalog: MemoryLibraryCatalog(),
+          documentsDirectory: documents.path,
+          openDocument: (_) async =>
+              throw StateError('Unexpected document open'),
+          onAccounts: () => accountOpens++,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final sidebarItems = tester.widgetList<CNSidebarItem>(
+      find.byType(CNSidebarItem),
+    );
+    expect(sidebarItems.last.label, '设置');
+    expect(
+      sidebarItems.map((item) => item.label),
+      isNot(contains(anyOf('来源账号', '备份与恢复'))),
+    );
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is CNSidebarItem && widget.label == '设置',
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final accounts = find.widgetWithText(ListTile, '来源账号');
+    await tester.ensureVisible(accounts);
+    await tester.tap(accounts);
+    expect(accountOpens, 1);
+
+    final backup = find.widgetWithText(ListTile, '完整资料库备份与恢复');
+    await tester.ensureVisible(backup);
+    await tester.tap(backup);
+    await tester.pumpAndSettle();
+    expect(find.byType(BackupSheet), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, '关闭'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsPage), findsOneWidget);
+  });
+
   testWidgets(
     'appearance updates the app immediately while startup selection waits for restart',
     (tester) async {
