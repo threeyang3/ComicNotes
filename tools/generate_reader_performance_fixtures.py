@@ -53,6 +53,19 @@ def main():
                     archive.write(jpg, f"{page:03d}.jpg")
             print(filename, output.stat().st_size)
 
+    with ZipFile(target / "hd.cbz") as source:
+        pages = source.namelist()
+        for filename, offset in [("volume2.cbz", 1), ("volume3.cbz", 2)]:
+            output = target / filename
+            with ZipFile(output, "x") as archive:
+                for page, name in enumerate(pages[offset:] + pages[:offset]):
+                    archive.writestr(f"{page:03d}.jpg", source.read(name))
+            print(filename, output.stat().st_size)
+    output = target / "broken.cbz"
+    with ZipFile(output, "x") as archive:
+        archive.writestr("000.jpg", b"invalid image fixture")
+    print(output.name, output.stat().st_size)
+
 
 if __name__ == "__main__":
     main()
