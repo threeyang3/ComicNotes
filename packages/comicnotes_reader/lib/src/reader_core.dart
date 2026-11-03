@@ -1,5 +1,11 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 
+/// Round up to a shared decode width so small window changes reuse the image.
+int readerPageDecodeWidth(double windowWidth) {
+  const step = 64;
+  return ((windowWidth * 2 / step).ceil() * step).clamp(1024, 4096);
+}
+
 enum ReadingDirection { ltr, rtl }
 
 enum ReaderPageMode { single, double }

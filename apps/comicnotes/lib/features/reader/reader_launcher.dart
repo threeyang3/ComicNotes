@@ -137,9 +137,9 @@ class ReaderLauncher {
         }
         final operation = pending = CancellationController();
         final title = readerVolumeTitle(latest);
-        final decodeWidth = (MediaQuery.sizeOf(readerContext).width * 2)
-            .round()
-            .clamp(1024, 4096);
+        final decodeWidth = readerPageDecodeWidth(
+          MediaQuery.sizeOf(readerContext).width,
+        );
         refresh(() => loadingLabel = '正在打开 $title…');
         try {
           prepared = await _prepareVolume(

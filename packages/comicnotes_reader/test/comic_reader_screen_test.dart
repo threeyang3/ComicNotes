@@ -12,6 +12,76 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('switch preparation pauses only speculative page reads', (
+    tester,
+  ) async {
+    final document = _PendingReadAheadDocument();
+    late StateSetter update;
+    String? loading;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) {
+            update = setState;
+            return ComicReaderScreen(
+              document: document,
+              volumeLoadingLabel: loading,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(document.readPages, [0, 1]);
+    update(() => loading = '正在打开下一卷');
+    await tester.pump();
+    document.ready.complete();
+    await tester.pump();
+    expect(document.readPages, [0, 1]);
+
+    update(() => loading = null);
+    await tester.pump();
+    expect(document.readPages, [0, 1, 2, 3, 4, 5, 6]);
+  });
+
+  for (final byButton in [false, true]) {
+    testWidgets('leaving the reader stops read-ahead before its exit animation '
+        '(back button: $byButton)', (tester) async {
+      final document = _PendingReadAheadDocument();
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(navigatorKey: navigator, home: const Scaffold()),
+      );
+      unawaited(
+        navigator.currentState!.push<void>(
+          MaterialPageRoute(
+            builder: (_) => ComicReaderScreen(document: document),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(document.readPages, [0, 1]);
+
+      if (byButton) {
+        await tester.pageBack();
+      } else {
+        navigator.currentState!.pop();
+      }
+      document.ready.complete();
+      await tester.pump();
+      expect(
+        document.closeCount,
+        0,
+        reason: 'The exit animation still owns the reader.',
+      );
+      expect(document.readPages, [0, 1]);
+      await tester.pumpAndSettle();
+      expect(document.closeCount, 1);
+      expect(document.readPages, [0, 1]);
+    });
+  }
+
   Annotation draft(
     int page,
     PageId pageId,
@@ -1107,6 +1177,23 @@ class _DelayedDocument extends _TestDocument {
     if (index >= 2) await ready.future;
     return bytes[index];
   }
+}
+
+class _PendingReadAheadDocument extends _TestDocument {
+  _PendingReadAheadDocument() : super(20);
+
+  final ready = Completer<void>();
+  int closeCount = 0;
+
+  @override
+  Future<Uint8List> readPage(int index) async {
+    final bytes = await super.readPage(index);
+    if (index == 1) await ready.future;
+    return bytes;
+  }
+
+  @override
+  void close() => closeCount++;
 }
 
 class _TallVolumeDocument extends _TestDocument {

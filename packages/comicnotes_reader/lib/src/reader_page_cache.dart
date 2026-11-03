@@ -28,10 +28,19 @@ class ReaderPageCache {
   int _bytes = 0;
   int _generation = 0;
   bool _working = false;
+  bool _readAheadPaused = false;
   bool _closed = false;
 
   int get cachedBytes => _bytes;
   int get cachedPages => _ready.length;
+
+  /// Stop starting speculative reads while the current viewport is retained.
+  /// Reads already in flight and new foreground requests can still finish.
+  void setReadAheadPaused(bool paused) {
+    if (_closed || _readAheadPaused == paused) return;
+    _readAheadPaused = paused;
+    if (!paused) unawaited(_prefetch());
+  }
 
   Future<Uint8List> get(int page) {
     if (_closed) return Future.error(StateError('Reader cache is closed'));
@@ -99,16 +108,20 @@ class ReaderPageCache {
   }
 
   Future<void> _prefetch() async {
-    if (_working || _closed) return;
+    if (_working || _closed || _readAheadPaused) return;
     _working = true;
     try {
-      while (!_closed && _queue.isNotEmpty) {
+      while (!_closed && !_readAheadPaused && _queue.isNotEmpty) {
+        final generation = _generation;
         final page = _queue.removeAt(0);
         try {
           await get(page);
           // A distant page that cannot fit should not keep pulling more data
           // only to evict it again. A new focus will restart nearby read-ahead.
-          if (!_ready.containsKey(page)) break;
+          if (generation == _generation && !_ready.containsKey(page)) {
+            _queue.clear();
+            break;
+          }
         } catch (_) {
           // Speculation is best effort; foreground access can retry the page.
         }
