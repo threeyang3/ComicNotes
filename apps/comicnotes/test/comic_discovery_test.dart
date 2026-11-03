@@ -162,7 +162,7 @@ void main() {
       ),
     );
     expect(find.text('暂无出版参考'), findsOneWidget);
-    expect(find.text('出版资料来源 · Bangumi'), findsNothing);
+    expect(find.text('出版参考：Bangumi'), findsNothing);
 
     store.applyMetadata(seriesId.value, {'id': 1});
     model.changed();
@@ -181,9 +181,9 @@ void main() {
     model.changed();
     await tester.pump();
     expect(find.text('连载中 · 更新至 12 卷'), findsOneWidget);
-    expect(find.text('出版资料来源 · Bangumi'), findsOneWidget);
-    expect(find.text('记录时间 · 2026-11-03 14:05'), findsOneWidget);
-    expect(find.text('出版资料未注明版别'), findsOneWidget);
+    expect(find.text('出版参考：Bangumi'), findsOneWidget);
+    expect(find.text('记录于 2026-11-03 14:05'), findsOneWidget);
+    expect(find.text('未注明版别'), findsOneWidget);
     expect(metadata.searches, 0);
     expect(remote.opens, 0);
     expect(remote.reads, 0);

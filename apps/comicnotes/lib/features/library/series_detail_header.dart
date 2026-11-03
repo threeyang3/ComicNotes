@@ -8,25 +8,48 @@ import '../discovery/comic_discovery.dart';
 import '../discovery/series_metadata_panel.dart';
 import '../settings/app_preferences.dart';
 import 'series_cover.dart';
+import 'volume_display_name.dart';
 
 class SeriesDetailHeader extends StatelessWidget {
   const SeriesDetailHeader({
     super.key,
     required this.summary,
     this.onContinue,
+    this.onStart,
+    this.discovery,
     this.wantToRead = false,
     this.onToggleWantToRead,
+    this.shelfMenu,
   });
 
   final SeriesSummary summary;
   final VoidCallback? onContinue;
+  final VoidCallback? onStart;
+  final ComicDiscovery? discovery;
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
+  final Widget? shelfMenu;
 
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final secondary = TextStyle(fontSize: 12, color: palette.textSecondary);
+    final reading = onContinue ?? onStart;
+    final current =
+        summary.lastRead ??
+        (summary.publications.isEmpty ? null : firstSeriesEntry(summary));
+    final pageCount = current?.document.pageCount ?? 0;
+    final pageIndex = current?.progress?.pageIndex;
+    final volume = current == null ? null : volumeDisplayName(current);
+    final position = [
+      if (pageIndex != null) ...[
+        if (volume != null && volume != summary.series.title) volume,
+        '第 ${pageIndex + 1}${pageCount > 0 ? ' / $pageCount' : ''} 页',
+      ] else ...[
+        '未读',
+        if (pageCount > 0) '$pageCount 页',
+      ],
+    ].join(' · ');
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 440;
@@ -42,34 +65,71 @@ class SeriesDetailHeader extends StatelessWidget {
                 color: palette.textPrimary,
               ),
             ),
+            if (discovery case final model?)
+              SeriesPublicationStatus(
+                model: model,
+                seriesId: summary.series.id.value,
+              ),
             const SizedBox(height: 10),
             Wrap(
               spacing: 12,
               runSpacing: 6,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (onContinue != null)
-                  FilledButton.icon(
-                    onPressed: onContinue,
-                    icon: const Icon(Icons.menu_book_rounded, size: 17),
-                    label: const Text('继续阅读'),
-                  ),
-                if (onToggleWantToRead != null)
-                  CNGlass(
-                    background: false,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: wantToRead ? '移出欲读清单' : '加入欲读清单',
-                          color: wantToRead ? palette.accent : null,
-                          onPressed: onToggleWantToRead,
-                          icon: const Icon(CupertinoIcons.bookmark, size: 17),
+                if (reading != null)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: reading,
+                        icon: const Icon(Icons.menu_book_rounded, size: 17),
+                        label: Text(onContinue == null ? '开始阅读' : '继续阅读'),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Tooltip(
+                          message: position,
+                          child: Text(
+                            position,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: secondary,
+                          ),
                         ),
-                        if (!compact)
-                          Text(wantToRead ? '已在欲读' : '加入欲读', style: secondary),
-                      ],
-                    ),
+                      ),
+                    ],
+                  ),
+                if (onToggleWantToRead != null || shelfMenu != null)
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (onToggleWantToRead != null)
+                        CNGlass(
+                          background: false,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: wantToRead ? '移出欲读清单' : '加入欲读清单',
+                                color: wantToRead ? palette.accent : null,
+                                onPressed: onToggleWantToRead,
+                                icon: const Icon(
+                                  CupertinoIcons.bookmark,
+                                  size: 17,
+                                ),
+                              ),
+                              if (!compact)
+                                Text(
+                                  wantToRead ? '已在欲读' : '加入欲读',
+                                  style: secondary,
+                                ),
+                            ],
+                          ),
+                        ),
+                      ?shelfMenu,
+                    ],
                   ),
               ],
             ),
@@ -86,17 +146,17 @@ class SeriesDetailCoverRail extends StatelessWidget {
     required this.summary,
     required this.compact,
     this.covers,
+    this.cachedCoversOnly = false,
     this.discovery,
     this.appPreferences,
-    this.shelfControls,
   });
 
   final SeriesSummary summary;
   final bool compact;
   final CoverCache? covers;
+  final bool cachedCoversOnly;
   final ComicDiscovery? discovery;
   final AppPreferencesStore? appPreferences;
-  final Widget? shelfControls;
 
   @override
   Widget build(BuildContext context) {
@@ -106,14 +166,13 @@ class SeriesDetailCoverRail extends StatelessWidget {
       width: compact ? 88 : double.infinity,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(6),
-        child: AspectRatio(
-          aspectRatio: CNLayout.posterAspectRatio,
-          child: ComicCover(
-            title: series.title,
-            seriesCover: series.coverUri,
-            document: seriesCoverEntry(summary).document,
-            cache: covers,
-          ),
+        child: ComicCover(
+          title: series.title,
+          seriesCover: series.coverUri,
+          document: seriesCoverEntry(summary).document,
+          cache: covers,
+          cachedOnly: cachedCoversOnly,
+          adaptiveHeight: true,
         ),
       ),
     );
@@ -162,10 +221,6 @@ class SeriesDetailCoverRail extends StatelessWidget {
             seriesId: series.id.value,
             appPreferences: appPreferences,
           ),
-        if (shelfControls case final controls?) ...[
-          const SizedBox(height: 16),
-          controls,
-        ],
       ],
     );
   }

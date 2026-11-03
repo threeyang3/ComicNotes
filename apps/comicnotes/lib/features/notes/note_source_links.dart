@@ -11,15 +11,19 @@ class NoteSourceLinks {
   bool _closed = false;
   bool _ready = false;
   Future<void> start() async {
+    var receivedLiveLink = false;
     _channel.setMethodCallHandler((call) async {
       if (!_closed && call.method == 'open' && call.arguments is String) {
+        receivedLiveLink = true;
         await onOpen(call.arguments as String);
       }
     });
     try {
       final pending = await _channel.invokeMethod<String>('ready');
       _ready = true;
-      if (!_closed && pending != null) await onOpen(pending);
+      if (!_closed && !receivedLiveLink && pending != null) {
+        await onOpen(pending);
+      }
     } on MissingPluginException {
       // Compatible platforms do not register the macOS URL scheme.
     }

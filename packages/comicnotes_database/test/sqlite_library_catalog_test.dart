@@ -227,8 +227,16 @@ void main() {
       VALUES ('replica-nas', 'document-a', 'nas', 'library/book.cbz', 'remote', 'offline', '2026-01-03T00:00:00Z')''',
     );
     final shelf = Shelf(id: const ShelfId('shelf'), title: 'Favorites');
-    catalog.saveShelf(shelf);
-    catalog.setSeriesOnShelf(shelf.id, series.id, true);
+    database.execute('''CREATE TRIGGER fail_initial_shelf_member
+      BEFORE INSERT ON shelf_series
+      BEGIN SELECT RAISE(ABORT, 'shelf membership failed'); END''');
+    expect(
+      () => catalog.saveShelf(shelf, initialSeries: series.id),
+      throwsA(isA<SqliteException>()),
+    );
+    expect(catalog.shelves, isEmpty);
+    database.execute('DROP TRIGGER fail_initial_shelf_member');
+    catalog.saveShelf(shelf, initialSeries: series.id);
 
     final entry = catalog.entries.single;
     expect(

@@ -75,8 +75,13 @@ class CNGlass extends StatelessWidget {
 }
 
 class CNGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
-  const CNGlassAppBar({super.key, required this.child});
+  const CNGlassAppBar({
+    super.key,
+    required this.child,
+    this.leadingBackground = true,
+  });
   final AppBar child;
+  final bool leadingBackground;
   @override
   Size get preferredSize => const Size.fromHeight(74);
   @override
@@ -90,7 +95,11 @@ class CNGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
       automaticallyImplyLeading: false,
       leadingWidth: CNNativeGlass.available ? 50 : 42,
       leading: Center(
-        child: CNGlass(radius: 20, child: child.leading ?? const BackButton()),
+        child: CNGlass(
+          radius: 20,
+          background: leadingBackground,
+          child: child.leading ?? const BackButton(),
+        ),
       ),
       title: child.title,
       titleSpacing: 14,

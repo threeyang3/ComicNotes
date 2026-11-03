@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import 'document_edition_editor.dart';
+import 'library_resource_link_menu.dart';
 import 'shelf_grid.dart';
 import 'volume_display_name.dart';
 
@@ -75,6 +76,12 @@ class SingleBookView extends StatelessWidget {
               ),
             const PopupMenuItem(value: 'shelves', child: Text('加入书架…')),
             const PopupMenuItem(value: 'details', child: Text('查看所属系列')),
+            const PopupMenuDivider(),
+            ...resourceLinkMenuItems(
+              uriAction: copyResourceUri,
+              markdownAction: copyResourceMarkdown,
+              uriLabel: '复制单本首页链接',
+            ),
             if ((downloaded.contains(entry.document.id) &&
                     onRemoveDownload != null) ||
                 (imported.contains(entry.document.id) && onRemoveLocal != null))
@@ -93,6 +100,13 @@ class SingleBookView extends StatelessWidget {
             if (value == 'wantToRead') onToggleWantToRead?.call(entry);
             if (value == 'shelves') onShelves(entry);
             if (value == 'details') onDetails(entry);
+            if (value == copyResourceUri || value == copyResourceMarkdown) {
+              copyDocumentResourceLink(
+                context,
+                entry,
+                markdown: value == copyResourceMarkdown,
+              );
+            }
             if (value == 'removeDownload') onRemoveDownload?.call(entry);
             if (value == 'removeLocal') onRemoveLocal?.call(entry);
           },

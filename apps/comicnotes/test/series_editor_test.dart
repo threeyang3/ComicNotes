@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes/features/library/series_cover.dart';
+import 'package:comicnotes/features/library/series_resource_overview_panel.dart';
 import 'package:comicnotes/features/discovery/comic_discovery.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
@@ -12,7 +13,6 @@ import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
-import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:flutter/material.dart';
@@ -60,6 +60,40 @@ void main() {
       }
     }
   });
+  testWidgets(
+    'unmatched unread detail stays compact and opens the first volume',
+    (tester) async {
+      tester.view.physicalSize = const Size(960, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final fixture = _DetailFixture(matched: false, hasProgress: false);
+      addTearDown(fixture.dispose);
+      DocumentId? opened;
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: fixture.catalog,
+          sources: fixture.sources,
+          openDocument: (id) async {
+            opened = id;
+            throw const ComicDocumentException('Test source unavailable');
+          },
+        ),
+      );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('我内心的糟糕念头'));
+      await tester.pumpAndSettle();
+      expect(find.text('匹配在线资料').hitTestable(), findsOneWidget);
+      expect(find.text('暂无出版参考'), findsNothing);
+      expect(find.text('暂无评分'), findsNothing);
+      expect(find.text('未读 · 180 页').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('开始阅读'));
+      await tester.pumpAndSettle();
+      expect(opened, const DocumentId('d1'));
+    },
+  );
+
   for (final dark in [false, true]) {
     for (final narrow in [false, true]) {
       testWidgets(
@@ -123,21 +157,31 @@ void main() {
           expect(find.text('https://bgm.tv/subject/240256'), findsNothing);
           expect(find.text('继续阅读').hitTestable(), findsOneWidget);
           expect(find.byTooltip('在线资料选项').hitTestable(), findsOneWidget);
+          final shelfMenu = find.byTooltip('收藏到书架');
+          final wantToRead = find.byTooltip('加入欲读清单');
+          expect(
+            tester.getTopLeft(shelfMenu).dx,
+            greaterThan(tester.getTopRight(wantToRead).dx),
+          );
+          expect(find.text('最爱的漫画'), findsNothing);
+          final coverRail = find.byType(SeriesDetailCoverRail);
+          final resourcePanel = find.byType(SeriesResourceOverviewPanel);
+          final rail = tester.getRect(coverRail);
+          final resources = tester.getRect(resourcePanel);
           final cover = tester.getRect(
-            find.descendant(
-              of: find.byType(SeriesDetailCoverRail),
-              matching: find.byType(ComicCover),
-            ),
+            find.descendant(of: coverRail, matching: find.byType(ComicCover)),
           );
           final title = tester.getRect(find.text('我内心的糟糕念头'));
           final score = tester.getRect(find.text('8.2'));
           final tag = tester.getRect(find.text('恋爱'));
           if (narrow) {
             expect(title.bottom, lessThan(cover.top));
+            expect(rail.bottom, lessThanOrEqualTo(resources.top));
             expect(score.left, greaterThan(cover.right));
           } else {
             expect(title.top, closeTo(cover.top, 1));
             expect(title.left, greaterThan(cover.right));
+            expect(resources.left, greaterThan(rail.right));
             expect(cover.width, closeTo(208, 1));
             expect(score.left, lessThan(cover.right));
             expect(score.top, greaterThan(cover.bottom));
@@ -159,6 +203,49 @@ void main() {
           if (capture && !narrow) {
             await _captureDetail(tester, key, dark ? 'dark' : 'light');
           }
+          if (capture) {
+            final previousDisableShadows = debugDisableShadows;
+            debugDisableShadows = false;
+            try {
+              await tester.tap(shelfMenu);
+              await tester.pumpAndSettle();
+              await _captureDetail(
+                tester,
+                key,
+                'shelf-menu-${dark ? 'dark' : 'light'}-${narrow ? 'narrow' : 'wide'}',
+              );
+              await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+              await tester.pumpAndSettle();
+            } finally {
+              debugDisableShadows = previousDisableShadows;
+            }
+          }
+          final resourceToggle = find.descendant(
+            of: resourcePanel,
+            matching: find.byIcon(Icons.expand_more),
+          );
+          await tester.ensureVisible(resourceToggle);
+          await tester.pumpAndSettle();
+          await tester.tap(resourceToggle);
+          await tester.pumpAndSettle();
+          final source = find.text('出版参考：Bangumi');
+          final fileStatus = find.text('有本机副本');
+          expect(fileStatus, findsOneWidget);
+          expect(
+            tester.getTopLeft(fileStatus).dy,
+            lessThan(tester.getTopLeft(source).dy),
+          );
+          expect(tester.takeException(), isNull);
+          if (capture) {
+            await _captureDetail(
+              tester,
+              key,
+              'expanded-${dark ? 'dark' : 'light'}-${narrow ? 'narrow' : 'wide'}',
+            );
+          }
+          await tester.tap(resourceToggle);
+          await tester.pumpAndSettle();
+          expect(source, findsNothing);
           await tester.scrollUntilVisible(
             find.byKey(const ValueKey('volume-actions-d3')),
             250,
@@ -166,7 +253,15 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(find.byTooltip('卷册操作'), findsNWidgets(3));
-          expect(find.text('180 页 · 未读').hitTestable(), findsOneWidget);
+          expect(
+            find
+                .descendant(
+                  of: find.byKey(const ValueKey(DocumentId('d3'))),
+                  matching: find.text('台版 · CBZ · 180 页'),
+                )
+                .hitTestable(),
+            findsOneWidget,
+          );
           for (final id in ['d1', 'd2', 'd3']) {
             final thumbnail = find.descendant(
               of: find.byKey(ValueKey(DocumentId(id))),
@@ -176,11 +271,13 @@ void main() {
           }
           expect(tester.takeException(), isNull);
           await Scrollable.ensureVisible(
-            tester.element(find.text('想读')),
+            tester.element(shelfMenu),
             alignment: .5,
           );
           await tester.pumpAndSettle();
-          await tester.tap(find.widgetWithText(FilterChip, '想读'));
+          await tester.tap(shelfMenu);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('想读'));
           await tester.pumpAndSettle();
           expect(
             fixture.catalog.entriesOnShelf(const ShelfId('want')),
@@ -311,15 +408,15 @@ void main() {
         );
       for (final pair in [
         ('a', '台版'),
-        ('b', '未指定版本'),
+        ('b', null),
         ('c', '日版'),
-        ('d', '未指定版本'),
+        ('d', null),
         ('e', '自制全彩'),
       ]) {
         expect(
           find.descendant(
             of: row(pair.$1),
-            matching: find.text('${pair.$2} · CBZ'),
+            matching: find.text([?pair.$2, 'CBZ', '10 页'].join(' · ')),
           ),
           findsOneWidget,
         );
@@ -361,7 +458,7 @@ void main() {
   );
 
   testWidgets(
-    'detail shelf chips keep committed state after a SQLite failure',
+    'detail shelf menu keeps committed state after a SQLite failure',
     (tester) async {
       tester.view.physicalSize = const Size(960, 1000);
       tester.view.devicePixelRatio = 1;
@@ -408,12 +505,32 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('我内心的糟糕念头'));
       await tester.pumpAndSettle();
-      final want = find.widgetWithText(FilterChip, '想读');
-      await tester.ensureVisible(want);
+      final want = find.text('想读');
+      final favorite = find.text('最爱的漫画');
+      Future<void> openMenu() async {
+        await tester.tap(find.byTooltip('收藏到书架'));
+        await tester.pumpAndSettle();
+      }
+
+      bool? checked(Finder item) => tester
+          .widget<Semantics>(
+            find.ancestor(
+              of: item,
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is Semantics && widget.properties.checked != null,
+              ),
+            ),
+          )
+          .properties
+          .checked;
+
+      await openMenu();
       await tester.tap(want);
       await tester.pumpAndSettle();
       expect(find.text('书架操作失败，请重试。'), findsOneWidget);
-      expect(tester.widget<FilterChip>(want).selected, isTrue);
+      await openMenu();
+      expect(checked(want), isTrue);
       expect(
         catalog.seriesOnShelf(const ShelfId('want')).single.id,
         const SeriesId('detail'),
@@ -428,7 +545,6 @@ void main() {
       fixture.db.execute('DROP TRIGGER fail_detail');
       await tester.tap(want);
       await tester.pumpAndSettle();
-      expect(tester.widget<FilterChip>(want).selected, isFalse);
       expect(catalog.seriesOnShelf(const ShelfId('want')), isEmpty);
       expect(catalog.documentsOnShelf(const ShelfId('want')), isEmpty);
       expect(catalog.excludedFromShelf(const ShelfId('want')), isEmpty);
@@ -441,10 +557,10 @@ void main() {
             .value,
         'd3',
       );
-      final favorite = find.widgetWithText(FilterChip, '最爱的漫画');
+      await openMenu();
+      expect(checked(want), isFalse);
       await tester.tap(favorite);
       await tester.pumpAndSettle();
-      expect(tester.widget<FilterChip>(favorite).selected, isTrue);
       expect(catalog.entriesOnShelf(const ShelfId('favorite')), hasLength(3));
       expect(catalog.excludedFromShelf(const ShelfId('favorite')), isEmpty);
       expect(catalog.documentsOnShelf(const ShelfId('favorite')), {
@@ -455,8 +571,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('我内心的糟糕念头'));
       await tester.pumpAndSettle();
-      expect(tester.widget<FilterChip>(want).selected, isFalse);
-      expect(tester.widget<FilterChip>(favorite).selected, isTrue);
+      await openMenu();
+      expect(checked(want), isFalse);
+      expect(checked(favorite), isTrue);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -757,7 +874,11 @@ void main() {
 }
 
 class _DetailFixture {
-  _DetailFixture({String coverPath = ''}) {
+  _DetailFixture({
+    String coverPath = '',
+    bool matched = true,
+    bool hasProgress = true,
+  }) {
     catalog = SqliteLibraryCatalog(db);
     final series = Series(
       id: const SeriesId('detail'),
@@ -785,7 +906,7 @@ class _DetailFixture {
             pageCount: 180,
           ),
           edition: '台版',
-          progress: i == 3
+          progress: i == 3 || !hasProgress
               ? null
               : DocumentProgress(
                   documentId: DocumentId('d$i'),
@@ -800,16 +921,18 @@ class _DetailFixture {
       Shelf(id: const ShelfId('favorite'), title: '最爱的漫画', sortOrder: 1),
     );
     final store = DiscoveryStore(db);
-    store.applyMetadata('detail', {
-      'id': 240256,
-      'name': '僕の心のヤバイやつ',
-      'name_cn': series.title,
-      'author': series.author,
-      'aliases': <String>[],
-      'score': 8.2,
-      'votes': 1284,
-      'tags': ['恋爱', '漫画', '校园', '甜', '2018', '秋田书店'],
-    });
+    if (matched) {
+      store.applyMetadata('detail', {
+        'id': 240256,
+        'name': '僕の心のヤバイやつ',
+        'name_cn': series.title,
+        'author': series.author,
+        'aliases': <String>[],
+        'score': 8.2,
+        'votes': 1284,
+        'tags': ['恋爱', '漫画', '校园', '甜', '2018', '秋田书店'],
+      });
+    }
     final registry = SourceRegistry([const LocalStorageSource()]);
     final documents = SqliteDocumentStore(db);
     documents.saveReplica(

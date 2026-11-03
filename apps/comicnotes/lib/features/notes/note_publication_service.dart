@@ -39,6 +39,7 @@ class NotePublicationPreview {
     this._target,
     this._original,
     this._hasTargetMarker,
+    this._legacyPreviousPath,
     this._recoveredRecords,
     this._sourceTitles,
     List<NotePublicationItem> items,
@@ -47,12 +48,14 @@ class NotePublicationPreview {
   final NotePublicationTarget _target;
   final Uint8List? _original;
   final bool _hasTargetMarker;
+  final String? _legacyPreviousPath;
   final List<NotePublicationRecord> _recoveredRecords;
   final Map<String, String> _sourceTitles;
   final List<NotePublicationItem> items;
 
   String get path => _target.path;
   bool get create => _original == null;
+  bool get needsLegacyConfirmation => _legacyPreviousPath != null;
   int get newCount => items
       .where((item) => item.status == NotePublicationStatus.newItem)
       .length;
@@ -142,9 +145,7 @@ class NotePublicationService {
     final marker = markers.firstOrNull;
     final targetId = marker?[1] ?? known?.id ?? generateUuidV4();
     if ((marker != null && marker[2] != _hashString(scopeKey)) ||
-        (known != null &&
-            (known.id != targetId ||
-                (marker == null && known.path != selectedPath))) ||
+        (known != null && known.id != targetId) ||
         (byPath != null && byPath.id != targetId)) {
       throw const NotePublicationException('targetMismatch');
     }
@@ -160,6 +161,24 @@ class NotePublicationService {
 
     final prior = store.recordsForTarget(targetId);
     final external = _scanNotes(markdown);
+    final legacyPreviousPath =
+        marker == null && known != null && known.path != selectedPath
+        ? known.path
+        : null;
+    if (legacyPreviousPath != null &&
+        (prior.isEmpty ||
+            prior.values.any(
+              (record) =>
+                  record.contentHash != null ||
+                  record.blockHash != null ||
+                  external[record.annotationId]?.isLegacyBlock != true,
+            ) ||
+            !await _canRelocateLegacyTarget(
+              legacyPreviousPath,
+              selectedPath,
+            ))) {
+      throw const NotePublicationException('targetMismatch');
+    }
     final recovered = <NotePublicationRecord>[];
     final items = <NotePublicationItem>[];
     for (final note in annotations) {
@@ -202,6 +221,7 @@ class NotePublicationService {
       target,
       original,
       marker != null,
+      legacyPreviousPath,
       recovered,
       Map.unmodifiable(sourceTitles),
       items,
@@ -210,8 +230,12 @@ class NotePublicationService {
 
   Future<NotePublicationResult> publish(
     NotePublicationPreview preview, {
+    bool confirmLegacyTarget = false,
     bool Function()? isCancelled,
   }) async {
+    if (preview.needsLegacyConfirmation && !confirmLegacyTarget) {
+      throw const NotePublicationException('legacyTargetUnconfirmed');
+    }
     final path = preview.path;
     final scope = preview._target.scopeKey;
     if (_busyPaths.contains(path) || _busyScopes.contains(scope)) {
@@ -246,9 +270,12 @@ class NotePublicationService {
         .toList();
     final records = [...preview._recoveredRecords];
     if (added.isEmpty) {
+      // A first-time legacy export only gains a binding when we append to it.
       return NotePublicationResult(
         added: 0,
-        recordPending: !await _saveRecords(preview._target, records),
+        recordPending:
+            (preview._hasTargetMarker || preview.needsLegacyConfirmation) &&
+            !await _saveRecords(preview._target, records),
       );
     }
     if (!preview.create) _assertWritable(preview.path);
@@ -441,8 +468,17 @@ class NotePublicationService {
     final byPath = store.targetForPath(preview.path);
     if ((scope != null && scope.id != preview._target.id) ||
         (scope != null && preview.create) ||
+        (scope != null &&
+            !preview._hasTargetMarker &&
+            scope.path != (preview._legacyPreviousPath ?? preview.path)) ||
         (byPath != null && byPath.id != preview._target.id)) {
       throw const NotePublicationException('targetMismatch');
+    }
+    if (preview._legacyPreviousPath case final previousPath?) {
+      if (scope == null ||
+          !await _canRelocateLegacyTarget(previousPath, preview.path)) {
+        throw const NotePublicationException('targetChanged');
+      }
     }
     final type = await FileSystemEntity.type(preview.path, followLinks: false);
     final original = preview._original;
@@ -455,6 +491,31 @@ class NotePublicationService {
     if (type != FileSystemEntityType.file ||
         !_equalBytes(await File(preview.path).readAsBytes(), original)) {
       throw const NotePublicationException('targetChanged');
+    }
+  }
+
+  static Future<bool> _canRelocateLegacyTarget(
+    String previousPath,
+    String selectedPath,
+  ) async {
+    final previousType = await FileSystemEntity.type(
+      previousPath,
+      followLinks: false,
+    );
+    try {
+      // Both spellings can resolve after a case-only rename.
+      if (previousType == FileSystemEntityType.file &&
+          previousPath.toLowerCase() == selectedPath.toLowerCase()) {
+        return await FileSystemEntity.identical(previousPath, selectedPath);
+      }
+      if (previousType != FileSystemEntityType.notFound) return false;
+      // type() can report notFound for permission errors as well.
+      await File(previousPath).resolveSymbolicLinks();
+      return false;
+    } on PathNotFoundException {
+      return previousType == FileSystemEntityType.notFound;
+    } on FileSystemException {
+      return false;
     }
   }
 
@@ -654,7 +715,9 @@ class NotePublicationService {
         final inside = markdown.substring(start, marker.start);
         final receipt = _receipt.firstMatch(inside);
         found[id] = receipt == null
-            ? const _ExternalNote()
+            ? _ExternalNote(
+                isLegacyBlock: !inside.contains('<!-- manjian:published:'),
+              )
             : _ExternalNote(
                 contentHash: receipt[1],
                 originalBlockHash: receipt[2],
@@ -672,10 +735,12 @@ class NotePublicationService {
 
 class _ExternalNote {
   const _ExternalNote({
+    this.isLegacyBlock = false,
     this.contentHash,
     this.originalBlockHash,
     this.actualBlockHash,
   });
+  final bool isLegacyBlock;
   final String? contentHash;
   final String? originalBlockHash;
   final String? actualBlockHash;

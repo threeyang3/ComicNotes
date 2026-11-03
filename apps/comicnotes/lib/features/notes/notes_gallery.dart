@@ -127,6 +127,7 @@ class NotesGalleryState extends State<NotesGallery> {
   Map<DocumentId, ValueId> _volumeGroups = {};
   List<String> _recentTags = [];
   NoteGalleryItem? _selected;
+  Route<void>? _detailRoute;
   Future<NoteSourceHealth>? _selectedHealth;
   List<AnnotationId> _reviewIds = const [];
   int _reviewIndex = 0;
@@ -333,7 +334,20 @@ class NotesGalleryState extends State<NotesGallery> {
 
   Future<bool> _discard() async =>
       await _editorKey.currentState?.confirmDiscard() ?? true;
+  bool get publicationInProgress => _publishing;
+  bool get detailDialogIsCurrent => _detailRoute?.isCurrent == true;
   Future<bool> confirmLeave() => _reviewing ? _confirmContinue() : _discard();
+
+  Future<bool> confirmExternalNavigation() async {
+    final detail = detailDialogIsCurrent ? _detailRoute : null;
+    if (!await _confirmContinue() || !mounted) return false;
+    if (detail != null) {
+      if (!detail.isCurrent) return false;
+      _closeDetail();
+      detail.navigator!.pop();
+    }
+    return true;
+  }
 
   Future<bool> _confirmContinue() async {
     final editor = _editorKey.currentState;
@@ -530,7 +544,7 @@ class NotesGalleryState extends State<NotesGallery> {
       _loadDetailImage(item);
     });
     if (!wide) {
-      await showDialog<void>(
+      final route = DialogRoute<void>(
         context: context,
         barrierDismissible: false,
         builder: (dialogContext) => StatefulBuilder(
@@ -569,6 +583,9 @@ class NotesGalleryState extends State<NotesGallery> {
           ),
         ),
       );
+      _detailRoute = route;
+      await Navigator.of(context, rootNavigator: true).push(route);
+      if (identical(_detailRoute, route)) _detailRoute = null;
     }
   }
 

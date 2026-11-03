@@ -18,8 +18,8 @@ class CoverCache {
   Future<void> _queue = Future<void>.value();
   bool _disposed = false;
 
-  Future<File?> load(Document document) {
-    if (document.needsPreparation) return Future.value(null);
+  Future<File?> load(Document document, {bool cachedOnly = false}) {
+    if (_disposed || document.needsPreparation) return Future.value(null);
     final identity = base64Url.encode(utf8.encode(document.id.value));
     // Fingerprints are part of the cache key, so a new edition cannot silently
     // reuse the previous cover. Encoding also keeps opaque IDs out of paths.
@@ -27,8 +27,10 @@ class CoverCache {
       utf8.encode(document.fingerprint ?? 'v1'),
     );
     final key = 'cover-v2-$identity-$revision';
+    final target = File(p.join(directory, '$key.png'));
+    if (cachedOnly) return _readCached(target);
     return _pending.putIfAbsent(key, () {
-      final result = _queue.then((_) => _load(document, key));
+      final result = _queue.then((_) => _load(document, target));
       unawaited(
         result.then((file) {
           if (file == null) _pending.remove(key);
@@ -39,9 +41,7 @@ class CoverCache {
     });
   }
 
-  Future<File?> _load(Document document, String key) async {
-    if (_disposed) return null;
-    final target = File(p.join(directory, '$key.png'));
+  Future<File?> _readCached(File target) async {
     try {
       if (await target.exists()) {
         // Validate cached bytes rather than leaving a permanently broken image.
@@ -54,6 +54,13 @@ class CoverCache {
     } catch (_) {
       // A damaged cache is replaceable; source data is never modified.
     }
+    return null;
+  }
+
+  Future<File?> _load(Document document, File target) async {
+    if (_disposed) return null;
+    final cached = await _readCached(target);
+    if (cached != null) return cached;
     if (_disposed) return null;
     ComicDocument? opened;
     try {

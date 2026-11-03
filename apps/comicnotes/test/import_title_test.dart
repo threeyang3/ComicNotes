@@ -10,6 +10,8 @@ void main() {
         '我内心的糟糕念头 第01卷（台版）',
         '《我内心的糟糕念头》台版第一卷',
         '我内心的糟糕念头 台版 第１卷',
+        '我内心的糟糕念头_01 [台版].cbz',
+        '我内心的糟糕念头（台版） 01巻.cbz',
       ]) {
         final title = ImportTitle.parse(name);
         expect(title.series, '我内心的糟糕念头');
@@ -23,6 +25,10 @@ void main() {
       expect(parenthesized.series, 'SPY×FAMILY');
       expect(parenthesized.number, 13);
       expect(parenthesized.edition, '日版');
+      final bare = ImportTitle.forScan('Vol.02.cbz', '作品（台版）');
+      expect(bare.series, '作品');
+      expect(bare.publication, '台版 · 第 2 卷');
+      expect(bare.number, 2);
     },
   );
   test('numbers and ambiguous unmarked titles remain intact', () {
@@ -34,5 +40,58 @@ void main() {
     expect(ImportTitle.parse('Comic (86).cbz').number, isNull);
     expect(ImportTitle.parse('Comic (2024) [日版].cbz').number, isNull);
     expect(ImportTitle.parse('《漫画》[彩版].cbz').publication, '漫画');
+    for (final name in [
+      'ゴルゴ-13',
+      '漫画 Chapter_02',
+      '漫画 第3话_02',
+      '漫画 Vol. 1_02',
+      '漫画_2024-02',
+    ]) {
+      final hint = ImportTitle.parse('$name.cbz');
+      expect(hint.series, name);
+      expect(hint.number, isNull);
+    }
+    expect(ImportTitle.forScan('2024.cbz', '漫画').number, isNull);
+  });
+
+  test('hyphenated volume hints continue past the zero-padded range', () {
+    for (final (suffix, number) in [('09', 9), ('10', 10), ('100', 100)]) {
+      final scanned = ImportTitle.forScan('漫画-$suffix.cbz', '漫画 [台版]');
+      expect(scanned.series, '漫画');
+      expect(scanned.number, number);
+      expect(scanned.edition, '台版');
+
+      final imported = ImportTitle.parse(
+        '《漫画》 [台版]-$suffix.cbz',
+        isKnownSeries: (title) => title == '漫画',
+      );
+      expect(imported.series, '漫画');
+      expect(imported.number, number);
+      expect(imported.edition, '台版');
+    }
+  });
+
+  test('a known complete title and dates win over a hyphenated hint', () {
+    final exact = ImportTitle.parse(
+      'ゴルゴ-13 [日版].cbz',
+      isKnownSeries: {'ゴルゴ', 'ゴルゴ-13'}.contains,
+    );
+    expect(exact.series, 'ゴルゴ-13');
+    expect(exact.number, isNull);
+    expect(exact.edition, '日版');
+    expect(ImportTitle.forScan('ゴルゴ-13.cbz', 'ゴルゴ-13').number, isNull);
+    expect(
+      ImportTitle.parse(
+        '漫画-2024.cbz',
+        isKnownSeries: (title) => title == '漫画',
+      ).number,
+      isNull,
+    );
+    final dated = ImportTitle.parse(
+      '漫画-2024-10.cbz',
+      isKnownSeries: (title) => title == '漫画-2024',
+    );
+    expect(dated.series, '漫画-2024-10');
+    expect(dated.number, isNull);
   });
 }

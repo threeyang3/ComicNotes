@@ -108,13 +108,21 @@ void main() {
       _viewport(tester);
       CNNativeGlass.available = true;
       final messenger = tester.binding.defaultBinaryMessenger;
+      String? copiedLink;
       messenger.setMockMethodCallHandler(
         SystemChannels.platform_views,
         (_) async => null,
       );
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copiedLink = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      });
       addTearDown(() {
         CNNativeGlass.available = false;
         messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
       });
       final entry = _entries().first;
       LibraryEntry? toggled;
@@ -147,6 +155,9 @@ void main() {
       final wanted = options.singleWhere(
         (option) => option['label'] == '移出欲读清单',
       );
+      final copy = options.singleWhere(
+        (option) => option['label'] == '复制单本首页链接',
+      );
       view.onPlatformViewCreated!(830);
       await messenger.handlePlatformMessage(
         'comicnotes/native-glass/830',
@@ -157,6 +168,15 @@ void main() {
       );
       await tester.pump();
       expect(toggled, same(entry));
+      await messenger.handlePlatformMessage(
+        'comicnotes/native-glass/830',
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall('action', {'id': copy['id']}),
+        ),
+        (_) {},
+      );
+      await tester.pump();
+      expect(copiedLink, 'manjian://document?v=1&document=file-0&open=start');
       expect(reads, 0);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());

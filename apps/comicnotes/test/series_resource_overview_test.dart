@@ -1,9 +1,97 @@
 import 'package:comicnotes/features/library/series_resource_overview.dart';
+import 'package:comicnotes/features/library/series_resource_overview_panel.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('resource bar scopes file counts and discloses internal gaps', (
+    tester,
+  ) async {
+    const longFilename = '台湾版珍藏特刊与附录附赠插画以及未收入单行本的加笔故事.cbz';
+    final taiwanOne = _entry('tw-one', number: 1, edition: '台版', readAt: 1);
+    final taiwanThree = _entry('tw-three', number: 3, edition: '台版');
+    final japanese = _entry('jp-two', number: 2, edition: '日版');
+    final special = _entry(
+      'tw-special',
+      title: '番外篇',
+      fileTitle: longFilename,
+      edition: '台版',
+      type: PublicationType.special,
+    );
+    final overview = SeriesResourceOverview(
+      [special, taiwanThree, taiwanOne, japanese],
+      availableLocalDocuments: {japanese.document.id},
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SeriesResourceOverviewPanel(
+            overview: overview,
+            seriesId: 'series',
+          ),
+        ),
+      ),
+    );
+    final registered = find.text('已入库');
+    final local = find.text('本机可读');
+    final edition = find.byTooltip('资源版本范围');
+    final gap = find.text('第 2 卷未登记');
+    expect(find.text('资源概览'), findsNothing);
+    expect(find.text('3 个文件'), findsOneWidget);
+    expect(find.text('0 个文件'), findsOneWidget);
+    expect(
+      tester.getCenter(registered).dx,
+      lessThan(tester.getCenter(local).dx),
+    );
+    expect(tester.getCenter(local).dx, lessThan(tester.getCenter(edition).dx));
+    expect(gap, findsNothing);
+
+    await tester.tap(find.text('资源详情'));
+    await tester.pumpAndSettle();
+    expect(gap, findsOneWidget);
+    final first = find.text('第 1 卷');
+    final third = find.text('第 3 卷');
+    final review = find.text('特殊或待核对（1）');
+    final filename = find.byTooltip(longFilename);
+    final missing = find.text('无本机副本');
+    expect(tester.getTopLeft(first).dy, lessThan(tester.getTopLeft(third).dy));
+    expect(tester.getTopLeft(third).dy, lessThan(tester.getTopLeft(review).dy));
+    expect(
+      tester.getTopLeft(review).dy,
+      lessThan(tester.getTopLeft(filename).dy),
+    );
+    expect(missing, findsNWidgets(3));
+    expect(
+      tester.getTopLeft(missing.first).dx,
+      greaterThan(tester.getTopLeft(first).dx),
+    );
+
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(288, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(missing.first).dy,
+      greaterThan(tester.getBottomLeft(first).dy),
+    );
+    expect(tester.getRect(filename).right, lessThan(288));
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(edition);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('日版'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 个文件'), findsNWidgets(2));
+    expect(gap, findsNothing);
+    expect(find.text('第 2 卷'), findsOneWidget);
+    expect(find.text('有本机副本'), findsOneWidget);
+    expect(review, findsNothing);
+  });
+
   test(
     'groups distinct documents and counts each numbered edition slot once',
     () {

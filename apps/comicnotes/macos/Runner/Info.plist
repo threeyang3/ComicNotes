@@ -41,6 +41,8 @@
 	<string>$(PRODUCT_COPYRIGHT)</string>
 	<key>NSMainNibFile</key>
 	<string>MainMenu</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>漫笺需要将你选择的漫画页面保存到照片图库。</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

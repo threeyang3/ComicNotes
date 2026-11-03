@@ -214,6 +214,14 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
   List<SeriesSummary> get seriesSummaries => summarizeSeries(entries);
 
   @override
+  Series? findSeries(SeriesId id) {
+    final row = _database.select('SELECT * FROM series WHERE id = ?', [
+      id.value,
+    ]).firstOrNull;
+    return row == null ? null : _seriesFromRow(row);
+  }
+
+  @override
   DocumentId allocateDocumentId() => DocumentId(generateUuidV4());
 
   @override
@@ -306,7 +314,14 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
   ];
 
   @override
-  void saveShelf(Shelf shelf) {
+  void saveShelf(Shelf shelf, {SeriesId? initialSeries}) {
+    if (initialSeries != null) {
+      commitShelfChanges([shelf.id], () {
+        saveShelf(shelf);
+        setSeriesOnShelf(shelf.id, initialSeries, true);
+      });
+      return;
+    }
     _database.execute(
       '''INSERT INTO shelves (id, title, sort_order, created_at)
       VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, sort_order=excluded.sort_order''',
@@ -410,18 +425,20 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
           ORDER BY ss.sort_order, s.sort_title, s.title COLLATE NOCASE''',
       [shelfId.value],
     ))
-      Series(
-        id: SeriesId(row['id'] as String),
-        title: row['title'] as String,
-        sortTitle: row['sort_title'] as String?,
-        originalTitle: row['original_title'] as String?,
-        author: row['author'] as String?,
-        coverUri: _uriOrNull(row['cover_uri'] as String?),
-        description: row['description'] as String?,
-        createdAt: DateTime.parse(row['created_at'] as String),
-        updatedAt: DateTime.parse(row['updated_at'] as String),
-      ),
+      _seriesFromRow(row),
   ];
+
+  static Series _seriesFromRow(Row row) => Series(
+    id: SeriesId(row['id'] as String),
+    title: row['title'] as String,
+    sortTitle: row['sort_title'] as String?,
+    originalTitle: row['original_title'] as String?,
+    author: row['author'] as String?,
+    coverUri: _uriOrNull(row['cover_uri'] as String?),
+    description: row['description'] as String?,
+    createdAt: DateTime.parse(row['created_at'] as String),
+    updatedAt: DateTime.parse(row['updated_at'] as String),
+  );
 
   @override
   void saveDocumentEdition(

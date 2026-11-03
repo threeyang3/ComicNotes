@@ -4,8 +4,10 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
@@ -46,7 +48,11 @@ void main() {
       reason: 'Resize should preserve the source pixels under the viewport.',
     );
 
-    await _choose(tester, '页面适配', '适合高度');
+    await _choose(tester, '阅读布局', '画面调整…');
+    await tester.tap(find.text('适合高度'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('完成'));
+    await _settleImages(tester);
     expect(
       _sourcePointAtCenter(tester, document.bytes.first).dy,
       closeTo(before.dy, .04),
@@ -61,6 +67,81 @@ void main() {
     );
     expect(progress, [(0, false)]);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('immersive reading hides controls and preserves the page point', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final document = _Document([(90, 350), (90, 180)]);
+    final progress = <(int, bool)>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: document,
+          preferences: const ReaderPreferences(layout: 'continuous'),
+          onProgressChanged: (page, completed) =>
+              progress.add((page, completed)),
+        ),
+      ),
+    );
+    await _settleImages(tester);
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+    final image = _paintedImage(tester, document.bytes.first);
+    final point = image.localToGlobal(Offset(0, image.size.height * .76));
+    scroll.position.jumpTo(
+      scroll.position.pixels + point.dy - _viewCenter(tester).dy,
+    );
+    await _settleImages(tester);
+    final before = _sourcePointAtCenter(tester, document.bytes.first);
+
+    final viewport = find.byKey(const ValueKey('reader-trackpad'));
+    final viewportBounds = tester.getRect(viewport);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await _settleImages(tester);
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.byTooltip('下一页'), findsNothing);
+    expect(tester.getRect(viewport), viewportBounds);
+    expect(_sourcePointAtCenter(tester, document.bytes.first), before);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settleImages(tester);
+    expect(find.byType(AppBar), findsOneWidget);
+    expect(find.byTooltip('下一页'), findsOneWidget);
+    expect(tester.getRect(viewport), viewportBounds);
+    expect(_sourcePointAtCenter(tester, document.bytes.first), before);
+    await tester.tapAt(_viewCenter(tester) + const Offset(300, 0));
+    await tester.pump(kDoubleTapTimeout);
+    expect(find.byType(AppBar), findsOneWidget);
+
+    await tester.tapAt(_viewCenter(tester));
+    await tester.pump(kDoubleTapTimeout);
+    await _settleImages(tester);
+    expect(find.byType(AppBar), findsNothing);
+    expect(tester.getRect(viewport), viewportBounds);
+
+    await tester.tapAt(_viewCenter(tester));
+    await tester.pump(kDoubleTapTimeout);
+    await _settleImages(tester);
+    expect(find.byTooltip('下一页'), findsOneWidget);
+    expect(tester.getRect(viewport), viewportBounds);
+    expect(
+      _sourcePointAtCenter(tester, document.bytes.first).dy,
+      closeTo(before.dy, .04),
+    );
+    expect(progress, [(0, false)]);
+    expect(tester.takeException(), isNull);
+
+    final center = _viewCenter(tester);
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tapAt(center);
+    await _settleImages(tester);
+    expect(find.byType(AppBar), findsOneWidget);
+    final viewer = tester.widget<InteractiveViewer>(
+      find.byType(InteractiveViewer),
+    );
+    expect(viewer.transformationController!.value.getMaxScaleOnAxis(), 2);
   });
 
   testWidgets('a continuous viewport chooses the page under its center', (
@@ -223,7 +304,7 @@ void main() {
     final before = _sourcePointAtCenter(tester, document.bytes.first);
     expect(before.dy, closeTo(.65, .025));
 
-    await tester.tap(find.byTooltip('画面笔记'));
+    await _choose(tester, '添加笔记', '画面笔记');
     await _settleImages(tester);
     final region = NormalizedRect(.35, .62, .68, .68);
     final canvas = tester.widget<AnnotationCanvas>(
@@ -273,6 +354,15 @@ void main() {
     await _choose(tester, '阅读布局', '双页');
     expect(find.text('2-3 / 3'), findsOneWidget);
     _visibleImageCenter(tester, document.bytes[1]);
+
+    await tester.tapAt(_viewCenter(tester));
+    await tester.pump(kDoubleTapTimeout);
+    await _settleImages(tester);
+    expect(find.byType(AppBar), findsNothing);
+    await tester.tapAt(_viewCenter(tester));
+    await tester.pump(kDoubleTapTimeout);
+    await _settleImages(tester);
+    expect(find.text('2-3 / 3'), findsOneWidget);
 
     await tester.tapAt(_visibleImageCenter(tester, document.bytes[2]));
     await tester.pumpAndSettle();
@@ -403,7 +493,7 @@ void main() {
     await tester.tap(find.byTooltip('下一页'));
     await tester.pumpAndSettle();
     expect(find.text('1b / 2'), findsOneWidget);
-    await tester.tap(find.byTooltip('画面笔记'));
+    await _choose(tester, '添加笔记', '画面笔记');
     await tester.pump();
     tester
         .widget<AnnotationCanvas>(find.byType(AnnotationCanvas).hitTestable())
@@ -416,8 +506,7 @@ void main() {
     final draftField = find.byKey(const ValueKey('preview-test-draft'));
     await tester.enterText(draftField, '保留输入');
 
-    await tester.tap(find.byTooltip('阅读工具'));
-    await tester.pumpAndSettle();
+    await _choose(tester, '阅读布局', '画面调整…');
     await tester.tap(find.byTooltip('放大'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('完成'));
@@ -431,7 +520,7 @@ void main() {
     final pageReads = document.readPages.where((page) => page == 0).length;
     final savedPreferences = preferences.length;
 
-    await tester.tap(find.byTooltip('查看整页'));
+    await _choose(tester, '分享', '仅放大查看');
     await _settleImages(tester);
     // The active page was painted as a split slice before the preview.
     // The preview should paint its full 2:1 original, without another read.

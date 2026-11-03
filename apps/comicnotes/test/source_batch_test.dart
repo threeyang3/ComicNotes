@@ -38,7 +38,7 @@ void main() {
     'batch shares one series, skips duplicates without remote reads, continues after failure',
     () async {
       final first = file('one', '我内心的糟糕念头 台版第一卷.cbz');
-      final second = file('two', '我内心的糟糕念头 台版第二卷.cbz');
+      final second = file('two', '我内心的糟糕念头 台版 02巻.cbz');
       final result = await controller.addBatch([
         first,
         file('unsupported', 'notes.txt'),
@@ -54,7 +54,7 @@ void main() {
       expect(catalog.entries.map((e) => e.publication.number), [1, 2]);
       expect(catalog.entries.map((e) => e.document.title), [
         '我内心的糟糕念头 台版第一卷',
-        '我内心的糟糕念头 台版第二卷',
+        '我内心的糟糕念头 台版 02巻',
       ]);
       expect(
         catalog.entries.map((e) => volumeDisplayName(e, includeSeries: true)),

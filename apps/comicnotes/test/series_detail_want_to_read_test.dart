@@ -37,8 +37,15 @@ void main() {
           );
           await tester.pumpAndSettle();
           final add = find.byTooltip('加入欲读清单');
+          final resume = find.text('继续阅读');
+          final position = find.textContaining('第 2 / 3 页');
           expect(add.hitTestable(), findsOneWidget);
-          expect(find.text('继续阅读').hitTestable(), findsOneWidget);
+          expect(resume.hitTestable(), findsOneWidget);
+          expect(position.hitTestable(), findsOneWidget);
+          expect(
+            tester.getCenter(position).dy,
+            closeTo(tester.getCenter(resume).dy, 1),
+          );
           expect(find.text('加入欲读'), narrow ? findsNothing : findsOneWidget);
           expect(tester.takeException(), isNull);
           await tester.tap(add);

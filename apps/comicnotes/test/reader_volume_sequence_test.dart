@@ -173,6 +173,26 @@ void main() {
     );
   });
 
+  test('formats legacy imported names without assigning a reading order', () {
+    const fileTitle = '我內心的糟糕念頭_02';
+    final legacy = _entry('legacy', title: fileTitle, fileTitle: fileTitle);
+    final manual = _entry('renamed', title: '手动命名', fileTitle: fileTitle);
+    final first = _entry('first', number: 1);
+    final sequence = ReaderVolumeSequence([first, legacy, manual], legacy);
+
+    expect(readerVolumeTitle(legacy), '第 2 卷');
+    expect(readerVolumeTitle(manual), '手动命名');
+    expect(legacy.publication.number, isNull);
+    expect(sequence.previous, isNull);
+    expect(sequence.next, isNull);
+    expect(
+      sequence.volumes
+          .firstWhere((volume) => volume.candidates.contains(legacy))
+          .isNumbered,
+      isFalse,
+    );
+  });
+
   test(
     'does not report a gap when the volume is registered elsewhere in sequence',
     () {

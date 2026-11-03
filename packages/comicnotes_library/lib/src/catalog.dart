@@ -12,6 +12,7 @@ abstract interface class LibraryCatalog {
   void completePreparation(Document document, List<DocumentPage> pages);
   void setPreparationError(DocumentId id, String? message);
   List<SeriesSummary> get seriesSummaries;
+  Series? findSeries(SeriesId id);
   DocumentId allocateDocumentId();
   void add(LibraryEntry entry);
   void saveSeries(Series series);
@@ -30,7 +31,9 @@ abstract interface class LibraryCatalog {
   void setWantToRead(SeriesId seriesId, bool included);
 
   List<Shelf> get shelves;
-  void saveShelf(Shelf shelf);
+
+  /// Saves the shelf and optionally adds its initial series in the same write.
+  void saveShelf(Shelf shelf, {SeriesId? initialSeries});
   void deleteShelf(ShelfId shelfId);
   void setSeriesOnShelf(ShelfId shelfId, SeriesId seriesId, bool included);
   List<Series> seriesOnShelf(ShelfId shelfId);
@@ -316,6 +319,10 @@ class MemoryLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
   List<SeriesSummary> get seriesSummaries => summarizeSeries(_entries);
 
   @override
+  Series? findSeries(SeriesId id) =>
+      _entries.where((entry) => entry.series.id == id).firstOrNull?.series;
+
+  @override
   List<Shelf> get shelves => List.unmodifiable(
     [..._shelves]..sort((a, b) {
       final order = a.sortOrder.compareTo(b.sortOrder);
@@ -439,10 +446,13 @@ class MemoryLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
   }
 
   @override
-  void saveShelf(Shelf shelf) {
+  void saveShelf(Shelf shelf, {SeriesId? initialSeries}) {
     _shelves.removeWhere((current) => current.id == shelf.id);
     _shelves.add(shelf);
     _shelfMembers.putIfAbsent(asShelfId(shelf.id), () => <SeriesId>{});
+    if (initialSeries != null) {
+      setSeriesOnShelf(shelf.id, initialSeries, true);
+    }
   }
 
   @override

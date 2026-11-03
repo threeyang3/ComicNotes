@@ -145,7 +145,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('整页笔记'));
+      await _captureAction(tester, '整页笔记');
       await tester.pumpAndSettle();
       final field = find.byKey(const ValueKey('volume-test-draft'));
       await tester.enterText(field, '未保存的笔记');
@@ -159,14 +159,13 @@ void main() {
 
       expect(find.text('正在打开第 4 卷'), findsOneWidget);
       expect(find.text('取消换卷'), findsOneWidget);
-      final menu = tester.widget<PopupMenuButton<String>>(
-        find.widgetWithIcon(
-          PopupMenuButton<String>,
-          CupertinoIcons.collections,
-        ),
-      );
-      expect(menu.enabled, isFalse);
-      for (final action in ['页面与笔记', '阅读工具', '查看整页']) {
+      for (final action in ['阅读布局', '添加笔记', '分享']) {
+        final button = find.byWidgetPredicate(
+          (widget) => widget is PopupMenuButton && widget.tooltip == action,
+        );
+        expect(tester.widget<PopupMenuButton>(button).enabled, isFalse);
+      }
+      for (final action in ['页面与笔记', '下一卷']) {
         final button = find.byWidgetPredicate(
           (widget) => widget is IconButton && widget.tooltip == action,
         );
@@ -251,7 +250,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('收藏画面'));
+      await _captureAction(tester, '收藏画面');
       await tester.pump();
       final region = NormalizedRect(.2, .3, .7, .8);
       tester
@@ -264,7 +263,7 @@ void main() {
       expect(saved.single.pageId, const PageId('page-1'));
       expect(saved.single.region!.toJson(), region.toJson());
       expect(find.text('已收藏画面'), findsOneWidget);
-      await tester.tap(find.byTooltip('页面书签'));
+      await _captureAction(tester, '页面书签');
       await tester.pumpAndSettle();
       expect(saved, hasLength(2));
       expect(saved.last.kind, AnnotationKind.bookmark);
@@ -305,9 +304,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('收藏画面'));
+      await _captureAction(tester, '收藏画面');
       await tester.pump();
-      await tester.tap(find.byTooltip('整页笔记'));
+      await _captureAction(tester, '整页笔记');
       await tester.pumpAndSettle();
       expect(editing!.kind, AnnotationKind.pageNote);
       expect(editing!.region, isNull);
@@ -354,7 +353,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('画面笔记'));
+      await _captureAction(tester, '画面笔记');
       await tester.pump();
       final region = NormalizedRect(.2, .2, .6, .6);
       tester
@@ -380,7 +379,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('2 / 4'), findsOneWidget);
       expect(find.byType(ReaderNavigator), findsNothing);
-      expect(find.byTooltip('显示工具栏'), findsNothing);
+      expect(find.byTooltip('阅读布局'), findsOneWidget);
       await tester.tap(find.text('取消采集'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('capture-body')), findsNothing);
@@ -424,7 +423,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('收藏画面'));
+    await _captureAction(tester, '收藏画面');
     await tester.pump();
     final region = NormalizedRect(.1, .2, .6, .7);
     tester
@@ -521,7 +520,7 @@ void main() {
   }
 
   testWidgets(
-    'native tools update direction and brightness without closing or losing double-page mode',
+    'layout menu and native picture controls preserve double-page mode',
     (tester) async {
       await _setViewport(tester);
       const channel = MethodChannel('comicnotes/panel');
@@ -546,8 +545,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('阅读工具'));
-      await tester.pump();
+      await _choose(tester, ReaderPreset.manga.label);
+      expect(saved!.direction, 'rightToLeft');
+      expect(saved!.doublePage, isTrue);
+      await _choose(tester, '画面调整…');
       expect(updates.single.method, 'show');
       Future<void> send(String id, Object value) async {
         final done = Completer<void>();
@@ -563,9 +564,8 @@ void main() {
         await done.future;
       }
 
-      await send('preset', 'manga');
-      expect(saved!.direction, 'rightToLeft');
-      expect(saved!.doublePage, isTrue);
+      await send('fit', 'width');
+      expect(saved!.fit, 'width');
       await send('brightness', .55);
       expect(saved!.brightness, .55);
       expect(updates.where((c) => c.method == 'show').length, 1);
@@ -669,16 +669,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      Future<void> select(ReaderPreset preset) async {
-        await tester.tap(find.byTooltip('阅读工具'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byType(DropdownButton<ReaderPreset>));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(preset.label).last);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('完成'));
-        await tester.pumpAndSettle();
-      }
+      Future<void> select(ReaderPreset preset) => _choose(tester, preset.label);
 
       await select(ReaderPreset.manga);
       expect(tester.widget<PageView>(find.byType(PageView)).reverse, isTrue);
@@ -781,8 +772,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('阅读工具'));
-      await tester.pumpAndSettle();
+      await _choose(tester, '画面调整…');
       await tester.tap(find.byTooltip('放大'));
       await tester.pumpAndSettle();
       expect(
@@ -806,11 +796,12 @@ void main() {
       );
       expect(shade.color.a, closeTo(.5, .01));
       expect(positions, isEmpty);
-      await tester.tap(find.text('专注阅读'));
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
       await tester.pumpAndSettle();
       expect(find.byTooltip('下一页'), findsNothing);
-      expect(find.text('显示工具栏'), findsOneWidget);
-      await tester.tap(find.text('显示工具栏'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('下一页'));
       await tester.pumpAndSettle();
@@ -824,6 +815,178 @@ void main() {
         1,
       );
     },
+  );
+
+  testWidgets(
+    'macOS center tap reveals controls and Escape exits fullscreen',
+    (tester) async {
+      await _setViewport(tester);
+      const channel = MethodChannel('comicnotes/reader-window');
+      final methods = <String>[];
+      var entered = true;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        methods.add(call.method);
+        return call.method == 'enterFullscreen' ? entered : true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        MaterialApp(home: ComicReaderScreen(document: _TestDocument(3))),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('全屏沉浸'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AppBar), findsNothing);
+      expect(find.byTooltip('下一页'), findsNothing);
+      final canvas = find.byKey(const ValueKey('reader-trackpad'));
+      final bounds = tester.getRect(canvas);
+      await tester.tapAt(bounds.center);
+      await tester.pump(kDoubleTapTimeout);
+      await tester.pumpAndSettle();
+      expect(find.byType(AppBar), findsOneWidget);
+      expect(find.byTooltip('下一页'), findsOneWidget);
+      expect(tester.getRect(canvas), bounds);
+      expect(methods, ['enterFullscreen']);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(methods, ['enterFullscreen', 'exitFullscreen']);
+
+      entered = false; // The window was already fullscreen outside this reader.
+      await tester.tap(find.byTooltip('全屏沉浸'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AppBar), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(AppBar), findsOneWidget);
+      expect(methods, [
+        'enterFullscreen',
+        'exitFullscreen',
+        'enterFullscreen',
+        'exitFullscreen',
+      ]);
+    },
+    variant: TargetPlatformVariant({TargetPlatform.macOS}),
+  );
+
+  testWidgets(
+    'reader shares original spread in visual order and saves one selected page',
+    (tester) async {
+      await _setViewport(tester);
+      const sharing = MethodChannel('comicnotes/reader-share');
+      const clipboard = MethodChannel('comicnotes/image-clipboard');
+      final calls = <MethodCall>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      for (final channel in [sharing, clipboard]) {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      }
+      final document = _DelayedDocument()..complete();
+      final now = DateTime.utc(2026);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            preferences: const ReaderPreferences(
+              direction: 'rightToLeft',
+              doublePage: true,
+              coverAlone: false,
+            ),
+            annotations: [
+              for (final (index, text) in [
+                (0, '右页笔记'),
+                (1, '左页笔记'),
+                (2, '其他页笔记'),
+              ])
+                Annotation(
+                  id: 'share-note-$index',
+                  documentId: document.id,
+                  pageId: document.pageAt(index).id,
+                  kind: AnnotationKind.pageNote,
+                  body: text,
+                  createdAt: now,
+                  updatedAt: now,
+                ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Finder pageImage(int index) => find.byWidgetPredicate((widget) {
+        if (widget is! Image) return false;
+        final provider = widget.image;
+        final memory = provider is ResizeImage
+            ? provider.imageProvider
+            : provider;
+        return memory is MemoryImage &&
+            identical(memory.bytes, document.bytes[index]);
+      });
+      for (final index in [0, 1]) {
+        final element = tester.element(pageImage(index));
+        await tester.runAsync(
+          () => precacheImage((element.widget as Image).image, element),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(
+        tester.getCenter(pageImage(1)).dx,
+        lessThan(tester.getCenter(pageImage(0)).dx),
+      );
+
+      Future<MethodCall> share(String action, String target) async {
+        final count = calls.length;
+        await tester.tap(find.byTooltip('分享'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(action));
+        await tester.pumpAndSettle();
+        expect(find.text('左页（第 2 页）'), findsOneWidget);
+        expect(find.text('右页（第 1 页）'), findsOneWidget);
+        await tester.tap(find.text(target));
+        for (
+          var attempt = 0;
+          attempt < 100 && calls.length == count;
+          attempt++
+        ) {
+          await tester.pump(const Duration(milliseconds: 16));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+        }
+        await tester.pumpAndSettle();
+        expect(calls, hasLength(count + 1));
+        return calls.last;
+      }
+
+      final merged = await share('分享图片和笔记…', '双页合并');
+      expect(merged.method, 'shareImage');
+      final args = merged.arguments as Map<Object?, Object?>;
+      expect(args['text'], '第 2 页\n左页笔记\n\n第 1 页\n右页笔记');
+      final spread = img.decodePng(args['png'] as Uint8List)!;
+      expect((spread.width, spread.height), (8, 2));
+      expect(spread.getPixel(0, 0).r, 10);
+      expect(spread.getPixel(4, 0).r, 0);
+
+      final saved = await share('存入相册', '右页（第 1 页）');
+      expect(saved.method, 'saveToPhotos');
+      final right = img.decodePng(
+        (saved.arguments as Map)['png'] as Uint8List,
+      )!;
+      expect((right.width, right.height, right.getPixel(0, 0).r), (4, 2, 0));
+      final copied = await share('复制漫画图片', '左页（第 2 页）');
+      expect(copied.method, 'writeImage');
+      final left = img.decodePng(
+        (copied.arguments as Map)['png'] as Uint8List,
+      )!;
+      expect((left.width, left.height, left.getPixel(0, 0).r), (4, 2, 10));
+    },
+    variant: TargetPlatformVariant({TargetPlatform.macOS}),
   );
 
   testWidgets(
@@ -1089,6 +1252,13 @@ Future<void> _choose(WidgetTester tester, String label) async {
   await tester.pumpAndSettle();
   await tester.ensureVisible(find.text(label));
   await tester.tap(find.text(label), warnIfMissed: false);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _captureAction(WidgetTester tester, String label) async {
+  await tester.tap(find.byTooltip('添加笔记'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(label));
   await tester.pumpAndSettle();
 }
 
