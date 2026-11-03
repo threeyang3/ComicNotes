@@ -127,7 +127,9 @@ class AnnotationExportService {
     var committed = false;
     try {
       final assetDir = await Directory(p.join(staging.path, 'assets')).create();
-      final markdown = StringBuffer('# ${_inline(title)}\n\n');
+      final markdown = StringBuffer(
+        '# ${escapeAnnotationMarkdownInline(title)}\n\n',
+      );
       final assets = <String, Object?>{},
           blocks = <String, String>{},
           warnings = <String>{};
@@ -166,35 +168,10 @@ class AnnotationExportService {
             'warning': ?warning,
           };
         }
-        final block = StringBuffer(
-          '<!-- comicnote:annotation:${note.id.value}:start -->\n',
-        );
-        block.writeln(
-          '### ${note.title.trim().isEmpty ? _kind(note.kind) : _inline(note.title)} · 第 ${(resolvedPageIndex == null ? '?' : '${resolvedPageIndex + 1}')} 张原图',
-        );
-        if (assetName != null) {
-          block.writeln(
-            '![${note.kind == AnnotationKind.region ? '选区截图' : '页面截图'}](assets/$assetName)\n',
-          );
-        }
-        if (note.body.isNotEmpty) {
-          block.writeln(
-            '${note.body.replaceAll('<!-- comicnote:', '&lt;!-- comicnote:')}\n',
-          );
-        }
-        if (note.tags.isNotEmpty) {
-          block.writeln('标签：${note.tags.map(_inline).join('、')}\n');
-        }
-        block.writeln(
-          '整理状态：${note.reviewStatus == AnnotationReviewStatus.organized ? '已整理' : '待整理'}\n',
-        );
-        block.writeln(
-          '来源：${_inline(sourceTitles[note.documentId.value] ?? note.documentId.value)}，页面 ID ${_inline(note.pageId.value)}  ',
-        );
-        block.writeln('[回到原作](<${NoteSourceLink.fromAnnotation(note).uri}>)\n');
-        if (warning != null) block.writeln('> ${_inline(warning)}\n');
-        block.writeln('<!-- comicnote:annotation:${note.id.value}:end -->');
-        final value = block.toString();
+        final value =
+            '${annotationMarkdownMarker(note.id, start: true)}\n'
+            '${annotationMarkdownBody(note, pageIndex: resolvedPageIndex, sourceTitle: sourceTitles[note.documentId.value], assetPath: assetName == null ? null : 'assets/$assetName', warning: warning)}'
+            '${annotationMarkdownMarker(note.id, start: false)}\n';
         blocks[note.id.value] = sha256.convert(utf8.encode(value)).toString();
         markdown.writeln(value);
       }
@@ -243,16 +220,65 @@ class AnnotationExportService {
       }
     }
   }
-
-  static String _kind(AnnotationKind kind) => switch (kind) {
-    AnnotationKind.region => '区域批注',
-    AnnotationKind.pageNote => '整页笔记',
-    AnnotationKind.bookmark => '书签',
-  };
-  static String _inline(String value) => value
-      .replaceAll(RegExp(r'[\r\n]'), ' ')
-      .replaceAllMapped(RegExp(r'[\\`*_[\]<>#]'), (m) => '\\${m[0]}');
 }
+
+String annotationMarkdownMarker(AnnotationId id, {required bool start}) =>
+    '<!-- comicnote:annotation:${id.value}:${start ? 'start' : 'end'} -->';
+
+/// Shared readable portion of a managed block. The surrounding document and
+/// image paths belong to each export or publishing destination.
+String annotationMarkdownBody(
+  Annotation note, {
+  required int? pageIndex,
+  String? sourceTitle,
+  String? assetPath,
+  String? warning,
+  bool includeReviewStatus = true,
+}) {
+  final body = StringBuffer();
+  body.writeln(
+    '### ${note.title.trim().isEmpty ? _kind(note.kind) : escapeAnnotationMarkdownInline(note.title)} · 第 ${pageIndex == null ? '?' : '${pageIndex + 1}'} 张原图',
+  );
+  if (assetPath != null) {
+    body.writeln(
+      '![${note.kind == AnnotationKind.region ? '选区截图' : '页面截图'}]($assetPath)\n',
+    );
+  }
+  if (note.body.isNotEmpty) {
+    final content = note.body.replaceAllMapped(
+      RegExp(r'<!--\s*(?:comicnote|manjian):'),
+      (match) => '&lt;${match[0]!.substring(1)}',
+    );
+    body.writeln('$content\n');
+  }
+  if (note.tags.isNotEmpty) {
+    body.writeln(
+      '标签：${note.tags.map(escapeAnnotationMarkdownInline).join('、')}\n',
+    );
+  }
+  if (includeReviewStatus) {
+    body.writeln(
+      '整理状态：${note.reviewStatus == AnnotationReviewStatus.organized ? '已整理' : '待整理'}\n',
+    );
+  }
+  body.writeln(
+    '来源：${escapeAnnotationMarkdownInline(sourceTitle ?? note.documentId.value)}，页面 ID ${escapeAnnotationMarkdownInline(note.pageId.value)}  ',
+  );
+  body.writeln('[回到原作](<${NoteSourceLink.fromAnnotation(note).uri}>)\n');
+  if (warning != null) {
+    body.writeln('> ${escapeAnnotationMarkdownInline(warning)}\n');
+  }
+  return body.toString();
+}
+
+String _kind(AnnotationKind kind) => switch (kind) {
+  AnnotationKind.region => '区域批注',
+  AnnotationKind.pageNote => '整页笔记',
+  AnnotationKind.bookmark => '书签',
+};
+String escapeAnnotationMarkdownInline(String value) => value
+    .replaceAll(RegExp(r'[\r\n]'), ' ')
+    .replaceAllMapped(RegExp(r'[\\`*_[\]<>#]'), (m) => '\\${m[0]}');
 
 Future<Uint8List> cropAnnotationImage(
   Annotation note,

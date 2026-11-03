@@ -20,6 +20,9 @@ import 'note_native_panels.dart';
 import 'note_sources.dart';
 import 'note_backup.dart';
 import 'note_tag_manager.dart';
+import 'note_publication_panel.dart';
+import 'note_publication_service.dart';
+import 'note_publication_store.dart';
 import 'saved_note_views.dart';
 export 'note_previews.dart';
 
@@ -54,7 +57,7 @@ List<NoteGalleryItem> galleryNotes(
 
 typedef _Scope = NoteViewScope;
 
-enum _ExportFormat { markdown, html, eagle }
+enum _ExportFormat { markdown, html, eagle, publication }
 
 enum _Maintenance { backup, restore, attachments, tags }
 
@@ -71,11 +74,13 @@ class NotesGallery extends StatefulWidget {
     required this.onRead,
     this.attachments,
     this.savedViews,
+    this.publications,
   });
   final LibraryCatalog catalog;
   final AnnotationStore store;
   final NoteAttachments? attachments;
   final SavedNoteViews? savedViews;
+  final NotePublicationStore? publications;
   final Future<ComicDocument> Function(DocumentId) openDocument;
   final Future<void> Function(LibraryEntry, Annotation) onRead;
   @override
@@ -111,6 +116,7 @@ class NotesGalleryState extends State<NotesGallery> {
   DocumentId? _reference;
   PageId? _referencePage;
   bool _list = false, _exporting = false, _cancelExport = false;
+  bool _publishing = false;
   AnnotationId? _copying;
   int _page = 0, _total = 0;
   static const _pageSize = 48;
@@ -2320,20 +2326,26 @@ class NotesGalleryState extends State<NotesGallery> {
                         !_trash &&
                         !_exporting &&
                         !_maintaining &&
+                        !_publishing &&
                         (_total > 0 || _checked.isNotEmpty),
                     icon: const Icon(CupertinoIcons.square_arrow_up, size: 17),
                     onSelected: _export,
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(
+                    itemBuilder: (_) => [
+                      if (widget.publications != null)
+                        const PopupMenuItem(
+                          value: _ExportFormat.publication,
+                          child: Text('发布到作品随记…'),
+                        ),
+                      const PopupMenuItem(
                         value: _ExportFormat.markdown,
                         child: Text('Markdown 与原图…'),
                       ),
-                      PopupMenuItem(
+                      const PopupMenuItem(
                         value: _ExportFormat.html,
                         child: Text('HTML 图文快照…'),
                       ),
-                      PopupMenuDivider(),
-                      PopupMenuItem(
+                      const PopupMenuDivider(),
+                      const PopupMenuItem(
                         value: _ExportFormat.eagle,
                         child: Text('导入 Eagle…'),
                       ),
@@ -2491,9 +2503,10 @@ class NotesGalleryState extends State<NotesGallery> {
       );
       return notes.map(_item).toList();
     }
-    if (_total == 0) return [];
+    final count = widget.store.count(_filter());
+    if (count == 0) return [];
     return widget.store
-        .query(_filter(offset: 0, limit: _total))
+        .query(_filter(offset: 0, limit: count))
         .map(_item)
         .toList();
   }
@@ -2535,7 +2548,63 @@ class NotesGalleryState extends State<NotesGallery> {
     }
   }
 
+  Future<void> _publishWorkNote() async {
+    final publications = widget.publications;
+    if (publications == null ||
+        _publishing ||
+        _trash ||
+        !await _confirmContinue() ||
+        !mounted) {
+      return;
+    }
+
+    final items = _exportItems();
+    if (items.isEmpty) {
+      _message('当前范围没有可发布的摘录。');
+      return;
+    }
+    final scopes = {
+      for (final item in items)
+        _seriesGroups[item.note.documentId] ?? item.note.documentId,
+    };
+    if (scopes.length != 1) {
+      _message('所选摘录来自多个作品，请缩小范围后分次发布。');
+      return;
+    }
+    final scope = scopes.single;
+    final scopeKey =
+        '${scope is SeriesId ? 'series' : 'document'}:${scope.value}';
+    setState(() => _publishing = true);
+    try {
+      final result = await showNotePublication(
+        context,
+        service: NotePublicationService(
+          store: publications,
+          resolveImage: _resolveImage,
+        ),
+        scopeKey: scopeKey,
+        scopeTitle: items.first.entry.series.title,
+        annotations: items.map((item) => item.note).toList(),
+        sourceTitles: {
+          for (final item in items) item.note.documentId.value: item.source,
+        },
+        linkedPath: publications.targetForScope(scopeKey)?.path,
+      );
+      if (result == null || !mounted) return;
+      final summary = result.added == 0 ? '没有新增摘录' : '已追加 ${result.added} 则摘录';
+      _message(result.recordPending ? '$summary。发布记录待核对，下次发布会重新核对。' : summary);
+    } catch (error) {
+      if (mounted) _message(notePublicationError(error));
+    } finally {
+      if (mounted) setState(() => _publishing = false);
+    }
+  }
+
   Future<void> _export(_ExportFormat format) async {
+    if (format == _ExportFormat.publication) {
+      await _publishWorkNote();
+      return;
+    }
     final items = _exportItems();
     if (items.isEmpty || _exporting) return;
     if (format == _ExportFormat.eagle) {
