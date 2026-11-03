@@ -44,6 +44,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import '../reader/reader_launcher.dart';
 import '../notes/notes_gallery.dart';
 import '../notes/saved_note_views.dart';
+import '../notes/note_publication_store.dart';
 import '../notes/note_source_link.dart';
 import '../notes/note_source_links.dart';
 import '../backup/backup_sheet.dart';
@@ -100,6 +101,9 @@ class LibraryScreen extends StatefulWidget {
 
 class _LibraryScreenState extends State<LibraryScreen> {
   late final LibraryCatalog _catalog = widget.catalog;
+  late final _notePublications = widget.documentsDirectory == null
+      ? null
+      : NotePublicationStore(p.dirname(widget.documentsDirectory!));
   late final _savedNoteViews = SavedNoteViews(
     file: widget.documentsDirectory == null
         ? null
@@ -561,6 +565,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         store: widget.annotationStore,
                         attachments: _noteAttachments,
                         savedViews: _savedNoteViews,
+                        publications: _notePublications,
                         openDocument: widget.openDocument,
                         onRead: (entry, note) => _openEntry(
                           entry,

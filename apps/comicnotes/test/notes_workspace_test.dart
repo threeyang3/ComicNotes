@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:comicnotes/features/notes/note_attachments.dart';
 import 'package:comicnotes/features/notes/note_backup.dart';
 import 'package:comicnotes/features/notes/note_editor.dart';
+import 'package:comicnotes/features/notes/note_publication_store.dart';
 import 'package:comicnotes/features/notes/notes_gallery.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -267,6 +268,49 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('publishing protects a failed draft and rejects mixed work', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final support = Directory.systemTemp.createTempSync('manjian-work-note-');
+    addTearDown(() => support.deleteSync(recursive: true));
+    final store = _FailOnceStore([
+      _note(0),
+      Annotation.fromJson({..._note(1).toJson(), 'documentId': 'another-work'}),
+    ]);
+    await _mount(
+      tester,
+      store,
+      catalog: MemoryLibraryCatalog(),
+      publications: NotePublicationStore(support.path),
+    );
+    await tester.tap(_card(_title(0)));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(_bodyKey), '发布前未保存的草稿');
+
+    Future<void> openPublish() async {
+      await tester.tap(find.byTooltip('导出当前结果（2）'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('发布到作品随记…'));
+      await tester.pumpAndSettle();
+    }
+
+    store.failNextSave = true;
+    await openPublish();
+    await tester.tap(find.text('保存并继续'));
+    await tester.pumpAndSettle();
+    expect(_body(tester), '发布前未保存的草稿');
+    expect(find.textContaining('输入和出处已保留'), findsOneWidget);
+    expect(find.text('发布预览'), findsNothing);
+
+    await openPublish();
+    await tester.tap(find.text('放弃并继续'));
+    await tester.pumpAndSettle();
+    expect(find.text('所选摘录来自多个作品，请缩小范围后分次发布。'), findsOneWidget);
+    expect(_body(tester), _title(0));
+    expect(support.listSync(), isEmpty);
+  });
 
   testWidgets('tag AND OR filters and batch adding preserve existing labels', (
     tester,
@@ -675,6 +719,7 @@ Future<void> _mount(
   GlobalKey? boundary,
   bool dark = false,
   LibraryCatalog? catalog,
+  NotePublicationStore? publications,
 }) async {
   final series = Series(id: const SeriesId('series'), title: '画面的余韵');
   await tester.pumpWidget(
@@ -704,6 +749,7 @@ Future<void> _mount(
                     ),
                   ]),
               store: store,
+              publications: publications,
               openDocument: (_) async => throw StateError('source is offline'),
               onRead: (_, note) async => onRead?.call(context, note),
             ),
