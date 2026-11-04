@@ -6,6 +6,28 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('v18 adds an empty Wikipedia reference table for existing works', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    migrateComicNotesDatabase(db);
+    db.execute('DROP TABLE series_wikipedia_publication');
+    db.execute('PRAGMA user_version = 18');
+    db.execute(
+      "INSERT INTO series (id, title, created_at, updated_at) VALUES ('s', 'Series', 'now', 'now')",
+    );
+
+    migrateComicNotesDatabase(db);
+
+    expect(db.select('SELECT * FROM series_wikipedia_publication'), isEmpty);
+    expect(
+      db.select("SELECT title FROM series WHERE id = 's'").single['title'],
+      'Series',
+    );
+    db.execute("INSERT INTO series_wikipedia_publication VALUES ('s', '{}')");
+    db.execute("DELETE FROM series WHERE id = 's'");
+    expect(db.select('SELECT * FROM series_wikipedia_publication'), isEmpty);
+  });
+
   test(
     'v14 migration keeps the scan report and starts with no download intent',
     () {

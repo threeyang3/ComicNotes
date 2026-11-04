@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../discovery/comic_discovery.dart';
 import '../discovery/series_metadata_panel.dart';
+import '../discovery/wikipedia_publication_panel.dart';
 import 'import_title.dart';
 import 'series_resource_overview.dart';
 import 'volume_display_name.dart';
@@ -179,6 +180,12 @@ class _SeriesResourceOverviewPanelState
                       if (discovery != null)
                         SeriesPublicationReferenceDetails(
                           model: discovery,
+                          seriesId: widget.seriesId,
+                        ),
+                      if (discovery?.wikipedia case final wikipedia?)
+                        WikipediaPublicationPanel(
+                          key: ValueKey(widget.seriesId),
+                          service: wikipedia,
                           seriesId: widget.seriesId,
                         ),
                     ]

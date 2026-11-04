@@ -13,6 +13,7 @@ import 'bangumi_account.dart';
 import 'discovery_store.dart';
 import 'scan_report.dart';
 import 'series_metadata.dart';
+import 'wikipedia_publication_service.dart';
 
 class ScanItem {
   ScanItem(this.data);
@@ -46,6 +47,7 @@ class ComicDiscovery extends ChangeNotifier {
     required this.importer,
     required this.metadata,
     this.bangumiAccount,
+    this.wikipedia,
     this.onRegistered,
     this.isReading,
   });
@@ -55,6 +57,7 @@ class ComicDiscovery extends ChangeNotifier {
   final AddRemotePublication importer;
   final SeriesMetadataProvider metadata;
   final BangumiAccount? bangumiAccount;
+  final WikipediaPublicationService? wikipedia;
   final VoidCallback? onRegistered;
   final bool Function()? isReading;
   CancellationController? _operation;

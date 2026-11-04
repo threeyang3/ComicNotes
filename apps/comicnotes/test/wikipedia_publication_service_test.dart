@@ -1,0 +1,202 @@
+import 'dart:async';
+
+import 'package:comicnotes/features/discovery/wikipedia_publication.dart';
+import 'package:comicnotes/features/discovery/wikipedia_publication_client.dart';
+import 'package:comicnotes/features/discovery/wikipedia_publication_service.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+const _link = 'https://zh.wikipedia.org/wiki/測試作品';
+const _identity = WikipediaPageIdentity(pageId: 42, title: '測試作品');
+
+WikipediaPage _page({
+  int revision = 100,
+  String publisher = '測試出版社',
+  String date = '2026年6月2日',
+}) => WikipediaPage(
+  identity: _identity,
+  revision: revision,
+  html:
+      '''
+    <h2 id="出版書籍">出版書籍</h2>
+    <table class="wikitable">
+      <tr><th rowspan="2">卷數</th><th colspan="2">$publisher</th></tr>
+      <tr><th>發售日期</th><th>ISBN</th></tr>
+      <tr><th>1</th><td>2026年1月1日</td><td></td></tr>
+      <tr><th>3</th><td>$date</td><td></td></tr>
+    </table>''',
+);
+
+void main() {
+  late Database db;
+  late _Client client;
+  late DateTime now;
+  late WikipediaPublicationService service;
+
+  setUp(() {
+    db = sqlite3.openInMemory();
+    SqliteLibraryCatalog(db);
+    db.execute(
+      "INSERT INTO series (id, title, created_at, updated_at) VALUES ('work', '人工标题', '', '')",
+    );
+    db.execute(
+      "INSERT INTO series_metadata (series_id, data, updated_at) VALUES ('work', '{}', '')",
+    );
+    client = _Client();
+    now = DateTime(2026, 6, 1);
+    service = WikipediaPublicationService(db, client: client, now: () => now);
+  });
+
+  tearDown(() => db.dispose());
+
+  Future<void> associate() async {
+    final preview = await service.preview(_link);
+    service.save('work', preview, range: preview.result.ranges.single);
+  }
+
+  test(
+    'persists snapshots independently and keeps elapsed dates scheduled',
+    () async {
+      expect(service.reference('work'), isNull);
+      expect(client.requests, isEmpty);
+      await associate();
+      now = DateTime(2026, 6, 5);
+      final reopened = WikipediaPublicationService(
+        db,
+        client: client,
+        now: () => now,
+      );
+      final saved = reopened.reference('work')!;
+      expect(Uri.decodeComponent(saved.sourceUri.fragment), '出版書籍');
+      expect(saved.range!.highestReleasedVolume, 1);
+      expect(saved.range!.records.last.status, WikipediaVolumeStatus.scheduled);
+      expect(client.requests, [_link]);
+
+      client.response = () async => _page(revision: 101);
+      final preview = await reopened.reconfirm(saved);
+      expect(
+        preview.result.ranges.single.records.last.status,
+        WikipediaVolumeStatus.scheduled,
+      );
+      await reopened.refresh('work');
+      final refreshed = reopened.reference('work')!;
+      expect(client.requests, [_link, 42, 42]);
+      expect(refreshed.revision, 101);
+      expect(refreshed.fetchedAt, now.toUtc());
+      expect(
+        refreshed.range!.records.last.status,
+        WikipediaVolumeStatus.scheduled,
+      );
+
+      client.response = () async => _page(revision: 102, date: '2026年6月3日');
+      await reopened.refresh('work');
+      final changed = reopened.reference('work')!.range!;
+      expect(changed.highestReleasedVolume, 3);
+      expect(changed.releasedCount, 2);
+      reopened.remove('work');
+      expect(reopened.reference('work'), isNull);
+      expect(db.select('SELECT title FROM series').single['title'], '人工标题');
+      expect(
+        db.select('SELECT data FROM series_metadata').single['data'],
+        '{}',
+      );
+      expect(db.select('SELECT id FROM publications'), isEmpty);
+      expect(db.select('SELECT id FROM documents'), isEmpty);
+    },
+  );
+
+  test(
+    'failed refresh and changed scope keep the last successful result',
+    () async {
+      await associate();
+      final saved = service.reference('work')!;
+      now = DateTime(2026, 6, 5);
+      client.response = () async =>
+          throw const WikipediaPublicationException('网络失败');
+      await expectLater(
+        service.refresh('work'),
+        throwsA(isA<WikipediaPublicationException>()),
+      );
+      client.response = () async => _page(publisher: '另一家出版社', revision: 101);
+      await expectLater(
+        service.refresh('work'),
+        throwsA(
+          isA<WikipediaPublicationException>().having(
+            (error) => error.toString(),
+            'message',
+            contains('重新确认'),
+          ),
+        ),
+      );
+      expect(service.reference('work')!.fetchedAt, saved.fetchedAt);
+      expect(service.reference('work')!.revision, saved.revision);
+      expect(service.reference('work')!.range!.key, saved.range!.key);
+
+      client.response = () async => const WikipediaPage(
+        identity: WikipediaPageIdentity(pageId: 43, title: '其他作品'),
+        revision: 105,
+        html: '<p>共 3 卷。</p>',
+      );
+      final unsupported = await service.preview(_link);
+      expect(
+        () => service.save('work', unsupported),
+        throwsA(isA<WikipediaPublicationException>()),
+      );
+      expect(service.reference('work')!.page.pageId, 42);
+    },
+  );
+
+  test('cancellation and removal discard late responses', () async {
+    await associate();
+    final pending = Completer<WikipediaPage>();
+    client.response = () => pending.future;
+    final cancellation = CancellationController();
+    final cancelled = service.refresh('work', cancellation: cancellation.token);
+    cancellation.cancel();
+    pending.complete(_page(revision: 101));
+    await expectLater(cancelled, throwsA(isA<SourceException>()));
+    expect(service.reference('work')!.revision, 100);
+
+    final late = Completer<WikipediaPage>();
+    client.response = () => late.future;
+    final refreshing = service.refresh('work');
+    service.remove('work');
+    late.complete(_page(revision: 102));
+    await refreshing;
+    expect(service.reference('work'), isNull);
+  });
+
+  test(
+    'unsupported pages can keep an article link without volume counts',
+    () async {
+      client.response = () async => const WikipediaPage(
+        identity: _identity,
+        revision: 104,
+        html: '<p>共 3 卷。</p>',
+      );
+      final preview = await service.preview(_link);
+      service.save('work', preview);
+      final stored = service.reference('work')!;
+      expect(stored.sourceUri, _identity.uri);
+      expect(stored.range, isNull);
+      expect(stored.unsupportedReason, isNotEmpty);
+    },
+  );
+}
+
+class _Client implements WikipediaPublicationClient {
+  final requests = <Object>[];
+  Future<WikipediaPage> Function() response = () async => _page();
+
+  @override
+  Future<WikipediaPage> fetch({
+    String? link,
+    int? pageId,
+    CancellationToken? cancellation,
+  }) {
+    requests.add(pageId ?? link!);
+    return response();
+  }
+}
