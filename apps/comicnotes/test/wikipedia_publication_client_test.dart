@@ -128,6 +128,29 @@ void main() {
     await expectLater(client.fetch(pageId: 42), throwsA(_error('HTTP 302')));
     expect(count, 2);
   });
+
+  test('an API error overrides parse data even with HTTP 200', () async {
+    final client = await _client((request) {
+      request.response.write(
+        jsonEncode({
+          'error': {
+            'code': 'action-notallowed',
+            'info': 'Unauthorized API call',
+          },
+          'parse': {
+            'title': '漫畫',
+            'pageid': 42,
+            'revid': 10,
+            'text': '<div>contents</div>',
+          },
+        }),
+      );
+    });
+    await expectLater(
+      client.fetch(pageId: 42),
+      throwsA(isA<WikipediaPublicationException>()),
+    );
+  });
 }
 
 Matcher _error(String text) => isA<WikipediaPublicationException>().having(

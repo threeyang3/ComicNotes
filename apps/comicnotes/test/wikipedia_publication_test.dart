@@ -4,7 +4,7 @@ import 'package:comicnotes/features/discovery/wikipedia_publication.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  final today = DateTime(2026, 11, 4);
+  final today = DateTime.utc(2026, 11, 4);
 
   test('keeps regions, publishers and sub-editions in distinct columns', () {
     final parsed = WikipediaPublicationParser.parse('''
@@ -28,8 +28,11 @@ void main() {
     expect(parsed.reasons, isEmpty);
     final [japan, limited, standard] = parsed.ranges;
     expect(japan.headers, ['日本 甲出版社', '發售日期']);
+    expect(japan.isJapaneseOriginal, isTrue);
+    expect(japan.japaneseVolumeCount, isNull); // Volumes 1 and 3 are sparse.
     expect(limited.headers, ['臺灣地區 乙出版社', '限定版', '發售日期']);
     expect(standard.headers, ['臺灣地區 乙出版社', '通常版', '發售日期']);
+    expect(standard.isJapaneseOriginal, isFalse);
     expect(standard.section, ['出版書籍', '漫畫']);
     expect(standard.anchor, 'manga');
     expect(japan.records.map((record) => record.date), [
@@ -49,7 +52,7 @@ void main() {
     expect(restored.toJson(), standard.toJson());
   });
 
-  test('dates must be complete and in the past to count as released', () {
+  test('dates must be complete and reached in Japan to count as released', () {
     final parsed = WikipediaPublicationParser.parse('''
 <h2>单行本</h2>
 <table>
@@ -78,7 +81,7 @@ void main() {
       unknown,
       unknown,
       unknown,
-      unknown,
+      WikipediaVolumeStatus.released,
       scheduled,
       scheduled,
       scheduled,
@@ -87,8 +90,78 @@ void main() {
     expect(range.records[7].date, '2026-11-04');
     expect(range.records[9].date, '2026-10-01');
     expect(range.records[10].date, isNull);
-    expect(range.highestReleasedVolume, 1);
-    expect(range.releasedCount, 1);
+    expect(range.highestReleasedVolume, 8);
+    expect(range.releasedCount, 2);
+  });
+
+  test('counts only a consecutive Japan release prefix on the JST day', () {
+    const html = '''
+<h2>出版書籍</h2><h3>漫畫</h3>
+<table>
+  <tr><th rowspan="2">卷數</th><th colspan="2">日本 甲出版社</th>
+      <th>日本 特裝版</th><th>臺灣地區 通常版</th><th>乙出版社</th></tr>
+  <tr><th>發售日期</th><th>ISBN</th><th>發售日期</th><th>發售日期</th><th>發售日期</th></tr>
+  <tr><td>1</td><td>2026-10-01</td><td>ISBN（特裝版）</td><td>2026-09-01</td><td>2026-09-01</td><td>2026-09-01</td></tr>
+  <tr><td>2</td><td>2026-11-04</td><td></td><td></td><td></td><td></td></tr>
+  <tr><td>3</td><td>2026年11月4日（発売予定）</td><td></td><td></td><td></td><td></td></tr>
+  <tr><td>4</td><td>—</td><td></td><td></td><td></td><td></td></tr>
+</table>
+''';
+    final before = WikipediaPublicationParser.parse(
+      html,
+      today: DateTime.utc(2026, 11, 3, 14, 59),
+    );
+    final after = WikipediaPublicationParser.parse(
+      html,
+      today: DateTime.utc(2026, 11, 3, 15),
+    );
+    final japan = after.ranges
+        .where((range) => range.isJapaneseOriginal)
+        .single;
+    expect(before.ranges.first.japaneseVolumeCount, 1);
+    expect(japan.japaneseVolumeCount, 2);
+    expect(japan.records[2].status, WikipediaVolumeStatus.scheduled);
+    expect(japan.records[3].status, WikipediaVolumeStatus.unknown);
+    final gap = WikipediaPublicationParser.parse(
+      html.replaceFirst('2026-11-04', '未定').replaceFirst('—', '2026-11-04'),
+      today: DateTime.utc(2026, 11, 3, 15),
+    );
+    expect(gap.ranges.first.japaneseVolumeCount, isNull);
+  });
+
+  test('rejects other Japanese editions and independent related works', () {
+    WikipediaPublicationRange range(String header, {String? section}) =>
+        WikipediaPublicationRange(
+          section: ['出版書籍', ?section],
+          headers: [header, '發售日期'],
+          records: const [
+            WikipediaVolumeRecord(
+              volume: 1,
+              status: WikipediaVolumeStatus.released,
+              date: '2026-01-01',
+            ),
+          ],
+        );
+    expect(range('日本版 通常版').japaneseVolumeCount, 1);
+    for (final header in [
+      '日本 電子版',
+      '日本 Kindle',
+      '日本 文庫版',
+      '日本 完全版',
+      '日本 愛藏版',
+      '日本 限定版',
+      '日本 再版',
+      '日本 復刻版',
+      '日本／臺灣 通常版',
+      '日本／北美',
+      '日本語',
+      '甲出版社',
+    ]) {
+      expect(range(header).japaneseVolumeCount, isNull, reason: header);
+    }
+    for (final section in ['動畫', '公式書', '外傳', '小說', '畫集']) {
+      expect(range('日本 甲出版社', section: section).japaneseVolumeCount, isNull);
+    }
   });
 
   test('rejects an ambiguous date range without dropping its problem row', () {

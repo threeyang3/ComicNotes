@@ -27,12 +27,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(
-          body: SeriesResourceOverviewPanel(
-            overview: overview,
-            seriesId: 'series',
-          ),
-        ),
+        home: Scaffold(body: SeriesResourceOverviewPanel(overview: overview)),
       ),
     );
     final registered = find.text('已入库');

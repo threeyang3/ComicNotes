@@ -230,13 +230,9 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(resourceToggle);
           await tester.pumpAndSettle();
-          final source = find.text('出版参考：Bangumi');
           final fileStatus = find.text('有本机副本');
           expect(fileStatus, findsOneWidget);
-          expect(
-            tester.getTopLeft(fileStatus).dy,
-            lessThan(tester.getTopLeft(source).dy),
-          );
+          expect(find.text('Bangumi · 已保存资料'), findsNothing);
           expect(tester.takeException(), isNull);
           if (capture) {
             await _captureDetail(
@@ -247,7 +243,6 @@ void main() {
           }
           await tester.tap(resourceToggle);
           await tester.pumpAndSettle();
-          expect(source, findsNothing);
           await tester.scrollUntilVisible(
             find.byKey(const ValueKey('volume-actions-d3')),
             250,
@@ -713,7 +708,7 @@ void main() {
     },
   );
 
-  testWidgets('series resources show a saved wiki reference without requests', (
+  testWidgets('shows only the saved Japanese publication count', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(960, 1000);
@@ -736,7 +731,7 @@ void main() {
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-    Future<void> openResources() async {
+    Future<void> openSeries() async {
       await tester.pumpWidget(
         ComicNotesApp(catalog: fixture.catalog, sources: fixture.sources),
       );
@@ -744,7 +739,17 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('我内心的糟糕念头'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('资源详情'));
+    }
+
+    Future<void> openReferenceMenu() async {
+      await tester.tap(find.byTooltip('作品更多操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('出版参考…'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> closeReference() async {
+      await tester.tap(find.text('关闭'));
       await tester.pumpAndSettle();
     }
 
@@ -757,65 +762,98 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    Future<void> chooseWikiAction(String action) async {
-      await tester.tap(find.byTooltip('维基资料操作'));
-      await tester.pumpAndSettle();
-      expect(find.text('重新确认…'), findsOneWidget);
-      await tester.tap(find.text(action));
-      await tester.pumpAndSettle();
-    }
-
-    void expectCompactReference() {
-      expect(find.text('发行记录至第 3 卷（2 个卷号）'), findsOneWidget);
-      expect(find.text('维基百科'), findsOneWidget);
+    void expectCompactReference({required bool hasCount}) {
+      expect(
+        find.widgetWithText(TextButton, '2 卷'),
+        hasCount ? findsOneWidget : findsNothing,
+      );
       for (final detail in [
-        '维基出版参考',
+        '0 卷',
+        '出版参考',
         '測試漫畫',
-        '甲出版社 → 發售日期',
+        '日本 講談社',
         '上次成功获取',
         '维基修订',
         '手动刷新',
         '重新确认…',
         '解除关联…',
+        '预定，待核对',
+        '无法连接维基百科',
       ]) {
         expect(find.textContaining(detail), findsNothing);
       }
     }
 
-    await openResources();
+    await openSeries();
     expect(wiki.requests, isEmpty);
-    expect(find.text('维基出版参考'), findsOneWidget);
+    expectCompactReference(hasCount: false);
+    await openReferenceMenu();
+    expect(wiki.requests, isEmpty);
     await fetchArticle();
     expect(wiki.requests, [link]);
     expect(find.text('维基条目：測試漫畫'), findsOneWidget);
     expect(fixture.model.wikipedia!.reference('detail'), isNull);
-    await tester.tap(find.text('甲出版社 → 發售日期'));
+    expect(find.textContaining('臺灣 東立出版社'), findsNothing);
+    await tester.tap(find.text('日本 講談社 → 發售日期'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('记录了 2 个不同卷号'), findsOneWidget);
+    expect(find.text('预览：2 卷'), findsOneWidget);
+    await tester.ensureVisible(find.text('确认并保存'));
     await tester.tap(find.text('确认并保存'));
     await tester.pumpAndSettle();
-    expectCompactReference();
+    expect(find.text('当前来源：中文维基百科'), findsOneWidget);
+    await tester.tap(find.text('添加萌娘百科原文链接…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byType(TextFormField),
+      'https://zh.moegirl.org.cn/測試漫畫',
+    );
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(find.text('萌娘百科 · 仅原文'), findsOneWidget);
+    expect(wiki.requests, [link]);
+    await closeReference();
+    expectCompactReference(hasCount: true);
 
     await tester.pumpWidget(const SizedBox.shrink());
-    await openResources();
+    await openSeries();
     expect(wiki.requests, [link]);
-    expectCompactReference();
-    await tester.tap(find.text('维基百科'));
+    expectCompactReference(hasCount: true);
+    await tester.tap(find.text('资源详情'));
+    await tester.pumpAndSettle();
+    expect(wiki.requests, [link]);
+    expectCompactReference(hasCount: true);
+    await tester.tap(find.widgetWithText(TextButton, '2 卷'));
+    await tester.pumpAndSettle();
+    expect(wiki.requests, [link]);
+    expect(find.textContaining('上次成功获取'), findsOneWidget);
+    expect(find.text('维基修订：7'), findsOneWidget);
+    expect(find.text('萌娘百科 · 仅原文'), findsOneWidget);
+    await tester.tap(find.text('逐卷发行记录'));
+    await tester.pumpAndSettle();
+    expect(find.text('第 3 卷 · 2027-01-01 · 预定，待核对'), findsOneWidget);
+    await tester.tap(find.text('逐卷发行记录'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('查看维基原文'));
     await tester.pumpAndSettle();
     expect(sourceCall?.method, 'openMetadataLink');
     final source = Uri.parse(sourceCall!.arguments['url'] as String);
-    expect(source, Uri.parse(link).replace(fragment: '出版書籍'));
+    expect(source, Uri.parse(link).replace(fragment: '漫畫單行本'));
     expect(wiki.requests, [link]);
     expect(fixture.identity(), before);
     final fetched = fixture.model.wikipedia!.reference('detail')!.fetchedAt;
 
     wiki.fail = true;
-    await chooseWikiAction('手动刷新');
+    await tester.tap(find.text('手动刷新'));
+    await tester.pumpAndSettle();
     expect(wiki.requests, [link, 42]);
-    expectCompactReference();
+    expect(find.text('无法连接维基百科。'), findsOneWidget);
+    expect(find.text('当前来源：中文维基百科'), findsOneWidget);
     expect(fixture.model.wikipedia!.reference('detail')!.fetchedAt, fetched);
-
-    await chooseWikiAction('解除关联…');
+    await closeReference();
+    expectCompactReference(hasCount: true);
+    await openReferenceMenu();
+    await tester.tap(find.text('解除关联…'));
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, '解除关联'));
     await tester.pumpAndSettle();
     wiki.fail = false;
@@ -823,9 +861,9 @@ void main() {
     await fetchArticle();
     await tester.tap(find.text('仅保存原文关联'));
     await tester.pumpAndSettle();
-    expect(find.text('暂不支持自动提取'), findsOneWidget);
-    expect(find.text('维基百科'), findsOneWidget);
-    expect(find.textContaining('发行记录至'), findsNothing);
+    expect(find.text('查看维基原文'), findsOneWidget);
+    await closeReference();
+    expectCompactReference(hasCount: false);
     expect(fixture.identity(), before);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -1140,11 +1178,13 @@ class _WikipediaFixture extends WikipediaPublicationClient {
       revision: 7,
       html: unsupported
           ? '<p>只有正文。</p>'
-          : '''<h2 id="出版書籍">出版書籍</h2><table>
-<tr><th rowspan="2">卷數</th><th>甲出版社</th></tr>
-<tr><th>發售日期</th></tr>
-<tr><th>1</th><td>2025年1月1日</td></tr>
-<tr><th>3</th><td>2025年3月1日</td></tr>
+          : '''<h2 id="出版書籍">出版書籍</h2>
+<h3 id="漫畫單行本">漫畫單行本</h3><table>
+<tr><th rowspan="2">卷數</th><th colspan="2">日本 講談社</th><th>臺灣 東立出版社</th></tr>
+<tr><th>發售日期</th><th>ISBN</th><th>發售日期</th></tr>
+<tr><th>1</th><td>2025年1月1日</td><td>ISBN-1</td><td>2025年1月2日</td></tr>
+<tr><th>2</th><td>2025年3月1日</td><td>ISBN-2</td><td>2025年3月2日</td></tr>
+<tr><th>3</th><td>2027年1月1日（預定）</td><td></td><td>2025年4月2日</td></tr>
 </table>''',
     );
   }

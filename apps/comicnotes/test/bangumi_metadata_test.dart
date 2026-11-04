@@ -7,7 +7,7 @@ import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/discovery/series_metadata.dart';
 
 void main() {
-  test('publication labels use wiki status or dates, not community tags', () {
+  test('serialization labels do not turn edition counts into releases', () {
     final entry = {
       'id': 31426,
       'type': 1,
@@ -28,17 +28,18 @@ void main() {
       'meta_tags': metaTags,
     });
 
-    expect(parse().publicationLabel, '已记录 27 卷');
-    expect(parse(metaTags: ['连载中']).publicationLabel, '连载中 · 已记录 27 卷');
+    expect(parse().publicationLabel, isNull);
+    expect(parse().data['volumeCount'], 27);
+    expect(parse(metaTags: ['连载中']).publicationLabel, '连载中');
     expect(
       parse(
         infobox: [
           {'key': '连载结束', 'value': '2024-01-06 (2024年2月号)'},
         ],
       ).publicationLabel,
-      '已完结 · 共 27 卷',
+      '连载已完结',
     );
-    expect(parse(metaTags: ['已完结']).publicationLabel, '已完结 · 共 27 卷');
+    expect(parse(metaTags: ['已完结']).publicationLabel, '连载已完结');
     expect(
       parse(
         infobox: [
@@ -46,16 +47,15 @@ void main() {
         ],
         metaTags: ['已完结'],
       ).publicationLabel,
-      '已记录 27 卷',
+      isNull,
     );
-    expect(
-      parse(
-        infobox: [
-          {'key': '册数', 'value': '4册既刊'},
-        ],
-      ).publicationLabel,
-      '连载中 · 更新至 4 卷',
+    final existing = parse(
+      infobox: [
+        {'key': '册数', 'value': '4册既刊'},
+      ],
     );
+    expect(existing.publicationLabel, isNull);
+    expect(existing.data['volumeCount'], 4);
     expect(
       parse(
         infobox: [
@@ -63,7 +63,7 @@ void main() {
           {'key': '册数', 'value': '4册既刊'},
         ],
       ).publicationLabel,
-      '已完结 · 已出版 4 卷',
+      '连载已完结',
     );
     expect(
       parse(
@@ -71,80 +71,58 @@ void main() {
           {'key': '结束', 'value': '2024-02-31'},
         ],
       ).publicationLabel,
-      '已记录 27 卷',
+      isNull,
+    );
+    expect(
+      SeriesMetadata({
+        ...parse(metaTags: ['连载中']).data,
+        'latestVerifiedVolume': 28,
+      }).publicationLabel,
+      '连载中',
     );
   });
 
-  test('related volumes only count matching releases and are cached', () async {
-    final db = sqlite3.openInMemory();
-    SqliteLibraryCatalog(db);
-    addTearDown(db.dispose);
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    addTearDown(() => server.close(force: true));
-    final provider = BangumiMetadataProvider(
-      DiscoveryStore(db),
-      '/tmp/unused',
-      apiBase: Uri.parse('http://127.0.0.1:${server.port}'),
-    );
-    addTearDown(provider.dispose);
-    final paths = <String>[];
-    server.listen((request) async {
-      final path = request.uri.path;
-      paths.add(path);
-      final response = switch (path) {
-        '/v0/subjects/279379/subjects' => [
-          {'id': 20, 'type': 2, 'relation': '动画', 'name': 'SPY×FAMILY (20)'},
-          {
-            'id': 19,
-            'type': 1,
-            'relation': '单行本',
-            'name': 'SPY×FAMILY 外传 (19)',
-          },
-          {'id': 17, 'type': 1, 'relation': '单行本', 'name': 'SPY×FAMILY (17)'},
-          {'id': 18, 'type': 1, 'relation': '单行本', 'name': 'SPY×FAMILY (18)'},
-        ],
-        '/v0/subjects/18' || '/v0/subjects/17' => {
-          'id': int.parse(request.uri.pathSegments.last),
-          'type': 1,
-          'series': false,
-          'platform': '漫画',
-          'name': 'SPY×FAMILY (${request.uri.pathSegments.last})',
-          'date': path.endsWith('/18') ? '2099-11-04' : '2026-04-03',
-          'infobox': [
-            {'key': '出版社', 'value': '集英社'},
-          ],
-        },
-        _ => null,
-      };
-      request.response.statusCode = response == null ? 404 : 200;
-      request.response.write(jsonEncode(response));
-      await request.response.close();
-    });
+  test('live-shaped subjects distinguish dates, editions and episodes', () {
+    // Selected fields from GET https://api.bgm.tv/v0/subjects/355555
+    // and /400602, checked on 2026-11-04.
     final series = SeriesMetadata.parse({
-      'id': 279379,
+      'id': 355555,
       'type': 1,
       'series': true,
       'platform': '漫画',
-      'name': 'SPY×FAMILY',
-      'meta_tags': ['连载中'],
+      'name': '薫る花は凛と咲く',
+      'date': '2022-03-09',
+      'volumes': 0,
+      'eps': 0,
+      'total_episodes': 0,
+      'meta_tags': ['日本', '漫画', '原创', '系列', '连载中'],
       'infobox': [
-        {'key': '出版社', 'value': '集英社'},
+        {'key': '出版社', 'value': '講談社'},
+        {
+          'key': '版本:东立版',
+          'value': [
+            {'k': '出版社', 'v': '東立出版社'},
+            {'k': '册数', 'v': '12卷既刊'},
+          ],
+        },
       ],
     });
     expect(series.publicationLabel, '连载中');
+    expect(series.releaseDate, '2022-03-09');
+    expect(series.data['volumeCount'], isNull);
     expect(
-      (await provider.publication(series)).publicationLabel,
-      '连载中 · 更新至 17 卷',
+      () => SeriesMetadata.parse({
+        'id': 400602,
+        'type': 2,
+        'series': false,
+        'platform': 'TV',
+        'name': '葬送のフリーレン',
+        'volumes': 0,
+        'eps': 28,
+        'total_episodes': 36,
+      }),
+      throwsFormatException,
     );
-    expect(
-      (await provider.publication(series)).publicationLabel,
-      '连载中 · 更新至 17 卷',
-    );
-    expect(paths, [
-      '/v0/subjects/279379/subjects',
-      '/v0/subjects/18',
-      '/v0/subjects/17',
-    ]);
   });
 
   test(

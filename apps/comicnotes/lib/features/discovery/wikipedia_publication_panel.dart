@@ -1,29 +1,83 @@
-import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'comic_discovery.dart';
+import 'moegirl_publication_link.dart';
 import 'series_metadata_panel.dart';
 import 'wikipedia_publication.dart';
 import 'wikipedia_publication_client.dart';
 import 'wikipedia_publication_service.dart';
 
-class WikipediaPublicationPanel extends StatefulWidget {
-  const WikipediaPublicationPanel({
-    super.key,
+Future<void> showSeriesPublicationReferenceDialog(
+  BuildContext context, {
+  required ComicDiscovery model,
+  required String seriesId,
+}) => showDialog<void>(
+  context: context,
+  builder: (context) {
+    final service = model.wikipedia;
+    return AlertDialog(
+      title: const Text('出版参考'),
+      scrollable: true,
+      content: SizedBox(
+        width: 480,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('日文原版漫画正篇普通单行本'),
+            if (service != null) ...[
+              const SizedBox(height: 8),
+              _WikipediaPublicationPanel(
+                service: service,
+                seriesId: seriesId,
+                onChanged: model.changed,
+              ),
+              const Divider(),
+              _MoegirlPublicationLink(
+                model: model,
+                service: service,
+                seriesId: seriesId,
+              ),
+            ],
+            if (model.store.metadataRecord(seriesId) != null) ...[
+              const Divider(),
+              SeriesPublicationReferenceDetails(
+                model: model,
+                seriesId: seriesId,
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('关闭'),
+        ),
+      ],
+    );
+  },
+);
+
+class _WikipediaPublicationPanel extends StatefulWidget {
+  const _WikipediaPublicationPanel({
     required this.service,
     required this.seriesId,
+    required this.onChanged,
   });
 
   final WikipediaPublicationService service;
   final String seriesId;
+  final VoidCallback onChanged;
 
   @override
-  State<WikipediaPublicationPanel> createState() =>
+  State<_WikipediaPublicationPanel> createState() =>
       _WikipediaPublicationPanelState();
 }
 
-class _WikipediaPublicationPanelState extends State<WikipediaPublicationPanel> {
+class _WikipediaPublicationPanelState
+    extends State<_WikipediaPublicationPanel> {
   CancellationController? _refresh;
   bool _dialogOpen = false;
   String? _message;
@@ -54,6 +108,7 @@ class _WikipediaPublicationPanelState extends State<WikipediaPublicationPanel> {
           range: selection.range,
           userLabel: selection.userLabel,
         );
+        widget.onChanged();
       } catch (error) {
         message = _failureMessage(error, '维基出版参考未能保存。');
       }
@@ -77,6 +132,7 @@ class _WikipediaPublicationPanelState extends State<WikipediaPublicationPanel> {
         widget.seriesId,
         cancellation: request.token,
       );
+      widget.onChanged();
     } catch (error) {
       message = _failureMessage(error, '刷新失败，已保留上次结果。');
     }
@@ -119,6 +175,7 @@ class _WikipediaPublicationPanelState extends State<WikipediaPublicationPanel> {
       _refresh = null;
       try {
         widget.service.remove(widget.seriesId);
+        widget.onChanged();
       } catch (_) {
         message = '未能解除维基关联。';
       }
@@ -129,158 +186,202 @@ class _WikipediaPublicationPanelState extends State<WikipediaPublicationPanel> {
     });
   }
 
-  Future<void> _openSource(Uri uri) async {
-    try {
-      await _openWikipediaSource(context, uri);
-    } catch (_) {
-      if (mounted) setState(() => _message = '无法打开维基原文链接。');
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final reference = widget.service.reference(widget.seriesId);
-    final range = reference?.range;
-    final scheduled = [
-      if (range != null)
-        for (final record in range.records)
-          if (record.status == WikipediaVolumeStatus.scheduled) record.volume,
-    ];
-    final palette = CNPalette.of(context);
-    final secondary = TextStyle(fontSize: 12, color: palette.textSecondary);
-    final linkStyle = TextButton.styleFrom(
-      minimumSize: const Size(0, 32),
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    );
-    final scope = range?.headers.take(range.headers.length - 1).join('／');
-    final summary = switch (range?.highestReleasedVolume) {
-      final highest? => '发行记录至第 $highest 卷（${range!.releasedCount} 个卷号）',
-      null when reference == null => '维基出版参考',
-      null when range == null => '暂不支持自动提取',
-      null => '暂无发行记录',
-    };
-    return Container(
-      margin: const EdgeInsets.only(top: 4),
-      padding: const EdgeInsets.only(top: 5),
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: palette.separator)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+    final legacy = widget.service.legacyReference(widget.seriesId);
+    final count = widget.service.publicationVolumeCount(widget.seriesId);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (reference == null)
+          TextButton(
+            onPressed: _dialogOpen ? null : () => _associate(null),
+            child: const Text('关联维基资料…'),
+          )
+        else ...[
+          Text(count == null ? '已保存的维基资料' : '当前来源：中文维基百科'),
+          Text(reference.page.title),
+          if (count != null) Text('已发行记录：$count 卷'),
+          _WikipediaSavedEvidence(reference: reference),
+          Wrap(
+            spacing: 6,
             children: [
-              Expanded(
-                child: reference == null
-                    ? Text(summary, style: secondary)
-                    : Tooltip(
-                        message:
-                            '上次成功获取：${_timestamp(reference.fetchedAt.toLocal())}',
-                        child: Text(
-                          summary,
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: palette.textPrimary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
+              TextButton(
+                onPressed: _dialogOpen
+                    ? null
+                    : _refresh == null
+                    ? _refreshReference
+                    : _cancelRefresh,
+                child: Text(_refresh == null ? '手动刷新' : '取消刷新'),
               ),
-              if (reference == null)
-                TextButton(
-                  style: linkStyle,
-                  onPressed: _dialogOpen ? null : () => _associate(null),
-                  child: const Text('关联维基资料…'),
-                )
-              else ...[
-                TextButton.icon(
-                  style: linkStyle,
-                  onPressed: () => _openSource(reference.sourceUri),
-                  iconAlignment: IconAlignment.end,
-                  icon: const Icon(Icons.open_in_new_rounded, size: 13),
-                  label: const Text('维基百科'),
-                ),
-                PopupMenuButton<_WikipediaAction>(
-                  tooltip: '维基资料操作',
-                  icon: Icon(
-                    Icons.more_horiz_rounded,
-                    size: 19,
-                    color: palette.textSecondary,
-                  ),
-                  style: IconButton.styleFrom(
-                    minimumSize: const Size(32, 32),
-                    padding: EdgeInsets.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  enabled: !_dialogOpen,
-                  onSelected: (action) {
-                    switch (action) {
-                      case _WikipediaAction.refresh:
-                        if (_refresh == null) {
-                          _refreshReference();
-                        } else {
-                          _cancelRefresh();
-                        }
-                      case _WikipediaAction.reconfirm:
-                        _associate(reference);
-                      case _WikipediaAction.unlink:
-                        _unlink();
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    PopupMenuItem(
-                      value: _WikipediaAction.refresh,
-                      child: Text(_refresh == null ? '手动刷新' : '取消刷新'),
-                    ),
-                    PopupMenuItem(
-                      value: _WikipediaAction.reconfirm,
-                      enabled: _refresh == null,
-                      child: const Text('重新确认…'),
-                    ),
-                    const PopupMenuItem(
-                      value: _WikipediaAction.unlink,
-                      child: Text('解除关联…'),
-                    ),
-                  ],
-                ),
-              ],
+              TextButton(
+                onPressed: _dialogOpen || _refresh != null
+                    ? null
+                    : () => _associate(reference),
+                child: const Text('重新确认…'),
+              ),
+              TextButton(
+                onPressed: _dialogOpen ? null : _unlink,
+                child: const Text('解除关联…'),
+              ),
             ],
           ),
-          if (scope != null || scheduled.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 3),
-              child: Wrap(
-                spacing: 10,
-                runSpacing: 3,
-                children: [
-                  if (scope case final label? when label.isNotEmpty)
-                    Text(label, style: secondary),
-                  if (reference?.userLabel case final label?)
-                    Text('自定：$label', style: secondary),
-                  if (scheduled.isNotEmpty)
-                    Text(
-                      scheduled.length == 1
-                          ? '第 ${scheduled.single} 卷预定，待核对'
-                          : '${scheduled.length} 个预定卷号待核对',
-                      style: secondary,
-                    ),
-                ],
-              ),
-            ),
           if (_refresh != null) const LinearProgressIndicator(minHeight: 2),
-          if (_message case final message?)
-            Text(
-              message,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
         ],
-      ),
+        if (_message case final message?)
+          Text(
+            message,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        if (legacy != null)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            title: const Text('历史维基出版资料'),
+            children: [
+              Text(legacy.page.title),
+              _WikipediaSavedEvidence(reference: legacy),
+            ],
+          ),
+      ],
     );
   }
 }
 
-enum _WikipediaAction { refresh, reconfirm, unlink }
+class _WikipediaSavedEvidence extends StatelessWidget {
+  const _WikipediaSavedEvidence({required this.reference});
+
+  final WikipediaPublicationReference reference;
+
+  @override
+  Widget build(BuildContext context) {
+    final range = reference.range;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (range != null) ...[
+          Text('范围：${range.section.join(' → ')} · ${range.label}'),
+          if (!range.isJapaneseOriginal)
+            const Text('该范围不用于日版卷数。')
+          else if (range.japaneseVolumeCount == null)
+            const Text('记录尚不足以确认日版发行卷数。'),
+        ] else
+          Text(reference.unsupportedReason ?? '暂不支持自动提取。'),
+        if (reference.userLabel case final label?) Text('备注：$label'),
+        Text('上次成功获取：${_timestamp(reference.fetchedAt.toLocal())}'),
+        Text('维基修订：${reference.revision}'),
+        TextButton(
+          onPressed: () => _openPublicationSource(context, reference.sourceUri),
+          child: const Text('查看维基原文'),
+        ),
+        if (range != null)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            title: const Text('逐卷发行记录'),
+            children: [
+              for (final record in range.records) Text(_recordLabel(record)),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+class _MoegirlPublicationLink extends StatelessWidget {
+  const _MoegirlPublicationLink({
+    required this.model,
+    required this.service,
+    required this.seriesId,
+  });
+
+  final ComicDiscovery model;
+  final WikipediaPublicationService service;
+  final String seriesId;
+
+  Future<void> _edit(BuildContext context, Uri? previous) async {
+    final form = GlobalKey<FormState>();
+    Uri? entered;
+    final link = await showDialog<Uri>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('萌娘百科原文链接'),
+        content: SizedBox(
+          width: 440,
+          child: Form(
+            key: form,
+            child: TextFormField(
+              autofocus: true,
+              initialValue: previous?.toString(),
+              keyboardType: TextInputType.url,
+              decoration: const InputDecoration(labelText: '萌娘百科条目链接'),
+              validator: (value) =>
+                  parseMoegirlPublicationLink(value ?? '') == null
+                  ? '请输入萌娘百科主站的条目链接。'
+                  : null,
+              onSaved: (value) =>
+                  entered = parseMoegirlPublicationLink(value ?? ''),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState?.validate() != true) return;
+              form.currentState!.save();
+              Navigator.pop(context, entered);
+            },
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    if (!context.mounted || link == null) return;
+    service.setMoegirlLink(seriesId, link);
+    model.changed();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: model,
+    builder: (context, _) {
+      final link = service.moegirlLink(seriesId);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (link != null) const Text('萌娘百科 · 仅原文'),
+          Wrap(
+            spacing: 6,
+            children: [
+              if (link != null)
+                TextButton(
+                  onPressed: () => _openPublicationSource(context, link),
+                  child: const Text('查看萌娘百科原文'),
+                ),
+              TextButton(
+                onPressed: () => _edit(context, link),
+                child: Text(link == null ? '添加萌娘百科原文链接…' : '编辑萌娘百科链接…'),
+              ),
+              if (link != null)
+                TextButton(
+                  onPressed: () {
+                    service.setMoegirlLink(seriesId, null);
+                    model.changed();
+                  },
+                  child: const Text('解除萌娘百科关联'),
+                ),
+            ],
+          ),
+        ],
+      );
+    },
+  );
+}
 
 typedef _Selection = ({
   WikipediaPublicationPreview preview,
@@ -365,7 +466,7 @@ class _WikipediaAssociationDialogState
 
   Future<void> _openOriginal(Uri uri) async {
     try {
-      await _openWikipediaSource(context, uri);
+      await _openPublicationSource(context, uri);
     } catch (_) {
       if (mounted) setState(() => _error = '无法打开维基原文链接。');
     }
@@ -435,7 +536,7 @@ class _WikipediaAssociationDialogState
                 Text(keepPrevious ? '已保留上次结果。' : '可以只关联维基原文。'),
               ] else ...[
                 const SizedBox(height: 8),
-                const Text('选择出版范围'),
+                const Text('确认日版普通单行本范围'),
                 RadioGroup<WikipediaPublicationRange>(
                   groupValue: range,
                   onChanged: (value) => setState(() {
@@ -459,10 +560,9 @@ class _WikipediaAssociationDialogState
                   ),
                 ),
                 if (range != null) ...[
-                  Text(switch (range.highestReleasedVolume) {
-                    final highest? =>
-                      '预览：页面发行记录列至第 $highest 卷，记录了 ${range.releasedCount} 个不同卷号。',
-                    null => '预览：暂无可计入的页面发行记录。',
+                  Text(switch (range.japaneseVolumeCount) {
+                    final count? => '预览：$count 卷',
+                    null => '预览：记录尚不足以确认日版发行卷数。',
                   }),
                   for (final record in range.records.take(2))
                     Text(
@@ -472,11 +572,7 @@ class _WikipediaAssociationDialogState
                   TextField(
                     controller: _userLabel,
                     maxLength: 24,
-                    decoration: const InputDecoration(
-                      labelText: '自定显示标签（可选）',
-                      hintText: '例如：台版',
-                      helperText: '此标签由你填写，原表头单独保留。',
-                    ),
+                    decoration: const InputDecoration(labelText: '备注（可选）'),
                   ),
                 ],
               ],
@@ -510,17 +606,19 @@ class _WikipediaAssociationDialogState
 String _failureMessage(Object error, String fallback) =>
     error is WikipediaPublicationException ? error.message : fallback;
 
-Future<void> _openWikipediaSource(BuildContext context, Uri uri) async {
+Future<void> _openPublicationSource(BuildContext context, Uri uri) async {
   try {
     if (await openSeriesMetadataLink(uri)) return;
   } on MissingPluginException {
     // The link can still be opened manually on platforms without the bridge.
+  } on PlatformException {
+    // Keep the original link accessible if the opener rejects it.
   }
   await Clipboard.setData(ClipboardData(text: uri.toString()));
   if (!context.mounted) return;
   ScaffoldMessenger.maybeOf(
     context,
-  )?.showSnackBar(const SnackBar(content: Text('已复制维基原文链接。')));
+  )?.showSnackBar(const SnackBar(content: Text('已复制原文链接。')));
 }
 
 String _recordLabel(WikipediaVolumeRecord record) {

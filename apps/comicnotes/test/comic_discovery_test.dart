@@ -8,6 +8,7 @@ import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/discovery/scan_report.dart';
 import 'package:comicnotes/features/discovery/series_metadata.dart';
 import 'package:comicnotes/features/discovery/series_metadata_panel.dart';
+import 'package:comicnotes/features/discovery/wikipedia_publication_panel.dart';
 import 'package:comicnotes/features/library/import_title.dart';
 import 'package:comicnotes/features/library/series_resource_overview.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -123,7 +124,7 @@ void main() {
     db.dispose();
     await temporaryDirectory?.delete(recursive: true);
   });
-  testWidgets('publication reference displays only the saved metadata', (
+  testWidgets('unqualified Bangumi data stays in publication details', (
     tester,
   ) async {
     const seriesId = SeriesId('publication-reference');
@@ -150,24 +151,30 @@ void main() {
               SeriesPublicationStatus(
                 model: model,
                 seriesId: seriesId.value,
-                showUnknown: true,
+                onPressed: () {},
               ),
-              SeriesPublicationReferenceDetails(
-                model: model,
-                seriesId: seriesId.value,
+              Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => showSeriesPublicationReferenceDialog(
+                    context,
+                    model: model,
+                    seriesId: seriesId.value,
+                  ),
+                  child: const Text('打开资料'),
+                ),
               ),
             ],
           ),
         ),
       ),
     );
-    expect(find.text('暂无出版参考'), findsOneWidget);
-    expect(find.text('出版参考：Bangumi'), findsNothing);
+    expect(find.text('暂无出版参考'), findsNothing);
+    expect(find.text('Bangumi · 已保存资料'), findsNothing);
 
     store.applyMetadata(seriesId.value, {'id': 1});
     model.changed();
     await tester.pump();
-    expect(find.text('暂无出版参考'), findsOneWidget);
+    expect(find.text('暂无出版参考'), findsNothing);
 
     store.applyMetadata(seriesId.value, {
       'id': 1,
@@ -180,10 +187,15 @@ void main() {
     ]);
     model.changed();
     await tester.pump();
-    expect(find.text('连载中 · 更新至 12 卷'), findsOneWidget);
-    expect(find.text('出版参考：Bangumi'), findsOneWidget);
+    expect(find.text('12 卷'), findsNothing);
+    expect(find.text('0 卷'), findsNothing);
+    expect(find.text('Bangumi · 已保存资料'), findsNothing);
+    await tester.tap(find.text('打开资料'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bangumi · 已保存资料'), findsOneWidget);
     expect(find.text('记录于 2026-11-03 14:05'), findsOneWidget);
-    expect(find.text('未注明版别'), findsOneWidget);
+    expect(find.text('日版普通单行本口径未核实。'), findsOneWidget);
+    expect(find.text('条目最高卷号记录：12'), findsOneWidget);
     expect(metadata.searches, 0);
     expect(remote.opens, 0);
     expect(remote.reads, 0);
