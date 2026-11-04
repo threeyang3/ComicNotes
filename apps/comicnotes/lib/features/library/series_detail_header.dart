@@ -20,6 +20,7 @@ class SeriesDetailHeader extends StatelessWidget {
     this.wantToRead = false,
     this.onToggleWantToRead,
     this.shelfMenu,
+    this.relatedLinks,
   });
 
   final SeriesSummary summary;
@@ -29,6 +30,7 @@ class SeriesDetailHeader extends StatelessWidget {
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
   final Widget? shelfMenu;
+  final Widget? relatedLinks;
 
   @override
   Widget build(BuildContext context) {
@@ -131,6 +133,7 @@ class SeriesDetailHeader extends StatelessWidget {
                       ?shelfMenu,
                     ],
                   ),
+                ?relatedLinks,
               ],
             ),
           ],

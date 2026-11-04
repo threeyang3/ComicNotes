@@ -52,3 +52,6 @@ flutter:
   config:
     enable-swift-package-manager: false
   uses-material-design: true
+  assets:
+    - assets/series_links/comicores.png
+    - assets/series_links/volmoe.png

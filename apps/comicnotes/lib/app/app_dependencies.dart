@@ -14,6 +14,8 @@ import '../features/offline/download_queue_store.dart';
 import '../features/backup/library_backup.dart';
 import '../features/covers/cover_cache.dart';
 import '../features/documents/local_document_factory.dart';
+import '../features/library/series_link_icons.dart';
+import '../features/library/series_related_links_store.dart';
 import 'dart:ui' as ui;
 import 'dart:io';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
@@ -48,6 +50,8 @@ class AppDependencies {
     required this.readingProgressSync,
     required this.baiduImportUpload,
     required this.nutstoreSync,
+    required this.seriesRelatedLinks,
+    required this.seriesLinkIcons,
   });
 
   final RemotePreparationController preparations;
@@ -63,6 +67,8 @@ class AppDependencies {
   final ReadingProgressSyncController readingProgressSync;
   final BaiduImportUploadController baiduImportUpload;
   final NutstoreSyncController nutstoreSync;
+  final SeriesRelatedLinksStore seriesRelatedLinks;
+  final SeriesLinkIcons seriesLinkIcons;
 }
 
 Future<AppDependencies> openAppDependencies() async {
@@ -247,6 +253,10 @@ Future<AppDependencies> openAppDependencies() async {
     readingProgressSync: readingProgressSync,
     baiduImportUpload: baiduImportUpload,
     nutstoreSync: nutstoreSync,
+    seriesRelatedLinks: SeriesRelatedLinksStore(database),
+    seriesLinkIcons: SeriesLinkIcons(
+      Directory(p.join(directory.path, 'series-link-icons')),
+    ),
   );
 }
 

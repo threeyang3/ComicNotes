@@ -274,6 +274,14 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
         }
         result(NSWorkspace.shared.open(url)); return
       }
+      if call.method == "openSeriesWebLink" {
+        guard let raw = args["url"], !raw.contains("\\"),
+          raw.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil,
+          let url = URL(string: raw), let scheme = url.scheme?.lowercased(),
+          scheme == "https" || scheme == "http", let host = url.host, !host.isEmpty,
+          url.user == nil, url.password == nil else { result(false); return }
+        result(NSWorkspace.shared.open(url)); return
+      }
       if call.method == "closeAuthorization" {
         self.authorizationGeneration = UUID()
         self.authorizationSession?.cancel()

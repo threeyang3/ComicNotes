@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'app/app_dependencies.dart';
 import 'app/comicnotes_app.dart';
+import 'features/library/series_related_links_bar.dart';
 
 export 'app/comicnotes_app.dart';
 
@@ -39,6 +40,12 @@ Future<void> main() async {
       nutstoreSync: dependencies.nutstoreSync,
       annotationStore: dependencies.annotationStore,
       documentsDirectory: dependencies.documentsDirectory,
+      buildSeriesRelatedLinks: (id) => SeriesRelatedLinksBar(
+        key: ValueKey(id),
+        seriesId: id,
+        store: dependencies.seriesRelatedLinks,
+        icons: dependencies.seriesLinkIcons,
+      ),
       openDocument: (documentId) => dependencies.preparations.open(documentId),
       openVolumeDocument: (documentId, cancellation) => dependencies
           .preparations

@@ -89,6 +89,7 @@ class LibraryScreen extends StatefulWidget {
     this.readingProgressSync,
     this.baiduImportUpload,
     this.nutstoreSync,
+    this.buildSeriesRelatedLinks,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
   final VoidCallback? onAccounts;
@@ -110,6 +111,7 @@ class LibraryScreen extends StatefulWidget {
   final OfflineCoordinator? offline;
   final DownloadQueue? downloadQueue;
   final RemotePreparationController? preparations;
+  final Widget Function(SeriesId)? buildSeriesRelatedLinks;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -1066,6 +1068,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ? _permanentlyDelete
                   : null,
               discovery: widget.sources?.discovery,
+              relatedLinks: widget.buildSeriesRelatedLinks?.call(
+                summary.series.id,
+              ),
               appPreferences: _appPreferences,
               sort: _volumeSort,
               onSort: (value) => refresh(() => _volumeSort = value),
@@ -2400,6 +2405,7 @@ int _compareSeriesVolumes(_VolumeSort sort, LibraryEntry a, LibraryEntry b) {
 
 class _SeriesDetailScreen extends StatelessWidget {
   final ComicDiscovery? discovery;
+  final Widget? relatedLinks;
   final AppPreferencesStore appPreferences;
   final CoverCache? covers;
   final OfflineCoordinator? offline;
@@ -2408,6 +2414,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     this.wantToRead = false,
     this.onToggleWantToRead,
     this.discovery,
+    this.relatedLinks,
     required this.appPreferences,
     this.covers,
     this.offline,
@@ -2519,6 +2526,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                 ? CNEmptyState(
                     title: summary.series.title,
                     description: '这部作品暂无登记文件。',
+                    action: relatedLinks,
                   )
                 : Center(
                     child: Column(
@@ -2547,6 +2555,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                     onStart: () => onOpen(firstSeriesEntry(summary)),
                     discovery: discovery,
                     shelfMenu: _shelfMenu(context),
+                    relatedLinks: relatedLinks,
                   ),
                 );
                 final resources = SliverToBoxAdapter(
