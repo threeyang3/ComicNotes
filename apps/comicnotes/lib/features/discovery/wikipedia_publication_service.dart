@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'moegirl_publication_client.dart';
+import 'moegirl_publication_link.dart';
 import 'wikipedia_publication.dart';
 import 'wikipedia_publication_client.dart';
 
@@ -25,6 +27,7 @@ class WikipediaPublicationReference {
     required this.page,
     required this.revision,
     required this.fetchedAt,
+    this.adoptedAt,
     this.range,
     this.userLabel,
     this.unsupportedReason,
@@ -33,6 +36,7 @@ class WikipediaPublicationReference {
   final WikipediaPageIdentity page;
   final int revision;
   final DateTime fetchedAt;
+  final DateTime? adoptedAt;
   final WikipediaPublicationRange? range;
   final String? userLabel;
   final String? unsupportedReason;
@@ -48,12 +52,15 @@ class WikipediaPublicationService {
   WikipediaPublicationService(
     this._database, {
     WikipediaPublicationClient? client,
+    MoegirlPublicationClient? moegirlClient,
     DateTime Function()? now,
   }) : _client = client ?? WikipediaPublicationClient(),
+       _moegirlClient = moegirlClient ?? MoegirlPublicationClient(),
        _now = now ?? DateTime.now;
 
   final Database _database;
   final WikipediaPublicationClient _client;
+  final MoegirlPublicationClient _moegirlClient;
   final DateTime Function() _now;
   final _refreshRequests = <String, Object>{};
 
@@ -65,6 +72,9 @@ class WikipediaPublicationService {
 
   WikipediaPublicationReference? legacyReference(String seriesId) =>
       _readReference(_storedData(seriesId)['legacy'] as Map<String, dynamic>?);
+
+  WikipediaPublicationReference? pendingCorrection(String seriesId) =>
+      _readReference(_storedData(seriesId)['pending'] as Map<String, dynamic>?);
 
   Uri? moegirlLink(String seriesId) {
     final link = _storedData(seriesId)['moegirlLink'] as String?;
@@ -95,14 +105,19 @@ class WikipediaPublicationService {
     if (data == null || data['pageId'] == null) return null;
     final range = data['range'] as Map<String, dynamic>?;
     final url = data['url'] as String?;
+    final source = data['source'] as String?;
     return WikipediaPublicationReference(
       page: WikipediaPageIdentity(
         pageId: data['pageId'] as int,
         title: data['title'] as String,
         uri: url == null ? null : Uri.parse(url),
+        source: source == null
+            ? PublicationSource.wikipedia
+            : PublicationSource.values.byName(source),
       ),
       revision: data['revision'] as int,
       fetchedAt: DateTime.parse(data['fetchedAt'] as String),
+      adoptedAt: DateTime.tryParse(data['adoptedAt'] as String? ?? ''),
       range: range == null ? null : WikipediaPublicationRange.fromJson(range),
       userLabel: data['userLabel'] as String?,
       unsupportedReason: data['unsupportedReason'] as String?,
@@ -114,7 +129,13 @@ class WikipediaPublicationService {
     CancellationToken? cancellation,
     WikipediaPublicationReference? previous,
   }) async {
-    final page = await _client.fetch(link: link, cancellation: cancellation);
+    final moegirl = parseMoegirlPublicationLink(link);
+    final page = moegirl == null
+        ? await _client.fetch(link: link, cancellation: cancellation)
+        : await _moegirlClient.fetch(
+            link: moegirl.toString(),
+            cancellation: cancellation,
+          );
     return _parse(page, cancellation, previous);
   }
 
@@ -122,10 +143,15 @@ class WikipediaPublicationService {
     WikipediaPublicationReference reference, {
     CancellationToken? cancellation,
   }) async {
-    final page = await _client.fetch(
-      pageId: reference.page.pageId,
-      cancellation: cancellation,
-    );
+    final page = reference.page.source == PublicationSource.wikipedia
+        ? await _client.fetch(
+            pageId: reference.page.pageId,
+            cancellation: cancellation,
+          )
+        : await _moegirlClient.fetch(
+            previous: reference.page,
+            cancellation: cancellation,
+          );
     return _parse(page, cancellation, reference);
   }
 
@@ -166,6 +192,7 @@ class WikipediaPublicationService {
       throw const WikipediaPublicationException('请确认一个日本原版普通单行本出版范围。');
     }
     final previous = reference(seriesId);
+    _rejectOlder(previous, preview);
     if (range == null && previous?.range != null) {
       throw const WikipediaPublicationException('目前无法识别出版范围，已保留上次结果。');
     }
@@ -176,7 +203,11 @@ class WikipediaPublicationService {
         confirmed?.japaneseVolumeCount == null) {
       throw const WikipediaPublicationException('目前无法确认已发行卷数，已保留上次结果。');
     }
-    _write(seriesId, preview, confirmed, userLabel?.trim());
+    _write(
+      seriesId,
+      _fromPreview(preview, confirmed, userLabel?.trim()),
+      adoptedAt: _now().toUtc(),
+    );
     _refreshRequests.remove(seriesId);
   }
 
@@ -195,10 +226,11 @@ class WikipediaPublicationService {
       final preview = await reconfirm(previous, cancellation: cancellation);
       cancellation?.throwIfCancelled();
       if (!identical(request, _refreshRequests[seriesId])) return;
+      _rejectOlder(previous, preview);
       final matches = preview.result.ranges.where(
         (range) => range.key == oldRange?.key,
       );
-      if (preview.page.pageId != previous.page.pageId ||
+      if (!preview.page.sameArticle(previous.page) ||
           (oldRange == null
               ? preview.result.ranges.isNotEmpty
               : matches.length != 1)) {
@@ -209,7 +241,19 @@ class WikipediaPublicationService {
           range?.japaneseVolumeCount == null) {
         throw const WikipediaPublicationException('目前无法确认已发行卷数，已保留上次结果。');
       }
-      _write(seriesId, preview, range, previous.userLabel);
+      final candidate = _fromPreview(preview, range, previous.userLabel);
+      final oldCount = oldRange?.japaneseVolumeCount;
+      final nextCount = range?.japaneseVolumeCount;
+      if ((oldCount != null && nextCount != null && nextCount < oldCount) ||
+          (preview.revision == previous.revision &&
+              !_sameRecords(oldRange, range))) {
+        _persist(seriesId, {
+          ..._storedData(seriesId),
+          'pending': _referenceData(candidate),
+        });
+      } else {
+        _write(seriesId, candidate);
+      }
     } finally {
       if (identical(request, _refreshRequests[seriesId])) {
         _refreshRequests.remove(seriesId);
@@ -222,35 +266,92 @@ class WikipediaPublicationService {
     _refreshRequests.remove(seriesId);
   }
 
-  void _write(
+  void acceptCorrection(
     String seriesId,
+    WikipediaPublicationReference candidate,
+  ) {
+    _checkPending(seriesId, candidate);
+    _write(seriesId, candidate, adoptedAt: _now().toUtc());
+    _refreshRequests.remove(seriesId);
+  }
+
+  void discardCorrection(
+    String seriesId,
+    WikipediaPublicationReference candidate,
+  ) {
+    _checkPending(seriesId, candidate);
+    _persist(seriesId, _storedData(seriesId)..remove('pending'));
+  }
+
+  void _checkPending(String seriesId, WikipediaPublicationReference candidate) {
+    final pending = pendingCorrection(seriesId);
+    if (pending == null ||
+        jsonEncode(_referenceData(pending)) !=
+            jsonEncode(_referenceData(candidate))) {
+      throw const WikipediaPublicationException('待确认记录已变化，请重新核对。');
+    }
+  }
+
+  void _rejectOlder(
+    WikipediaPublicationReference? previous,
+    WikipediaPublicationPreview preview,
+  ) {
+    if (previous != null &&
+        previous.page.sameArticle(preview.page) &&
+        preview.revision < previous.revision) {
+      throw const WikipediaPublicationException('收到的正文修订较旧，已保留上次结果。');
+    }
+  }
+
+  WikipediaPublicationReference _fromPreview(
     WikipediaPublicationPreview preview,
     WikipediaPublicationRange? range,
     String? userLabel,
-  ) {
+  ) => WikipediaPublicationReference(
+    page: preview.page,
+    revision: preview.revision,
+    fetchedAt: preview.fetchedAt,
+    range: range,
+    userLabel: userLabel == null || userLabel.isEmpty ? null : userLabel,
+    unsupportedReason: range == null
+        ? preview.result.reasons.firstOrNull ?? '未找到标准漫画出版表。'
+        : null,
+  );
+
+  void _write(
+    String seriesId,
+    WikipediaPublicationReference reference, {
+    DateTime? adoptedAt,
+  }) {
     final stored = _storedData(seriesId);
     final extra = _extraData(stored);
-    final previous = _readReference(stored)?.range;
-    if (previous != null && !previous.isJapaneseOriginal) {
-      extra['legacy'] ??= {
-        for (final entry in stored.entries)
-          if (!extra.containsKey(entry.key)) entry.key: entry.value,
-      };
+    final previous = _readReference(stored);
+    if (previous != null && previous.range?.isJapaneseOriginal == false) {
+      extra['legacy'] ??= _referenceData(previous);
     }
     _persist(seriesId, {
       ...extra,
-      'pageId': preview.page.pageId,
-      'title': preview.page.title,
-      'url': preview.page.uri.toString(),
-      'revision': preview.revision,
-      'fetchedAt': preview.fetchedAt.toIso8601String(),
-      'range': range?.toJson(),
-      if (userLabel != null && userLabel.isNotEmpty) 'userLabel': userLabel,
-      if (range == null)
-        'unsupportedReason':
-            preview.result.reasons.firstOrNull ?? '未找到标准漫画出版表。',
+      ..._referenceData(reference),
+      if (adoptedAt != null && adoptedAt != reference.fetchedAt)
+        'adoptedAt': adoptedAt.toIso8601String(),
     });
   }
+
+  Map<String, dynamic> _referenceData(
+    WikipediaPublicationReference reference,
+  ) => {
+    'source': reference.page.source.name,
+    'pageId': reference.page.pageId,
+    'title': reference.page.title,
+    'url': reference.page.uri.toString(),
+    'revision': reference.revision,
+    'fetchedAt': reference.fetchedAt.toIso8601String(),
+    if (reference.adoptedAt case final time?)
+      'adoptedAt': time.toIso8601String(),
+    'range': reference.range?.toJson(),
+    'userLabel': ?reference.userLabel,
+    'unsupportedReason': ?reference.unsupportedReason,
+  };
 
   Map<String, dynamic> _extraData(Map<String, dynamic> data) => {
     if (data['legacy'] case final Object legacy) 'legacy': legacy,
@@ -273,6 +374,20 @@ class WikipediaPublicationService {
   }
 }
 
+bool _sameRecords(
+  WikipediaPublicationRange? left,
+  WikipediaPublicationRange? right,
+) {
+  if (left == null || right == null) return left == right;
+  if (left.records.length != right.records.length) return false;
+  final records = {
+    for (final row in left.records) row.volume: (row.date, row.status),
+  };
+  return right.records.every(
+    (row) => records[row.volume] == (row.date, row.status),
+  );
+}
+
 WikipediaPublicationRange _preserveSchedule(
   WikipediaPublicationReference? previous,
   WikipediaPageIdentity page,
@@ -281,7 +396,7 @@ WikipediaPublicationRange _preserveSchedule(
   final oldRange = previous?.range;
   if (oldRange == null ||
       oldRange.key != current.key ||
-      previous?.page.pageId != page.pageId) {
+      !previous!.page.sameArticle(page)) {
     return current;
   }
   final scheduled = {
@@ -294,6 +409,7 @@ WikipediaPublicationRange _preserveSchedule(
     section: current.section,
     headers: current.headers,
     anchor: current.anchor,
+    japanesePublisher: current.japanesePublisher,
     records: [
       for (final record in current.records)
         if (record.status != WikipediaVolumeStatus.scheduled &&

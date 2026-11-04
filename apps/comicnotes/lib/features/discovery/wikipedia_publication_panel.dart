@@ -28,12 +28,11 @@ Future<void> showSeriesPublicationReferenceDialog(
             const Text('日文原版漫画正篇普通单行本'),
             if (service != null) ...[
               const SizedBox(height: 8),
-              _WikipediaPublicationPanel(
+              _PublicationSourcePanel(
                 service: service,
                 seriesId: seriesId,
                 onChanged: model.changed,
               ),
-              const Divider(),
               _MoegirlPublicationLink(
                 model: model,
                 service: service,
@@ -60,8 +59,8 @@ Future<void> showSeriesPublicationReferenceDialog(
   },
 );
 
-class _WikipediaPublicationPanel extends StatefulWidget {
-  const _WikipediaPublicationPanel({
+class _PublicationSourcePanel extends StatefulWidget {
+  const _PublicationSourcePanel({
     required this.service,
     required this.seriesId,
     required this.onChanged,
@@ -72,12 +71,11 @@ class _WikipediaPublicationPanel extends StatefulWidget {
   final VoidCallback onChanged;
 
   @override
-  State<_WikipediaPublicationPanel> createState() =>
-      _WikipediaPublicationPanelState();
+  State<_PublicationSourcePanel> createState() =>
+      _PublicationSourcePanelState();
 }
 
-class _WikipediaPublicationPanelState
-    extends State<_WikipediaPublicationPanel> {
+class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
   CancellationController? _refresh;
   bool _dialogOpen = false;
   String? _message;
@@ -88,14 +86,23 @@ class _WikipediaPublicationPanelState
     super.dispose();
   }
 
-  Future<void> _associate(WikipediaPublicationReference? previous) async {
-    if (_dialogOpen || _refresh != null) return;
-    setState(() => _dialogOpen = true);
+  Future<void> _associate(
+    WikipediaPublicationReference? previous, {
+    bool chooseSource = false,
+  }) async {
+    if (_dialogOpen) return;
+    _refresh?.cancel();
+    setState(() {
+      _refresh = null;
+      _dialogOpen = true;
+    });
     final selection = await showDialog<_Selection>(
       context: context,
-      builder: (_) => _WikipediaAssociationDialog(
+      builder: (_) => _PublicationAssociationDialog(
         service: widget.service,
         previous: previous,
+        chooseSource: chooseSource || previous == null,
+        moegirlLink: widget.service.moegirlLink(widget.seriesId),
       ),
     );
     if (!mounted) return;
@@ -110,7 +117,7 @@ class _WikipediaPublicationPanelState
         );
         widget.onChanged();
       } catch (error) {
-        message = _failureMessage(error, '维基出版参考未能保存。');
+        message = _failureMessage(error, '出版参考未能保存。');
       }
     }
     setState(() {
@@ -132,11 +139,11 @@ class _WikipediaPublicationPanelState
         widget.seriesId,
         cancellation: request.token,
       );
-      widget.onChanged();
     } catch (error) {
       message = _failureMessage(error, '刷新失败，已保留上次结果。');
     }
     if (!mounted || _refresh != request) return;
+    if (message == null) widget.onChanged();
     setState(() {
       _refresh = null;
       _message = message;
@@ -148,14 +155,79 @@ class _WikipediaPublicationPanelState
     setState(() => _refresh = null);
   }
 
+  Future<void> _reviewCorrection(
+    WikipediaPublicationReference current,
+    WikipediaPublicationReference candidate,
+  ) async {
+    if (_dialogOpen || _refresh != null) return;
+    setState(() => _dialogOpen = true);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('核对刷新差异'),
+        scrollable: true,
+        content: SizedBox(
+          width: 440,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (current.revision == candidate.revision)
+                const Text('正文修订相同，逐卷发行记录有变化。'),
+              for (final (label, reference) in [
+                ('当前', current),
+                ('新结果', candidate),
+              ])
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                  title: Text('$label：${_volumeLabel(reference)}'),
+                  subtitle: Text('正文修订：${reference.revision}'),
+                  children: [
+                    for (final record in reference.range?.records ?? const [])
+                      Text(_recordLabel(record)),
+                  ],
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('保留原值'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('采用新结果'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    String? message;
+    try {
+      if (confirmed == true) {
+        widget.service.acceptCorrection(widget.seriesId, candidate);
+        widget.onChanged();
+      } else if (confirmed == false) {
+        widget.service.discardCorrection(widget.seriesId, candidate);
+      }
+    } catch (error) {
+      message = _failureMessage(error, '无法采用待确认的结果。');
+    }
+    setState(() {
+      _dialogOpen = false;
+      _message = message;
+    });
+  }
+
   Future<void> _unlink() async {
     if (_dialogOpen) return;
     setState(() => _dialogOpen = true);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('解除维基关联？'),
-        content: const Text('将移除这部作品的维基条目和已保存的出版参考。'),
+        title: const Text('解除出版关联？'),
+        content: const Text('将移除这部作品当前的出版来源和已保存的出版参考。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -177,7 +249,7 @@ class _WikipediaPublicationPanelState
         widget.service.remove(widget.seriesId);
         widget.onChanged();
       } catch (_) {
-        message = '未能解除维基关联。';
+        message = '未能解除出版关联。';
       }
     }
     setState(() {
@@ -190,6 +262,7 @@ class _WikipediaPublicationPanelState
   Widget build(BuildContext context) {
     final reference = widget.service.reference(widget.seriesId);
     final legacy = widget.service.legacyReference(widget.seriesId);
+    final correction = widget.service.pendingCorrection(widget.seriesId);
     final count = widget.service.publicationVolumeCount(widget.seriesId);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -197,13 +270,22 @@ class _WikipediaPublicationPanelState
         if (reference == null)
           TextButton(
             onPressed: _dialogOpen ? null : () => _associate(null),
-            child: const Text('关联维基资料…'),
+            child: const Text('关联出版来源…'),
           )
         else ...[
-          Text(count == null ? '已保存的维基资料' : '当前来源：中文维基百科'),
+          Text('当前来源：${reference.page.source.label}'),
           Text(reference.page.title),
           if (count != null) Text('已发行记录：$count 卷'),
-          _WikipediaSavedEvidence(reference: reference),
+          _SavedPublicationEvidence(reference: reference),
+          if (correction != null)
+            TextButton(
+              onPressed: _dialogOpen || _refresh != null
+                  ? null
+                  : () => _reviewCorrection(reference, correction),
+              child: Text(
+                '核对待确认差异：${_volumeLabel(reference)} → ${_volumeLabel(correction)}',
+              ),
+            ),
           Wrap(
             spacing: 6,
             children: [
@@ -222,6 +304,12 @@ class _WikipediaPublicationPanelState
                 child: const Text('重新确认…'),
               ),
               TextButton(
+                onPressed: _dialogOpen
+                    ? null
+                    : () => _associate(reference, chooseSource: true),
+                child: const Text('改选来源…'),
+              ),
+              TextButton(
                 onPressed: _dialogOpen ? null : _unlink,
                 child: const Text('解除关联…'),
               ),
@@ -238,10 +326,10 @@ class _WikipediaPublicationPanelState
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
             expandedCrossAxisAlignment: CrossAxisAlignment.start,
-            title: const Text('历史维基出版资料'),
+            title: const Text('历史出版资料'),
             children: [
               Text(legacy.page.title),
-              _WikipediaSavedEvidence(reference: legacy),
+              _SavedPublicationEvidence(reference: legacy),
             ],
           ),
       ],
@@ -249,8 +337,8 @@ class _WikipediaPublicationPanelState
   }
 }
 
-class _WikipediaSavedEvidence extends StatelessWidget {
-  const _WikipediaSavedEvidence({required this.reference});
+class _SavedPublicationEvidence extends StatelessWidget {
+  const _SavedPublicationEvidence({required this.reference});
 
   final WikipediaPublicationReference reference;
 
@@ -262,6 +350,8 @@ class _WikipediaSavedEvidence extends StatelessWidget {
       children: [
         if (range != null) ...[
           Text('范围：${range.section.join(' → ')} · ${range.label}'),
+          if (range.japanesePublisher case final publisher?)
+            Text('日文原作出版社：$publisher'),
           if (!range.isJapaneseOriginal)
             const Text('该范围不用于日版卷数。')
           else if (range.japaneseVolumeCount == null)
@@ -270,10 +360,13 @@ class _WikipediaSavedEvidence extends StatelessWidget {
           Text(reference.unsupportedReason ?? '暂不支持自动提取。'),
         if (reference.userLabel case final label?) Text('备注：$label'),
         Text('上次成功获取：${_timestamp(reference.fetchedAt.toLocal())}'),
-        Text('维基修订：${reference.revision}'),
+        if (reference.adoptedAt case final adopted?
+            when adopted != reference.fetchedAt)
+          Text('采纳时间：${_timestamp(adopted.toLocal())}'),
+        Text('正文修订：${reference.revision}'),
         TextButton(
           onPressed: () => _openPublicationSource(context, reference.sourceUri),
-          child: const Text('查看维基原文'),
+          child: Text('查看${_shortSourceName(reference.page.source)}原文'),
         ),
         if (range != null)
           ExpansionTile(
@@ -318,7 +411,7 @@ class _MoegirlPublicationLink extends StatelessWidget {
               decoration: const InputDecoration(labelText: '萌娘百科条目链接'),
               validator: (value) =>
                   parseMoegirlPublicationLink(value ?? '') == null
-                  ? '请输入萌娘百科主站的条目链接。'
+                  ? '请输入萌娘百科的官方条目链接。'
                   : null,
               onSaved: (value) =>
                   entered = parseMoegirlPublicationLink(value ?? ''),
@@ -351,17 +444,22 @@ class _MoegirlPublicationLink extends StatelessWidget {
     listenable: model,
     builder: (context, _) {
       final link = service.moegirlLink(seriesId);
+      final moegirlSelected =
+          service.reference(seriesId)?.page.source == PublicationSource.moegirl;
+      if (moegirlSelected && link == null) return const SizedBox.shrink();
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (link != null) const Text('萌娘百科 · 仅原文'),
+          const Divider(),
+          if (link != null)
+            Text(moegirlSelected ? '萌娘百科补充链接 · 仅原文' : '萌娘百科 · 仅原文'),
           Wrap(
             spacing: 6,
             children: [
               if (link != null)
                 TextButton(
                   onPressed: () => _openPublicationSource(context, link),
-                  child: const Text('查看萌娘百科原文'),
+                  child: Text(moegirlSelected ? '查看补充链接' : '查看萌娘百科原文'),
                 ),
               TextButton(
                 onPressed: () => _edit(context, link),
@@ -389,28 +487,59 @@ typedef _Selection = ({
   String userLabel,
 });
 
-class _WikipediaAssociationDialog extends StatefulWidget {
-  const _WikipediaAssociationDialog({required this.service, this.previous});
+class _PublicationAssociationDialog extends StatefulWidget {
+  const _PublicationAssociationDialog({
+    required this.service,
+    required this.previous,
+    required this.chooseSource,
+    required this.moegirlLink,
+  });
 
   final WikipediaPublicationService service;
   final WikipediaPublicationReference? previous;
+  final bool chooseSource;
+  final Uri? moegirlLink;
 
   @override
-  State<_WikipediaAssociationDialog> createState() =>
-      _WikipediaAssociationDialogState();
+  State<_PublicationAssociationDialog> createState() =>
+      _PublicationAssociationDialogState();
 }
 
-class _WikipediaAssociationDialogState
-    extends State<_WikipediaAssociationDialog> {
-  late final _link = TextEditingController(
-    text: widget.previous?.page.uri.toString(),
-  );
+class _PublicationAssociationDialogState
+    extends State<_PublicationAssociationDialog> {
+  late PublicationSource _source = switch (widget.previous?.page.source) {
+    PublicationSource.wikipedia when widget.chooseSource =>
+      PublicationSource.moegirl,
+    PublicationSource.moegirl when widget.chooseSource =>
+      PublicationSource.wikipedia,
+    final source? => source,
+    null => PublicationSource.wikipedia,
+  };
+  late final _link = TextEditingController(text: _initialLink(_source));
   final _userLabel = TextEditingController();
   CancellationController? _request;
   WikipediaPublicationPreview? _preview;
   WikipediaPublicationRange? _range;
   String? _error;
   Uri? _original;
+
+  String? _initialLink(PublicationSource source) {
+    final previous = widget.previous;
+    if (previous != null && previous.page.source == source) {
+      return previous.page.uri.toString();
+    }
+    return source == PublicationSource.moegirl
+        ? widget.moegirlLink?.toString()
+        : null;
+  }
+
+  void _clearPreview() {
+    _preview = null;
+    _range = null;
+    _error = null;
+    _original = null;
+    _userLabel.clear();
+  }
 
   @override
   void dispose() {
@@ -423,21 +552,25 @@ class _WikipediaAssociationDialogState
   Future<void> _fetch() async {
     final link = _link.text.trim();
     if (link.isEmpty || _request != null) return;
+    final article = _articleUri(link, _source);
+    if (article == null) {
+      setState(() => _error = '请输入${_source.label}的官方条目链接。');
+      return;
+    }
     final request = CancellationController();
     setState(() {
       _request = request;
-      _preview = null;
-      _range = null;
-      _error = null;
-      _original = null;
-      _userLabel.clear();
+      _clearPreview();
     });
     WikipediaPublicationPreview? preview;
     String? error;
     Uri? original;
     try {
       final previous = widget.previous;
-      preview = previous != null && link == previous.page.uri.toString()
+      preview =
+          previous != null &&
+              previous.page.source == _source &&
+              link == previous.page.uri.toString()
           ? await widget.service.reconfirm(
               previous,
               cancellation: request.token,
@@ -448,12 +581,8 @@ class _WikipediaAssociationDialogState
               cancellation: request.token,
             );
     } catch (failure) {
-      error = _failureMessage(failure, '无法获取维基条目，请稍后重试。');
-      try {
-        original = WikipediaPublicationClient.articleUri(link);
-      } on WikipediaPublicationException {
-        // Only validated article links can be opened manually.
-      }
+      error = _failureMessage(failure, '无法获取${_source.label}条目，请稍后重试。');
+      original = article;
     }
     if (!mounted || _request != request) return;
     setState(() {
@@ -468,7 +597,7 @@ class _WikipediaAssociationDialogState
     try {
       await _openPublicationSource(context, uri);
     } catch (_) {
-      if (mounted) setState(() => _error = '无法打开维基原文链接。');
+      if (mounted) setState(() => _error = '无法打开原文链接。');
     }
   }
 
@@ -482,28 +611,48 @@ class _WikipediaAssociationDialogState
         preview != null && ranges.isEmpty && previous?.range != null;
     final range = _range;
     return AlertDialog(
-      title: Text(previous == null ? '关联维基资料' : '重新确认维基资料'),
+      title: Text(
+        previous == null
+            ? '关联出版来源'
+            : widget.chooseSource
+            ? '改选出版来源'
+            : '重新确认出版来源',
+      ),
       scrollable: true,
       content: SizedBox(
         width: 510,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (widget.chooseSource)
+              DropdownButtonFormField<PublicationSource>(
+                initialValue: _source,
+                decoration: const InputDecoration(labelText: '出版来源'),
+                items: [
+                  for (final source in PublicationSource.values)
+                    DropdownMenuItem(value: source, child: Text(source.label)),
+                ],
+                onChanged: _request != null
+                    ? null
+                    : (source) {
+                        if (source == null || source == _source) return;
+                        setState(() {
+                          _source = source;
+                          _link.text = _initialLink(source) ?? '';
+                          _clearPreview();
+                        });
+                      },
+              ),
             TextField(
               controller: _link,
               autofocus: previous == null,
               readOnly: _request != null,
               keyboardType: TextInputType.url,
-              decoration: const InputDecoration(labelText: '中文维基百科条目链接'),
+              decoration: InputDecoration(labelText: '${_source.label}条目链接'),
               onSubmitted: (_) => _fetch(),
-              onChanged: (_) => setState(() {
-                _preview = null;
-                _range = null;
-                _error = null;
-                _original = null;
-              }),
+              onChanged: (_) => setState(_clearPreview),
             ),
-            if (previous != null) const Text('可保留当前条目，也可粘贴新的条目链接。'),
+            if (previous != null) const Text('确认保存后才会替换当前出版参考。'),
             TextButton(
               onPressed: _request != null || _link.text.trim().isEmpty
                   ? null
@@ -519,12 +668,12 @@ class _WikipediaAssociationDialogState
             if (_original case final original?)
               TextButton(
                 onPressed: () => _openOriginal(original),
-                child: const Text('维基百科 · 查看原文'),
+                child: Text('查看${_shortSourceName(_source)}原文'),
               ),
             if (preview != null) ...[
               const SizedBox(height: 8),
               Text(
-                '维基条目：${preview.page.title}',
+                '${_source == PublicationSource.wikipedia ? '维基' : _source.label}条目：${preview.page.title}',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const Text('确认这是要关联的漫画。'),
@@ -533,7 +682,7 @@ class _WikipediaAssociationDialogState
                 const Text('暂不支持自动提取'),
                 if (preview.result.reasons.firstOrNull case final reason?)
                   Text(reason),
-                Text(keepPrevious ? '已保留上次结果。' : '可以只关联维基原文。'),
+                Text(keepPrevious ? '已保留上次结果。' : '可以只关联原文。'),
               ] else ...[
                 const SizedBox(height: 8),
                 const Text('确认日版普通单行本范围'),
@@ -542,9 +691,10 @@ class _WikipediaAssociationDialogState
                   onChanged: (value) => setState(() {
                     _range = value;
                     _userLabel.text =
-                        preview.page.pageId == previous?.page.pageId &&
-                            value?.key == previous?.range?.key
-                        ? previous?.userLabel ?? ''
+                        previous != null &&
+                            preview.page.sameArticle(previous.page) &&
+                            value?.key == previous.range?.key
+                        ? previous.userLabel ?? ''
                         : '';
                   }),
                   child: Column(
@@ -554,7 +704,14 @@ class _WikipediaAssociationDialogState
                           contentPadding: EdgeInsets.zero,
                           value: choice,
                           title: Text(choice.headers.join(' → ')),
-                          subtitle: Text(choice.section.join(' → ')),
+                          subtitle: Text(
+                            [
+                              choice.section.join(' → '),
+                              if (choice.japanesePublisher
+                                  case final publisher?)
+                                '日文原作出版社：$publisher',
+                            ].join(' · '),
+                          ),
                         ),
                     ],
                   ),
@@ -602,6 +759,26 @@ class _WikipediaAssociationDialogState
     );
   }
 }
+
+Uri? _articleUri(String link, PublicationSource source) {
+  if (source == PublicationSource.moegirl) {
+    return parseMoegirlPublicationLink(link);
+  }
+  try {
+    return WikipediaPublicationClient.articleUri(link);
+  } on WikipediaPublicationException {
+    return null;
+  }
+}
+
+String _volumeLabel(WikipediaPublicationReference reference) =>
+    switch (reference.range?.japaneseVolumeCount) {
+      final count? => '$count 卷',
+      null => '卷数未确认',
+    };
+
+String _shortSourceName(PublicationSource source) =>
+    source == PublicationSource.wikipedia ? '维基' : source.label;
 
 String _failureMessage(Object error, String fallback) =>
     error is WikipediaPublicationException ? error.message : fallback;

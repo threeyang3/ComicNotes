@@ -18,18 +18,32 @@ class WikipediaPublicationException implements Exception {
   String toString() => message;
 }
 
+enum PublicationSource {
+  wikipedia('中文维基百科'),
+  moegirl('萌娘百科');
+
+  const PublicationSource(this.label);
+
+  final String label;
+}
+
 class WikipediaPageIdentity {
   const WikipediaPageIdentity({
     required this.pageId,
     required this.title,
     Uri? uri,
+    this.source = PublicationSource.wikipedia,
   }) : _uri = uri;
 
   final int pageId;
   final String title;
+  final PublicationSource source;
   final Uri? _uri;
 
   Uri get uri => _uri ?? _articleUri(title);
+
+  bool sameArticle(WikipediaPageIdentity other) =>
+      source == other.source && pageId == other.pageId;
 }
 
 class WikipediaPage {
