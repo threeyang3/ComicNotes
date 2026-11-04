@@ -8,6 +8,7 @@ import 'document_edition_editor.dart';
 import '../discovery/comic_discovery.dart';
 import '../discovery/bangumi_account.dart';
 import '../discovery/bangumi_account_dialog.dart';
+import '../discovery/wikipedia_publication_panel.dart';
 import 'series_detail_header.dart';
 import 'series_resource_overview.dart';
 import 'series_resource_overview_panel.dart';
@@ -2500,9 +2501,25 @@ class _SeriesDetailScreen extends StatelessWidget {
             PopupMenuButton<String>(
               tooltip: '作品更多操作',
               icon: const Icon(CupertinoIcons.ellipsis),
-              itemBuilder: (_) => _seriesLinkMenuItems(),
-              onSelected: (value) =>
-                  _copySeriesMenuLink(context, summary.series, value),
+              itemBuilder: (_) => [
+                if (discovery != null)
+                  const PopupMenuItem(
+                    value: 'publication-reference',
+                    child: Text('出版参考…'),
+                  ),
+                ..._seriesLinkMenuItems(),
+              ],
+              onSelected: (value) {
+                if (value == 'publication-reference') {
+                  showSeriesPublicationReferenceDialog(
+                    context,
+                    model: discovery!,
+                    seriesId: summary.series.id.value,
+                  );
+                } else {
+                  _copySeriesMenuLink(context, summary.series, value);
+                }
+              },
             ),
           ],
           title: Text(
@@ -2553,8 +2570,6 @@ class _SeriesDetailScreen extends StatelessWidget {
                   child: SeriesResourceOverviewPanel(
                     key: ValueKey(summary.series.id),
                     overview: resourceOverview,
-                    discovery: discovery,
-                    seriesId: summary.series.id.value,
                   ),
                 );
                 final coverRail = SeriesDetailCoverRail(

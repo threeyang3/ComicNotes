@@ -172,40 +172,29 @@ class SeriesPublicationStatus extends StatelessWidget {
     super.key,
     required this.model,
     required this.seriesId,
-    this.showUnknown = false,
+    required this.onPressed,
   });
 
   final ComicDiscovery model;
   final String seriesId;
-  final bool showUnknown;
+  final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: model,
     builder: (context, _) {
-      final data = model.store.metadata(seriesId);
-      final label = data == null ? null : SeriesMetadata(data).publicationLabel;
-      if (label == null) {
-        return showUnknown ? const Text('暂无出版参考') : const SizedBox.shrink();
-      }
-      final color = Theme.of(context).brightness == Brightness.dark
-          ? const Color(0xFFA0DECB)
-          : const Color(0xFF1B6956);
-      return Padding(
-        padding: const EdgeInsets.only(top: 6),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.circle, size: 6, color: color),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                label,
-                style: CNTypography.bodySecondary.copyWith(color: color),
-              ),
-            ),
-          ],
+      final count = model.wikipedia?.publicationVolumeCount(seriesId);
+      if (count == null) return const SizedBox.shrink();
+      return TextButton(
+        onPressed: onPressed,
+        style: TextButton.styleFrom(
+          foregroundColor: CNPalette.of(context).textSecondary,
+          alignment: Alignment.centerLeft,
+          padding: EdgeInsets.zero,
+          minimumSize: const Size(0, 28),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
+        child: Text('$count 卷', semanticsLabel: '查看出版参考，$count 卷'),
       );
     },
   );
@@ -228,29 +217,40 @@ class SeriesPublicationReferenceDetails extends StatelessWidget {
       final record = model.store.metadataRecord(seriesId);
       if (record == null) return const SizedBox.shrink();
       final time = DateTime.tryParse(record.recordedAt)?.toLocal();
-      final palette = CNPalette.of(context);
-      final style = TextStyle(fontSize: 11, color: palette.textSecondary);
-      return Container(
-        width: double.infinity,
-        margin: const EdgeInsets.only(top: 4),
-        padding: const EdgeInsets.only(top: 8),
-        decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: palette.separator)),
-        ),
-        child: Wrap(
-          spacing: 12,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text('出版参考：Bangumi', style: style),
-            if (time != null)
-              Text(
-                '记录于 ${time.toIso8601String().substring(0, 16).replaceFirst('T', ' ')}',
-                style: style,
-              ),
-            Text('未注明版别', style: style),
-          ],
-        ),
+      final data = record.data;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Bangumi · 已保存资料'),
+          const Text('日版普通单行本口径未核实。'),
+          if (data['volumeCount'] case final int count when count > 0)
+            Text('条目卷数记录：$count'),
+          if (data['legacyVolumeCount'] case final int legacy
+              when legacy > 0 && legacy != data['volumeCount'])
+            Text('历史卷数记录：$legacy'),
+          if (data['latestVerifiedVolume'] case final int latest
+              when latest > 0)
+            Text('条目最高卷号记录：$latest'),
+          if (data['releaseDate'] case final String date when date.isNotEmpty)
+            Text('系列条目日期：$date'),
+          if (time != null)
+            Text(
+              '记录于 ${time.toIso8601String().substring(0, 16).replaceFirst('T', ' ')}',
+            ),
+          if (data['id'] case final int id when id > 0)
+            TextButton(
+              onPressed: () async {
+                final link = Uri.https('bgm.tv', '/subject/$id');
+                try {
+                  if (await openSeriesMetadataLink(link)) return;
+                } on MissingPluginException {
+                  // Copy the link when a native opener is unavailable.
+                }
+                await Clipboard.setData(ClipboardData(text: link.toString()));
+              },
+              child: const Text('查看 Bangumi 原文'),
+            ),
+        ],
       );
     },
   );

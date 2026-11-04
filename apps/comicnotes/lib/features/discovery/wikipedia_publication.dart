@@ -67,6 +67,42 @@ class WikipediaPublicationRange {
   String get key => _rangeKey(section, headers);
   String get label => headers.join(' → ');
 
+  bool get isJapaneseOriginal {
+    if (headers.length < 2 ||
+        _headerKey(headers.last) != '發售日期' ||
+        !section.map(_sectionKey).any(_publicationSections.contains) ||
+        section.any(
+          (part) =>
+              _nonComicHeading.hasMatch(part) || _nonOrdinary.hasMatch(part),
+        )) {
+      return false;
+    }
+    final scope = headers.take(headers.length - 1);
+    return scope.any(_japaneseMarket.hasMatch) &&
+        !scope.any(
+          (part) =>
+              _otherMarket.hasMatch(part) ||
+              _nonOrdinary.hasMatch(part) ||
+              part.replaceAll(_ordinaryEdition, '').contains('版'),
+        );
+  }
+
+  /// A standard release count requires numbered rows starting at 1 and a
+  /// consecutive run of releases before any unknown or scheduled records.
+  int? get japaneseVolumeCount {
+    if (!isJapaneseOriginal) return null;
+    final ordered = records.toList()
+      ..sort((a, b) => a.volume.compareTo(b.volume));
+    var released = 0;
+    for (final (index, record) in ordered.indexed) {
+      if (record.volume != index + 1) return null;
+      if (record.status != WikipediaVolumeStatus.released) continue;
+      if (released != index) return null;
+      released++;
+    }
+    return released == 0 ? null : released;
+  }
+
   Map<String, dynamic> toJson() => {
     'section': section,
     'headers': headers,
@@ -128,7 +164,8 @@ class WikipediaPublicationParser {
     final unqualifiedSections = <String>{};
     final ambiguousSections = <String>{};
     final reasons = <String>{};
-    final currentDay = DateTime.utc(today.year, today.month, today.day);
+    final japan = today.toUtc().add(const Duration(hours: 9));
+    final currentDay = DateTime.utc(japan.year, japan.month, japan.day);
 
     final document = html_parser.parseFragment(html);
     for (final element in document.querySelectorAll(
@@ -313,7 +350,19 @@ class WikipediaPublicationParser {
 
 const _publicationSections = {'出版書籍', '出版資訊', '出版', ..._comicSections};
 const _comicSections = {'漫畫', '單行本', '漫畫單行本'};
-final _nonComicHeading = RegExp(r'小說|小说|畫集|画集|動畫|动画|相關書籍|相关书籍');
+final _nonComicHeading = RegExp(r'小說|小说|畫集|画集|動畫|动画|相關書籍|相关书籍|公式[書书]|外[傳传]|番外');
+final _japaneseMarket = RegExp(
+  r'(?:^|[\s（(／/、・:：])(?:日本(?:版|國|国|地[區区])?|日版|Japan)(?=$|[\s）)／/、・:：])',
+  caseSensitive: false,
+);
+final _otherMarket = RegExp(
+  r'[臺台][灣湾版]|香港|港版|中[國国]|大[陸陆]|海外|中[文译譯]版|英[文語语]|[韓韩][文語语国國]|美[國国]|北美',
+);
+final _nonOrdinary = RegExp(
+  r'限定|特[裝装製制別别典]|附[錄录]|付録|[電电]子|Kindle|e-?book|digital|文[庫库]|完全版|[愛爱]藏|典藏|豪[華华]|新[裝装]|重印|再版|重版|合[訂订本卷巻]',
+  caseSensitive: false,
+);
+final _ordinaryEdition = RegExp(r'日本版|日版|普通版|通常版|[紙纸](?:本|[質质])?版|出版');
 const _volumeLabels = {'卷數', '卷数', '卷號', '卷号', '冊數', '册数', '卷次'};
 
 String _sectionKey(String text) => switch (_normalize(text)) {
@@ -442,9 +491,11 @@ int? _volume(String text) {
   return number != null && number > 0 ? number : null;
 }
 
-final _scheduled = RegExp(r'[預预]定');
-final _plannedPrefix = RegExp(r'^(?:[（(]\s*[預预]定\s*[）)]|[預预]定(?:[於于])?)\s*');
-final _plannedSuffix = RegExp(r'\s*(?:[（(]\s*[預预]定\s*[）)]|[預预]定)$');
+const _planned = r'(?:(?:発売|[發发][售行]|出版|刊行)\s*)?[預预予]定';
+final _plannedPrefix = RegExp(
+  '^(?:[（(]\\s*$_planned\\s*[）)]|$_planned(?:[於于])?)\\s*',
+);
+final _plannedSuffix = RegExp('\\s*(?:[（(]\\s*$_planned\\s*[）)]|$_planned)\$');
 final _noExactDate = RegExp(
   r'^(?:[-—–－―]+|未定|尚未公布|尚未公佈|未公布|未公佈|未記錄|未记录|暫無|暂无|\d{4}(?:\s*年(?:\s*\d{1,2}\s*月)?)?|\d{4}-\d{2}|(?:ISBN|EAN)(?:-1[03])?\s*[:：]?\s*[\dXx-]+)?$',
   caseSensitive: false,
@@ -456,7 +507,8 @@ final _fullChineseDate = RegExp(
 final _fullIsoDate = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
 
 WikipediaVolumeRecord? _parseRecord(String value, int volume, DateTime today) {
-  final planned = _scheduled.hasMatch(value);
+  final planned =
+      _plannedPrefix.hasMatch(value) || _plannedSuffix.hasMatch(value);
   final dateText = value
       .replaceFirst(_plannedPrefix, '')
       .replaceFirst(_plannedSuffix, '');
@@ -482,11 +534,9 @@ WikipediaVolumeRecord? _parseRecord(String value, int volume, DateTime today) {
       date.day != day) {
     return null;
   }
-  final status = switch (date.compareTo(today)) {
-    _ when planned || date.isAfter(today) => WikipediaVolumeStatus.scheduled,
-    0 => WikipediaVolumeStatus.unknown,
-    _ => WikipediaVolumeStatus.released,
-  };
+  final status = planned || date.isAfter(today)
+      ? WikipediaVolumeStatus.scheduled
+      : WikipediaVolumeStatus.released;
   return WikipediaVolumeRecord(
     volume: volume,
     status: status,

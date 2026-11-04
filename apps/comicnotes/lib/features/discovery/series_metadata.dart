@@ -75,19 +75,6 @@ bool _isManga(Map raw) {
       (raw['platform'] == '漫画' || (tags is List && tags.contains('漫画')));
 }
 
-int? _volumeNumber(Object? name, String seriesName) {
-  final title = _text(name);
-  if (title == null) return null;
-  final suffix = RegExp(
-    r'(?:[（(]\s*(\d+)\s*[）)]|第?\s*(\d+)\s*[卷巻册冊])$',
-  ).firstMatch(title);
-  if (suffix == null ||
-      matchName(title.substring(0, suffix.start)) != matchName(seriesName)) {
-    return null;
-  }
-  return _positiveInt(int.tryParse(suffix[1] ?? suffix[2]!));
-}
-
 class SeriesMetadata {
   SeriesMetadata(this.data);
   final Map<String, dynamic> data;
@@ -101,28 +88,11 @@ class SeriesMetadata {
   String get url => 'https://bgm.tv/subject/$id';
   String? get image => _cover(data['image']);
   String? get thumbnail => _cover(data['thumbnail']) ?? image;
-  String? get publicationLabel {
-    final count = _positiveInt(data['volumeCount']);
-    final latest = _positiveInt(data['latestVerifiedVolume']);
-    final published = data['volumeCountIsPublished'] == true;
-    return switch (data['publicationStatus']) {
-      'completed' =>
-        count == null
-            ? '已完结'
-            : published
-            ? '已完结 · 已出版 $count 卷'
-            : '已完结 · 共 $count 卷',
-      'ongoing' =>
-        latest != null
-            ? '连载中 · 更新至 $latest 卷'
-            : count == null
-            ? '连载中'
-            : published
-            ? '连载中 · 更新至 $count 卷'
-            : '连载中 · 已记录 $count 卷',
-      _ => count == null ? null : '已记录 $count 卷',
-    };
-  }
+  String? get publicationLabel => switch (data['publicationStatus']) {
+    'completed' => '连载已完结',
+    'ongoing' => '连载中',
+    _ => null,
+  };
 
   bool matches(String query) => [
     data['name'],
@@ -165,9 +135,7 @@ class SeriesMetadata {
     final volumeCount = volumeText.isEmpty
         ? _positiveInt(raw['volumes'])
         : _positiveInt(int.tryParse(volumeMatch?[1] ?? ''));
-    final hasExistingVolumes = volumeMatch != null && volumeText.contains('既刊');
-    final ongoing =
-        hasExistingVolumes || metaTags.any(const ['连载中', '連載中'].contains);
+    final ongoing = metaTags.any(const ['连载中', '連載中'].contains);
     final completed = metaTags.any(const ['已完结', '完结', '完結'].contains);
     final endDate = _wikiDate(infobox['连载结束']) ?? _wikiDate(infobox['结束']);
     final status = switch (endDate) {
@@ -189,7 +157,6 @@ class SeriesMetadata {
       'releaseDate': _text(raw['date']) ?? _text(infobox['发售日']),
       'publicationStatus': status,
       'volumeCount': volumeCount,
-      'volumeCountIsPublished': hasExistingVolumes,
       'summary': raw['summary'] ?? '',
       'image': _cover(images['common']) ?? _cover(raw['image']),
       'thumbnail': _cover(images['small']) ?? _cover(images['grid']),
@@ -336,81 +303,6 @@ class BangumiMetadataProvider implements SeriesMetadataProvider {
         store.cache(key, result.data);
         return result;
       });
-
-  /// Resolve an original-edition volume if the series has no listed count.
-  /// Only called for an explicit match or refresh, not for search candidates.
-  Future<SeriesMetadata> publication(
-    SeriesMetadata value, {
-    bool refresh = false,
-  }) async {
-    if (value.data['publicationStatus'] != 'ongoing' ||
-        value.data['volumeCount'] != null ||
-        value.publisher == null ||
-        value.originalTitle.isEmpty) {
-      return value;
-    }
-    return _serial(() async {
-      final key = 'publication:${value.id}';
-      int? latest = refresh ? null : _positiveInt(store.cached(key));
-      if (latest == null) {
-        try {
-          latest = await _latestPublishedVolume(value);
-          if (latest != null) store.cache(key, latest);
-        } on Exception {
-          // The series fields are still useful when optional relations fail.
-        }
-      }
-      return latest == null
-          ? value
-          : SeriesMetadata({...value.data, 'latestVerifiedVolume': latest});
-    });
-  }
-
-  Future<int?> _latestPublishedVolume(SeriesMetadata series) async {
-    final basePath = '/v0/subjects/${series.id}';
-    final relations = jsonDecode(
-      utf8.decode(await _request(apiBase.resolve('$basePath/subjects'))),
-    );
-    if (relations is! List) return null;
-    final byId = <int, int>{};
-    for (final relation in relations) {
-      if (relation is! Map ||
-          relation['type'] != 1 ||
-          relation['relation'] != '单行本') {
-        continue;
-      }
-      final id = _positiveInt(relation['id']);
-      final number = _volumeNumber(relation['name'], series.originalTitle);
-      if (id != null && id != series.id && number != null) byId[id] = number;
-    }
-    final candidates = byId.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-    for (final candidate in candidates.take(2)) {
-      final detail = jsonDecode(
-        utf8.decode(
-          await _request(apiBase.resolve('/v0/subjects/${candidate.key}')),
-        ),
-      );
-      if (detail is! Map ||
-          detail['id'] != candidate.key ||
-          !_isManga(detail) ||
-          detail['series'] != false ||
-          _volumeNumber(detail['name'], series.originalTitle) !=
-              candidate.value) {
-        continue;
-      }
-      final infobox = _infobox(detail);
-      final publisher = _publisher(infobox);
-      final released = _wikiDate(infobox['发售日']) ?? _wikiDate(detail['date']);
-      if (publisher != null &&
-          matchName(publisher) == matchName(series.publisher!) &&
-          released != null &&
-          !released.isAfter(DateTime.now())) {
-        return candidate.value;
-      }
-    }
-    return null;
-  }
 
   @override
   Future<SeriesMetadata> artwork(SeriesMetadata value) => _serial(() async {

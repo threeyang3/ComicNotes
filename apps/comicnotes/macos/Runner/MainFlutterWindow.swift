@@ -276,7 +276,11 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
           url.path.range(of: "^/subject/[0-9]+$", options: .regularExpression) != nil
         let wikipedia = url.host == "zh.wikipedia.org" &&
           url.path.hasPrefix("/wiki/") && url.path.count > "/wiki/".count
-        guard bangumi || wikipedia else {
+        let moegirl = url.host == "zh.moegirl.org.cn" && url.pathComponents.count == 2 &&
+          !url.lastPathComponent.contains(":") && !url.lastPathComponent.contains("/") &&
+          !url.lastPathComponent.lowercased().hasSuffix(".php") &&
+          ![".", ".."].contains(url.lastPathComponent)
+        guard bangumi || wikipedia || moegirl else {
           result(FlutterError(code: "invalid_link", message: "Invalid metadata link", details: nil)); return
         }
         result(NSWorkspace.shared.open(url)); return

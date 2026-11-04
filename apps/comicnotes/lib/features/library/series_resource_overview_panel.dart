@@ -3,24 +3,14 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
-import '../discovery/comic_discovery.dart';
-import '../discovery/series_metadata_panel.dart';
-import '../discovery/wikipedia_publication_panel.dart';
 import 'import_title.dart';
 import 'series_resource_overview.dart';
 import 'volume_display_name.dart';
 
 class SeriesResourceOverviewPanel extends StatefulWidget {
-  const SeriesResourceOverviewPanel({
-    super.key,
-    required this.overview,
-    required this.seriesId,
-    this.discovery,
-  });
+  const SeriesResourceOverviewPanel({super.key, required this.overview});
 
   final SeriesResourceOverview overview;
-  final String seriesId;
-  final ComicDiscovery? discovery;
 
   @override
   State<SeriesResourceOverviewPanel> createState() =>
@@ -44,7 +34,6 @@ class _SeriesResourceOverviewPanelState
             .firstOrNull ??
         overview.editions.first;
     final palette = CNPalette.of(context);
-    final discovery = widget.discovery;
     final scopeLabel = selected.edition ?? '版本未标记';
     final localColor = palette.dark
         ? const Color(0xFFA0DECB)
@@ -177,17 +166,6 @@ class _SeriesResourceOverviewPanelState
                             : null,
                         localColor: localColor,
                       ),
-                      if (discovery != null)
-                        SeriesPublicationReferenceDetails(
-                          model: discovery,
-                          seriesId: widget.seriesId,
-                        ),
-                      if (discovery?.wikipedia case final wikipedia?)
-                        WikipediaPublicationPanel(
-                          key: ValueKey(widget.seriesId),
-                          service: wikipedia,
-                          seriesId: widget.seriesId,
-                        ),
                     ]
                   : const [],
             ),

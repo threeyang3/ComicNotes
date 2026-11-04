@@ -6,6 +6,7 @@ import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import '../discovery/comic_discovery.dart';
 import '../discovery/series_metadata_panel.dart';
+import '../discovery/wikipedia_publication_panel.dart';
 import '../settings/app_preferences.dart';
 import 'series_cover.dart';
 import 'volume_display_name.dart';
@@ -69,6 +70,11 @@ class SeriesDetailHeader extends StatelessWidget {
               SeriesPublicationStatus(
                 model: model,
                 seriesId: summary.series.id.value,
+                onPressed: () => showSeriesPublicationReferenceDialog(
+                  context,
+                  model: model,
+                  seriesId: summary.series.id.value,
+                ),
               ),
             const SizedBox(height: 10),
             Wrap(
