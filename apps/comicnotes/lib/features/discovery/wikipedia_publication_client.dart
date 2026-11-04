@@ -160,6 +160,7 @@ class WikipediaPublicationClient {
     if (decoded case {'error': {'code': 'missingtitle' || 'nosuchpageid'}}) {
       throw const WikipediaPublicationException('维基百科找不到这个条目，请核对链接。');
     }
+    if (decoded is Map && decoded.containsKey('error')) throw _responseError;
     if (decoded
         case {
           'parse': {
