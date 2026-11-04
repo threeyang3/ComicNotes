@@ -22,7 +22,7 @@
 
 2026-11-04 用本机直接请求官方端点，参数为 `action=parse`、条目名 `page`、`redirects=1`、`prop=text|sections|revid`、`format=json`、`formatversion=2`。尝试薰香花朵凛然绽放、SPY×FAMILY 间谍家家酒的标题形式，并用已确认的正式条目名「间谍过家家」再核对。三次请求均返回 HTTP 200，JSON 都带有 `error.code=action-notallowed` 和 `error.info=Unauthorized API call`，没有 `parse.text`。
 
-这说明本机的无登录官方读取没有取得正文。本轮不接入萌娘百科自动来源，原文仍可通过官方条目查看。验证使用正常 API 请求，无个人 Cookie、登录、验证码、镜像或绕行。 [萌娘百科 API 帮助](https://zh.moegirl.org.cn/api.php) · [官方条目](https://zh.moegirl.org.cn/间谍过家家)
+当时的无登录 `action=parse` 测试未取得正文，因此该阶段仅保留官方原文链接。W2 另行验证了普通 HTML 与 `query + info`。 [W2 验证](moegirl-publication-w2.md) · [萌娘百科 API 帮助](https://zh.moegirl.org.cn/api.php) · [官方条目](https://zh.moegirl.org.cn/间谍过家家)
 
 ## 中文维基百科真实 API
 

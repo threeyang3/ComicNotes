@@ -159,8 +159,73 @@ void main() {
     ]) {
       expect(range(header).japaneseVolumeCount, isNull, reason: header);
     }
-    for (final section in ['動畫', '公式書', '外傳', '小說', '畫集']) {
+    for (final section in ['動畫', '公式書', '外傳', '前传', '衍生作品', '小說', '畫集']) {
       expect(range('日本 甲出版社', section: section).japaneseVolumeCount, isNull);
+    }
+  });
+
+  // Reduced and modified from 萌娘百科 contributors, 间谍过家家, revision 8725007 (CC BY-NC-SA 4.0).
+  // https://zh.moegirl.org.cn/index.php?oldid=8725007
+  const languageEditionTable = '''
+<h2>原作简介</h2><h3>出版信息</h3>
+<ul><li>日文版由集英社出版。</li></ul><p></p>
+<small><table>
+  <tr><th rowspan="3">卷</th><th colspan="4">日文版<sup class="reference">[1]</sup></th>
+      <th rowspan="2" colspan="2">繁体中文版</th></tr>
+  <tr><th colspan="2">通常版</th><th colspan="2">特装版</th></tr>
+  <tr><th>出版日期</th><th>ISBN</th><th>出版日期</th><th>ISBN</th>
+      <th>出版日期</th><th>ISBN</th></tr>
+  <tr><th>１巻</th><td>２０１９年０７月０４日</td>
+      <td>ISBN 978-4-08-882011-8<br>ISBN 978-4-08-882120-7</td>
+      <td>2019年7月5日</td><td>ISBN 978-4-08-908415-1</td>
+      <td>2019年12月20日</td><td>ISBN 978-957-26-4265-5</td></tr>
+  <tr><th>2</th><td>2026-12-01（発売予定）</td><td></td>
+      <td>2025年1月1日</td><td></td><td>2025年2月2日</td><td></td></tr>
+</table></small>
+''';
+
+  test(
+    'qualifies the original language range with local publisher evidence',
+    () {
+      for (final volumeHeader in ['卷', '巻']) {
+        final result = WikipediaPublicationParser.parse(
+          languageEditionTable.replaceFirst('>卷<', '>$volumeHeader<'),
+          today: today,
+        );
+        final range = result.ranges.singleWhere(
+          (range) => range.isJapaneseOriginal,
+        );
+        expect(range.section, ['原作简介', '出版信息']);
+        expect(range.headers, ['日文版', '通常版', '出版日期']);
+        expect(range.japanesePublisher, '集英社');
+        expect(range.japaneseVolumeCount, 1);
+        expect(range.records.first.date, '2019-07-04');
+        expect(range.records.last.status, WikipediaVolumeStatus.scheduled);
+        expect(result.ranges, hasLength(3));
+
+        final restored = WikipediaPublicationRange.fromJson(range.toJson());
+        expect(restored.key, range.key);
+        expect(restored.japaneseVolumeCount, 1);
+        final changed = WikipediaPublicationParser.parse(
+          languageEditionTable.replaceFirst('集英社', '乙出版社'),
+          today: today,
+        ).ranges.singleWhere((range) => range.isJapaneseOriginal);
+        expect(changed.key, isNot(range.key));
+      }
+    },
+  );
+
+  test('rejects language-only and mixed publication evidence', () {
+    for (final (before, after) in [
+      ('日文版由集英社出版。', '其他版本由集英社出版。'),
+      ('<h3>出版信息</h3>', '<h3>衍生作品</h3><h4>出版信息</h4>'),
+      ('978-4-08-882120-7', '978-7-08-882120-7'),
+    ]) {
+      final parsed = WikipediaPublicationParser.parse(
+        languageEditionTable.replaceFirst(before, after),
+        today: today,
+      );
+      expect(parsed.ranges.where((range) => range.isJapaneseOriginal), isEmpty);
     }
   });
 
@@ -183,6 +248,7 @@ void main() {
     const header = '<tr><th>卷數</th><th>發售日期</th></tr>';
     final cases = <String, String>{
       '$header<tr><td>1–2</td><td>2024年1月1日</td></tr>': '卷号',
+      '$header<tr><td>30＋1</td><td>2024年1月1日</td></tr>': '卷号',
       '$header<tr><td>1</td><td>2025年2月29日</td></tr>': '日期',
       '$header<tr><td>1</td></tr>': '行列',
       '$header<tr><td colspan="2">2024年1月1日</td></tr>': '卷号',

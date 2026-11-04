@@ -17,8 +17,13 @@ void main() {
       ),
       article,
     );
+    expect(
+      parseMoegirlPublicationLink('https://mzh.moegirl.org.cn/zh-hans/间谍过家家'),
+      article.replace(host: 'mzh.moegirl.org.cn'),
+    );
     for (final input in [
       'https://zh.moegirl.org.cn.example.org/间谍过家家',
+      'https://mzh.moegirl.org.cn:8080/间谍过家家',
       'https://@zh.moegirl.org.cn/间谍过家家',
       'https://zh.moegirl.org.cn/api.php',
       'https://zh.moegirl.org.cn/Special:Random',

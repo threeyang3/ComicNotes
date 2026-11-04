@@ -1,6 +1,5 @@
-const _host = 'zh.moegirl.org.cn';
 final _officialLink = RegExp(
-  r'^https://zh\.moegirl\.org\.cn/',
+  r'^https://m?zh\.moegirl\.org\.cn/',
   caseSensitive: false,
 );
 const _languagePaths = {'zh', 'zh-cn', 'zh-tw', 'zh-hans', 'zh-hant', 'zh-hk'};
@@ -11,7 +10,7 @@ Uri? parseMoegirlPublicationLink(String raw) {
   final input = raw.trim();
   if (!_officialLink.hasMatch(input)) return null;
   final uri = Uri.tryParse(input);
-  if (uri == null || uri.host != _host) return null;
+  if (uri == null) return null;
   try {
     final segments = uri.pathSegments;
     final query = uri.queryParametersAll;
@@ -31,7 +30,7 @@ Uri? parseMoegirlPublicationLink(String raw) {
         _nonArticle.hasMatch(title)) {
       return null;
     }
-    final article = Uri.https(_host, '/$title');
+    final article = Uri.https(uri.host, '/$title');
     return uri.hasFragment
         ? article.replace(fragment: Uri.decodeComponent(uri.fragment))
         : article;

@@ -6,6 +6,7 @@ import 'package:comicnotes/features/library/series_cover.dart';
 import 'package:comicnotes/features/library/series_resource_overview_panel.dart';
 import 'package:comicnotes/features/discovery/comic_discovery.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
+import 'package:comicnotes/features/discovery/moegirl_publication_client.dart';
 import 'package:comicnotes/features/discovery/wikipedia_publication_client.dart';
 import 'package:comicnotes/features/discovery/wikipedia_publication_service.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
@@ -754,7 +755,7 @@ void main() {
     }
 
     Future<void> fetchArticle() async {
-      await tester.tap(find.text('关联维基资料…'));
+      await tester.tap(find.text('关联出版来源…'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), link);
       await tester.pump();
@@ -773,9 +774,10 @@ void main() {
         '測試漫畫',
         '日本 講談社',
         '上次成功获取',
-        '维基修订',
+        '正文修订',
         '手动刷新',
         '重新确认…',
+        '改选来源…',
         '解除关联…',
         '预定，待核对',
         '无法连接维基百科',
@@ -826,7 +828,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(wiki.requests, [link]);
     expect(find.textContaining('上次成功获取'), findsOneWidget);
-    expect(find.text('维基修订：7'), findsOneWidget);
+    expect(find.text('正文修订：7'), findsOneWidget);
     expect(find.text('萌娘百科 · 仅原文'), findsOneWidget);
     await tester.tap(find.text('逐卷发行记录'));
     await tester.pumpAndSettle();
@@ -864,6 +866,92 @@ void main() {
     expect(find.text('查看维基原文'), findsOneWidget);
     await closeReference();
     expectCompactReference(hasCount: false);
+    expect(fixture.identity(), before);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('switches publication source and confirms a lower refresh', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(960, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final wiki = _WikipediaFixture();
+    final moegirl = _MoegirlFixture();
+    final fixture = _DetailFixture(
+      matched: false,
+      wikipedia: wiki,
+      moegirl: moegirl,
+    );
+    addTearDown(fixture.dispose);
+    final service = fixture.model.wikipedia!;
+    final initial = await service.preview('https://zh.wikipedia.org/wiki/測試漫畫');
+    service.save('detail', initial, range: initial.result.ranges.single);
+    final before = fixture.identity();
+
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openSeries() async {
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: fixture.catalog, sources: fixture.sources),
+      );
+      await tap(find.text('全部').first);
+      await tap(find.text('我内心的糟糕念头'));
+    }
+
+    await openSeries();
+    expect(moegirl.requests, 0);
+    await tap(find.widgetWithText(TextButton, '2 卷'));
+    await tap(find.text('改选来源…'));
+    await tester.enterText(
+      find.byType(TextField),
+      'https://mzh.moegirl.org.cn/测试漫画',
+    );
+    await tester.pump();
+    await tap(find.text('获取条目'));
+    expect(find.text('萌娘百科条目：测试漫画'), findsOneWidget);
+    await tap(find.text('日文版 → 出版日期'));
+    expect(find.text('预览：1 卷'), findsOneWidget);
+    expect(
+      service.reference('detail')!.page.source,
+      PublicationSource.wikipedia,
+    );
+    expect(service.publicationVolumeCount('detail'), 2);
+    await tap(find.text('确认并保存'));
+    expect(service.reference('detail')!.page.source, PublicationSource.moegirl);
+    expect(find.text('当前来源：萌娘百科'), findsOneWidget);
+    await tap(find.text('关闭'));
+    expect(find.widgetWithText(TextButton, '1 卷'), findsOneWidget);
+    expect(find.textContaining('萌娘百科'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await openSeries();
+    await tap(find.widgetWithText(TextButton, '1 卷'));
+    expect(moegirl.requests, 1);
+    moegirl.revision = 2;
+    moegirl.volumes = 2;
+    await tap(find.text('手动刷新'));
+    expect(service.publicationVolumeCount('detail'), 2);
+    moegirl.revision = 3;
+    moegirl.volumes = 1;
+    await tap(find.text('手动刷新'));
+    expect(service.publicationVolumeCount('detail'), 2);
+    final difference = find.text('核对待确认差异：2 卷 → 1 卷');
+    await tap(difference);
+    expect(find.text('当前：2 卷'), findsOneWidget);
+    expect(find.text('新结果：1 卷'), findsOneWidget);
+    await tap(find.text('采用新结果'));
+    expect(difference, findsNothing);
+    await tap(find.text('关闭'));
+    expect(find.widgetWithText(TextButton, '1 卷'), findsOneWidget);
+    expect(find.textContaining('待确认'), findsNothing);
+    expect(moegirl.requests, 3);
+    expect(wiki.requests, hasLength(1));
     expect(fixture.identity(), before);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -1036,6 +1124,7 @@ class _DetailFixture {
     bool matched = true,
     bool hasProgress = true,
     WikipediaPublicationClient? wikipedia,
+    MoegirlPublicationClient? moegirl,
   }) {
     catalog = SqliteLibraryCatalog(db);
     final series = Series(
@@ -1125,6 +1214,7 @@ class _DetailFixture {
           : WikipediaPublicationService(
               db,
               client: wikipedia,
+              moegirlClient: moegirl,
               now: () => DateTime(2026, 1, 1),
             ),
     );
@@ -1185,6 +1275,37 @@ class _WikipediaFixture extends WikipediaPublicationClient {
 <tr><th>1</th><td>2025年1月1日</td><td>ISBN-1</td><td>2025年1月2日</td></tr>
 <tr><th>2</th><td>2025年3月1日</td><td>ISBN-2</td><td>2025年3月2日</td></tr>
 <tr><th>3</th><td>2027年1月1日（預定）</td><td></td><td>2025年4月2日</td></tr>
+</table>''',
+    );
+  }
+}
+
+class _MoegirlFixture extends MoegirlPublicationClient {
+  var revision = 1;
+  var volumes = 1;
+  var requests = 0;
+
+  @override
+  Future<WikipediaPage> fetch({
+    String? link,
+    WikipediaPageIdentity? previous,
+    CancellationToken? cancellation,
+  }) async {
+    requests++;
+    return WikipediaPage(
+      identity: WikipediaPageIdentity(
+        pageId: 42,
+        title: '测试漫画',
+        source: PublicationSource.moegirl,
+        uri: previous?.uri ?? Uri.parse(link!),
+      ),
+      revision: revision,
+      html:
+          '''<h2>原作简介</h2><h3>出版信息</h3><p>日文版由集英社出版。</p>
+<table><tr><th rowspan="2">卷</th><th colspan="2">日文版</th></tr>
+<tr><th>出版日期</th><th>ISBN</th></tr>
+<tr><th>1</th><td>2025年1月1日</td><td>ISBN 978-4-08-882011-8</td></tr>
+${volumes == 2 ? '<tr><th>2</th><td>2025年2月1日</td><td>ISBN 978-4-08-882120-2</td></tr>' : ''}
 </table>''',
     );
   }

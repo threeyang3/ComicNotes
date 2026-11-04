@@ -276,7 +276,8 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
           url.path.range(of: "^/subject/[0-9]+$", options: .regularExpression) != nil
         let wikipedia = url.host == "zh.wikipedia.org" &&
           url.path.hasPrefix("/wiki/") && url.path.count > "/wiki/".count
-        let moegirl = url.host == "zh.moegirl.org.cn" && url.pathComponents.count == 2 &&
+        let moegirl = ["zh.moegirl.org.cn", "mzh.moegirl.org.cn"].contains(url.host ?? "") &&
+          url.pathComponents.count == 2 &&
           !url.lastPathComponent.contains(":") && !url.lastPathComponent.contains("/") &&
           !url.lastPathComponent.lowercased().hasSuffix(".php") &&
           ![".", ".."].contains(url.lastPathComponent)

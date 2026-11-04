@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:comicnotes/features/discovery/moegirl_publication_client.dart';
 import 'package:comicnotes/features/discovery/wikipedia_publication.dart';
 import 'package:comicnotes/features/discovery/wikipedia_publication_client.dart';
 import 'package:comicnotes/features/discovery/wikipedia_publication_service.dart';
@@ -11,6 +12,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 const _link = 'https://zh.wikipedia.org/wiki/測試作品';
 const _identity = WikipediaPageIdentity(pageId: 42, title: '測試作品');
+const _moegirlLink = 'https://zh.moegirl.org.cn/測試作品';
 
 WikipediaPage _page({
   int revision = 100,
@@ -35,6 +37,7 @@ WikipediaPage _page({
 void main() {
   late Database db;
   late _Client client;
+  late _MoegirlClient moegirl;
   late DateTime now;
   late WikipediaPublicationService service;
 
@@ -48,8 +51,14 @@ void main() {
       "INSERT INTO series_metadata (series_id, data, updated_at) VALUES ('work', '{}', '')",
     );
     client = _Client();
+    moegirl = _MoegirlClient();
     now = DateTime.utc(2026, 6, 1);
-    service = WikipediaPublicationService(db, client: client, now: () => now);
+    service = WikipediaPublicationService(
+      db,
+      client: client,
+      moegirlClient: moegirl,
+      now: () => now,
+    );
   });
 
   tearDown(() => db.dispose());
@@ -160,6 +169,123 @@ void main() {
         throwsA(isA<WikipediaPublicationException>()),
       );
       expect(service.reference('work')!.page.pageId, 42);
+    },
+  );
+
+  test('older body revisions cannot replace an active snapshot', () async {
+    now = DateTime.utc(2026, 6, 5);
+    await associate();
+    final saved = service.reference('work')!;
+    client.response = () async => _page(revision: 99, date: '2026年6月20日');
+    final older = throwsA(
+      isA<WikipediaPublicationException>().having(
+        (error) => error.toString(),
+        'message',
+        contains('正文修订较旧'),
+      ),
+    );
+    now = DateTime.utc(2026, 6, 6);
+    await expectLater(service.refresh('work'), older);
+    final preview = await service.preview(_link);
+    expect(
+      () => service.save('work', preview, range: preview.result.ranges.single),
+      older,
+    );
+    expect(service.publicationVolumeCount('work'), 2);
+    expect(service.reference('work')!.revision, 100);
+    expect(service.reference('work')!.fetchedAt, saved.fetchedAt);
+    expect(service.pendingCorrection('work'), isNull);
+  });
+
+  test('lower and same-revision changes wait for explicit review', () async {
+    now = DateTime.utc(2026, 6, 5);
+    await associate();
+    final saved = service.reference('work')!;
+    now = DateTime.utc(2026, 6, 6);
+    client.response = () async => _page(revision: 101, date: '2026年6月20日');
+    await service.refresh('work');
+    final reopened = WikipediaPublicationService(
+      db,
+      client: client,
+      now: () => now,
+    );
+    final pending = reopened.pendingCorrection('work')!;
+    expect(reopened.publicationVolumeCount('work'), 2);
+    expect(reopened.reference('work')!.fetchedAt, saved.fetchedAt);
+    expect(pending.range!.japaneseVolumeCount, 1);
+    expect(pending.fetchedAt, now);
+
+    now = DateTime.utc(2026, 6, 7);
+    reopened.acceptCorrection('work', pending);
+    expect(reopened.publicationVolumeCount('work'), 1);
+    expect(reopened.reference('work')!.fetchedAt, pending.fetchedAt);
+    expect(reopened.reference('work')!.adoptedAt, now);
+    expect(reopened.pendingCorrection('work'), isNull);
+
+    client.response = () async => _page(revision: 101, date: '2026年6月21日');
+    await reopened.refresh('work');
+    final sameRevision = reopened.pendingCorrection('work')!;
+    expect(sameRevision.revision, 101);
+    expect(sameRevision.range!.japaneseVolumeCount, 1);
+    expect(sameRevision.range!.records.last.date, '2026-06-21');
+    expect(reopened.reference('work')!.range!.records.last.date, '2026-06-20');
+    reopened.discardCorrection('work', sameRevision);
+    expect(reopened.pendingCorrection('work'), isNull);
+    expect(
+      () => reopened.acceptCorrection('work', sameRevision),
+      throwsA(isA<WikipediaPublicationException>()),
+    );
+  });
+
+  test(
+    'equal page IDs across sources keep independent revision and schedule',
+    () async {
+      await associate();
+      final oldResponse = Completer<WikipediaPage>();
+      client.response = () => oldResponse.future;
+      final oldRefresh = service.refresh('work');
+      now = DateTime.utc(2026, 6, 5);
+      moegirl.response = () async => _page(
+        revision: 4,
+        identity: WikipediaPageIdentity(
+          pageId: 42,
+          title: '測試作品',
+          uri: Uri.parse(_moegirlLink),
+          source: PublicationSource.moegirl,
+        ),
+      );
+      final preview = await service.preview(_moegirlLink);
+      expect(
+        service.reference('work')!.page.source,
+        PublicationSource.wikipedia,
+      );
+      expect(service.publicationVolumeCount('work'), 1);
+      service.save('work', preview, range: preview.result.ranges.single);
+      oldResponse.complete(_page(revision: 101));
+      await oldRefresh;
+
+      final reopened = WikipediaPublicationService(
+        db,
+        client: client,
+        moegirlClient: moegirl,
+      );
+      final saved = reopened.reference('work')!;
+      expect(saved.page.source, PublicationSource.moegirl);
+      expect(saved.revision, 4);
+      expect(reopened.publicationVolumeCount('work'), 2);
+      moegirl.response = () async =>
+          throw const WikipediaPublicationException('网络失败');
+      await expectLater(
+        reopened.refresh('work'),
+        throwsA(isA<WikipediaPublicationException>()),
+      );
+      expect(reopened.reference('work')!.fetchedAt, saved.fetchedAt);
+      expect(
+        reopened.reference('work')!.page.source,
+        PublicationSource.moegirl,
+      );
+      expect(client.requests, [_link, 42]);
+      expect(moegirl.requests, [Uri.parse(_moegirlLink).toString(), 42]);
     },
   );
 
@@ -282,6 +408,21 @@ class _Client implements WikipediaPublicationClient {
     CancellationToken? cancellation,
   }) {
     requests.add(pageId ?? link!);
+    return response();
+  }
+}
+
+class _MoegirlClient implements MoegirlPublicationClient {
+  final requests = <Object>[];
+  late Future<WikipediaPage> Function() response;
+
+  @override
+  Future<WikipediaPage> fetch({
+    String? link,
+    WikipediaPageIdentity? previous,
+    CancellationToken? cancellation,
+  }) {
+    requests.add(previous?.pageId ?? link!);
     return response();
   }
 }

@@ -37,11 +37,13 @@ class WikipediaPublicationRange {
     required List<String> headers,
     required List<WikipediaVolumeRecord> records,
     String? anchor,
+    String? japanesePublisher,
   }) : this._(
          section: section,
          headers: headers,
          records: records,
          anchor: anchor,
+         japanesePublisher: japanesePublisher,
          summary: _releasedSummary(records),
        );
 
@@ -50,6 +52,7 @@ class WikipediaPublicationRange {
     required List<String> headers,
     required List<WikipediaVolumeRecord> records,
     required this.anchor,
+    required this.japanesePublisher,
     required (int?, int) summary,
   }) : section = List.unmodifiable(section),
        headers = List.unmodifiable(headers),
@@ -61,10 +64,11 @@ class WikipediaPublicationRange {
   final List<String> headers;
   final List<WikipediaVolumeRecord> records;
   final String? anchor;
+  final String? japanesePublisher;
   final int? highestReleasedVolume;
   final int releasedCount;
 
-  String get key => _rangeKey(section, headers);
+  String get key => _rangeKey(section, headers, japanesePublisher);
   String get label => headers.join(' → ');
 
   bool get isJapaneseOriginal {
@@ -78,12 +82,15 @@ class WikipediaPublicationRange {
       return false;
     }
     final scope = headers.take(headers.length - 1);
-    return scope.any(_japaneseMarket.hasMatch) &&
+    final supportedLanguageEdition =
+        japanesePublisher?.isNotEmpty == true && scope.contains('日文版');
+    return (scope.any(_japaneseMarket.hasMatch) || supportedLanguageEdition) &&
         !scope.any(
           (part) =>
               _otherMarket.hasMatch(part) ||
               _nonOrdinary.hasMatch(part) ||
-              part.replaceAll(_ordinaryEdition, '').contains('版'),
+              (part.replaceAll(_ordinaryEdition, '').contains('版') &&
+                  !(supportedLanguageEdition && part == '日文版')),
         );
   }
 
@@ -107,6 +114,7 @@ class WikipediaPublicationRange {
     'section': section,
     'headers': headers,
     if (anchor != null) 'anchor': anchor,
+    if (japanesePublisher != null) 'japanesePublisher': japanesePublisher,
     'highestReleasedVolume': highestReleasedVolume,
     'releasedCount': releasedCount,
     'records': [for (final record in records) record.toJson()],
@@ -122,6 +130,7 @@ class WikipediaPublicationRange {
       section: (json['section'] as List<dynamic>).cast<String>(),
       headers: (json['headers'] as List<dynamic>).cast<String>(),
       anchor: json['anchor'] as String?,
+      japanesePublisher: json['japanesePublisher'] as String?,
       records: records,
       summary: count == null
           ? _releasedSummary(records)
@@ -311,12 +320,18 @@ class WikipediaPublicationParser {
           reasons.add('$label 缺少完整的发行日期或明确的预定记录。');
           continue;
         }
+        final japanesePublisher =
+            path.contains('日文版') &&
+                _hasJapaneseIsbns(grid, headerRows, headers, column, records)
+            ? _adjacentJapanesePublisher(element, candidateSection)
+            : null;
         ranges.add(
           WikipediaPublicationRange(
             section: candidateSection,
             headers: path,
             records: records,
             anchor: headings.values.last.anchor,
+            japanesePublisher: japanesePublisher,
           ),
         );
       }
@@ -331,7 +346,7 @@ class WikipediaPublicationParser {
 
     ranges.removeWhere((range) {
       final sectionLabel = range.section.join(' → ');
-      if (duplicateKeys.contains(range.key)) {
+      if (duplicateKeys.contains(_rangeKey(range.section, range.headers))) {
         reasons.add('$sectionLabel · ${range.label} 的表头无法唯一定位。');
         return true;
       }
@@ -350,7 +365,9 @@ class WikipediaPublicationParser {
 
 const _publicationSections = {'出版書籍', '出版資訊', '出版', ..._comicSections};
 const _comicSections = {'漫畫', '單行本', '漫畫單行本'};
-final _nonComicHeading = RegExp(r'小說|小说|畫集|画集|動畫|动画|相關書籍|相关书籍|公式[書书]|外[傳传]|番外');
+final _nonComicHeading = RegExp(
+  r'小說|小说|畫集|画集|動畫|动画|相關書籍|相关书籍|公式[書书]|外[傳传]|前[傳传]|番外|衍生作品',
+);
 final _japaneseMarket = RegExp(
   r'(?:^|[\s（(／/、・:：])(?:日本(?:版|國|国|地[區区])?|日版|Japan)(?=$|[\s）)／/、・:：])',
   caseSensitive: false,
@@ -363,7 +380,81 @@ final _nonOrdinary = RegExp(
   caseSensitive: false,
 );
 final _ordinaryEdition = RegExp(r'日本版|日版|普通版|通常版|[紙纸](?:本|[質质])?版|出版');
-const _volumeLabels = {'卷數', '卷数', '卷號', '卷号', '冊數', '册数', '卷次'};
+const _volumeLabels = {'卷數', '卷数', '卷號', '卷号', '冊數', '册数', '卷次', '卷', '巻'};
+const _originalComicHeadings = {
+  '原作介紹',
+  '原作介绍',
+  '原作簡介',
+  '原作简介',
+  '原作漫畫',
+  '原作漫画',
+  ..._comicSections,
+};
+final _publisherStatement = RegExp(
+  r'(?:^|[。；;])\s*日文版\s*由\s*([^\s，,。；;][^，,。；;]{0,39}?)\s*出版(?=$|[，,。；;])',
+);
+final _isbn = RegExp(
+  r'(?:^|[^0-9])97[89][- ]?([0-9])(?:[- ]?[0-9]){9}(?![0-9])',
+);
+
+String? _adjacentJapanesePublisher(Element table, List<String> section) {
+  if (section.length < 2 ||
+      !_originalComicHeadings.contains(_sectionKey(section.first)) ||
+      !section.skip(1).map(_sectionKey).every(_publicationSections.contains)) {
+    return null;
+  }
+  // Some publication tables wrap the table itself in a <small> element.
+  final parent = table.parent;
+  final scope = parent?.localName == 'small' && parent!.children.length == 1
+      ? parent
+      : table;
+  var previous = scope.previousElementSibling;
+  if (previous?.localName == 'p' && _text(previous!).isEmpty) {
+    previous = previous.previousElementSibling;
+  }
+  if (previous == null || !{'p', 'ul', 'ol'}.contains(previous.localName)) {
+    return null;
+  }
+  final statements = previous.localName == 'p' ? [previous] : previous.children;
+  final publishers = {
+    for (final statement in statements)
+      for (final match in _publisherStatement.allMatches(_text(statement)))
+        match.group(1)!.trim(),
+  };
+  return publishers.length == 1 ? publishers.single : null;
+}
+
+bool _hasJapaneseIsbns(
+  List<List<Element>> grid,
+  int headerRows,
+  List<List<String>> headers,
+  int dateColumn,
+  List<WikipediaVolumeRecord> records,
+) {
+  final isbnColumn = dateColumn + 1;
+  // The ISBN must belong to the same edition as the date, and its Japanese
+  // registration group corroborates the adjacent publisher statement.
+  if (isbnColumn == headers.length ||
+      headers[isbnColumn].last.toUpperCase() != 'ISBN' ||
+      !grid
+          .take(headerRows - 1)
+          .every((row) => identical(row[dateColumn], row[isbnColumn]))) {
+    return false;
+  }
+  var hasReleased = false;
+  for (final (index, record) in records.indexed) {
+    if (record.status != WikipediaVolumeStatus.released) continue;
+    final isbn = grid[headerRows + index][isbnColumn];
+    final groups = _isbn.allMatches(_numberText(_text(isbn)));
+    if (_isSharedCell(isbn) ||
+        groups.isEmpty ||
+        groups.any((match) => match.group(1) != '4')) {
+      return false;
+    }
+    hasReleased = true;
+  }
+  return hasReleased;
+}
 
 String _sectionKey(String text) => switch (_normalize(text)) {
   '出版书籍' => '出版書籍',
@@ -387,9 +478,14 @@ String _headerKey(String text) => switch (_normalize(text)) {
   final value => value,
 };
 
-String _rangeKey(List<String> section, List<String> headers) => jsonEncode([
+String _rangeKey(
+  List<String> section,
+  List<String> headers, [
+  String? japanesePublisher,
+]) => jsonEncode([
   section.map(_sectionKey).toList(),
   headers.map(_headerKey).toList(),
+  ?japanesePublisher,
 ]);
 
 String _normalize(String value) =>
@@ -484,9 +580,15 @@ List<List<Element>>? _expand(List<Element> rows) {
 bool _isSharedCell(Element cell) =>
     int.tryParse(cell.attributes['colspan'] ?? '1') != 1;
 
-final _volumeNumber = RegExp(r'^(?:第\s*)?([0-9]+)(?:\s*[卷冊册])?$');
+final _volumeNumber = RegExp(r'^(?:第\s*)?([0-9]+)(?:\s*[卷巻冊册])?$');
+final _fullWidthNumber = RegExp(r'[０-９－]');
+String _numberText(String value) => value.replaceAllMapped(
+  _fullWidthNumber,
+  (match) => String.fromCharCode(match.group(0)!.codeUnitAt(0) - 0xfee0),
+);
+
 int? _volume(String text) {
-  final match = _volumeNumber.firstMatch(text);
+  final match = _volumeNumber.firstMatch(_numberText(text));
   final number = int.tryParse(match?.group(1) ?? '');
   return number != null && number > 0 ? number : null;
 }
@@ -507,9 +609,11 @@ final _fullChineseDate = RegExp(
 final _fullIsoDate = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
 
 WikipediaVolumeRecord? _parseRecord(String value, int volume, DateTime today) {
+  final normalized = _numberText(value);
   final planned =
-      _plannedPrefix.hasMatch(value) || _plannedSuffix.hasMatch(value);
-  final dateText = value
+      _plannedPrefix.hasMatch(normalized) ||
+      _plannedSuffix.hasMatch(normalized);
+  final dateText = normalized
       .replaceFirst(_plannedPrefix, '')
       .replaceFirst(_plannedSuffix, '');
   if (_noExactDate.hasMatch(dateText) || _bareIsbn.hasMatch(dateText)) {
