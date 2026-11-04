@@ -75,12 +75,14 @@ class NotesGallery extends StatefulWidget {
     this.attachments,
     this.savedViews,
     this.publications,
+    this.syncRevision = 0,
   });
   final LibraryCatalog catalog;
   final AnnotationStore store;
   final NoteAttachments? attachments;
   final SavedNoteViews? savedViews;
   final NotePublicationStore? publications;
+  final int syncRevision;
   final Future<ComicDocument> Function(DocumentId) openDocument;
   final Future<void> Function(LibraryEntry, Annotation) onRead;
   @override
@@ -144,6 +146,12 @@ class NotesGalleryState extends State<NotesGallery> {
   void initState() {
     super.initState();
     _reload(reset: false);
+  }
+
+  @override
+  void didUpdateWidget(covariant NotesGallery oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.syncRevision != widget.syncRevision) _reload(reset: false);
   }
 
   LibraryEntry? get _referenceEntry =>

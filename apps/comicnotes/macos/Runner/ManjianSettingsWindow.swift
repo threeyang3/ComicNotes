@@ -20,6 +20,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
                                 backing: .buffered, defer: false)
   private let scroll = NSScrollView()
   private let errorLabel = NSTextField(wrappingLabelWithString: "")
+  private lazy var errorHeight = errorLabel.heightAnchor.constraint(equalToConstant: 30)
   private var stack = NSStackView()
   private var category = Category.general
   private var snapshot: [String: Any] = [:]
@@ -65,12 +66,16 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       errorLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 28),
       errorLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -28),
       errorLabel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
-      errorLabel.heightAnchor.constraint(equalToConstant: 30),
+      errorHeight,
     ])
   }
 
   func show(_ arguments: [String: Any]) {
     snapshot = arguments
+    if let initial = arguments["initialCategory"] as? String, let selected = Category(rawValue: initial) {
+      category = selected
+      window.toolbar?.selectedItemIdentifier = selected.identifier
+    }
     errorLabel.stringValue = ""
     render()
     if !hasShown { window.center(); hasShown = true }
@@ -123,11 +128,15 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
   private func render() {
     controls.removeAll()
     brightnessLabel = nil
+    let compact = category == .data
+    errorLabel.isHidden = compact
+    errorHeight.constant = compact ? 0 : 30
     stack = NSStackView()
     stack.orientation = .vertical
     stack.alignment = .leading
-    stack.spacing = 22
-    stack.edgeInsets = NSEdgeInsets(top: 24, left: 28, bottom: 24, right: 28)
+    stack.spacing = compact ? 12 : 22
+    stack.edgeInsets = NSEdgeInsets(top: compact ? 18 : 24, left: 28,
+                                    bottom: compact ? 16 : 24, right: 28)
     stack.translatesAutoresizingMaskIntoConstraints = false
     let document = ManjianSettingsDocumentView()
     document.translatesAutoresizingMaskIntoConstraints = false
@@ -167,12 +176,38 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       ])
       explanation("这些设置用于尚未单独设置阅读方式的作品。已有作品的独立偏好会保留。")
     case .data:
-      section("数据与账号", [
-        actionRow("来源账号", detail: "管理网盘登录与连接。", id: "accounts", button: "管理账号…"),
-        actionRow("Bangumi 账号", detail: "读取个人收藏标签和阅读进度。", id: "bangumi", button: "管理连接…"),
-        actionRow("完整资料库", detail: "备份或恢复书库、进度与设置。", id: "backup", button: "备份与恢复…"),
-        actionRow("笔记独立备份", detail: "打开笔记工作区的备份与附件管理。", id: "notes", button: "前往笔记…"),
-      ])
+      let available = snapshot["actions"] as? [String: Bool] ?? [:]
+      var sync: [NSView] = []
+      if available["nutstoreSync"] == true {
+        sync.append(actionRow("坚果云同步", detail: "同步笔记、截图、书库、阅读进度和来源配置。",
+                              id: "nutstoreSync", button: "管理坚果云同步…"))
+      }
+      if available["readingSync"] == true {
+        sync.append(actionRow("iCloud 旧版同步", detail: "从旧版 iCloud Drive 文件夹读取书库和阅读进度。",
+                              id: "readingSync", button: "查看 iCloud 旧记录…"))
+      }
+      if !sync.isEmpty { section("跨设备同步", sync, compact: true) }
+
+      var accounts = [
+        actionRow("来源账号", detail: "连接坚果云、OneDrive、WebDAV 和百度网盘。", id: "accounts", button: "管理网盘账号…"),
+      ]
+      if available["bangumi"] == true {
+        accounts.append(actionRow("Bangumi 账号", detail: "读取个人收藏标签和阅读进度。",
+                                  id: "bangumi", button: "管理 Bangumi…"))
+      }
+      section("账号连接", accounts, compact: true)
+
+      if available["baiduUpload"] == true {
+        section("漫画文件", [
+          actionRow("百度网盘上传", detail: "将本地导入的漫画上传到指定目录，查看上传任务。",
+                    id: "baiduUpload", button: "管理上传…"),
+        ], compact: true)
+      }
+
+      section("备份与恢复", [
+        actionRow("完整资料库", detail: "备份书库、阅读进度、笔记与设置。", id: "backup", button: "备份与恢复…"),
+        actionRow("笔记独立备份", detail: "在笔记工作区备份或恢复笔记，管理附件。", id: "notes", button: "前往笔记…"),
+      ], compact: true)
     }
     applyValues()
     window.contentView?.layoutSubtreeIfNeeded()
@@ -180,11 +215,11 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     scroll.reflectScrolledClipView(scroll.contentView)
   }
 
-  private func section(_ title: String, _ rows: [NSView]) {
+  private func section(_ title: String, _ rows: [NSView], compact: Bool = false) {
     let group = NSStackView()
     group.orientation = .vertical
     group.alignment = .leading
-    group.spacing = 12
+    group.spacing = compact ? 6 : 12
     let heading = NSTextField(labelWithString: title)
     heading.font = .systemFont(ofSize: 13, weight: .semibold)
     group.addArrangedSubview(heading)
@@ -197,8 +232,9 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     let body = NSStackView()
     body.orientation = .vertical
     body.alignment = .leading
-    body.spacing = 16
-    body.edgeInsets = NSEdgeInsets(top: 20, left: 18, bottom: 20, right: 18)
+    body.spacing = compact ? 5 : 16
+    let vertical: CGFloat = compact ? 7 : 20
+    body.edgeInsets = NSEdgeInsets(top: vertical, left: 18, bottom: vertical, right: 18)
     body.translatesAutoresizingMaskIntoConstraints = false
     box.addSubview(body)
     NSLayoutConstraint.activate([
@@ -207,7 +243,14 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       body.topAnchor.constraint(equalTo: box.topAnchor),
       body.bottomAnchor.constraint(equalTo: box.bottomAnchor),
     ])
-    for row in rows {
+    for (index, row) in rows.enumerated() {
+      if compact && index > 0 {
+        let divider = NSBox()
+        divider.boxType = .separator
+        body.addArrangedSubview(divider)
+        divider.widthAnchor.constraint(equalTo: body.widthAnchor, constant: -36).isActive = true
+        divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
+      }
       body.addArrangedSubview(row)
       row.widthAnchor.constraint(equalTo: body.widthAnchor, constant: -36).isActive = true
     }
@@ -275,24 +318,28 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     let text = NSStackView()
     text.orientation = .vertical
     text.alignment = .leading
-    text.spacing = 4
+    text.spacing = 2
     let titleLabel = NSTextField(labelWithString: title)
     titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
     let detailLabel = NSTextField(wrappingLabelWithString: detail)
     detailLabel.font = .systemFont(ofSize: 12)
     detailLabel.textColor = .secondaryLabelColor
+    detailLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     text.addArrangedSubview(titleLabel)
     text.addArrangedSubview(detailLabel)
     let action = NSButton(title: button, target: self, action: #selector(performAction(_:)))
     action.bezelStyle = .rounded
+    action.controlSize = .small
     action.identifier = NSUserInterfaceItemIdentifier(id)
-    action.font = .systemFont(ofSize: 13)
+    action.font = .systemFont(ofSize: 12)
+    action.setContentHuggingPriority(.required, for: .horizontal)
     action.setContentCompressionResistancePriority(.required, for: .horizontal)
     controls["action.\(id)"] = action
-    let row = NSStackView(views: [text, NSView(), action])
+    let row = NSStackView(views: [text, action])
     row.orientation = .horizontal
     row.alignment = .centerY
-    row.spacing = 20
+    row.distribution = .fill
+    row.spacing = 16
     return row
   }
 

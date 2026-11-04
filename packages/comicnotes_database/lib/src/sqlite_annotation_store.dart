@@ -22,6 +22,46 @@ class SqliteAnnotationStore implements AnnotationStore {
   }
 
   final Database _database;
+  void Function()? onChanged;
+
+  Set<AnnotationId> permanentDeletions() => {
+    for (final row in _database.select(
+      'SELECT annotation_id FROM annotation_deletions',
+    ))
+      AnnotationId(row['annotation_id'] as String),
+  };
+
+  Annotation? noteForSync(AnnotationId id) {
+    final rows = _database.select('SELECT * FROM annotations WHERE id = ?', [
+      id.value,
+    ]);
+    return rows.isEmpty ? null : _decode(rows.single);
+  }
+
+  bool _isPermanentlyDeleted(AnnotationId id) => _database.select(
+    'SELECT 1 FROM annotation_deletions WHERE annotation_id = ?',
+    [id.value],
+  ).isNotEmpty;
+
+  /// Compare after the caller finishes preparing any attachment. This keeps
+  /// an in-flight download from overwriting a new edit or a permanent delete.
+  bool saveFromSync(Annotation note, {required Annotation? expected}) {
+    _database.execute('SAVEPOINT annotation_sync_merge');
+    try {
+      final current = noteForSync(note.id);
+      final matches = current == null || expected == null
+          ? current == null && expected == null
+          : jsonEncode(current.toJson()) == jsonEncode(expected.toJson());
+      final changed = matches && !_isPermanentlyDeleted(note.id);
+      if (changed) _save(note);
+      _database.execute('RELEASE SAVEPOINT annotation_sync_merge');
+      return changed;
+    } catch (_) {
+      _database.execute('ROLLBACK TO SAVEPOINT annotation_sync_merge');
+      _database.execute('RELEASE SAVEPOINT annotation_sync_merge');
+      rethrow;
+    }
+  }
 
   @override
   List<Annotation> sourceRepresentatives() => _database
@@ -233,9 +273,13 @@ class SqliteAnnotationStore implements AnnotationStore {
       _database.execute('RELEASE SAVEPOINT annotation_batch');
       rethrow;
     }
+    if (notes.isNotEmpty) onChanged?.call();
   }
 
   void _save(Annotation annotation) {
+    if (_isPermanentlyDeleted(annotation.id)) {
+      throw StateError('该笔记已永久删除');
+    }
     final region = annotation.region;
     _database.execute(
       '''INSERT INTO annotations (
@@ -297,9 +341,21 @@ class SqliteAnnotationStore implements AnnotationStore {
   @override
   void deleteAll(Iterable<Object> annotationIds) {
     final ids = annotationIds.map(asAnnotationId).toSet();
+    if (mergePermanentDeletions(ids) > 0) onChanged?.call();
+  }
+
+  /// A tombstone is final for the ID, including when an older peer first
+  /// publishes the note after this device has received its deletion.
+  int mergePermanentDeletions(Iterable<AnnotationId> ids) {
+    var changed = 0;
     _database.execute('SAVEPOINT annotation_delete_batch');
     try {
       for (final id in ids) {
+        _database.execute(
+          'INSERT OR IGNORE INTO annotation_deletions (annotation_id) VALUES (?)',
+          [id.value],
+        );
+        if (_database.updatedRows > 0) changed++;
         _database.execute(
           'DELETE FROM annotation_tags WHERE annotation_id = ?',
           [id.value],
@@ -307,6 +363,7 @@ class SqliteAnnotationStore implements AnnotationStore {
         _database.execute('DELETE FROM annotations WHERE id = ?', [id.value]);
       }
       _database.execute('RELEASE SAVEPOINT annotation_delete_batch');
+      return changed;
     } catch (_) {
       _database.execute('ROLLBACK TO SAVEPOINT annotation_delete_batch');
       _database.execute('RELEASE SAVEPOINT annotation_delete_batch');

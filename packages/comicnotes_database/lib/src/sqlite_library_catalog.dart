@@ -14,8 +14,29 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
 
   final Database _database;
 
+  /// Used by the optional progress sync to schedule an outbound snapshot.
+  void Function()? onLocalProgressChanged;
+  void Function()? onLocalLibraryChanged;
+
   @override
-  List<LibraryEntry> get entries {
+  List<LibraryEntry> get entries => _readEntries();
+
+  /// Include mirrors when carrying the library to another sync provider.
+  Iterable<LibraryEntry> exportLibraryEntries({bool includeSynced = false}) =>
+      _readEntries(forSync: true, includeSynced: includeSynced);
+
+  List<LibraryEntry> _readEntries({
+    bool forSync = false,
+    bool includeSynced = false,
+  }) {
+    final originLocations = <String, List<String>>{};
+    for (final row in _database.select(
+      'SELECT document_id, location FROM library_import_locations ORDER BY location',
+    )) {
+      originLocations
+          .putIfAbsent(row['document_id'] as String, () => [])
+          .add(row['location'] as String);
+    }
     final rows = _database.select('''
       SELECT s.*, de.label AS document_edition, de.manual AS edition_manual, p.id AS publication_id, p.title AS publication_title,
              p.type AS publication_type, p.number AS publication_number,
@@ -26,96 +47,123 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
              r.kind AS replica_kind, r.availability AS replica_availability,
              r.fingerprint AS replica_fingerprint, r.cached_at AS replica_cached_at,
              r.updated_at AS replica_updated_at, rp.page_id, rp.page_index,
-             rp.completed, rp.updated_at AS progress_updated_at
+             rp.completed, rp.updated_at AS progress_updated_at,
+             synced.document_id IS NOT NULL AND COALESCE(r.availability, '') != 'available' AS is_synced_only,
+             bu.account_key AS baidu_upload_account_key, bu.fsid AS baidu_upload_fsid
       FROM publications p
       JOIN series s ON s.id = p.series_id
       JOIN publication_documents pd ON pd.publication_id = p.id
       JOIN documents d ON d.id = pd.document_id
       LEFT JOIN document_editions de ON de.document_id=d.id
       LEFT JOIN document_replicas r ON r.id = (
-        SELECT r2.id FROM document_replicas r2 WHERE r2.document_id = d.id
+          SELECT r2.id FROM document_replicas r2
+          LEFT JOIN library_baidu_uploads upload ON upload.document_id = r2.document_id
+          WHERE r2.document_id = d.id
         ORDER BY CASE r2.availability WHEN 'available' THEN 0 ELSE 1 END,
+                   CASE WHEN upload.document_id IS NOT NULL
+                   THEN CASE r2.kind WHEN 'managedLocal' THEN 0 WHEN 'local' THEN 1 ELSE 2 END
+                 ELSE 0 END,
                  r2.updated_at DESC LIMIT 1
       )
       LEFT JOIN reading_progress rp ON rp.document_id = d.id
+      LEFT JOIN library_synced_documents synced ON synced.document_id = d.id
+      LEFT JOIN library_baidu_uploads bu ON bu.document_id = d.id
+      ${forSync && !includeSynced ? 'WHERE synced.document_id IS NULL' : ''}
       ORDER BY COALESCE(rp.updated_at, d.created_at) DESC, p.sort_order, p.title COLLATE NOCASE
     ''');
-    return [
-      for (final row in rows)
-        LibraryEntry(
-          edition: row['document_edition'] as String?,
-          editionIsManual: row['edition_manual'] == 1,
-          series: Series(
-            id: SeriesId(row['id'] as String),
-            title: row['title'] as String,
-            sortTitle: row['sort_title'] as String?,
-            originalTitle: row['original_title'] as String?,
-            author: row['author'] as String?,
-            coverUri: _uriOrNull(row['cover_uri'] as String?),
-            description: row['description'] as String?,
-            createdAt: DateTime.parse(row['created_at'] as String),
-            updatedAt: DateTime.parse(row['updated_at'] as String),
-          ),
-          publication: Publication(
-            id: PublicationId(row['publication_id'] as String),
-            seriesId: SeriesId(row['id'] as String),
-            title: row['publication_title'] as String,
-            type: PublicationType.values.byName(
-              row['publication_type'] as String,
-            ),
-            number: row['publication_number'] as int?,
-            sortOrder: row['publication_sort_order'] as int,
-            releaseDate: _dateOrNull(row['release_date'] as String?),
-            coverUri: _uriOrNull(row['publication_cover'] as String?),
-          ),
-          document: Document(
-            id: DocumentId(row['document_id'] as String),
-            format: DocumentFormat.values.byName(row['format'] as String),
-            title: row['document_title'] as String?,
-            pageCount: row['page_count'] as int,
-            preparationError: row['preparation_error'] as String?,
-            expectedRemoteSize: row['expected_remote_size'] as int?,
-            expectedRemoteRevision: row['expected_remote_revision'] as String?,
-            fingerprint: row['fingerprint'] as String?,
-            createdAt: DateTime.parse(row['document_created_at'] as String),
-            updatedAt: DateTime.parse(row['document_updated_at'] as String),
-            pages: _pagesForDocument(row['document_id'] as String),
-          ),
-          documentPages: _pagesForDocument(row['document_id'] as String),
-          replica: row['replica_id'] == null
-              ? null
-              : DocumentReplica(
-                  id: DocumentReplicaId(row['replica_id'] as String),
-                  documentId: DocumentId(row['document_id'] as String),
-                  sourceId: SourceId(row['source_id'] as String),
-                  locator: SourceLocator(row['replica_location'] as String),
-                  kind: DocumentReplicaKind.values.byName(
-                    row['replica_kind'] as String,
-                  ),
-                  availability: DocumentAvailability.values.byName(
-                    row['replica_availability'] as String,
-                  ),
-                  fingerprint: row['replica_fingerprint'] as String?,
-                  cachedAt: _dateOrNull(row['replica_cached_at'] as String?),
-                  updatedAt: DateTime.parse(
-                    row['replica_updated_at'] as String,
-                  ),
-                ),
-          progress: row['page_index'] == null
-              ? null
-              : DocumentProgress(
-                  documentId: DocumentId(row['document_id'] as String),
-                  pageId: row['page_id'] == null
-                      ? null
-                      : PageId(row['page_id'] as String),
-                  pageIndex: row['page_index'] as int,
-                  updatedAt: DateTime.parse(
-                    row['progress_updated_at'] as String,
-                  ),
-                  completed: (row['completed'] as int) == 1,
-                ),
+    return rows.map((row) {
+      final documentId = row['document_id'] as String;
+      final pages = forSync
+          ? const <DocumentPage>[]
+          : _pagesForDocument(documentId);
+      return LibraryEntry(
+        originLocations: List.unmodifiable(
+          originLocations[documentId] ?? const <String>[],
         ),
-    ];
+        isSyncedOnly: row['is_synced_only'] == 1,
+        baiduUpload: row['baidu_upload_account_key'] == null
+            ? null
+            : BaiduUploadedReplica(
+                accountKey: row['baidu_upload_account_key'] as String,
+                fsid: row['baidu_upload_fsid'] as String,
+              ),
+        edition: row['document_edition'] as String?,
+        editionIsManual: row['edition_manual'] == 1,
+        series: Series(
+          id: SeriesId(row['id'] as String),
+          title: row['title'] as String,
+          sortTitle: row['sort_title'] as String?,
+          originalTitle: row['original_title'] as String?,
+          author: row['author'] as String?,
+          coverUri: forSync ? null : _uriOrNull(row['cover_uri'] as String?),
+          description: row['description'] as String?,
+          createdAt: DateTime.parse(row['created_at'] as String),
+          updatedAt: DateTime.parse(row['updated_at'] as String),
+        ),
+        publication: Publication(
+          id: PublicationId(row['publication_id'] as String),
+          seriesId: SeriesId(row['id'] as String),
+          title: row['publication_title'] as String,
+          type: PublicationType.values.byName(
+            row['publication_type'] as String,
+          ),
+          number: row['publication_number'] as int?,
+          sortOrder: row['publication_sort_order'] as int,
+          releaseDate: _dateOrNull(row['release_date'] as String?),
+          coverUri: forSync
+              ? null
+              : _uriOrNull(row['publication_cover'] as String?),
+        ),
+        document: Document(
+          id: DocumentId(documentId),
+          format: DocumentFormat.values.byName(row['format'] as String),
+          title: row['document_title'] as String?,
+          pageCount: row['page_count'] as int,
+          preparationError: forSync
+              ? null
+              : row['preparation_error'] as String?,
+          expectedRemoteSize: forSync
+              ? null
+              : row['expected_remote_size'] as int?,
+          expectedRemoteRevision: forSync
+              ? null
+              : row['expected_remote_revision'] as String?,
+          fingerprint: row['fingerprint'] as String?,
+          createdAt: DateTime.parse(row['document_created_at'] as String),
+          updatedAt: DateTime.parse(row['document_updated_at'] as String),
+          pages: pages,
+        ),
+        documentPages: pages,
+        replica: forSync || row['replica_id'] == null
+            ? null
+            : DocumentReplica(
+                id: DocumentReplicaId(row['replica_id'] as String),
+                documentId: DocumentId(row['document_id'] as String),
+                sourceId: SourceId(row['source_id'] as String),
+                locator: SourceLocator(row['replica_location'] as String),
+                kind: DocumentReplicaKind.values.byName(
+                  row['replica_kind'] as String,
+                ),
+                availability: DocumentAvailability.values.byName(
+                  row['replica_availability'] as String,
+                ),
+                fingerprint: row['replica_fingerprint'] as String?,
+                cachedAt: _dateOrNull(row['replica_cached_at'] as String?),
+                updatedAt: DateTime.parse(row['replica_updated_at'] as String),
+              ),
+        progress: forSync || row['page_index'] == null
+            ? null
+            : DocumentProgress(
+                documentId: DocumentId(row['document_id'] as String),
+                pageId: row['page_id'] == null
+                    ? null
+                    : PageId(row['page_id'] as String),
+                pageIndex: row['page_index'] as int,
+                updatedAt: DateTime.parse(row['progress_updated_at'] as String),
+                completed: (row['completed'] as int) == 1,
+              ),
+      );
+    }).toList();
   }
 
   @override
@@ -139,6 +187,7 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
     required void Function() beforeCommit,
   }) {
     data.validate();
+    late final LibraryEntry entry;
     _database.execute('BEGIN IMMEDIATE');
     try {
       final existing = findRemote(data.replica.sourceId, data.replica.locator);
@@ -160,21 +209,23 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
                 .firstOrNull
                 ?.series;
       if (series == null) throw const RemoteImportException('seriesMissing');
-      final entry = data.entry(series);
+      entry = data.entry(series);
       _writeEntry(entry, existingSeries: data.seriesId != null);
       beforeCommit();
       _database.execute('COMMIT');
-      return RemoteImportResult(entry, created: true);
     } catch (_) {
       _database.execute('ROLLBACK');
       rethrow;
     }
+    onLocalLibraryChanged?.call();
+    return RemoteImportResult(entry, created: true);
   }
 
   @override
   void completePreparation(Document document, List<DocumentPage> pages) {
     if (document.pageCount < 1 || pages.length != document.pageCount)
       throw const RemoteImportException('invalidImport');
+    var changed = false;
     _database.execute('BEGIN IMMEDIATE');
     try {
       final pending = _database.select(
@@ -182,6 +233,7 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
         [document.id.value],
       );
       if (pending.isNotEmpty) {
+        changed = true;
         _replaceDocumentPages(document.id, pages);
         _database.execute(
           'UPDATE documents SET page_count=?, fingerprint=?, preparation_error=NULL, expected_remote_size=NULL, expected_remote_revision=NULL, updated_at=? WHERE id=?',
@@ -202,6 +254,7 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
       _database.execute('ROLLBACK');
       rethrow;
     }
+    if (changed) onLocalLibraryChanged?.call();
   }
 
   @override
@@ -538,11 +591,498 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
       _database.execute('ROLLBACK');
       rethrow;
     }
+    onLocalLibraryChanged?.call();
+  }
+
+  Iterable<DocumentId> exportLibraryDeletions() => [
+    for (final row in _database.select(
+      'SELECT document_id FROM library_deleted_documents ORDER BY document_id',
+    ))
+      DocumentId(row['document_id'] as String),
+  ];
+
+  void permanentlyDeleteLibraryDocument(DocumentId id) {
+    if (mergeLibraryDeletions([id]) > 0) onLocalLibraryChanged?.call();
+  }
+
+  /// Publish a verified upload on the existing book. A queued upload can
+  /// finish after its book was removed, so require active library membership.
+  bool recordBaiduUpload(DocumentId id, BaiduUploadedReplica link) {
+    if (!link.isValid) return false;
+    _database.execute('BEGIN IMMEDIATE');
+    var inserted = false;
+    var recorded = false;
+    try {
+      final row = _database
+          .select(
+            '''SELECT d.format, d.fingerprint, d.page_count
+            FROM documents d WHERE d.id=?
+            AND EXISTS (SELECT 1 FROM publication_documents pd WHERE pd.document_id=d.id)''',
+            [id.value],
+          )
+          .firstOrNull;
+      if (row != null &&
+          canSyncReadingProgress((
+            format: row['format'] as String,
+            fingerprint: row['fingerprint'] as String? ?? '',
+            pageCount: row['page_count'] as int,
+          ))) {
+        inserted = _insertBaiduUpload(id, link);
+        recorded =
+            inserted ||
+            _database
+                .select(
+                  '''SELECT 1 FROM library_baidu_uploads
+              WHERE document_id=? AND account_key=? AND fsid=?''',
+                  [id.value, link.accountKey, link.fsid],
+                )
+                .isNotEmpty;
+      }
+      _database.execute('COMMIT');
+    } catch (_) {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
+    if (inserted) onLocalLibraryChanged?.call();
+    return recorded;
+  }
+
+  bool _insertBaiduUpload(DocumentId id, BaiduUploadedReplica link) {
+    if (!link.isValid) return false;
+    _database.execute(
+      'INSERT OR IGNORE INTO library_baidu_uploads VALUES (?, ?, ?)',
+      [id.value, link.accountKey, link.fsid],
+    );
+    return _database.updatedRows > 0;
+  }
+
+  static const _baiduUploadReplicaPrefix = 'baidu-upload-';
+
+  /// Build local replica registrations using this device's connected accounts.
+  /// A snapshot carries no usable credential or device-specific source ID.
+  int reconcileBaiduUploads(Map<String, SourceId> connectedAccounts) {
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      final wanted = <String, DocumentReplica>{};
+      for (final row in _database.select('''
+        SELECT bu.*, d.fingerprint FROM library_baidu_uploads bu
+        JOIN documents d ON d.id=bu.document_id
+        WHERE EXISTS (SELECT 1 FROM publication_documents pd WHERE pd.document_id=d.id)
+      ''')) {
+        final accountKey = row['account_key'] as String;
+        final source = connectedAccounts[accountKey];
+        final link = BaiduUploadedReplica(
+          accountKey: accountKey,
+          fsid: row['fsid'] as String,
+        );
+        if (source == null || !link.isValid) continue;
+        final documentId = row['document_id'] as String;
+        final id = '$_baiduUploadReplicaPrefix$documentId';
+        wanted[id] = DocumentReplica(
+          id: DocumentReplicaId(id),
+          documentId: DocumentId(documentId),
+          sourceId: source,
+          locator: SourceLocator('file:${link.fsid}'),
+          kind: DocumentReplicaKind.remote,
+          fingerprint: row['fingerprint'] as String?,
+        );
+      }
+      var changed = 0;
+      for (final row in _database.select(
+        'SELECT * FROM document_replicas WHERE id GLOB ?',
+        ['$_baiduUploadReplicaPrefix*'],
+      )) {
+        final id = row['id'] as String;
+        final replica = wanted[id];
+        if (replica != null &&
+            replica.sourceId.value == row['source_id'] &&
+            replica.location == row['location']) {
+          wanted.remove(id);
+        } else {
+          _database.execute('DELETE FROM document_replicas WHERE id=?', [id]);
+          changed++;
+        }
+      }
+      for (final replica in wanted.values) {
+        final existing = _database.select(
+          'SELECT 1 FROM document_replicas WHERE source_id=? AND location=?',
+          [replica.sourceId.value, replica.location],
+        );
+        // A manually registered copy already owns this locator. Do not replace
+        // its identity or create a second entry for one file.
+        if (existing.isNotEmpty) continue;
+        _writeReplica(replica);
+        changed++;
+      }
+      _database.execute('COMMIT');
+      return changed;
+    } catch (_) {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  /// Remove library membership and remember every known identity for this
+  /// record. The document and its pages stay available for existing notes.
+  int mergeLibraryDeletions(Iterable<DocumentId> ids) {
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      var changed = 0;
+      for (final id in ids) {
+        if (_libraryRecordDeleted(id)) continue;
+        final related = _database.select(
+          '''WITH RECURSIVE related(id) AS (
+            VALUES (?)
+            UNION
+            SELECT CASE WHEN a.peer_document_id=r.id THEN a.document_id ELSE a.peer_document_id END
+            FROM library_synced_aliases a JOIN related r
+            ON a.peer_document_id=r.id OR a.document_id=r.id
+          ) SELECT id FROM related''',
+          [id.value],
+        );
+        for (final row in related) {
+          final value = row['id'] as String;
+          _database.execute(
+            'INSERT OR IGNORE INTO library_deleted_documents VALUES (?)',
+            [value],
+          );
+          if (_database.updatedRows == 0) continue;
+          changed++;
+          _database.execute(
+            'DELETE FROM publication_documents WHERE document_id=?',
+            [value],
+          );
+          _database.execute(
+            'DELETE FROM library_import_locations WHERE document_id=?',
+            [value],
+          );
+          _database.execute(
+            'DELETE FROM library_baidu_uploads WHERE document_id=?',
+            [value],
+          );
+          // Free the provider's unique source/location for an explicit
+          // reimport. Managed and original files are never touched here.
+          _database.execute(
+            "DELETE FROM document_replicas WHERE document_id=? AND kind='remote'",
+            [value],
+          );
+        }
+      }
+      _database.execute('COMMIT');
+      return changed;
+    } catch (_) {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  bool _libraryRecordDeleted(DocumentId id) => _database.select(
+    'SELECT 1 FROM library_deleted_documents WHERE document_id=?',
+    [id.value],
+  ).isNotEmpty;
+
+  /// Materialize records without granting file access. Imports already owned
+  /// by this device keep their metadata and replicas.
+  int mergeLibraryEntries(Iterable<LibraryEntry> incoming) {
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      var changed = 0;
+      for (final entry in incoming) {
+        final document = entry.document;
+        if (document.pageCount < 0 || _libraryRecordDeleted(document.id))
+          continue;
+        final exact = _database
+            .select(
+              '''SELECT d.*, synced.document_id IS NOT NULL AS synced
+          FROM documents d LEFT JOIN library_synced_documents synced
+          ON synced.document_id = d.id WHERE d.id = ?''',
+              [document.id.value],
+            )
+            .firstOrNull;
+        if (exact != null) {
+          if (!_compatibleSyncDocument(exact, document)) continue;
+          var enriched = false;
+          if (exact['synced'] == 1 &&
+              (exact['page_count'] == 0 && document.pageCount > 0 ||
+                  exact['fingerprint'] == null &&
+                      document.fingerprint != null)) {
+            _database.execute(
+              'UPDATE documents SET page_count = MAX(page_count, ?), fingerprint = COALESCE(fingerprint, ?), updated_at = ? WHERE id = ?',
+              [
+                document.pageCount,
+                document.fingerprint,
+                document.updatedAt.toUtc().toIso8601String(),
+                document.id.value,
+              ],
+            );
+            enriched = true;
+          }
+          final linked = _mergeBaiduUpload(document.id, entry);
+          if (_recordOrigins(document.id, entry.originLocations) ||
+              enriched ||
+              linked) {
+            changed++;
+          }
+          continue;
+        }
+        final equivalent = _equivalentLibraryDocument(document);
+        if (equivalent != null) {
+          _database.execute(
+            'INSERT OR IGNORE INTO library_synced_aliases VALUES (?, ?)',
+            [document.id.value, equivalent.value],
+          );
+          final linked = _mergeBaiduUpload(equivalent, entry);
+          if (_recordOrigins(equivalent, entry.originLocations) || linked) {
+            changed++;
+          }
+          continue;
+        }
+        _insertSyncedEntry(entry);
+        _mergeBaiduUpload(document.id, entry);
+        changed++;
+      }
+      _database.execute('COMMIT');
+      return changed;
+    } catch (_) {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  bool _mergeBaiduUpload(DocumentId id, LibraryEntry entry) {
+    final link = entry.baiduUpload;
+    return link != null &&
+        _canMatchDocument(entry.document) &&
+        _insertBaiduUpload(id, link);
+  }
+
+  static bool _compatibleSyncDocument(Row known, Document incoming) =>
+      known['format'] == incoming.format.name &&
+      (known['fingerprint'] == null ||
+          incoming.fingerprint == null ||
+          known['fingerprint'] == incoming.fingerprint) &&
+      (known['page_count'] == 0 ||
+          incoming.pageCount == 0 ||
+          known['page_count'] == incoming.pageCount);
+
+  DocumentId? _equivalentLibraryDocument(Document document) {
+    if (!_canMatchDocument(document)) return null;
+    final alias = _database
+        .select(
+          '''SELECT d.id FROM library_synced_aliases a JOIN documents d ON d.id=a.document_id
+      WHERE a.peer_document_id=? AND d.format=? AND d.fingerprint=? AND d.page_count=?''',
+          [
+            document.id.value,
+            document.format.name,
+            document.fingerprint,
+            document.pageCount,
+          ],
+        )
+        .firstOrNull;
+    if (alias != null) return DocumentId(alias['id'] as String);
+    final candidates = _database.select(
+      '''SELECT d.id FROM documents d WHERE format=? AND fingerprint=? AND page_count=?
+      AND EXISTS (SELECT 1 FROM publication_documents pd WHERE pd.document_id=d.id)
+      LIMIT 2''',
+      [document.format.name, document.fingerprint, document.pageCount],
+    );
+    return candidates.length == 1
+        ? DocumentId(candidates.single['id'] as String)
+        : null;
+  }
+
+  static bool _canMatchDocument(Document document) =>
+      document.fingerprint != null &&
+      canSyncReadingProgress((
+        format: document.format.name,
+        fingerprint: document.fingerprint!,
+        pageCount: document.pageCount,
+      ));
+
+  void _insertSyncedEntry(LibraryEntry entry) {
+    final series = entry.series;
+    final publication = entry.publication;
+    final document = entry.document;
+    final created = series.createdAt.toUtc().toIso8601String();
+    final knownSeries = _database.select(
+      'SELECT created_at FROM series WHERE id=?',
+      [series.id.value],
+    ).firstOrNull;
+    // Existing rows win. The creation time distinguishes legacy series IDs
+    // that were assigned independently and happen to have the same value.
+    final seriesId = knownSeries == null || knownSeries['created_at'] == created
+        ? series.id.value
+        : _mirrorId('series', [series.id.value, created]);
+    _database.execute(
+      '''INSERT OR IGNORE INTO series
+      (id, title, sort_title, original_title, author, description, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
+      [
+        seriesId,
+        series.title,
+        series.sortTitle,
+        series.originalTitle,
+        series.author,
+        series.description,
+        created,
+        series.updatedAt.toUtc().toIso8601String(),
+      ],
+    );
+    final knownPublication = _database.select(
+      'SELECT series_id FROM publications WHERE id=?',
+      [publication.id.value],
+    ).firstOrNull;
+    final publicationId =
+        knownPublication == null || knownPublication['series_id'] == seriesId
+        ? publication.id.value
+        : _mirrorId('publication', [publication.id.value, seriesId]);
+    _database.execute(
+      '''INSERT OR IGNORE INTO publications
+      (id, series_id, type, title, sort_order, number, release_date)
+      VALUES (?, ?, ?, ?, ?, ?, ?)''',
+      [
+        publicationId,
+        seriesId,
+        publication.type.name,
+        publication.title,
+        publication.sortOrder,
+        publication.number,
+        publication.releaseDate?.toUtc().toIso8601String(),
+      ],
+    );
+    _database.execute(
+      '''INSERT INTO documents (id, format, title, page_count, fingerprint, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)''',
+      [
+        document.id.value,
+        document.format.name,
+        document.title ?? publication.title,
+        document.pageCount,
+        document.fingerprint,
+        document.createdAt.toUtc().toIso8601String(),
+        document.updatedAt.toUtc().toIso8601String(),
+      ],
+    );
+    _database.execute('INSERT INTO publication_documents VALUES (?, ?, 0)', [
+      publicationId,
+      document.id.value,
+    ]);
+    _database.execute('INSERT INTO library_synced_documents VALUES (?)', [
+      document.id.value,
+    ]);
+    if (entry.edition != null || entry.editionIsManual) {
+      saveDocumentEdition(
+        document.id,
+        entry.edition,
+        manual: entry.editionIsManual,
+      );
+    }
+    _recordOrigins(document.id, entry.originLocations);
+  }
+
+  static String _mirrorId(String type, List<String> parts) =>
+      'sync-$type-${base64Url.encode(utf8.encode(jsonEncode(parts)))}';
+
+  bool _recordOrigins(DocumentId documentId, Iterable<String> locations) {
+    var changed = false;
+    for (final location in locations) {
+      if (location.isEmpty || location.contains('\u0000')) continue;
+      _database.execute(
+        'INSERT OR IGNORE INTO library_import_locations VALUES (?, ?)',
+        [documentId.value, location],
+      );
+      changed |= _database.updatedRows > 0;
+    }
+    return changed;
+  }
+
+  /// Attach a locally selected, verified edition to an existing record. Use
+  /// [target] when relinking a specific book, including a detached local import.
+  DocumentId? attachSyncedLocalFile(
+    LibraryEntry imported, {
+    DocumentId? target,
+  }) {
+    final document = imported.document;
+    final replica = imported.replica;
+    final pages = imported.documentPages.isEmpty
+        ? document.pages
+        : imported.documentPages;
+    if (replica == null ||
+        replica.sourceId != const SourceId('local') ||
+        replica.kind == DocumentReplicaKind.remote ||
+        replica.availability != DocumentAvailability.available ||
+        replica.documentId != document.id ||
+        pages.length != document.pageCount ||
+        !_canMatchDocument(document)) {
+      return null;
+    }
+
+    late final DocumentId id;
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      final candidates = _database.select(
+        '''SELECT d.id FROM documents d WHERE d.format=? AND d.fingerprint=? AND d.page_count=?
+        AND EXISTS (SELECT 1 FROM publication_documents pd WHERE pd.document_id=d.id)
+        ${target == null ? 'AND EXISTS (SELECT 1 FROM library_synced_documents s WHERE s.document_id=d.id)' : 'AND d.id=?'}
+        LIMIT 2''',
+        [
+          document.format.name,
+          document.fingerprint,
+          document.pageCount,
+          if (target != null) target.value,
+        ],
+      );
+      if (candidates.length != 1) {
+        _database.execute('COMMIT');
+        return null;
+      }
+      id = DocumentId(candidates.single['id'] as String);
+      if (_pagesForDocument(id.value).isEmpty) {
+        _replaceDocumentPages(id, pages);
+        _database.execute(
+          '''UPDATE reading_progress SET page_id = (
+            SELECT dp.page_id FROM document_pages dp
+            WHERE dp.document_id=reading_progress.document_id AND dp.page_index=reading_progress.page_index
+          ) WHERE document_id=? AND page_id IS NULL''',
+          [id.value],
+        );
+      }
+      _writeReplica(
+        DocumentReplica(
+          id: DocumentReplicaId(generateUuidV4()),
+          documentId: id,
+          sourceId: replica.sourceId,
+          locator: replica.locator,
+          kind: replica.kind,
+          fingerprint: document.fingerprint,
+          updatedAt: replica.updatedAt,
+        ),
+      );
+      _recordOrigins(
+        id,
+        imported.originLocations.isEmpty
+            ? [replica.location]
+            : imported.originLocations,
+      );
+      _database.execute(
+        'DELETE FROM library_synced_documents WHERE document_id=?',
+        [id.value],
+      );
+      _database.execute('COMMIT');
+    } catch (_) {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
+    onLocalLibraryChanged?.call();
+    return id;
   }
 
   void _writeEntry(LibraryEntry entry, {bool existingSeries = false}) {
     final publication = entry.publication;
     final document = entry.document;
+    if (_libraryRecordDeleted(document.id)) {
+      throw StateError('A deleted library identity cannot be reused');
+    }
     if (document.pageCount < 0 ||
         (document.pageCount == 0 &&
             entry.replica?.kind != DocumentReplicaKind.remote)) {
@@ -621,29 +1161,43 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
       _replaceDocumentPages(DocumentId(documentId), pages);
     }
     if (entry.replica case final replica?) {
-      _database.execute(
-        '''INSERT INTO document_replicas
-          (id, document_id, source_id, location, kind, availability, fingerprint, cached_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(id) DO UPDATE SET location=excluded.location, availability=excluded.availability, updated_at=excluded.updated_at''',
-        [
-          replica.id.value,
-          documentId,
-          replica.sourceId.value,
-          replica.location,
-          replica.kind.name,
-          replica.availability.name,
-          replica.fingerprint,
-          replica.cachedAt?.toUtc().toIso8601String(),
-          replica.updatedAt.toUtc().toIso8601String(),
-        ],
-      );
+      _writeReplica(replica, documentId: document.id);
+      if (entry.originLocations.isEmpty &&
+          !replica.id.value.startsWith('offline-')) {
+        _recordOrigins(document.id, [replica.location]);
+      }
     }
+    _recordOrigins(document.id, entry.originLocations);
     if (entry.progress case final progress?) updateProgress(progress);
+  }
+
+  void _writeReplica(DocumentReplica replica, {DocumentId? documentId}) {
+    _database.execute(
+      '''INSERT INTO document_replicas
+        (id, document_id, source_id, location, kind, availability, fingerprint, cached_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET location=excluded.location, availability=excluded.availability, updated_at=excluded.updated_at''',
+      [
+        replica.id.value,
+        (documentId ?? replica.documentId).value,
+        replica.sourceId.value,
+        replica.location,
+        replica.kind.name,
+        replica.availability.name,
+        replica.fingerprint,
+        replica.cachedAt?.toUtc().toIso8601String(),
+        replica.updatedAt.toUtc().toIso8601String(),
+      ],
+    );
   }
 
   @override
   void updateProgress(DocumentProgress progress) {
+    _writeProgress(progress);
+    onLocalProgressChanged?.call();
+  }
+
+  void _writeProgress(DocumentProgress progress) {
     _database.execute(
       '''INSERT INTO reading_progress (document_id, page_id, page_index, updated_at, completed)
       VALUES (?, ?, ?, ?, ?)
@@ -657,6 +1211,92 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
         progress.completed ? 1 : 0,
       ],
     );
+  }
+
+  /// Uses the stored content signature and page count, independent of each
+  /// installation's document IDs and the paths used to import a comic.
+  Map<ProgressSyncIdentity, ProgressSyncValue> exportReadingProgress() {
+    return {
+      for (final entry in _progressSyncRows().entries)
+        if (entry.value case {
+          'page_index': final int index,
+          'completed': final int completed,
+          'updated_at': final String time,
+        })
+          if (index >= 0 && index < entry.key.pageCount)
+            entry.key: (
+              pageIndex: index,
+              completed: completed == 1,
+              updatedAt: DateTime.parse(time),
+            ),
+    };
+  }
+
+  int mergeReadingProgress(
+    Map<ProgressSyncIdentity, ProgressSyncValue> incoming,
+  ) {
+    if (incoming.isEmpty) return 0;
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      var changed = 0;
+      for (final entry in _progressSyncRows().entries) {
+        final value = incoming[entry.key];
+        if (value == null ||
+            value.pageIndex < 0 ||
+            value.pageIndex >= entry.key.pageCount) {
+          continue;
+        }
+        final current = _dateOrNull(entry.value['updated_at'] as String?);
+        if (current != null && !value.updatedAt.isAfter(current)) continue;
+        final id = entry.value['id'] as String;
+        final pages = _database.select(
+          'SELECT page_id FROM document_pages WHERE document_id=? AND page_index=?',
+          [id, value.pageIndex],
+        );
+        _writeProgress(
+          DocumentProgress(
+            documentId: DocumentId(id),
+            pageId: pages.isEmpty
+                ? null
+                : PageId(pages.single['page_id'] as String),
+            pageIndex: value.pageIndex,
+            updatedAt: value.updatedAt,
+            completed: value.completed,
+          ),
+        );
+        changed++;
+      }
+      _database.execute('COMMIT');
+      return changed;
+    } catch (_) {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  Map<ProgressSyncIdentity, Row> _progressSyncRows() {
+    final unique = <ProgressSyncIdentity, Row>{};
+    final duplicates = <ProgressSyncIdentity>{};
+    for (final row in _database.select('''
+      SELECT d.id, d.format, d.fingerprint, d.page_count,
+             rp.page_index, rp.completed, rp.updated_at
+      FROM documents d LEFT JOIN reading_progress rp ON rp.document_id=d.id
+      WHERE d.page_count > 0 AND d.fingerprint IS NOT NULL
+        AND EXISTS (SELECT 1 FROM publication_documents pd WHERE pd.document_id=d.id)
+    ''')) {
+      final key = (
+        format: row['format'] as String,
+        fingerprint: row['fingerprint'] as String,
+        pageCount: row['page_count'] as int,
+      );
+      if (!canSyncReadingProgress(key)) continue;
+      if (unique.containsKey(key)) duplicates.add(key);
+      unique[key] = row;
+    }
+    for (final key in duplicates) {
+      unique.remove(key);
+    }
+    return unique;
   }
 
   void close() => _database.dispose();
@@ -684,4 +1324,33 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
         ),
       ),
   ];
+}
+
+typedef ProgressSyncIdentity = ({
+  String format,
+  String fingerprint,
+  int pageCount,
+});
+typedef ProgressSyncValue = ({
+  int pageIndex,
+  bool completed,
+  DateTime updatedAt,
+});
+
+final _sha256Hex = RegExp(r'^[a-f0-9]{64}$');
+
+bool canSyncReadingProgress(ProgressSyncIdentity identity) {
+  if (identity.pageCount <= 0) return false;
+  final prefix = switch (identity.format) {
+    'cbz' => '',
+    'epub' => 'epub-v1:',
+    'mobi' => 'mobi-sha256:',
+    'pdf' => 'pdf-sha256:',
+    _ => null,
+  };
+  // Sampled remote PDF fingerprints cannot establish that the middle pages
+  // agree. A full-file fingerprint or ordered archive page signature can.
+  return prefix != null &&
+      identity.fingerprint.startsWith(prefix) &&
+      _sha256Hex.hasMatch(identity.fingerprint.substring(prefix.length));
 }

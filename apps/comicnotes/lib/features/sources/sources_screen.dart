@@ -16,12 +16,12 @@ class SourcesScreen extends StatefulWidget {
   const SourcesScreen({
     super.key,
     required this.controller,
-    required this.onAccounts,
+    this.onSettings,
     required this.onShow,
     this.onOpenSeries,
   });
   final SourcesController controller;
-  final VoidCallback? onAccounts;
+  final VoidCallback? onSettings;
   final ValueChanged<LibraryEntry> onShow;
   final ValueChanged<String>? onOpenSeries;
   @override
@@ -42,14 +42,15 @@ class _SourcesScreenState extends State<SourcesScreen> {
   }
 
   List<SourceEntry> get _visible => model.entries
-      .where((entry) => entry.name.toLowerCase().contains(_query.toLowerCase()))
+      .where(
+        (entry) =>
+            (entry.kind == SourceEntryKind.directory || _selectable(entry)) &&
+            entry.name.toLowerCase().contains(_query.toLowerCase()),
+      )
       .toList();
   bool _selectable(SourceEntry entry) =>
       entry.kind == SourceEntryKind.file &&
-      RegExp(
-        r'\.(cbz|epub|mobi|pdf)$',
-        caseSensitive: false,
-      ).hasMatch(entry.name);
+      remoteDocumentFormat(entry.name) != null;
 
   Future<_AddDraft?> _showRemoteDraft(_AddRemoteDialog dialog) async {
     if (!CNNativeForms.available) {
@@ -253,6 +254,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
                 ),
                 if (model.discovery != null)
                   CNGlass(
+                    background: false,
                     child: PopupMenuButton<String>(
                       tooltip: '漫画目录',
                       icon: const Icon(
@@ -272,6 +274,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
                         ),
                       ],
                       onSelected: (action) {
+                        if (!context.mounted) return;
                         final discovery = model.discovery!;
                         String? root;
                         if (action == 'add' &&
@@ -298,11 +301,6 @@ class _SourcesScreenState extends State<SourcesScreen> {
                     ),
                   ),
                 IconButton(
-                  tooltip: '来源账号',
-                  onPressed: widget.onAccounts,
-                  icon: const Icon(CupertinoIcons.person_crop_circle, size: 20),
-                ),
-                IconButton(
                   tooltip: '刷新目录',
                   onPressed: model.selected == null || model.adding
                       ? null
@@ -323,6 +321,9 @@ class _SourcesScreenState extends State<SourcesScreen> {
                     for (final source in model.sources)
                       TextButton.icon(
                         style: TextButton.styleFrom(
+                          backgroundColor: source.id == model.selected
+                              ? palette.hover
+                              : null,
                           foregroundColor: palette.textPrimary,
                           textStyle: const TextStyle(fontSize: 13),
                           padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -333,7 +334,13 @@ class _SourcesScreenState extends State<SourcesScreen> {
                           color: palette.accent,
                         ),
                         label: Text(
-                          '${source.name} · ${model.available(source.id) ? '可浏览' : source.status}',
+                          [
+                            source.name,
+                            if (source.providerLabel case final provider?
+                                when provider != source.name)
+                              provider,
+                            model.available(source.id) ? '可浏览' : source.status,
+                          ].join(' · '),
                         ),
                         onPressed: model.adding
                             ? null
@@ -417,7 +424,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 child: Text(
-                  model.restoring ? '正在恢复来源，请稍候…' : '尚无来源，请打开账号管理连接。',
+                  model.restoring ? '正在恢复来源，请稍候…' : '在设置中连接网盘账号后即可浏览漫画。',
                 ),
               ),
             const SizedBox(height: 12),
@@ -573,23 +580,34 @@ class _SourcesScreenState extends State<SourcesScreen> {
                   title: '空目录',
                   description: '此目录中没有文件。',
                 ),
-                DirectoryState.idle => const CNEmptyState(
-                  title: '选择一个来源',
-                  description: '连接网盘，浏览并添加你的漫画。',
+                DirectoryState.idle => CNEmptyState(
+                  title: model.sources.isEmpty ? '尚无网盘来源' : '选择一个来源',
+                  description: '浏览并添加网盘中的漫画。',
+                  primaryAction:
+                      model.sources.isEmpty &&
+                          !model.restoring &&
+                          widget.onSettings != null
+                      ? FilledButton(
+                          onPressed: widget.onSettings,
+                          child: const Text('打开数据与账号设置'),
+                        )
+                      : null,
                 ),
                 DirectoryState.error => Center(
                   child: TextButton(
                     onPressed: model.selected == null
-                        ? widget.onAccounts
+                        ? widget.onSettings
                         : model.refresh,
-                    child: const Text('重试 / 检查账号'),
+                    child: Text(model.selected == null ? '打开数据与账号设置' : '重试'),
                   ),
                 ),
                 DirectoryState.ready =>
                   visible.isEmpty
-                      ? const CNEmptyState(
-                          title: '没有匹配的文件',
-                          description: '试试其他名称，搜索仅限当前目录。',
+                      ? CNEmptyState(
+                          title: _query.isEmpty ? '此目录没有漫画' : '没有匹配的文件',
+                          description: _query.isEmpty
+                              ? '可以返回上一级浏览其他文件夹。'
+                              : '试试其他名称，搜索仅限当前目录。',
                         )
                       : ListView.builder(
                           padding: const EdgeInsets.symmetric(vertical: 4),

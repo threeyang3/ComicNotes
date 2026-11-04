@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import 'document_edition_editor.dart';
+import 'library_file_locations.dart';
 import 'library_resource_link_menu.dart';
 import 'shelf_grid.dart';
 import 'volume_display_name.dart';
@@ -23,6 +24,7 @@ class SingleBookView extends StatelessWidget {
     this.imported = const {},
     this.onRemoveDownload,
     this.onRemoveLocal,
+    this.onPermanentlyDelete,
     this.wantToRead = const {},
     this.onToggleWantToRead,
   });
@@ -33,6 +35,7 @@ class SingleBookView extends StatelessWidget {
   final ValueChanged<LibraryEntry> onRead, onShelves, onDetails;
   final Set<DocumentId> downloaded, imported;
   final ValueChanged<LibraryEntry>? onRemoveDownload, onRemoveLocal;
+  final ValueChanged<LibraryEntry>? onPermanentlyDelete;
   final Set<SeriesId> wantToRead;
   final ValueChanged<LibraryEntry>? onToggleWantToRead;
 
@@ -42,6 +45,7 @@ class SingleBookView extends StatelessWidget {
       final entry = entries[index];
       final edition = fileEdition(entry);
       final title = volumeDisplayName(entry, includeSeries: true);
+      final unavailable = hasUnavailableLibraryFile(entry);
       final status = entry.progress == null
           ? '未读'
           : entry.progress!.completed
@@ -53,6 +57,7 @@ class SingleBookView extends StatelessWidget {
         status,
         if (downloaded.contains(entry.document.id)) '已下载',
         if (imported.contains(entry.document.id)) '本地导入',
+        if (unavailable) '暂不可读',
       ].join(' · ');
       final cover = ComicCover(
         document: entry.document,
@@ -66,7 +71,10 @@ class SingleBookView extends StatelessWidget {
           padding: EdgeInsets.zero,
           icon: const Icon(CupertinoIcons.ellipsis, size: 16),
           itemBuilder: (_) => [
-            const PopupMenuItem(value: 'read', child: Text('打开阅读')),
+            PopupMenuItem(
+              value: 'read',
+              child: Text(unavailable ? '查看原始位置' : '打开阅读'),
+            ),
             if (onToggleWantToRead != null)
               PopupMenuItem(
                 value: 'wantToRead',
@@ -90,10 +98,20 @@ class SingleBookView extends StatelessWidget {
                 onRemoveDownload != null)
               const PopupMenuItem(
                 value: 'removeDownload',
-                child: Text('删除下载…'),
+                child: Text('移除下载…'),
               ),
             if (imported.contains(entry.document.id) && onRemoveLocal != null)
               const PopupMenuItem(value: 'removeLocal', child: Text('删除本地文件…')),
+            if (onPermanentlyDelete != null) ...[
+              const PopupMenuDivider(),
+              PopupMenuItem(
+                value: 'permanentlyDelete',
+                child: Text(
+                  '永久删除书库记录…',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            ],
           ],
           onSelected: (value) {
             if (value == 'read') onRead(entry);
@@ -109,6 +127,7 @@ class SingleBookView extends StatelessWidget {
             }
             if (value == 'removeDownload') onRemoveDownload?.call(entry);
             if (value == 'removeLocal') onRemoveLocal?.call(entry);
+            if (value == 'permanentlyDelete') onPermanentlyDelete?.call(entry);
           },
         ),
       );
@@ -117,7 +136,13 @@ class SingleBookView extends StatelessWidget {
           key: ValueKey(entry.document.id),
           leading: SizedBox(width: 40, height: 60, child: cover),
           title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(subtitle),
+          subtitle: Text(
+            unavailable && entry.originLocations.isNotEmpty
+                ? '$subtitle\n${entry.originLocations.first}'
+                : subtitle,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
           trailing: menu,
           onTap: () => onRead(entry),
         );

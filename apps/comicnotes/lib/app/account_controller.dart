@@ -7,6 +7,7 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import '../features/accounts/account_model.dart';
+import '../features/accounts/cloud_accounts.dart';
 import '../platform/personal_baidu_configuration.dart';
 
 /// Returns null without touching environment in Profile/Release.
@@ -92,6 +93,13 @@ class AccountController extends AccountModel {
       credentials: credentials,
       registry: registry,
       factory: (record, bundle, session, save, repair) {
+        if (record.provider != 'baidu') {
+          return CloudAccounts.runtime(record, bundle, session, save, () async {
+            await repair();
+            if (session.active) registry.unregister(record.id);
+            cloud.runtimeChanged();
+          });
+        }
         final configured = _exchange;
         final transport = HttpBaiduHttpTransport();
         final provider = RefreshingBaiduCredentialProvider(
@@ -118,8 +126,10 @@ class AccountController extends AccountModel {
         });
       },
     );
+    cloud = CloudAccounts(accounts);
   }
   late final SourceAccounts accounts;
+  late final CloudAccounts cloud;
   late final HttpBaiduHttpTransport _authTransport;
   late BaiduTokenExchange? _exchange;
   BaiduAuthorization? _authorization;
@@ -131,6 +141,8 @@ class AccountController extends AccountModel {
   final _profiles = <SourceId, ProviderIdentity>{};
   bool _refreshingProfiles = false;
   bool _alive = true;
+  Iterable<SourceAccount> get _baiduRecords =>
+      accounts.records.all().where((row) => row.provider == 'baidu');
   void _notify() {
     if (_alive) notifyListeners();
   }
@@ -179,9 +191,9 @@ class AccountController extends AccountModel {
   @override
   bool get needsRecovery =>
       _configurationProblem != null ||
-      accounts.problems.isNotEmpty ||
+      _baiduRecords.any((row) => accounts.problems.containsKey(row.id)) ||
       _providers.values.any((provider) => provider.problem != null) ||
-      accounts.records.all().any(
+      _baiduRecords.any(
         (record) =>
             record.lifecycle == SourceLifecycle.pending ||
             record.lifecycle == SourceLifecycle.disconnecting ||
@@ -190,10 +202,10 @@ class AccountController extends AccountModel {
   @override
   String get recoveryLabel =>
       _configurationProblem != null ||
-          accounts.problems.values.any(
-            (problem) =>
-                problem == AccountProblem.locked ||
-                problem == AccountProblem.denied,
+          _baiduRecords.any(
+            (row) =>
+                accounts.problems[row.id] == AccountProblem.locked ||
+                accounts.problems[row.id] == AccountProblem.denied,
           )
       ? '允许读取本机登录信息'
       : '重试连接 / 保存';
@@ -229,7 +241,7 @@ class AccountController extends AccountModel {
   AuthorizationDisplay? get authorization => _display;
   @override
   List<AccountRow> get rows => [
-    for (final row in accounts.records.all())
+    for (final row in _baiduRecords)
       AccountRow(
         row.id.value,
         row.displayName.trim().isEmpty
@@ -252,7 +264,7 @@ class AccountController extends AccountModel {
     if (_refreshingProfiles || _busy || _exchange == null) return;
     _refreshingProfiles = true;
     try {
-      for (final record in accounts.records.all()) {
+      for (final record in _baiduRecords) {
         final provider = _providers[record.id];
         if (!record.enabled || provider == null) continue;
         try {
@@ -313,6 +325,7 @@ class AccountController extends AccountModel {
       _status = '来源恢复暂不可用，本地资料库可继续使用';
     }
     restoring = false;
+    cloud.runtimeChanged();
     _notify();
   }
 
@@ -415,8 +428,7 @@ class AccountController extends AccountModel {
         _configurationProblem = null;
         _authorization = BaiduAuthorization(_exchange!);
       }
-      final deniedRecords = accounts.records
-          .all()
+      final deniedRecords = _baiduRecords
           .where(
             (record) =>
                 record.enabled &&
@@ -492,6 +504,7 @@ class AccountController extends AccountModel {
   void dispose() {
     cancel();
     _alive = false;
+    cloud.dispose();
     _authTransport.dispose();
     super.dispose();
   }

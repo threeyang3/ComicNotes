@@ -254,6 +254,22 @@ void main() {
     expect(notes, 1);
   });
 
+  test('a data shortcut requests the tab only on that show', () async {
+    controller = NativeSettingsController(
+      appPreferences: app,
+      readerPreferences: reader,
+    );
+    expect(await controller!.show(showData: true), isTrue);
+    expect(calls.last.method, 'show');
+    expect((calls.last.arguments as Map)['initialCategory'], 'data');
+    expect(
+      (await native('getSnapshot') as Map),
+      isNot(contains('initialCategory')),
+    );
+    expect(await controller!.show(), isTrue);
+    expect(calls.last.arguments as Map, isNot(contains('initialCategory')));
+  });
+
   test(
     'unavailable native presentation permits the compatibility page',
     () async {

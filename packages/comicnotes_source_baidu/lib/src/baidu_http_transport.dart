@@ -36,8 +36,21 @@ abstract interface class BaiduHttpTransport {
   });
 }
 
+abstract interface class BaiduUploadHttpTransport {
+  Future<BaiduHttpResponse> postUploadJson(
+    Uri uri, {
+    required String contentType,
+    required List<List<int>> body,
+    required bool slice,
+    CancellationToken? cancellation,
+  });
+}
+
+typedef _UploadBody = ({String contentType, List<List<int>> body, bool slice});
+
 /// Owns only clients it creates. Dispose at adapter lifetime, never per document.
-final class HttpBaiduHttpTransport implements BaiduHttpTransport {
+final class HttpBaiduHttpTransport
+    implements BaiduHttpTransport, BaiduUploadHttpTransport {
   HttpBaiduHttpTransport({
     HttpClient? client,
     this.policy = const BaiduRequestPolicy(),
@@ -91,7 +104,7 @@ final class HttpBaiduHttpTransport implements BaiduHttpTransport {
     Uri uri, {
     Map<String, String> headers = const {},
     CancellationToken? cancellation,
-  }) => _get(uri, headers, maxJsonBytes, false, cancellation);
+  }) => _request(uri, headers, maxJsonBytes, false, cancellation);
 
   @override
   Future<BaiduHttpResponse> getRange(
@@ -101,16 +114,33 @@ final class HttpBaiduHttpTransport implements BaiduHttpTransport {
     CancellationToken? cancellation,
   }) {
     if (maxBytes < 0) throw ArgumentError.value(maxBytes, 'maxBytes');
-    return _get(uri, headers, maxBytes, true, cancellation);
+    return _request(uri, headers, maxBytes, true, cancellation);
   }
 
-  Future<BaiduHttpResponse> _get(
+  @override
+  Future<BaiduHttpResponse> postUploadJson(
+    Uri uri, {
+    required String contentType,
+    required List<List<int>> body,
+    required bool slice,
+    CancellationToken? cancellation,
+  }) => _request(
+    uri,
+    const {'User-Agent': 'pan.baidu.com'},
+    maxJsonBytes,
+    false,
+    cancellation,
+    upload: (contentType: contentType, body: body, slice: slice),
+  );
+
+  Future<BaiduHttpResponse> _request(
     Uri uri,
     Map<String, String> headers,
     int limit,
     bool range,
-    CancellationToken? cancellation,
-  ) async {
+    CancellationToken? cancellation, {
+    _UploadBody? upload,
+  }) async {
     cancellation?.throwIfCancelled();
     if (_disposed) throw StateError('HTTP transport is disposed');
     final operation = _HttpOperation();
@@ -131,8 +161,13 @@ final class HttpBaiduHttpTransport implements BaiduHttpTransport {
     try {
       var current = uri;
       for (var redirect = 0; ; redirect++) {
-        policy.check(current, cdn: range);
-        final pending = _client.openUrl('GET', current).then((request) {
+        if (upload == null) {
+          policy.check(current, cdn: range);
+        } else {
+          policy.checkUpload(current, slice: upload.slice);
+        }
+        final method = upload == null ? 'GET' : 'POST';
+        final pending = _client.openUrl(method, current).then((request) {
           if (operation.ended) request.abort();
           return request;
         });
@@ -145,6 +180,19 @@ final class HttpBaiduHttpTransport implements BaiduHttpTransport {
             request.headers.set(name, value);
           }
         });
+        if (upload != null) {
+          request.headers.set(
+            HttpHeaders.contentTypeHeader,
+            upload.contentType,
+          );
+          request.contentLength = upload.body.fold(
+            0,
+            (length, bytes) => length + bytes.length,
+          );
+          for (final bytes in upload.body) {
+            request.add(bytes);
+          }
+        }
         final response = await operation.wait(
           request.close().then((response) {
             if (operation.ended) _discard(response);

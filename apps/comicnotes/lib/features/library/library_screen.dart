@@ -3,6 +3,7 @@ import 'shelf_filter.dart';
 import 'single_book_view.dart';
 import 'library_resource_link.dart';
 import 'library_resource_link_menu.dart';
+import 'library_file_locations.dart';
 import 'document_edition_editor.dart';
 import '../discovery/comic_discovery.dart';
 import '../discovery/bangumi_account.dart';
@@ -20,6 +21,12 @@ import 'local_import_removal.dart';
 import '../settings/app_preferences.dart';
 import '../settings/settings_page.dart';
 import '../settings/native_settings.dart';
+import '../sync/reading_progress_sync.dart';
+import '../sync/reading_progress_sync_panel.dart';
+import '../sync/nutstore_sync.dart';
+import '../sync/nutstore_sync_panel.dart';
+import '../upload/baidu_import_upload.dart';
+import '../upload/baidu_import_upload_panel.dart';
 import '../search/global_search_page.dart';
 import '../notes/note_attachments.dart';
 import '../sources/remote_preparation_controller.dart';
@@ -41,6 +48,7 @@ import '../offline/download_queue_ui.dart';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import '../reader/reader_launcher.dart';
@@ -78,11 +86,17 @@ class LibraryScreen extends StatefulWidget {
     this.onAccounts,
     this.appPreferences,
     this.readerPreferences,
+    this.readingProgressSync,
+    this.baiduImportUpload,
+    this.nutstoreSync,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
   final VoidCallback? onAccounts;
   final AppPreferencesStore? appPreferences;
   final ReaderPreferencesStore? readerPreferences;
+  final ReadingProgressSyncController? readingProgressSync;
+  final BaiduImportUploadController? baiduImportUpload;
+  final NutstoreSyncController? nutstoreSync;
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final String? documentsDirectory;
@@ -149,6 +163,45 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (account != null) showBangumiAccountDialog(context, account);
   }
 
+  VoidCallback? get _openReadingSync {
+    final model = widget.readingProgressSync;
+    if (model == null || !model.supported) return null;
+    return () => showReadingProgressSyncPanel(context, model);
+  }
+
+  VoidCallback? get _openBaiduUpload {
+    final model = widget.baiduImportUpload;
+    final sources = widget.sources;
+    if (model == null || sources == null) return null;
+    return () => _manageRemoteFolders(
+      () => showBaiduImportUploadPanel(context, model, sources: sources),
+    );
+  }
+
+  VoidCallback? get _openNutstoreSync {
+    final model = widget.nutstoreSync;
+    final sources = widget.sources;
+    if (model == null || sources == null) return null;
+    return () => _manageRemoteFolders(
+      () => showNutstoreSyncPanel(context, model, sources: sources),
+    );
+  }
+
+  bool _managingRemoteFolders = false;
+
+  Future<void> _manageRemoteFolders(Future<void> Function() show) async {
+    if (_managingRemoteFolders) return;
+    _managingRemoteFolders = true;
+    try {
+      await show();
+    } catch (_) {
+      if (mounted) _showMessage('无法打开目录设置，请稍后重试。');
+    } finally {
+      _managingRemoteFolders = false;
+    }
+    if (mounted && _useNativeSettings) await _openSettings(showData: true);
+  }
+
   NativeSettingsController? _nativeSettings;
   NativeSettingsController get _settingsWindow =>
       _nativeSettings ??= NativeSettingsController(
@@ -156,6 +209,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         readerPreferences: _readerPreferences,
         onAccounts: widget.onAccounts,
         onBangumi: _bangumi == null ? null : _openBangumi,
+        onReadingSync: _openReadingSync,
+        onBaiduUpload: _openBaiduUpload,
+        onNutstoreSync: _openNutstoreSync,
         onBackup: widget.documentsDirectory == null
             ? null
             : () => showBackupPanel(
@@ -172,6 +228,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool get _useNativeSettings =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
   String _filter = '主页';
+  bool _showDataSettings = false;
   LibraryReadingFilter _readingFilter = LibraryReadingFilter.all;
   final _notesKey = GlobalKey<NotesGalleryState>();
   bool _opening = false;
@@ -182,6 +239,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
   _VolumeSort _volumeSort = _VolumeSort.numberAscending;
   double _coverWidth = 160;
   int _navigation = 0;
+  int _readingSyncRevision = 0;
+  int _uploadBindingRevision = 0;
+  int _nutstoreLibraryRevision = 0;
+  int _nutstoreNotesRevision = 0;
   final _storageRevision = ValueNotifier(0);
   StreamSubscription<void>? _offlineChanges;
   String? _offlineActivity;
@@ -224,6 +285,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
     };
     widget.preparations?.addListener(_refreshPreparation);
     widget.sources?.discovery?.addListener(_refreshPreparation);
+    _readingSyncRevision = widget.readingProgressSync?.revision ?? 0;
+    widget.readingProgressSync?.addListener(_readingProgressSynced);
+    _uploadBindingRevision = widget.baiduImportUpload?.bindingRevision ?? 0;
+    widget.baiduImportUpload?.addListener(_baiduBindingsChanged);
+    _nutstoreLibraryRevision = widget.nutstoreSync?.libraryRevision ?? 0;
+    _nutstoreNotesRevision = widget.nutstoreSync?.notesRevision ?? 0;
+    widget.nutstoreSync?.addListener(_nutstoreDataChanged);
     _offlineChanges = widget.offline?.changes.listen((_) => _offlineChanged());
     _menu.setMethodCallHandler((call) async {
       if (!mounted) return;
@@ -246,6 +314,32 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   void _refreshPreparation() {
     if (mounted) setState(() {});
+  }
+
+  void _readingProgressSynced() {
+    final revision = widget.readingProgressSync?.revision ?? 0;
+    if (revision == _readingSyncRevision) return;
+    _readingSyncRevision = revision;
+    _refreshStorage();
+  }
+
+  void _baiduBindingsChanged() {
+    final revision = widget.baiduImportUpload?.bindingRevision ?? 0;
+    if (_uploadBindingRevision == revision) return;
+    _uploadBindingRevision = revision;
+    _refreshStorage();
+  }
+
+  void _nutstoreDataChanged() {
+    final sync = widget.nutstoreSync;
+    if (sync == null ||
+        (_nutstoreLibraryRevision == sync.libraryRevision &&
+            _nutstoreNotesRevision == sync.notesRevision)) {
+      return;
+    }
+    _nutstoreLibraryRevision = sync.libraryRevision;
+    _nutstoreNotesRevision = sync.notesRevision;
+    _refreshStorage();
   }
 
   void _refreshStorage() {
@@ -287,6 +381,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _menu.setMethodCallHandler(null);
     widget.preparations?.removeListener(_refreshPreparation);
     widget.sources?.discovery?.removeListener(_refreshPreparation);
+    widget.readingProgressSync?.removeListener(_readingProgressSynced);
+    widget.baiduImportUpload?.removeListener(_baiduBindingsChanged);
+    widget.nutstoreSync?.removeListener(_nutstoreDataChanged);
     _offlineChanges?.cancel();
     _storageRevision.dispose();
     _globalSearch.dispose();
@@ -329,16 +426,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  Future<void> _openSettings() async {
+  Future<void> _openSettings({bool showData = false}) async {
+    if (_managingRemoteFolders) return;
     if (_useNativeSettings) {
       try {
-        if (await _settingsWindow.show()) return;
+        if (await _settingsWindow.show(showData: showData)) return;
       } catch (_) {
         if (mounted) _showMessage('设置窗口未能打开，请关闭当前面板后重试。');
         return;
       }
     }
     if (!await _returnToLibrary('设置')) return;
+    _showDataSettings = showData;
     await _selectSection('设置', preferNativeSettings: false);
   }
 
@@ -517,10 +616,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
               Expanded(
                 child: _filter == '设置'
                     ? SettingsPage(
+                        showData: _showDataSettings,
                         appPreferences: _appPreferences,
                         readerPreferences: _readerPreferences,
                         onAccounts: widget.onAccounts,
                         onBangumi: _bangumi == null ? null : _openBangumi,
+                        onReadingSync: _openReadingSync,
+                        onBaiduUpload: _openBaiduUpload,
+                        onNutstoreSync: _openNutstoreSync,
                         onBackup: widget.documentsDirectory == null
                             ? null
                             : () => showBackupPanel(
@@ -567,6 +670,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     : _filter == '笔记'
                     ? NotesGallery(
                         key: _notesKey,
+                        syncRevision:
+                            _nutstoreNotesRevision + _nutstoreLibraryRevision,
                         catalog: _catalog,
                         store: widget.annotationStore,
                         attachments: _noteAttachments,
@@ -588,7 +693,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     : _filter == '网盘来源' && widget.sources != null
                     ? SourcesScreen(
                         controller: widget.sources!,
-                        onAccounts: widget.onAccounts,
+                        onSettings: () => _openSettings(showData: true),
                         onOpenSeries: (id) {
                           if (!mounted) return;
                           final summary = _catalog.seriesSummaries
@@ -722,6 +827,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                       onRemoveLocal: _localRemoval == null
                                           ? null
                                           : _removeLocal,
+                                      onPermanentlyDelete:
+                                          _catalog is SqliteLibraryCatalog
+                                          ? _permanentlyDelete
+                                          : null,
                                       entries: entries,
                                       listView: _listView,
                                       coverWidth: _coverWidth,
@@ -787,18 +896,56 @@ class _LibraryScreenState extends State<LibraryScreen> {
     try {
       if (await removeDownloadedCopy(context, offline, entry.document.id) &&
           mounted) {
-        _showMessage('已删除下载，书库记录、笔记和阅读进度已保留。');
+        _showMessage('已移除下载，书库记录、笔记和阅读进度已保留。');
       }
     } catch (error) {
       if (mounted) {
         _showMessage(
           error is OfflineException && error.code == 'inUse'
               ? '请先关闭正在打开或阅读的漫画，再删除文件。'
-              : '删除下载未完成，请重试。',
+              : '移除下载未完成，请重试。',
         );
       }
     } finally {
       _refreshStorage();
+    }
+  }
+
+  Future<void> _permanentlyDelete(LibraryEntry entry) async {
+    final catalog = _catalog;
+    if (catalog is! SqliteLibraryCatalog) return;
+    final id = entry.document.id;
+    bool inUse() =>
+        _opening ||
+        widget.offline?.active == id ||
+        widget.downloadQueue?.active?.documentId == id;
+    if (inUse()) {
+      _showMessage('请先完成或取消当前阅读、下载，再删除书库记录。');
+      return;
+    }
+    final syncEnabled = widget.readingProgressSync?.librarySyncEnabled == true;
+    final confirmed = await cnConfirm(
+      context,
+      title: '永久删除书库记录？',
+      message: [
+        volumeDisplayName(entry, includeSeries: true),
+        syncEnabled
+            ? '这本漫画会从已开启书库同步的 Mac 上移除。'
+            : '这本漫画会从此 Mac 的书库中移除。开启书库同步后，删除也会同步。',
+        '原文件和笔记会保留。',
+      ].join('\n'),
+      confirm: '永久删除书库记录',
+      destructive: true,
+    );
+    if (!confirmed || !mounted || inUse()) return;
+    try {
+      catalog.permanentlyDeleteLibraryDocument(id);
+      widget.downloadQueue?.remove(id);
+      widget.baiduImportUpload?.remove(id);
+      _refreshStorage();
+      _showMessage('已永久删除书库记录。');
+    } catch (_) {
+      _showMessage('书库记录未能删除，请重试。');
     }
   }
 
@@ -890,7 +1037,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 _catalog.seriesSummaries
                     .where((series) => series.series.id == summary.series.id)
                     .firstOrNull ??
-                summary;
+                SeriesSummary(
+                  series: summary.series,
+                  publications: const [],
+                  documents: const [],
+                );
             final storage = LibraryStorage(
               fullSummary.documents,
               offline: widget.offline,
@@ -911,6 +1062,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
               downloaded: storage.downloaded,
               onRemoveLocal: _localRemoval == null ? null : _removeLocal,
               onRemoveDownload: widget.offline == null ? null : _removeDownload,
+              onPermanentlyDelete: _catalog is SqliteLibraryCatalog
+                  ? _permanentlyDelete
+                  : null,
               discovery: widget.sources?.discovery,
               appPreferences: _appPreferences,
               sort: _volumeSort,
@@ -959,10 +1113,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
               fullSeries: fullSeries,
               offline: widget.offline,
               downloadQueue: widget.downloadQueue,
-              onOpen: (entry) => Navigator.of(context).pop(entry),
+              onOpen: (entry) {
+                if (hasUnavailableLibraryFile(entry)) {
+                  unawaited(_showFileLocations(entry));
+                } else {
+                  Navigator.of(context).pop(entry);
+                }
+              },
               onContinue: currentSummary.lastRead == null
                   ? null
-                  : () => Navigator.of(context).pop(currentSummary.lastRead),
+                  : () {
+                      final entry = currentSummary.lastRead!;
+                      if (hasUnavailableLibraryFile(entry)) {
+                        unawaited(_showFileLocations(entry));
+                      } else {
+                        Navigator.of(context).pop(entry);
+                      }
+                    },
               shelves: _catalog.shelves,
               seriesShelves: [
                 for (final shelf in _catalog.shelves)
@@ -1169,7 +1336,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _selectSection('全部');
   }
 
-  Future<void> _importCbz() async {
+  Future<void> _importCbz({DocumentId? reattachTo}) async {
     final selectedPath = widget.selectCbzPath == null
         ? (await openFile(
             acceptedTypeGroups: const [
@@ -1186,8 +1353,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _showMessage('当前预览未配置漫画存储位置');
       return;
     }
+    final upload = widget.baiduImportUpload;
+    final destination = reattachTo == null ? upload?.target : null;
+    var uploadAfterImport = false;
+    if (destination != null && destination.enabled) {
+      final choice = await chooseUploadForImport(
+        context,
+        name: p.basename(selectedPath),
+        account: upload!.accountLabel(destination.sourceId),
+        directory: destination.directory,
+      );
+      if (choice == null || !mounted) return;
+      uploadAfterImport = choice;
+    }
     try {
-      final documentId = _catalog.allocateDocumentId();
+      final documentId = reattachTo ?? _catalog.allocateDocumentId();
       final imported = widget.importCbz == null
           ? await LocalDocumentFactory.importCopy(
               selectedPath,
@@ -1238,6 +1418,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       final entry = LibraryEntry(
         series: series,
         publication: publication,
+        originLocations: [p.normalize(p.absolute(selectedPath))],
         document: Document(
           id: documentId,
           format: LocalDocumentFactory.formatForPath(selectedPath),
@@ -1257,11 +1438,45 @@ class _LibraryScreenState extends State<LibraryScreen> {
           updatedAt: now,
         ),
       );
-      _catalog.add(entry);
+      final catalog = _catalog;
+      final attached = catalog is SqliteLibraryCatalog
+          ? catalog.attachSyncedLocalFile(entry, target: reattachTo)
+          : null;
+      if (attached == null && reattachTo != null) {
+        if (widget.importCbz == null) {
+          await File(documentPath).delete();
+          final parent = p.dirname(documentPath);
+          if (p.equals(p.dirname(parent), managedDirectory)) {
+            await Directory(parent).delete();
+          }
+        }
+        _showMessage('所选文件与书库记录的版本不一致，请选择同一版本的原文件。');
+        return;
+      }
+      if (attached == null) catalog.add(entry);
       if (!mounted) return;
-      _selectSection('全部');
+      if (reattachTo == null) _selectSection('全部');
+      _refreshStorage();
+      String? uploadMessage;
+      if (uploadAfterImport) {
+        try {
+          if (upload!.enqueue(
+            attached ?? documentId,
+            documentPath,
+            p.basename(selectedPath),
+            destination!,
+          )) {
+            uploadMessage = '已加入百度网盘上传队列。';
+          }
+        } catch (_) {
+          uploadMessage = '未能加入上传队列，本机导入已保存。';
+        }
+      }
       _showMessage(
-        '已导入 ${volumeDisplayName(entry, includeSeries: true)} · $pageCount 页',
+        uploadMessage ??
+            (attached == null
+                ? '已导入 ${volumeDisplayName(entry, includeSeries: true)} · $pageCount 页'
+                : '已连接本机文件，可继续阅读。'),
       );
     } on ComicDocumentException catch (error) {
       _showMessage(error.message);
@@ -1278,6 +1493,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
           p.join(p.dirname(widget.documentsDirectory!), 'note-attachments'),
         );
 
+  Future<void> _showFileLocations(LibraryEntry entry) async {
+    final selected = await showLibraryFileLocations(
+      context,
+      entry,
+      canSelectFile:
+          _catalog is SqliteLibraryCatalog &&
+          widget.documentsDirectory != null &&
+          canSyncReadingProgress((
+            format: entry.document.format.name,
+            fingerprint: entry.document.fingerprint ?? '',
+            pageCount: entry.document.pageCount,
+          )),
+    );
+    if (selected && mounted) await _importCbz(reattachTo: entry.document.id);
+  }
+
   Future<void> _openEntry(
     LibraryEntry entry, {
     Annotation? targetAnnotation,
@@ -1285,6 +1516,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     bool lookupOnly = false,
     bool fromStart = false,
   }) async {
+    if (hasUnavailableLibraryFile(entry)) {
+      await _showFileLocations(entry);
+      return;
+    }
     final navigation = ++_navigation;
     Future<bool> Function()? closeForSource;
     await ReaderLauncher(
@@ -1301,6 +1536,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       targetPageId: targetPageId,
       lookupOnly: lookupOnly,
       fromStart: fromStart,
+      onUnavailableFile: _showFileLocations,
       onSourceCloseAvailable: (close) =>
           _closeReaderForSource = closeForSource = close,
       onSourceLocationChanged: () {
@@ -2196,6 +2432,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     this.downloaded = const {},
     this.onRemoveLocal,
     this.onRemoveDownload,
+    this.onPermanentlyDelete,
   });
 
   final bool wantToRead;
@@ -2218,6 +2455,7 @@ class _SeriesDetailScreen extends StatelessWidget {
   final String? storageScope;
   final Set<DocumentId> imported, downloaded;
   final ValueChanged<LibraryEntry>? onRemoveLocal, onRemoveDownload;
+  final ValueChanged<LibraryEntry>? onPermanentlyDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -2233,20 +2471,23 @@ class _SeriesDetailScreen extends StatelessWidget {
           actions: [
             if (downloadQueue != null &&
                 documents.any(
-                  (entry) => supportsQueuedDownload(entry.document.format),
+                  (entry) =>
+                      !entry.isSyncedOnly &&
+                      supportsQueuedDownload(entry.document.format),
                 ))
               TextButton.icon(
                 onPressed: () => showBatchDownloadPicker(
                   context,
                   queue: downloadQueue!,
-                  entries: [...documents]
-                    ..sort(
-                      (a, b) => _compareSeriesVolumes(
-                        _VolumeSort.numberAscending,
-                        a,
-                        b,
-                      ),
-                    ),
+                  entries:
+                      documents.where((entry) => !entry.isSyncedOnly).toList()
+                        ..sort(
+                          (a, b) => _compareSeriesVolumes(
+                            _VolumeSort.numberAscending,
+                            a,
+                            b,
+                          ),
+                        ),
                 ),
                 icon: const Icon(CupertinoIcons.cloud_download, size: 17),
                 label: const Text('批量下载'),
@@ -2381,6 +2622,9 @@ class _SeriesDetailScreen extends StatelessWidget {
                                     onRemoveDownload != null
                                 ? () => onRemoveDownload!(entry)
                                 : null,
+                            onPermanentlyDelete: onPermanentlyDelete == null
+                                ? null
+                                : () => onPermanentlyDelete!(entry),
                           ),
                         ],
                       );
@@ -2585,6 +2829,7 @@ class _SeriesVolumeRow extends StatelessWidget {
     this.imported = false,
     this.onRemoveLocal,
     this.onRemoveDownload,
+    this.onPermanentlyDelete,
   });
 
   final LibraryEntry entry;
@@ -2599,6 +2844,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   final VoidCallback onMove;
   final bool imported;
   final VoidCallback? onRemoveLocal, onRemoveDownload;
+  final VoidCallback? onPermanentlyDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -2612,7 +2858,8 @@ class _SeriesVolumeRow extends StatelessWidget {
       DocumentFormat.remotePages => '在线页面',
       final format => format.name.toUpperCase(),
     };
-    final preparing = entry.document.needsPreparation;
+    final unavailable = hasUnavailableLibraryFile(entry);
+    final preparing = entry.document.needsPreparation && !unavailable;
     final progress =
         showProgress &&
             !preparing &&
@@ -2672,7 +2919,8 @@ class _SeriesVolumeRow extends StatelessWidget {
                   [
                     ?edition,
                     format,
-                    if (!preparing) '${entry.document.pageCount} 页',
+                    if (entry.document.pageCount > 0)
+                      '${entry.document.pageCount} 页',
                   ].join(' · '),
                   style: TextStyle(fontSize: 11, color: palette.textTertiary),
                 ),
@@ -2713,6 +2961,21 @@ class _SeriesVolumeRow extends StatelessWidget {
                     ],
                   ),
                 ],
+                if (unavailable)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      entry.originLocations.isEmpty
+                          ? '已同步 · 此 Mac 暂不可读'
+                          : '暂不可读 · ${entry.originLocations.first}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: palette.textSecondary,
+                      ),
+                    ),
+                  ),
                 if (imported)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
@@ -2724,7 +2987,16 @@ class _SeriesVolumeRow extends StatelessWidget {
                       ),
                     ),
                   ),
+                if (entry.baiduUpload != null && !entry.isSyncedOnly)
+                  Text(
+                    '已关联百度网盘副本',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: palette.textSecondary,
+                    ),
+                  ),
                 if (offline != null &&
+                    !entry.isSyncedOnly &&
                     (!imported || onRemoveDownload != null)) ...[
                   const SizedBox(height: 4),
                   OfflineActions(
@@ -2768,6 +3040,8 @@ class _SeriesVolumeRow extends StatelessWidget {
                 onRemoveLocal?.call();
               case 'removeDownload':
                 onRemoveDownload?.call();
+              case 'permanentlyDelete':
+                onPermanentlyDelete?.call();
             }
           },
           itemBuilder: (_) => [
@@ -2799,7 +3073,7 @@ class _SeriesVolumeRow extends StatelessWidget {
               const PopupMenuItem(
                 value: 'removeDownload',
                 height: 30,
-                child: Text('删除下载…'),
+                child: Text('移除下载…'),
               ),
             if (onRemoveLocal != null)
               const PopupMenuItem(
@@ -2807,6 +3081,16 @@ class _SeriesVolumeRow extends StatelessWidget {
                 height: 30,
                 child: Text('删除本地文件…'),
               ),
+            if (onPermanentlyDelete != null) ...[
+              const PopupMenuDivider(),
+              PopupMenuItem(
+                value: 'permanentlyDelete',
+                child: Text(
+                  '永久删除书库记录…',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            ],
           ],
         ),
       ),

@@ -66,6 +66,7 @@ class SourceAccounts {
     final epoch = _epochs[id] ?? 0;
     final pending =
         existing?.change(
+          displayName: name,
           lifecycle: SourceLifecycle.pending,
           enabled: false,
           generation: existing.generation + 1,
@@ -210,13 +211,14 @@ class SourceAccounts {
   }
 
   /// No network or browser work. Failures are per source; Local remains ready.
-  Future<void> restore() {
+  Future<void> restore({SourceId? sourceId}) {
     // Capture revocation epochs at invocation, before waiting for the commit
     // queue. Disconnect must invalidate both queued and running restores.
     final epochs = Map<SourceId, int>.of(_epochs);
     return _commits.run(() async {
       final rows = records.all();
       for (final row in rows) {
+        if (sourceId != null && row.id != sourceId) continue;
         final epoch = epochs[row.id] ?? 0;
         if ((_epochs[row.id] ?? 0) != epoch) continue;
         _revoke(row.id);

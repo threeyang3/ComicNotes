@@ -6,13 +6,28 @@ class BaiduRequestPolicy {
   /// Explicit dependency injection for tests only, never environment-controlled.
   const BaiduRequestPolicy.loopback(this.loopbackPort);
   final int? loopbackPort;
+
+  void checkUpload(Uri uri, {required bool slice}) {
+    check(uri, cdn: slice);
+    final valid = slice
+        ? uri.path == '/rest/2.0/pcs/superfile2' &&
+              uri.queryParameters['method'] == 'upload' &&
+              (uri.host == 'd.pcs.baidu.com' || _isTestLoopback(uri))
+        : uri.path == '/rest/2.0/xpan/file' &&
+              {'precreate', 'create'}.contains(uri.queryParameters['method']) &&
+              (uri.host == 'pan.baidu.com' || _isTestLoopback(uri));
+    if (!valid) _reject();
+  }
+
+  bool _isTestLoopback(Uri uri) =>
+      loopbackPort != null &&
+      uri.scheme == 'http' &&
+      uri.host == '127.0.0.1' &&
+      uri.port == loopbackPort;
+
   void check(Uri uri, {required bool cdn}) {
     if (uri.userInfo.isNotEmpty || uri.hasFragment) _reject();
-    if (loopbackPort != null &&
-        uri.scheme == 'http' &&
-        uri.host == '127.0.0.1' &&
-        uri.port == loopbackPort)
-      return;
+    if (_isTestLoopback(uri)) return;
     if (uri.scheme != 'https' || uri.port != 443) _reject();
     final host = uri.host.toLowerCase();
     final allowed = cdn

@@ -16,6 +16,7 @@ import 'reader_volume_picker.dart';
 import 'reader_volume_sequence.dart';
 import 'reader_volume_preparation.dart';
 import '../notes/note_previews.dart' show notePageIndex;
+import '../library/library_file_locations.dart';
 
 class ReaderLauncher {
   const ReaderLauncher({
@@ -42,6 +43,7 @@ class ReaderLauncher {
     PageId? targetPageId,
     bool lookupOnly = false,
     bool fromStart = false,
+    Future<void> Function(LibraryEntry)? onUnavailableFile,
     ValueChanged<Future<bool> Function()>? onSourceCloseAvailable,
     VoidCallback? onSourceLocationChanged,
   }) async {
@@ -321,6 +323,13 @@ class ReaderLauncher {
       await navigator.push<void>(route);
     } catch (error) {
       if (context.mounted && active()) {
+        final latest = _entry(id);
+        if (latest != null &&
+            onUnavailableFile != null &&
+            hasUnavailableLibraryFile(latest)) {
+          await onUnavailableFile(latest);
+          return;
+        }
         final message = _readerMessage(error);
         _message(context, fromStart ? '无法查阅链接指定的单本。$message' : message);
       }

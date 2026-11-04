@@ -1,6 +1,6 @@
 # ComicNotes 开发状态表
 
-版本：v49｜更新日期：2026-11-03｜维护路径：`docs/development-status.md`
+版本：v51｜更新日期：2026-11-04｜维护路径：`docs/development-status.md`
 
 ## 当前交付基线与后续顺序
 
@@ -9,6 +9,18 @@
 阅读与图库改动已随 PR #12 合并 feab881，CI #68 通过。图文 Markdown 导出、笔记编辑/删除、独立资料库备份恢复已随 PR #13 合并 dc6603c，CI #70 通过；远程首开性能为下一阶段，公开发行和 iPad 仍需专门验收。
 
 旧分支 `fork/feat/annotation-poc` 的 `annotation_export_service.dart` 已实现 Markdown、PNG 选区、manifest、取消及 staging 发布；`annotation_backup.dart` / restore 服务针对旧 `annotations.db`。此前独立版没有继承服务入口与旧数据模型；本轮已适配导出服务，不能将历史“独立版未接入”表述成“从未做过”。跨应用深链和旧备份格式也不能直接当作兼容。
+
+## iCloud 书库与永久删除（2026-11-04，本地）
+
+- SQLite v16 将导入路径与可读副本分开保存。移除下载或本机副本后，书库记录与已保存的路径继续保留。升级只能补录数据库里仍有记录的旧位置。
+- 在各台 Mac 的同一个 iCloud Drive 文件夹启用书库同步后，原先未入库的漫画会显示在书库。没有本机副本时可以查看原始位置，选中经校验的同版本文件后可接回已有条目。
+- 「永久删除书库记录」将该条目移出书库，并同步删除标记。旧快照再次出现时不会恢复条目。原文件和笔记保留。设置及范围见[使用指南](manjian-internal-test.md#同步-icloud-书库与进度)。
+
+## 坚果云、WebDAV、OneDrive 与 iCloud 阅读进度（2026-11-04，本地构建）
+
+- SOURCE-01：坚果云预设和通用 HTTPS WebDAV 接入只读目录、文件元数据和分段读取。SOURCE-02：OneDrive 使用 Microsoft Graph 和 Microsoft 设备授权，连接需要已启用公共客户端流的 Entra Client ID。各来源共用浏览、批量登记、阅读、整册下载与本机 Keychain 凭据管理。SMB 等其他协议未纳入本次。
+- 「设置 → 数据与账号」增加 iCloud 阅读进度。在各台 Mac 选择同一 iCloud Drive 文件夹后，按可靠的版本指纹匹配已入库漫画，以最新时间合并页码和读完状态。不同版本、无法唯一匹配的副本和取样指纹的远程 PDF 不应用云端进度。设置步骤及范围见[使用指南](manjian-internal-test.md#连接网盘)。
+- 本机验证：应用、阅读器及设计组件 627 项；来源、应用用例、SQLite 及百度适配 224 项，全部通过。静态分析、格式检查和 macOS Debug 构建通过。真实账号登录、双 Mac iCloud 同步和正式安装尚未验收；本轮未推送或运行远端 CI。
 
 ## 原生设置、全局搜索与标签搜索（2026-11-03，本地已安装）
 

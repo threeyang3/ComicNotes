@@ -3,13 +3,19 @@ import '../features/discovery/bangumi_account.dart';
 import '../features/discovery/discovery_store.dart';
 import '../features/discovery/series_metadata.dart';
 import '../features/sources/remote_preparation_controller.dart';
+import '../features/accounts/cloud_accounts.dart';
+import '../features/sync/reading_progress_sync.dart';
+import '../features/sync/notes_sync_data.dart';
+import '../features/sync/nutstore_sync.dart';
+import '../features/notes/note_attachments.dart';
+import '../features/upload/baidu_import_upload.dart';
 import '../features/offline/download_queue.dart';
 import '../features/offline/download_queue_store.dart';
 import '../features/backup/library_backup.dart';
 import '../features/covers/cover_cache.dart';
 import '../features/documents/local_document_factory.dart';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
+import 'dart:io';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import '../features/sources/sources_controller.dart';
@@ -25,6 +31,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart' show Database, sqlite3;
+import 'package:flutter/foundation.dart';
 
 class AppDependencies {
   const AppDependencies({
@@ -38,6 +45,9 @@ class AppDependencies {
     required this.offline,
     required this.downloadQueue,
     required this.preparations,
+    required this.readingProgressSync,
+    required this.baiduImportUpload,
+    required this.nutstoreSync,
   });
 
   final RemotePreparationController preparations;
@@ -50,6 +60,9 @@ class AppDependencies {
   final OpenDocumentUseCase openDocument;
   final AccountController accounts;
   final SourcesController sources;
+  final ReadingProgressSyncController readingProgressSync;
+  final BaiduImportUploadController baiduImportUpload;
+  final NutstoreSyncController nutstoreSync;
 }
 
 Future<AppDependencies> openAppDependencies() async {
@@ -57,7 +70,9 @@ Future<AppDependencies> openAppDependencies() async {
   await LibraryBackup(directory.path).applyPendingRestore();
   final database = sqlite3.open(p.join(directory.path, 'comicnotes.sqlite'));
   final catalog = SqliteLibraryCatalog(database);
+  final annotationStore = SqliteAnnotationStore(database);
   final documents = SqliteDocumentStore(database);
+  final documentsDirectory = p.join(directory.path, 'documents');
   final sources = SourceRegistry([const LocalStorageSource()]);
   PersonalBaiduConfiguration? personalConfiguration;
   AccountProblem? configurationProblem;
@@ -73,6 +88,51 @@ Future<AppDependencies> openAppDependencies() async {
     personalConfiguration: personalConfiguration,
     configurationProblem: configurationProblem,
   );
+  final baiduImportUpload = BaiduImportUploadController(
+    database: database,
+    catalog: catalog,
+    replicas: documents,
+    accounts: accounts.accounts.records,
+    registry: sources,
+    documentsDirectory: documentsDirectory,
+  );
+  final readingProgressSync = ReadingProgressSyncController(
+    catalog: catalog,
+    onLibraryMerged: baiduImportUpload.reconcile,
+  );
+  final nutstoreSync = NutstoreSyncController(
+    settings: File(p.join(directory.path, 'nutstore-sync.json')),
+    notes: NotesSyncData(
+      store: annotationStore,
+      attachments: NoteAttachments(p.join(directory.path, 'note-attachments')),
+    ),
+    catalog: catalog,
+    accounts: accounts.accounts.records,
+    registry: sources,
+    onLibraryMerged: baiduImportUpload.reconcile,
+  );
+  final progressChanged = catalog.onLocalProgressChanged;
+  final libraryChanged = catalog.onLocalLibraryChanged;
+  catalog.onLocalProgressChanged = () {
+    progressChanged?.call();
+    nutstoreSync.schedule();
+  };
+  catalog.onLocalLibraryChanged = () {
+    libraryChanged?.call();
+    nutstoreSync.schedule();
+  };
+  nutstoreSync.addListener(
+    () => readingProgressSync.setNutstoreActive(nutstoreSync.wasConfigured),
+  );
+  var iCloudRevision = readingProgressSync.revision;
+  readingProgressSync.addListener(() {
+    if (iCloudRevision == readingProgressSync.revision) return;
+    iCloudRevision = readingProgressSync.revision;
+    nutstoreSync.schedule();
+  });
+  accounts.addListener(nutstoreSync.schedule);
+  await nutstoreSync.restore();
+  final accountActivity = Listenable.merge([accounts, accounts.cloud]);
   final factory = LocalDocumentFactory(
     pdfCacheDirectory: p.join(directory.path, 'remote-pdf-cache'),
   );
@@ -120,7 +180,7 @@ Future<AppDependencies> openAppDependencies() async {
     readingActivity: preparations,
     isReading: () => preparations.isReading,
     inspect: preparations.prepareForDownload,
-    accountActivity: accounts,
+    accountActivity: accountActivity,
     accountsRestoring: () => accounts.restoring,
   )..recover();
   final discoveryStore = DiscoveryStore(database);
@@ -147,7 +207,7 @@ Future<AppDependencies> openAppDependencies() async {
     importer: importer,
     onRegistered: preparations.schedule,
     deferredImport: true,
-    accountChanges: accounts,
+    accountChanges: accountActivity,
     isRestoring: () => accounts.restoring,
     describeSources: () => [
       for (final row in accounts.accounts.records.all())
@@ -159,11 +219,20 @@ Future<AppDependencies> openAppDependencies() async {
             accounts.restoring
                 ? '正在恢复来源'
                 : accounts.rows.firstWhere((r) => r.id == row.id.value).status,
+          )
+        else if (CloudSourceKind.of(row.provider) case final kind?)
+          BrowseSourceInfo(
+            row.id,
+            row.displayName.trim().isEmpty ? kind.label : row.displayName,
+            kind.root,
+            accounts.restoring ? '正在恢复来源' : accounts.cloud.rowStatus(row),
+            providerLabel: kind.label,
           ),
     ],
   );
   unawaited(accounts.restore());
   unawaited(bangumiAccount.restore());
+  unawaited(readingProgressSync.restore());
   return AppDependencies(
     preparations: preparations,
     accounts: accounts,
@@ -171,10 +240,13 @@ Future<AppDependencies> openAppDependencies() async {
     downloadQueue: downloadQueue,
     sources: browsing,
     catalog: catalog,
-    annotationStore: SqliteAnnotationStore(database),
-    documentsDirectory: p.join(directory.path, 'documents'),
+    annotationStore: annotationStore,
+    documentsDirectory: documentsDirectory,
     database: database,
     openDocument: opener,
+    readingProgressSync: readingProgressSync,
+    baiduImportUpload: baiduImportUpload,
+    nutstoreSync: nutstoreSync,
   );
 }
 

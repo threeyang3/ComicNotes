@@ -1,0 +1,268 @@
+part of 'webdav_storage_source.dart';
+
+/// A restricted sync store under a selected WebDAV directory. General manga
+/// access never needs these write operations.
+final class WebDavSyncStorage {
+  WebDavSyncStorage._(this._source, List<String> parent)
+    : _directory = [...parent, 'Manjian Sync'];
+
+  static const maximumManifestBytes = 8 * 1024 * 1024;
+  static const maximumImageBytes = 256 * 1024 * 1024;
+  static final _manifestName = RegExp(
+    r'^manjian-(?:progress-)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
+  );
+  static final _imageHash = RegExp(r'^[a-f0-9]{64}$');
+
+  final WebDavStorageSource _source;
+  final List<String> _directory;
+  List<String> get _images => [..._directory, 'images'];
+
+  Future<void> ensureDirectories({CancellationToken? cancellation}) async {
+    await _ensureDirectory(_directory, cancellation);
+    await _ensureDirectory(_images, cancellation);
+  }
+
+  Future<void> _ensureDirectory(
+    List<String> path,
+    CancellationToken? cancellation,
+  ) async {
+    final locator = _locator(path, SourceEntryKind.directory);
+    Future<void> verifyDirectory() async {
+      final metadata = await _source._stat(
+        locator,
+        cancellation,
+        allowRedirects: false,
+      );
+      if (metadata.kind != SourceEntryKind.directory) throw _protocol;
+    }
+
+    try {
+      await verifyDirectory();
+      return;
+    } on SourceException catch (error) {
+      if (error.kind != SourceErrorKind.notFound) rethrow;
+    }
+    final response = await _request(
+      'MKCOL',
+      locator,
+      status: HttpStatus.created,
+      alternateStatuses: const {HttpStatus.methodNotAllowed},
+      cancellation: cancellation,
+    );
+    // Another device may have created the collection after our first check.
+    if (response.status == HttpStatus.methodNotAllowed) await verifyDirectory();
+  }
+
+  Future<List<String>> listManifests({CancellationToken? cancellation}) async {
+    final files = await _source._list(
+      _locator(_directory, SourceEntryKind.directory),
+      cancellation,
+      allowRedirects: false,
+    );
+    return [
+      for (final entry in files)
+        if (entry.kind == SourceEntryKind.file &&
+            _manifestName.hasMatch(entry.name))
+          entry.name,
+    ]..sort();
+  }
+
+  Future<Uint8List?> readManifest(
+    String name, {
+    CancellationToken? cancellation,
+  }) => _read(
+    _directory,
+    _checkManifest(name),
+    maximumManifestBytes,
+    cancellation,
+  );
+
+  Future<void> writeManifest(
+    String name,
+    Uint8List bytes, {
+    CancellationToken? cancellation,
+  }) async {
+    _checkSize(bytes, maximumManifestBytes);
+    await _publish(
+      _directory,
+      _checkManifest(name),
+      bytes,
+      contentType: 'application/json; charset=utf-8',
+      overwrite: true,
+      cancellation: cancellation,
+    );
+  }
+
+  Future<Uint8List?> readImage(
+    String sha256, {
+    CancellationToken? cancellation,
+  }) async {
+    final name = _imageName(sha256);
+    final bytes = await _read(_images, name, maximumImageBytes, cancellation);
+    if (bytes != null) _checkImage(sha256, bytes);
+    return bytes;
+  }
+
+  Future<void> writeImage(
+    String sha256,
+    Uint8List bytes, {
+    CancellationToken? cancellation,
+  }) async {
+    final name = _imageName(sha256);
+    _checkSize(bytes, maximumImageBytes);
+    _checkImage(sha256, bytes);
+    if (await readImage(sha256, cancellation: cancellation) != null) return;
+    final published = await _publish(
+      _images,
+      name,
+      bytes,
+      contentType: 'image/png',
+      overwrite: false,
+      cancellation: cancellation,
+    );
+    if (!published &&
+        await readImage(sha256, cancellation: cancellation) == null) {
+      throw _changed;
+    }
+  }
+
+  Future<Uint8List?> _read(
+    List<String> directory,
+    String name,
+    int limit,
+    CancellationToken? cancellation,
+  ) async {
+    try {
+      final response = await _request(
+        'GET',
+        _locator([...directory, name], SourceEntryKind.file),
+        status: HttpStatus.ok,
+        maxBytes: limit,
+        cancellation: cancellation,
+      );
+      return response.body;
+    } on SourceException catch (error) {
+      if (error.kind == SourceErrorKind.notFound) return null;
+      rethrow;
+    }
+  }
+
+  Future<bool> _publish(
+    List<String> directory,
+    String name,
+    Uint8List bytes, {
+    required String contentType,
+    required bool overwrite,
+    required CancellationToken? cancellation,
+  }) async {
+    // Nutstore can ignore .tmp files. Keep the target extension with a
+    // distinct prefix that never matches a published sync filename.
+    final extension = overwrite ? '.json' : '.png';
+    final staging = _locator([
+      ...directory,
+      'manjian-pending-${generateUuidV4()}$extension',
+    ], SourceEntryKind.file);
+    final destination = _source._resourceUri(
+      _locator([...directory, name], SourceEntryKind.file),
+    );
+    await _request(
+      'PUT',
+      staging,
+      status: HttpStatus.created,
+      alternateStatuses: const {HttpStatus.noContent, HttpStatus.ok},
+      headers: {
+        HttpHeaders.contentTypeHeader: contentType,
+        HttpHeaders.ifNoneMatchHeader: '*',
+      },
+      body: bytes,
+      cancellation: cancellation,
+    );
+    var moved = false;
+    try {
+      final response = await _request(
+        'MOVE',
+        staging,
+        status: HttpStatus.created,
+        alternateStatuses: {
+          HttpStatus.noContent,
+          if (!overwrite) HttpStatus.preconditionFailed,
+        },
+        headers: {
+          'Destination': destination.toString(),
+          'Overwrite': overwrite ? 'T' : 'F',
+        },
+        cancellation: cancellation,
+      );
+      moved = response.status != HttpStatus.preconditionFailed;
+      return moved;
+    } finally {
+      if (!moved &&
+          _source.session.active &&
+          !(cancellation?.isCancelled ?? false)) {
+        try {
+          await _request(
+            'DELETE',
+            staging,
+            status: HttpStatus.noContent,
+            alternateStatuses: const {HttpStatus.ok, HttpStatus.notFound},
+            cancellation: cancellation,
+          );
+        } on SourceException {
+          // The unique staging file is ignored by readers if cleanup fails.
+        }
+      }
+    }
+  }
+
+  Future<_DavResponse> _request(
+    String method,
+    SourceLocator locator, {
+    required int status,
+    required CancellationToken? cancellation,
+    int maxBytes = 0,
+    Set<int> alternateStatuses = const {},
+    Map<String, String> headers = const {},
+    Uint8List? body,
+  }) => _source._request(
+    method,
+    _source._resourceUri(locator),
+    headers: headers,
+    body: body,
+    expectedStatus: status,
+    alternateStatuses: alternateStatuses,
+    maxBytes: maxBytes,
+    allowRedirects: false,
+    readBody: method == 'GET',
+    cancellation: cancellation,
+  );
+
+  static String _checkManifest(String name) {
+    if (!_manifestName.hasMatch(name)) {
+      throw ArgumentError('Invalid WebDAV sync manifest name');
+    }
+    return name;
+  }
+
+  static String _imageName(String hash) {
+    if (!_imageHash.hasMatch(hash)) {
+      throw ArgumentError('Invalid WebDAV sync image digest');
+    }
+    return '$hash.png';
+  }
+
+  static void _checkSize(Uint8List bytes, int limit) {
+    if (bytes.isEmpty || bytes.lengthInBytes > limit) {
+      throw ArgumentError('Invalid WebDAV sync file size');
+    }
+  }
+
+  static void _checkImage(String hash, Uint8List bytes) {
+    if (sha256.convert(bytes).toString() != hash) {
+      throw const SourceException(
+        kind: SourceErrorKind.integrity,
+        message: 'WebDAV sync image digest did not match',
+        retryable: false,
+      );
+    }
+  }
+}

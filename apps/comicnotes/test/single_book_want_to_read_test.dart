@@ -52,7 +52,7 @@ void main() {
         await _menu(tester, 0);
         expect(find.text('加入欲读清单'), findsOneWidget);
         expect(find.text('加入书架…'), findsOneWidget);
-        expect(find.text('删除下载…'), findsOneWidget);
+        expect(find.text('移除下载…'), findsOneWidget);
         expect(find.text('删除本地文件…'), findsOneWidget);
         await tester.tap(find.text('加入欲读清单'));
         await tester.pumpAndSettle();
@@ -86,7 +86,7 @@ void main() {
         await tester.tap(find.text('加入书架…'));
         await tester.pumpAndSettle();
         await _menu(tester, 0);
-        await tester.tap(find.text('删除下载…'));
+        await tester.tap(find.text('移除下载…'));
         await tester.pumpAndSettle();
         await _menu(tester, 0);
         await tester.tap(find.text('删除本地文件…'));

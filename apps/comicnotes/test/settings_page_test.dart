@@ -54,7 +54,7 @@ void main() {
     await tester.tap(accounts);
     expect(accountOpens, 1);
 
-    final backup = find.widgetWithText(ListTile, '完整资料库备份与恢复');
+    final backup = find.widgetWithText(ListTile, '完整资料库');
     await tester.ensureVisible(backup);
     await tester.tap(backup);
     await tester.pumpAndSettle();
@@ -62,6 +62,62 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, '关闭'));
     await tester.pumpAndSettle();
     expect(find.byType(SettingsPage), findsOneWidget);
+  });
+
+  testWidgets('data shortcut reveals four ordered groups and their actions', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(620, 440));
+    final app = AppPreferencesStore();
+    addTearDown(app.dispose);
+    final opened = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CNTheme.light(),
+        home: Scaffold(
+          body: SettingsPage(
+            appPreferences: app,
+            readerPreferences: ReaderPreferencesStore(),
+            showData: true,
+            onNutstoreSync: () => opened.add('sync'),
+            onReadingSync: () => opened.add('migration'),
+            onAccounts: () => opened.add('accounts'),
+            onBangumi: () => opened.add('bangumi'),
+            onBaiduUpload: () => opened.add('upload'),
+            onBackup: () => opened.add('backup'),
+            onNotes: () => opened.add('notes'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final groups = ['跨设备同步', '账号连接', '漫画文件', '备份与恢复'].map(find.text).toList();
+    expect(groups.first.hitTestable(), findsOneWidget);
+    for (var index = 1; index < groups.length; index++) {
+      expect(
+        tester.getTopLeft(groups[index - 1]).dy,
+        lessThan(tester.getTopLeft(groups[index]).dy),
+      );
+    }
+    const actions = {
+      '管理坚果云同步…': 'sync',
+      '查看 iCloud 旧记录…': 'migration',
+      '管理网盘账号…': 'accounts',
+      '管理 Bangumi…': 'bangumi',
+      '管理上传…': 'upload',
+      '备份与恢复…': 'backup',
+      '前往笔记…': 'notes',
+    };
+    for (final label in actions.keys) {
+      final button = find.text(label);
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+    expect(opened, actions.values);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(

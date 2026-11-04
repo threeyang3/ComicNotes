@@ -3,13 +3,19 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'account_model.dart';
+import 'cloud_account_form.dart';
+import 'cloud_accounts.dart';
 
 enum _AccountProvider {
   baidu('baidu', '百度网盘'),
+  nutstore('nutstore', '坚果云'),
+  oneDrive('onedrive', 'OneDrive'),
+  webDav('webdav', 'WebDAV'),
   p115('115', '115网盘');
 
   const _AccountProvider(this.id, this.label);
   final String id, label;
+  CloudSourceKind? get cloudKind => CloudSourceKind.of(id);
 }
 
 const _p115Status = '接入准备中';
@@ -23,8 +29,9 @@ const _p115Platform = 'https://open.115.com/';
 const _p115Docs = 'https://open.115.com/developer-doc';
 
 class AccountSheet extends StatefulWidget {
-  const AccountSheet({super.key, required this.model});
+  const AccountSheet({super.key, required this.model, this.cloud});
   final AccountModel model;
+  final CloudAccounts? cloud;
   @override
   State<AccountSheet> createState() => _AccountSheetState();
 }
@@ -70,12 +77,13 @@ class _AccountSheetState extends State<AccountSheet> {
   void dispose() {
     _ticker?.cancel();
     widget.model.cancel();
+    widget.cloud?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-    animation: widget.model,
+    animation: Listenable.merge([widget.model, widget.cloud]),
     builder: (context, _) {
       final m = widget.model;
       final auth = m.authorization;
@@ -94,23 +102,34 @@ class _AccountSheetState extends State<AccountSheet> {
                 initialValue: _provider,
                 decoration: const InputDecoration(labelText: '网盘'),
                 items: [
-                  for (final provider in _AccountProvider.values)
+                  for (final provider in _AccountProvider.values.where(
+                    (p) => p.cloudKind == null || widget.cloud != null,
+                  ))
                     DropdownMenuItem(
                       value: provider,
                       child: Text(provider.label),
                     ),
                 ],
-                onChanged: (provider) {
-                  if (provider == null || provider == _provider) return;
-                  if (m.authorizing) m.cancel();
-                  setState(() {
-                    _provider = provider;
-                    _feedback = '';
-                  });
-                },
+                onChanged: widget.cloud?.busy == true
+                    ? null
+                    : (provider) {
+                        if (provider == null || provider == _provider) return;
+                        if (m.authorizing) m.cancel();
+                        widget.cloud?.clearStatus();
+                        setState(() {
+                          _provider = provider;
+                          _feedback = '';
+                        });
+                      },
               ),
               const SizedBox(height: 16),
-              if (_provider == _AccountProvider.p115) ...[
+              if (_provider.cloudKind case final kind?)
+                CloudAccountForm(
+                  key: ValueKey(kind),
+                  kind: kind,
+                  model: widget.cloud!,
+                )
+              else if (_provider == _AccountProvider.p115) ...[
                 Text(
                   _p115Status,
                   style: Theme.of(context).textTheme.titleMedium,
@@ -233,57 +252,70 @@ class _AccountSheetState extends State<AccountSheet> {
                     ),
                   ),
                 ],
-                const SizedBox(height: 12),
+                if (m.rows.isNotEmpty) const SizedBox(height: 12),
                 for (final row in m.rows)
                   Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    padding: const EdgeInsets.only(bottom: 12),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            CircleAvatar(
-                              radius: 24,
-                              child: row.avatarUrl == null
-                                  ? const Icon(Icons.person_outline)
-                                  : ClipOval(
-                                      child: Image.network(
-                                        row.avatarUrl.toString(),
-                                        width: 48,
-                                        height: 48,
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_, _, _) =>
-                                            const Icon(Icons.person_outline),
-                                      ),
-                                    ),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: CNPalette.of(context).separator,
                             ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    row.name,
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.titleMedium,
-                                  ),
-                                  if (row.accountId != null)
-                                    SelectableText(
-                                      '百度账号 ID：${row.accountId}',
+                          ),
+                          child: Row(
+                            children: [
+                              CircleAvatar(
+                                radius: 24,
+                                child: row.avatarUrl == null
+                                    ? const Icon(Icons.person_outline)
+                                    : ClipOval(
+                                        child: Image.network(
+                                          row.avatarUrl.toString(),
+                                          width: 48,
+                                          height: 48,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, _, _) =>
+                                              const Icon(Icons.person_outline),
+                                        ),
+                                      ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      row.name,
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.titleMedium,
+                                    ),
+                                    if (row.accountId != null)
+                                      SelectableText(
+                                        '百度账号 ID：${row.accountId}',
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.bodySmall,
+                                      ),
+                                    Text(
+                                      row.status,
                                       style: Theme.of(
                                         context,
                                       ).textTheme.bodySmall,
                                     ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          row.status,
-                          style: Theme.of(context).textTheme.bodySmall,
+                            ],
+                          ),
                         ),
                         const SizedBox(height: 8),
                         Wrap(
@@ -307,7 +339,11 @@ class _AccountSheetState extends State<AccountSheet> {
                       ],
                     ),
                   ),
-                const Text('本地断开会保留漫画、进度和笔记，停止此账号的远程访问。不会撤销百度端授权。'),
+                if (m.rows.isNotEmpty)
+                  Text(
+                    '断开会保留漫画、进度和笔记，仅停止此账号的远程访问。',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
@@ -317,6 +353,11 @@ class _AccountSheetState extends State<AccountSheet> {
                       onPressed: m.canAuthorize && !m.busy ? m.connect : null,
                       child: Text(m.rows.isEmpty ? '登录百度网盘' : '添加其他账号'),
                     ),
+                    if (m.rows.isNotEmpty)
+                      TextButton(
+                        onPressed: m.busy ? null : m.refreshProfiles,
+                        child: const Text('刷新账号资料'),
+                      ),
                     if (m.authorizing)
                       TextButton(
                         onPressed: m.cancel,
@@ -344,28 +385,52 @@ class _AccountSheetState extends State<AccountSheet> {
   );
 }
 
-Future<void> showAccountPanel(BuildContext context, AccountModel model) async {
+Future<void> showAccountPanel(
+  BuildContext context,
+  AccountModel model, {
+  CloudAccounts? cloud,
+}) async {
   if (!CNNativeForms.available) {
     await showDialog<void>(
       context: context,
-      builder: (_) => AccountSheet(model: model),
+      builder: (_) => AccountSheet(model: model, cloud: cloud),
     );
     return;
   }
   String feedback = '';
   var provider = _AccountProvider.baidu;
+  CloudAccountDraft? draft;
   late CNNativePanel panel;
   List<Map<String, Object?>> content() {
+    Map<String, Object?> button(
+      String id,
+      String label, {
+      bool enabled = true,
+    }) => {'type': 'button', 'id': id, 'label': label, 'enabled': enabled};
+    Map<String, Object?> buttonRow(List<Map<String, Object?>> buttons) => {
+      'type': 'buttonRow',
+      'buttons': buttons,
+    };
     final selector = <String, Object?>{
       'type': 'choice',
       'id': 'provider',
       'label': '网盘',
       'value': provider.id,
+      'enabled': cloud?.busy != true,
       'options': [
-        for (final item in _AccountProvider.values)
+        for (final item in _AccountProvider.values.where(
+          (p) => p.cloudKind == null || cloud != null,
+        ))
           {'value': item.id, 'label': item.label},
       ],
     };
+    if (draft case final form?) {
+      return [
+        selector,
+        ...form.nativeItems(cloud!),
+        if (feedback.isNotEmpty) {'label': feedback},
+      ];
+    }
     if (provider == _AccountProvider.p115) {
       return [
         selector,
@@ -409,13 +474,11 @@ Future<void> showAccountPanel(BuildContext context, AccountModel model) async {
               '剩余 ${auth.deadline.difference(DateTime.now()).inSeconds.clamp(0, 99999)} 秒',
         },
         {'label': '网页备用授权码：${auth.code}'},
-        {
-          'type': 'button',
-          'id': 'browser',
-          'label': '使用网页授权',
-          'enabled': active,
-        },
-        {'type': 'button', 'id': 'copy', 'label': '复制授权码', 'enabled': active},
+        buttonRow([
+          button('browser', '使用网页授权', enabled: active),
+          button('copy', '复制授权码', enabled: active),
+          if (model.authorizing) button('cancel', '取消授权'),
+        ]),
       ],
       for (final row in model.rows) ...[
         {
@@ -425,42 +488,28 @@ Future<void> showAccountPanel(BuildContext context, AccountModel model) async {
           'status': row.status,
           'avatar': row.avatarUrl?.toString(),
         },
-        {
-          'type': 'button',
-          'id': 'connect:${row.id}',
-          'label': '重新授权',
-          'enabled': model.canAuthorize && !model.busy,
-        },
-        {
-          'type': 'button',
-          'id': 'disconnect:${row.id}',
-          'label': '断开此账号',
-          'enabled': !model.busy,
-        },
+        buttonRow([
+          button(
+            'connect:${row.id}',
+            '重新授权',
+            enabled: model.canAuthorize && !model.busy,
+          ),
+          button('disconnect:${row.id}', '断开此账号', enabled: !model.busy),
+        ]),
       ],
-      {'label': '断开会保留漫画、进度和笔记，仅停止此账号的远程访问。'},
-      {
-        'type': 'button',
-        'id': 'connect',
-        'label': model.rows.isEmpty ? '登录百度网盘' : '添加其他账号',
-        'enabled': model.canAuthorize && !model.busy,
-      },
-      if (model.rows.isNotEmpty)
-        {
-          'type': 'button',
-          'id': 'profile',
-          'label': '刷新账号资料',
-          'enabled': !model.busy,
-        },
-      if (model.authorizing)
-        {'type': 'button', 'id': 'cancel', 'label': '取消授权'},
-      if (model.needsRecovery)
-        {
-          'type': 'button',
-          'id': 'retry',
-          'label': model.recoveryLabel,
-          'enabled': !model.busy,
-        },
+      if (model.rows.isNotEmpty) {'label': '断开会保留漫画、进度和笔记，仅停止此账号的远程访问。'},
+      buttonRow([
+        button(
+          'connect',
+          model.rows.isEmpty ? '登录百度网盘' : '添加其他账号',
+          enabled: model.canAuthorize && !model.busy,
+        ),
+        if (model.rows.isNotEmpty)
+          button('profile', '刷新账号资料', enabled: !model.busy),
+        if (model.authorizing && auth == null) button('cancel', '取消授权'),
+        if (model.needsRecovery)
+          button('retry', model.recoveryLabel, enabled: !model.busy),
+      ]),
       if (feedback.isNotEmpty) {'label': feedback},
     ];
   }
@@ -469,19 +518,75 @@ Future<void> showAccountPanel(BuildContext context, AccountModel model) async {
     unawaited(panel.update(content()));
   }
 
+  void refreshBaidu() {
+    if (provider == _AccountProvider.baidu) refresh();
+  }
+
+  void refreshCloud() {
+    if (draft != null) refresh();
+  }
+
   panel = CNNativePanel(
     title: '来源账号',
     items: content(),
     onAction: (id, value) async {
       try {
         if (id == 'provider') {
+          if (cloud?.busy == true) return;
           final selected = _AccountProvider.values.firstWhere(
             (p) => p.id == value,
           );
           if (selected == provider) return;
           if (model.authorizing) model.cancel();
           provider = selected;
+          final kind = selected.cloudKind;
+          draft = kind == null ? null : CloudAccountDraft(kind);
+          cloud?.clearStatus();
           feedback = '';
+          refresh();
+          return;
+        }
+        if (draft case final form?) {
+          if (id == 'cloud:submit' && value is Map) {
+            feedback = '';
+            await form.submit(cloud!, value);
+          } else if (id == 'cloud:cancel') {
+            form.dismiss();
+            if (cloud!.authorizing) {
+              cloud.cancel();
+            } else {
+              cloud.clearStatus();
+            }
+          } else if (id == 'cloud:browser') {
+            await cloud!.openBrowser();
+          } else if (id == 'cloud:copy' && cloud!.challenge != null) {
+            await Clipboard.setData(
+              ClipboardData(text: cloud.challenge!.userCode),
+            );
+            feedback = '已复制授权码';
+          } else if (id == 'cloud:new') {
+            cloud!.clearStatus();
+            form.edit(null);
+          } else if (id.startsWith('cloud:edit:')) {
+            cloud!.clearStatus();
+            form.edit(
+              cloud
+                  .rows(form.kind)
+                  .firstWhere(
+                    (row) => row.id.value == id.substring('cloud:edit:'.length),
+                  ),
+            );
+          } else if (id.startsWith('cloud:keychain:') ||
+              id.startsWith('cloud:disconnect:')) {
+            final row = cloud!
+                .rows(form.kind)
+                .firstWhere((row) => row.id.value == id.split(':').last);
+            if (id.startsWith('cloud:keychain:')) {
+              await cloud.allowKeychainAccess(row);
+            } else {
+              await cloud.disconnect(row.id);
+            }
+          }
           refresh();
           return;
         }
@@ -520,16 +625,22 @@ Future<void> showAccountPanel(BuildContext context, AccountModel model) async {
       refresh();
     },
   );
-  model.addListener(refresh);
+  model.addListener(refreshBaidu);
+  cloud?.addListener(refreshCloud);
   unawaited(model.refreshProfiles());
   final timer = Timer.periodic(const Duration(seconds: 5), (_) {
-    if (model.authorization != null) refresh();
+    if (provider == _AccountProvider.baidu && model.authorization != null ||
+        draft != null && cloud?.challenge != null) {
+      refresh();
+    }
   });
   try {
     await panel.show();
   } finally {
     timer.cancel();
-    model.removeListener(refresh);
+    model.removeListener(refreshBaidu);
+    cloud?.removeListener(refreshCloud);
     model.cancel();
+    cloud?.cancel();
   }
 }

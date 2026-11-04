@@ -357,8 +357,8 @@ void main() {
       find.textContaining('已下载 · 离线可读', findRichText: true),
       findsOneWidget,
     );
-    expect(find.text('删除下载'), findsOneWidget);
-    await tester.tap(find.text('删除下载'));
+    expect(find.text('移除下载'), findsOneWidget);
+    await tester.tap(find.text('移除下载'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();

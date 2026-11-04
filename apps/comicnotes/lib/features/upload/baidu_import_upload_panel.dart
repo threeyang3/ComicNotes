@@ -1,0 +1,232 @@
+import 'dart:async';
+
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/material.dart';
+
+import '../settings/remote_folder_picker.dart';
+import '../sources/sources_controller.dart';
+import 'baidu_import_upload.dart';
+
+const _title = '百度网盘上传';
+const _help = '选择存放漫画的百度网盘文件夹。导入本地漫画时，可以选择是否上传。';
+
+String _jobStatus(
+  BaiduImportUploadController model,
+  BaiduImportUploadJob job,
+) => switch (job.state) {
+  BaiduImportUploadState.queued =>
+    model.accountReady(job) ? '等待上传' : '等待连接原百度账号',
+  BaiduImportUploadState.uploading =>
+    model.total <= 0
+        ? '正在准备上传…'
+        : '正在上传 ${(model.sent / model.total * 100).round()}%',
+  BaiduImportUploadState.failed => job.error ?? '上传失败',
+};
+
+Future<void> showBaiduImportUploadPanel(
+  BuildContext context,
+  BaiduImportUploadController model, {
+  required SourcesController sources,
+}) async {
+  while (context.mounted && await _showOptions(context, model)) {
+    if (!context.mounted) return;
+    final destination = await chooseRemoteFolder(
+      context,
+      sources: sources,
+      title: '选择上传目录',
+      provider: '百度网盘',
+      accepts: model.canChooseFolder,
+    );
+    if (destination == null || !context.mounted) continue;
+    final confirmed = await cnConfirm(
+      context,
+      title: '使用此目录上传？',
+      message: '导入本地漫画时，可选择上传到「${destination.displayPath}」。',
+      confirm: '设为上传目录',
+    );
+    if (!confirmed || !context.mounted) continue;
+    try {
+      destination.binding.check();
+      model.chooseFolder(
+        destination.binding.source.id,
+        destination.folder.locator.value,
+      );
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('设置未完成，请检查百度网盘连接。')));
+      }
+    }
+  }
+}
+
+Future<bool> _showOptions(
+  BuildContext context,
+  BaiduImportUploadController model,
+) async {
+  if (CNNativeForms.available) {
+    List<Map<String, Object?>> content() {
+      final target = model.target;
+      return [
+        {'label': _help},
+        if (target != null) ...[
+          {'type': 'heading', 'label': model.accountLabel(target.sourceId)},
+          {'label': target.directory},
+          {
+            'type': 'toggle',
+            'id': 'enabled',
+            'label': '导入时询问是否上传',
+            'value': target.enabled,
+          },
+        ],
+        {
+          'type': 'button',
+          'id': 'choose',
+          'label': target == null ? '选择上传目录…' : '更改上传目录…',
+        },
+        if (model.jobs.isNotEmpty) {'type': 'heading', 'label': '上传任务'},
+        for (final job in model.jobs) ...[
+          {'label': job.remotePath},
+          {'label': _jobStatus(model, job)},
+          if (job.state == BaiduImportUploadState.failed)
+            {
+              'type': 'button',
+              'id': 'retry:${job.documentId.value}',
+              'label': '重试',
+            },
+          if (job.state != BaiduImportUploadState.uploading)
+            {
+              'type': 'button',
+              'id': 'remove:${job.documentId.value}',
+              'label': '移出队列',
+            },
+        ],
+      ];
+    }
+
+    late final CNNativePanel panel;
+    panel = CNNativePanel(
+      title: _title,
+      items: content(),
+      onAction: (id, value) async {
+        if (id == 'choose') {
+          await panel.close('choose');
+        } else if (id == 'enabled' && value is bool) {
+          model.setEnabled(value);
+        } else if (id.startsWith('retry:')) {
+          model.retry(DocumentId(id.substring(6)));
+        } else if (id.startsWith('remove:')) {
+          model.remove(DocumentId(id.substring(7)));
+        }
+      },
+    );
+    void refresh() => unawaited(panel.update(content()));
+    model.addListener(refresh);
+    try {
+      return await panel.show() == 'choose';
+    } finally {
+      model.removeListener(refresh);
+    }
+  }
+
+  final browse = await showDialog<bool>(
+    context: context,
+    builder: (context) => ListenableBuilder(
+      listenable: model,
+      builder: (context, _) {
+        final target = model.target;
+        return CNDialog(
+          title: const Text(_title),
+          content: SizedBox(
+            width: 460,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(_help),
+                if (target != null) ...[
+                  const SizedBox(height: 12),
+                  SwitchListTile(
+                    title: const Text('导入时询问是否上传'),
+                    subtitle: Text(
+                      '${model.accountLabel(target.sourceId)} · ${target.directory}',
+                    ),
+                    value: target.enabled,
+                    onChanged: model.setEnabled,
+                  ),
+                ],
+                if (model.jobs.isNotEmpty) const Divider(),
+                for (final job in model.jobs)
+                  ListTile(
+                    title: Text(job.remotePath),
+                    subtitle: Text(_jobStatus(model, job)),
+                    trailing: job.state == BaiduImportUploadState.uploading
+                        ? null
+                        : Wrap(
+                            children: [
+                              if (job.state == BaiduImportUploadState.failed)
+                                TextButton(
+                                  onPressed: () => model.retry(job.documentId),
+                                  child: const Text('重试'),
+                                ),
+                              TextButton(
+                                onPressed: () => model.remove(job.documentId),
+                                child: const Text('移出队列'),
+                              ),
+                            ],
+                          ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('完成'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(target == null ? '选择上传目录…' : '更改上传目录…'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  return browse == true;
+}
+
+Future<bool?> chooseUploadForImport(
+  BuildContext context, {
+  required String name,
+  required String account,
+  required String directory,
+}) => showDialog<bool>(
+  context: context,
+  builder: (context) => CNDialog(
+    title: const Text('导入漫画'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(name),
+        const SizedBox(height: 12),
+        Text('上传目标：$account · $directory'),
+        const SizedBox(height: 8),
+        const Text('导入后会在后台上传副本。开启 iCloud 书库同步的其他 Mac 登录同一个百度账号后，即可在线阅读。'),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context, false),
+        child: const Text('仅导入本机'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, true),
+        child: const Text('导入并上传'),
+      ),
+    ],
+  ),
+);

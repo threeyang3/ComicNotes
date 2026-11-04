@@ -9,9 +9,16 @@ import 'source_errors.dart';
 import '../library/import_title.dart';
 
 class BrowseSourceInfo {
-  const BrowseSourceInfo(this.id, this.name, this.root, this.status);
+  const BrowseSourceInfo(
+    this.id,
+    this.name,
+    this.root,
+    this.status, {
+    this.providerLabel,
+  });
   final SourceId id;
   final String name, status;
+  final String? providerLabel;
   final SourceLocator root;
 }
 
@@ -58,6 +65,7 @@ class SourcesController extends ChangeNotifier {
   late final StreamSubscription<void> _subscription;
   List<BrowseSourceInfo> get sources => describeSources();
   SourceBinding? _binding;
+  SourceBinding? get browsingBinding => _binding;
   SourceId? get selected => _binding?.source.id;
   List<DirectoryCrumb> path = const [];
   List<SourceEntry> entries = const [];
@@ -266,7 +274,7 @@ class SourcesController extends ChangeNotifier {
     _adding?.cancel();
   }
 
-  void leave() {
+  void leave({bool notify = false}) {
     ++_generation;
     _listing?.cancel();
     _listing = null;
@@ -280,6 +288,8 @@ class SourcesController extends ChangeNotifier {
     path = const [];
     entries = const [];
     state = DirectoryState.idle;
+    error = null;
+    if (notify) _notify();
   }
 
   @override
