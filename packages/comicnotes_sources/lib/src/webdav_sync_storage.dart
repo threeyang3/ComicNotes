@@ -80,12 +80,30 @@ final class WebDavSyncStorage {
   Future<void> writeManifest(
     String name,
     Uint8List bytes, {
+    bool replaceExisting = false,
     CancellationToken? cancellation,
   }) async {
+    final manifest = _checkManifest(name);
     _checkSize(bytes, maximumManifestBytes);
+    if (replaceExisting) {
+      // Nutstore rejects MOVE over an existing file even with Overwrite: T.
+      // Each device writes only its own snapshot, so update it in place.
+      await _request(
+        'PUT',
+        _locator([..._directory, manifest], SourceEntryKind.file),
+        status: HttpStatus.noContent,
+        alternateStatuses: const {HttpStatus.ok, HttpStatus.created},
+        headers: {
+          HttpHeaders.contentTypeHeader: 'application/json; charset=utf-8',
+        },
+        body: bytes,
+        cancellation: cancellation,
+      );
+      return;
+    }
     await _publish(
       _directory,
-      _checkManifest(name),
+      manifest,
       bytes,
       contentType: 'application/json; charset=utf-8',
       overwrite: true,
