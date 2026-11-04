@@ -24,6 +24,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'comic_discovery_test.dart' show MetadataFixture;
+import 'remote_fixture.dart' show RemoteFixture;
 
 LibraryEntry entry() => LibraryEntry(
   series: Series(id: const SeriesId('series'), title: '旧系列'),
@@ -117,6 +118,17 @@ void main() {
           );
           final fixture = _DetailFixture(coverPath: capture ? coverPath : '');
           addTearDown(fixture.dispose);
+          final remote = RemoteFixture(Uint8List(0));
+          fixture.sources.registry.register(remote);
+          fixture.offline.replicas.saveReplica(
+            DocumentReplica(
+              id: const DocumentReplicaId('remote-d2'),
+              documentId: const DocumentId('d2'),
+              sourceId: remote.id,
+              locator: SourceLocator('synthetic-volume2'),
+              kind: DocumentReplicaKind.remote,
+            ),
+          );
           final before = fixture.identity();
           final key = GlobalKey();
           if (capture && coverPath.isNotEmpty) {

@@ -20,6 +20,7 @@ class SingleBookView extends StatelessWidget {
     required this.onRead,
     required this.onShelves,
     required this.onDetails,
+    this.fileAvailability = libraryFileAvailability,
     this.downloaded = const {},
     this.imported = const {},
     this.onRemoveDownload,
@@ -33,6 +34,7 @@ class SingleBookView extends StatelessWidget {
   final double coverWidth;
   final CoverCache? covers;
   final ValueChanged<LibraryEntry> onRead, onShelves, onDetails;
+  final LibraryFileAvailability Function(LibraryEntry) fileAvailability;
   final Set<DocumentId> downloaded, imported;
   final ValueChanged<LibraryEntry>? onRemoveDownload, onRemoveLocal;
   final ValueChanged<LibraryEntry>? onPermanentlyDelete;
@@ -45,7 +47,8 @@ class SingleBookView extends StatelessWidget {
       final entry = entries[index];
       final edition = fileEdition(entry);
       final title = volumeDisplayName(entry, includeSeries: true);
-      final unavailable = hasUnavailableLibraryFile(entry);
+      final unavailable =
+          fileAvailability(entry) != LibraryFileAvailability.readable;
       final status = entry.progress == null
           ? '未读'
           : entry.progress!.completed
@@ -73,7 +76,7 @@ class SingleBookView extends StatelessWidget {
           itemBuilder: (_) => [
             PopupMenuItem(
               value: 'read',
-              child: Text(unavailable ? '查看原始位置' : '打开阅读'),
+              child: Text(unavailable ? '查看文件状态' : '打开阅读'),
             ),
             if (onToggleWantToRead != null)
               PopupMenuItem(

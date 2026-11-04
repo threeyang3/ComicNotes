@@ -41,6 +41,11 @@ final class WebDavStorageSource implements StorageSource, SessionBoundSource {
     message: 'Nutstore directory listing reached the server limit',
     retryable: false,
   );
+  static const folderAlreadyExists = SourceException(
+    kind: SourceErrorKind.protocol,
+    message: 'A WebDAV resource with this name already exists',
+    retryable: false,
+  );
 
   static Uri parseEndpoint(String value) {
     final input = value.trim();
@@ -106,6 +111,42 @@ final class WebDavStorageSource implements StorageSource, SessionBoundSource {
     session.check();
     if (!parent.value.endsWith('/')) throw _notDirectory;
     return WebDavSyncStorage._(this, _relativeLocator(parent));
+  }
+
+  /// Creates one child collection for the sync directory picker.
+  Future<SourceEntry> createFolder(
+    SourceLocator parent,
+    String name, {
+    CancellationToken? cancellation,
+  }) async {
+    final folderName = name.trim();
+    if (!_isPathSegment(folderName) || _control.hasMatch(name)) {
+      throw ArgumentError('Invalid WebDAV folder name');
+    }
+    if (!parent.value.endsWith('/')) throw _notDirectory;
+    final locator = _locator([
+      ..._relativeLocator(parent),
+      folderName,
+    ], SourceEntryKind.directory);
+    final response = await _request(
+      'MKCOL',
+      _resourceUri(locator),
+      headers: const {},
+      expectedStatus: HttpStatus.created,
+      alternateStatuses: const {HttpStatus.methodNotAllowed},
+      maxBytes: 0,
+      cancellation: cancellation,
+      allowRedirects: false,
+      readBody: false,
+    );
+    if (response.status == HttpStatus.methodNotAllowed) {
+      throw folderAlreadyExists;
+    }
+    return SourceEntry(
+      locator: locator,
+      name: folderName,
+      kind: SourceEntryKind.directory,
+    );
   }
 
   @override
@@ -704,19 +745,19 @@ List<String> _relativeLocator(SourceLocator locator) {
 List<String> _path(Uri uri) {
   final segments = uri.pathSegments.toList();
   if (segments.isNotEmpty && segments.last.isEmpty) segments.removeLast();
-  if (segments.any(
-    (s) =>
-        s.isEmpty ||
-        s == '.' ||
-        s == '..' ||
-        s.contains('/') ||
-        s.contains('\\') ||
-        _control.hasMatch(s),
-  )) {
+  if (!segments.every(_isPathSegment)) {
     throw const FormatException('Invalid WebDAV path');
   }
   return segments;
 }
+
+bool _isPathSegment(String value) =>
+    value.isNotEmpty &&
+    value != '.' &&
+    value != '..' &&
+    !value.contains('/') &&
+    !value.contains('\\') &&
+    !_control.hasMatch(value);
 
 bool _startsWith(List<String> path, List<String> prefix) {
   if (prefix.length > path.length) return false;

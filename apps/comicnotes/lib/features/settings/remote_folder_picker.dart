@@ -6,6 +6,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/material.dart';
 
+import '../sources/source_errors.dart';
 import '../sources/sources_controller.dart';
 
 typedef RemoteFolder = ({
@@ -20,6 +21,7 @@ Future<RemoteFolder?> chooseRemoteFolder(
   required String title,
   required String provider,
   required bool Function(SourceId) accepts,
+  bool allowCreate = false,
 }) async {
   // This browser is local to Settings. It never changes the media browser's
   // selected account, current directory or pending imports.
@@ -32,7 +34,13 @@ Future<RemoteFolder?> chooseRemoteFolder(
     isRestoring: sources.isRestoring,
   );
   try {
-    return await _FolderPicker(browser, title, provider, accepts).show(context);
+    return await _FolderPicker(
+      browser,
+      title,
+      provider,
+      accepts,
+      allowCreate,
+    ).show(context);
   } finally {
     browser.dispose();
   }
@@ -41,11 +49,18 @@ Future<RemoteFolder?> chooseRemoteFolder(
 typedef _FolderAction = ({String id, String label, VoidCallback run});
 
 class _FolderPicker {
-  _FolderPicker(this.browser, this.title, this.provider, this.accepts);
+  _FolderPicker(
+    this.browser,
+    this.title,
+    this.provider,
+    this.accepts,
+    this.allowCreate,
+  );
 
   final SourcesController browser;
   final String title, provider;
   final bool Function(SourceId) accepts;
+  final bool allowCreate;
 
   RemoteFolder? get selection {
     final binding = browser.browsingBinding;
@@ -112,8 +127,36 @@ class _FolderPicker {
 
   List<_FolderAction> get _items => browser.path.isEmpty ? _accounts : _folders;
 
+  Future<void> _createFolder(BuildContext context) async {
+    final current = selection;
+    final source = current?.binding.source;
+    if (current == null || source is! WebDavStorageSource) return;
+    final folder = await showDialog<SourceEntry>(
+      context: context,
+      builder: (_) => _NewFolderDialog(
+        parentPath: current.displayPath,
+        create: (name, cancellation) async {
+          current.binding.check(cancellation);
+          final folder = await source.createFolder(
+            current.folder.locator,
+            name,
+            cancellation: cancellation,
+          );
+          current.binding.check(cancellation);
+          return folder;
+        },
+      ),
+    );
+    if (folder != null &&
+        context.mounted &&
+        identical(browser.browsingBinding, current.binding) &&
+        identical(browser.path.lastOrNull, current.folder)) {
+      await browser.enter(folder);
+    }
+  }
+
   Future<RemoteFolder?> show(BuildContext context) async {
-    if (CNNativeForms.available) {
+    if (CNNativeForms.available && !allowCreate) {
       RemoteFolder? result;
       List<Map<String, Object?>> content() {
         final items = _items;
@@ -170,55 +213,170 @@ class _FolderPicker {
         listenable: browser,
         builder: (context, _) {
           final items = _items;
+          final browsing = browser.path.isNotEmpty;
+          final status = _status(items.isNotEmpty);
+          final chosen = selection;
+          final colors = Theme.of(context).colorScheme;
+          final listHeight = (MediaQuery.sizeOf(context).height * .42).clamp(
+            120.0,
+            256.0,
+          );
           return CNDialog(
             title: Text(title),
             content: SizedBox(
-              width: 460,
+              width: 480,
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(_heading, style: Theme.of(context).textTheme.titleSmall),
-                  if (_navigation.isNotEmpty)
+                  if (browsing) ...[
                     Wrap(
+                      spacing: 4,
                       children: [
-                        for (final action in _navigation)
-                          TextButton(
+                        for (final action in _navigation.where(
+                          (action) => action.id != 'retry',
+                        ))
+                          TextButton.icon(
                             onPressed: action.run,
-                            child: Text(action.label),
+                            icon: Icon(
+                              action.id == 'up'
+                                  ? Icons.arrow_upward_rounded
+                                  : Icons.arrow_back_rounded,
+                              size: 17,
+                            ),
+                            label: Text(action.label),
                           ),
                       ],
                     ),
-                  if (_status(items.isNotEmpty) case final status?)
-                    Text(status),
-                  for (final action in items)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(
-                        browser.path.isEmpty
-                            ? Icons.cloud_outlined
-                            : Icons.folder_outlined,
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: colors.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(8),
                       ),
-                      title: Text(action.label),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: action.run,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.folder_open_outlined,
+                              color: colors.primary,
+                              size: 19,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Tooltip(
+                                message: _path,
+                                child: Text(
+                                  _path,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
+                  ] else
+                    Text(
+                      _heading,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: status != null
+                        ? 112
+                        : (items.length * 42.0 + 4)
+                              .clamp(80, listHeight)
+                              .toDouble(),
+                    child: status != null
+                        ? Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (browser.state ==
+                                    DirectoryState.loading) ...[
+                                  const SizedBox.square(
+                                    dimension: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                ],
+                                Semantics(
+                                  liveRegion: true,
+                                  child: Text(
+                                    status,
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                                for (final action in _navigation.where(
+                                  (action) => action.id == 'retry',
+                                ))
+                                  TextButton(
+                                    onPressed: action.run,
+                                    child: Text(action.label),
+                                  ),
+                              ],
+                            ),
+                          )
+                        : ListView.separated(
+                            key: ValueKey(browser.path.lastOrNull?.locator),
+                            primary: false,
+                            itemCount: items.length,
+                            separatorBuilder: (_, _) =>
+                                const Divider(height: 1),
+                            itemBuilder: (context, index) {
+                              final action = items[index];
+                              return ListTile(
+                                dense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                leading: Icon(
+                                  browsing
+                                      ? Icons.folder_outlined
+                                      : Icons.cloud_outlined,
+                                  color: colors.primary,
+                                ),
+                                title: Text(
+                                  action.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                trailing: const Icon(
+                                  Icons.chevron_right_rounded,
+                                ),
+                                onTap: action.run,
+                              );
+                            },
+                          ),
+                  ),
                 ],
               ),
             ),
             actions: [
+              if (allowCreate && browsing)
+                TextButton.icon(
+                  onPressed: chosen?.binding.source is WebDavStorageSource
+                      ? () => _createFolder(context)
+                      : null,
+                  icon: const Icon(Icons.create_new_folder_outlined, size: 19),
+                  label: const Text('新建文件夹…'),
+                ),
               TextButton(
                 onPressed: () => Navigator.pop(context),
                 child: const Text('取消'),
               ),
-              if (browser.path.isNotEmpty)
+              if (browsing)
                 FilledButton(
-                  onPressed: selection == null
+                  onPressed: chosen == null
                       ? null
-                      : () {
-                          if (selection case final chosen?) {
-                            Navigator.pop(context, chosen);
-                          }
-                        },
+                      : () => Navigator.pop(context, chosen),
                   child: const Text('使用此文件夹'),
                 ),
             ],
@@ -227,4 +385,106 @@ class _FolderPicker {
       ),
     );
   }
+}
+
+class _NewFolderDialog extends StatefulWidget {
+  const _NewFolderDialog({required this.parentPath, required this.create});
+
+  final String parentPath;
+  final Future<SourceEntry> Function(String, CancellationToken) create;
+
+  @override
+  State<_NewFolderDialog> createState() => _NewFolderDialogState();
+}
+
+class _NewFolderDialogState extends State<_NewFolderDialog> {
+  final _form = GlobalKey<FormState>();
+  CancellationController? _request;
+  String _name = '';
+  String? _error;
+
+  Future<void> _submit() async {
+    if (_request != null || !_form.currentState!.validate()) return;
+    final request = CancellationController();
+    setState(() {
+      _request = request;
+      _error = null;
+    });
+    try {
+      final folder = await widget.create(_name, request.token);
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context, folder);
+      }
+    } catch (error) {
+      if (!mounted || request.token.isCancelled) return;
+      setState(() {
+        _request = null;
+        _error = switch (error) {
+          _ when identical(error, WebDavStorageSource.folderAlreadyExists) =>
+            '此处已有同名文件或文件夹。',
+          SourceException(kind: SourceErrorKind.forbidden) => '当前目录无新建权限。',
+          ArgumentError() => '请输入单个文件夹名称，不含路径分隔符。',
+          _ => sourceMessage(error),
+        };
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _request?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => CNDialog(
+    title: const Text('新建文件夹'),
+    content: SizedBox(
+      width: 360,
+      child: Form(
+        key: _form,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.parentPath,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              autofocus: true,
+              readOnly: _request != null,
+              textInputAction: TextInputAction.done,
+              decoration: InputDecoration(
+                labelText: '文件夹名称',
+                errorText: _error,
+              ),
+              validator: (name) =>
+                  (name?.trim().isEmpty ?? true) ? '请输入文件夹名称。' : null,
+              onChanged: (name) {
+                _name = name;
+                if (_error != null) setState(() => _error = null);
+              },
+              onFieldSubmitted: (_) => _submit(),
+            ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () {
+          _request?.cancel();
+          Navigator.pop(context);
+        },
+        child: const Text('取消'),
+      ),
+      FilledButton(
+        onPressed: _request == null ? _submit : null,
+        child: Text(_request == null ? '创建' : '正在创建…'),
+      ),
+    ],
+  );
 }

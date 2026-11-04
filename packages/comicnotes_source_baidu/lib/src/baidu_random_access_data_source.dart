@@ -113,8 +113,9 @@ final class BaiduRandomAccessDataSource
         cancellation: cancellation,
       );
       cancellation?.throwIfCancelled();
-      if ((response.statusCode == 401 || response.statusCode == 403) &&
-          attempt == 0) {
+      // Moving a file may invalidate its old temporary URL even when the
+      // file ID still works. Revalidate it once before reporting it missing.
+      if (const {401, 403, 404}.contains(response.statusCode) && attempt == 0) {
         BaiduReadBudget.current?.link();
         await downloadLinks.invalidateRejected(fsid, link);
         continue;
