@@ -2,6 +2,7 @@ import '../features/discovery/comic_discovery.dart';
 import '../features/discovery/bangumi_account.dart';
 import '../features/discovery/discovery_store.dart';
 import '../features/discovery/series_metadata.dart';
+import '../features/discovery/wikipedia_publication_service.dart';
 import '../features/sources/remote_preparation_controller.dart';
 import '../features/accounts/cloud_accounts.dart';
 import '../features/sync/reading_progress_sync.dart';
@@ -193,6 +194,7 @@ Future<AppDependencies> openAppDependencies() async {
     catalog: catalog,
     importer: importer,
     bangumiAccount: bangumiAccount,
+    wikipedia: WikipediaPublicationService(database),
     metadata: BangumiMetadataProvider(
       discoveryStore,
       p.join(directory.path, 'metadata-covers'),

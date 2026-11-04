@@ -7,6 +7,12 @@ import 'bangumi_match_dialog.dart';
 import 'comic_discovery.dart';
 import 'series_metadata.dart';
 
+Future<bool> openSeriesMetadataLink(Uri link) async =>
+    await const MethodChannel(
+      'comicnotes/platform',
+    ).invokeMethod<bool>('openMetadataLink', {'url': link.toString()}) ==
+    true;
+
 class SeriesMetadataPanel extends StatelessWidget {
   const SeriesMetadataPanel({
     super.key,
@@ -35,9 +41,7 @@ class SeriesMetadataPanel extends StatelessWidget {
   Future<void> _openSource(Map<String, dynamic> data) async {
     final link = 'https://bgm.tv/subject/${data['id']}';
     try {
-      await const MethodChannel(
-        'comicnotes/platform',
-      ).invokeMethod<bool>('openMetadataLink', {'url': link});
+      await openSeriesMetadataLink(Uri.parse(link));
     } on MissingPluginException {
       await Clipboard.setData(ClipboardData(text: link));
     }

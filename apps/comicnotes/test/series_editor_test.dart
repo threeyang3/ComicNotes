@@ -6,6 +6,8 @@ import 'package:comicnotes/features/library/series_cover.dart';
 import 'package:comicnotes/features/library/series_resource_overview_panel.dart';
 import 'package:comicnotes/features/discovery/comic_discovery.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
+import 'package:comicnotes/features/discovery/wikipedia_publication_client.dart';
+import 'package:comicnotes/features/discovery/wikipedia_publication_service.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'dart:io';
@@ -711,6 +713,123 @@ void main() {
     },
   );
 
+  testWidgets('series resources show a saved wiki reference without requests', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(960, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final wiki = _WikipediaFixture();
+    final fixture = _DetailFixture(matched: false, wikipedia: wiki);
+    addTearDown(fixture.dispose);
+    final before = fixture.identity();
+    const link = 'https://zh.wikipedia.org/wiki/測試漫畫';
+    const channel = MethodChannel('comicnotes/platform');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    MethodCall? sourceCall;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'openMetadataLink') return null;
+      sourceCall = call;
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    Future<void> openResources() async {
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: fixture.catalog, sources: fixture.sources),
+      );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('我内心的糟糕念头'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('资源详情'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> fetchArticle() async {
+      await tester.tap(find.text('关联维基资料…'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), link);
+      await tester.pump();
+      await tester.tap(find.text('获取条目'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> chooseWikiAction(String action) async {
+      await tester.tap(find.byTooltip('维基资料操作'));
+      await tester.pumpAndSettle();
+      expect(find.text('重新确认…'), findsOneWidget);
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+    }
+
+    void expectCompactReference() {
+      expect(find.text('发行记录至第 3 卷（2 个卷号）'), findsOneWidget);
+      expect(find.text('维基百科'), findsOneWidget);
+      for (final detail in [
+        '维基出版参考',
+        '測試漫畫',
+        '甲出版社 → 發售日期',
+        '上次成功获取',
+        '维基修订',
+        '手动刷新',
+        '重新确认…',
+        '解除关联…',
+      ]) {
+        expect(find.textContaining(detail), findsNothing);
+      }
+    }
+
+    await openResources();
+    expect(wiki.requests, isEmpty);
+    expect(find.text('维基出版参考'), findsOneWidget);
+    await fetchArticle();
+    expect(wiki.requests, [link]);
+    expect(find.text('维基条目：測試漫畫'), findsOneWidget);
+    expect(fixture.model.wikipedia!.reference('detail'), isNull);
+    await tester.tap(find.text('甲出版社 → 發售日期'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('记录了 2 个不同卷号'), findsOneWidget);
+    await tester.tap(find.text('确认并保存'));
+    await tester.pumpAndSettle();
+    expectCompactReference();
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await openResources();
+    expect(wiki.requests, [link]);
+    expectCompactReference();
+    await tester.tap(find.text('维基百科'));
+    await tester.pumpAndSettle();
+    expect(sourceCall?.method, 'openMetadataLink');
+    final source = Uri.parse(sourceCall!.arguments['url'] as String);
+    expect(source, Uri.parse(link).replace(fragment: '出版書籍'));
+    expect(wiki.requests, [link]);
+    expect(fixture.identity(), before);
+    final fetched = fixture.model.wikipedia!.reference('detail')!.fetchedAt;
+
+    wiki.fail = true;
+    await chooseWikiAction('手动刷新');
+    expect(wiki.requests, [link, 42]);
+    expectCompactReference();
+    expect(fixture.model.wikipedia!.reference('detail')!.fetchedAt, fetched);
+
+    await chooseWikiAction('解除关联…');
+    await tester.tap(find.widgetWithText(FilledButton, '解除关联'));
+    await tester.pumpAndSettle();
+    wiki.fail = false;
+    wiki.unsupported = true;
+    await fetchArticle();
+    await tester.tap(find.text('仅保存原文关联'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂不支持自动提取'), findsOneWidget);
+    expect(find.text('维基百科'), findsOneWidget);
+    expect(find.textContaining('发行记录至'), findsNothing);
+    expect(fixture.identity(), before);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test(
     'chosen cover persists and missing volume falls back without changing reading order',
     () {
@@ -878,6 +997,7 @@ class _DetailFixture {
     String coverPath = '',
     bool matched = true,
     bool hasProgress = true,
+    WikipediaPublicationClient? wikipedia,
   }) {
     catalog = SqliteLibraryCatalog(db);
     final series = Series(
@@ -962,6 +1082,13 @@ class _DetailFixture {
       catalog: catalog,
       importer: importer,
       metadata: metadata,
+      wikipedia: wikipedia == null
+          ? null
+          : WikipediaPublicationService(
+              db,
+              client: wikipedia,
+              now: () => DateTime(2026, 1, 1),
+            ),
     );
     sources = SourcesController(
       registry: registry,
@@ -992,6 +1119,34 @@ class _DetailFixture {
   void dispose() {
     sources.dispose();
     db.dispose();
+  }
+}
+
+class _WikipediaFixture extends WikipediaPublicationClient {
+  final requests = <Object>[];
+  bool fail = false;
+  bool unsupported = false;
+
+  @override
+  Future<WikipediaPage> fetch({
+    String? link,
+    int? pageId,
+    CancellationToken? cancellation,
+  }) async {
+    requests.add(pageId ?? link!);
+    if (fail) throw const WikipediaPublicationException('无法连接维基百科。');
+    return WikipediaPage(
+      identity: const WikipediaPageIdentity(pageId: 42, title: '測試漫畫'),
+      revision: 7,
+      html: unsupported
+          ? '<p>只有正文。</p>'
+          : '''<h2 id="出版書籍">出版書籍</h2><table>
+<tr><th rowspan="2">卷數</th><th>甲出版社</th></tr>
+<tr><th>發售日期</th></tr>
+<tr><th>1</th><td>2025年1月1日</td></tr>
+<tr><th>3</th><td>2025年3月1日</td></tr>
+</table>''',
+    );
   }
 }
 
