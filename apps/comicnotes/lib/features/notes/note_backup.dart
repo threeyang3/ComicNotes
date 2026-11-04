@@ -115,6 +115,8 @@ class NoteBackup {
   final NoteAttachments attachments;
   final LibraryCatalog? catalog;
   static const _manifest = 'notes-backup.json';
+  static const _format = 'manjian-notes-backup';
+  static const _version = 1;
 
   List<Annotation> _allNotes() {
     final query = AnnotationQuery(deletion: AnnotationDeletion.all);
@@ -199,8 +201,8 @@ class NoteBackup {
       }
       await File(p.join(stage.path, _manifest)).writeAsString(
         const JsonEncoder.withIndent('  ').convert({
-          'format': 'manjian-notes-backup',
-          'schemaVersion': 1,
+          'format': _format,
+          'schemaVersion': _version,
           'createdAt': DateTime.now().toUtc().toIso8601String(),
           'annotations': exported.map((n) => n.toJson()).toList(),
           'assets': assets,
@@ -234,13 +236,26 @@ class NoteBackup {
             FileSystemEntityType.file) {
       throw const FormatException('请选择完整的漫笺笔记备份目录');
     }
-    final json =
-        jsonDecode(await File(p.join(root, _manifest)).readAsString())
-            as Map<String, dynamic>;
-    if (json['format'] != 'manjian-notes-backup' ||
-        json['schemaVersion'] != 1) {
+    final json = jsonDecode(await File(p.join(root, _manifest)).readAsString());
+    if (json is! Map<String, dynamic> || json['format'] != _format) {
       throw const FormatException('不支持的笔记备份格式或版本');
     }
+    try {
+      return switch (json['schemaVersion']) {
+        int version when version == _version => await _readV1(root, json),
+        _ => throw const FormatException('不支持的笔记备份格式或版本'),
+      };
+    } on TypeError {
+      throw const FormatException('笔记备份内容格式错误');
+    } on ArgumentError {
+      throw const FormatException('笔记备份内容格式错误');
+    }
+  }
+
+  Future<List<_BackupRecord>> _readV1(
+    String root,
+    Map<String, dynamic> json,
+  ) async {
     final notes = (json['annotations'] as List)
         .map((n) => Annotation.fromJson(Map<String, Object?>.from(n as Map)))
         .toList();
@@ -252,7 +267,9 @@ class NoteBackup {
     }
     final result = <_BackupRecord>[];
     for (final note in notes) {
-      final asset = assets[note.id.value] as Map<String, dynamic>?;
+      final asset = assets.containsKey(note.id.value)
+          ? assets[note.id.value] as Map<String, dynamic>
+          : null;
       _BackupImage? image;
       if (asset != null) {
         final digest = asset['sha256'] as String;

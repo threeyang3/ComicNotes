@@ -10,6 +10,9 @@ class LibraryEntry {
     this.replica,
     this.edition,
     this.editionIsManual = false,
+    this.originLocations = const [],
+    this.isSyncedOnly = false,
+    this.baiduUpload,
   });
 
   final String? edition;
@@ -21,5 +24,38 @@ class LibraryEntry {
   final DocumentReplica? replica;
   final DocumentProgress? progress;
 
+  /// Previously registered locations. These are display text, not replicas.
+  final List<String> originLocations;
+
+  /// This record arrived from another device and has no readable replica.
+  final bool isSyncedOnly;
+
+  final BaiduUploadedReplica? baiduUpload;
+
   double get progressFraction => progress?.fractionOf(document.pageCount) ?? 0;
+}
+
+/// Identifies an uploaded file without publishing an account ID or credentials.
+final class BaiduUploadedReplica {
+  const BaiduUploadedReplica({required this.accountKey, required this.fsid});
+
+  final String accountKey;
+  final String fsid;
+
+  static final _accountKeyPattern = RegExp(r'^[a-f0-9]{64}$');
+  static final _fsidPattern = RegExp(r'^[1-9][0-9]{0,18}$');
+
+  bool get isValid =>
+      _accountKeyPattern.hasMatch(accountKey) &&
+      _fsidPattern.hasMatch(fsid) &&
+      int.tryParse(fsid) != null;
+
+  @override
+  bool operator ==(Object other) =>
+      other is BaiduUploadedReplica &&
+      accountKey == other.accountKey &&
+      fsid == other.fsid;
+
+  @override
+  int get hashCode => Object.hash(accountKey, fsid);
 }

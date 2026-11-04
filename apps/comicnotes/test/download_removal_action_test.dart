@@ -44,8 +44,8 @@ void main() {
         OfflinePhase.completed,
       );
       expect(fixture.identity(), before);
-      expect(requests.single['title'], '删除下载？');
-      expect(requests.single['submit'], '仅删除下载');
+      expect(requests.single['title'], '移除下载？');
+      expect(requests.single['submit'], '仅移除下载');
       expect(requests.single['destructive'], isTrue);
       expect(requests.single['message'], contains('保留漫画条目、阅读进度和笔记'));
       expect(requests.single['message'], contains('最后一个可用副本'));

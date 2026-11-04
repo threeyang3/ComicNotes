@@ -24,10 +24,10 @@ Future<bool> removeDownloadedCopy(
       );
   final yes = await cnConfirm(
     context,
-    title: '删除下载？',
+    title: '移除下载？',
     message:
-        '仅移除此设备上的下载文件，保留漫画条目、阅读进度和笔记。之后阅读需要可用的其他副本或网络。${others.isEmpty ? '\n这是最后一个可用副本，删除后暂时无法阅读。' : ''}',
-    confirm: '仅删除下载',
+        '仅移除此设备上的下载文件，保留漫画条目、阅读进度和笔记。之后阅读需要可用的其他副本或网络。${others.isEmpty ? '\n这是最后一个可用副本，移除后暂时无法阅读。' : ''}',
+    confirm: '仅移除下载',
     destructive: true,
   );
   if (!yes || !context.mounted) return false;
@@ -225,7 +225,7 @@ class _OfflineActionsState extends State<OfflineActions> {
         CupertinoIcons.xmark_circle,
         queue!.cancelCurrent,
       ),
-      (_, true, _, _) => ('删除下载', CupertinoIcons.trash, remove),
+      (_, true, _, _) => ('移除下载', CupertinoIcons.trash, remove),
       (_, _, true, true) => (
         item!.reason == 'chooseSource' ? '选择下载来源' : '重试',
         CupertinoIcons.arrow_clockwise,

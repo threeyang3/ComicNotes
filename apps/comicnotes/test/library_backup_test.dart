@@ -7,6 +7,9 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes/features/backup/library_backup.dart';
+import 'package:crypto/crypto.dart';
+
+import 'fixtures/library_backup_v7.dart';
 
 void main() {
   late Directory root, data, destination;
@@ -71,6 +74,128 @@ void main() {
     database.dispose();
     root.deleteSync(recursive: true);
   });
+
+  void expectLiveLibraryUnchanged() {
+    expect(
+      database.select('SELECT value FROM backup_probe').single['value'],
+      'before',
+    );
+    expect(
+      SqliteAnnotationStore(database).forDocument('doc').single.body,
+      'Backup this note',
+    );
+    expect(
+      File('${data.path}/documents/book.cbz').readAsStringSync(),
+      'comic data',
+    );
+    expect(
+      File('${data.path}/note-attachments/note/image.png').readAsStringSync(),
+      'saved crop',
+    );
+    expect(
+      root.listSync().where(
+        (entry) => entry.path.contains('Manjian-before-restore-'),
+      ),
+      isEmpty,
+    );
+  }
+
+  Directory legacyBackup({bool brokenMigration = false}) {
+    final backup = Directory('${destination.path}/old-backup')..createSync();
+    final oldDatabase = File('${backup.path}/comicnotes.sqlite');
+    final old = sqlite3.open(oldDatabase.path);
+    try {
+      old.execute(legacyLibraryV7Sql);
+      expect(old.userVersion, 7);
+      if (brokenMigration) {
+        // SQLite accepts the table, but the v7 → v8 migration creates it.
+        old.execute('CREATE TABLE comic_roots (unrelated TEXT)');
+        expect(old.select('PRAGMA integrity_check').single.values.single, 'ok');
+        expect(old.select('PRAGMA foreign_key_check'), isEmpty);
+      }
+    } finally {
+      old.dispose();
+    }
+    final preferences = File('${backup.path}/reader-preferences.json')
+      ..writeAsStringSync('{"series":{}}');
+    String digest(File file) =>
+        sha256.convert(file.readAsBytesSync()).toString();
+    File('${backup.path}/backup.json').writeAsStringSync('''
+{
+  "format": "manjian-library-backup",
+  "version": 1,
+  "dataDirectory": ${jsonEncode(data.path)},
+  "createdAt": "2026-03-12T00:00:00.000Z",
+  "files": {
+    "comicnotes.sqlite": "${digest(oldDatabase)}",
+    "reader-preferences.json": "${digest(preferences)}"
+  },
+  "includesCredentials": false
+}
+''');
+    return backup;
+  }
+
+  test(
+    'a v1 backup with the original schema v7 restores and migrates',
+    () async {
+      final backup = legacyBackup();
+      await service.prepareRestore(backup.path);
+      database.dispose();
+      final previous = await service.applyPendingRestore();
+      expect(File('$previous/comicnotes.sqlite').existsSync(), isTrue);
+      database = sqlite3.open('${data.path}/comicnotes.sqlite');
+      expect(database.userVersion, 7);
+      final restored = SqliteLibraryCatalog(database).entries.single;
+      expect(database.userVersion, comicNotesSchemaVersion);
+      expect(restored.document.id, const DocumentId('legacy-book'));
+      expect(restored.progress?.pageIndex, 2);
+      final note = SqliteAnnotationStore(
+        database,
+      ).forDocument('legacy-book').single;
+      expect(note.body, 'Historical note');
+      expect(note.title, isEmpty);
+      expect(note.tags, ['legacy']);
+      expect(
+        File('${data.path}/reader-preferences.json').readAsStringSync(),
+        '{"series":{}}',
+      );
+    },
+  );
+
+  test(
+    'a SQLite-valid v7 backup must pass migration before being queued',
+    () async {
+      final backup = legacyBackup(brokenMigration: true);
+      final external = File('${backup.path}/comicnotes.sqlite');
+      final before = await external.readAsBytes();
+      await expectLater(
+        service.prepareRestore(backup.path),
+        throwsA(isA<SqliteException>()),
+      );
+      expect(service.hasPendingRestore, isFalse);
+      expect(await external.readAsBytes(), before);
+      expectLiveLibraryUnchanged();
+    },
+  );
+
+  test(
+    'a legacy pending restore must pass migration before the swap',
+    () async {
+      final backup = legacyBackup(brokenMigration: true);
+      final stage = backup.renameSync('${root.path}/.manjian-restore-legacy');
+      File('${stage.path}/backup.json').deleteSync();
+      final request = File('${root.path}/.manjian-restore-request.json');
+      request.writeAsStringSync(
+        jsonEncode({'id': 'legacy', 'dataDirectory': data.path}),
+      );
+      await expectLater(
+        service.applyPendingRestore(),
+        throwsA(isA<SqliteException>()),
+      );
+      expectLiveLibraryUnchanged();
+    },
+  );
   test(
     'WAL snapshot and files restore on next start; pre-restore data is retained',
     () async {
@@ -146,6 +271,59 @@ void main() {
       isFalse,
     );
   });
+
+  for (final version in [99, 1.0, '1', null]) {
+    test(
+      'invalid backup version ${jsonEncode(version)} preserves live data',
+      () async {
+        final backup = await service.create(destination.path);
+        final manifest = File('$backup/backup.json');
+        final json = jsonDecode(manifest.readAsStringSync()) as Map;
+        manifest.writeAsStringSync(jsonEncode({...json, 'version': version}));
+        await expectLater(
+          service.prepareRestore(backup),
+          throwsFormatException,
+        );
+        expect(service.hasPendingRestore, isFalse);
+        expectLiveLibraryUnchanged();
+      },
+    );
+  }
+
+  test('a newer database in a valid v1 manifest preserves live data', () async {
+    final backup = await service.create(destination.path);
+    final snapshot = File('$backup/comicnotes.sqlite');
+    final futureDatabase = sqlite3.open(snapshot.path);
+    futureDatabase.userVersion = comicNotesSchemaVersion + 1;
+    futureDatabase.dispose();
+    final manifest = File('$backup/backup.json');
+    final json = jsonDecode(manifest.readAsStringSync()) as Map;
+    (json['files'] as Map)['comicnotes.sqlite'] = sha256
+        .convert(snapshot.readAsBytesSync())
+        .toString();
+    manifest.writeAsStringSync(jsonEncode(json));
+    await expectLater(service.prepareRestore(backup), throwsStateError);
+    expect(service.hasPendingRestore, isFalse);
+    expectLiveLibraryUnchanged();
+  });
+
+  test(
+    'startup rejects a corrupt staged attachment before replacing live data',
+    () async {
+      final backup = await service.create(destination.path);
+      await service.prepareRestore(backup);
+      final request = jsonDecode(
+        File('${root.path}/.manjian-restore-request.json').readAsStringSync(),
+      );
+      File(
+        '${root.path}/.manjian-restore-${request['id']}/note-attachments/note/image.png',
+      ).writeAsStringSync('damaged during staging');
+      await expectLater(service.applyPendingRestore(), throwsStateError);
+      expectLiveLibraryUnchanged();
+      await service.cancelRestore();
+      expect(service.hasPendingRestore, isFalse);
+    },
+  );
   test(
     'cancel leaves current database and external backup unchanged',
     () async {
@@ -161,12 +339,17 @@ void main() {
     },
   );
   test(
-    'restart finishes interrupted directory swap and keeps rollback copy',
+    'restart finishes a legacy pending directory swap and keeps rollback copy',
     () async {
       final backup = await service.create(destination.path);
       await service.prepareRestore(backup);
-      final request = jsonDecode(
-        File('${root.path}/.manjian-restore-request.json').readAsStringSync(),
+      final requestFile = File('${root.path}/.manjian-restore-request.json');
+      final request = jsonDecode(requestFile.readAsStringSync()) as Map;
+      requestFile.writeAsStringSync(
+        jsonEncode({
+          'id': request['id'],
+          'dataDirectory': request['dataDirectory'],
+        }),
       );
       database.dispose();
       data.renameSync('${root.path}/Manjian-before-restore-${request['id']}');

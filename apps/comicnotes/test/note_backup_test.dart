@@ -130,6 +130,66 @@ void main() {
   }
 
   test(
+    'the first published v1 note backup restores its source snapshot',
+    () async {
+      // The original v1 writer predates the optional source series identity.
+      final archive = Directory(p.join(backupParent.path, 'legacy'))
+        ..createSync();
+      File(p.join(archive.path, 'notes-backup.json')).writeAsStringSync('''
+{
+  "format": "manjian-notes-backup",
+  "schemaVersion": 1,
+  "createdAt": "2026-03-12T00:00:00.000Z",
+  "annotations": [
+    {
+      "id": "legacy-bookmark",
+      "documentId": "legacy-document",
+      "pageId": "legacy-page",
+      "publicationId": "legacy-volume",
+      "pageIndex": 2,
+      "kind": "bookmark",
+      "body": "Original bookmark",
+      "title": "Saved page",
+      "reviewStatus": "organized",
+      "deletedAt": "2026-03-12T00:00:00.000Z",
+      "source": {
+        "seriesTitle": "Historical series",
+        "publicationTitle": "Historical volume",
+        "fingerprint": "legacy-fingerprint",
+        "format": "cbz"
+      },
+      "region": null,
+      "style": {"color": 4284724893, "strokeWidth": 2.0, "opacity": 1.0},
+      "tags": ["legacy"],
+      "coordinateSpaceVersion": 1,
+      "createdAt": "2026-03-10T00:00:00.000Z",
+      "updatedAt": "2026-03-12T00:00:00.000Z"
+    }
+  ],
+  "assets": {},
+  "warnings": []
+}
+''');
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final target = SqliteAnnotationStore(db);
+      final result = await NoteBackup(
+        store: target,
+        attachments: targetImages,
+      ).restore(archive.path);
+      expect(result.created, 1);
+      expect(result.warnings, isEmpty);
+      final note = _all(target).single;
+      expect(note.id, const AnnotationId('legacy-bookmark'));
+      expect(note.kind, AnnotationKind.bookmark);
+      expect(note.body, 'Original bookmark');
+      expect(note.deletedAt, DateTime.utc(2026, 3, 12));
+      expect(note.source?.seriesTitle, 'Historical series');
+      expect(note.source?.seriesId, isNull);
+    },
+  );
+
+  test(
     'restoring an enriched legacy backup to its original library skips the unchanged note',
     () async {
       final note = Annotation.fromJson({
@@ -436,6 +496,18 @@ void main() {
       manifest['schemaVersion'] = 99;
       _writeManifest(directory, manifest);
     },
+    'fractional type for schema version': (directory, manifest) async {
+      manifest['schemaVersion'] = 1.0;
+      _writeManifest(directory, manifest);
+    },
+    'invalid note shape': (directory, manifest) async {
+      (manifest['annotations'] as List).add('corrupt');
+      _writeManifest(directory, manifest);
+    },
+    'invalid declared attachment': (directory, manifest) async {
+      (manifest['assets'] as Map)['incoming'] = null;
+      _writeManifest(directory, manifest);
+    },
     'duplicate annotation identity': (directory, manifest) async {
       (manifest['annotations'] as List).add(
         (manifest['annotations'] as List).first,
@@ -456,7 +528,9 @@ void main() {
         final archive = await backup([_note('incoming')]);
         await attack.value(archive.directory, _manifest(archive.directory));
         final existing = _note('live');
-        final target = MemoryAnnotationStore([existing]);
+        final db = sqlite3.openInMemory();
+        addTearDown(db.dispose);
+        final target = SqliteAnnotationStore(db)..save(existing);
         await targetImages.restoreExact(existing, _image(png));
         final before = _all(target).map((note) => note.toJson()).toList();
         await expectLater(

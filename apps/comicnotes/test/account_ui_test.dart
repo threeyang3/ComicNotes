@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:comicnotes/app/account_controller.dart';
 import 'package:comicnotes/features/accounts/account_model.dart';
 import 'package:comicnotes/features/accounts/account_sheet.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes/platform/keychain_credential_store.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
@@ -10,9 +13,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 class UiModel extends AccountModel {
   int connects = 0, cancels = 0, disconnects = 0, browsers = 0, retries = 0;
+  String? connectedSourceId, disconnectedSourceId;
   @override
   bool canAuthorize = true;
   @override
@@ -36,6 +41,7 @@ class UiModel extends AccountModel {
   @override
   Future<void> connect({String? sourceId}) async {
     connects++;
+    connectedSourceId = sourceId;
     busy = true;
     notifyListeners();
   }
@@ -51,6 +57,7 @@ class UiModel extends AccountModel {
   @override
   Future<void> disconnect(String sourceId) async {
     disconnects++;
+    disconnectedSourceId = sourceId;
   }
 
   @override
@@ -62,6 +69,38 @@ class UiModel extends AccountModel {
   Future<void> openBrowser() async {
     browsers++;
   }
+}
+
+const _nutstoreSource = SourceId('nutstore-existing');
+const _nutstoreEmail = 'reader@example.test';
+
+AccountController _configuredNutstore() {
+  final database = sqlite3.openInMemory();
+  addTearDown(database.dispose);
+  final records = SqliteSourceAccountStore(database);
+  final now = DateTime.utc(2026);
+  records.save(
+    SourceAccount(
+      id: _nutstoreSource,
+      provider: 'nutstore',
+      accountId: _nutstoreEmail,
+      authProfileId: WebDavStorageSource.nutstoreEndpoint.toString(),
+      displayName: '测试坚果云',
+      credentialRef: 'comicnotes/test/nutstore',
+      createdAt: now,
+      updatedAt: now,
+      lifecycle: SourceLifecycle.configured,
+      enabled: true,
+    ),
+  );
+  final accounts = AccountController(
+    records: records,
+    credentials: const KeychainCredentialStore(),
+    registry: SourceRegistry(),
+    debug: false,
+  );
+  addTearDown(accounts.dispose);
+  return accounts;
 }
 
 void main() {
@@ -124,6 +163,7 @@ void main() {
       await tester.tap(find.text('重新授权'));
       await tester.pump();
       expect(model.connects, 1);
+      expect(model.connectedSourceId, 'id');
       await tester.ensureVisible(find.text('取消授权'));
       await tester.tap(find.text('取消授权'));
       await tester.pump();
@@ -131,6 +171,7 @@ void main() {
       await tester.ensureVisible(find.text('断开'));
       await tester.tap(find.text('断开'));
       expect(model.disconnects, 1);
+      expect(model.disconnectedSourceId, 'id');
       await tester.ensureVisible(find.text('关闭'));
       await tester.tap(find.text('关闭'));
       await tester.pumpAndSettle();
@@ -149,6 +190,119 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     model.dispose();
   });
+  testWidgets('each new source shows the right connection fields', (
+    tester,
+  ) async {
+    final database = sqlite3.openInMemory();
+    addTearDown(database.dispose);
+    final accounts = AccountController(
+      records: SqliteSourceAccountStore(database),
+      credentials: const KeychainCredentialStore(),
+      registry: SourceRegistry(),
+      debug: false,
+    );
+    addTearDown(accounts.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AccountSheet(model: accounts, cloud: accounts.cloud),
+      ),
+    );
+
+    Future<void> select(String name) async {
+      final dropdown = find.byWidgetPredicate(
+        (widget) => widget is DropdownButtonFormField,
+      );
+      await tester.ensureVisible(dropdown);
+      await tester.tap(dropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(name).last);
+      await tester.pumpAndSettle();
+    }
+
+    await select('坚果云');
+    expect(find.text('https://dav.jianguoyun.com/dav/'), findsOneWidget);
+    expect(find.text('坚果云邮箱'), findsOneWidget);
+    expect(find.text('服务器地址'), findsNothing);
+    final password = find.byWidgetPredicate(
+      (widget) => widget is TextField && widget.decoration?.labelText == '应用密码',
+    );
+    expect(tester.widget<TextField>(password).obscureText, isTrue);
+
+    await select('OneDrive');
+    expect(find.text('应用 Client ID'), findsOneWidget);
+    expect(find.text('应用密码'), findsNothing);
+    final clientId = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField && widget.decoration?.labelText == '应用 Client ID',
+    );
+    await tester.enterText(clientId, 'invalid-id');
+    await tester.ensureVisible(
+      find.widgetWithText(FilledButton, '连接 OneDrive'),
+    );
+    await tester.tap(find.widgetWithText(FilledButton, '连接 OneDrive'));
+    await tester.pumpAndSettle();
+    expect(find.text('请填写有效的应用 Client ID。'), findsOneWidget);
+    expect(accounts.accounts.records.all(), isEmpty);
+
+    await select('WebDAV');
+    expect(find.text('服务器地址'), findsOneWidget);
+    expect(find.text('用户名'), findsOneWidget);
+    expect(find.text('密码'), findsOneWidget);
+    expect(find.text('应用 Client ID'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets(
+    'connected Nutstore opens add and reconnect drafts only on demand',
+    (tester) async {
+      final accounts = _configuredNutstore();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AccountSheet(model: accounts, cloud: accounts.cloud),
+        ),
+      );
+      await tester.tap(
+        find.byWidgetPredicate((widget) => widget is DropdownButtonFormField),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('坚果云').last);
+      await tester.pumpAndSettle();
+
+      final username = find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField && widget.decoration?.labelText == '坚果云邮箱',
+      );
+      final password = find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField && widget.decoration?.labelText == '应用密码',
+      );
+      expect(find.text('测试坚果云'), findsOneWidget);
+      expect(find.text('已连接'), findsOneWidget);
+      expect(find.text('断开此连接'), findsOneWidget);
+      expect(username, findsNothing);
+      expect(password, findsNothing);
+
+      await tester.tap(find.text('重新连接'));
+      await tester.pumpAndSettle();
+      final existingUser = tester.widget<TextField>(username);
+      expect(existingUser.controller!.text, _nutstoreEmail);
+      expect(existingUser.readOnly, isTrue);
+      await tester.enterText(password, 'discarded-draft');
+      final cancel = find.widgetWithText(TextButton, '取消');
+      await tester.ensureVisible(cancel);
+      await tester.tap(cancel);
+      await tester.pumpAndSettle();
+      expect(password, findsNothing);
+      expect(find.text('测试坚果云'), findsOneWidget);
+
+      await tester.tap(find.text('添加账号'));
+      await tester.pumpAndSettle();
+      final newUser = tester.widget<TextField>(username);
+      expect(newUser.controller!.text, isEmpty);
+      expect(newUser.readOnly, isFalse);
+      expect(tester.widget<TextField>(password).controller!.text, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
   testWidgets(
     '115 preparation switches independently and preserves Baidu accounts',
     (tester) async {
@@ -213,7 +367,7 @@ void main() {
   );
 
   testWidgets(
-    'native provider switch updates one panel and 115 actions never reach Baidu',
+    'native provider switch keeps account actions and drafts in one panel',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       const channel = MethodChannel('comicnotes/panel');
@@ -239,6 +393,7 @@ void main() {
         messenger.setMockMethodCallHandler(SystemChannels.platform, null);
       });
       final model = UiModel()..busy = true;
+      final accounts = _configuredNutstore();
       late BuildContext context;
       await tester.pumpWidget(
         MaterialApp(
@@ -250,7 +405,7 @@ void main() {
           ),
         ),
       );
-      final result = showAccountPanel(context, model);
+      final result = showAccountPanel(context, model, cloud: accounts.cloud);
       await tester.pump();
       Future<void> action(String id, [Object? value]) async {
         final dispatched = Completer<void>();
@@ -268,10 +423,26 @@ void main() {
       }
 
       List<dynamic> items() => calls.last.arguments['items'] as List<dynamic>;
+      Iterable<dynamic> actions() => items().expand(
+        (item) => item['type'] == 'buttonRow'
+            ? item['buttons'] as List<dynamic>
+            : [item],
+      );
+      List<dynamic> buttonsAfterAccount() {
+        final contents = items();
+        final account = contents.indexWhere(
+          (item) => item['type'] == 'account',
+        );
+        expect(account, isNonNegative);
+        final row = contents[account + 1];
+        expect(row['type'], 'buttonRow');
+        return row['buttons'] as List<dynamic>;
+      }
+
       await action('provider', '115');
       expect(items().any((item) => item['label'] == '接入准备中'), isTrue);
       expect(
-        items().any(
+        actions().any(
           (item) => item['id'] == 'connect' || item['id'] == 'disconnect:id',
         ),
         isFalse,
@@ -286,14 +457,53 @@ void main() {
       await action('115:docs');
       expect(copied, 'https://open.115.com/developer-doc');
       await action('provider', 'baidu');
-      expect(items().any((item) => item['id'] == 'connect:id'), isTrue);
+      expect(buttonsAfterAccount().map((item) => item['id']), [
+        'connect:id',
+        'disconnect:id',
+      ]);
       expect(items().any((item) => item['label'] == '接入准备中'), isFalse);
+      await action('connect:id');
+      expect(model.connectedSourceId, 'id');
+      await action('cancel');
+      expect(model.cancels, 2);
+      await action('disconnect:id');
+      expect(model.disconnectedSourceId, 'id');
+
+      await action('provider', 'nutstore');
+      final account = items().singleWhere((item) => item['type'] == 'account');
+      expect(account['label'], '测试坚果云');
+      expect(account['status'], '已连接');
+      expect(buttonsAfterAccount().map((item) => item['id']), [
+        'cloud:edit:${_nutstoreSource.value}',
+        'cloud:disconnect:${_nutstoreSource.value}',
+      ]);
+      bool hasItem(String id) => actions().any((item) => item['id'] == id);
+      expect(hasItem('cloud:new'), isTrue);
+      expect(hasItem('password'), isFalse);
+      await action('cloud:edit:${_nutstoreSource.value}');
+      final user = items().singleWhere((item) => item['id'] == 'username');
+      expect(user['value'], _nutstoreEmail);
+      expect(user['enabled'], isFalse);
+      expect(
+        actions().singleWhere(
+          (item) => item['id'] == 'cloud:submit',
+        )['submitFields'],
+        isTrue,
+      );
+      await action('cloud:cancel');
+      expect(hasItem('password'), isFalse);
+      await action('cloud:new');
+      expect(
+        items().singleWhere((item) => item['id'] == 'username')['value'],
+        isEmpty,
+      );
+
       expect(calls.where((call) => call.method == 'show'), hasLength(1));
       expect(model.rows.single.accountId, '100');
       closed.complete(null);
       await tester.pump();
       await result;
-      expect(model.cancels, 2);
+      expect(model.cancels, 3);
       model.dispose();
       debugDefaultTargetPlatformOverride = null;
     },

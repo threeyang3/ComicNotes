@@ -92,6 +92,11 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     delegate = self
+    let readingProgressSync = ManjianReadingProgressSync()
+    let progressChannel = FlutterMethodChannel(name: "comicnotes/reading-progress-sync", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    progressChannel.setMethodCallHandler { [weak self] call, result in
+      readingProgressSync.handle(call, window: self?.livePanel?.window ?? self?.attachedSheet ?? self, result: result)
+    }
     let readerWindowChannel = FlutterMethodChannel(name: "comicnotes/reader-window", binaryMessenger: flutterViewController.engine.binaryMessenger)
     self.readerWindowChannel = readerWindowChannel
     readerWindowChannel.setMethodCallHandler { [weak self] call, result in
@@ -275,11 +280,18 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
         self.authorizationSession = nil
         result(nil); return
       }
-      if call.method == "openAuthorization" {
+      if call.method == "openAuthorization" || call.method == "openOneDriveAuthorization" {
         guard let raw = args["url"], let url = URL(string: raw),
-          url.scheme == "https", url.host == "openapi.baidu.com",
+          url.scheme == "https", let host = url.host,
           (url.port == nil || url.port == 443), url.user == nil, url.password == nil,
-          ["/device", "/oauth/2.0/device"].contains(url.path), url.query == nil, url.fragment == nil else {
+          url.query == nil, url.fragment == nil else {
+          result(FlutterError(code: "denied", message: "Untrusted authorization URL", details: nil)); return
+        }
+        let allowed = call.method == "openAuthorization"
+          ? host == "openapi.baidu.com" && ["/device", "/oauth/2.0/device"].contains(url.path)
+          : (["www.microsoft.com", "microsoft.com"].contains(host) && ["/link", "/devicelogin"].contains(url.path))
+            || (host == "login.microsoftonline.com" && url.path == "/common/oauth2/deviceauth")
+        guard allowed else {
           result(FlutterError(code: "denied", message: "Untrusted authorization URL", details: nil)); return
         }
         self.authorizationSession?.cancel()
@@ -298,8 +310,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       // Explicit user action only: allow the system to ask for access to this
       // Mac's personal app configuration. Normal startup reads stay silent.
       if call.method == "authorizeAccountCredentials" {
+        let prefixes = ["baidu", "nutstore", "webdav", "onedrive"].map { "comicnotes/\($0)/" }
         guard let values = call.arguments as? [String: Any], let keys = values["keys"] as? [String],
-              keys.allSatisfy({ $0.hasPrefix("comicnotes/baidu/") }) else {
+              keys.allSatisfy({ key in prefixes.contains { key.hasPrefix($0) } }) else {
           result(FlutterError(code: "denied", message: "Invalid credential reference", details: nil)); return
         }
         keychainQueue.async {
@@ -1073,15 +1086,26 @@ private final class ManjianPanelStack: NSStackView {
   override var isFlipped: Bool { true }
 }
 
+private final class ManjianPanelDocument: NSView {
+  override var isFlipped: Bool { true }
+}
+
 private final class ManjianLivePanel: NSObject {
   let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 500, height: 560),
                        styleMask: [.titled, .resizable], backing: .buffered, defer: false)
   private let stack = ManjianPanelStack()
+  private let document = ManjianPanelDocument()
   private let scroll = NSScrollView()
   private let channel: FlutterMethodChannel
   private let done = NSButton()
   var resultValue: String?
   private var hasSized = false
+  private var sizedProvider: String?
+  private var sizedForDraft = false
+  private var fields = [String: NSTextField]()
+  private var draftKey: String?
+  private let horizontalInset: CGFloat = 24
+  private let documentBottomInset: CGFloat = 12
 
   init(title: String, channel: FlutterMethodChannel) {
     self.channel = channel
@@ -1099,7 +1123,9 @@ private final class ManjianLivePanel: NSObject {
     stack.alignment = .leading
     stack.spacing = 12
     stack.translatesAutoresizingMaskIntoConstraints = false
-    scroll.documentView = stack
+    document.translatesAutoresizingMaskIntoConstraints = false
+    scroll.documentView = document
+    document.addSubview(stack)
     root.addSubview(scroll)
     done.title = "完成"
     done.bezelStyle = .rounded
@@ -1110,18 +1136,25 @@ private final class ManjianLivePanel: NSObject {
     root.addSubview(done)
     NSLayoutConstraint.activate([
       scroll.topAnchor.constraint(equalTo: root.topAnchor, constant: 20),
-      scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
-      scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
+      scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: horizontalInset),
+      scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -horizontalInset),
       scroll.bottomAnchor.constraint(equalTo: done.topAnchor, constant: -18),
-      stack.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
-      stack.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
-      stack.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-      done.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
+      document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+      stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+      stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+      stack.topAnchor.constraint(equalTo: document.topAnchor),
+      stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -documentBottomInset),
+      done.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -horizontalInset),
       done.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -18),
     ])
   }
   func render(_ items: [[String:Any]]) {
-    let offset = scroll.contentView.bounds.origin
+    var offset = scroll.contentView.bounds.origin
+    let nextDraftKey = items.compactMap { $0["draftKey"] as? String }.first
+    let draft = nextDraftKey != nil && nextDraftKey == draftKey
+      ? fields.mapValues { $0.currentEditor()?.string ?? $0.stringValue } : [:]
+    draftKey = nextDraftKey
+    fields.removeAll()
     for view in stack.arrangedSubviews { stack.removeArrangedSubview(view); view.removeFromSuperview() }
     for item in items {
       let kind = item["type"] as? String ?? "text"
@@ -1132,13 +1165,14 @@ private final class ManjianLivePanel: NSObject {
       if kind == "account" {
         let card = NSStackView()
         card.orientation = .horizontal
+        card.alignment = .centerY
+        card.distribution = .fill
         card.spacing = 16
         card.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
-        card.wantsLayer = true
-        card.layer?.cornerRadius = 12
-        card.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+        card.translatesAutoresizingMaskIntoConstraints = false
         let avatar = NSImageView()
-        avatar.image = NSImage(systemSymbolName: "person.crop.circle.fill", accessibilityDescription: "账号头像")
+        let symbol = item["symbol"] as? String ?? "person.crop.circle.fill"
+        avatar.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         avatar.contentTintColor = .secondaryLabelColor
         avatar.imageScaling = .scaleProportionallyUpOrDown
         avatar.wantsLayer = true
@@ -1158,9 +1192,10 @@ private final class ManjianLivePanel: NSObject {
         details.spacing = 5
         let name = NSTextField(wrappingLabelWithString: title)
         name.font = .systemFont(ofSize: 18, weight: .semibold)
+        name.textColor = .labelColor
         name.isSelectable = true
         details.addArrangedSubview(name)
-        for text in [item["subtitle"] as? String ?? "", item["status"] as? String ?? ""] {
+        for text in [item["subtitle"] as? String ?? "", item["status"] as? String ?? ""] where !text.isEmpty {
           let label = NSTextField(wrappingLabelWithString: text)
           label.font = .systemFont(ofSize: 12)
           label.textColor = .secondaryLabelColor
@@ -1169,14 +1204,46 @@ private final class ManjianLivePanel: NSObject {
         }
         card.addArrangedSubview(avatar)
         card.addArrangedSubview(details)
-        view = card
+        // Keep semantic NSColors on the drawing view so the sheet's
+        // appearance resolves them even when the app's appearance differs.
+        let surface = NSBox()
+        surface.boxType = .custom
+        surface.titlePosition = .noTitle
+        surface.borderWidth = 1
+        surface.borderColor = .separatorColor
+        surface.fillColor = .controlBackgroundColor
+        surface.cornerRadius = 12
+        surface.addSubview(card)
+        NSLayoutConstraint.activate([
+          card.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
+          card.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
+          card.topAnchor.constraint(equalTo: surface.topAnchor),
+          card.bottomAnchor.constraint(equalTo: surface.bottomAnchor),
+        ])
+        view = surface
       } else if kind == "button" {
-        let button = NSButton(title: title, target: self, action: #selector(buttonAction(_:)))
-        button.bezelStyle = .rounded
-        button.identifier = NSUserInterfaceItemIdentifier(id)
-        button.isEnabled = enabled
-        if #available(macOS 11.0, *), item["destructive"] as? Bool == true { button.hasDestructiveAction = true }
-        view = button
+        view = makeButton(item)
+      } else if kind == "buttonRow" {
+        guard let buttons = item["buttons"] as? [[String: Any]], !buttons.isEmpty else { continue }
+        view = makeButtonRow(buttons)
+      } else if kind == "field" || kind == "secureField" {
+        let row = NSStackView()
+        row.orientation = .vertical
+        row.alignment = .leading
+        row.spacing = 5
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 12, weight: .medium)
+        let field: NSTextField = kind == "secureField" ? NSSecureTextField() : NSTextField()
+        field.stringValue = draft[id] ?? (item["value"] as? String ?? "")
+        field.placeholderString = item["placeholder"] as? String
+        field.isEnabled = enabled
+        field.setAccessibilityLabel(title)
+        field.translatesAutoresizingMaskIntoConstraints = false
+        row.addArrangedSubview(label)
+        row.addArrangedSubview(field)
+        field.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
+        fields[id] = field
+        view = row
       } else if kind == "toggle" {
         let button = NSButton(checkboxWithTitle: title, target: self, action: #selector(toggleAction(_:)))
         button.identifier = NSUserInterfaceItemIdentifier(id)
@@ -1243,13 +1310,63 @@ private final class ManjianLivePanel: NSObject {
     }
     done.isEnabled = !items.contains { $0["busy"] as? Bool == true }
     window.contentView?.layoutSubtreeIfNeeded()
-    if !hasSized {
+    let provider = items.first(where: { $0["id"] as? String == "provider" })?["value"] as? String
+    let hasDraft = nextDraftKey != nil
+    if !hasSized || provider != sizedProvider || hasDraft != sizedForDraft {
       hasSized = true
-      window.setContentSize(NSSize(width: 500, height: min(620, max(260, stack.fittingSize.height + 80))))
+      sizedProvider = provider
+      sizedForDraft = hasDraft
+      offset = .zero
+      let width = window.contentView?.bounds.width ?? 500
+      window.setContentSize(NSSize(width: width, height: min(620, max(260, document.fittingSize.height + 80))))
       window.contentView?.layoutSubtreeIfNeeded()
     }
-    scroll.contentView.scroll(to: offset)
-    scroll.reflectScrolledClipView(scroll.contentView)
+    let clip = scroll.contentView
+    let restored = clip.constrainBoundsRect(NSRect(origin: offset, size: clip.bounds.size))
+    clip.scroll(to: restored.origin)
+    scroll.reflectScrolledClipView(clip)
+  }
+
+  private func makeButton(_ item: [String: Any]) -> NSButton {
+    let button = NSButton(title: item["label"] as? String ?? "", target: self, action: #selector(buttonAction(_:)))
+    button.bezelStyle = .rounded
+    button.identifier = NSUserInterfaceItemIdentifier(item["id"] as? String ?? "")
+    button.isEnabled = item["enabled"] as? Bool ?? true
+    button.tag = item["submitFields"] as? Bool == true ? 1 : 0
+    if #available(macOS 11.0, *), item["destructive"] as? Bool == true { button.hasDestructiveAction = true }
+    return button
+  }
+
+  private func makeButtonRow(_ items: [[String: Any]]) -> NSStackView {
+    let group = NSStackView()
+    group.orientation = .vertical
+    group.alignment = .leading
+    group.spacing = 8
+
+    // Keep rows valid at the sheet's minimum width, even with legacy scroll bars.
+    let availableWidth = window.minSize.width - 2 * horizontalInset -
+      NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+    let gap: CGFloat = 8
+    var row: NSStackView?
+    var usedWidth: CGFloat = 0
+    for item in items {
+      let button = makeButton(item)
+      let width = min(ceil(button.fittingSize.width), availableWidth)
+      if row == nil || usedWidth + gap + width > availableWidth {
+        let next = NSStackView()
+        next.orientation = .horizontal
+        next.alignment = .centerY
+        next.spacing = gap
+        group.addArrangedSubview(next)
+        row = next
+        usedWidth = 0
+      }
+      button.cell?.lineBreakMode = .byTruncatingTail
+      button.widthAnchor.constraint(lessThanOrEqualToConstant: availableWidth).isActive = true
+      row?.addArrangedSubview(button)
+      usedWidth += (usedWidth == 0 ? 0 : gap) + width
+    }
+    return group
   }
   func finish(_ value: String?) {
     guard done.isEnabled else { return }
@@ -1261,7 +1378,13 @@ private final class ManjianLivePanel: NSObject {
     guard let id else { return }
     channel.invokeMethod("action", arguments: ["id": id, "value": value])
   }
-  @objc private func buttonAction(_ button: NSButton) { send(button.identifier?.rawValue, NSNull()) }
+  @objc private func buttonAction(_ button: NSButton) {
+    guard button.tag == 1 else { send(button.identifier?.rawValue, NSNull()); return }
+    window.makeFirstResponder(nil)
+    let values = fields.mapValues { $0.stringValue }
+    for field in fields.values where field is NSSecureTextField { field.stringValue = "" }
+    send(button.identifier?.rawValue, values)
+  }
   @objc private func toggleAction(_ button: NSButton) { send(button.identifier?.rawValue, button.state == .on) }
   @objc private func choiceAction(_ popup: NSPopUpButton) { send(popup.identifier?.rawValue, popup.selectedItem?.representedObject ?? "") }
   @objc private func sliderAction(_ slider: NSSlider) { send(slider.identifier?.rawValue, slider.doubleValue) }

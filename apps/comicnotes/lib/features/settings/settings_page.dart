@@ -12,21 +12,48 @@ class SettingsPage extends StatefulWidget {
     required this.readerPreferences,
     this.onAccounts,
     this.onBangumi,
+    this.onReadingSync,
+    this.onBaiduUpload,
+    this.onNutstoreSync,
     this.onBackup,
     this.onNotes,
+    this.showData = false,
   });
 
   final AppPreferencesStore appPreferences;
   final ReaderPreferencesStore readerPreferences;
-  final VoidCallback? onAccounts, onBangumi, onBackup, onNotes;
+  final VoidCallback? onAccounts, onBangumi, onBackup, onNotes, onReadingSync;
+  final VoidCallback? onBaiduUpload, onNutstoreSync;
+  final bool showData;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  final _dataStart = GlobalKey();
   String? _error;
   double? _brightnessDraft;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.showData) _revealData();
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.showData && !oldWidget.showData) _revealData();
+  }
+
+  void _revealData() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_dataStart.currentContext case final anchor?) {
+        Scrollable.ensureVisible(anchor);
+      }
+    });
+  }
 
   void _apply(VoidCallback save) {
     try {
@@ -64,7 +91,7 @@ class _SettingsPageState extends State<SettingsPage> {
               Text('设置', style: Theme.of(context).textTheme.displaySmall),
               const SizedBox(height: 8),
               Text(
-                '调整漫笺的外观和阅读习惯。',
+                '调整外观和阅读方式，管理账号与数据。',
                 style: TextStyle(color: palette.textSecondary, fontSize: 13),
               ),
               if (_error != null) ...[
@@ -234,33 +261,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
                 description: '作为没有单独阅读偏好的作品的默认值。已有作品的单独设置会保留。',
               ),
-              _section('数据与账号', CupertinoIcons.folder, [
-                _action(
-                  '来源账号',
-                  '管理百度网盘与其他来源。',
-                  CupertinoIcons.person_crop_circle,
-                  widget.onAccounts,
-                ),
-                if (widget.onBangumi != null)
-                  _action(
-                    'Bangumi 账号',
-                    '读取个人收藏标签和阅读进度。',
-                    CupertinoIcons.book,
-                    widget.onBangumi,
-                  ),
-                _action(
-                  '完整资料库备份与恢复',
-                  '备份书库、阅读进度、笔记与设置。',
-                  CupertinoIcons.arrow_clockwise,
-                  widget.onBackup,
-                ),
-                _action(
-                  '笔记与独立备份',
-                  '前往笔记工作区，整理、备份或恢复笔记。',
-                  CupertinoIcons.square_grid_2x2,
-                  widget.onNotes,
-                ),
-              ]),
+              _dataSections(),
             ],
           ),
         ),
@@ -268,20 +269,73 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Widget _dataSections() => Column(
+    key: _dataStart,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (widget.onNutstoreSync != null || widget.onReadingSync != null)
+        _section('跨设备同步', CupertinoIcons.arrow_2_circlepath, [
+          if (widget.onNutstoreSync != null)
+            _action(
+              '坚果云同步',
+              '同步笔记、截图、书库、阅读进度和来源配置。',
+              '管理坚果云同步…',
+              widget.onNutstoreSync,
+            ),
+          if (widget.onReadingSync != null)
+            _action(
+              'iCloud 旧版同步',
+              '从旧版 iCloud Drive 文件夹读取书库和阅读进度。',
+              '查看 iCloud 旧记录…',
+              widget.onReadingSync,
+            ),
+        ], compact: true),
+      _section('账号连接', CupertinoIcons.person_crop_circle, [
+        _action(
+          '来源账号',
+          '连接坚果云、OneDrive、WebDAV 和百度网盘。',
+          '管理网盘账号…',
+          widget.onAccounts,
+        ),
+        if (widget.onBangumi != null)
+          _action(
+            'Bangumi 账号',
+            '读取个人收藏标签和阅读进度。',
+            '管理 Bangumi…',
+            widget.onBangumi,
+          ),
+      ], compact: true),
+      if (widget.onBaiduUpload != null)
+        _section('漫画文件', CupertinoIcons.cloud_upload, [
+          _action(
+            '百度网盘上传',
+            '将本地导入的漫画上传到指定目录，查看上传任务。',
+            '管理上传…',
+            widget.onBaiduUpload,
+          ),
+        ], compact: true),
+      _section('备份与恢复', CupertinoIcons.archivebox, [
+        _action('完整资料库', '备份书库、阅读进度、笔记与设置。', '备份与恢复…', widget.onBackup),
+        _action('笔记独立备份', '在笔记工作区备份或恢复笔记，管理附件。', '前往笔记…', widget.onNotes),
+      ], compact: true),
+    ],
+  );
+
   Widget _section(
     String title,
     IconData icon,
     List<Widget> rows, {
     String? description,
+    bool compact = false,
   }) {
     final palette = CNPalette.of(context);
     return Padding(
-      padding: const EdgeInsets.only(top: 28),
+      padding: EdgeInsets.only(top: compact ? 18 : 28),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.only(left: 2, bottom: 10),
+            padding: EdgeInsets.only(left: 2, bottom: compact ? 7 : 10),
             child: Row(
               children: [
                 Icon(icon, size: 17, color: palette.textSecondary),
@@ -431,21 +485,45 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _action(
     String title,
     String detail,
-    IconData icon,
+    String action,
     VoidCallback? onTap,
-  ) => ListTile(
-    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
-    enabled: onTap != null,
-    leading: Icon(icon, size: 19),
-    title: Text(
-      title,
-      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
-    ),
-    subtitle: Text(
-      onTap == null ? '当前不可用' : detail,
-      style: const TextStyle(fontSize: 12, height: 1.45),
-    ),
-    trailing: const Icon(CupertinoIcons.chevron_right, size: 12),
-    onTap: onTap,
+  ) => LayoutBuilder(
+    builder: (context, constraints) {
+      final narrow = constraints.maxWidth < 430;
+      final description = Text(
+        onTap == null ? '当前不可用' : detail,
+        style: const TextStyle(fontSize: 12, height: 1.4),
+      );
+      final actionLabel = Text(
+        action,
+        style: TextStyle(
+          color: Theme.of(context).colorScheme.primary,
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+        ),
+      );
+      return ListTile(
+        dense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+        enabled: onTap != null,
+        title: Text(
+          title,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+        ),
+        subtitle: narrow && onTap != null
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [description, actionLabel],
+              )
+            : description,
+        trailing: onTap == null
+            ? null
+            : narrow
+            ? const Icon(CupertinoIcons.chevron_right, size: 12)
+            : actionLabel,
+        onTap: onTap,
+      );
+    },
   );
 }

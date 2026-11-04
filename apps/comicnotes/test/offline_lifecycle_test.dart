@@ -454,14 +454,14 @@ void main() {
       await driveWork(tester, opening!.then((doc) => doc.close()));
       await tester.tap(find.text('Series'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('删除下载'));
+      await tester.tap(find.text('移除下载'));
       await tester.pumpAndSettle();
       expect(find.textContaining('这是最后一个可用副本'), findsOneWidget);
       final deleted = f.coordinator.changes.firstWhere(
         (_) =>
             f.store.latest(f.entry.document.id)?.phase == OfflinePhase.deleted,
       );
-      await tester.tap(find.text('仅删除下载'));
+      await tester.tap(find.text('仅移除下载'));
       await tester.pump();
       await driveWork(tester, deleted);
       await tester.pumpAndSettle();

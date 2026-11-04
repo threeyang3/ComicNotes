@@ -38,7 +38,7 @@ void main() {
     await _goShelf(tester, '已下载');
     expect(_visibleFiles(tester), [fixture.entry.document.id]);
 
-    await _singleMenu(tester, '删除下载…');
+    await _singleMenu(tester, '移除下载…');
     expect(find.textContaining('最后一个可用副本'), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, '取消'));
     await tester.pumpAndSettle();
@@ -46,9 +46,9 @@ void main() {
     expect(_visibleFiles(tester), [fixture.entry.document.id]);
     expect(fixture.identity(), before);
 
-    await _singleMenu(tester, '删除下载…');
+    await _singleMenu(tester, '移除下载…');
     final deleted = _downloadDeleted(fixture);
-    await tester.tap(find.text('仅删除下载'));
+    await tester.tap(find.text('仅移除下载'));
     await driveWork(tester, deleted);
     await tester.pumpAndSettle();
     expect(download.existsSync(), isFalse);
@@ -60,7 +60,7 @@ void main() {
     expect(_visibleFiles(tester), [fixture.entry.document.id]);
     await tester.tap(find.byTooltip('单本操作'));
     await tester.pumpAndSettle();
-    expect(find.text('删除下载…'), findsNothing);
+    expect(find.text('移除下载…'), findsNothing);
     expect(find.text('删除本地文件…'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
@@ -202,10 +202,10 @@ void main() {
 
       await tester.tap(find.byTooltip('卷册操作'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('删除下载…'));
+      await tester.tap(find.text('移除下载…'));
       await tester.pumpAndSettle();
       final deleted = _downloadDeleted(fixture);
-      await tester.tap(find.text('仅删除下载'));
+      await tester.tap(find.text('仅移除下载'));
       await driveWork(tester, deleted);
       await tester.pumpAndSettle();
       expect(find.text('「已下载」中已没有这部作品的文件。'), findsOneWidget);

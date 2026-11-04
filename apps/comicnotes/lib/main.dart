@@ -33,6 +33,10 @@ Future<void> main() async {
     ComicNotesApp(
       catalog: dependencies.catalog,
       accounts: dependencies.accounts,
+      cloudAccounts: dependencies.accounts.cloud,
+      readingProgressSync: dependencies.readingProgressSync,
+      baiduImportUpload: dependencies.baiduImportUpload,
+      nutstoreSync: dependencies.nutstoreSync,
       annotationStore: dependencies.annotationStore,
       documentsDirectory: dependencies.documentsDirectory,
       openDocument: (documentId) => dependencies.preparations.open(documentId),

@@ -269,6 +269,9 @@ class MemoryLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
     _entries[index] = LibraryEntry(
       edition: old.edition,
       editionIsManual: old.editionIsManual,
+      originLocations: old.originLocations,
+      isSyncedOnly: old.isSyncedOnly,
+      baiduUpload: old.baiduUpload,
       series: old.series,
       publication: old.publication,
       document: Document(
@@ -295,6 +298,9 @@ class MemoryLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
     _entries[index] = LibraryEntry(
       edition: old.edition,
       editionIsManual: old.editionIsManual,
+      originLocations: old.originLocations,
+      isSyncedOnly: old.isSyncedOnly,
+      baiduUpload: old.baiduUpload,
       series: old.series,
       publication: old.publication,
       replica: old.replica,
@@ -363,6 +369,9 @@ class MemoryLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
         progress: e.progress,
         edition: value,
         editionIsManual: manual,
+        originLocations: e.originLocations,
+        isSyncedOnly: e.isSyncedOnly,
+        baiduUpload: e.baiduUpload,
       );
     }
   }
@@ -377,6 +386,9 @@ class MemoryLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
         _entries[i] = LibraryEntry(
           edition: e.edition,
           editionIsManual: e.editionIsManual,
+          originLocations: e.originLocations,
+          isSyncedOnly: e.isSyncedOnly,
+          baiduUpload: e.baiduUpload,
           series: series,
           publication: e.publication,
           document: e.document,
@@ -398,6 +410,9 @@ class MemoryLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
       _entries[i] = LibraryEntry(
         edition: e.edition,
         editionIsManual: e.editionIsManual,
+        originLocations: e.originLocations,
+        isSyncedOnly: e.isSyncedOnly,
+        baiduUpload: e.baiduUpload,
         series: target,
         publication: Publication(
           id: p.id,
@@ -436,6 +451,9 @@ class MemoryLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
     _entries[index] = LibraryEntry(
       edition: entry.edition,
       editionIsManual: entry.editionIsManual,
+      originLocations: entry.originLocations,
+      isSyncedOnly: entry.isSyncedOnly,
+      baiduUpload: entry.baiduUpload,
       series: entry.series,
       publication: entry.publication,
       document: entry.document,

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:comicnotes/app/account_controller.dart';
+import 'package:comicnotes/features/accounts/cloud_accounts.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
@@ -105,6 +106,78 @@ class QrExchange extends Exchange {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'restores WebDAV and OneDrive separately from Baidu and revokes a disconnected source',
+    () async {
+      final records = Records();
+      final credentials = Credentials();
+      final registry = SourceRegistry();
+      final controller = AccountController(
+        records: records,
+        credentials: credentials,
+        registry: registry,
+        debug: false,
+      );
+      addTearDown(controller.dispose);
+      final now = DateTime.now().toUtc();
+      final nutstore = await controller.accounts.connect(
+        provider: 'nutstore',
+        name: '漫画目录',
+        bundle: CredentialBundle(
+          accessToken: 'test-app-password',
+          refreshToken: 'webdav',
+          scope: 'webdav.read',
+          accountId: 'reader@example.test',
+          authProfileId: 'https://dav.jianguoyun.com/dav/',
+          revision: 1,
+          receivedAt: now,
+          expiresAt: now.add(const Duration(hours: 1)),
+        ),
+        operation: CancellationController().token,
+      );
+      final oneDrive = await controller.accounts.connect(
+        provider: 'onedrive',
+        name: 'OneDrive',
+        bundle: CredentialBundle(
+          accessToken: 'test-access',
+          refreshToken: 'test-refresh',
+          scope: 'Files.Read offline_access',
+          accountId: 'fixture-drive',
+          authProfileId: '12345678-1234-1234-1234-123456789abc',
+          revision: 1,
+          receivedAt: now,
+          expiresAt: now.add(const Duration(hours: 1)),
+        ),
+        operation: CancellationController().token,
+      );
+      final previousSession = SourceBinding(
+        registry,
+        registry.require(nutstore.id),
+      );
+      await controller.restore();
+      expect(previousSession.check, throwsA(isA<SourceException>()));
+      expect(registry.require(nutstore.id), isA<WebDavStorageSource>());
+      expect(registry.require(oneDrive.id), isA<SessionStorageSource>());
+      expect(controller.rows, isEmpty);
+      expect(
+        controller.cloud.rows(CloudSourceKind.nutstore).single.id,
+        nutstore.id,
+      );
+      expect(
+        controller.cloud.rows(CloudSourceKind.oneDrive).single.id,
+        oneDrive.id,
+      );
+      await controller.cloud.disconnect(nutstore.id);
+      expect(registry.contains(nutstore.id), isFalse);
+      expect(credentials.data.containsKey(nutstore.credentialRef), isFalse);
+      expect(registry.contains(oneDrive.id), isTrue);
+      expect(
+        records.rows[nutstore.id]?.lifecycle,
+        SourceLifecycle.disconnected,
+      );
+      await controller.cloud.disconnect(oneDrive.id);
+    },
+  );
   test(
     'QR loads in app, web is explicit, cancel clears image and pending login',
     () async {

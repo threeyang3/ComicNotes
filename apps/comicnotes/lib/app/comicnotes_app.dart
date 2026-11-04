@@ -16,9 +16,13 @@ import 'package:path/path.dart' as p;
 import '../features/library/library_screen.dart';
 import '../features/accounts/account_model.dart';
 import '../features/accounts/account_sheet.dart';
+import '../features/accounts/cloud_accounts.dart';
 import '../features/settings/app_preferences.dart';
 import '../features/settings/native_appearance.dart';
 import '../features/reader/reader_preferences_store.dart';
+import '../features/sync/reading_progress_sync.dart';
+import '../features/sync/nutstore_sync.dart';
+import '../features/upload/baidu_import_upload.dart';
 
 class ComicNotesApp extends StatefulWidget {
   ComicNotesApp({
@@ -31,15 +35,20 @@ class ComicNotesApp extends StatefulWidget {
     this.openDocument,
     this.openVolumeDocument,
     this.accounts,
+    this.cloudAccounts,
     this.sources,
     this.offline,
     this.downloadQueue,
     this.preparations,
     this.appPreferences,
     this.readerPreferences,
+    this.readingProgressSync,
+    this.baiduImportUpload,
+    this.nutstoreSync,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
   final AccountModel? accounts;
+  final CloudAccounts? cloudAccounts;
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final String? documentsDirectory;
@@ -55,6 +64,9 @@ class ComicNotesApp extends StatefulWidget {
   final RemotePreparationController? preparations;
   final AppPreferencesStore? appPreferences;
   final ReaderPreferencesStore? readerPreferences;
+  final ReadingProgressSyncController? readingProgressSync;
+  final BaiduImportUploadController? baiduImportUpload;
+  final NutstoreSyncController? nutstoreSync;
 
   @override
   State<ComicNotesApp> createState() => _ComicNotesAppState();
@@ -147,7 +159,11 @@ class _ComicNotesAppState extends State<ComicNotesApp> {
         builder: (context) => LibraryScreen(
           onAccounts: widget.accounts == null
               ? null
-              : () => showAccountPanel(context, widget.accounts!),
+              : () => showAccountPanel(
+                  context,
+                  widget.accounts!,
+                  cloud: widget.cloudAccounts,
+                ),
           catalog: widget.catalog,
           annotationStore: widget.annotationStore,
           documentsDirectory: widget.documentsDirectory,
@@ -161,6 +177,9 @@ class _ComicNotesAppState extends State<ComicNotesApp> {
           preparations: widget.preparations,
           appPreferences: _appPreferences,
           readerPreferences: _readerPreferences,
+          readingProgressSync: widget.readingProgressSync,
+          baiduImportUpload: widget.baiduImportUpload,
+          nutstoreSync: widget.nutstoreSync,
         ),
       ),
     ),

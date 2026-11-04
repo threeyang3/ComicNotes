@@ -1,5 +1,5 @@
 import 'package:comicnotes_database/comicnotes_database.dart'
-    show comicNotesSchemaVersion;
+    show comicNotesSchemaVersion, migrateComicNotesDatabase;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -17,8 +17,12 @@ class LibraryBackup {
   String get _parent => p.dirname(dataDirectory);
   String get _request => p.join(_parent, '.manjian-restore-request.json');
   bool get hasPendingRestore => File(_request).existsSync();
+  static const _format = 'manjian-library-backup';
+  static const _version = 1;
+  static const _databaseFile = 'comicnotes.sqlite';
+  static final _sha256 = RegExp(r'^[a-f0-9]{64}$');
   static const _files = [
-    'comicnotes.sqlite',
+    _databaseFile,
     'reader-preferences.json',
     'app-preferences.json',
     SavedNoteViews.fileName,
@@ -35,8 +39,8 @@ class LibraryBackup {
     final stage = await Directory(destination).createTemp('.manjian-backup-');
     var published = false;
     try {
-      final sourcePath = p.join(dataDirectory, 'comicnotes.sqlite');
-      final targetPath = p.join(stage.path, 'comicnotes.sqlite');
+      final sourcePath = p.join(dataDirectory, _databaseFile);
+      final targetPath = p.join(stage.path, _databaseFile);
       await Isolate.run(() async {
         final source = sqlite3.open(sourcePath, mode: OpenMode.readOnly);
         final target = sqlite3.open(targetPath);
@@ -73,8 +77,8 @@ class LibraryBackup {
       final hashes = await _hashes(stage.path);
       await File(p.join(stage.path, 'backup.json')).writeAsString(
         jsonEncode({
-          'format': 'manjian-library-backup',
-          'version': 1,
+          'format': _format,
+          'version': _version,
           'dataDirectory': p.normalize(p.absolute(dataDirectory)),
           'createdAt': DateTime.now().toUtc().toIso8601String(),
           'files': hashes,
@@ -94,27 +98,22 @@ class LibraryBackup {
   }
 
   Future<Map<String, dynamic>> inspect(String backup) async {
-    final json =
-        jsonDecode(await File(p.join(backup, 'backup.json')).readAsString())
-            as Map<String, dynamic>;
-    if (json['format'] != 'manjian-library-backup' ||
-        json['version'] != 1 ||
-        json['dataDirectory'] != p.normalize(p.absolute(dataDirectory))) {
+    final json = jsonDecode(
+      await File(p.join(backup, 'backup.json')).readAsString(),
+    );
+    if (json is! Map<String, dynamic> || json['format'] != _format) {
+      throw const FormatException('无效的资料库备份格式');
+    }
+    final files = switch (json['version']) {
+      int version when version == _version => _readV1Files(json['files']),
+      _ => throw const FormatException('不支持的资料库备份版本'),
+    };
+    if (json['dataDirectory'] != p.normalize(p.absolute(dataDirectory))) {
       throw StateError('仅支持恢复此 Mac、此应用资料目录生成的备份');
     }
-    final files = (json['files'] as Map<String, dynamic>);
-    if (!files.containsKey('comicnotes.sqlite')) throw StateError('备份缺少数据库');
     for (final entry in files.entries) {
-      final parts = p.split(entry.key);
-      if (p.isAbsolute(entry.key) ||
-          parts.contains('..') ||
-          p.normalize(entry.key) != entry.key ||
-          !(_files.contains(entry.key) ||
-              (parts.length > 1 && _folders.contains(parts.first)))) {
-        throw StateError('备份包含不支持的路径: ${entry.key}');
-      }
       var current = backup;
-      for (final part in parts) {
+      for (final part in p.split(entry.key)) {
         current = p.join(current, part);
         if (await FileSystemEntity.type(current, followLinks: false) ==
             FileSystemEntityType.link) {
@@ -126,38 +125,55 @@ class LibraryBackup {
         throw StateError('备份文件校验失败');
       }
     }
-    final database = sqlite3.open(
-      p.join(backup, 'comicnotes.sqlite'),
-      mode: OpenMode.readOnly,
-    );
-    try {
-      _validateDatabase(database);
-    } finally {
-      database.dispose();
+    _validateSnapshot(backup);
+    return {...json, 'files': files};
+  }
+
+  static Map<String, String> _readV1Files(Object? value) {
+    if (value is! Map<String, dynamic> || !value.containsKey(_databaseFile)) {
+      throw const FormatException('无效的备份文件清单');
     }
-    return json;
+    final hashes = <String, String>{};
+    for (final entry in value.entries) {
+      final name = entry.key;
+      final parts = p.split(name);
+      if (p.isAbsolute(name) ||
+          parts.contains('..') ||
+          p.normalize(name) != name ||
+          !(_files.contains(name) ||
+              (parts.length > 1 && _folders.contains(parts.first)))) {
+        throw FormatException('备份包含不支持的路径: $name');
+      }
+      final digest = entry.value;
+      if (digest is! String || !_sha256.hasMatch(digest)) {
+        throw const FormatException('无效的备份文件校验值');
+      }
+      hashes[name] = digest;
+    }
+    return _sortedHashes(hashes);
   }
 
   /// Copy into app-owned storage now; replace only on next launch, before DB open.
   Future<void> prepareRestore(String backup) async {
     if (await File(_request).exists()) throw StateError('已有待恢复任务，请重启完成或取消');
     final manifest = await inspect(backup);
+    final files = manifest['files'] as Map<String, String>;
     final id = generateUuidV4();
     final stage = Directory(p.join(_parent, '.manjian-restore-$id'));
     await stage.create();
     var ready = false;
     try {
-      for (final name in (manifest['files'] as Map<String, dynamic>).keys) {
+      for (final name in files.keys) {
         await _copy(p.join(backup, name), p.join(stage.path, name));
       }
-      final actual = await _hashes(stage.path);
-      if (jsonEncode(actual) !=
-          jsonEncode(
-            await _sortedHashes(manifest['files'] as Map<String, dynamic>),
-          )) {
-        throw StateError('复制后校验失败');
-      }
-      final request = {'id': id, 'dataDirectory': dataDirectory};
+      await _verifyHashes(stage.path, files);
+      await _validateStagedSnapshot(stage.path);
+      final request = {
+        'version': 1,
+        'id': id,
+        'dataDirectory': dataDirectory,
+        'files': files,
+      };
       final temp = File('$_request.tmp');
       await temp.writeAsString(jsonEncode(request), flush: true);
       await temp.rename(_request);
@@ -169,7 +185,7 @@ class LibraryBackup {
 
   Future<void> cancelRestore() async {
     if (!await File(_request).exists()) return;
-    final id = await _readRequest();
+    final (id: id, files: _) = await _readRequest();
     final stage = Directory(p.join(_parent, '.manjian-restore-$id'));
     // The app is still running, so replacement has not started.
     if (await Directory(
@@ -183,20 +199,13 @@ class LibraryBackup {
 
   Future<String?> applyPendingRestore() async {
     if (!await File(_request).exists()) return null;
-    final id = await _readRequest();
+    final (id: id, files: files) = await _readRequest();
     final stage = Directory(p.join(_parent, '.manjian-restore-$id'));
     final previous = Directory(p.join(_parent, 'Manjian-before-restore-$id'));
     final current = Directory(dataDirectory);
     if (await stage.exists()) {
-      final check = sqlite3.open(
-        p.join(stage.path, 'comicnotes.sqlite'),
-        mode: OpenMode.readOnly,
-      );
-      try {
-        _validateDatabase(check);
-      } finally {
-        check.dispose();
-      }
+      if (files != null) await _verifyHashes(stage.path, files);
+      await _validateStagedSnapshot(stage.path);
       if (!await previous.exists()) {
         if (await current.exists()) await current.rename(previous.path);
       } else if (await current.exists()) {
@@ -218,16 +227,61 @@ class LibraryBackup {
     return previous.path;
   }
 
-  Future<String> _readRequest() async {
-    final request =
-        jsonDecode(await File(_request).readAsString()) as Map<String, dynamic>;
-    final id = request['id'] as String;
-    if (!RegExp(r'^[a-zA-Z0-9-]{1,64}$').hasMatch(id) ||
+  Future<({String id, Map<String, String>? files})> _readRequest() async {
+    final request = jsonDecode(await File(_request).readAsString());
+    if (request is! Map<String, dynamic> ||
+        request['id'] is! String ||
+        !RegExp(r'^[a-zA-Z0-9-]{1,64}$').hasMatch(request['id'] as String) ||
         request['dataDirectory'] != dataDirectory) {
       throw StateError('无效恢复请求');
     }
-    return id;
+    final files = switch (request['version']) {
+      null when !request.containsKey('version') => null,
+      int version when version == 1 => _readV1Files(request['files']),
+      _ => throw const FormatException('不支持的恢复请求版本'),
+    };
+    return (id: request['id'] as String, files: files);
   }
+
+  static int _validateSnapshot(String directory) {
+    // The manifest hashes only the standalone database. Check those same
+    // bytes, independently of unlisted SQLite journal and WAL sidecars.
+    final file = File(p.join(directory, _databaseFile)).absolute;
+    final snapshot = sqlite3.open(
+      file.uri.replace(queryParameters: {'immutable': '1'}).toString(),
+      mode: OpenMode.readOnly,
+      uri: true,
+    );
+    try {
+      _validateDatabase(snapshot);
+      return snapshot.userVersion;
+    } finally {
+      snapshot.dispose();
+    }
+  }
+
+  static Future<void> _validateStagedSnapshot(String directory) => Isolate.run(
+    () async {
+      if (_validateSnapshot(directory) == comicNotesSchemaVersion) return;
+      // Run the same migration startup will use without modifying the
+      // verified snapshot. Startup may run a newer app than preparation.
+      final temp = await Directory.systemTemp.createTemp('manjian-migration-');
+      try {
+        final copy = await File(
+          p.join(directory, _databaseFile),
+        ).copy(p.join(temp.path, _databaseFile));
+        final db = sqlite3.open(copy.path);
+        try {
+          migrateComicNotesDatabase(db);
+          _validateDatabase(db);
+        } finally {
+          db.dispose();
+        }
+      } finally {
+        await temp.delete(recursive: true);
+      }
+    },
+  );
 
   static void _validateDatabase(Database db) {
     if (db.userVersion < 7 ||
@@ -258,11 +312,21 @@ class LibraryBackup {
     }
   }
 
-  static Future<Map<String, String>> _sortedHashes(
-    Map<String, dynamic> hashes,
-  ) async => {
-    for (final key in hashes.keys.toList()..sort()) key: hashes[key] as String,
+  static Map<String, String> _sortedHashes(Map<String, String> hashes) => {
+    for (final key in hashes.keys.toList()..sort()) key: hashes[key]!,
   };
+
+  static Future<void> _verifyHashes(
+    String root,
+    Map<String, String> expected,
+  ) async {
+    final actual = await _hashes(root);
+    if (actual.length != expected.length ||
+        actual.entries.any((entry) => expected[entry.key] != entry.value)) {
+      throw StateError('恢复暂存文件校验失败，原资料未修改');
+    }
+  }
+
   static Future<Map<String, String>> _hashes(String root) async {
     final hashes = <String, String>{};
     await for (final entry in Directory(
@@ -271,6 +335,8 @@ class LibraryBackup {
       if (entry is File) {
         hashes[p.relative(entry.path, from: root)] =
             (await sha256.bind(entry.openRead()).first).toString();
+      } else if (entry is! Directory) {
+        throw StateError('备份不能包含链接');
       }
     }
     return _sortedHashes(hashes);

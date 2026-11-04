@@ -12,6 +12,9 @@ class NativeSettingsController {
     required this.readerPreferences,
     this.onAccounts,
     this.onBangumi,
+    this.onReadingSync,
+    this.onBaiduUpload,
+    this.onNutstoreSync,
     this.onBackup,
     this.onNotes,
     MethodChannel channel = const MethodChannel('comicnotes/settings'),
@@ -22,7 +25,8 @@ class NativeSettingsController {
 
   final AppPreferencesStore appPreferences;
   final ReaderPreferencesStore readerPreferences;
-  final VoidCallback? onAccounts, onBangumi, onBackup, onNotes;
+  final VoidCallback? onAccounts, onBangumi, onBackup, onNotes, onReadingSync;
+  final VoidCallback? onBaiduUpload, onNutstoreSync;
   final MethodChannel _channel;
   bool _closed = false;
 
@@ -37,15 +41,22 @@ class NativeSettingsController {
     'actions': {
       'accounts': onAccounts != null,
       'bangumi': onBangumi != null,
+      if (onReadingSync != null) 'readingSync': true,
+      if (onBaiduUpload != null) 'baiduUpload': true,
+      if (onNutstoreSync != null) 'nutstoreSync': true,
       'backup': onBackup != null,
       'notes': onNotes != null,
     },
   };
 
-  Future<bool> show() async {
+  Future<bool> show({bool showData = false}) async {
     if (_closed) return false;
     try {
-      return await _channel.invokeMethod<bool>('show', snapshot) ?? false;
+      return await _channel.invokeMethod<bool>('show', {
+            ...snapshot,
+            if (showData) 'initialCategory': 'data',
+          }) ??
+          false;
     } on MissingPluginException {
       return false;
     }
@@ -65,6 +76,9 @@ class NativeSettingsController {
       final callback = switch (id) {
         'accounts' => onAccounts,
         'bangumi' => onBangumi,
+        'readingSync' => onReadingSync,
+        'baiduUpload' => onBaiduUpload,
+        'nutstoreSync' => onNutstoreSync,
         'backup' => onBackup,
         'notes' => onNotes,
         _ => null,

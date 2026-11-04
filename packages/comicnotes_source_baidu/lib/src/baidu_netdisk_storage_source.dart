@@ -4,6 +4,7 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'baidu_api_client.dart';
 import 'baidu_credentials.dart';
 import 'baidu_download_link_provider.dart';
+import 'baidu_file_uploader.dart';
 import 'baidu_http_transport.dart';
 import 'baidu_locator.dart';
 import 'baidu_random_access_data_source.dart';
@@ -16,12 +17,14 @@ final class BaiduNetdiskStorageSource implements StorageSource {
     BaiduHttpTransport? transport,
     BaiduApiClient? api,
     BaiduDownloadLinkProvider? downloadLinks,
+    Uri? uploadSliceBase,
   }) {
     _ownsTransport = transport == null;
     _transport = transport ?? HttpBaiduHttpTransport();
     _api =
         api ?? BaiduApiClient(credentials: credentials, transport: _transport);
     _downloadLinks = downloadLinks ?? ApiBaiduDownloadLinkProvider(_api);
+    _uploader = BaiduFileUploader(_api, sliceBase: uploadSliceBase);
   }
 
   @override
@@ -41,6 +44,19 @@ final class BaiduNetdiskStorageSource implements StorageSource {
 
   late final BaiduApiClient _api;
   late final BaiduDownloadLinkProvider _downloadLinks;
+  late final BaiduFileUploader _uploader;
+
+  Future<BaiduFileMetadata> uploadFile({
+    required String localPath,
+    required String remotePath,
+    CancellationToken? cancellation,
+    void Function(int sent, int total)? onProgress,
+  }) => _uploader.uploadFile(
+    localPath: localPath,
+    remotePath: remotePath,
+    cancellation: cancellation,
+    onProgress: onProgress,
+  );
 
   @override
   SourceCapabilities get capabilities =>

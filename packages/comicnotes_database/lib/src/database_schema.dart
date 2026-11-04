@@ -1,6 +1,6 @@
 import 'package:sqlite3/sqlite3.dart';
 
-const comicNotesSchemaVersion = 15;
+const comicNotesSchemaVersion = 18;
 
 void migrateComicNotesDatabase(Database database) {
   final current =
@@ -155,6 +155,72 @@ void migrateComicNotesDatabase(Database database) {
             operation_id TEXT
           )''');
           version = 15;
+        case 15:
+          final needsLocationBackfill = !_tableExists(
+            database,
+            'library_import_locations',
+          );
+          database.execute(
+            '''CREATE TABLE IF NOT EXISTS library_import_locations (
+            document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+            location TEXT NOT NULL,
+            PRIMARY KEY (document_id, location)
+          )''',
+          );
+          if (needsLocationBackfill) {
+            database.execute('''INSERT OR IGNORE INTO library_import_locations
+              SELECT document_id, location FROM document_replicas
+              WHERE id NOT LIKE 'offline-%' AND location != '' ''');
+          }
+          database.execute(
+            '''CREATE TABLE IF NOT EXISTS library_synced_documents (
+            document_id TEXT PRIMARY KEY NOT NULL REFERENCES documents(id) ON DELETE CASCADE
+          )''',
+          );
+          database.execute(
+            '''CREATE TABLE IF NOT EXISTS library_synced_aliases (
+            peer_document_id TEXT PRIMARY KEY NOT NULL,
+            document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE
+          )''',
+          );
+          database.execute(
+            'CREATE INDEX IF NOT EXISTS library_synced_alias_target ON library_synced_aliases(document_id)',
+          );
+          database.execute(
+            '''CREATE TABLE IF NOT EXISTS library_deleted_documents (
+            document_id TEXT PRIMARY KEY NOT NULL
+          )''',
+          );
+          version = 16;
+        case 16:
+          database.execute('''CREATE TABLE IF NOT EXISTS library_baidu_uploads (
+            document_id TEXT PRIMARY KEY NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+            account_key TEXT NOT NULL,
+            fsid TEXT NOT NULL
+          )''');
+          database.execute('''CREATE TABLE IF NOT EXISTS baidu_upload_target (
+            id INTEGER PRIMARY KEY CHECK(id=1),
+            source_id TEXT NOT NULL,
+            account_key TEXT NOT NULL,
+            directory TEXT NOT NULL,
+            enabled INTEGER NOT NULL CHECK(enabled IN (0,1))
+          )''');
+          database.execute('''CREATE TABLE IF NOT EXISTS baidu_upload_jobs (
+            document_id TEXT PRIMARY KEY,
+            source_id TEXT NOT NULL,
+            account_key TEXT NOT NULL,
+            local_path TEXT NOT NULL,
+            remote_path TEXT NOT NULL,
+            state TEXT NOT NULL,
+            error TEXT,
+            created_at TEXT NOT NULL
+          )''');
+          version = 17;
+        case 17:
+          database.execute('''CREATE TABLE IF NOT EXISTS annotation_deletions (
+            annotation_id TEXT PRIMARY KEY NOT NULL
+          )''');
+          version = 18;
         default:
           throw StateError('No migration registered for schema $version');
       }

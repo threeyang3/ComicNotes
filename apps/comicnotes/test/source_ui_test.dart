@@ -69,7 +69,7 @@ void main() {
       restoring = false;
       status.value++;
       await tester.pump();
-      expect(find.text('尚无来源，请打开账号管理连接。'), findsOneWidget);
+      expect(find.text('在设置中连接网盘账号后即可浏览漫画。'), findsOneWidget);
       descriptors.add(
         BrowseSourceInfo(
           remote.id,
@@ -129,7 +129,6 @@ void main() {
         home: Scaffold(
           body: SourcesScreen(
             controller: sources,
-            onAccounts: null,
             onShow: (_) => fail('batch stays in browser'),
           ),
         ),

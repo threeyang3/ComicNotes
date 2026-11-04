@@ -15,6 +15,9 @@ String sourceMessage(Object error) {
     };
   }
   if (error is SourceException) {
+    if (identical(error, WebDavStorageSource.directoryLimit)) {
+      return '坚果云目录达到单次读取上限，请拆分成子文件夹后重试。';
+    }
     return switch (error.kind) {
       SourceErrorKind.cancelled => '操作已取消，来源会话可能已改变。',
       SourceErrorKind.offline => '网络离线，目录和资料保留，请重试。',
@@ -22,6 +25,7 @@ String sourceMessage(Object error) {
       SourceErrorKind.notFound => '文件或来源不存在，资料仍保留。',
       SourceErrorKind.forbidden => '当前文件无访问权限。',
       SourceErrorKind.unauthorized => '需要重新授权，请打开账号管理。',
+      SourceErrorKind.rangeUnsupported => '此服务器不支持分段读取。请将文件下载到本机后导入。',
       _ => '来源暂不可用或未能完整加载，请检查账号状态后重试。',
     };
   }

@@ -194,11 +194,7 @@ void main() {
             MaterialApp(
               theme: CNTheme.dark(),
               home: Scaffold(
-                body: SourcesScreen(
-                  controller: browser,
-                  onAccounts: null,
-                  onShow: (_) {},
-                ),
+                body: SourcesScreen(controller: browser, onShow: (_) {}),
               ),
             ),
           );
