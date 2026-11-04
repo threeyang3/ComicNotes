@@ -10,6 +10,82 @@ import 'package:test/test.dart';
 
 void main() {
   test(
+    'creates only the requested WebDAV folder and rejects a duplicate',
+    () async {
+      final paths = <String>[];
+      final source = await _fixture((request) async {
+        expect(request.method, 'MKCOL');
+        expect(request.headers.value(HttpHeaders.authorizationHeader), _auth);
+        paths.add(Uri.decodeComponent(request.uri.path));
+        request.response.statusCode = paths.length == 1
+            ? HttpStatus.created
+            : HttpStatus.methodNotAllowed;
+        await request.response.close();
+      });
+      final parent = SourceLocator('webdav:/%E6%BC%AB%E7%94%BB/');
+      final entry = await source.createFolder(parent, ' 阅读 同步 ');
+      expect(entry.name, '阅读 同步');
+      expect(entry.kind, SourceEntryKind.directory);
+      expect(
+        entry.locator.value,
+        'webdav:/%E6%BC%AB%E7%94%BB/${Uri.encodeComponent(entry.name)}/',
+      );
+      await expectLater(
+        source.createFolder(parent, entry.name),
+        throwsA(same(WebDavStorageSource.folderAlreadyExists)),
+      );
+      expect(paths, ['/dav/漫画/阅读 同步/', '/dav/漫画/阅读 同步/']);
+    },
+  );
+
+  test(
+    'folder creation rejects invalid paths, cancellation and redirects',
+    () async {
+      final paths = <String>[];
+      final source = await _fixture((request) async {
+        expect(request.method, 'MKCOL');
+        paths.add(request.uri.path);
+        if (request.uri.path.endsWith('/redirect/')) {
+          request.response.statusCode = HttpStatus.temporaryRedirect;
+          request.response.headers.set(
+            HttpHeaders.locationHeader,
+            '/dav/other/',
+          );
+        } else {
+          request.response.statusCode = HttpStatus.forbidden;
+        }
+        await request.response.close();
+      });
+      final root = WebDavStorageSource.root;
+      for (final invalid in ['', ' ', '.', '..', 'a/b', r'a\b', 'a\n']) {
+        await expectLater(
+          source.createFolder(root, invalid),
+          throwsArgumentError,
+        );
+      }
+      await expectLater(
+        source.createFolder(SourceLocator('webdav:/file.cbz'), 'folder'),
+        _failsWith(SourceErrorKind.notFound),
+      );
+      final cancellation = CancellationController()..cancel();
+      await expectLater(
+        source.createFolder(root, 'folder', cancellation: cancellation.token),
+        _failsWith(SourceErrorKind.cancelled),
+      );
+      expect(paths, isEmpty);
+      await expectLater(
+        source.createFolder(root, 'forbidden'),
+        _failsWith(SourceErrorKind.forbidden),
+      );
+      await expectLater(
+        source.createFolder(root, 'redirect'),
+        _failsWith(SourceErrorKind.protocol),
+      );
+      expect(paths, ['/dav/forbidden/', '/dav/redirect/']);
+    },
+  );
+
+  test(
     'sync publishes snapshots and immutable images inside the selected folder',
     () async {
       const parent = '/dav/漫画/';

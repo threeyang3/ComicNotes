@@ -5,14 +5,40 @@ import 'package:flutter/material.dart';
 
 import 'volume_display_name.dart';
 
+enum LibraryFileAvailability { readable, noReadableCopy, disconnected }
+
+LibraryFileAvailability libraryFileAvailability(
+  LibraryEntry entry, {
+  Iterable<DocumentReplica>? replicas,
+  bool Function(SourceId)? isConnected,
+}) {
+  var disconnected = false;
+  for (final replica in replicas ?? [?entry.replica]) {
+    if (replica.availability != DocumentAvailability.available) continue;
+    if (replica.kind == DocumentReplicaKind.remote &&
+        isConnected?.call(replica.sourceId) == false) {
+      disconnected = true;
+    } else {
+      return LibraryFileAvailability.readable;
+    }
+  }
+  if (disconnected) return LibraryFileAvailability.disconnected;
+  if (replicas != null ||
+      entry.replica != null ||
+      entry.isSyncedOnly ||
+      entry.originLocations.isNotEmpty) {
+    return LibraryFileAvailability.noReadableCopy;
+  }
+  return LibraryFileAvailability.readable;
+}
+
 bool hasUnavailableLibraryFile(LibraryEntry entry) =>
-    entry.isSyncedOnly ||
-    (entry.originLocations.isNotEmpty &&
-        entry.replica?.availability != DocumentAvailability.available);
+    libraryFileAvailability(entry) != LibraryFileAvailability.readable;
 
 Future<bool> showLibraryFileLocations(
   BuildContext context,
   LibraryEntry entry, {
+  LibraryFileAvailability? availability,
   bool canSelectFile = false,
 }) async =>
     await showDialog<bool>(
@@ -26,9 +52,11 @@ Future<bool> showLibraryFileLocations(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                entry.isSyncedOnly
-                    ? '已从 iCloud 同步书库记录，此 Mac 暂不可读。'
-                    : '此 Mac 上的漫画文件暂不可用。',
+                availability == LibraryFileAvailability.disconnected
+                    ? '来源账号未连接，此 Mac 暂无可读文件。'
+                    : entry.isSyncedOnly
+                    ? '书库记录已同步，此 Mac 暂无可读文件。'
+                    : '此 Mac 暂无可读文件。',
               ),
               if (entry.originLocations.isNotEmpty) ...[
                 const SizedBox(height: 16),

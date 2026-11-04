@@ -3,6 +3,7 @@ import 'package:comicnotes/features/discovery/comic_discovery.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/library/genre_tags_page.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -290,4 +291,6 @@ class _Sources extends Fake implements SourcesController {
   _Sources(this.discovery);
   @override
   final ComicDiscovery discovery;
+  @override
+  final registry = SourceRegistry(const []);
 }
