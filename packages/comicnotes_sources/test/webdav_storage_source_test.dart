@@ -97,6 +97,7 @@ void main() {
       final files = <String, List<int>>{};
       final staged = <String>[];
       final moved = <String>[];
+      final updatedInPlace = <String>[];
       final deleted = <String>[];
       final source = await _fixture((request) async {
         expect(request.headers.value(HttpHeaders.authorizationHeader), _auth);
@@ -128,14 +129,21 @@ void main() {
                 ? HttpStatus.created
                 : HttpStatus.methodNotAllowed;
           case 'PUT':
-            expect(path.split('/').last, startsWith('manjian-pending-'));
-            expect(request.headers.value(HttpHeaders.ifNoneMatchHeader), '*');
-            staged.add(path);
+            if (path == '$directory$manifest') {
+              expect(files, contains(path));
+              expect(request.headers.contentType?.mimeType, 'application/json');
+              updatedInPlace.add(path);
+              response.statusCode = HttpStatus.noContent;
+            } else {
+              expect(path.split('/').last, startsWith('manjian-pending-'));
+              expect(request.headers.value(HttpHeaders.ifNoneMatchHeader), '*');
+              staged.add(path);
+              response.statusCode = HttpStatus.created;
+            }
             files[path] = await request.fold<List<int>>(
               [],
               (all, next) => all..addAll(next),
             );
-            response.statusCode = HttpStatus.created;
           case 'MOVE':
             expect(staged, contains(path));
             final destination = Uri.parse(
@@ -156,9 +164,11 @@ void main() {
               expect(overwrite, 'T');
               expect(target, '$directory$manifest');
               response.statusCode = files.containsKey(target)
-                  ? HttpStatus.noContent
+                  ? HttpStatus.conflict
                   : HttpStatus.created;
-              files[target] = files.remove(path)!;
+              if (response.statusCode == HttpStatus.created) {
+                files[target] = files.remove(path)!;
+              }
             }
             moved.add(target);
           case 'DELETE':
@@ -189,7 +199,7 @@ void main() {
       final bytes = Uint8List.fromList(utf8.encode('{"version":1}'));
       final updated = Uint8List.fromList(utf8.encode('{"version":2}'));
       await sync.writeManifest(manifest, bytes);
-      await sync.writeManifest(manifest, updated);
+      await sync.writeManifest(manifest, updated, replaceExisting: true);
       expect(await sync.listManifests(), [manifest]);
       expect(await sync.readManifest(manifest), updated);
 
@@ -200,11 +210,8 @@ void main() {
       expect(await sync.readImage(digest), image);
       expect(await sync.listManifests(), [manifest]);
       await sync.writeImage(digest, image);
-      expect(moved, [
-        '$directory$manifest',
-        '$directory$manifest',
-        '$imageDirectory$digest.png',
-      ]);
+      expect(moved, ['$directory$manifest', '$imageDirectory$digest.png']);
+      expect(updatedInPlace, ['$directory$manifest']);
       expect(deleted, hasLength(1));
       expect(files.keys, unorderedEquals(moved.toSet()));
       await expectLater(

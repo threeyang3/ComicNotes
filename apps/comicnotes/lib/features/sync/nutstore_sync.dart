@@ -310,6 +310,7 @@ class NutstoreSyncController extends ChangeNotifier {
       await store.writeManifest(
         ownName,
         utf8.encode(text),
+        replaceExisting: ownText != null,
         cancellation: token,
       );
     }

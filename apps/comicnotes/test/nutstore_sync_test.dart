@@ -523,18 +523,23 @@ final class _DavFixture {
           response.add(bytes);
         }
       case 'PUT':
+        final replacing = files.containsKey(path);
         files[path] = await request.fold<List<int>>(
           [],
           (all, next) => all..addAll(next),
         );
-        response.statusCode = HttpStatus.created;
+        response.statusCode = replacing
+            ? HttpStatus.noContent
+            : HttpStatus.created;
       case 'MOVE':
         final destination = Uri.parse(request.headers.value('Destination')!);
         final target = Uri.decodeComponent(destination.path);
         expect(target, startsWith(_directory));
-        response.statusCode = files.containsKey(target)
-            ? HttpStatus.noContent
-            : HttpStatus.created;
+        if (files.containsKey(target)) {
+          response.statusCode = HttpStatus.conflict;
+          break;
+        }
+        response.statusCode = HttpStatus.created;
         files[target] = files.remove(path)!;
         moves++;
       case 'DELETE':
