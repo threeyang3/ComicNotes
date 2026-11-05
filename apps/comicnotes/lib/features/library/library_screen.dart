@@ -2640,34 +2640,14 @@ class _SeriesDetailScreen extends StatelessWidget {
       for (final (index, entry) in documents.indexed) entry.document.id: index,
     };
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: CNGlassAppBar(
         leadingBackground: false,
+        compact: true,
+        splitSurface: true,
         child: AppBar(
           backgroundColor: Colors.transparent,
           actions: [
-            if (downloadQueue != null &&
-                documents.any(
-                  (entry) =>
-                      !entry.isSyncedOnly &&
-                      supportsQueuedDownload(entry.document.format),
-                ))
-              TextButton.icon(
-                onPressed: () => showBatchDownloadPicker(
-                  context,
-                  queue: downloadQueue!,
-                  entries:
-                      documents.where((entry) => !entry.isSyncedOnly).toList()
-                        ..sort(
-                          (a, b) => _compareSeriesVolumes(
-                            _VolumeSort.numberAscending,
-                            a,
-                            b,
-                          ),
-                        ),
-                ),
-                icon: const Icon(CupertinoIcons.cloud_download, size: 17),
-                label: const Text('批量下载'),
-              ),
             IconButton(
               tooltip: '编辑系列',
               onPressed: onEdit,
@@ -2707,25 +2687,28 @@ class _SeriesDetailScreen extends StatelessWidget {
         ),
       ),
       body: summary.documents.isEmpty
-          ? fullSeries
-                ? CNEmptyState(
-                    title: summary.series.title,
-                    description: '这部作品暂无登记文件。',
-                    action: relatedLinks,
-                  )
-                : Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text('「${storageScope ?? '当前书架'}」中已没有这部作品的文件。'),
-                        const SizedBox(height: 12),
-                        TextButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: const Text('返回书架'),
-                        ),
-                      ],
+          ? SafeArea(
+              bottom: false,
+              child: fullSeries
+                  ? CNEmptyState(
+                      title: summary.series.title,
+                      description: '这部作品暂无登记文件。',
+                      action: relatedLinks,
+                    )
+                  : Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('「${storageScope ?? '当前书架'}」中已没有这部作品的文件。'),
+                          const SizedBox(height: 12),
+                          TextButton(
+                            onPressed: () => Navigator.pop(context),
+                            child: const Text('返回书架'),
+                          ),
+                        ],
+                      ),
                     ),
-                  )
+            )
           : LayoutBuilder(
               builder: (context, constraints) {
                 final width = constraints.maxWidth.clamp(0.0, 960.0);
@@ -2741,6 +2724,10 @@ class _SeriesDetailScreen extends StatelessWidget {
                     fileAvailability: fileAvailability,
                     discovery: discovery,
                     shelfMenu: _shelfMenu(context),
+                    batchDownloadAction: _batchDownloadAction(
+                      context,
+                      documents,
+                    ),
                   ),
                 );
                 final resources = SliverToBoxAdapter(
@@ -2834,7 +2821,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                         SliverPadding(
                           padding: EdgeInsets.fromLTRB(
                             compact ? 16 : 24,
-                            20,
+                            MediaQuery.paddingOf(context).top + 14,
                             compact ? 16 : 24,
                             32,
                           ),
@@ -3010,6 +2997,43 @@ class _SeriesDetailScreen extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget? _batchDownloadAction(
+    BuildContext context,
+    List<LibraryEntry> documents,
+  ) {
+    final queue = downloadQueue;
+    if (queue == null ||
+        !documents.any(
+          (entry) =>
+              !entry.isSyncedOnly &&
+              supportsQueuedDownload(entry.document.format),
+        )) {
+      return null;
+    }
+    final palette = CNPalette.of(context);
+    return TextButton.icon(
+      onPressed: () => showBatchDownloadPicker(
+        context,
+        queue: queue,
+        entries: documents.where((entry) => !entry.isSyncedOnly).toList()
+          ..sort(
+            (a, b) => _compareSeriesVolumes(_VolumeSort.numberAscending, a, b),
+          ),
+      ),
+      style: TextButton.styleFrom(
+        foregroundColor: palette.accent,
+        backgroundColor: palette.hover.withValues(alpha: .6),
+        minimumSize: const Size(0, SeriesDetailHeader.actionHeight),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        shape: const StadiumBorder(),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.standard,
+      ),
+      icon: const Icon(CupertinoIcons.cloud_download, size: 17),
+      label: const Text('批量下载'),
     );
   }
 }

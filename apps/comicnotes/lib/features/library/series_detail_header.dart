@@ -23,6 +23,7 @@ class SeriesDetailHeader extends StatelessWidget {
     this.wantToRead = false,
     this.onToggleWantToRead,
     this.shelfMenu,
+    this.batchDownloadAction,
   });
 
   static const actionHeight = 42.0;
@@ -34,7 +35,7 @@ class SeriesDetailHeader extends StatelessWidget {
   final ComicDiscovery? discovery;
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
-  final Widget? shelfMenu;
+  final Widget? shelfMenu, batchDownloadAction;
 
   Widget _wantToReadAction(CNPalette palette, {required bool compact}) {
     final tooltip = wantToRead ? '移出欲读清单' : '加入欲读清单';
@@ -162,7 +163,9 @@ class SeriesDetailHeader extends StatelessWidget {
                     position: position,
                     unavailable: unavailable,
                   ),
-                if (onToggleWantToRead != null || shelfMenu != null)
+                if (onToggleWantToRead != null ||
+                    shelfMenu != null ||
+                    batchDownloadAction != null)
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
@@ -171,6 +174,7 @@ class SeriesDetailHeader extends StatelessWidget {
                       if (onToggleWantToRead != null)
                         _wantToReadAction(palette, compact: compact),
                       ?shelfMenu,
+                      ?batchDownloadAction,
                     ],
                   ),
               ],
