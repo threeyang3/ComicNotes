@@ -13,6 +13,7 @@ import '../discovery/wikipedia_publication_panel.dart';
 import 'series_detail_header.dart';
 import 'series_resource_overview.dart';
 import 'series_resource_overview_panel.dart';
+import 'series_volume_groups.dart';
 import 'shelf_grid.dart';
 import 'series_cover.dart';
 import 'resizable_sidebar.dart';
@@ -1102,6 +1103,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     bool fullSeries = false,
   }) async {
     final navigation = ++_navigation;
+    var volumeGroup = 0;
     if (_opening) setState(() => _opening = false);
     final route = PageRouteBuilder<LibraryEntry>(
       transitionDuration: Duration.zero,
@@ -1164,7 +1166,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
               appPreferences: _appPreferences,
               sort: _volumeSort,
-              onSort: (value) => refresh(() => _volumeSort = value),
+              onSort: (value) {
+                if (value == _volumeSort) return;
+                refresh(() {
+                  _volumeSort = value;
+                  volumeGroup = 0;
+                });
+              },
+              volumeGroup: volumeGroup,
+              onVolumeGroupChanged: (value) =>
+                  refresh(() => volumeGroup = value),
               summary: currentSummary,
               fileAvailability: _fileAvailability,
               resourceOverview: SeriesResourceOverview(
@@ -2566,13 +2577,15 @@ enum _VolumeSort {
 
   const _VolumeSort(this.label);
   final String label;
+
+  bool get byNumber => this == numberAscending || this == numberDescending;
 }
 
 int _compareSeriesVolumes(_VolumeSort sort, LibraryEntry a, LibraryEntry b) {
   final aTitle = a.document.title ?? a.publication.title;
   final bTitle = b.document.title ?? b.publication.title;
-  final aNumber = volumeNumber(a);
-  final bNumber = volumeNumber(b);
+  final aNumber = sort.byNumber ? seriesVolumeSortNumber(a) : volumeNumber(a);
+  final bNumber = sort.byNumber ? seriesVolumeSortNumber(b) : volumeNumber(b);
   final numberOrder = aNumber == null
       ? (bNumber == null ? 0 : 1)
       : bNumber == null
@@ -2623,6 +2636,8 @@ class _SeriesDetailScreen extends StatelessWidget {
     required this.fileAvailability,
     required this.sort,
     required this.onSort,
+    required this.volumeGroup,
+    required this.onVolumeGroupChanged,
     required this.onOpen,
     this.onContinue,
     required this.shelves,
@@ -2649,6 +2664,8 @@ class _SeriesDetailScreen extends StatelessWidget {
   final LibraryFileAvailability Function(LibraryEntry) fileAvailability;
   final _VolumeSort sort;
   final ValueChanged<_VolumeSort> onSort;
+  final int volumeGroup;
+  final ValueChanged<int> onVolumeGroupChanged;
   final VoidCallback onEdit;
   final ValueChanged<LibraryEntry> onMove;
   final ValueChanged<LibraryEntry> onEdition;
@@ -2669,8 +2686,16 @@ class _SeriesDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final documents = [...summary.documents]
       ..sort((a, b) => _compareSeriesVolumes(sort, a, b));
+    final groups = groupSeriesVolumes(documents, byNumber: sort.byNumber);
+    final activeGroup = groups.isEmpty
+        ? 0
+        : volumeGroup.clamp(0, groups.length - 1);
+    final visibleDocuments = groups.isEmpty
+        ? documents
+        : groups[activeGroup].entries;
     final documentOrder = {
-      for (final (index, entry) in documents.indexed) entry.document.id: index,
+      for (final (index, entry) in visibleDocuments.indexed)
+        entry.document.id: index,
     };
     return Scaffold(
       extendBodyBehindAppBar: true,
@@ -2796,14 +2821,16 @@ class _SeriesDetailScreen extends StatelessWidget {
                         ),
                 );
                 final volumeSlivers = [
-                  SliverToBoxAdapter(child: _volumeListHeading(context)),
+                  SliverToBoxAdapter(
+                    child: _volumeListHeading(context, groups, activeGroup),
+                  ),
                   SliverList.builder(
-                    itemCount: documents.length,
+                    itemCount: visibleDocuments.length,
                     findChildIndexCallback: (key) => key is ValueKey<DocumentId>
                         ? documentOrder[key.value]
                         : null,
                     itemBuilder: (context, index) {
-                      final entry = documents[index];
+                      final entry = visibleDocuments[index];
                       return Column(
                         key: ValueKey(entry.document.id),
                         children: [
@@ -2903,7 +2930,11 @@ class _SeriesDetailScreen extends StatelessWidget {
     );
   }
 
-  Widget _volumeListHeading(BuildContext context) {
+  Widget _volumeListHeading(
+    BuildContext context,
+    List<SeriesVolumeGroup> groups,
+    int activeGroup,
+  ) {
     final palette = CNPalette.of(context);
     final description = summary.series.description?.trim() ?? '';
     return Padding(
@@ -2972,6 +3003,61 @@ class _SeriesDetailScreen extends StatelessWidget {
               ),
             ],
           ),
+          if (groups.length > 1)
+            Row(
+              children: [
+                Flexible(
+                  child: PopupMenuButton<int>(
+                    tooltip: '选择卷册范围',
+                    initialValue: activeGroup,
+                    onSelected: onVolumeGroupChanged,
+                    itemBuilder: (_) => [
+                      for (final (index, group) in groups.indexed)
+                        CNCheckedMenuItem(
+                          value: index,
+                          checked: index == activeGroup,
+                          child: Text(group.label),
+                        ),
+                    ],
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              groups[activeGroup].label,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: palette.accent),
+                            ),
+                          ),
+                          Icon(Icons.arrow_drop_down, color: palette.accent),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  '${activeGroup + 1} / ${groups.length}',
+                  style: TextStyle(fontSize: 12, color: palette.textSecondary),
+                ),
+                IconButton(
+                  tooltip: '上一组卷册',
+                  onPressed: activeGroup > 0
+                      ? () => onVolumeGroupChanged(activeGroup - 1)
+                      : null,
+                  icon: const Icon(CupertinoIcons.chevron_left, size: 14),
+                ),
+                IconButton(
+                  tooltip: '下一组卷册',
+                  onPressed: activeGroup < groups.length - 1
+                      ? () => onVolumeGroupChanged(activeGroup + 1)
+                      : null,
+                  icon: const Icon(CupertinoIcons.chevron_right, size: 14),
+                ),
+              ],
+            ),
         ],
       ),
     );

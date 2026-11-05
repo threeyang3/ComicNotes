@@ -4,6 +4,7 @@ import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes/features/library/series_cover.dart';
 import 'package:comicnotes/features/library/series_resource_overview_panel.dart';
+import 'package:comicnotes/features/library/series_volume_groups.dart';
 import 'package:comicnotes/features/discovery/comic_discovery.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/discovery/moegirl_publication_client.dart';
@@ -558,6 +559,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text(series.title));
       await tester.pumpAndSettle();
+      expect(find.byTooltip('选择卷册范围'), findsNothing);
       Finder row(String id) => find.byKey(ValueKey(DocumentId(id)));
       List<String> order() => books.map((book) => book.id).toList()
         ..sort(
@@ -614,6 +616,95 @@ void main() {
       expect(identity(), before);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('selects a chapter range without scrolling through earlier files', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(960, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final series = Series(id: const SeriesId('chapters'), title: '长篇测试');
+    final catalog = MemoryLibraryCatalog([
+      for (var i = 1; i <= 23; i++)
+        LibraryEntry(
+          series: series,
+          publication: Publication(
+            id: PublicationId('part-$i'),
+            seriesId: series.id,
+            title:
+                '第${(i * 10 - 9).toString().padLeft(3, '0')}–${(i * 10).toString().padLeft(3, '0')}话',
+            type: i == 1 ? PublicationType.volume : PublicationType.chapter,
+          ),
+          document: Document(
+            id: DocumentId('file-$i'),
+            format: DocumentFormat.epub,
+            pageCount: 1,
+          ),
+        ),
+    ]);
+    await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(series.title));
+    await tester.pumpAndSettle();
+
+    final selector = find.byTooltip('选择卷册范围');
+    expect(find.text('第001–100话'), findsOneWidget);
+    expect(find.text('第001–010话'), findsOneWidget);
+    await tester.tap(selector);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('第201–230话'));
+    await tester.pumpAndSettle();
+    expect(find.text('第001–010话'), findsNothing);
+    expect(find.text('第221–230话'), findsOneWidget);
+    expect(find.text('3 / 3'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('上一组卷册'));
+    await tester.pumpAndSettle();
+    expect(find.text('第101–200话'), findsOneWidget);
+    await tester.tap(find.byTooltip('卷册排序'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('卷号降序'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 3'), findsOneWidget);
+    expect(find.text('第131–230话'), findsOneWidget);
+    expect(find.text('第221–230话'), findsOneWidget);
+    expect(catalog.entries, hasLength(23));
+  });
+
+  test(
+    'volume groups keep adjacent editions and unnumbered files reachable',
+    () {
+      final series = Series(id: const SeriesId('volumes'), title: '卷册测试');
+      LibraryEntry volume(String id, int? number) => LibraryEntry(
+        series: series,
+        publication: Publication(
+          id: PublicationId(id),
+          seriesId: series.id,
+          title: number == null ? '番外' : '第 $number 卷',
+          number: number,
+        ),
+        document: Document(
+          id: DocumentId(id),
+          format: DocumentFormat.cbz,
+          pageCount: 1,
+        ),
+      );
+      final entries = [
+        for (var i = 1; i <= 10; i++) volume('$i', i),
+        volume('10-alternate', 10),
+        volume('special', null),
+      ];
+      final groups = groupSeriesVolumes(entries, byNumber: true);
+      expect(groups.map((group) => group.label), ['第 1–10 卷', '第 12 项']);
+      expect(groups.first.entries, entries.take(11));
+      expect(groups.last.entries, [entries.last]);
+      final otherOrder = entries.reversed.toList();
+      final otherGroups = groupSeriesVolumes(otherOrder, byNumber: false);
+      expect(otherGroups.expand((group) => group.entries), otherOrder);
     },
   );
 
