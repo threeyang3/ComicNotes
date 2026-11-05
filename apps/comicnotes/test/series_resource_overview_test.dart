@@ -34,6 +34,9 @@ void main() {
     final local = find.text('本机可读');
     final edition = find.byTooltip('资源版本范围');
     final gap = find.text('第 2 卷未登记');
+    final resourceTile = find.byType(ExpansionTile);
+    final availableWidth = tester.getSize(find.byType(Scaffold)).width;
+    expect(tester.getSize(resourceTile).width, availableWidth);
     expect(find.text('资源概览'), findsNothing);
     expect(find.text('3 个文件'), findsOneWidget);
     expect(find.text('0 个文件'), findsOneWidget);
@@ -54,6 +57,7 @@ void main() {
 
     await tester.tap(find.text('资源详情'));
     await tester.pumpAndSettle();
+    expect(tester.getSize(resourceTile).width, availableWidth);
     expect(gap, findsOneWidget);
     final first = find.text('第 1 卷');
     final third = find.text('第 3 卷');
