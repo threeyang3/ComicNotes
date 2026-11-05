@@ -42,6 +42,14 @@ void main() {
       lessThan(tester.getCenter(local).dx),
     );
     expect(tester.getCenter(local).dx, lessThan(tester.getCenter(edition).dx));
+    expect(
+      tester.getCenter(local).dy,
+      closeTo(tester.getCenter(registered).dy, 1),
+    );
+    expect(
+      tester.getCenter(find.text('3 个文件')).dy,
+      closeTo(tester.getCenter(registered).dy, 1),
+    );
     expect(gap, findsNothing);
 
     await tester.tap(find.text('资源详情'));

@@ -2888,7 +2888,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                         SliverPadding(
                           padding: EdgeInsets.fromLTRB(
                             compact ? 16 : 24,
-                            MediaQuery.paddingOf(context).top + 14,
+                            MediaQuery.paddingOf(context).top,
                             compact ? 16 : 24,
                             32,
                           ),
@@ -2943,34 +2943,109 @@ class _SeriesDetailScreen extends StatelessWidget {
     int activeGroup,
   ) {
     final palette = CNPalette.of(context);
-    final description = summary.series.description?.trim() ?? '';
     void selectGroup(int index) =>
         onVolumeGroupChanged(groups[index].entries.first.document.id);
+    const title = Text(
+      '卷册与版本',
+      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+    );
+    final controls = Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      children: [
+        if (groups.length > 1) ...[
+          PopupMenuButton<int>(
+            tooltip: '选择卷册范围',
+            initialValue: activeGroup,
+            onSelected: selectGroup,
+            itemBuilder: (_) => [
+              for (final (index, group) in groups.indexed)
+                CNCheckedMenuItem(
+                  value: index,
+                  checked: index == activeGroup,
+                  child: Text(group.label),
+                ),
+            ],
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    groups[activeGroup].label,
+                    style: TextStyle(fontSize: 13, color: palette.accent),
+                  ),
+                  Icon(Icons.arrow_drop_down, size: 16, color: palette.accent),
+                ],
+              ),
+            ),
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${activeGroup + 1} / ${groups.length}',
+                style: TextStyle(fontSize: 12, color: palette.textSecondary),
+              ),
+              IconButton(
+                tooltip: '上一组卷册',
+                constraints: const BoxConstraints.tightFor(
+                  width: 30,
+                  height: 34,
+                ),
+                onPressed: activeGroup > 0
+                    ? () => selectGroup(activeGroup - 1)
+                    : null,
+                icon: const Icon(CupertinoIcons.chevron_left, size: 14),
+              ),
+              IconButton(
+                tooltip: '下一组卷册',
+                constraints: const BoxConstraints.tightFor(
+                  width: 30,
+                  height: 34,
+                ),
+                onPressed: activeGroup < groups.length - 1
+                    ? () => selectGroup(activeGroup + 1)
+                    : null,
+                icon: const Icon(CupertinoIcons.chevron_right, size: 14),
+              ),
+            ],
+          ),
+        ],
+        PopupMenuButton<_VolumeSort>(
+          tooltip: '卷册排序',
+          onSelected: onSort,
+          itemBuilder: (_) => [
+            for (final value in _VolumeSort.values)
+              CNCheckedMenuItem(
+                value: value,
+                checked: value == sort,
+                child: Text(value.label),
+              ),
+          ],
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  sort.label,
+                  style: TextStyle(fontSize: 12, color: palette.textSecondary),
+                ),
+                const SizedBox(width: 6),
+                const Icon(CupertinoIcons.arrow_up_arrow_down, size: 15),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
     return Padding(
-      padding: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.only(top: 10, bottom: 3),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (description.isNotEmpty)
-            ExpansionTile(
-              title: const Text('作品简介', style: TextStyle(fontSize: 13)),
-              controlAffinity: ListTileControlAffinity.leading,
-              tilePadding: EdgeInsets.zero,
-              childrenPadding: const EdgeInsets.only(bottom: 10),
-              minTileHeight: 34,
-              shape: const Border(),
-              expandedCrossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SelectableText(
-                  description,
-                  style: TextStyle(
-                    fontSize: 13,
-                    height: 1.65,
-                    color: palette.textSecondary,
-                  ),
-                ),
-              ],
-            ),
           if (storageScope != null)
             Padding(
               padding: const EdgeInsets.only(top: 4, bottom: 6),
@@ -2979,94 +3054,24 @@ class _SeriesDetailScreen extends StatelessWidget {
                 style: TextStyle(fontSize: 12, color: palette.textSecondary),
               ),
             ),
-          Row(
-            children: [
-              const Text(
-                '卷册与版本',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-              ),
-              const Spacer(),
-              Text(
-                sort.label,
-                style: TextStyle(fontSize: 12, color: palette.textSecondary),
-              ),
-              const SizedBox(width: 6),
-              CNGlass(
-                background: false,
-                child: PopupMenuButton<_VolumeSort>(
-                  tooltip: '卷册排序',
-                  icon: const Icon(
-                    CupertinoIcons.arrow_up_arrow_down,
-                    size: 16,
-                  ),
-                  onSelected: onSort,
-                  itemBuilder: (_) => [
-                    for (final value in _VolumeSort.values)
-                      CNCheckedMenuItem(
-                        value: value,
-                        checked: value == sort,
-                        child: Text(value.label),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          if (groups.length > 1)
-            Row(
-              children: [
-                Flexible(
-                  child: PopupMenuButton<int>(
-                    tooltip: '选择卷册范围',
-                    initialValue: activeGroup,
-                    onSelected: selectGroup,
-                    itemBuilder: (_) => [
-                      for (final (index, group) in groups.indexed)
-                        CNCheckedMenuItem(
-                          value: index,
-                          checked: index == activeGroup,
-                          child: Text(group.label),
-                        ),
+          LayoutBuilder(
+            builder: (context, constraints) =>
+                groups.length > 1 && constraints.maxWidth < 345
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      title,
+                      Align(alignment: Alignment.centerRight, child: controls),
                     ],
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Flexible(
-                            child: Text(
-                              groups[activeGroup].label,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: palette.accent),
-                            ),
-                          ),
-                          Icon(Icons.arrow_drop_down, color: palette.accent),
-                        ],
-                      ),
-                    ),
+                  )
+                : Row(
+                    children: [
+                      title,
+                      const SizedBox(width: 8),
+                      Expanded(child: controls),
+                    ],
                   ),
-                ),
-                const Spacer(),
-                Text(
-                  '${activeGroup + 1} / ${groups.length}',
-                  style: TextStyle(fontSize: 12, color: palette.textSecondary),
-                ),
-                IconButton(
-                  tooltip: '上一组卷册',
-                  onPressed: activeGroup > 0
-                      ? () => selectGroup(activeGroup - 1)
-                      : null,
-                  icon: const Icon(CupertinoIcons.chevron_left, size: 14),
-                ),
-                IconButton(
-                  tooltip: '下一组卷册',
-                  onPressed: activeGroup < groups.length - 1
-                      ? () => selectGroup(activeGroup + 1)
-                      : null,
-                  icon: const Icon(CupertinoIcons.chevron_right, size: 14),
-                ),
-              ],
-            ),
+          ),
         ],
       ),
     );

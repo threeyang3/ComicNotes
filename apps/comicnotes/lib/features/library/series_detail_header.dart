@@ -284,6 +284,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final series = summary.series;
+    final description = series.description?.trim() ?? '';
     final cover = SizedBox(
       width: compact ? 88 : double.infinity,
       child: ClipRRect(
@@ -334,6 +335,11 @@ class SeriesDetailCoverRail extends StatelessWidget {
           const SizedBox(height: 10),
           sources,
         ],
+        if (description.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: _SeriesSynopsis(description: description),
+          ),
         if (discovery case final model?)
           SeriesMetadataTagsPanel(
             model: model,
@@ -341,6 +347,84 @@ class SeriesDetailCoverRail extends StatelessWidget {
             appPreferences: appPreferences,
           ),
       ],
+    );
+  }
+}
+
+class _SeriesSynopsis extends StatefulWidget {
+  const _SeriesSynopsis({required this.description});
+
+  final String description;
+
+  @override
+  State<_SeriesSynopsis> createState() => _SeriesSynopsisState();
+}
+
+class _SeriesSynopsisState extends State<_SeriesSynopsis> {
+  static const _previewLines = 3;
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final style = CNTypography.bodySecondary.copyWith(
+      height: 1.5,
+      color: palette.textSecondary,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final painter = TextPainter(
+          text: TextSpan(
+            text: widget.description,
+            style: DefaultTextStyle.of(context).style.merge(style),
+          ),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          locale: Localizations.maybeLocaleOf(context),
+          maxLines: _previewLines,
+        )..layout(maxWidth: constraints.maxWidth);
+        final canExpand = painter.didExceedMaxLines;
+        painter.dispose();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Flexible(
+                  child: Text(
+                    '作品简介',
+                    style: CNTypography.label.copyWith(
+                      color: palette.textPrimary,
+                    ),
+                  ),
+                ),
+                if (canExpand)
+                  TextButton(
+                    onPressed: () => setState(() => _expanded = !_expanded),
+                    style: TextButton.styleFrom(
+                      foregroundColor: palette.accent,
+                      minimumSize: const Size(0, 28),
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      textStyle: CNTypography.label,
+                    ),
+                    child: Text(_expanded ? '收起简介' : '展开简介'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            SelectionArea(
+              child: Text(
+                widget.description,
+                maxLines: _expanded ? null : _previewLines,
+                overflow: _expanded ? null : TextOverflow.ellipsis,
+                style: style,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

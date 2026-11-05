@@ -165,7 +165,8 @@ void main() {
       findsOneWidget,
     );
     expect(tester.getTopLeft(detailScroll).dy, toolbarRect.top);
-    expect(tester.getTopLeft(title).dy, greaterThan(toolbarRect.bottom));
+    expect(tester.getTopLeft(title).dy, closeTo(toolbarRect.bottom, 1));
+    expect(tester.getTopLeft(title).dy, greaterThan(titleRect.bottom));
 
     final position = tester.state<ScrollableState>(detailScroll).position;
     position.jumpTo(tester.getCenter(title).dy - toolbarRect.center.dy);
@@ -357,13 +358,17 @@ void main() {
           final description = find.text(
             fixture.catalog.entries.first.series.description!,
           );
-          expect(description, findsNothing);
-          await tester.tap(find.text('作品简介'));
+          expect(
+            find.descendant(of: coverRail, matching: description),
+            findsOneWidget,
+          );
+          expect(tester.widget<Text>(description).maxLines, 3);
+          await tester.tap(find.text('展开简介'));
           await tester.pumpAndSettle();
-          expect(description, findsOneWidget);
-          await tester.tap(find.text('作品简介'));
+          expect(tester.widget<Text>(description).maxLines, isNull);
+          await tester.tap(find.text('收起简介'));
           await tester.pumpAndSettle();
-          expect(description, findsNothing);
+          expect(tester.widget<Text>(description).maxLines, 3);
           expect(fixture.identity(), before);
           expect(tester.takeException(), isNull);
           if (capture && !narrow) {
@@ -659,6 +664,14 @@ void main() {
     final selector = find.byTooltip('选择卷册范围');
     expect(find.text('第001–100话'), findsOneWidget);
     expect(find.text('第001–010话'), findsOneWidget);
+    final toolbarY = tester.getCenter(find.text('卷册与版本')).dy;
+    for (final control in [
+      selector,
+      find.text('1 / 3'),
+      find.byTooltip('卷册排序'),
+    ]) {
+      expect(tester.getCenter(control).dy, closeTo(toolbarY, 1));
+    }
     await tester.tap(selector);
     await tester.pumpAndSettle();
     await tester.tap(find.text('第201–230话'));
@@ -691,6 +704,12 @@ void main() {
     expect(find.text('第131–230话'), findsOneWidget);
     expect(find.text('第221–230话'), findsOneWidget);
     expect(catalog.entries, hasLength(46));
+
+    tester.view.physicalSize = const Size(360, 1000);
+    await tester.pumpAndSettle();
+    expect(selector.hitTestable(), findsOneWidget);
+    expect(find.byTooltip('卷册排序').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   test(
@@ -1305,10 +1324,8 @@ void main() {
         seriesCoverDocumentId(catalog.entries.single.series.coverUri),
         'book',
       );
-      expect(find.text('我的简介'), findsNothing);
-      await tester.tap(find.text('作品简介'));
-      await tester.pumpAndSettle();
       expect(find.text('我的简介'), findsOneWidget);
+      expect(find.text('展开简介'), findsNothing);
       await tester.tap(find.byTooltip('编辑系列'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField).first, '不保存');
@@ -1398,8 +1415,6 @@ void main() {
     await tester.tap(find.byTooltip('在线资料选项'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('使用 Bangumi 简介'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('作品简介'));
     await tester.pumpAndSettle();
     expect(find.text('Bangumi 的简介'), findsOneWidget);
 
