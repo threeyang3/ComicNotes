@@ -40,6 +40,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart' show Database, sqlite3;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 class AppDependencies {
   const AppDependencies({
@@ -279,6 +280,11 @@ Future<AppDependencies> openAppDependencies() async {
           'Wait for the Manjian library window to open, then retry.',
           statusCode: 503,
         );
+      }
+      if (Platform.isMacOS) {
+        await const MethodChannel(
+          'comicnotes/platform',
+        ).invokeMethod<void>('showLibraryWindow');
       }
       agentLinks.add(uri);
     },

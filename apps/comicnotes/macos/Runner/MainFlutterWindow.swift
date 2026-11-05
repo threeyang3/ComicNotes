@@ -261,6 +261,10 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     let keychainQueue = DispatchQueue(label: "comicnotes.keychain")
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(FlutterError(code: "unavailable", message: "Window unavailable", details: nil)); return }
+      if call.method == "showLibraryWindow" {
+        self.showLibrary()
+        result(nil); return
+      }
       let args = call.arguments as? [String: String] ?? [:]
       if call.method == "openBangumiTokenPage" {
         guard let url = URL(string: "https://next.bgm.tv/demo/access-token") else { result(false); return }
@@ -397,6 +401,19 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     titlebarAppearsTransparent = true
     toolbarStyle = .unifiedCompact
     backgroundColor = .windowBackgroundColor
+  }
+
+  func showLibrary() {
+    if NSApp.isHidden { NSApp.unhide(nil) }
+    if isMiniaturized { deminiaturize(nil) }
+    NSApp.activate(ignoringOtherApps: true)
+    makeKeyAndOrderFront(nil)
+  }
+
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    // Keep the live Flutter view, including the open reader or editor.
+    orderOut(nil)
+    return false
   }
 
   private func requestReaderFullscreen(_ fullscreen: Bool) -> Bool {

@@ -8,6 +8,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'dart:io';
 import 'dart:async';
@@ -79,7 +80,8 @@ class ComicNotesApp extends StatefulWidget {
   State<ComicNotesApp> createState() => _ComicNotesAppState();
 }
 
-class _ComicNotesAppState extends State<ComicNotesApp> {
+class _ComicNotesAppState extends State<ComicNotesApp>
+    with WidgetsBindingObserver {
   File? _preferenceFile(String name) => widget.documentsDirectory == null
       ? null
       : File(p.join(p.dirname(widget.documentsDirectory!), name));
@@ -92,12 +94,35 @@ class _ComicNotesAppState extends State<ComicNotesApp> {
       ReaderPreferencesStore(file: _preferenceFile('reader-preferences.json'));
   final _nativeAppearance = const NativeAppearance();
   ThemeMode? _nativeTheme;
+  bool _windowHidden = false;
 
   @override
   void initState() {
     super.initState();
     _appPreferences.addListener(_syncNativeAppearance);
     _syncNativeAppearance();
+    if (defaultTargetPlatform == TargetPlatform.macOS) {
+      final binding = WidgetsBinding.instance;
+      binding.addObserver(this);
+      if (binding.lifecycleState case final state?) {
+        didChangeAppLifecycleState(state);
+      }
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The macOS engine reports hidden when the application has no visible
+    // windows. Merely switching focus reports inactive.
+    if (state == AppLifecycleState.detached) return;
+    final hidden =
+        state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
+    if (_windowHidden == hidden) return;
+    _windowHidden = hidden;
+    widget.preparations?.setWindowHidden(hidden);
+    widget.readingProgressSync?.setPollingPaused(hidden);
+    widget.nutstoreSync?.setPollingPaused(hidden);
+    if (hidden) PaintingBinding.instance.imageCache.clear();
   }
 
   void _syncNativeAppearance() {
@@ -125,6 +150,7 @@ class _ComicNotesAppState extends State<ComicNotesApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _appPreferences.removeListener(_syncNativeAppearance);
     if (widget.appPreferences == null) _appPreferences.dispose();
     widget.agentSettings?.dispose();

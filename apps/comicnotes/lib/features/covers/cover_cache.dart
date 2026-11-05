@@ -16,7 +16,25 @@ class CoverCache {
   final Future<ComicDocument> Function(DocumentId) openDocument;
   final _pending = <String, Future<File?>>{};
   Future<void> _queue = Future<void>.value();
+  Completer<void>? _visibleAgain;
   bool _disposed = false;
+
+  void setWindowHidden(bool hidden) {
+    if (_disposed) return;
+    if (hidden) {
+      _visibleAgain ??= Completer<void>();
+    } else {
+      final waiting = _visibleAgain;
+      _visibleAgain = null;
+      waiting?.complete();
+    }
+  }
+
+  Future<void> _waitForWindow() async {
+    while (_visibleAgain != null) {
+      await _visibleAgain!.future;
+    }
+  }
 
   Future<File?> load(Document document, {bool cachedOnly = false}) {
     if (_disposed || document.needsPreparation) return Future.value(null);
@@ -58,9 +76,11 @@ class CoverCache {
   }
 
   Future<File?> _load(Document document, File target) async {
+    if (_visibleAgain != null) await _waitForWindow();
     if (_disposed) return null;
     final cached = await _readCached(target);
     if (cached != null) return cached;
+    if (_visibleAgain != null) await _waitForWindow();
     if (_disposed) return null;
     ComicDocument? opened;
     try {
@@ -96,5 +116,8 @@ class CoverCache {
     }
   }
 
-  void dispose() => _disposed = true;
+  void dispose() {
+    setWindowHidden(false);
+    _disposed = true;
+  }
 }

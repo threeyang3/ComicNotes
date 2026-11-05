@@ -111,6 +111,47 @@ void main() {
     );
   }
 
+  testWidgets('a mounted cover finishes loading when the window returns', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final covers = cache();
+      addTearDown(covers.dispose);
+      covers.setWindowHidden(true);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Center(
+            child: SizedBox(
+              width: 100,
+              height: 150,
+              child: ComicCover(
+                document: record,
+                title: '测试封面',
+                cache: covers,
+                centerInFrame: true,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final pending = covers.load(record);
+      var completed = false;
+      unawaited(pending.then<void>((_) => completed = true));
+      await Future<void>.delayed(Duration.zero);
+      expect(completed, isFalse);
+      expect(opens, 0);
+      expect(find.byType(CNPosterPlaceholder), findsOneWidget);
+
+      covers.setWindowHidden(false);
+      expect(await pending, isNotNull);
+    });
+
+    await tester.pump();
+    expect(find.byType(Image), findsOneWidget);
+    expect(opens, 1);
+  });
+
   testWidgets('switching documents clears the previous cover while loading', (
     tester,
   ) async {

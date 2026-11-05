@@ -136,6 +136,59 @@ void main() {
   );
 
   test(
+    'a hidden window defers automatic inspection but permits explicit opens',
+    () async {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final catalog = SqliteLibraryCatalog(db);
+      final remote = RemoteFixture(remoteArchive(count: 2));
+      final registry = SourceRegistry([remote]);
+      final importer = AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      );
+      final first = await register(importer, registry, remote, 'one');
+      final second = await register(importer, registry, remote, 'two');
+      final store = SqliteDocumentStore(db);
+      final opener = OpenDocumentUseCase(
+        documents: store,
+        replicas: store,
+        pageMaps: catalog,
+        sources: registry,
+      );
+      final coordinator = RemotePreparationController(
+        catalog: catalog,
+        registry: registry,
+        importer: importer,
+        openRaw: opener.execute,
+      );
+      addTearDown(coordinator.dispose);
+      coordinator.setWindowHidden(true);
+      coordinator.schedule();
+      await Future<void>.delayed(Duration.zero);
+      expect(remote.stats, 0);
+
+      final opened = await coordinator.open(first.entry.document.id);
+      expect(opened.pageCount, 2);
+      await opened.close();
+      await Future<void>.delayed(Duration.zero);
+      final secondId = second.entry.document.id;
+      expect(catalog.browseDocument(secondId)!.document.needsPreparation, true);
+
+      final ready = Completer<void>();
+      coordinator.addListener(() {
+        if (!ready.isCompleted &&
+            !catalog.browseDocument(secondId)!.document.needsPreparation) {
+          ready.complete();
+        }
+      });
+      coordinator.setWindowHidden(false);
+      await ready.future.timeout(const Duration(seconds: 5));
+      expect(catalog.browseDocument(secondId)!.document.pageCount, 2);
+    },
+  );
+
+  test(
     'foreground bypasses slow unrelated job and pauses remaining background work',
     () async {
       final db = sqlite3.openInMemory();

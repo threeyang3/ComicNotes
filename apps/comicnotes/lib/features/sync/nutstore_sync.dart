@@ -137,6 +137,7 @@ class NutstoreSyncController extends ChangeNotifier {
   CancellationController? _operation;
   bool _configuring = false;
   bool _scheduleAfterSync = false;
+  bool _pollingPaused = false;
   bool _disposed = false;
   NutstoreSyncTarget? _lastTarget;
   NutstoreSyncTarget? target;
@@ -256,8 +257,17 @@ class NutstoreSyncController extends ChangeNotifier {
     await temp.rename(settings.path);
   }
 
+  /// Pauses periodic sync while keeping manual and change-driven sync available.
+  void setPollingPaused(bool paused) {
+    if (_disposed || _pollingPaused == paused) return;
+    _pollingPaused = paused;
+    _startPolling();
+  }
+
   void _startPolling() {
     _poll?.cancel();
+    _poll = null;
+    if (_disposed || _pollingPaused || target == null) return;
     _poll = Timer.periodic(
       const Duration(minutes: 2),
       (_) => unawaited(syncNow()),

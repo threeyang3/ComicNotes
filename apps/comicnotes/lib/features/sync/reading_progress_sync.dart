@@ -27,6 +27,7 @@ class ReadingProgressSyncController extends ChangeNotifier {
   final ReadingProgressSyncTransport _transport;
   final VoidCallback? onLibraryMerged;
   Timer? _poll, _outbound;
+  bool _pollingPaused = false;
   bool _disposed = false;
 
   bool get supported => _transport.supported;
@@ -87,8 +88,7 @@ class ReadingProgressSyncController extends ChangeNotifier {
     if (nutstoreActive == active) return;
     nutstoreActive = active;
     _outbound?.cancel();
-    _poll?.cancel();
-    if (!active && folderName != null) _startPolling();
+    _startPolling();
     if (!_disposed) notifyListeners();
   }
 
@@ -102,9 +102,19 @@ class ReadingProgressSyncController extends ChangeNotifier {
     waitingForICloud = false;
   });
 
+  /// Pauses periodic sync while keeping manual and change-driven sync available.
+  void setPollingPaused(bool paused) {
+    if (_disposed || _pollingPaused == paused) return;
+    _pollingPaused = paused;
+    _startPolling();
+  }
+
   void _startPolling() {
     _poll?.cancel();
-    if (nutstoreActive) return;
+    _poll = null;
+    if (_disposed || _pollingPaused || nutstoreActive || folderName == null) {
+      return;
+    }
     _poll = Timer.periodic(
       const Duration(seconds: 45),
       (_) => unawaited(syncNow()),
