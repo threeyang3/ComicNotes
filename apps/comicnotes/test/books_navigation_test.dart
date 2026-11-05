@@ -102,7 +102,7 @@ void main() {
       expect(find.text('挑选下一部想读的作品'), findsOneWidget);
       expect(catalog.wantToReadSeriesIds, isEmpty);
       await _section(tester, '全部');
-      await tester.tap(find.byTooltip('更多操作').first);
+      await tester.longPress(find.byType(CNPosterCard).first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('加入欲读清单'));
       await tester.pumpAndSettle();
@@ -124,7 +124,7 @@ void main() {
           .entries;
       expect(files.every((e) => e.series.id == selected), isTrue);
       expect(files, hasLength(selected.value == 's' ? 2 : 1));
-      await tester.tap(find.byTooltip('单本操作').first);
+      await tester.longPress(find.byType(CNPosterCard).first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('移出欲读清单'));
       await tester.pumpAndSettle();
@@ -225,7 +225,7 @@ void main() {
       await tester.pumpAndSettle();
       await _section(tester, '欲读清单');
       expect(find.byType(CNPosterCard), findsOneWidget);
-      await tester.tap(find.byTooltip('更多操作'));
+      await tester.longPress(find.byType(CNPosterCard));
       await tester.pumpAndSettle();
       expect(find.text('移出欲读清单'), findsOneWidget);
       expect(catalog.entries, hasLength(2));

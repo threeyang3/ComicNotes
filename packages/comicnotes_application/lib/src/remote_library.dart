@@ -65,6 +65,9 @@ class AddRemotePublication {
     int? volumeNumber,
     SeriesId? seriesId,
     String? newSeriesTitle,
+    SeriesId? newSeriesId,
+    bool notifyNewSeries = true,
+    void Function(RemoteImportResult)? onRegistered,
     required CancellationToken cancellation,
   }) async {
     binding.check(cancellation);
@@ -72,7 +75,9 @@ class AddRemotePublication {
         remoteDocumentFormat(entry.name) == null)
       throw const RemoteImportException('unsupported');
     final prior = catalog.findRemote(binding.source.id, entry.locator);
-    if (prior != null) return RemoteImportResult(prior, created: false);
+    if (prior != null && onRegistered == null) {
+      return RemoteImportResult(prior, created: false);
+    }
     final id = catalog.allocateDocumentId();
     return catalog.importRemote(
       RemoteImport(
@@ -97,6 +102,9 @@ class AddRemotePublication {
         volumeNumber: volumeNumber,
         seriesId: seriesId,
         newSeriesTitle: newSeriesTitle,
+        newSeriesId: newSeriesId,
+        notifyNewSeries: notifyNewSeries,
+        onRegistered: onRegistered,
       ),
       beforeCommit: () => binding.check(cancellation),
     );
@@ -210,10 +218,8 @@ class AddRemotePublication {
 
   void _sameVersion(int? size, String? revision, SourceStat stat) {
     if (stat.kind != SourceEntryKind.file ||
-        (size != null && stat.size != null && size != stat.size) ||
-        (revision != null &&
-            stat.revision != null &&
-            revision != stat.revision)) {
+        (size != null && size != stat.size) ||
+        (revision != null && revision != stat.revision)) {
       throw const RemoteImportException('versionChanged');
     }
   }

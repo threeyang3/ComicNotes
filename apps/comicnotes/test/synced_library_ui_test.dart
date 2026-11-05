@@ -72,9 +72,8 @@ void main() {
     await tester.pumpAndSettle();
 
     Future<void> openDelete() async {
-      final menu = find.byTooltip('卷册操作');
-      await tester.ensureVisible(menu);
-      await tester.tap(menu);
+      await tester.ensureVisible(row);
+      await tester.longPress(row);
       await tester.pumpAndSettle();
       await tester.tap(find.text('永久删除书库记录…'));
       await tester.pumpAndSettle();

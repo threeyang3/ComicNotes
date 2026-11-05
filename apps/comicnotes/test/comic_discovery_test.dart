@@ -34,6 +34,7 @@ SourceEntry file(String id, String name) => SourceEntry(
 class MetadataFixture implements SeriesMetadataProvider {
   bool fail = false;
   int searches = 0;
+  List<SeriesMetadata> extraCandidates = [];
   Future<void> Function()? beforeSearch;
   @override
   Future<List<SeriesMetadata>> search(
@@ -60,6 +61,7 @@ class MetadataFixture implements SeriesMetadataProvider {
         'score': 8,
         'votes': 3,
       }),
+      ...extraCandidates,
     ];
   }
 
@@ -124,6 +126,81 @@ void main() {
     db.dispose();
     await temporaryDirectory?.delete(recursive: true);
   });
+
+  test(
+    'first remote registration matches once and adopts a unique title',
+    () async {
+      late Future<void> lookup;
+      catalog.onNewSeriesImported = (series) {
+        lookup = model.matchOnFirstImport(series);
+      };
+      final binding = SourceBinding(registry, remote);
+      final token = CancellationController().token;
+      final first = await model.importer.register(
+        binding: binding,
+        entry: file('one', 'Series_01.cbz'),
+        title: 'Volume 1',
+        newSeriesTitle: 'Series',
+        cancellation: token,
+      );
+      await model.importer.register(
+        binding: binding,
+        entry: file('two', 'Series_02.pdf'),
+        title: 'Volume 2',
+        seriesId: first.entry.series.id,
+        cancellation: token,
+      );
+      await lookup;
+      final id = first.entry.series.id;
+      expect(metadata.searches, 1);
+      expect(store.metadata(id.value)?['id'], 1);
+      expect(catalog.findSeries(id)?.description, 'Summary');
+      expect(catalog.entries, hasLength(2));
+    },
+  );
+
+  test(
+    'first local import keeps same-name results for manual selection',
+    () async {
+      metadata.extraCandidates = [
+        SeriesMetadata({
+          'id': 3,
+          'name': 'Another original',
+          'name_cn': 'Series',
+        }),
+      ];
+      late Future<void> lookup;
+      catalog.onNewSeriesImported = (series) {
+        lookup = model.matchOnFirstImport(series);
+      };
+      const id = SeriesId('ambiguous-first-import');
+      catalog.add(
+        LibraryEntry(
+          series: Series(id: id, title: 'Series'),
+          publication: const Publication(
+            id: PublicationId('ambiguous-volume'),
+            seriesId: id,
+            title: 'Volume 1',
+          ),
+          document: Document(
+            id: const DocumentId('ambiguous-file'),
+            format: DocumentFormat.cbz,
+            pageCount: 1,
+          ),
+        ),
+      );
+      await lookup;
+      expect(metadata.searches, 1);
+      expect(store.metadata(id.value), isNull);
+      expect(
+        model
+            .initialMatchCandidates(id.value, 'Series')
+            ?.map((value) => value.id),
+        [2, 1, 3],
+      );
+    },
+  );
+
   testWidgets('unqualified Bangumi data stays in publication details', (
     tester,
   ) async {

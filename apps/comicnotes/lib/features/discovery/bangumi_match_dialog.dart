@@ -9,6 +9,7 @@ Future<SeriesMetadata?> showBangumiMatchDialog(
   BuildContext context, {
   required String title,
   required Future<List<SeriesMetadata>> Function(String) search,
+  List<SeriesMetadata>? initialResults,
   String confirmLabel = '匹配此作品',
 }) => showDialog<SeriesMetadata>(
   context: context,
@@ -16,6 +17,7 @@ Future<SeriesMetadata?> showBangumiMatchDialog(
     title: title,
     search: search,
     confirmLabel: confirmLabel,
+    initialResults: initialResults,
   ),
 );
 
@@ -24,11 +26,13 @@ class _BangumiMatchDialog extends StatefulWidget {
     required this.title,
     required this.search,
     required this.confirmLabel,
+    required this.initialResults,
   });
 
   final String title;
   final Future<List<SeriesMetadata>> Function(String) search;
   final String confirmLabel;
+  final List<SeriesMetadata>? initialResults;
 
   @override
   State<_BangumiMatchDialog> createState() => _BangumiMatchDialogState();
@@ -49,6 +53,8 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
   @override
   void initState() {
     super.initState();
+    _results = widget.initialResults;
+    if (_results != null) _submittedQuery = _query;
     _field.addListener(_queryChanged);
   }
 

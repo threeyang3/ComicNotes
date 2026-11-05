@@ -20,6 +20,7 @@ class SeriesDetailHeader extends StatelessWidget {
     this.onStart,
     this.fileAvailability = libraryFileAvailability,
     this.discovery,
+    this.onContextMenu,
     this.wantToRead = false,
     this.onToggleWantToRead,
     this.shelfMenu,
@@ -33,6 +34,7 @@ class SeriesDetailHeader extends StatelessWidget {
   final VoidCallback? onStart;
   final LibraryFileAvailability Function(LibraryEntry) fileAvailability;
   final ComicDiscovery? discovery;
+  final ValueChanged<Offset>? onContextMenu;
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
   final Widget? shelfMenu, batchDownloadAction;
@@ -111,30 +113,39 @@ class SeriesDetailHeader extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Wrap(
-              spacing: 12,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  series.title,
-                  style: TextStyle(
-                    fontSize: compact ? 24 : 30,
-                    height: 1.18,
-                    fontWeight: FontWeight.w700,
-                    color: palette.textPrimary,
-                  ),
-                ),
-                if (originalTitle.isNotEmpty &&
-                    originalTitle != series.title.trim())
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onSecondaryTapUp: onContextMenu == null
+                  ? null
+                  : (details) => onContextMenu!(details.globalPosition),
+              onLongPressStart: onContextMenu == null
+                  ? null
+                  : (details) => onContextMenu!(details.globalPosition),
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
                   Text(
-                    originalTitle,
+                    series.title,
                     style: TextStyle(
-                      fontSize: compact ? 12 : 14,
-                      color: palette.textSecondary,
+                      fontSize: compact ? 24 : 30,
+                      height: 1.18,
+                      fontWeight: FontWeight.w700,
+                      color: palette.textPrimary,
                     ),
                   ),
-              ],
+                  if (originalTitle.isNotEmpty &&
+                      originalTitle != series.title.trim())
+                    Text(
+                      originalTitle,
+                      style: TextStyle(
+                        fontSize: compact ? 12 : 14,
+                        color: palette.textSecondary,
+                      ),
+                    ),
+                ],
+              ),
             ),
             if (discovery case final model?)
               SeriesPublicationStatus(
@@ -270,6 +281,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
     this.discovery,
     this.appPreferences,
     this.relatedLinks,
+    this.onContextMenu,
   });
 
   final SeriesSummary summary;
@@ -279,42 +291,52 @@ class SeriesDetailCoverRail extends StatelessWidget {
   final ComicDiscovery? discovery;
   final AppPreferencesStore? appPreferences;
   final Widget? relatedLinks;
+  final ValueChanged<Offset>? onContextMenu;
 
   @override
   Widget build(BuildContext context) {
-    final palette = CNPalette.of(context);
     final series = summary.series;
-    final cover = SizedBox(
-      width: compact ? 88 : double.infinity,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(6),
-        child: ComicCover(
-          title: series.title,
-          seriesCover: series.coverUri,
-          document: seriesCoverEntry(summary).document,
-          cache: covers,
-          cachedOnly: cachedCoversOnly,
-          adaptiveHeight: true,
+    final description = series.description?.trim() ?? '';
+    final cover = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onSecondaryTapUp: onContextMenu == null
+          ? null
+          : (details) => onContextMenu!(details.globalPosition),
+      onLongPressStart: onContextMenu == null
+          ? null
+          : (details) => onContextMenu!(details.globalPosition),
+      child: SizedBox(
+        width: compact ? 88 : double.infinity,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: ComicCover(
+            title: series.title,
+            seriesCover: series.coverUri,
+            document: seriesCoverEntry(summary).document,
+            cache: covers,
+            cachedOnly: cachedCoversOnly,
+            adaptiveHeight: true,
+          ),
         ),
       ),
     );
     final sources = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (series.author?.trim().isNotEmpty ?? false)
-          Text(
-            series.author!,
-            style: TextStyle(fontSize: 13, color: palette.textSecondary),
-          ),
         if (discovery case final model?)
           SeriesMetadataPanel(
             model: model,
             seriesId: series.id.value,
             title: series.title,
+            author: series.author,
             appPreferences: appPreferences,
-          ),
-        if (relatedLinks case final links?)
-          Padding(padding: const EdgeInsets.only(top: 2), child: links),
+            relatedLinks: relatedLinks,
+          )
+        else ...[
+          SeriesCredits(author: series.author),
+          if (relatedLinks case final links?)
+            Padding(padding: const EdgeInsets.only(top: 2), child: links),
+        ],
       ],
     );
     return Column(
@@ -340,7 +362,90 @@ class SeriesDetailCoverRail extends StatelessWidget {
             seriesId: series.id.value,
             appPreferences: appPreferences,
           ),
+        if (description.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.only(top: compact ? 10 : 12),
+            child: _SeriesSynopsis(description: description),
+          ),
       ],
+    );
+  }
+}
+
+class _SeriesSynopsis extends StatefulWidget {
+  const _SeriesSynopsis({required this.description});
+
+  final String description;
+
+  @override
+  State<_SeriesSynopsis> createState() => _SeriesSynopsisState();
+}
+
+class _SeriesSynopsisState extends State<_SeriesSynopsis> {
+  static const _previewLines = 3;
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final style = CNTypography.bodySecondary.copyWith(
+      height: 1.5,
+      color: palette.textSecondary,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final painter = TextPainter(
+          text: TextSpan(
+            text: widget.description,
+            style: DefaultTextStyle.of(context).style.merge(style),
+          ),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          locale: Localizations.maybeLocaleOf(context),
+          maxLines: _previewLines,
+        )..layout(maxWidth: constraints.maxWidth);
+        final canExpand = painter.didExceedMaxLines;
+        painter.dispose();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Flexible(
+                  child: Text(
+                    '作品简介',
+                    style: CNTypography.label.copyWith(
+                      color: palette.textPrimary,
+                    ),
+                  ),
+                ),
+                if (canExpand)
+                  TextButton(
+                    onPressed: () => setState(() => _expanded = !_expanded),
+                    style: TextButton.styleFrom(
+                      foregroundColor: palette.accent,
+                      minimumSize: const Size(0, 28),
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      textStyle: CNTypography.label,
+                    ),
+                    child: Text(_expanded ? '收起简介' : '展开简介'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            SelectionArea(
+              child: Text(
+                widget.description,
+                maxLines: _expanded ? null : _previewLines,
+                overflow: _expanded ? null : TextOverflow.ellipsis,
+                style: style,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

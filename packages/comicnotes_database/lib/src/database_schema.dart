@@ -1,6 +1,6 @@
 import 'package:sqlite3/sqlite3.dart';
 
-const comicNotesSchemaVersion = 19;
+const comicNotesSchemaVersion = 21;
 
 void migrateComicNotesDatabase(Database database) {
   final current =
@@ -229,6 +229,65 @@ void migrateComicNotesDatabase(Database database) {
           )''',
           );
           version = 19;
+        case 19:
+          database.execute('''CREATE TABLE IF NOT EXISTS annotation_sync_state (
+            annotation_id TEXT PRIMARY KEY REFERENCES annotations(id) ON DELETE CASCADE,
+            content TEXT, trash TEXT
+          )''');
+          database.execute(
+            '''CREATE TABLE IF NOT EXISTS annotation_sync_conflicts (
+            annotation_id TEXT PRIMARY KEY, variants TEXT NOT NULL
+          )''',
+          );
+          database.execute('''CREATE TABLE IF NOT EXISTS series_related_links (
+            series_id TEXT NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+            id TEXT NOT NULL, url TEXT NOT NULL, label TEXT, position INTEGER NOT NULL,
+            PRIMARY KEY (series_id, id)
+          )''');
+          database.execute(
+            '''CREATE TABLE IF NOT EXISTS library_organization_sync (
+            singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+            materialized TEXT NOT NULL, revisions TEXT NOT NULL
+          )''',
+          );
+          database.execute(
+            '''CREATE TABLE IF NOT EXISTS library_remote_replicas (
+            document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+            provider TEXT NOT NULL, account_id TEXT NOT NULL, file_id TEXT NOT NULL,
+            size INTEGER, revision TEXT,
+            PRIMARY KEY (document_id,provider,account_id,file_id)
+          )''',
+          );
+          version = 20;
+        case 20:
+          database.execute('''
+            CREATE TABLE IF NOT EXISTS agent_library_identity (
+              key INTEGER PRIMARY KEY CHECK(key=1), id TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS agent_plans (
+              id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS agent_operations (
+              id TEXT PRIMARY KEY, plan_id TEXT NOT NULL UNIQUE REFERENCES agent_plans(id),
+              kind TEXT NOT NULL, payload TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS agent_request_keys (
+              id TEXT PRIMARY KEY, plan_id TEXT NOT NULL REFERENCES agent_plans(id)
+            );
+            CREATE TABLE IF NOT EXISTS agent_import_items (
+              job_id TEXT NOT NULL REFERENCES agent_operations(id), position INTEGER NOT NULL,
+              state TEXT NOT NULL, result TEXT, PRIMARY KEY(job_id, position)
+            );
+            CREATE TABLE IF NOT EXISTS agent_import_versions (
+              account_id TEXT NOT NULL, fsid TEXT NOT NULL, document_id TEXT NOT NULL
+                REFERENCES documents(id) ON DELETE CASCADE,
+              evidence TEXT NOT NULL, PRIMARY KEY(account_id, fsid)
+            );
+          ''');
+          database.execute(
+            'CREATE INDEX IF NOT EXISTS library_remote_object ON library_remote_replicas(provider,account_id,file_id)',
+          );
+          version = 21;
         default:
           throw StateError('No migration registered for schema $version');
       }

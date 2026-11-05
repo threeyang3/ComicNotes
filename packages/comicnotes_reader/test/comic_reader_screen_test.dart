@@ -821,6 +821,8 @@ void main() {
     'macOS center tap reveals controls and Escape exits fullscreen',
     (tester) async {
       await _setViewport(tester);
+      CNCompactWindowToolbar.available = true;
+      addTearDown(() => CNCompactWindowToolbar.available = false);
       const channel = MethodChannel('comicnotes/reader-window');
       final methods = <String>[];
       var entered = true;
@@ -836,6 +838,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(find.byType(CNCompactWindowToolbar), findsOneWidget);
       await tester.tap(find.byTooltip('全屏沉浸'));
       await tester.pumpAndSettle();
       expect(find.byType(AppBar), findsNothing);
@@ -845,7 +848,7 @@ void main() {
       await tester.tapAt(bounds.center);
       await tester.pump(kDoubleTapTimeout);
       await tester.pumpAndSettle();
-      expect(find.byType(AppBar), findsOneWidget);
+      expect(find.byType(CNCompactWindowToolbar), findsOneWidget);
       expect(find.byTooltip('下一页'), findsOneWidget);
       expect(tester.getRect(canvas), bounds);
       expect(methods, ['enterFullscreen']);
@@ -875,6 +878,8 @@ void main() {
     'reader shares original spread in visual order and saves one selected page',
     (tester) async {
       await _setViewport(tester);
+      CNCompactWindowToolbar.available = true;
+      addTearDown(() => CNCompactWindowToolbar.available = false);
       const sharing = MethodChannel('comicnotes/reader-share');
       const clipboard = MethodChannel('comicnotes/image-clipboard');
       final calls = <MethodCall>[];
@@ -964,10 +969,13 @@ void main() {
         return calls.last;
       }
 
+      final shareAnchor = tester.getCenter(find.byTooltip('分享'));
       final merged = await share('分享图片和笔记…', '双页合并');
       expect(merged.method, 'shareImage');
       final args = merged.arguments as Map<Object?, Object?>;
       expect(args['text'], '第 2 页\n左页笔记\n\n第 1 页\n右页笔记');
+      expect(args['anchorX'], closeTo(shareAnchor.dx, .5));
+      expect(args['anchorY'], closeTo(shareAnchor.dy, .5));
       final spread = img.decodePng(args['png'] as Uint8List)!;
       expect((spread.width, spread.height), (8, 2));
       expect(spread.getPixel(0, 0).r, 10);

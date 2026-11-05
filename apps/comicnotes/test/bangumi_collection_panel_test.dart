@@ -13,11 +13,43 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  testWidgets('credits stay on one line and show the full name on hover', (
+    tester,
+  ) async {
+    const author = '许辰';
+    const publisher = '吉林美术出版社、湖南美术出版社';
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 150,
+              child: SeriesCredits(author: author, publisher: publisher),
+            ),
+          ),
+        ),
+      ),
+    );
+    final authorText = find.text(author);
+    final publisherText = find.text(publisher);
+    expect(tester.getCenter(authorText).dy, tester.getCenter(publisherText).dy);
+    expect(tester.widget<Text>(publisherText).maxLines, 1);
+    expect(tester.widget<Text>(publisherText).overflow, TextOverflow.ellipsis);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    await mouse.moveTo(tester.getCenter(publisherText));
+    await tester.pumpAndSettle();
+    expect(find.text('出版社\n$publisher'), findsOneWidget);
+    await mouse.removePointer();
+  });
+
   testWidgets(
     'community tag settings react to whether personal tags are present',
     (tester) async {
@@ -176,6 +208,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('9'), findsOneWidget);
     expect(find.text('8.2'), findsNothing);
+    expect(find.text('我的'), findsNothing);
+    expect(find.byTooltip('选择评分来源'), findsOneWidget);
     expect(collectionRequests, 1);
     final reopened = AppPreferencesStore(file: preferencesFile);
     addTearDown(reopened.dispose);

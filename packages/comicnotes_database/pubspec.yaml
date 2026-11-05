@@ -15,6 +15,7 @@ dependencies:
     path: ../comicnotes_core
   comicnotes_library:
     path: ../comicnotes_library
+  crypto: ^3.0.6
   sqlite3: ^2.7.4
 
 dev_dependencies:

@@ -228,20 +228,24 @@ void main() {
   });
 
   test('only enabled native data actions execute', () async {
-    var accounts = 0, bangumi = 0, notes = 0;
+    var accounts = 0, bangumi = 0, notes = 0, automation = 0;
     controller = NativeSettingsController(
       appPreferences: app,
       readerPreferences: reader,
       onAccounts: () => accounts++,
       onBangumi: () => bangumi++,
       onNotes: () => notes++,
+      onAgentSettings: () => automation++,
     );
+    expect((controller!.snapshot['actions'] as Map)['agentSettings'], isTrue);
     await native('action', {'id': 'accounts'});
     await native('action', {'id': 'bangumi'});
     await native('action', {'id': 'notes'});
+    await native('action', {'id': 'agentSettings'});
     expect(accounts, 1);
     expect(bangumi, 1);
     expect(notes, 1);
+    expect(automation, 1);
     for (final id in ['backup', 'unknown']) {
       await expectLater(
         native('action', {'id': id}),

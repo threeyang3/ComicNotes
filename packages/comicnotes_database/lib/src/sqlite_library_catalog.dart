@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -5,21 +6,154 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'database_schema.dart';
+import 'library_remote_reference.dart';
+import 'sqlite_library_organization.dart';
 
-class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
+class SqliteLibraryCatalog
+    with ShelfBatchOperations
+    implements LibraryCatalog, LibrarySummaryQueries, LibraryDocumentAliases {
   SqliteLibraryCatalog(Database database) : _database = database {
     migrateComicNotesDatabase(_database);
     _database.execute('PRAGMA foreign_keys = ON');
   }
 
   final Database _database;
+  late final organization = SqliteLibraryOrganization(_database);
+  final _organizationChanges = StreamController<void>.broadcast(sync: true);
+  Stream<void> get organizationChanges => _organizationChanges.stream;
+  int _organizationDepth = 0;
+  bool _pendingOrganizationChange = false;
+  final _pendingNewSeries = <Series>[];
+
+  /// A batch of existing UI and Agent writers can share this transaction.
+  T commitOrganizationChanges<T>(T Function() changes, {bool notify = true}) {
+    final savepoint = 'catalog_organization_$_organizationDepth';
+    final pendingBefore = _pendingOrganizationChange;
+    final newSeriesBefore = _pendingNewSeries.length;
+    _database.execute('SAVEPOINT $savepoint');
+    _organizationDepth++;
+    late final T result;
+    try {
+      result = changes();
+      _database.execute('RELEASE $savepoint');
+      if (notify) _pendingOrganizationChange = true;
+    } catch (_) {
+      _database.execute('ROLLBACK TO $savepoint');
+      _database.execute('RELEASE $savepoint');
+      _pendingOrganizationChange = pendingBefore;
+      _pendingNewSeries.length = newSeriesBefore;
+      rethrow;
+    } finally {
+      _organizationDepth--;
+    }
+    if (_organizationDepth == 0 && _pendingOrganizationChange) {
+      _pendingOrganizationChange = false;
+      final newSeries = List<Series>.of(_pendingNewSeries);
+      _pendingNewSeries.clear();
+      organizationDidChange();
+      for (final series in newSeries) {
+        _reportNewSeries(series);
+      }
+    }
+    return result;
+  }
+
+  void organizationDidChange() {
+    if (_organizationDepth != 0) {
+      _pendingOrganizationChange = true;
+      return;
+    }
+    _organizationChanges.add(null);
+    onLocalLibraryChanged?.call();
+  }
+
+  void organizationDidMerge() => _organizationChanges.add(null);
+
+  Map<String, String> organizationDocumentAliases() => {
+    for (final row in _database.select(
+      'SELECT peer_document_id, document_id FROM library_synced_aliases',
+    ))
+      row['peer_document_id'] as String: row['document_id'] as String,
+  };
+
+  @override
+  DocumentId? lookupDocumentAlias(DocumentId peerDocument) {
+    final match = _database
+        .select(
+          '''SELECT d.id, d.format, d.fingerprint, d.page_count
+      FROM library_synced_aliases a JOIN documents d ON d.id = a.document_id
+      WHERE a.peer_document_id = ?
+        AND NOT EXISTS (SELECT 1 FROM documents WHERE id = a.peer_document_id)''',
+          [peerDocument.value],
+        )
+        .firstOrNull;
+    if (match == null ||
+        !canSyncReadingProgress((
+          format: match['format'] as String,
+          fingerprint: match['fingerprint'] as String? ?? '',
+          pageCount: match['page_count'] as int,
+        ))) {
+      return null;
+    }
+    return DocumentId(match['id'] as String);
+  }
 
   /// Used by the optional progress sync to schedule an outbound snapshot.
   void Function()? onLocalProgressChanged;
   void Function()? onLocalLibraryChanged;
 
+  /// Reports newly imported local series after the outer transaction commits.
+  void Function(Series)? onNewSeriesImported;
+
+  void _reportNewSeries(Series series) {
+    try {
+      onNewSeriesImported?.call(series);
+    } catch (_) {
+      // Optional follow-up work cannot fail an already committed import.
+    }
+  }
+
   @override
   List<LibraryEntry> get entries => _readEntries();
+
+  @override
+  List<LibraryEntry> get summaryEntries => _readEntries(loadPages: false);
+
+  @override
+  LibraryEntry? summaryForDocument(DocumentId id) => _readEntries(
+    loadPages: false,
+    filters: ['d.id = ?'],
+    parameters: [id.value],
+    limit: 1,
+  ).firstOrNull;
+
+  List<LibraryEntry> summariesForSeries(SeriesId id) => _readEntries(
+    loadPages: false,
+    filters: ['s.id = ?'],
+    parameters: [id.value],
+  );
+
+  List<LibraryEntry> searchSummaries(String query, int limit, int offset) {
+    final term = query.trim();
+    return _readEntries(
+      loadPages: false,
+      filters: term.isEmpty
+          ? const []
+          : const [
+              '''(
+        instr(lower(s.title), lower(?)) > 0 OR
+        instr(lower(COALESCE(s.original_title,'')), lower(?)) > 0 OR
+        instr(lower(COALESCE(s.author,'')), lower(?)) > 0 OR
+        instr(lower(p.title), lower(?)) > 0 OR
+        instr(lower(COALESCE(d.title,'')), lower(?)) > 0 OR
+        instr(lower(COALESCE(de.label,'')), lower(?)) > 0
+      )''',
+            ],
+      parameters: term.isEmpty ? const [] : List.filled(6, term),
+      limit: limit,
+      offset: offset,
+    );
+  }
 
   /// Include mirrors when carrying the library to another sync provider.
   Iterable<LibraryEntry> exportLibraryEntries({bool includeSynced = false}) =>
@@ -28,16 +162,18 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
   List<LibraryEntry> _readEntries({
     bool forSync = false,
     bool includeSynced = false,
+    bool loadPages = true,
+    List<String> filters = const [],
+    List<Object?> parameters = const [],
+    int? limit,
+    int offset = 0,
   }) {
-    final originLocations = <String, List<String>>{};
-    for (final row in _database.select(
-      'SELECT document_id, location FROM library_import_locations ORDER BY location',
-    )) {
-      originLocations
-          .putIfAbsent(row['document_id'] as String, () => [])
-          .add(row['location'] as String);
-    }
-    final rows = _database.select('''
+    final conditions = [
+      ...filters,
+      if (forSync && !includeSynced) 'synced.document_id IS NULL',
+    ];
+    final rows = _database.select(
+      '''
       SELECT s.*, de.label AS document_edition, de.manual AS edition_manual, p.id AS publication_id, p.title AS publication_title,
              p.type AS publication_type, p.number AS publication_number,
              p.sort_order AS publication_sort_order, p.release_date, p.cover_uri AS publication_cover,
@@ -68,12 +204,47 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
       LEFT JOIN reading_progress rp ON rp.document_id = d.id
       LEFT JOIN library_synced_documents synced ON synced.document_id = d.id
       LEFT JOIN library_baidu_uploads bu ON bu.document_id = d.id
-      ${forSync && !includeSynced ? 'WHERE synced.document_id IS NULL' : ''}
-      ORDER BY COALESCE(rp.updated_at, d.created_at) DESC, p.sort_order, p.title COLLATE NOCASE
-    ''');
+      ${conditions.isEmpty ? '' : 'WHERE ${conditions.join(' AND ')}'}
+      ORDER BY COALESCE(rp.updated_at, d.created_at) DESC, p.sort_order, p.title COLLATE NOCASE, d.id, p.id
+      ${limit == null ? '' : 'LIMIT ? OFFSET ?'}
+    ''',
+      [
+        ...parameters,
+        if (limit != null) ...[limit, offset],
+      ],
+    );
+    final originLocations = <String, List<String>>{};
+    void addOrigins(ResultSet origins) {
+      for (final row in origins) {
+        originLocations
+            .putIfAbsent(row['document_id'] as String, () => [])
+            .add(row['location'] as String);
+      }
+    }
+
+    if (conditions.isEmpty && limit == null || forSync) {
+      addOrigins(
+        _database.select(
+          'SELECT document_id, location FROM library_import_locations ORDER BY location',
+        ),
+      );
+    } else {
+      final ids = rows.map((row) => row['document_id'] as String).toSet();
+      if (ids.isNotEmpty) {
+        addOrigins(
+          _database.select(
+            '''SELECT document_id, location
+          FROM library_import_locations
+          WHERE document_id IN (SELECT value FROM json_each(?))
+          ORDER BY location''',
+            [jsonEncode(ids.toList())],
+          ),
+        );
+      }
+    }
     return rows.map((row) {
       final documentId = row['document_id'] as String;
-      final pages = forSync
+      final pages = forSync || !loadPages
           ? const <DocumentPage>[]
           : _pagesForDocument(documentId);
       return LibraryEntry(
@@ -167,18 +338,31 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
   }
 
   @override
-  LibraryEntry? findRemote(SourceId sourceId, SourceLocator locator) {
+  LibraryEntry? findRemote(SourceId sourceId, SourceLocator locator) =>
+      _findRemote(sourceId, locator, loadPages: true);
+
+  LibraryEntry? findRemoteSummary(SourceId sourceId, SourceLocator locator) =>
+      _findRemote(sourceId, locator, loadPages: false);
+
+  LibraryEntry? _findRemote(
+    SourceId sourceId,
+    SourceLocator locator, {
+    required bool loadPages,
+  }) {
     final rows = _database.select(
       'SELECT DISTINCT document_id FROM document_replicas WHERE source_id = ? AND location = ?',
       [sourceId.value, locator.value],
     );
-    final ids = rows.map((r) => DocumentId(r['document_id'] as String)).toSet();
-    final matches = entries.where((e) => ids.contains(e.document.id)).toList();
-    if (matches.length > 1 || ids.length > 1)
-      throw const RemoteImportException('ambiguous');
-    if (ids.isNotEmpty && matches.isEmpty)
-      throw const RemoteImportException('ambiguous');
-    return matches.isEmpty ? null : matches.single;
+    if (rows.isEmpty) return null;
+    if (rows.length > 1) throw const RemoteImportException('ambiguous');
+    final matches = _readEntries(
+      loadPages: loadPages,
+      filters: ['d.id = ?'],
+      parameters: [rows.single['document_id']],
+      limit: 2,
+    );
+    if (matches.length != 1) throw const RemoteImportException('ambiguous');
+    return matches.single;
   }
 
   @override
@@ -187,38 +371,42 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
     required void Function() beforeCommit,
   }) {
     data.validate();
-    late final LibraryEntry entry;
-    _database.execute('BEGIN IMMEDIATE');
-    try {
+    return commitOrganizationChanges(() {
       final existing = findRemote(data.replica.sourceId, data.replica.locator);
       if (existing != null) {
-        if (existing.document.fingerprint != data.document.fingerprint) {
+        if (!data.deferred &&
+            existing.document.fingerprint != data.document.fingerprint) {
           throw const RemoteImportException('versionChanged');
         }
         beforeCommit();
-        _database.execute('COMMIT');
-        return RemoteImportResult(existing, created: false);
+        final result = RemoteImportResult(existing, created: false);
+        data.onRegistered?.call(result);
+        return result;
       }
-      final series = data.seriesId == null
-          ? Series(
-              id: SeriesId(generateUuidV4()),
-              title: data.newSeriesTitle!.trim(),
-            )
-          : entries
-                .where((e) => e.series.id == data.seriesId)
-                .firstOrNull
-                ?.series;
-      if (series == null) throw const RemoteImportException('seriesMissing');
-      entry = data.entry(series);
-      _writeEntry(entry, existingSeries: data.seriesId != null);
+      final seriesId = data.seriesId ?? data.newSeriesId;
+      final known = seriesId == null ? null : findSeries(seriesId);
+      if (known == null && data.seriesId != null) {
+        throw const RemoteImportException('seriesMissing');
+      }
+      final series =
+          known ??
+          Series(
+            id: data.newSeriesId ?? SeriesId(generateUuidV4()),
+            title: data.newSeriesTitle!.trim(),
+          );
+      final entry = data.entry(series);
+      _writeEntry(entry, existingSeries: known != null);
       beforeCommit();
-      _database.execute('COMMIT');
-    } catch (_) {
-      _database.execute('ROLLBACK');
-      rethrow;
-    }
-    onLocalLibraryChanged?.call();
-    return RemoteImportResult(entry, created: true);
+      final result = RemoteImportResult(entry, created: true);
+      data.onRegistered?.call(result);
+      if (known == null &&
+          data.notifyNewSeries &&
+          onNewSeriesImported != null) {
+        _pendingNewSeries.add(series);
+      }
+      organizationDidChange();
+      return result;
+    }, notify: false);
   }
 
   @override
@@ -254,7 +442,7 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
       _database.execute('ROLLBACK');
       rethrow;
     }
-    if (changed) onLocalLibraryChanged?.call();
+    if (changed) organizationDidChange();
   }
 
   @override
@@ -264,7 +452,7 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
   );
 
   @override
-  List<SeriesSummary> get seriesSummaries => summarizeSeries(entries);
+  List<SeriesSummary> get seriesSummaries => summarizeSeries(summaryEntries);
 
   @override
   Series? findSeries(SeriesId id) {
@@ -351,6 +539,7 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
         seriesId.value,
       ]);
     }
+    if (_database.updatedRows > 0) organizationDidChange();
   }
 
   @override
@@ -385,24 +574,18 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
         shelf.createdAt.toUtc().toIso8601String(),
       ],
     );
+    if (_database.updatedRows > 0) organizationDidChange();
   }
 
   @override
   void deleteShelf(ShelfId shelfId) {
     _database.execute('DELETE FROM shelves WHERE id = ?', [shelfId.value]);
+    if (_database.updatedRows > 0) organizationDidChange();
   }
 
   @override
-  void commitShelfChanges(Iterable<ShelfId> shelves, void Function() changes) {
-    _database.execute('BEGIN IMMEDIATE');
-    try {
-      changes();
-      _database.execute('COMMIT');
-    } catch (_) {
-      _database.execute('ROLLBACK');
-      rethrow;
-    }
-  }
+  void commitShelfChanges(Iterable<ShelfId> shelves, void Function() changes) =>
+      commitOrganizationChanges(changes, notify: false);
 
   @override
   void setSeriesOnShelf(ShelfId shelfId, SeriesId seriesId, bool included) {
@@ -418,6 +601,7 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
         [shelfId.value, seriesId.value],
       );
     }
+    if (_database.updatedRows > 0) organizationDidChange();
   }
 
   @override
@@ -437,6 +621,7 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
         [shelfId.value, documentId.value],
       );
     }
+    if (_database.updatedRows > 0) organizationDidChange();
   }
 
   @override
@@ -459,6 +644,7 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
           : 'DELETE FROM shelf_exclusions WHERE shelf_id=? AND document_id=?',
       [shelfId.value, documentId.value],
     );
+    if (_database.updatedRows > 0) organizationDidChange();
   }
 
   @override
@@ -499,6 +685,32 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
     String? edition, {
     bool manual = true,
   }) {
+    _writeDocumentEdition(id, edition, manual: manual);
+    if (_database.updatedRows > 0) organizationDidChange();
+  }
+
+  @override
+  void saveDocumentEditions(Iterable<DocumentId> ids, String? edition) {
+    final selected = ids.toSet();
+    if (selected.isEmpty) return;
+    commitOrganizationChanges(() {
+      for (final id in selected) {
+        if (_database.select(
+          'SELECT 1 FROM publication_documents WHERE document_id=? LIMIT 1',
+          [id.value],
+        ).isEmpty) {
+          throw StateError('所选文件已不在书库中');
+        }
+        _writeDocumentEdition(id, edition, manual: true);
+      }
+    });
+  }
+
+  void _writeDocumentEdition(
+    DocumentId id,
+    String? edition, {
+    required bool manual,
+  }) {
     final label = normalizeDocumentEdition(edition);
     _database.execute(
       'INSERT INTO document_editions(document_id,label,manual) VALUES (?,?,?) ON CONFLICT(document_id) DO UPDATE SET label=excluded.label,manual=excluded.manual WHERE excluded.manual=1 OR document_editions.manual=0',
@@ -507,59 +719,64 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
   }
 
   @override
-  void saveSeries(Series series) {
-    if (series.title.trim().isEmpty)
+  void saveSeries(Series series, {Set<String> lockFields = const {}}) {
+    if (series.title.trim().isEmpty) {
       throw ArgumentError('Series title required');
-    final prior = _database.select('SELECT * FROM series WHERE id=?', [
-      series.id.value,
-    ]);
-    if (prior.isNotEmpty) {
+    }
+    commitOrganizationChanges(() {
+      final prior = _database.select('SELECT * FROM series WHERE id=?', [
+        series.id.value,
+      ]).firstOrNull;
+      if (prior == null) return;
       final values = {
         'title': series.title.trim(),
+        'sort_title': series.sortTitle,
+        'original_title': series.originalTitle,
         'author': series.author,
         'description': series.description,
         'cover_uri': series.coverUri?.toString(),
       };
-      for (final field in values.keys) {
-        if (prior.single[field] != values[field]) {
-          _database.execute(
-            'INSERT OR IGNORE INTO series_field_locks VALUES (?,?)',
-            [series.id.value, field],
-          );
-        }
+      final changed = values.keys.where(
+        (field) => lockFields.contains(field) || prior[field] != values[field],
+      );
+      for (final field in changed) {
+        _database.execute(
+          'INSERT OR IGNORE INTO series_field_locks VALUES (?,?)',
+          [series.id.value, field],
+        );
       }
-    }
-    _database.execute(
-      'UPDATE series SET title=?, author=?, description=?, cover_uri=?, updated_at=? WHERE id=?',
-      [
-        series.title.trim(),
-        series.author,
-        series.description,
-        series.coverUri?.toString(),
-        series.updatedAt.toUtc().toIso8601String(),
-        series.id.value,
-      ],
-    );
+      _database.execute(
+        'UPDATE series SET title=?, sort_title=?, original_title=?, author=?, description=?, cover_uri=?, updated_at=? WHERE id=?',
+        [
+          ...values.values,
+          series.updatedAt.toUtc().toIso8601String(),
+          series.id.value,
+        ],
+      );
+    });
   }
 
   @override
   void movePublication(PublicationId publicationId, Series target) {
-    if (target.title.trim().isEmpty)
+    if (target.title.trim().isEmpty) {
       throw ArgumentError('Series title required');
-    _database.execute('BEGIN IMMEDIATE');
-    try {
+    }
+    commitOrganizationChanges(() {
       if (_database.select('SELECT id FROM publications WHERE id=?', [
         publicationId.value,
       ]).isEmpty) {
         throw StateError('Publication missing');
       }
       _database.execute(
-        'INSERT OR IGNORE INTO series (id,title,author,description,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+        'INSERT OR IGNORE INTO series (id,title,sort_title,original_title,author,description,cover_uri,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
         [
           target.id.value,
           target.title.trim(),
+          target.sortTitle,
+          target.originalTitle,
           target.author,
           target.description,
+          target.coverUri?.toString(),
           target.createdAt.toUtc().toIso8601String(),
           target.updatedAt.toUtc().toIso8601String(),
         ],
@@ -568,20 +785,19 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
         target.id.value,
         publicationId.value,
       ]);
-      _database.execute('COMMIT');
-    } catch (_) {
-      _database.execute('ROLLBACK');
-      rethrow;
-    }
+    });
   }
 
   @override
   void add(LibraryEntry entry) {
     _database.execute('BEGIN IMMEDIATE');
+    late final bool newSeries;
     try {
+      newSeries =
+          onNewSeriesImported != null && findSeries(entry.series.id) == null;
       _writeEntry(entry);
       if (entry.edition != null || entry.editionIsManual)
-        saveDocumentEdition(
+        _writeDocumentEdition(
           entry.document.id,
           entry.edition,
           manual: entry.editionIsManual,
@@ -591,7 +807,8 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
       _database.execute('ROLLBACK');
       rethrow;
     }
-    onLocalLibraryChanged?.call();
+    organizationDidChange();
+    if (newSeries) _reportNewSeries(entry.series);
   }
 
   Iterable<DocumentId> exportLibraryDeletions() => [
@@ -602,7 +819,7 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
   ];
 
   void permanentlyDeleteLibraryDocument(DocumentId id) {
-    if (mergeLibraryDeletions([id]) > 0) onLocalLibraryChanged?.call();
+    if (mergeLibraryDeletions([id]) > 0) organizationDidChange();
   }
 
   /// Publish a verified upload on the existing book. A queued upload can
@@ -643,7 +860,7 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
       _database.execute('ROLLBACK');
       rethrow;
     }
-    if (inserted) onLocalLibraryChanged?.call();
+    if (inserted) organizationDidChange();
     return recorded;
   }
 
@@ -716,7 +933,7 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
       _database.execute('ROLLBACK');
       rethrow;
     }
-    if (changed) onLocalLibraryChanged?.call();
+    if (changed) organizationDidChange();
     return changed;
   }
 
@@ -784,11 +1001,191 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
     }
   }
 
+  /// Export current verified registrations and references received before
+  /// this device authorizes the account.
+  List<LibraryRemoteReference> exportRemoteReferences() {
+    for (final row in _database.select("""
+      SELECT a.provider,a.account_id,r.location,r.document_id,
+        d.expected_remote_size,d.expected_remote_revision
+      FROM document_replicas r JOIN source_accounts a ON r.source_id=a.id
+      JOIN documents d ON d.id=r.document_id
+      WHERE r.kind='remote' AND r.id NOT LIKE 'sync-remote-%'
+        AND r.id NOT LIKE 'baidu-upload-%'
+        AND EXISTS (SELECT 1 FROM publication_documents WHERE document_id=d.id)
+      """)) {
+      _recordRemoteReference(row);
+    }
+    return [
+      for (final row in _database.select("""
+        SELECT r.* FROM library_remote_replicas r
+        WHERE EXISTS (SELECT 1 FROM publication_documents WHERE document_id=r.document_id)
+        ORDER BY document_id,provider,account_id,file_id
+        """))
+        LibraryRemoteReference(
+          documentId: row['document_id'] as String,
+          provider: row['provider'] as String,
+          accountId: row['account_id'] as String,
+          fileId: row['file_id'] as String,
+          size: row['size'] as int?,
+          revision: row['revision'] as String?,
+        ),
+    ];
+  }
+
+  void _recordRemoteReference(Row row) {
+    final provider = row['provider'] as String;
+    final locator = row['location'] as String;
+    final file = provider == 'baidu'
+        ? (locator.startsWith('file:') ? locator.substring(5) : '')
+        : locator;
+    if (!LibraryRemoteReference.isFile(provider, file)) return;
+    LibraryRemoteReference reference;
+    try {
+      reference = LibraryRemoteReference.fromJson([
+        row['document_id'],
+        provider,
+        row['account_id'],
+        file,
+        row['expected_remote_size'],
+        row['expected_remote_revision'],
+      ]);
+    } on FormatException {
+      return;
+    }
+    _saveRemoteReference(reference, reference.documentId);
+  }
+
+  void _saveRemoteReference(LibraryRemoteReference reference, String document) {
+    _database.execute(
+      """
+      INSERT INTO library_remote_replicas VALUES (?,?,?,?,?,?)
+      ON CONFLICT(document_id,provider,account_id,file_id) DO UPDATE SET
+        size=COALESCE(library_remote_replicas.size,excluded.size),
+        revision=COALESCE(library_remote_replicas.revision,excluded.revision)
+      """,
+      [
+        document,
+        reference.provider,
+        reference.accountId,
+        reference.fileId,
+        reference.size,
+        reference.revision,
+      ],
+    );
+  }
+
+  int mergeRemoteReferences(
+    Iterable<LibraryRemoteReference> references,
+  ) => commitOrganizationChanges(() {
+    var changed = 0;
+    final aliases = organizationDocumentAliases();
+    for (final reference in references) {
+      final document = aliases[reference.documentId] ?? reference.documentId;
+      if (_database.select(
+        'SELECT 1 FROM publication_documents WHERE document_id=?',
+        [document],
+      ).isEmpty)
+        continue;
+      final prior = _database
+          .select(
+            """
+        SELECT size,revision FROM library_remote_replicas
+        WHERE document_id=? AND provider=? AND account_id=? AND file_id=?
+        """,
+            [
+              document,
+              reference.provider,
+              reference.accountId,
+              reference.fileId,
+            ],
+          )
+          .firstOrNull;
+      // The descriptor's first known version belongs to the registered book.
+      // A later version cannot rebind established pages to changed bytes.
+      if (prior != null &&
+          (prior['size'] != null || reference.size == null) &&
+          (prior['revision'] != null || reference.revision == null))
+        continue;
+      _saveRemoteReference(reference, document);
+      changed++;
+    }
+    return changed;
+  }, notify: false);
+
+  int reconcileRemoteReferences(
+    Map<(String, String), SourceId> authorized,
+  ) => commitOrganizationChanges(() {
+    final wanted = <String, (DocumentReplica, LibraryRemoteReference)>{};
+    final ambiguous = <(SourceId, String)>{};
+    final seen = <(SourceId, String)>{};
+    for (final link in exportRemoteReferences()) {
+      final source = authorized[(link.provider, link.accountId)];
+      if (source == null) continue;
+      final object = (source, link.locator);
+      if (!seen.add(object)) ambiguous.add(object);
+      final row = _database.select(
+        'SELECT fingerprint,page_count FROM documents WHERE id=?',
+        [link.documentId],
+      ).single;
+      if (row['page_count'] == 0 &&
+          link.revision == null &&
+          link.size == null) {
+        // Nothing identifies the pending version on the receiving device.
+        continue;
+      }
+      if (row['page_count'] != 0 && row['fingerprint'] == null) continue;
+      final replica = DocumentReplica(
+        id: DocumentReplicaId(link.boundId),
+        documentId: DocumentId(link.documentId),
+        sourceId: source,
+        locator: SourceLocator(link.locator),
+        kind: DocumentReplicaKind.remote,
+        fingerprint: row['fingerprint'] as String?,
+      );
+      wanted[link.boundId] = (replica, link);
+    }
+    wanted.removeWhere(
+      (_, value) => ambiguous.contains((value.$1.sourceId, value.$1.location)),
+    );
+    var changed = 0;
+    for (final row in _database.select(
+      "SELECT id,source_id,location FROM document_replicas WHERE id LIKE 'sync-remote-%'",
+    )) {
+      final id = row['id'] as String;
+      final existing = wanted[id]?.$1;
+      if (existing != null &&
+          existing.sourceId.value == row['source_id'] &&
+          existing.location == row['location']) {
+        wanted.remove(id);
+      } else {
+        _database.execute('DELETE FROM document_replicas WHERE id=?', [id]);
+        changed++;
+      }
+    }
+    for (final (replica, link) in wanted.values) {
+      if (_database.select(
+        'SELECT 1 FROM document_replicas WHERE source_id=? AND location=?',
+        [replica.sourceId.value, replica.location],
+      ).isNotEmpty)
+        continue;
+      _database.execute(
+        """
+        UPDATE documents SET expected_remote_size=COALESCE(expected_remote_size,?),
+          expected_remote_revision=COALESCE(expected_remote_revision,?)
+        WHERE id=? AND page_count=0
+        """,
+        [link.size, link.revision, link.documentId],
+      );
+      _writeReplica(replica);
+      changed++;
+    }
+    return changed;
+  }, notify: false);
+
   /// Remove library membership and remember every known identity for this
   /// record. The document and its pages stay available for existing notes.
   int mergeLibraryDeletions(Iterable<DocumentId> ids) {
-    _database.execute('BEGIN IMMEDIATE');
-    try {
+    return commitOrganizationChanges(() {
       var changed = 0;
       for (final id in ids) {
         if (_libraryRecordDeleted(id)) continue;
@@ -822,6 +1219,10 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
             'DELETE FROM library_baidu_uploads WHERE document_id=?',
             [value],
           );
+          _database.execute(
+            'DELETE FROM library_remote_replicas WHERE document_id=?',
+            [value],
+          );
           // Free the provider's unique source/location for an explicit
           // reimport. Managed and original files are never touched here.
           _database.execute(
@@ -830,12 +1231,8 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
           );
         }
       }
-      _database.execute('COMMIT');
       return changed;
-    } catch (_) {
-      _database.execute('ROLLBACK');
-      rethrow;
-    }
+    }, notify: false);
   }
 
   bool _libraryRecordDeleted(DocumentId id) => _database.select(
@@ -845,9 +1242,11 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
 
   /// Materialize records without granting file access. Imports already owned
   /// by this device keep their metadata and replicas.
-  int mergeLibraryEntries(Iterable<LibraryEntry> incoming) {
-    _database.execute('BEGIN IMMEDIATE');
-    try {
+  int mergeLibraryEntries(
+    Iterable<LibraryEntry> incoming, {
+    Map<DocumentId, List<LibraryRemoteReference>> portableReferences = const {},
+  }) {
+    return commitOrganizationChanges(() {
       var changed = 0;
       for (final entry in incoming) {
         final document = entry.document;
@@ -887,14 +1286,22 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
           }
           continue;
         }
-        final equivalent = _equivalentLibraryDocument(document);
+        final equivalent =
+            _equivalentLibraryDocument(document) ??
+            _equivalentRemoteDocument(
+              document,
+              portableReferences[document.id] ?? [],
+            );
         if (equivalent != null) {
           _database.execute(
             'INSERT OR IGNORE INTO library_synced_aliases VALUES (?, ?)',
             [document.id.value, equivalent.value],
           );
+          final aliased = _database.updatedRows > 0;
           final linked = _mergeBaiduUpload(equivalent, entry);
-          if (_recordOrigins(equivalent, entry.originLocations) || linked) {
+          if (_recordOrigins(equivalent, entry.originLocations) ||
+              linked ||
+              aliased) {
             changed++;
           }
           continue;
@@ -903,12 +1310,51 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
         _mergeBaiduUpload(document.id, entry);
         changed++;
       }
-      _database.execute('COMMIT');
       return changed;
-    } catch (_) {
-      _database.execute('ROLLBACK');
-      rethrow;
+    }, notify: false);
+  }
+
+  /// The provider's own object and version identify repeat registrations.
+  /// Independent account IDs and ambiguous matches remain separate books.
+  DocumentId? _equivalentRemoteDocument(
+    Document document,
+    Iterable<LibraryRemoteReference> references,
+  ) {
+    final candidates = <String>{};
+    for (final reference in references) {
+      if (reference.revision == null || reference.size == null) continue;
+      for (final row in _database.select(
+        """
+        SELECT d.* FROM library_remote_replicas r
+        JOIN documents d ON d.id=r.document_id
+        WHERE provider=? AND account_id=? AND file_id=? AND size=? AND revision=?
+          AND EXISTS (SELECT 1 FROM publication_documents WHERE document_id=d.id)
+        """,
+        [
+          reference.provider,
+          reference.accountId,
+          reference.fileId,
+          reference.size,
+          reference.revision,
+        ],
+      )) {
+        if (_compatibleSyncDocument(row, document))
+          candidates.add(row['id'] as String);
+      }
     }
+    return candidates.length == 1 ? DocumentId(candidates.single) : null;
+  }
+
+  bool acceptsOrganizationDocument(
+    Document document,
+    Map<String, String> aliases,
+  ) {
+    final id = document.id.value;
+    final local = aliases[id] ?? id;
+    final row = _database.select('SELECT * FROM documents WHERE id=?', [
+      local,
+    ]).firstOrNull;
+    return row != null && _compatibleSyncDocument(row, document);
   }
 
   bool _mergeBaiduUpload(DocumentId id, LibraryEntry entry) {
@@ -1033,13 +1479,79 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
       document.id.value,
     ]);
     if (entry.edition != null || entry.editionIsManual) {
-      saveDocumentEdition(
+      _writeDocumentEdition(
         document.id,
         entry.edition,
         manual: entry.editionIsManual,
       );
     }
     _recordOrigins(document.id, entry.originLocations);
+  }
+
+  /// Preserve legacy same-ID collisions using the established mirror
+  /// namespaces and the series' immutable creation evidence.
+  OrganizationSnapshot remapOrganizationIdentities(
+    OrganizationSnapshot snapshot,
+  ) {
+    final localSeries = {
+      for (final row in _database.select('SELECT id,created_at FROM series'))
+        row['id'] as String: row['created_at'] as String,
+    };
+    final seriesAliases = <String, String>{};
+    for (final entry in snapshot.seriesCreationTimes.entries) {
+      final id = entry.key;
+      final created = entry.value;
+      final existing = localSeries[id];
+      if (existing != null && existing != created) {
+        seriesAliases[id] = _mirrorId('series', [id, created]);
+        continue;
+      }
+      final original = _unmirrorId('series', id);
+      if (original != null &&
+          original.$2 == created &&
+          localSeries[original.$1] == created) {
+        seriesAliases[id] = original.$1;
+      }
+    }
+    if (seriesAliases.isEmpty) return snapshot;
+    final localPublications = {
+      for (final row in _database.select(
+        'SELECT id,series_id FROM publications',
+      ))
+        row['id'] as String: row['series_id'] as String,
+    };
+    final publications = <String, String>{};
+    for (final entry in snapshot.publicationSeries.entries) {
+      final id = entry.key;
+      final series = seriesAliases[entry.value];
+      if (series == null || localPublications[id] == series) continue;
+      final original = _unmirrorId('publication', id);
+      if (original != null && localPublications[original.$1] == series) {
+        publications[id] = original.$1;
+      } else if (localPublications.containsKey(id)) {
+        publications[id] = _mirrorId('publication', [id, series]);
+      }
+    }
+    return snapshot.remapCatalogIdentities(
+      series: seriesAliases,
+      publications: publications,
+    );
+  }
+
+  static (String, String)? _unmirrorId(String type, String id) {
+    final prefix = 'sync-$type-';
+    if (!id.startsWith(prefix)) return null;
+    try {
+      final value = jsonDecode(
+        utf8.decode(base64Url.decode(id.substring(prefix.length))),
+      );
+      if (value case [final String original, final String evidence]) {
+        return (original, evidence);
+      }
+    } on FormatException {
+      return null;
+    }
+    return null;
   }
 
   static String _mirrorId(String type, List<String> parts) =>
@@ -1135,7 +1647,7 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
       _database.execute('ROLLBACK');
       rethrow;
     }
-    onLocalLibraryChanged?.call();
+    organizationDidChange();
     return id;
   }
 
@@ -1224,6 +1736,20 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
     }
     if (entry.replica case final replica?) {
       _writeReplica(replica, documentId: document.id);
+      if (replica.kind == DocumentReplicaKind.remote) {
+        final reference = _database
+            .select(
+              """
+          SELECT a.provider,a.account_id,r.location,r.document_id,
+            d.expected_remote_size,d.expected_remote_revision
+          FROM document_replicas r JOIN source_accounts a ON r.source_id=a.id
+          JOIN documents d ON d.id=r.document_id WHERE r.id=?
+          """,
+              [replica.id.value],
+            )
+            .firstOrNull;
+        if (reference != null) _recordRemoteReference(reference);
+      }
       if (entry.originLocations.isEmpty &&
           !replica.id.value.startsWith('offline-')) {
         _recordOrigins(document.id, [replica.location]);
@@ -1298,8 +1824,7 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
     Map<ProgressSyncIdentity, ProgressSyncValue> incoming,
   ) {
     if (incoming.isEmpty) return 0;
-    _database.execute('BEGIN IMMEDIATE');
-    try {
+    return commitOrganizationChanges(() {
       var changed = 0;
       for (final entry in _progressSyncRows().entries) {
         final value = incoming[entry.key];
@@ -1328,12 +1853,8 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
         );
         changed++;
       }
-      _database.execute('COMMIT');
       return changed;
-    } catch (_) {
-      _database.execute('ROLLBACK');
-      rethrow;
-    }
+    }, notify: false);
   }
 
   Map<ProgressSyncIdentity, Row> _progressSyncRows() {
@@ -1361,7 +1882,10 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
     return unique;
   }
 
-  void close() => _database.dispose();
+  void close() {
+    unawaited(_organizationChanges.close());
+    _database.dispose();
+  }
 
   static Uri? _uriOrNull(String? value) =>
       value == null ? null : Uri.tryParse(value);

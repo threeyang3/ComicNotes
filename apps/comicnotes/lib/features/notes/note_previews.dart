@@ -46,16 +46,19 @@ class NoteSourceHealth {
     required this.attachment,
     required this.sourceState,
     this.currentFingerprint,
+    this.allowRepair = true,
     String? capturedFingerprint,
   }) : _capturedFingerprint = capturedFingerprint;
 
   final NoteAttachmentInspection attachment;
   final NoteSourceState sourceState;
   final String? currentFingerprint;
+  final bool allowRepair;
   final String? _capturedFingerprint;
   String? get capturedFingerprint =>
       attachment.fingerprint ?? _capturedFingerprint;
   bool get canRepair =>
+      allowRepair &&
       sourceState == NoteSourceState.verified &&
       capturedFingerprint != null &&
       capturedFingerprint!.isNotEmpty &&
@@ -183,19 +186,23 @@ class NoteThumbnails {
     }
     ComicDocument? document;
     try {
-      document = await openDocument(item.note.documentId);
+      final expected = item.entry.document;
+      final aliased = expected.id != item.note.documentId;
+      document = await openDocument(expected.id);
       final current = document.fingerprint;
       final captured = status.fingerprint ?? item.note.source?.fingerprint;
-      final exactPage = document.documentPages.any(
-        (page) => page.id == item.note.pageId,
-      );
+      final exactPage = aliased
+          ? verifiedAliasedNotePage(item.note, document, expected, captured) !=
+                null
+          : document.documentPages.any((page) => page.id == item.note.pageId);
       return NoteSourceHealth(
         attachment: status,
         capturedFingerprint: item.note.source?.fingerprint,
         currentFingerprint: current,
+        allowRepair: !aliased,
         sourceState: captured == null || captured.isEmpty
             ? NoteSourceState.unverified
-            : captured != current || document.id != item.note.documentId
+            : captured != current || document.id != expected.id
             ? NoteSourceState.versionMismatch
             : !exactPage
             ? NoteSourceState.pageMissing

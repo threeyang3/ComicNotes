@@ -16,10 +16,17 @@ class LibraryStorage {
         if (operation.phase == OfflinePhase.completed && operation.ownsFinal)
           operation.replicaId,
     };
+    final store = offline?.replicas;
+    final batch = store is BatchDocumentReplicaQueries
+        ? (store as BatchDocumentReplicaQueries).replicasForDocuments({
+            for (final entry in entries) entry.document.id,
+          })
+        : null;
     for (final entry in entries) {
-      final replicas =
-          offline?.replicas.replicasForDocument(entry.document.id) ??
-          [if (entry.replica != null) entry.replica!];
+      final replicas = batch != null
+          ? batch[entry.document.id] ?? const <DocumentReplica>[]
+          : store?.replicasForDocument(entry.document.id) ??
+                [if (entry.replica != null) entry.replica!];
       for (final replica in replicas) {
         if (replica.kind == DocumentReplicaKind.remote ||
             replica.sourceId != const SourceId('local')) {

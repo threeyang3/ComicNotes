@@ -85,7 +85,7 @@ void main() {
     );
 
     for (final (id, option) in [('tw', '复制单本首页链接'), ('jp', '复制 Markdown 链接')]) {
-      await tester.tap(find.byKey(ValueKey('volume-actions-$id')));
+      await tester.longPress(find.byKey(ValueKey(DocumentId(id))));
       await tester.pumpAndSettle();
       await tester.tap(find.text(option));
       await tester.pumpAndSettle();

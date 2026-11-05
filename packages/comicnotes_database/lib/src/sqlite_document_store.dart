@@ -6,7 +6,11 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'database_schema.dart';
 
-final class SqliteDocumentStore implements DocumentStore, DocumentReplicaStore {
+final class SqliteDocumentStore
+    implements
+        DocumentStore,
+        DocumentReplicaStore,
+        BatchDocumentReplicaQueries {
   SqliteDocumentStore(Database database) : _database = database {
     migrateComicNotesDatabase(_database);
     _database.execute('PRAGMA foreign_keys = ON');
@@ -47,6 +51,26 @@ final class SqliteDocumentStore implements DocumentStore, DocumentReplicaStore {
     ))
       _replicaFromRow(row),
   ];
+
+  @override
+  Map<DocumentId, List<DocumentReplica>> replicasForDocuments(
+    Set<DocumentId> documentIds,
+  ) {
+    if (documentIds.isEmpty) return {};
+    final result = <DocumentId, List<DocumentReplica>>{};
+    for (final row in _database.select(
+      '''SELECT * FROM document_replicas
+        WHERE document_id IN (SELECT value FROM json_each(?))
+        ORDER BY updated_at DESC, id''',
+      [
+        jsonEncode([for (final id in documentIds) id.value]),
+      ],
+    )) {
+      final replica = _replicaFromRow(row);
+      result.putIfAbsent(replica.documentId, () => []).add(replica);
+    }
+    return result;
+  }
 
   @override
   void saveReplica(DocumentReplica replica) {

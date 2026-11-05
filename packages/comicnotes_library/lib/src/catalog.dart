@@ -21,6 +21,9 @@ abstract interface class LibraryCatalog {
     String? edition, {
     bool manual = true,
   });
+
+  /// Applies one manual edition to all selected library files atomically.
+  void saveDocumentEditions(Iterable<DocumentId> ids, String? edition);
   void movePublication(PublicationId publicationId, Series target);
   void saveDocumentPages(DocumentId documentId, Iterable<DocumentPage> pages);
   List<DocumentPage> pagesForDocument(DocumentId documentId);
@@ -64,6 +67,40 @@ abstract interface class LibraryCatalog {
   void setSeriesShelves(SeriesId seriesId, Set<ShelfId> selected);
 }
 
+/// Catalog implementations can serve list rows without loading page locators.
+abstract interface class LibrarySummaryQueries {
+  List<LibraryEntry> get summaryEntries;
+  LibraryEntry? summaryForDocument(DocumentId id);
+}
+
+/// Existing cross-device identities backed by verified content evidence.
+abstract interface class LibraryDocumentAliases {
+  DocumentId? lookupDocumentAlias(DocumentId peerDocument);
+}
+
+extension LibraryBrowsing on LibraryCatalog {
+  List<LibraryEntry> get browseEntries {
+    final catalog = this;
+    return catalog is LibrarySummaryQueries
+        ? (catalog as LibrarySummaryQueries).summaryEntries
+        : entries;
+  }
+
+  LibraryEntry? browseDocument(DocumentId id) {
+    final catalog = this;
+    return catalog is LibrarySummaryQueries
+        ? (catalog as LibrarySummaryQueries).summaryForDocument(id)
+        : entries.where((entry) => entry.document.id == id).firstOrNull;
+  }
+
+  DocumentId? resolveDocumentAlias(DocumentId id) {
+    final catalog = this;
+    return catalog is LibraryDocumentAliases
+        ? (catalog as LibraryDocumentAliases).lookupDocumentAlias(id)
+        : null;
+  }
+}
+
 /// Shared shelf semantics; storage implementations supply the atomic boundary.
 mixin ShelfBatchOperations implements LibraryCatalog {
   void commitShelfChanges(Iterable<ShelfId> shelves, void Function() changes);
@@ -87,10 +124,7 @@ mixin ShelfBatchOperations implements LibraryCatalog {
 
   @override
   void setDocumentShelves(DocumentId documentId, Set<ShelfId> selected) {
-    final seriesId = entries
-        .firstWhere((e) => e.document.id == documentId)
-        .series
-        .id;
+    final seriesId = browseDocument(documentId)!.series.id;
     final editable = shelves
         .where(
           (shelf) =>
@@ -145,7 +179,7 @@ mixin ShelfBatchOperations implements LibraryCatalog {
       setSeriesOnShelf(shelfId, id, included);
     }
     if (seriesIds.isNotEmpty) {
-      for (final entry in entries.where(
+      for (final entry in browseEntries.where(
         (e) => seriesIds.contains(e.series.id),
       )) {
         setShelfExclusion(shelfId, entry.document.id, false);
@@ -159,7 +193,7 @@ mixin ShelfBatchOperations implements LibraryCatalog {
       }
     } else if (selectedDocuments.isNotEmpty) {
       final remainingSeries = seriesOnShelf(shelfId).map((s) => s.id).toSet();
-      for (final entry in entries.where(
+      for (final entry in browseEntries.where(
         (e) => selectedDocuments.contains(e.document.id),
       )) {
         setDocumentOnShelf(shelfId, entry.document.id, false);
@@ -227,15 +261,18 @@ class MemoryLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
     data.validate();
     final existing = findRemote(data.replica.sourceId, data.replica.locator);
     if (existing != null) {
-      if (existing.document.fingerprint != data.document.fingerprint) {
+      if (!data.deferred &&
+          existing.document.fingerprint != data.document.fingerprint) {
         throw const RemoteImportException('versionChanged');
       }
       beforeCommit();
-      return RemoteImportResult(existing, created: false);
+      final result = RemoteImportResult(existing, created: false);
+      data.onRegistered?.call(result);
+      return result;
     }
     final series = data.seriesId == null
         ? Series(
-            id: SeriesId(generateUuidV4()),
+            id: data.newSeriesId ?? SeriesId(generateUuidV4()),
             title: data.newSeriesTitle!.trim(),
           )
         : _entries
@@ -245,8 +282,10 @@ class MemoryLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
     if (series == null) throw const RemoteImportException('seriesMissing');
     final entry = data.entry(series);
     beforeCommit();
+    final result = RemoteImportResult(entry, created: true);
+    data.onRegistered?.call(result);
     add(entry);
-    return RemoteImportResult(entry, created: true);
+    return result;
   }
 
   @override
@@ -355,11 +394,28 @@ class MemoryLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
     DocumentId id,
     String? edition, {
     bool manual = true,
+  }) => _saveDocumentEditions({id}, edition, manual: manual);
+
+  @override
+  void saveDocumentEditions(Iterable<DocumentId> ids, String? edition) {
+    final selected = ids.toSet();
+    if (selected.isEmpty) return;
+    final available = _entries.map((entry) => entry.document.id).toSet();
+    if (!available.containsAll(selected)) throw StateError('所选文件已不在书库中');
+    _saveDocumentEditions(selected, edition, manual: true);
+  }
+
+  void _saveDocumentEditions(
+    Set<DocumentId> ids,
+    String? edition, {
+    required bool manual,
   }) {
     final value = normalizeDocumentEdition(edition);
     for (var i = 0; i < _entries.length; i++) {
       final e = _entries[i];
-      if (e.document.id != id || (!manual && e.editionIsManual)) continue;
+      if (!ids.contains(e.document.id) || (!manual && e.editionIsManual)) {
+        continue;
+      }
       _entries[i] = LibraryEntry(
         series: e.series,
         publication: e.publication,
@@ -638,11 +694,14 @@ SeriesSummary _summarizeGroup(List<LibraryEntry> group) {
 extension ShelfContents on LibraryCatalog {
   /// Whole-series membership includes future volumes; explicit documents are a
   /// union, so adding both never duplicates a file.
-  List<LibraryEntry> entriesOnShelf(ShelfId shelfId) {
+  List<LibraryEntry> entriesOnShelf(
+    ShelfId shelfId, {
+    Iterable<LibraryEntry>? candidates,
+  }) {
     final seriesIds = seriesOnShelf(shelfId).map((s) => s.id).toSet();
     final documentIds = documentsOnShelf(shelfId);
     final exclusions = excludedFromShelf(shelfId);
-    return entries
+    return (candidates ?? browseEntries)
         .where(
           (e) =>
               (seriesIds.contains(e.series.id) ||

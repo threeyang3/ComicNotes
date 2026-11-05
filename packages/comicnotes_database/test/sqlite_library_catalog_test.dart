@@ -8,6 +8,140 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('reports first series import only after the outer write commits', () {
+    final catalog = SqliteLibraryCatalog(sqlite3.openInMemory());
+    addTearDown(catalog.close);
+    final imported = <SeriesId>[];
+    catalog.onNewSeriesImported = (series) {
+      imported.add(series.id);
+    };
+
+    void register(
+      String filename,
+      SeriesId seriesId, {
+      bool notifyNewSeries = true,
+    }) {
+      final document = Document(
+        id: DocumentId(filename),
+        format: DocumentFormat.cbz,
+        pageCount: 0,
+      );
+      catalog.importRemote(
+        RemoteImport(
+          document: document,
+          replica: DocumentReplica(
+            id: DocumentReplicaId(filename),
+            documentId: document.id,
+            sourceId: const SourceId('remote'),
+            locator: SourceLocator(filename),
+            kind: DocumentReplicaKind.remote,
+          ),
+          pages: const [],
+          title: filename,
+          deferred: true,
+          newSeriesId: seriesId,
+          newSeriesTitle: seriesId.value,
+          notifyNewSeries: notifyNewSeries,
+        ),
+        beforeCommit: () {},
+      );
+    }
+
+    const remote = SeriesId('remote');
+    expect(() {
+      catalog.commitOrganizationChanges(() {
+        register('rolled-back.cbz', remote);
+        expect(imported, isEmpty);
+        throw StateError('rollback');
+      });
+    }, throwsStateError);
+    expect(catalog.findSeries(remote), isNull);
+    expect(imported, isEmpty);
+
+    catalog.commitOrganizationChanges(() {
+      register('first.cbz', remote);
+      register('second.cbz', remote);
+      expect(imported, isEmpty);
+    });
+    register('first.cbz', remote);
+    register('scanned.cbz', const SeriesId('scanner'), notifyNewSeries: false);
+    expect(imported, [remote]);
+
+    final local = Series(id: const SeriesId('local'), title: 'Local');
+    for (final name in ['local-first', 'local-second']) {
+      catalog.add(
+        LibraryEntry(
+          series: local,
+          publication: Publication(
+            id: PublicationId(name),
+            seriesId: local.id,
+            title: name,
+          ),
+          document: Document(
+            id: DocumentId(name),
+            format: DocumentFormat.cbz,
+            pageCount: 1,
+          ),
+        ),
+      );
+    }
+    expect(imported, [remote, local.id]);
+  });
+
+  test(
+    'batch editions commit once and roll back if a selected file is gone',
+    () {
+      final catalog = SqliteLibraryCatalog(sqlite3.openInMemory());
+      addTearDown(catalog.close);
+      final series = Series(id: const SeriesId('series'), title: 'Series');
+      const first = DocumentId('first');
+      const second = DocumentId('second');
+      for (final id in [first, second]) {
+        catalog.add(
+          LibraryEntry(
+            series: series,
+            publication: Publication(
+              id: PublicationId(id.value),
+              seriesId: series.id,
+              title: id.value,
+            ),
+            document: Document(
+              id: id,
+              format: DocumentFormat.cbz,
+              pageCount: 1,
+            ),
+          ),
+        );
+      }
+      var notifications = 0;
+      final changes = catalog.organizationChanges.listen(
+        (_) => notifications++,
+      );
+      addTearDown(changes.cancel);
+
+      expect(
+        () => catalog.saveDocumentEditions([
+          first,
+          const DocumentId('removed'),
+        ], '连载版'),
+        throwsStateError,
+      );
+      expect(
+        catalog.entries.map((entry) => entry.edition),
+        everyElement(isNull),
+      );
+      expect(notifications, 0);
+
+      catalog.saveDocumentEditions([first, second, first], '民间版');
+      expect(
+        catalog.entries.map((entry) => entry.edition),
+        everyElement('民间版'),
+      );
+      expect(catalog.entries.every((entry) => entry.editionIsManual), isTrue);
+      expect(notifications, 1);
+    },
+  );
+
   test(
     'manual want to read survives reopening without changing library data',
     () {

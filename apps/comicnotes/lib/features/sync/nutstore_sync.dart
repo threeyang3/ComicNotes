@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 
 import 'library_sync_codec.dart';
 import 'notes_sync_data.dart';
+import 'organization_cover_assets.dart';
 import 'reading_progress_sync.dart';
 import 'source_sync_configs.dart';
 
@@ -40,13 +41,92 @@ class NutstoreSyncController extends ChangeNotifier {
   }) {
     notes.store.onChanged = schedule;
     _changes = registry.changes.listen((_) {
-      if (target == null || _disposed) return;
+      if (_disposed) return;
+      if (reconcileRemoteReferences() > 0) {
+        libraryRevision++;
+        catalog.organizationDidMerge();
+      }
+      if (target == null) return;
       notifyListeners();
       schedule();
     });
   }
 
   final File settings;
+  late final _covers = OrganizationCoverAssets(settings.parent);
+
+  List<OrganizationConflict> get organizationConflicts =>
+      catalog.organization.conflicts;
+
+  void resolveOrganizationConflict(OrganizationConflict conflict, int choice) {
+    final current = target;
+    if (busy || current == null) throw StateError('请先启用同步');
+    catalog.organization.capture(current.deviceId, encodeCover: _covers.encode);
+    catalog.organization.resolve(
+      conflict,
+      choice,
+      current.deviceId,
+      encodeCover: _covers.encode,
+      decodeCover: _covers.decode,
+      retiredDocuments: catalog
+          .exportLibraryDeletions()
+          .map((id) => id.value)
+          .toSet(),
+    );
+    libraryRevision++;
+    catalog.organizationDidChange();
+    notifyListeners();
+    schedule();
+  }
+
+  Future<void> resolveNoteConflict(
+    AnnotationId id, {
+    String? contentSelection,
+    String? trashSelection,
+  }) async {
+    final current = target;
+    if (busy || current == null || !canChooseFolder(current.sourceId)) {
+      throw StateError('请先连接坚果云同步账号');
+    }
+    _configuring = true;
+    notifyListeners();
+    try {
+      final source = registry.require(current.sourceId) as WebDavStorageSource;
+      final storage = source.syncStorage(current.directory);
+      await notes.resolveConflict(
+        id,
+        contentSelection: contentSelection,
+        trashSelection: trashSelection,
+        fetchAsset: (digest) => storage.readImage(
+          digest,
+          cancellation: source.session.cancellation,
+        ),
+      );
+      notesRevision++;
+      schedule();
+    } finally {
+      _configuring = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  int reconcileRemoteReferences() {
+    final connected = <(String, String), List<SourceId>>{};
+    for (final account in accounts.all()) {
+      if (account.provider != 'baidu' && account.provider != 'onedrive') {
+        continue;
+      }
+      if (!registry.contains(account.id)) continue;
+      connected
+          .putIfAbsent((account.provider, account.accountId), () => [])
+          .add(account.id);
+    }
+    return catalog.reconcileRemoteReferences({
+      for (final entry in connected.entries)
+        if (entry.value.length == 1) entry.key: entry.value.single,
+    });
+  }
+
   final NotesSyncData notes;
   final SqliteLibraryCatalog catalog;
   final SourceAccountStore accounts;
@@ -56,10 +136,15 @@ class NutstoreSyncController extends ChangeNotifier {
   Timer? _outbound, _poll;
   CancellationController? _operation;
   bool _configuring = false;
+  bool _scheduleAfterSync = false;
+  bool _pollingPaused = false;
   bool _disposed = false;
   NutstoreSyncTarget? _lastTarget;
   NutstoreSyncTarget? target;
   DateTime? lastSyncedAt;
+
+  /// Cutoff of the library state confirmed in this device's published snapshot.
+  DateTime? lastPublishedSnapshotAt;
   String? message;
   int libraryRevision = 0;
   int notesRevision = 0;
@@ -118,6 +203,7 @@ class NutstoreSyncController extends ChangeNotifier {
       if (_disposed) return;
       _lastTarget = target = selected;
       lastSyncedAt = null;
+      lastPublishedSnapshotAt = null;
       message = null;
       _startPolling();
     } on FileSystemException {
@@ -143,6 +229,7 @@ class NutstoreSyncController extends ChangeNotifier {
       target = null;
       message = null;
       lastSyncedAt = null;
+      lastPublishedSnapshotAt = null;
     } on FileSystemException {
       message = '无法停用坚果云同步，请检查本机资料库权限。';
     } finally {
@@ -170,8 +257,17 @@ class NutstoreSyncController extends ChangeNotifier {
     await temp.rename(settings.path);
   }
 
+  /// Pauses periodic sync while keeping manual and change-driven sync available.
+  void setPollingPaused(bool paused) {
+    if (_disposed || _pollingPaused == paused) return;
+    _pollingPaused = paused;
+    _startPolling();
+  }
+
   void _startPolling() {
     _poll?.cancel();
+    _poll = null;
+    if (_disposed || _pollingPaused || target == null) return;
     _poll = Timer.periodic(
       const Duration(minutes: 2),
       (_) => unawaited(syncNow()),
@@ -181,6 +277,10 @@ class NutstoreSyncController extends ChangeNotifier {
   void schedule() {
     final current = target;
     if (_disposed || current == null || !canChooseFolder(current.sourceId)) {
+      return;
+    }
+    if (_operation != null) {
+      _scheduleAfterSync = true;
       return;
     }
     _outbound?.cancel();
@@ -209,6 +309,7 @@ class NutstoreSyncController extends ChangeNotifier {
       await _exchange(
         store,
         'manjian-progress-${current.deviceId}.json',
+        current.deviceId,
         token,
       );
       token.throwIfCancelled();
@@ -229,6 +330,10 @@ class NutstoreSyncController extends ChangeNotifier {
     } finally {
       removeSession();
       _operation = null;
+      if (_scheduleAfterSync) {
+        _scheduleAfterSync = false;
+        schedule();
+      }
       if (!_disposed) notifyListeners();
     }
   }
@@ -236,6 +341,7 @@ class NutstoreSyncController extends ChangeNotifier {
   Future<void> _exchange(
     WebDavSyncStorage store,
     String ownName,
+    String device,
     CancellationToken token,
   ) async {
     final names = await store.listManifests(cancellation: token);
@@ -251,6 +357,28 @@ class NutstoreSyncController extends ChangeNotifier {
     }
     token.throwIfCancelled();
 
+    final coverDigests = {
+      for (final snapshot in snapshots) ...snapshot.organization.coverDigests,
+    };
+    var restoredCovers = 0;
+    var missingCovers = 0;
+    for (final digest in coverDigests) {
+      if (_covers.read(digest) != null) continue;
+      try {
+        final bytes = await store.readImage(digest, cancellation: token);
+        if (bytes != null && _covers.write(digest, bytes)) {
+          restoredCovers++;
+        } else {
+          missingCovers++;
+        }
+      } on SourceException catch (error) {
+        if (error.kind != SourceErrorKind.integrity) rethrow;
+        missingCovers++;
+      } on FileSystemException {
+        missingCovers++;
+      }
+    }
+
     final previousNotes = [for (final snapshot in snapshots) snapshot.notes];
     final noteChanges = await notes.merge(
       previousNotes,
@@ -265,21 +393,104 @@ class NutstoreSyncController extends ChangeNotifier {
     final incomingLibrary = <LibraryEntry>[
       for (final snapshot in snapshots) ...snapshot.library,
     ];
+    final remoteReferences = <DocumentId, List<LibraryRemoteReference>>{};
+    for (final snapshot in snapshots) {
+      for (final reference in snapshot.remoteReferences) {
+        remoteReferences
+            .putIfAbsent(DocumentId(reference.documentId), () => [])
+            .add(reference);
+      }
+    }
     final incomingProgress = <ProgressSyncIdentity, ProgressSyncValue>{};
     var configChanges = 0;
     for (final snapshot in snapshots) {
       mergeLatestReadingProgress(incomingProgress, snapshot.progress);
       configChanges += mergeSourceSyncConfigs(accounts, snapshot.accounts);
     }
-    final deletions = tombstones.isEmpty
-        ? 0
-        : catalog.mergeLibraryDeletions(tombstones);
-    final additions = incomingLibrary.isEmpty
-        ? 0
-        : catalog.mergeLibraryEntries(incomingLibrary);
-    final progress = catalog.mergeReadingProgress(incomingProgress);
-    if (deletions + additions + progress + configChanges > 0) libraryRevision++;
-    if (deletions + additions > 0) onLibraryMerged?.call();
+    // Capture user changes against the last materialized baseline before
+    // inserting any peer record. Applying peer state never advances clocks.
+    final capturedAt = DateTime.now().toUtc();
+    final result = catalog.commitOrganizationChanges(() {
+      catalog.organization.capture(device, encodeCover: _covers.encode);
+      final deletions = tombstones.isEmpty
+          ? 0
+          : catalog.mergeLibraryDeletions(tombstones);
+      final additions = incomingLibrary.isEmpty
+          ? 0
+          : catalog.mergeLibraryEntries(
+              incomingLibrary,
+              portableReferences: remoteReferences,
+            );
+      final aliases = catalog.organizationDocumentAliases();
+      final exclusions = {
+        for (final snapshot in snapshots)
+          snapshot: {
+            for (final entry in snapshot.library)
+              if (!catalog.acceptsOrganizationDocument(entry.document, aliases))
+                entry.document.id.value,
+          },
+      };
+      final organization = catalog.organization.merge(
+        snapshots.map(
+          (snapshot) => catalog.remapOrganizationIdentities(
+            snapshot.organization.excludingDocuments(exclusions[snapshot]!),
+          ),
+        ),
+        encodeCover: _covers.encode,
+        decodeCover: _covers.decode,
+        documentAliases: aliases,
+        retiredDocuments: catalog
+            .exportLibraryDeletions()
+            .map((id) => id.value)
+            .toSet(),
+      );
+      final references = catalog.mergeRemoteReferences([
+        for (final snapshot in snapshots)
+          for (final reference in snapshot.remoteReferences)
+            if (!exclusions[snapshot]!.contains(reference.documentId))
+              reference,
+      ]);
+      final bindings = reconcileRemoteReferences();
+      final progress = catalog.mergeReadingProgress(incomingProgress);
+      final outgoing = catalog.organization.capture(
+        device,
+        encodeCover: _covers.encode,
+      );
+      final latest = {...incomingProgress};
+      mergeLatestReadingProgress(latest, catalog.exportReadingProgress());
+      final reading = encodeReadingSyncSnapshot(
+        latest,
+        library: encodeLibraryEntries(
+          catalog.exportLibraryEntries(includeSynced: true),
+        ),
+        libraryDeleted: encodeLibraryDeletions(
+          catalog.exportLibraryDeletions(),
+        ),
+      );
+      return (
+        reading: reading,
+        accounts: exportSourceSyncConfigs(accounts),
+        library: deletions + additions + organization + references + bindings,
+        progress: progress,
+        outgoing: outgoing,
+        remoteReferences: catalog.exportRemoteReferences(),
+      );
+    }, notify: false);
+    if (result.library + result.progress + configChanges + restoredCovers > 0) {
+      libraryRevision++;
+      catalog.organizationDidMerge();
+    }
+    if (result.library > 0) onLibraryMerged?.call();
+    for (final digest in result.outgoing.coverDigests.toSet()) {
+      final bytes = _covers.read(digest);
+      if (bytes == null) continue;
+      try {
+        await store.writeImage(digest, bytes, cancellation: token);
+      } on SourceException catch (error) {
+        if (error.kind != SourceErrorKind.integrity) rethrow;
+        missingCovers++;
+      }
+    }
 
     final outgoingNotes = await notes.snapshot(
       previous: previousNotes,
@@ -287,23 +498,15 @@ class NutstoreSyncController extends ChangeNotifier {
           store.writeImage(digest, bytes, cancellation: token),
     );
     token.throwIfCancelled();
-    final latest = {...incomingProgress};
-    mergeLatestReadingProgress(latest, catalog.exportReadingProgress());
     final text = jsonEncode({
-      'version': 1,
+      'version': 2,
+      'organization': result.outgoing.toJson(),
+      'remoteReferences': result.remoteReferences
+          .map((link) => link.toJson())
+          .toList(),
       'notes': outgoingNotes.toJson(),
-      'reading': jsonDecode(
-        encodeReadingSyncSnapshot(
-          latest,
-          library: encodeLibraryEntries(
-            catalog.exportLibraryEntries(includeSynced: true),
-          ),
-          libraryDeleted: encodeLibraryDeletions(
-            catalog.exportLibraryDeletions(),
-          ),
-        ),
-      ),
-      'accounts': exportSourceSyncConfigs(accounts),
+      'reading': jsonDecode(result.reading),
+      'accounts': result.accounts,
     });
     if (text != ownText) {
       _NutstoreSnapshot.decode(text);
@@ -314,12 +517,16 @@ class NutstoreSyncController extends ChangeNotifier {
         cancellation: token,
       );
     }
-    if (noteChanges.conflicts > 0) {
-      message = '检测到笔记编辑冲突，已保留本机版本。';
+    lastPublishedSnapshotAt = capturedAt;
+    if (noteChanges.conflicts > 0 || notes.conflicts.isNotEmpty) {
+      message = '检测到笔记编辑冲突，可在同步设置中选择版本。';
+    } else if (organizationConflicts.isNotEmpty) {
+      message = '检测到书库整理冲突，可在同步设置中选择版本。';
     } else if (noteChanges.pendingAttachments +
-            outgoingNotes.missingAttachments >
+            outgoingNotes.missingAttachments +
+            missingCovers >
         0) {
-      message = '部分笔记图片暂不可用，稍后会再次检查。';
+      message = '部分笔记图片或封面暂不可用，稍后会再次检查。';
     }
   }
 
@@ -347,7 +554,11 @@ class _NutstoreSnapshot {
     this.library,
     this.libraryDeleted,
     this.accounts,
+    this.organization,
+    this.remoteReferences,
   );
+  final OrganizationSnapshot organization;
+  final List<LibraryRemoteReference> remoteReferences;
   final NotesSyncManifest notes;
   final Map<ProgressSyncIdentity, ProgressSyncValue> progress;
   final List<LibraryEntry> library;
@@ -363,15 +574,38 @@ class _NutstoreSnapshot {
               'notes': final Map<String, Object?> notes,
               'reading': final Map<String, Object?> reading,
               'accounts': final List<Object?> accounts,
-            } when version == 1 && object.length == 4) {
+            }
+        when version == 1 && object.length == 4 ||
+            version == 2 &&
+                object.length == 6 &&
+                object['remoteReferences'] is List<Object?>) {
+      final organization = version == 1
+          ? const OrganizationSnapshot.empty()
+          : OrganizationSnapshot.fromJson(object['organization']);
       final library = decodeReadingSyncPayload(reading);
       validateSourceSyncConfigs(accounts);
+      final references = version == 1
+          ? <LibraryRemoteReference>[]
+          : [
+              for (final raw in object['remoteReferences'] as List<Object?>)
+                LibraryRemoteReference.fromJson(raw),
+            ];
+      final ids = library.library
+          .map((entry) => entry.document.id.value)
+          .toSet();
+      if (references.any((reference) => !ids.contains(reference.documentId))) {
+        throw const FormatException(
+          'Remote reference without a library document',
+        );
+      }
       return _NutstoreSnapshot(
-        NotesSyncManifest.fromJson(notes),
+        NotesSyncManifest.fromJson(notes, expectedVersion: version),
         library.progress,
         library.library,
         library.libraryDeleted,
         accounts,
+        organization,
+        references,
       );
     }
     throw const FormatException('Unknown Nutstore sync snapshot');

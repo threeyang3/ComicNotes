@@ -10,6 +10,7 @@ export 'app/comicnotes_app.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await CNNativeGlass.initialize();
+  await CNCompactWindowToolbar.initialize();
   late final AppDependencies dependencies;
   try {
     dependencies = await openAppDependencies();
@@ -38,6 +39,8 @@ Future<void> main() async {
       readingProgressSync: dependencies.readingProgressSync,
       baiduImportUpload: dependencies.baiduImportUpload,
       nutstoreSync: dependencies.nutstoreSync,
+      agentSettings: dependencies.agentSettings,
+      agentResourceLinks: dependencies.agentResourceLinks,
       annotationStore: dependencies.annotationStore,
       documentsDirectory: dependencies.documentsDirectory,
       buildSeriesRelatedLinks: (id) => SeriesRelatedLinksBar(

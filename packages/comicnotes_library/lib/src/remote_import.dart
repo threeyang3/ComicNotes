@@ -12,7 +12,10 @@ class RemoteImport {
     this.deferred = false,
     this.seriesId,
     this.newSeriesTitle,
+    this.newSeriesId,
     this.volumeNumber,
+    this.notifyNewSeries = true,
+    this.onRegistered,
   }) : pages = List.unmodifiable(pages);
   final bool deferred;
   final Document document;
@@ -21,7 +24,10 @@ class RemoteImport {
   final String title;
   final SeriesId? seriesId;
   final String? newSeriesTitle;
+  final SeriesId? newSeriesId;
   final int? volumeNumber;
+  final bool notifyNewSeries;
+  final void Function(RemoteImportResult)? onRegistered;
 
   LibraryEntry entry(Series series) => LibraryEntry(
     series: series,

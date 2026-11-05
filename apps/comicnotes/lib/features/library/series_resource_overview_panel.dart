@@ -74,103 +74,111 @@ class _SeriesResourceOverviewPanelState
       ),
     );
     return Padding(
-      padding: const EdgeInsets.only(top: 14),
+      padding: const EdgeInsets.only(top: 10),
       child: LayoutBuilder(
-        builder: (context, constraints) => DecoratedBox(
-          decoration: BoxDecoration(
-            border: Border.all(color: palette.separator),
-            borderRadius: CNRadius.control,
-          ),
-          child: ClipRRect(
-            borderRadius: CNRadius.control,
-            child: ExpansionTile(
-              title: Wrap(
-                spacing: constraints.maxWidth < 390 ? 10 : 20,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  _ResourceCount(
-                    label: '已入库',
-                    count: selected.fileCount,
-                    icon: Icons.layers_outlined,
-                    tone: palette.accent,
-                  ),
-                  _ResourceCount(
-                    label: '本机可读',
-                    count: selected.localFileCount,
-                    icon: Icons.storage_rounded,
-                    tone: localColor,
-                  ),
-                  if (chooseEdition)
-                    PopupMenuButton<SeriesResourceEdition>(
-                      tooltip: '资源版本范围',
-                      initialValue: selected,
-                      onSelected: (scope) =>
-                          setState(() => _selectedEdition = scope.edition),
-                      itemBuilder: (_) => [
-                        for (final scope in overview.editions)
-                          CNCheckedMenuItem(
-                            value: scope,
-                            checked: scope == selected,
-                            child: Text(scope.edition ?? '版本未标记'),
-                          ),
-                      ],
-                      child: editionChip,
-                    )
-                  else if (selected.edition != null)
-                    editionChip,
-                ],
-              ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (constraints.maxWidth >= 400) ...[
-                    Text(
-                      '资源详情',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: palette.textSecondary,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  AnimatedRotation(
-                    turns: _expanded ? .5 : 0,
-                    duration: CNMotion.normal,
-                    child: Icon(
-                      Icons.expand_more,
-                      size: 18,
-                      color: palette.textSecondary,
-                      semanticLabel: constraints.maxWidth < 400 ? '资源详情' : null,
-                    ),
-                  ),
-                ],
-              ),
-              minTileHeight: 50,
-              tilePadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 6,
-              ),
-              childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-              shape: const Border(),
-              collapsedShape: const Border(),
-              expandedCrossAxisAlignment: CrossAxisAlignment.start,
-              onExpansionChanged: (value) => setState(() => _expanded = value),
-              children: _expanded
-                  ? [
-                      Divider(height: 12, color: palette.separator),
-                      _ResourceFiles(
-                        edition: selected,
-                        workFileCount: chooseEdition
-                            ? overview.fileCount
-                            : null,
-                        localColor: localColor,
-                      ),
-                    ]
-                  : const [],
+        builder: (context, constraints) {
+          final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
+          final showDetailsLabel = constraints.maxWidth >= 385 * textScale;
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border.all(color: palette.separator),
+              borderRadius: CNRadius.control,
             ),
-          ),
-        ),
+            child: ClipRRect(
+              borderRadius: CNRadius.control,
+              child: ListTileTheme.merge(
+                horizontalTitleGap: 8,
+                child: ExpansionTile(
+                  title: Wrap(
+                    spacing: 12,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      _ResourceCount(
+                        label: '已入库',
+                        count: selected.fileCount,
+                        icon: Icons.layers_outlined,
+                        tone: palette.accent,
+                      ),
+                      _ResourceCount(
+                        label: '本机可读',
+                        count: selected.localFileCount,
+                        icon: Icons.storage_rounded,
+                        tone: localColor,
+                      ),
+                      if (chooseEdition)
+                        PopupMenuButton<SeriesResourceEdition>(
+                          tooltip: '资源版本范围',
+                          initialValue: selected,
+                          onSelected: (scope) =>
+                              setState(() => _selectedEdition = scope.edition),
+                          itemBuilder: (_) => [
+                            for (final scope in overview.editions)
+                              CNCheckedMenuItem(
+                                value: scope,
+                                checked: scope == selected,
+                                child: Text(scope.edition ?? '版本未标记'),
+                              ),
+                          ],
+                          child: editionChip,
+                        )
+                      else if (selected.edition != null)
+                        editionChip,
+                    ],
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (showDetailsLabel) ...[
+                        Text(
+                          '资源详情',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: palette.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      AnimatedRotation(
+                        turns: _expanded ? .5 : 0,
+                        duration: CNMotion.normal,
+                        child: Icon(
+                          Icons.expand_more,
+                          size: 18,
+                          color: palette.textSecondary,
+                          semanticLabel: showDetailsLabel ? null : '资源详情',
+                        ),
+                      ),
+                    ],
+                  ),
+                  minTileHeight: 34,
+                  tilePadding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  shape: const Border(),
+                  collapsedShape: const Border(),
+                  expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                  onExpansionChanged: (value) =>
+                      setState(() => _expanded = value),
+                  children: _expanded
+                      ? [
+                          Divider(height: 12, color: palette.separator),
+                          _ResourceFiles(
+                            edition: selected,
+                            workFileCount: chooseEdition
+                                ? overview.fileCount
+                                : null,
+                            localColor: localColor,
+                          ),
+                        ]
+                      : const [],
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -409,32 +417,34 @@ class _ResourceCount extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 29,
-          height: 29,
+          width: 22,
+          height: 22,
           decoration: BoxDecoration(
             color: tone.withValues(alpha: palette.dark ? .18 : .10),
-            borderRadius: BorderRadius.circular(7),
+            borderRadius: BorderRadius.circular(5),
           ),
-          child: Icon(icon, size: 16, color: tone),
+          child: Icon(icon, size: 14, color: tone),
         ),
-        const SizedBox(width: 7),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label, style: caption),
-            Text.rich(
-              TextSpan(
-                text: '$count',
-                style: TextStyle(
-                  fontSize: 17,
-                  height: 1.1,
-                  fontWeight: FontWeight.w600,
-                  color: palette.textPrimary,
+        const SizedBox(width: 6),
+        Flexible(
+          child: Wrap(
+            spacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(label, style: caption),
+              Text.rich(
+                TextSpan(
+                  text: '$count',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: palette.textPrimary,
+                  ),
+                  children: [TextSpan(text: ' 个文件', style: caption)],
                 ),
-                children: [TextSpan(text: ' 个文件', style: caption)],
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ],
     );

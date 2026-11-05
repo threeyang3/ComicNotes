@@ -4,6 +4,7 @@ import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes/features/library/series_cover.dart';
 import 'package:comicnotes/features/library/series_resource_overview_panel.dart';
+import 'package:comicnotes/features/library/series_volume_groups.dart';
 import 'package:comicnotes/features/discovery/comic_discovery.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/discovery/moegirl_publication_client.dart';
@@ -22,6 +23,7 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -164,7 +166,8 @@ void main() {
       findsOneWidget,
     );
     expect(tester.getTopLeft(detailScroll).dy, toolbarRect.top);
-    expect(tester.getTopLeft(title).dy, greaterThan(toolbarRect.bottom));
+    expect(tester.getTopLeft(title).dy, closeTo(toolbarRect.bottom, 1));
+    expect(tester.getTopLeft(title).dy, greaterThan(titleRect.bottom));
 
     final position = tester.state<ScrollableState>(detailScroll).position;
     position.jumpTo(tester.getCenter(title).dy - toolbarRect.center.dy);
@@ -278,7 +281,7 @@ void main() {
           expect(find.text('校园'), findsOneWidget);
           expect(find.text('https://bgm.tv/subject/240256'), findsNothing);
           expect(find.text('继续阅读').hitTestable(), findsOneWidget);
-          expect(find.byTooltip('在线资料选项').hitTestable(), findsOneWidget);
+          expect(find.byTooltip('在线资料选项'), findsNothing);
           final shelfMenu = find.byTooltip('收藏到书架');
           final wantToRead = find.byTooltip('加入欲读清单');
           final batchDownload = find.text('批量下载');
@@ -311,12 +314,15 @@ void main() {
           );
           final title = tester.getRect(find.text('我内心的糟糕念头'));
           final score = tester.getRect(find.text('8.2'));
+          final bangumi = tester.getRect(find.byTooltip('打开 Bangumi 条目'));
           final relatedLinks = tester.getRect(find.byKey(relatedLinksKey));
           final originalTitle = find.text('僕の心のヤバイやつ');
           expect(originalTitle, findsOneWidget);
           final original = tester.getRect(originalTitle);
           final tag = tester.getRect(find.text('恋爱'));
-          expect(relatedLinks.top, greaterThanOrEqualTo(score.bottom));
+          expect(bangumi.left, greaterThan(score.right));
+          expect(relatedLinks.left, greaterThan(bangumi.right));
+          expect(relatedLinks.center.dy, closeTo(score.center.dy, 1));
           if (narrow) {
             expect(title.bottom, lessThan(cover.top));
             expect(rail.bottom, lessThanOrEqualTo(resources.top));
@@ -356,13 +362,18 @@ void main() {
           final description = find.text(
             fixture.catalog.entries.first.series.description!,
           );
-          expect(description, findsNothing);
-          await tester.tap(find.text('作品简介'));
+          expect(
+            find.descendant(of: coverRail, matching: description),
+            findsOneWidget,
+          );
+          expect(tester.getTopLeft(description).dy, greaterThan(tag.bottom));
+          expect(tester.widget<Text>(description).maxLines, 3);
+          await tester.tap(find.text('展开简介'));
           await tester.pumpAndSettle();
-          expect(description, findsOneWidget);
-          await tester.tap(find.text('作品简介'));
+          expect(tester.widget<Text>(description).maxLines, isNull);
+          await tester.tap(find.text('收起简介'));
           await tester.pumpAndSettle();
-          expect(description, findsNothing);
+          expect(tester.widget<Text>(description).maxLines, 3);
           expect(fixture.identity(), before);
           expect(tester.takeException(), isNull);
           if (capture && !narrow) {
@@ -407,12 +418,12 @@ void main() {
           await tester.tap(resourceToggle);
           await tester.pumpAndSettle();
           await tester.scrollUntilVisible(
-            find.byKey(const ValueKey('volume-actions-d3')),
+            find.byKey(const ValueKey(DocumentId('d3'))),
             250,
             scrollable: find.byType(Scrollable).first,
           );
           await tester.pumpAndSettle();
-          expect(find.byTooltip('卷册操作'), findsNWidgets(3));
+          expect(find.byTooltip('卷册操作'), findsNothing);
           expect(
             find
                 .descendant(
@@ -428,6 +439,20 @@ void main() {
               matching: find.byType(ComicCover),
             );
             expect(tester.widget<ComicCover>(thumbnail).document.id.value, id);
+            expect(tester.getSize(thumbnail), const Size(48, 72));
+          }
+          final firstVolume = tester.getTopLeft(
+            find.byKey(const ValueKey(DocumentId('d1'))),
+          );
+          final secondVolume = tester.getTopLeft(
+            find.byKey(const ValueKey(DocumentId('d2'))),
+          );
+          if (narrow) {
+            expect(secondVolume.dx, firstVolume.dx);
+            expect(secondVolume.dy, greaterThan(firstVolume.dy));
+          } else {
+            expect(secondVolume.dx, greaterThan(firstVolume.dx));
+            expect(secondVolume.dy, firstVolume.dy);
           }
           expect(tester.takeException(), isNull);
           await Scrollable.ensureVisible(
@@ -558,14 +583,15 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text(series.title));
       await tester.pumpAndSettle();
+      expect(find.byTooltip('选择卷册范围'), findsNothing);
       Finder row(String id) => find.byKey(ValueKey(DocumentId(id)));
-      List<String> order() => books.map((book) => book.id).toList()
-        ..sort(
-          (a, b) => tester
-              .getTopLeft(row(a))
-              .dy
-              .compareTo(tester.getTopLeft(row(b)).dy),
-        );
+      List<String> order() =>
+          books.map((book) => book.id).toList()..sort((a, b) {
+            final first = tester.getTopLeft(row(a));
+            final second = tester.getTopLeft(row(b));
+            final rowOrder = first.dy.compareTo(second.dy);
+            return rowOrder == 0 ? first.dx.compareTo(second.dx) : rowOrder;
+          });
       for (final pair in [
         ('a', '台版'),
         ('b', null),
@@ -614,6 +640,127 @@ void main() {
       expect(identity(), before);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('jumps to a chapter range and remembers it per series', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(960, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final series = Series(id: const SeriesId('chapters'), title: '长篇测试');
+    final other = Series(id: const SeriesId('other'), title: '另一部作品');
+    List<LibraryEntry> chapters(Series series, int count) => [
+      for (var i = 1; i <= count; i++)
+        LibraryEntry(
+          series: series,
+          publication: Publication(
+            id: PublicationId('${series.id.value}-part-$i'),
+            seriesId: series.id,
+            title:
+                '第${(i * 10 - 9).toString().padLeft(3, '0')}–${(i * 10).toString().padLeft(3, '0')}话',
+            type: i == 1 ? PublicationType.volume : PublicationType.chapter,
+          ),
+          document: Document(
+            id: DocumentId('${series.id.value}-file-$i'),
+            format: DocumentFormat.epub,
+            pageCount: 1,
+          ),
+        ),
+    ];
+    final catalog = MemoryLibraryCatalog([
+      ...chapters(series, 23),
+      ...chapters(other, 23),
+    ]);
+    await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(series.title));
+    await tester.pumpAndSettle();
+
+    final selector = find.byTooltip('选择卷册范围');
+    expect(find.text('第001–100话'), findsOneWidget);
+    expect(find.text('第001–010话'), findsOneWidget);
+    final toolbarY = tester.getCenter(find.text('卷册与版本')).dy;
+    for (final control in [
+      selector,
+      find.text('1 / 3'),
+      find.byTooltip('卷册排序'),
+    ]) {
+      expect(tester.getCenter(control).dy, closeTo(toolbarY, 1));
+    }
+    await tester.tap(selector);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('第201–230话'));
+    await tester.pumpAndSettle();
+    expect(find.text('第001–010话'), findsNothing);
+    expect(find.text('第221–230话'), findsOneWidget);
+    expect(find.text('3 / 3'), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(other.title));
+    await tester.pumpAndSettle();
+    expect(find.text('第001–100话'), findsOneWidget);
+    expect(find.text('1 / 3'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(series.title));
+    await tester.pumpAndSettle();
+    expect(find.text('第201–230话'), findsOneWidget);
+    expect(find.text('第221–230话'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('上一组卷册'));
+    await tester.pumpAndSettle();
+    expect(find.text('第101–200话'), findsOneWidget);
+    await tester.tap(find.byTooltip('卷册排序'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('卷号降序'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 3'), findsOneWidget);
+    expect(find.text('第131–230话'), findsOneWidget);
+    expect(find.text('第221–230话'), findsOneWidget);
+    expect(catalog.entries, hasLength(46));
+
+    tester.view.physicalSize = const Size(360, 1000);
+    await tester.pumpAndSettle();
+    expect(selector.hitTestable(), findsOneWidget);
+    expect(find.byTooltip('卷册排序').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test(
+    'volume groups keep adjacent editions and unnumbered files reachable',
+    () {
+      final series = Series(id: const SeriesId('volumes'), title: '卷册测试');
+      LibraryEntry volume(String id, int? number) => LibraryEntry(
+        series: series,
+        publication: Publication(
+          id: PublicationId(id),
+          seriesId: series.id,
+          title: number == null ? '番外' : '第 $number 卷',
+          number: number,
+        ),
+        document: Document(
+          id: DocumentId(id),
+          format: DocumentFormat.cbz,
+          pageCount: 1,
+        ),
+      );
+      final entries = [
+        for (var i = 1; i <= 10; i++) volume('$i', i),
+        volume('10-alternate', 10),
+        volume('special', null),
+      ];
+      final groups = groupSeriesVolumes(entries, byNumber: true);
+      expect(groups.map((group) => group.label), ['第 1–10 卷', '第 12 项']);
+      expect(groups.first.entries, entries.take(11));
+      expect(groups.last.entries, [entries.last]);
+      final otherOrder = entries.reversed.toList();
+      final otherGroups = groupSeriesVolumes(otherOrder, byNumber: false);
+      expect(otherGroups.expand((group) => group.entries), otherOrder);
     },
   );
 
@@ -756,10 +903,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('我内心的糟糕念头'));
     await tester.pumpAndSettle();
-    final actions = find.byKey(const ValueKey('volume-actions-d2'));
-    await tester.ensureVisible(actions);
+    final volume = find.byKey(const ValueKey(DocumentId('d2')));
+    await tester.ensureVisible(volume);
     await tester.pumpAndSettle();
-    await tester.tap(actions);
+    final cover = find.descendant(
+      of: volume,
+      matching: find.byType(ComicCover),
+    );
+    await tester.longPress(cover);
     await tester.pumpAndSettle();
     for (final label in ['单本加入书架', '设置文件版本', '更改所属系列']) {
       expect(find.text(label), findsOneWidget);
@@ -769,7 +920,11 @@ void main() {
     expect(fixture.identity(), before);
     expect(fixture.catalog.documentsOnShelf(const ShelfId('want')), isEmpty);
 
-    await tester.tap(actions);
+    await tester.tap(
+      cover,
+      buttons: kSecondaryMouseButton,
+      kind: ui.PointerDeviceKind.mouse,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('单本加入书架'));
     await tester.pumpAndSettle();
@@ -780,13 +935,14 @@ void main() {
       const DocumentId('d2'),
     });
 
-    await tester.tap(actions);
+    await tester.longPress(cover);
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置文件版本'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(DropdownButtonFormField<String>));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('日版').last);
+    expect(find.text('民间版'), findsOneWidget);
+    await tester.tap(find.text('连载版').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
@@ -794,7 +950,7 @@ void main() {
       fixture.catalog.entries
           .singleWhere((e) => e.document.id.value == 'd2')
           .edition,
-      '日版',
+      '连载版',
     );
     expect(
       fixture.catalog.entries
@@ -803,7 +959,7 @@ void main() {
       everyElement('台版'),
     );
 
-    await tester.tap(actions);
+    await tester.longPress(cover);
     await tester.pumpAndSettle();
     await tester.tap(find.text('更改所属系列'));
     await tester.pumpAndSettle();
@@ -842,11 +998,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('我内心的糟糕念头'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Bangumi'));
+      await tester.tap(find.byTooltip('打开 Bangumi 条目'));
       await tester.pump();
       expect(link?.method, 'openMetadataLink');
       expect(link?.arguments['url'], 'https://bgm.tv/subject/240256');
-      await tester.tap(find.byTooltip('在线资料选项'));
+      await tester.tap(find.byTooltip('作品更多操作'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('重新匹配'));
       await tester.pumpAndSettle();
@@ -854,7 +1010,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(fixture.metadata.searches, 0);
       expect(fixture.identity(), before);
-      await tester.tap(find.byTooltip('在线资料选项'));
+      await tester.tap(find.byTooltip('作品更多操作'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('刷新在线资料'));
       await tester.pumpAndSettle();
@@ -1196,10 +1352,8 @@ void main() {
         seriesCoverDocumentId(catalog.entries.single.series.coverUri),
         'book',
       );
-      expect(find.text('我的简介'), findsNothing);
-      await tester.tap(find.text('作品简介'));
-      await tester.pumpAndSettle();
       expect(find.text('我的简介'), findsOneWidget);
+      expect(find.text('展开简介'), findsNothing);
       await tester.tap(find.byTooltip('编辑系列'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField).first, '不保存');
@@ -1209,6 +1363,99 @@ void main() {
       expect(catalog.entries.single.series.title, '自定义系列');
     },
   );
+  testWidgets(
+    'saving another field in the native editor leaves a blank summary unlocked',
+    (tester) async {
+      final fixture = _DetailFixture(matched: false, description: null);
+      addTearDown(fixture.dispose);
+      const seriesId = SeriesId('detail');
+      const channel = MethodChannel('comicnotes/forms');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final shownDescriptions = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final fields = call.arguments['fields'] as List;
+        final description = fields.cast<Map>().singleWhere(
+          (field) => field['id'] == 'description',
+        );
+        shownDescriptions.add(description['value'] as String);
+        return {'name': '我内心的糟糕念头', 'author': '我的作者署名', 'description': ''};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: fixture.catalog, sources: fixture.sources),
+      );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('我内心的糟糕念头'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('编辑系列'));
+      await tester.pumpAndSettle();
+      expect(fixture.catalog.findSeries(seriesId)?.author, '我的作者署名');
+      expect(fixture.catalog.findSeries(seriesId)?.description, isNull);
+
+      fixture.model.store.applyMetadata(seriesId.value, {
+        'id': 240256,
+        'summary': 'Bangumi 的简介',
+      });
+      fixture.model.changed();
+      await tester.pumpAndSettle();
+      expect(find.text('作品简介'), findsOneWidget);
+      await tester.tap(find.byTooltip('编辑系列'));
+      await tester.pumpAndSettle();
+      expect(shownDescriptions, ['', 'Bangumi 的简介']);
+
+      // The second save explicitly cleared a previously nonempty description.
+      fixture.model.store.applyMetadata(seriesId.value, {
+        'id': 240256,
+        'summary': '更新后的简介',
+      });
+      expect(fixture.catalog.findSeries(seriesId)?.description, isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets('restores a matched summary hidden by a legacy blank field', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(960, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fixture = _DetailFixture(matched: false, description: '');
+    addTearDown(fixture.dispose);
+    fixture.db.execute(
+      "INSERT INTO series_field_locks VALUES ('detail','description')",
+    );
+    fixture.model.store.applyMetadata('detail', {
+      'id': 240256,
+      'summary': 'Bangumi 的简介',
+    });
+    await tester.pumpWidget(
+      ComicNotesApp(catalog: fixture.catalog, sources: fixture.sources),
+    );
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我内心的糟糕念头'));
+    await tester.pumpAndSettle();
+    expect(find.text('作品简介'), findsNothing);
+    await tester.tap(find.byTooltip('作品更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('使用 Bangumi 简介'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bangumi 的简介'), findsOneWidget);
+
+    fixture.model.store.applyMetadata('detail', {
+      'id': 240256,
+      'summary': '更新后的简介',
+    });
+    expect(
+      fixture.catalog.findSeries(const SeriesId('detail'))?.description,
+      '更新后的简介',
+    );
+  });
+
   test(
     'rename and move persist without changing document progress or notes',
     () async {
@@ -1285,6 +1532,8 @@ class _DetailFixture {
     String coverPath = '',
     bool matched = true,
     bool hasProgress = true,
+    String? description =
+        '拥有健全感性的善良人市川京太郎，对位于食物链顶点的美少女山田杏奈意淫得不行了。通过观察发现山田意外的一面……\n\n奇迹会发生吗？就这样，京太郎的青春，正非常安静地开始变化。',
     WikipediaPublicationClient? wikipedia,
     MoegirlPublicationClient? moegirl,
   }) {
@@ -1294,8 +1543,7 @@ class _DetailFixture {
       title: '我内心的糟糕念头',
       author: '桜井のりお',
       originalTitle: '僕の心のヤバイやつ',
-      description:
-          '拥有健全感性的善良人市川京太郎，对位于食物链顶点的美少女山田杏奈意淫得不行了。通过观察发现山田意外的一面……\n\n奇迹会发生吗？就这样，京太郎的青春，正非常安静地开始变化。',
+      description: description,
       coverUri: coverPath.isEmpty ? null : Uri.file(coverPath),
     );
     for (var i = 1; i <= 3; i++) {

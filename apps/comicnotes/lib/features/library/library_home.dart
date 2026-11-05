@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
+import 'library_context_menu.dart';
 import 'library_resource_link_menu.dart';
 import 'series_cover.dart';
 import 'volume_display_name.dart';
@@ -130,7 +131,7 @@ class LibraryHome extends StatelessWidget {
                   id: 'want-to-read',
                   title: '欲读清单',
                   onShowAll: wanted.isEmpty ? null : onShowWantToRead,
-                  empty: const _SectionHint(message: '在作品的“更多操作”菜单中加入欲读清单。'),
+                  empty: const _SectionHint(message: '右键单击或长按作品，选择“加入欲读清单”。'),
                   children: [
                     for (final summary in wanted.take(8))
                       poster(summary, 'want-to-read'),
@@ -358,6 +359,50 @@ class _HomePoster extends StatelessWidget {
   final bool wanted, opening;
   final VoidCallback onRead, onShowSeries, onToggleWantToRead;
 
+  List<PopupMenuEntry<_HomeAction>> _menuItems(BuildContext context) => [
+    PopupMenuItem(
+      value: _HomeAction.read,
+      enabled: !opening,
+      height: 32,
+      child: Text(readingEntry != null ? '继续阅读' : '打开阅读'),
+    ),
+    const PopupMenuItem(
+      value: _HomeAction.details,
+      height: 32,
+      child: Text('查看作品详情'),
+    ),
+    const PopupMenuDivider(),
+    PopupMenuItem(
+      value: _HomeAction.wantToRead,
+      height: 32,
+      child: Text(wanted ? '移出欲读清单' : '加入欲读清单'),
+    ),
+    const PopupMenuDivider(),
+    ...resourceLinkMenuItems(
+      uriAction: _HomeAction.copyLink,
+      markdownAction: _HomeAction.copyMarkdownLink,
+      uriLabel: '复制作品链接',
+    ),
+  ];
+
+  void _selectAction(BuildContext context, _HomeAction action) {
+    switch (action) {
+      case _HomeAction.read:
+        onRead();
+      case _HomeAction.details:
+        onShowSeries();
+      case _HomeAction.wantToRead:
+        onToggleWantToRead();
+      case _HomeAction.copyLink:
+      case _HomeAction.copyMarkdownLink:
+        copySeriesResourceLink(
+          context,
+          summary.series,
+          markdown: action == _HomeAction.copyMarkdownLink,
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
@@ -372,130 +417,70 @@ class _HomePoster extends StatelessWidget {
         ? '第 ${progress!.pageIndex + 1} / ${entry.document.pageCount} 页'
         : '第 ${progress!.pageIndex + 1} 页';
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        InkWell(
-          key: ValueKey('home-$section-open:${summary.series.id.value}'),
-          onTap: primary,
-          borderRadius: BorderRadius.circular(4),
-          focusColor: palette.accent.withValues(alpha: .18),
-          hoverColor: palette.hover.withValues(alpha: .45),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AspectRatio(
-                aspectRatio: CNLayout.posterAspectRatio,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(3),
-                  child: ComicCover(
-                    document: entry.document,
-                    title: summary.series.title,
-                    cache: covers,
-                    seriesCover: reading ? null : summary.series.coverUri,
-                  ),
+    Future<void> showMenuAt(Offset point) async {
+      final action = await showLibraryContextMenu(
+        context,
+        point,
+        _menuItems(context),
+      );
+      if (context.mounted && action != null) _selectAction(context, action);
+    }
+
+    return GestureDetector(
+      onLongPressStart: (details) => showMenuAt(details.globalPosition),
+      child: InkWell(
+        key: ValueKey('home-$section-open:${summary.series.id.value}'),
+        onTap: primary,
+        onSecondaryTapDown: (details) => showMenuAt(details.globalPosition),
+        borderRadius: BorderRadius.circular(4),
+        focusColor: palette.accent.withValues(alpha: .18),
+        hoverColor: palette.hover.withValues(alpha: .45),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AspectRatio(
+              aspectRatio: CNLayout.posterAspectRatio,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: ComicCover(
+                  document: entry.document,
+                  title: summary.series.title,
+                  cache: covers,
+                  seriesCover: reading ? null : summary.series.coverUri,
                 ),
               ),
-              const SizedBox(height: 10),
-              Text(
-                summary.series.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: _text(palette.textPrimary, 13, FontWeight.w500),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              summary.series.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: _text(palette.textPrimary, 13, FontWeight.w500),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              reading ? volume : '${summary.publicationCount} 卷',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: _text(palette.textSecondary, 12),
+            ),
+            if (reading) ...[
+              const SizedBox(height: 9),
+              CNProgressBar(
+                value: entry.progressFraction,
+                semanticLabel: '${summary.series.title}阅读进度',
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 6),
               Text(
-                reading ? volume : '${summary.publicationCount} 卷',
+                position,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: _text(palette.textSecondary, 12),
+                style: _text(palette.textSecondary, 11),
               ),
-              if (reading) ...[
-                const SizedBox(height: 9),
-                CNProgressBar(
-                  value: entry.progressFraction,
-                  semanticLabel: '${summary.series.title}阅读进度',
-                ),
-              ],
             ],
-          ),
-        ),
-        Row(
-          children: [
-            Expanded(
-              child: reading
-                  ? Text(
-                      position,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: _text(palette.textSecondary, 11),
-                    )
-                  : const SizedBox.shrink(),
-            ),
-            SizedBox(
-              width: CNNativeGlass.available ? 34 : 26,
-              height: CNNativeGlass.available ? 34 : 30,
-              child: CNGlass(
-                background: false,
-                child: PopupMenuButton<_HomeAction>(
-                  key: ValueKey(
-                    'home-$section-menu:${summary.series.id.value}',
-                  ),
-                  tooltip: '${summary.series.title}的更多操作',
-                  padding: EdgeInsets.zero,
-                  icon: Icon(
-                    CupertinoIcons.ellipsis,
-                    size: 17,
-                    color: palette.textSecondary,
-                  ),
-                  itemBuilder: (_) => [
-                    PopupMenuItem(
-                      value: _HomeAction.read,
-                      enabled: !opening,
-                      height: 32,
-                      child: Text(reading ? '继续阅读' : '打开阅读'),
-                    ),
-                    const PopupMenuItem(
-                      value: _HomeAction.details,
-                      height: 32,
-                      child: Text('查看作品详情'),
-                    ),
-                    const PopupMenuDivider(),
-                    PopupMenuItem(
-                      value: _HomeAction.wantToRead,
-                      height: 32,
-                      child: Text(wanted ? '移出欲读清单' : '加入欲读清单'),
-                    ),
-                    const PopupMenuDivider(),
-                    ...resourceLinkMenuItems(
-                      uriAction: _HomeAction.copyLink,
-                      markdownAction: _HomeAction.copyMarkdownLink,
-                      uriLabel: '复制作品链接',
-                    ),
-                  ],
-                  onSelected: (action) {
-                    switch (action) {
-                      case _HomeAction.read:
-                        onRead();
-                      case _HomeAction.details:
-                        onShowSeries();
-                      case _HomeAction.wantToRead:
-                        onToggleWantToRead();
-                      case _HomeAction.copyLink:
-                      case _HomeAction.copyMarkdownLink:
-                        copySeriesResourceLink(
-                          context,
-                          summary.series,
-                          markdown: action == _HomeAction.copyMarkdownLink,
-                        );
-                    }
-                  },
-                ),
-              ),
-            ),
           ],
         ),
-      ],
+      ),
     );
   }
 }

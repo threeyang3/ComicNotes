@@ -27,6 +27,7 @@ final class SourceEntry {
     this.size,
     this.modifiedAt,
     this.revision,
+    this.path,
   });
 
   final SourceLocator locator;
@@ -35,6 +36,7 @@ final class SourceEntry {
   final int? size;
   final DateTime? modifiedAt;
   final String? revision;
+  final String? path;
 }
 
 final class SourceStat {
@@ -44,6 +46,8 @@ final class SourceStat {
     this.size,
     this.modifiedAt,
     this.revision,
+    this.name,
+    this.path,
   });
 
   final SourceLocator locator;
@@ -51,6 +55,8 @@ final class SourceStat {
   final int? size;
   final DateTime? modifiedAt;
   final String? revision;
+  final String? name;
+  final String? path;
 }
 
 abstract interface class StorageSource {

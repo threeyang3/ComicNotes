@@ -1,0 +1,114 @@
+# 用本机 Agent 导入与整理漫画
+
+漫笺通过本机 MCP 让 Codex 等客户端查询当前资料库、登记已授权百度网盘中的漫画并整理书目。百度网盘 MCP 负责发现候选，漫笺 MCP 使用应用自身连接的账号重新核验，再登记和准备阅读。两个 MCP 都由客户端调用。
+
+## 在 Codex 中启用
+
+1. 从本仓库构建或运行包含「Agent 接入」的漫笺。使用 Node.js 20.3 或更高版本，从仓库根目录安装适配器依赖。
+
+   ```sh
+   npm ci --prefix tools/manjian_mcp --omit=dev
+   command -v node
+   ```
+
+2. 在漫笺打开「设置 → 数据与账号 → 自动化 → Agent 接入」，开启「允许本机 Agent 接入」。输入或选择本仓库中 `tools/manjian_mcp/server.mjs` 的绝对路径。如果 Codex 由桌面应用启动，可填写上一步显示的 Node 绝对路径。
+3. 点击「复制 Codex 配置」。把复制的两段合并进本机 `~/.codex/config.toml`。初次接入追加两段。若已有 `[mcp_servers.manjian]` 配置，更新对应项并保留其他服务器及全局设置。复制的配置含本机访问凭据，保存在本机配置文件中。
+4. 保持漫笺运行，重启 Codex 会话以载入配置。让客户端调用 `manjian` 的 `get_library_info`。应返回 `connected: true`、接口版本和资料库 ID。漫笺设置页会显示监听地址和最近一次鉴权请求的时间。
+
+配置示例中的路径及凭据由设置页填入。[Codex 官方 MCP 配置](https://developers.openai.com/codex/mcp/)
+
+```toml
+[mcp_servers.manjian]
+command = "/absolute/path/to/node"
+args = ["/absolute/path/to/ComicNotes/tools/manjian_mcp/server.mjs"]
+tool_timeout_sec = 180
+
+[mcp_servers.manjian.env]
+MANJIAN_AGENT_URL = "http://127.0.0.1:17383"
+MANJIAN_AGENT_TOKEN = "PASTE_FROM_MANJIAN_SETTINGS"
+```
+
+关闭「允许本机 Agent 接入」会关闭监听。重新开启可继续使用同一凭据。点击「撤销旧凭据」会轮换凭据，旧客户端之后的新请求会失败，重新复制配置并重启客户端即可恢复。应用已接收的任务仍可在重新连接后查询。
+
+macOS 上点主窗口的红叉会收起窗口，漫笺继续运行，Agent 仍可查询和管理书库。此时菜单栏右侧会显示漫笺图标，点图标后可选择「打开漫笺」或「退出漫笺」。也可以点 Dock 图标或通过 Agent 打开作品来恢复窗口，恢复后菜单栏图标会收起。没有可见窗口时，漫笺暂停自动解析、封面队列和定时同步轮询。已开始的任务、主动下载与变更触发的同步可以继续。按 ⌘Q 或选择「退出漫笺」会结束进程和本机接入。
+
+## 从百度网盘导入指定漫画
+
+先在漫笺「设置 → 数据与账号 → 来源账号」连接对应百度账号，再在 Codex 启用能够访问同一账号的百度网盘 MCP。使用账号内的现有文件。分享链接及提取码需先由用户通过网盘流程处理。
+
+1. 对 Agent 说明明确范围，例如「在百度网盘 /漫画/海边来信 目录里找第 1、2 卷 CBZ，作为新作品《海边来信》，版本填『普通版』。只登记远程文件。」
+2. Agent 使用客户端发现的百度工具查找候选。提供文件名搜索和列目录的接入可分别使用 `file_keyword_search`、`file_list`。例如在支持这些参数的接入中，使用 `file_keyword_search` 的 `key` 搜索作品名，按 `page` 翻页。工具参数及名称以客户端发现的契约为准。
+3. 用漫笺 `list_sources` 选择已连接的百度来源并取得 `sourceId` 与 `accountId`。用 `search_library` 和 `get_series` 检查已有作品、版别和重复候选。如果有多个账号且身份无法确定，请先选择一个。精确 fsid 必须按十进制字符串传递。无法确认数字转换是否保留原值时，请传网盘内的精确路径。
+4. 通过 `preview_imports` 核验具体文件并冻结计划。以下为合成示例，请替换来源 ID、账号 ID 和路径。已登记作品使用 `seriesId`。新作品使用明确指定的 `newSeriesTitle`。
+
+   ```json
+   {
+     "provider": "baidu",
+     "sourceId": "source-from-list-sources",
+     "accountId": "account-from-list-sources",
+     "files": [
+       {"path": "/漫画/海边来信/海边来信 01.cbz", "volumeNumber": 1},
+       {"path": "/漫画/海边来信/海边来信 02.cbz", "volumeNumber": 2}
+     ],
+     "defaults": {"newSeriesTitle": "海边来信", "edition": "普通版"},
+     "download": false
+   }
+   ```
+
+5. 检查预览返回的账号、版本证据、目标和逐项状态。有重复候选或归属歧义时集中确认。确认后将返回的 `planId` 和本次稳定的 `requestId` 传给 `commit_imports`。响应丢失时复用两者查询同一任务。目录扫描返回 `complete: false` 时，检查 `discoveryErrors` 和已发现项，再决定是否用 `allowPartial: true` 提交这一子集。
+6. 用 `get_job` 查看逐项结果和 `resource.link`。已登记项可在书库打开，或用 `open_resource` 发送现有深链。打开单本为查阅模式，保留正常阅读进度。未准备成功的文件仍可显示为已登记。需要整册离线时在预览显式设 `download: true`，并从应用的下载队列查看下载进展。
+7. 需要更正整理结果时，使用 `preview_library_changes`、`apply_library_changes`。例如先预览 `{"changes":[{"kind":"wantToRead","seriesId":"series-from-result","patch":{"included":true}}]}`。使用返回的计划 ID 与新请求 ID 提交。
+
+`registered` 表示本机登记完成，`prepared` 表示本机已保存页索引，`downloaded` 表示本机已有完整下载副本。`preparationState` 会区分待准备、已准备和失败。若下载队列已停止，请在漫笺手动继续队列。`sync` 会区分 `notConfigured`、`pending` 和 `published`。已发布表示本机快照上传完成，另一台设备可在随后同步时接收。重启后首次确认快照前显示待发布。
+
+## 接口与参数
+
+MCP 适配器使用 stdio 和 MCP TypeScript SDK，通过本机 HTTP 转发。直接使用 HTTP 时，向 `POST http://127.0.0.1:17383/v1/tools/<tool>` 发送 JSON 对象。使用 `Content-Type: application/json` 和 `Authorization: Bearer <本机凭据>`。最大请求体为 1 MiB。服务仅绑定 IPv4 回环地址，检查 Host 并拒绝带 Origin 的请求。[MCP SDK 文档](https://ts.sdk.modelcontextprotocol.io/v2/)
+
+HTTP 成功响应为 `{"result":{...}}`，失败响应为 `{"error":{"code":"...","message":"...","details":{...}}}`。MCP 成功时直接返回结果对象作为结构化内容，失败时标记 `isError` 并保留 `error` 对象。适配器自身输入验证失败由 MCP SDK 返回。应用未运行或未启用接入时，MCP 调用返回 `app_unavailable`。
+
+| 工具 | 参数和行为 |
+| --- | --- |
+| `get_library_info`、`list_sources` | 空对象。查询资料库标识、版本、来源状态及非秘密账号标识。 |
+| `search_library` | `query` 最长 300 字符，可省略。默认 `limit: 30`，范围 1–100。`offset` 默认 0，续页使用 `nextOffset`，空值表示到达末页。返回卷册／文件和所属作品。 |
+| `get_series` | `seriesId`。返回作品资料、卷册与版别、书架、书签、副本和资源缺口概览。 |
+| `preview_imports` | `sourceId`、`accountId` 必填，`provider` 可声明 `baidu`。传 1–500 个 `files`，或一个 `directory` 加显式 `recursive`。目录扫描最多处理 500 个文件、500 个目录，超出或枚举失败会标记不完整。支持 CBZ、PDF、图像 EPUB 和经典图像 MOBI，实际内容由应用的生产阅读链路校验。 |
+| `commit_imports` | `planId`、`requestId` 必填。`allowPartial` 用于确认不完整目录的子集。返回带 `jobId` 的任务。 |
+| `get_job`、`cancel_job`、`retry_job` | `jobId`。查询、取消剩余项，或恢复重启中断的待处理项／重试可重试失败项。已提交项保留。 |
+| `preview_library_changes` | `changes` 为 1–100 项整理 patch。计划包含基于预览时的资料检查。 |
+| `apply_library_changes` | `planId`、`requestId`。应用计划并返回 `operationId`。已被编辑的目标会要求重新预览。 |
+| `undo_operation` | `operationId`。入库任务使用其 `jobId`。有后续编辑、阅读或笔记依赖时会保留对应数据并报告冲突。 |
+| `open_resource` | `seriesId` 或 `documentId` 二选一。返回派发状态，界面按现有深链流程处理并保护未保存工作。 |
+
+每个百度文件至少传 `fsid`（正十进制字符串，须在有符号 64 位范围内）或 `path`（网盘账号内绝对路径）。可提供 `name`、`size`（正整数字节）、`revision`、`modifiedAt`（ISO 8601）辅助核验。实际采用的 `source` 证据包含核实后的 ID、路径、文件名、大小、格式、版本和修改时间。版本使用百度提供的摘要，或退回到明确的修改时间证据。文件建议与可选的 `defaults` 可提供 `title`、`seriesId` 或 `newSeriesTitle`、`volumeNumber`（0–1,000,000 的整数）、`edition`、`shelfIds`（最多 50 项）。预览会把核实的来源和拟应用的整理结果分开返回。
+
+整理 patch 的 `kind` 决定目标及字段。省略表示保持原值，明确的 `null` 只用于允许清空的字段。
+
+| `kind` | 目标和 `patch` |
+| --- | --- |
+| `series` | `id` 为系列 ID。可改 `title`、`originalTitle`、`sortTitle`、`author`、`description`。 |
+| `publication` | `id` 为卷册 ID。可改 `title`、`seriesId`、`type`、`number`、`sortOrder`、`releaseDate`。类型支持 `volume`、`chapter`、`special`、`fanbook`、`artbook`、`other`。发行日期使用 ISO 8601。 |
+| `edition` | `documentId`，以及 `label`。 |
+| `wantToRead` | `seriesId`，以及 `included`。 |
+| `shelf` | 更新／删除时传 `shelfId`，创建时传标题。可改 `title`、`sortOrder`，或传 `delete: true`。 |
+| `shelfMembership` | `shelfId` 和 `seriesId`／`documentId` 之一，以及 `included`。 |
+| `bookmark` | `seriesId`，编辑／删除时传书签 `id`。可改 `url`、`label`、`position`，或传 `delete: true`。 |
+
+典型失败包括 `unauthorized`（更新凭据），`account_mismatch`（重新选择实际匹配的来源），`path_unresolved`（检查账号内的唯一精确路径），`version_changed`（重新核验文件），`incomplete_discovery`（检查目录扫描范围）及 `revision_conflict`（重新预览）。每次不同提交使用不同 `requestId`，复用同一键只能提交同一冻结计划。同账号、同 fsid、同版本的已登记项保留既有笔记、进度和人工整理。
+
+下面是 `get_job` 的简化示例。第一项已登记，第二项的来源版本发生变化，需要重新预览。
+
+```json
+{
+  "jobId": "job-from-commit",
+  "state": "finished",
+  "items": [
+    {"index": 0, "state": "registered", "documentId": "actual-document-id", "sync": "pending"},
+    {"index": 1, "state": "failed", "code": "version_changed", "retryable": false}
+  ]
+}
+```
+
+旧登记缺少可核对的版本证据时返回 `existing_version_unverified`，保留原有条目供核对。撤销入库会先检查整批新增条目的后续依赖，有任一冲突时可从 `details.documentId` 找到该条目。
+
+凭据授权覆盖当前资料库的查询、导入、有限整理、撤销和深链打开。Agent 凭据保存在本机 Keychain。应用设置可暂停监听，轮换凭据可撤销客户端后续访问。网页书签会按用户保存的原网址返回。来源密码、网盘令牌、临时下载地址及任意本机文件均在授权范围之外。

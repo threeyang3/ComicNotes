@@ -208,6 +208,12 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
         actionRow("完整资料库", detail: "备份书库、阅读进度、笔记与设置。", id: "backup", button: "备份与恢复…"),
         actionRow("笔记独立备份", detail: "在笔记工作区备份或恢复笔记，管理附件。", id: "notes", button: "前往笔记…"),
       ], compact: true)
+      if available["agentSettings"] == true {
+        section("自动化", [
+          actionRow("Agent 接入", detail: "允许本机客户端查询和整理此资料库。",
+                    id: "agentSettings", button: "管理 Agent 接入…"),
+        ], compact: true)
+      }
     }
     applyValues()
     window.contentView?.layoutSubtreeIfNeeded()

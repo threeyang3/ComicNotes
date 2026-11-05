@@ -36,6 +36,7 @@ class RemotePreparationController extends ChangeNotifier {
   _inFlight = {};
   final _lifetime = CancellationController();
   bool _disposed = false, _running = false;
+  bool _windowHidden = false;
   int _foreground = 0;
   bool get isReading => _foreground > 0;
   Timer? _timer;
@@ -48,8 +49,7 @@ class RemotePreparationController extends ChangeNotifier {
       ? '解析失败 · 点击重试'
       : '等待后台解析 · 可直接打开';
 
-  LibraryEntry? _entry(DocumentId id) =>
-      catalog.entries.where((e) => e.document.id == id).firstOrNull;
+  LibraryEntry? _entry(DocumentId id) => catalog.browseDocument(id);
   void _changed() {
     if (!_disposed) notifyListeners();
   }
@@ -57,18 +57,31 @@ class RemotePreparationController extends ChangeNotifier {
   void schedule() {
     if (_disposed) return;
     _changed();
+    if (_windowHidden) return;
     _timer ??= Timer(Duration.zero, () {
       _timer = null;
       unawaited(_drain());
     });
   }
 
+  void setWindowHidden(bool hidden) {
+    if (_disposed || hidden == _windowHidden) return;
+    _windowHidden = hidden;
+    covers?.setWindowHidden(hidden);
+    if (hidden) {
+      _timer?.cancel();
+      _timer = null;
+    } else {
+      schedule();
+    }
+  }
+
   Future<void> _drain() async {
-    if (_disposed || _running || _foreground > 0) return;
+    if (_disposed || _running || _windowHidden || _foreground > 0) return;
     _running = true;
     try {
-      while (!_disposed && _foreground == 0) {
-        final pending = catalog.entries
+      while (!_disposed && !_windowHidden && _foreground == 0) {
+        final pending = catalog.browseEntries
             .where(
               (e) =>
                   e.document.needsPreparation &&
@@ -80,7 +93,7 @@ class RemotePreparationController extends ChangeNotifier {
         if (pending == null) break;
         try {
           await _prepare(pending.document.id);
-          if (_foreground == 0 && !_disposed) {
+          if (_foreground == 0 && !_windowHidden && !_disposed) {
             final prepared = _entry(pending.document.id);
             if (prepared != null && !prepared.document.needsPreparation) {
               await covers?.load(prepared.document);

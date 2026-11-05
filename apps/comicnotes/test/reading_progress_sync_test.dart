@@ -22,6 +22,46 @@ const _legacyProgress = '''
 ''';
 
 void main() {
+  testWidgets(
+    'pauses only periodic iCloud sync and respects Nutstore priority',
+    (tester) async {
+      final mac = _mac('a', {});
+      final book = _book(mac.catalog, 'a-volume');
+      final controller = mac.controller;
+      final transport = mac.transport;
+      const interval = Duration(seconds: 45);
+
+      controller.setPollingPaused(true);
+      transport.configured = true;
+      await controller.restore();
+      expect(transport.reads, 1);
+      await tester.pump(interval);
+      expect(transport.reads, 1);
+
+      await controller.syncNow();
+      expect(transport.reads, 2);
+      _read(mac.catalog, book, page: 1, day: 1);
+      await tester.pump(const Duration(seconds: 3));
+      expect(transport.reads, 3);
+
+      controller.setPollingPaused(false);
+      await tester.pump(interval);
+      expect(transport.reads, 4);
+      controller.setPollingPaused(true);
+      await tester.pump(interval);
+      expect(transport.reads, 4);
+
+      controller.setNutstoreActive(true);
+      controller.setPollingPaused(false);
+      await tester.pump(interval);
+      expect(transport.reads, 4);
+      controller.setNutstoreActive(false);
+      await tester.pump(interval);
+      expect(transport.reads, 5);
+      await controller.disable();
+    },
+  );
+
   testWidgets('iCloud panel makes library and path sync optional', (
     tester,
   ) async {
@@ -333,6 +373,7 @@ class _FakeFolder
   bool libraryEnabled = false;
   bool offline = false;
   bool ownPending = false;
+  int reads = 0;
 
   @override
   bool get supported => true;
@@ -363,6 +404,7 @@ class _FakeFolder
 
   @override
   Future<ProgressSyncSnapshots> readSnapshots() async {
+    reads++;
     if (offline) throw PlatformException(code: 'offline', message: '离线');
     return ProgressSyncSnapshots(
       ownSnapshot: ownPending ? null : files[device],

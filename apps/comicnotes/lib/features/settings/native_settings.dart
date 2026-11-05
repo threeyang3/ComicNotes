@@ -15,6 +15,7 @@ class NativeSettingsController {
     this.onReadingSync,
     this.onBaiduUpload,
     this.onNutstoreSync,
+    this.onAgentSettings,
     this.onBackup,
     this.onNotes,
     MethodChannel channel = const MethodChannel('comicnotes/settings'),
@@ -26,7 +27,7 @@ class NativeSettingsController {
   final AppPreferencesStore appPreferences;
   final ReaderPreferencesStore readerPreferences;
   final VoidCallback? onAccounts, onBangumi, onBackup, onNotes, onReadingSync;
-  final VoidCallback? onBaiduUpload, onNutstoreSync;
+  final VoidCallback? onBaiduUpload, onNutstoreSync, onAgentSettings;
   final MethodChannel _channel;
   bool _closed = false;
 
@@ -44,6 +45,7 @@ class NativeSettingsController {
       if (onReadingSync != null) 'readingSync': true,
       if (onBaiduUpload != null) 'baiduUpload': true,
       if (onNutstoreSync != null) 'nutstoreSync': true,
+      if (onAgentSettings != null) 'agentSettings': true,
       'backup': onBackup != null,
       'notes': onNotes != null,
     },
@@ -79,6 +81,7 @@ class NativeSettingsController {
         'readingSync' => onReadingSync,
         'baiduUpload' => onBaiduUpload,
         'nutstoreSync' => onNutstoreSync,
+        'agentSettings' => onAgentSettings,
         'backup' => onBackup,
         'notes' => onNotes,
         _ => null,
