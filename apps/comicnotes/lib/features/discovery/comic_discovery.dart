@@ -581,6 +581,10 @@ class ComicDiscovery extends ChangeNotifier {
     changed();
   }
 
+  void restoreOnlineDescription(String series) {
+    if (!busy && store.restoreOnlineDescription(series)) changed();
+  }
+
   Future<void> refreshMetadata(String series) async {
     final old = store.metadata(series);
     if (old == null || busy) return;

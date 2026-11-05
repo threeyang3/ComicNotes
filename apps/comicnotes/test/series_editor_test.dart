@@ -1209,6 +1209,101 @@ void main() {
       expect(catalog.entries.single.series.title, '自定义系列');
     },
   );
+  testWidgets(
+    'saving another field in the native editor leaves a blank summary unlocked',
+    (tester) async {
+      final fixture = _DetailFixture(matched: false, description: null);
+      addTearDown(fixture.dispose);
+      const seriesId = SeriesId('detail');
+      const channel = MethodChannel('comicnotes/forms');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final shownDescriptions = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final fields = call.arguments['fields'] as List;
+        final description = fields.cast<Map>().singleWhere(
+          (field) => field['id'] == 'description',
+        );
+        shownDescriptions.add(description['value'] as String);
+        return {'name': '我内心的糟糕念头', 'author': '我的作者署名', 'description': ''};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: fixture.catalog, sources: fixture.sources),
+      );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('我内心的糟糕念头'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('编辑系列'));
+      await tester.pumpAndSettle();
+      expect(fixture.catalog.findSeries(seriesId)?.author, '我的作者署名');
+      expect(fixture.catalog.findSeries(seriesId)?.description, isNull);
+
+      fixture.model.store.applyMetadata(seriesId.value, {
+        'id': 240256,
+        'summary': 'Bangumi 的简介',
+      });
+      fixture.model.changed();
+      await tester.pumpAndSettle();
+      expect(find.text('作品简介'), findsOneWidget);
+      await tester.tap(find.byTooltip('编辑系列'));
+      await tester.pumpAndSettle();
+      expect(shownDescriptions, ['', 'Bangumi 的简介']);
+
+      // The second save explicitly cleared a previously nonempty description.
+      fixture.model.store.applyMetadata(seriesId.value, {
+        'id': 240256,
+        'summary': '更新后的简介',
+      });
+      expect(fixture.catalog.findSeries(seriesId)?.description, isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets('restores a matched summary hidden by a legacy blank field', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(960, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fixture = _DetailFixture(matched: false, description: '');
+    addTearDown(fixture.dispose);
+    fixture.db.execute(
+      "INSERT INTO series_field_locks VALUES ('detail','description')",
+    );
+    fixture.model.store.applyMetadata('detail', {
+      'id': 240256,
+      'summary': 'Bangumi 的简介',
+    });
+    await tester.pumpWidget(
+      ComicNotesApp(catalog: fixture.catalog, sources: fixture.sources),
+    );
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我内心的糟糕念头'));
+    await tester.pumpAndSettle();
+    expect(find.text('作品简介'), findsNothing);
+    await tester.tap(find.byTooltip('在线资料选项'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('使用 Bangumi 简介'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('作品简介'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bangumi 的简介'), findsOneWidget);
+
+    fixture.model.store.applyMetadata('detail', {
+      'id': 240256,
+      'summary': '更新后的简介',
+    });
+    expect(
+      fixture.catalog.findSeries(const SeriesId('detail'))?.description,
+      '更新后的简介',
+    );
+  });
+
   test(
     'rename and move persist without changing document progress or notes',
     () async {
@@ -1285,6 +1380,8 @@ class _DetailFixture {
     String coverPath = '',
     bool matched = true,
     bool hasProgress = true,
+    String? description =
+        '拥有健全感性的善良人市川京太郎，对位于食物链顶点的美少女山田杏奈意淫得不行了。通过观察发现山田意外的一面……\n\n奇迹会发生吗？就这样，京太郎的青春，正非常安静地开始变化。',
     WikipediaPublicationClient? wikipedia,
     MoegirlPublicationClient? moegirl,
   }) {
@@ -1294,8 +1391,7 @@ class _DetailFixture {
       title: '我内心的糟糕念头',
       author: '桜井のりお',
       originalTitle: '僕の心のヤバイやつ',
-      description:
-          '拥有健全感性的善良人市川京太郎，对位于食物链顶点的美少女山田杏奈意淫得不行了。通过观察发现山田意外的一面……\n\n奇迹会发生吗？就这样，京太郎的青春，正非常安静地开始变化。',
+      description: description,
       coverUri: coverPath.isEmpty ? null : Uri.file(coverPath),
     );
     for (var i = 1; i <= 3; i++) {

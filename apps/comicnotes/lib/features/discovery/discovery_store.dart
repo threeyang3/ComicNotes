@@ -242,6 +242,47 @@ class DiscoveryStore {
     onOrganizationChanged?.call();
   }
 
+  /// Restores the adopted Bangumi summary to a blank series description.
+  /// A nonempty local description is an override and stays in place.
+  bool restoreOnlineDescription(String series) {
+    final data = metadata(series);
+    if (data == null) return false;
+    final summary = data['summary'];
+    if (summary is! String || summary.trim().isEmpty) return false;
+    final row = db.select('SELECT description FROM series WHERE id=?', [
+      series,
+    ]).firstOrNull;
+    if (row == null ||
+        (row['description'] as String?)?.trim().isNotEmpty == true) {
+      return false;
+    }
+    db.execute('SAVEPOINT restore_online_description');
+    try {
+      db.execute('UPDATE series SET description=? WHERE id=?', [
+        summary,
+        series,
+      ]);
+      db.execute(
+        "DELETE FROM series_field_locks WHERE series_id=? AND field='description'",
+        [series],
+      );
+      db.execute('UPDATE series_metadata SET data=? WHERE series_id=?', [
+        jsonEncode({
+          ...data,
+          'applied': {...?data['applied'] as Map?, 'description': summary},
+        }),
+        series,
+      ]);
+      db.execute('RELEASE restore_online_description');
+    } catch (_) {
+      db.execute('ROLLBACK TO restore_online_description');
+      db.execute('RELEASE restore_online_description');
+      rethrow;
+    }
+    onOrganizationChanged?.call();
+    return true;
+  }
+
   /// Unlinks adopted Bangumi data. The user's bibliographic overrides and
   /// field locks continue to belong to the series.
   void removeMetadata(String series) {

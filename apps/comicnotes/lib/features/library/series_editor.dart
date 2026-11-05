@@ -27,6 +27,14 @@ Future<bool> editSeries(
       : selectedCover == 'online'
       ? onlineCover
       : seriesCoverUri(selectedCover);
+  String? editedDescription(String? input) {
+    final text = input?.trim() ?? '';
+    if (text == (series.description?.trim() ?? '')) {
+      return catalog.findSeries(series.id)?.description;
+    }
+    return text.isEmpty ? null : text;
+  }
+
   if (CNNativeForms.available) {
     final values = await CNNativeForms.show(
       title: '编辑系列',
@@ -67,7 +75,7 @@ Future<bool> editSeries(
         id: series.id,
         title: values['name'] as String,
         author: values['author'] as String?,
-        description: values['description'] as String?,
+        description: editedDescription(values['description'] as String?),
         sortTitle: series.sortTitle,
         originalTitle: series.originalTitle,
         coverUri: coverUri(),
@@ -150,9 +158,7 @@ Future<bool> editSeries(
                 id: series.id,
                 title: name.text.trim(),
                 author: author.text.trim().isEmpty ? null : author.text.trim(),
-                description: description.text.trim().isEmpty
-                    ? null
-                    : description.text.trim(),
+                description: editedDescription(description.text),
                 sortTitle: series.sortTitle,
                 originalTitle: series.originalTitle,
                 coverUri: coverUri(),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import '../settings/app_preferences.dart';
 import 'bangumi_collection_panel.dart';
@@ -64,6 +65,16 @@ class SeriesMetadataPanel extends StatelessWidget {
     listenable: Listenable.merge([model, model.bangumiAccount, appPreferences]),
     builder: (context, _) {
       final data = model.store.metadata(seriesId);
+      final onlineDescription = data?['summary'];
+      final canRestoreDescription =
+          onlineDescription is String &&
+          onlineDescription.trim().isNotEmpty &&
+          model.catalog
+                  .findSeries(SeriesId(seriesId))
+                  ?.description
+                  ?.trim()
+                  .isNotEmpty !=
+              true;
       final dark = Theme.of(context).brightness == Brightness.dark;
       final palette = CNPalette.of(context);
       final gold = dark ? const Color(0xFFF1C46D) : const Color(0xFF996700);
@@ -182,18 +193,24 @@ class SeriesMetadataPanel extends StatelessWidget {
                       size: 17,
                       color: palette.textSecondary,
                     ),
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(
                         height: 30,
                         value: 'match',
                         child: Text('重新匹配'),
                       ),
-                      PopupMenuItem(
+                      const PopupMenuItem(
                         height: 30,
                         value: 'refresh',
                         child: Text('刷新在线资料'),
                       ),
-                      PopupMenuItem(
+                      if (canRestoreDescription)
+                        const PopupMenuItem(
+                          height: 30,
+                          value: 'restoreDescription',
+                          child: Text('使用 Bangumi 简介'),
+                        ),
+                      const PopupMenuItem(
                         height: 30,
                         value: 'unlink',
                         child: Text('解除关联…'),
@@ -202,6 +219,9 @@ class SeriesMetadataPanel extends StatelessWidget {
                     onSelected: (action) {
                       if (action == 'match') match(context);
                       if (action == 'refresh') model.refreshMetadata(seriesId);
+                      if (action == 'restoreDescription') {
+                        model.restoreOnlineDescription(seriesId);
+                      }
                       if (action == 'unlink') _unlink(context);
                     },
                   ),
