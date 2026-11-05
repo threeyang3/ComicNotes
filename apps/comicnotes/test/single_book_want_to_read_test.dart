@@ -1,4 +1,6 @@
+import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/single_book_view.dart';
+import 'package:comicnotes/features/library/volume_display_name.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -7,6 +9,48 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('single-book table previews a selection before opening it', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final entries = _entries();
+    final reads = <DocumentId>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleBookView(
+            entries: entries,
+            listView: true,
+            coverWidth: 160,
+            onRead: (entry) => reads.add(entry.document.id),
+            onShelves: (_) {},
+            onDetails: (_) {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('进度'), findsOneWidget);
+    expect(find.byType(ComicCover), findsNothing);
+
+    Finder rowTitle(LibraryEntry entry) =>
+        find.text(volumeDisplayName(entry, includeSeries: true)).first;
+    await tester.tap(rowTitle(entries.first));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(reads, isEmpty);
+    expect(
+      tester.widget<ComicCover>(find.byType(ComicCover)).document.id,
+      entries.first.document.id,
+    );
+
+    final next = tester.getCenter(rowTitle(entries.last));
+    await tester.tapAt(next);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(next);
+    await tester.pumpAndSettle();
+    expect(reads, [entries.last.document.id]);
+  });
+
   for (final listView in [false, true]) {
     testWidgets(
       'single-book wishlist applies to the series and keeps other actions (list=$listView)',

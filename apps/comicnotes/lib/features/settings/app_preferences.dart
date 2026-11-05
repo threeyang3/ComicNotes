@@ -1,9 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:flutter/material.dart';
 
 enum AppStartupPage { home, library, search, notes }
+
+typedef LibraryColumnStyle = ({String? title, String? template});
 
 enum CommunityTagVisibility {
   automatic,
@@ -22,11 +25,19 @@ class AppPreferences {
     this.theme = ThemeMode.system,
     this.startupPage = AppStartupPage.home,
     this.communityTagVisibility = CommunityTagVisibility.automatic,
+    this.visibleSeriesColumns,
+    this.visibleSingleBookColumns,
+    this.seriesColumnStyles = const {},
+    this.singleBookColumnStyles = const {},
   });
 
   final ThemeMode theme;
   final AppStartupPage startupPage;
   final CommunityTagVisibility communityTagVisibility;
+  final Set<String>? visibleSeriesColumns;
+  final Set<String>? visibleSingleBookColumns;
+  final Map<String, LibraryColumnStyle> seriesColumnStyles;
+  final Map<String, LibraryColumnStyle> singleBookColumnStyles;
 
   AppPreferences copyWith({
     ThemeMode? theme,
@@ -37,6 +48,28 @@ class AppPreferences {
     startupPage: startupPage ?? this.startupPage,
     communityTagVisibility:
         communityTagVisibility ?? this.communityTagVisibility,
+    visibleSeriesColumns: visibleSeriesColumns,
+    visibleSingleBookColumns: visibleSingleBookColumns,
+    seriesColumnStyles: seriesColumnStyles,
+    singleBookColumnStyles: singleBookColumnStyles,
+  );
+
+  AppPreferences _withLibraryColumns(
+    bool singleBooks,
+    Set<String>? columns,
+    Map<String, LibraryColumnStyle>? styles,
+  ) => AppPreferences(
+    theme: theme,
+    startupPage: startupPage,
+    communityTagVisibility: communityTagVisibility,
+    visibleSeriesColumns: singleBooks ? visibleSeriesColumns : columns,
+    visibleSingleBookColumns: singleBooks ? columns : visibleSingleBookColumns,
+    seriesColumnStyles: singleBooks
+        ? seriesColumnStyles
+        : styles ?? seriesColumnStyles,
+    singleBookColumnStyles: singleBooks
+        ? styles ?? singleBookColumnStyles
+        : singleBookColumnStyles,
   );
 
   factory AppPreferences.fromJson(Map<String, dynamic> json) => AppPreferences(
@@ -57,12 +90,71 @@ class AppPreferences {
         (json['showCommunityTagsWithPersonal'] == true
             ? CommunityTagVisibility.alwaysShow
             : CommunityTagVisibility.automatic),
+    visibleSeriesColumns: _readVisibleColumns(json['visibleSeriesColumns']),
+    visibleSingleBookColumns: _readVisibleColumns(
+      json['visibleSingleBookColumns'],
+    ),
+    seriesColumnStyles: _readColumnStyles(json['seriesColumnStyles']),
+    singleBookColumnStyles: _readColumnStyles(json['singleBookColumnStyles']),
   );
+
+  static Set<String>? _readVisibleColumns(Object? value) =>
+      value is List && value.every((id) => id is String && id.isNotEmpty)
+      ? Set.unmodifiable(value.cast<String>())
+      : null;
+
+  static Map<String, LibraryColumnStyle> _readColumnStyles(Object? value) {
+    if (value is! Map) return const {};
+    return _normalizeColumnStyles({
+      for (final entry in value.entries)
+        if (entry.key is String && entry.value is Map)
+          entry.key as String: (
+            title: _readColumnText(entry.value['title']),
+            template: _readColumnText(entry.value['template']),
+          ),
+    });
+  }
+
+  static String? _readColumnText(Object? value) {
+    if (value is! String) return null;
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  static Map<String, LibraryColumnStyle> _normalizeColumnStyles(
+    Map<String, LibraryColumnStyle> styles,
+  ) {
+    final normalized = <String, LibraryColumnStyle>{};
+    for (final MapEntry(key: id, value: style) in styles.entries) {
+      if (id.trim().isEmpty) continue;
+      final title = _readColumnText(style.title);
+      final template = _readColumnText(style.template);
+      if (title != null || template != null) {
+        normalized[id] = (title: title, template: template);
+      }
+    }
+    return Map.unmodifiable(normalized);
+  }
+
+  static Map<String, Object> _encodeColumnStyles(
+    Map<String, LibraryColumnStyle> styles,
+  ) => {
+    for (final MapEntry(key: id, value: style) in styles.entries)
+      id: {'title': ?style.title, 'template': ?style.template},
+  };
 
   Map<String, Object> toJson() => {
     'theme': theme.name,
     'startupPage': startupPage.name,
     'communityTagVisibility': communityTagVisibility.name,
+    if (visibleSeriesColumns case final columns?)
+      'visibleSeriesColumns': columns.toList()..sort(),
+    if (visibleSingleBookColumns case final columns?)
+      'visibleSingleBookColumns': columns.toList()..sort(),
+    if (seriesColumnStyles.isNotEmpty)
+      'seriesColumnStyles': _encodeColumnStyles(seriesColumnStyles),
+    if (singleBookColumnStyles.isNotEmpty)
+      'singleBookColumnStyles': _encodeColumnStyles(singleBookColumnStyles),
   };
 }
 
@@ -94,11 +186,29 @@ class AppPreferencesStore extends ChangeNotifier {
       _save(_value.copyWith(startupPage: value));
   void setCommunityTagVisibility(CommunityTagVisibility value) =>
       _save(_value.copyWith(communityTagVisibility: value));
+  void setVisibleLibraryColumns({
+    required bool singleBooks,
+    required Set<String>? columns,
+    Map<String, LibraryColumnStyle>? styles,
+  }) => _save(
+    _value._withLibraryColumns(
+      singleBooks,
+      columns == null ? null : Set.unmodifiable(columns),
+      styles == null ? null : AppPreferences._normalizeColumnStyles(styles),
+    ),
+  );
 
   void _save(AppPreferences next) {
     if (next.theme == _value.theme &&
         next.startupPage == _value.startupPage &&
-        next.communityTagVisibility == _value.communityTagVisibility) {
+        next.communityTagVisibility == _value.communityTagVisibility &&
+        setEquals(next.visibleSeriesColumns, _value.visibleSeriesColumns) &&
+        setEquals(
+          next.visibleSingleBookColumns,
+          _value.visibleSingleBookColumns,
+        ) &&
+        mapEquals(next.seriesColumnStyles, _value.seriesColumnStyles) &&
+        mapEquals(next.singleBookColumnStyles, _value.singleBookColumnStyles)) {
       return;
     }
     if (file case final target?) {

@@ -7,6 +7,7 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes/features/backup/library_backup.dart';
+import 'package:comicnotes/features/library/series_related_links_store.dart';
 import 'package:crypto/crypto.dart';
 
 import 'fixtures/library_backup_v7.dart';
@@ -199,21 +200,30 @@ void main() {
   test(
     'WAL snapshot and files restore on next start; pre-restore data is retained',
     () async {
+      const seriesId = SeriesId('wanted-series');
+      final links = SeriesRelatedLinksStore(database);
+      final bookmark = links.add(
+        seriesId,
+        url: 'https://example.invalid/book?edition=tw#volume',
+        label: '台版',
+      );
+      Directory('${data.path}/series-link-icons').createSync();
+      File(
+        '${data.path}/series-link-icons/replaceable.png',
+      ).writeAsStringSync('cached icon');
       final backup = await service.create(destination.path);
       final copied = sqlite3.open('$backup/comicnotes.sqlite');
       expect(
         copied.select('SELECT value FROM backup_probe').single['value'],
         'before',
       );
-      expect(SqliteLibraryCatalog(copied).wantToReadSeriesIds, {
-        const SeriesId('wanted-series'),
-      });
+      expect(SqliteLibraryCatalog(copied).wantToReadSeriesIds, {seriesId});
       copied.dispose();
+      expect(Directory('$backup/series-link-icons').existsSync(), isFalse);
       await service.prepareRestore(backup);
       database.execute("UPDATE backup_probe SET value='after'");
-      SqliteLibraryCatalog(
-        database,
-      ).setWantToRead(const SeriesId('wanted-series'), false);
+      SqliteLibraryCatalog(database).setWantToRead(seriesId, false);
+      links.remove(seriesId, bookmark.id);
       SqliteAnnotationStore(database).delete('backup-note');
       File(
         '${data.path}/documents/book.cbz',
@@ -233,9 +243,13 @@ void main() {
         database.select('SELECT value FROM backup_probe').single['value'],
         'before',
       );
-      expect(SqliteLibraryCatalog(database).wantToReadSeriesIds, {
-        const SeriesId('wanted-series'),
-      });
+      expect(SqliteLibraryCatalog(database).wantToReadSeriesIds, {seriesId});
+      final restoredLink = SeriesRelatedLinksStore(
+        database,
+      ).linksFor(seriesId).single;
+      expect(restoredLink.id, bookmark.id);
+      expect(restoredLink.url, bookmark.url);
+      expect(restoredLink.label, bookmark.label);
       expect(
         File('${data.path}/documents/book.cbz').readAsStringSync(),
         'comic data',

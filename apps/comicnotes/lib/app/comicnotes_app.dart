@@ -45,6 +45,7 @@ class ComicNotesApp extends StatefulWidget {
     this.readingProgressSync,
     this.baiduImportUpload,
     this.nutstoreSync,
+    this.buildSeriesRelatedLinks,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
   final AccountModel? accounts;
@@ -67,6 +68,7 @@ class ComicNotesApp extends StatefulWidget {
   final ReadingProgressSyncController? readingProgressSync;
   final BaiduImportUploadController? baiduImportUpload;
   final NutstoreSyncController? nutstoreSync;
+  final Widget Function(SeriesId)? buildSeriesRelatedLinks;
 
   @override
   State<ComicNotesApp> createState() => _ComicNotesAppState();
@@ -180,6 +182,7 @@ class _ComicNotesAppState extends State<ComicNotesApp> {
           readingProgressSync: widget.readingProgressSync,
           baiduImportUpload: widget.baiduImportUpload,
           nutstoreSync: widget.nutstoreSync,
+          buildSeriesRelatedLinks: widget.buildSeriesRelatedLinks,
         ),
       ),
     ),

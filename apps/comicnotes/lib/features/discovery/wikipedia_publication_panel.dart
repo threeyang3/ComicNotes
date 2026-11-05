@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,37 +18,94 @@ Future<void> showSeriesPublicationReferenceDialog(
   context: context,
   builder: (context) {
     final service = model.wikipedia;
+    final palette = CNPalette.of(context);
+    final type = Theme.of(context).textTheme;
     return AlertDialog(
-      title: const Text('出版参考'),
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: CNSpace.lg,
+        vertical: CNSpace.md,
+      ),
+      titlePadding: const EdgeInsets.fromLTRB(
+        CNSpace.lg,
+        CNSpace.lg,
+        CNSpace.lg,
+        CNSpace.sm,
+      ),
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('出版参考'),
+          const SizedBox(height: CNSpace.xxs),
+          Text(
+            '日文原版漫画正篇普通单行本',
+            style: type.bodyMedium?.copyWith(color: palette.textSecondary),
+          ),
+        ],
+      ),
       scrollable: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: CNSpace.lg),
       content: SizedBox(
-        width: 480,
+        width: 410,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('日文原版漫画正篇普通单行本'),
-            if (service != null) ...[
-              const SizedBox(height: 8),
+            if (service != null)
               _PublicationSourcePanel(
                 service: service,
                 seriesId: seriesId,
                 onChanged: model.changed,
               ),
-              _MoegirlPublicationLink(
-                model: model,
-                service: service,
-                seriesId: seriesId,
-              ),
-            ],
-            if (model.store.metadataRecord(seriesId) != null) ...[
-              const Divider(),
-              SeriesPublicationReferenceDetails(
-                model: model,
-                seriesId: seriesId,
-              ),
-            ],
+            ListenableBuilder(
+              listenable: model,
+              builder: (context, _) {
+                final hasBangumi = model.store.metadataRecord(seriesId) != null;
+                final hasMoegirl =
+                    service != null &&
+                    (service.reference(seriesId)?.page.source !=
+                            PublicationSource.moegirl ||
+                        service.moegirlLink(seriesId) != null);
+                if (!hasBangumi && !hasMoegirl) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(top: CNSpace.sm),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '补充资料',
+                        style: type.labelLarge?.copyWith(
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                      if (hasMoegirl)
+                        _MoegirlPublicationLink(
+                          model: model,
+                          service: service,
+                          seriesId: seriesId,
+                        ),
+                      if (hasBangumi)
+                        Padding(
+                          padding: EdgeInsets.only(
+                            top: hasMoegirl ? CNSpace.xxs : CNSpace.xs,
+                          ),
+                          child: SeriesPublicationReferenceDetails(
+                            model: model,
+                            seriesId: seriesId,
+                          ),
+                        ),
+                    ],
+                  ),
+                );
+              },
+            ),
           ],
         ),
+      ),
+      actionsPadding: const EdgeInsets.fromLTRB(
+        CNSpace.lg,
+        CNSpace.xxs,
+        CNSpace.lg,
+        CNSpace.sm,
       ),
       actions: [
         TextButton(
@@ -264,63 +322,107 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
     final legacy = widget.service.legacyReference(widget.seriesId);
     final correction = widget.service.pendingCorrection(widget.seriesId);
     final count = widget.service.publicationVolumeCount(widget.seriesId);
+    final palette = CNPalette.of(context);
+    final type = Theme.of(context).textTheme;
+    final refresh = _refresh == null ? _refreshReference : _cancelRefresh;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (reference == null)
-          TextButton(
-            onPressed: _dialogOpen ? null : () => _associate(null),
-            child: const Text('关联出版来源…'),
-          )
-        else ...[
-          Text('当前来源：${reference.page.source.label}'),
-          Text(reference.page.title),
-          if (count != null) Text('已发行记录：$count 卷'),
-          _SavedPublicationEvidence(reference: reference),
-          if (correction != null)
-            TextButton(
-              onPressed: _dialogOpen || _refresh != null
-                  ? null
-                  : () => _reviewCorrection(reference, correction),
-              child: Text(
-                '核对待确认差异：${_volumeLabel(reference)} → ${_volumeLabel(correction)}',
-              ),
-            ),
-          Wrap(
-            spacing: 6,
-            children: [
-              TextButton(
-                onPressed: _dialogOpen
-                    ? null
-                    : _refresh == null
-                    ? _refreshReference
-                    : _cancelRefresh,
-                child: Text(_refresh == null ? '手动刷新' : '取消刷新'),
-              ),
-              TextButton(
-                onPressed: _dialogOpen || _refresh != null
-                    ? null
-                    : () => _associate(reference),
-                child: const Text('重新确认…'),
-              ),
-              TextButton(
-                onPressed: _dialogOpen
-                    ? null
-                    : () => _associate(reference, chooseSource: true),
-                child: const Text('改选来源…'),
-              ),
-              TextButton(
-                onPressed: _dialogOpen ? null : _unlink,
-                child: const Text('解除关联…'),
-              ),
-            ],
+        Material(
+          color: palette.surfaceElevated,
+          shape: RoundedRectangleBorder(
+            side: BorderSide(color: palette.separator),
+            borderRadius: CNRadius.control,
           ),
-          if (_refresh != null) const LinearProgressIndicator(minHeight: 2),
-        ],
+          child: Padding(
+            padding: const EdgeInsets.all(CNSpace.sm),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (reference == null)
+                  SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: CNSpace.sm,
+                      runSpacing: CNSpace.xs,
+                      children: [
+                        Text('尚未关联出版来源', style: type.titleMedium),
+                        FilledButton.icon(
+                          onPressed: _dialogOpen
+                              ? null
+                              : () => _associate(null),
+                          icon: const Icon(Icons.add_link_rounded, size: 17),
+                          label: const Text('关联出版来源…'),
+                        ),
+                      ],
+                    ),
+                  )
+                else ...[
+                  Text(
+                    '当前来源：${reference.page.source.label}',
+                    style: type.labelLarge?.copyWith(
+                      color: palette.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: CNSpace.xxs),
+                  Text(reference.page.title, style: type.titleMedium),
+                  if (count != null) Text('已发行记录：$count 卷'),
+                  const SizedBox(height: CNSpace.xs),
+                  Wrap(
+                    spacing: CNSpace.xxs,
+                    runSpacing: CNSpace.xxs,
+                    children: [
+                      FilledButton(
+                        onPressed: _dialogOpen ? null : refresh,
+                        child: Text(_refresh == null ? '手动刷新' : '取消刷新'),
+                      ),
+                      TextButton(
+                        onPressed: _dialogOpen || _refresh != null
+                            ? null
+                            : () => _associate(reference),
+                        child: const Text('重新确认…'),
+                      ),
+                      TextButton(
+                        onPressed: _dialogOpen
+                            ? null
+                            : () => _associate(reference, chooseSource: true),
+                        child: const Text('改选来源…'),
+                      ),
+                      TextButton(
+                        onPressed: _dialogOpen ? null : _unlink,
+                        child: const Text('解除关联…'),
+                      ),
+                    ],
+                  ),
+                  if (_refresh != null) ...[
+                    const SizedBox(height: CNSpace.xs),
+                    const LinearProgressIndicator(minHeight: 2),
+                  ],
+                  if (correction != null)
+                    TextButton(
+                      onPressed: _dialogOpen || _refresh != null
+                          ? null
+                          : () => _reviewCorrection(reference, correction),
+                      child: Text(
+                        '核对待确认差异：${_volumeLabel(reference)} → ${_volumeLabel(correction)}',
+                      ),
+                    ),
+                  const SizedBox(height: CNSpace.xs),
+                  _SavedPublicationEvidence(reference: reference),
+                ],
+              ],
+            ),
+          ),
+        ),
         if (_message case final message?)
-          Text(
-            message,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          Padding(
+            padding: const EdgeInsets.only(top: CNSpace.xs),
+            child: Text(
+              message,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
           ),
         if (legacy != null)
           ExpansionTile(
@@ -440,45 +542,43 @@ class _MoegirlPublicationLink extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: model,
-    builder: (context, _) {
-      final link = service.moegirlLink(seriesId);
-      final moegirlSelected =
-          service.reference(seriesId)?.page.source == PublicationSource.moegirl;
-      if (moegirlSelected && link == null) return const SizedBox.shrink();
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Divider(),
-          if (link != null)
-            Text(moegirlSelected ? '萌娘百科补充链接 · 仅原文' : '萌娘百科 · 仅原文'),
-          Wrap(
-            spacing: 6,
-            children: [
-              if (link != null)
-                TextButton(
-                  onPressed: () => _openPublicationSource(context, link),
-                  child: Text(moegirlSelected ? '查看补充链接' : '查看萌娘百科原文'),
-                ),
-              TextButton(
-                onPressed: () => _edit(context, link),
-                child: Text(link == null ? '添加萌娘百科原文链接…' : '编辑萌娘百科链接…'),
-              ),
-              if (link != null)
-                TextButton(
-                  onPressed: () {
-                    service.setMoegirlLink(seriesId, null);
-                    model.changed();
-                  },
-                  child: const Text('解除萌娘百科关联'),
-                ),
-            ],
+  Widget build(BuildContext context) {
+    final link = service.moegirlLink(seriesId);
+    final moegirlSelected =
+        service.reference(seriesId)?.page.source == PublicationSource.moegirl;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (link != null)
+          Padding(
+            padding: const EdgeInsets.only(top: CNSpace.xs),
+            child: Text(moegirlSelected ? '萌娘百科补充链接 · 仅原文' : '萌娘百科 · 仅原文'),
           ),
-        ],
-      );
-    },
-  );
+        Wrap(
+          spacing: CNSpace.xxs,
+          children: [
+            if (link != null)
+              TextButton(
+                onPressed: () => _openPublicationSource(context, link),
+                child: Text(moegirlSelected ? '查看补充链接' : '查看萌娘百科原文'),
+              ),
+            TextButton(
+              onPressed: () => _edit(context, link),
+              child: Text(link == null ? '添加萌娘百科原文链接…' : '编辑萌娘百科链接…'),
+            ),
+            if (link != null)
+              TextButton(
+                onPressed: () {
+                  service.setMoegirlLink(seriesId, null);
+                  model.changed();
+                },
+                child: const Text('解除萌娘百科关联'),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
 }
 
 typedef _Selection = ({

@@ -1,8 +1,13 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
+
 import 'package:archive/archive.dart';
 import 'package:comicnotes/features/covers/cover_cache.dart';
 import 'package:comicnotes/features/covers/comic_cover.dart';
+import 'package:comicnotes/features/covers/landscape_cover_matte.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
@@ -70,6 +75,7 @@ void main() {
                         title: '测试封面',
                         cache: covers,
                         seriesCover: seriesCover ? file.uri : null,
+                        centerLandscapeInFrame: true,
                       ),
                     ),
                   ),
@@ -84,16 +90,241 @@ void main() {
             );
           });
           await tester.pumpAndSettle();
-          final image = tester
-              .renderObject<RenderImage>(find.byType(RawImage))
-              .image!;
+          final renderImage = tester.renderObject<RenderImage>(
+            find.byType(RawImage),
+          );
+          final image = renderImage.image!;
           expect(image.width, (width * 2).round());
           expect(
             image.height,
             seriesCover ? (width * 3).round() : (width * 2).round(),
           );
+          expect(renderImage.fit, seriesCover ? BoxFit.cover : BoxFit.contain);
+          expect(
+            renderImage.alignment,
+            seriesCover ? Alignment.center : Alignment.bottomCenter,
+          );
           expect(tester.takeException(), isNull);
         }
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
+  testWidgets('switching documents clears the previous cover while loading', (
+    tester,
+  ) async {
+    final next = Document(
+      id: const DocumentId('next'),
+      format: DocumentFormat.cbz,
+      pageCount: 2,
+    );
+    late Completer<void> allowNext;
+    late CoverCache covers;
+    await tester.runAsync(() async {
+      allowNext = Completer<void>();
+      covers = CoverCache(
+        directory: '${root.path}/covers',
+        openDocument: (id) async {
+          if (id == next.id) await allowNext.future;
+          return open(id);
+        },
+      );
+      addTearDown(covers.dispose);
+      expect(await covers.load(record), isNotNull);
+    });
+
+    Widget preview(Document document) => MaterialApp(
+      home: Center(
+        child: SizedBox(
+          width: 100,
+          height: 150,
+          child: ComicCover(
+            document: document,
+            title: document.id.value,
+            cache: covers,
+            centerInFrame: true,
+          ),
+        ),
+      ),
+    );
+
+    await tester.runAsync(() async {
+      await tester.pumpWidget(preview(record));
+      await tester.pump();
+      final image = find.byType(Image);
+      await precacheImage(
+        tester.widget<Image>(image).image,
+        tester.element(image),
+      );
+    });
+    await tester.pumpAndSettle();
+    expect(
+      tester.renderObject<RenderImage>(find.byType(RawImage)).image,
+      isNotNull,
+    );
+
+    await tester.runAsync(() async {
+      try {
+        await tester.pumpWidget(preview(next));
+        expect(find.byType(Image), findsNothing);
+        expect(find.byType(CNPosterPlaceholder), findsOneWidget);
+      } finally {
+        allowNext.complete();
+        expect(await covers.load(next), isNotNull);
+      }
+    });
+    await tester.pump();
+    expect(find.byType(Image), findsOneWidget);
+  });
+
+  for (final customCover in [true, false]) {
+    testWidgets(
+      'landscape matte extends each edge without tinting the cover (custom=$customCover)',
+      (tester) async {
+        const frameKey = ValueKey('landscape frame');
+        late CoverCache covers;
+        late File file;
+        await tester.runAsync(() async {
+          covers = cache();
+          addTearDown(covers.dispose);
+          final cover = img.Image(width: 320, height: 160);
+          img.fill(cover, color: img.ColorRgb8(0, 255, 0));
+          img.fillRect(
+            cover,
+            x1: 0,
+            y1: 0,
+            x2: 319,
+            y2: 39,
+            color: img.ColorRgb8(255, 0, 0),
+          );
+          img.fillRect(
+            cover,
+            x1: 0,
+            y1: 120,
+            x2: 319,
+            y2: 159,
+            color: img.ColorRgb8(0, 0, 255),
+          );
+          final bytes = img.encodePng(cover);
+          if (customCover) {
+            file = await File('${root.path}/landscape.png').writeAsBytes(bytes);
+          } else {
+            final archive = Archive()
+              ..addFile(ArchiveFile.bytes('cover.png', bytes));
+            await source.writeAsBytes(ZipEncoder().encode(archive));
+            file = (await covers.load(record))!;
+          }
+        });
+
+        for (final (theme, width) in [
+          (CNTheme.light(), 120.0),
+          (CNTheme.dark(), 80.0),
+        ]) {
+          final slot = Size(width, width * 1.5);
+          await tester.runAsync(() async {
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: theme,
+                home: Scaffold(
+                  body: Center(
+                    child: SizedBox.fromSize(
+                      size: slot,
+                      child: RepaintBoundary(
+                        key: frameKey,
+                        child: ComicCover(
+                          document: record,
+                          title: '横向封面',
+                          cache: covers,
+                          seriesCover: customCover ? file.uri : null,
+                          centerLandscapeInFrame: true,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+            await tester.pump();
+            final image = find.byType(Image);
+            await precacheImage(
+              tester.widget<Image>(image).image,
+              tester.element(image),
+            );
+          });
+          await tester.pumpAndSettle();
+
+          final rawImage = find.byType(RawImage);
+          final artwork = tester.renderObject<RenderImage>(rawImage);
+          final decoded = artwork.image!;
+          final source = Size(
+            decoded.width.toDouble(),
+            decoded.height.toDouble(),
+          );
+          expect(artwork.size, slot);
+          final fit = applyBoxFit(artwork.fit!, source, slot);
+          expect(fit.source, source);
+          expect(fit.destination, Size(width, width / 2));
+          expect(artwork.alignment, Alignment.center);
+
+          final matte = find.descendant(
+            of: find.byKey(frameKey),
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is CustomPaint &&
+                  widget.painter is LandscapeCoverMatte,
+            ),
+          );
+          await tester.runAsync(() async {
+            // Color readback completes asynchronously after the cover decodes.
+            for (
+              var tries = 0;
+              tries < 100 && matte.evaluate().isEmpty;
+              tries++
+            ) {
+              await Future<void>.delayed(const Duration(milliseconds: 10));
+              await tester.pump();
+            }
+            expect(matte, findsOneWidget);
+            final boundary = tester.renderObject<RenderRepaintBoundary>(
+              find.byKey(frameKey),
+            );
+            final frame = await boundary.toImage();
+            try {
+              final pixels = (await frame.toByteData(
+                format: ui.ImageByteFormat.rawRgba,
+              ))!;
+              final centerX = frame.width ~/ 2;
+              Color pixelAt(int y) {
+                final index = (y * frame.width + centerX) * 4;
+                return Color.fromARGB(
+                  pixels.getUint8(index + 3),
+                  pixels.getUint8(index),
+                  pixels.getUint8(index + 1),
+                  pixels.getUint8(index + 2),
+                );
+              }
+
+              final bandHeight = (width / 2).round();
+              final topNear = pixelAt(bandHeight - 3);
+              final bottomNear = pixelAt(frame.height - bandHeight + 2);
+              final topFar = pixelAt(2);
+              final bottomFar = pixelAt(frame.height - 3);
+              expect(topNear.r - topNear.b, greaterThan(.1));
+              expect(bottomNear.b - bottomNear.r, greaterThan(.1));
+              expect(topFar.r - topFar.b, lessThan(topNear.r - topNear.b));
+              expect(
+                bottomFar.b - bottomFar.r,
+                lessThan(bottomNear.b - bottomNear.r),
+              );
+              expect(pixelAt(frame.height ~/ 2), const Color(0xff00ff00));
+            } finally {
+              frame.dispose();
+            }
+          });
+        }
+
+        expect(opens, customCover ? 0 : 1);
         await tester.pumpWidget(const SizedBox());
       },
     );

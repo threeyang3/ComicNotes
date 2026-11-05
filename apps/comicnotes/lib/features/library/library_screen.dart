@@ -18,6 +18,9 @@ import 'series_cover.dart';
 import 'resizable_sidebar.dart';
 import 'genre_tags_page.dart';
 import 'library_storage.dart';
+import 'library_column_settings_dialog.dart';
+import 'library_columns.dart';
+import 'library_table.dart';
 import 'library_home.dart';
 import 'local_import_removal.dart';
 import '../settings/app_preferences.dart';
@@ -91,6 +94,7 @@ class LibraryScreen extends StatefulWidget {
     this.readingProgressSync,
     this.baiduImportUpload,
     this.nutstoreSync,
+    this.buildSeriesRelatedLinks,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
   final VoidCallback? onAccounts;
@@ -112,6 +116,7 @@ class LibraryScreen extends StatefulWidget {
   final OfflineCoordinator? offline;
   final DownloadQueue? downloadQueue;
   final RemotePreparationController? preparations;
+  final Widget Function(SeriesId)? buildSeriesRelatedLinks;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -793,6 +798,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               coverWidth: _coverWidth,
                               onToggleView: () =>
                                   setState(() => _listView = !_listView),
+                              onChooseColumns: _chooseListColumns,
                               onSort: (value) => setState(() => _sort = value),
                               onCoverWidth: (value) =>
                                   setState(() => _coverWidth = value),
@@ -842,6 +848,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                           : null,
                                       entries: entries,
                                       listView: _listView,
+                                      visibleColumns: _appPreferences
+                                          .value
+                                          .visibleSingleBookColumns,
+                                      columnStyles: _appPreferences
+                                          .value
+                                          .singleBookColumnStyles,
                                       coverWidth: _coverWidth,
                                       covers: _covers,
                                       fileAvailability: _fileAvailability,
@@ -859,6 +871,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                       onToggleWantToRead: (summary) =>
                                           _toggleWantToRead(summary.series.id),
                                       series: visibleSeries,
+                                      visibleColumns: _appPreferences
+                                          .value
+                                          .visibleSeriesColumns,
+                                      columnStyles: _appPreferences
+                                          .value
+                                          .seriesColumnStyles,
+                                      availableLocal: storage.availableLocal,
+                                      tagsBySeries: tagsBySeries,
                                       covers: _covers,
                                       onOpen: _showSeries,
                                       onRead: (summary) => _openEntry(
@@ -897,6 +917,32 @@ class _LibraryScreenState extends State<LibraryScreen> {
       setState(() {});
     } catch (_) {
       _showMessage('欲读清单未能更新，请重试。');
+    }
+  }
+
+  Future<void> _chooseListColumns() async {
+    final singleBooks = _singleBooks;
+    final preferences = _appPreferences.value;
+    final result = await showLibraryColumnSettings(
+      context,
+      singleBooks: singleBooks,
+      initialColumns: singleBooks
+          ? preferences.visibleSingleBookColumns
+          : preferences.visibleSeriesColumns,
+      initialStyles: singleBooks
+          ? preferences.singleBookColumnStyles
+          : preferences.seriesColumnStyles,
+    );
+    if (!mounted || result == null) return;
+    try {
+      _appPreferences.setVisibleLibraryColumns(
+        singleBooks: singleBooks,
+        columns: result.columns,
+        styles: result.styles,
+      );
+      setState(() {});
+    } catch (_) {
+      _showMessage('栏目设置未能保存，请重试。');
     }
   }
 
@@ -1084,6 +1130,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ? _permanentlyDelete
                   : null,
               discovery: widget.sources?.discovery,
+              relatedLinks: widget.buildSeriesRelatedLinks?.call(
+                summary.series.id,
+              ),
               appPreferences: _appPreferences,
               sort: _volumeSort,
               onSort: (value) => refresh(() => _volumeSort = value),
@@ -1901,6 +1950,7 @@ class _LibraryHeader extends StatelessWidget {
     required this.sort,
     required this.coverWidth,
     required this.onToggleView,
+    required this.onChooseColumns,
     required this.singleBooks,
     required this.onToggleUnit,
     required this.onBatch,
@@ -1921,12 +1971,15 @@ class _LibraryHeader extends StatelessWidget {
   final _LibrarySort sort;
   final double coverWidth;
   final VoidCallback onToggleView, onAdd, onImport;
+  final VoidCallback onChooseColumns;
   final ValueChanged<_LibrarySort> onSort;
   final ValueChanged<double> onCoverWidth;
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(32, 24, 24, 20),
+    padding: listView
+        ? const EdgeInsets.fromLTRB(24, 16, 24, 10)
+        : const EdgeInsets.fromLTRB(32, 24, 24, 20),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1970,6 +2023,7 @@ class _LibraryHeader extends StatelessWidget {
                     icon: const Icon(CupertinoIcons.ellipsis),
                     onSelected: (value) {
                       if (value == 'view') onToggleView();
+                      if (value == 'columns') onChooseColumns();
                       if (value == 'unit') onToggleUnit();
                       if (value == 'add') onAdd();
                       if (value.startsWith('sort:')) {
@@ -1990,6 +2044,12 @@ class _LibraryHeader extends StatelessWidget {
                         height: 30,
                         child: Text(listView ? '切换网格' : '切换列表'),
                       ),
+                      if (listView)
+                        const PopupMenuItem(
+                          value: 'columns',
+                          height: 30,
+                          child: Text('显示栏目…'),
+                        ),
                       const PopupMenuDivider(height: 8),
                       for (final value in _LibrarySort.values)
                         CNCheckedMenuItem(
@@ -2023,7 +2083,7 @@ class _LibraryHeader extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 16),
+        SizedBox(height: listView ? 8 : 16),
         Wrap(
           spacing: 16,
           runSpacing: 8,
@@ -2250,6 +2310,7 @@ class _PublicationTile extends StatelessWidget {
           title: summary.series.title,
           seriesCover: summary.series.coverUri,
           cache: covers,
+          centerLandscapeInFrame: true,
         ),
         title: summary.series.title,
         subtitle: progress == null
@@ -2322,6 +2383,10 @@ class _PublicationList extends StatelessWidget {
     required this.wantToRead,
     required this.onToggleWantToRead,
     required this.series,
+    required this.availableLocal,
+    required this.tagsBySeries,
+    required this.visibleColumns,
+    required this.columnStyles,
     required this.onOpen,
     required this.onRead,
     this.covers,
@@ -2329,68 +2394,131 @@ class _PublicationList extends StatelessWidget {
   final Set<SeriesId> wantToRead;
   final ValueChanged<SeriesSummary> onToggleWantToRead;
   final List<SeriesSummary> series;
+  final Set<DocumentId> availableLocal;
+  final Map<String, Set<String>> tagsBySeries;
+  final Set<String>? visibleColumns;
+  final Map<String, LibraryColumnStyle> columnStyles;
   final CoverCache? covers;
   final ValueChanged<SeriesSummary> onOpen;
   final ValueChanged<SeriesSummary> onRead;
+  String _progress(SeriesSummary summary) {
+    if (summary.lastRead == null) return '未读';
+    if (summary.publications.every(
+      (entry) => entry.progress?.completed == true,
+    )) {
+      return '已读完';
+    }
+    return '${(summary.progress * 100).round()}%';
+  }
+
+  String _local(SeriesSummary summary) =>
+      '${_localCount(summary)} / ${summary.documentCount}';
+
+  int _localCount(SeriesSummary summary) => summary.documents
+      .where((entry) => availableLocal.contains(entry.document.id))
+      .length;
+
+  String _tags(SeriesSummary summary) =>
+      (tagsBySeries[summary.series.id.value] ?? const <String>{}).join('、');
+
   @override
-  Widget build(BuildContext context) => ListView.separated(
-    padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 12),
-    itemCount: series.length,
-    separatorBuilder: (_, _) => const Divider(height: 1),
-    itemBuilder: (context, index) {
-      final summary = series[index];
-      final primary = seriesCoverEntry(summary);
-      return GestureDetector(
-        onSecondaryTapDown: (details) => _showSeriesMenu(
-          context,
-          details.globalPosition,
-          summary.series,
-          () => onOpen(summary),
-          () => onRead(summary),
-          wantToRead.contains(summary.series.id),
-          () => onToggleWantToRead(summary),
+  Widget build(BuildContext context) => LibraryTable<SeriesSummary>(
+    items: series,
+    itemId: (summary) => summary.series.id,
+    titleLabel: '作品',
+    title: (summary) => summary.series.title,
+    visibleColumns: visibleColumns,
+    columnStyles: columnStyles,
+    columns: [
+      LibraryTableColumn(
+        column: LibraryListColumn.author,
+        width: 108,
+        minTableWidth: 410,
+        value: (summary) => summary.series.author ?? '—',
+      ),
+      LibraryTableColumn(
+        column: LibraryListColumn.volumes,
+        width: 64,
+        minTableWidth: 190,
+        value: (summary) => '${summary.publicationCount}',
+      ),
+      LibraryTableColumn(
+        column: LibraryListColumn.progress,
+        width: 62,
+        minTableWidth: 254,
+        value: _progress,
+        fields: (summary) => {'百分比': '${(summary.progress * 100).round()}'},
+      ),
+      LibraryTableColumn(
+        column: LibraryListColumn.localFiles,
+        width: 74,
+        minTableWidth: 490,
+        value: _local,
+        fields: (summary) => {
+          '本机数': '${_localCount(summary)}',
+          '总数': '${summary.documentCount}',
+        },
+      ),
+      LibraryTableColumn(
+        column: LibraryListColumn.tags,
+        width: 120,
+        minTableWidth: 670,
+        value: (summary) => _tags(summary).isEmpty ? '—' : _tags(summary),
+      ),
+    ],
+    onOpen: onOpen,
+    onContextMenu: (context, summary, point) => _showSeriesMenu(
+      context,
+      point,
+      summary.series,
+      () => onOpen(summary),
+      () => onRead(summary),
+      wantToRead.contains(summary.series.id),
+      () => onToggleWantToRead(summary),
+    ),
+    menu: (context, summary) => PopupMenuButton<String>(
+      tooltip: '更多操作',
+      padding: EdgeInsets.zero,
+      icon: const Icon(CupertinoIcons.ellipsis, size: 16),
+      itemBuilder: (_) =>
+          _seriesMenuItems(wantToRead.contains(summary.series.id)),
+      onSelected: (value) {
+        if (value == 'read') onRead(summary);
+        if (value == 'details') onOpen(summary);
+        if (value == 'want') onToggleWantToRead(summary);
+        _copySeriesMenuLink(context, summary.series, value);
+      },
+    ),
+    preview: (summary) {
+      final info = summary.series;
+      final original = info.originalTitle;
+      final tags = _tags(summary);
+      return LibraryTablePreviewData(
+        cover: ComicCover(
+          document: seriesCoverEntry(summary).document,
+          title: info.title,
+          seriesCover: info.coverUri,
+          cache: covers,
+          centerInFrame: true,
         ),
-        child: ListTile(
-          key: ValueKey('series-row-${summary.series.id.value}'),
-          contentPadding: const EdgeInsets.symmetric(
-            vertical: 10,
-            horizontal: 8,
+        title: info.title,
+        subtitle: original == info.title ? null : original,
+        description: info.description,
+        facts: [
+          if (info.author case final author? when author.isNotEmpty)
+            ('作者', author),
+          ('库内卷数', '${summary.publicationCount} 卷'),
+          ('进度', _progress(summary)),
+          ('本机文件', _local(summary)),
+          if (tags.isNotEmpty) ('题材', tags),
+        ],
+        actions: [
+          TextButton(
+            onPressed: () => onOpen(summary),
+            child: const Text('作品详情'),
           ),
-          minTileHeight: 96,
-          leading: SizedBox(
-            width: 48,
-            height: 72,
-            child: ComicCover(
-              document: primary.document,
-              title: summary.series.title,
-              seriesCover: summary.series.coverUri,
-              cache: covers,
-            ),
-          ),
-          title: Text(
-            summary.series.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          subtitle: Text(
-            '${summary.publicationCount} 卷 · ${summary.lastRead == null ? '未读' : '已读 ${(summary.progress * 100).round()}%'}',
-          ),
-          onTap: () => onOpen(summary),
-          trailing: CNGlass(
-            background: false,
-            child: PopupMenuButton<String>(
-              tooltip: '更多操作',
-              itemBuilder: (_) =>
-                  _seriesMenuItems(wantToRead.contains(summary.series.id)),
-              onSelected: (value) {
-                if (value == 'read') onRead(summary);
-                if (value == 'details') onOpen(summary);
-                if (value == 'want') onToggleWantToRead(summary);
-                _copySeriesMenuLink(context, summary.series, value);
-              },
-            ),
-          ),
-        ),
+          TextButton(onPressed: () => onRead(summary), child: const Text('阅读')),
+        ],
       );
     },
   );
@@ -2443,6 +2571,7 @@ int _compareSeriesVolumes(_VolumeSort sort, LibraryEntry a, LibraryEntry b) {
 
 class _SeriesDetailScreen extends StatelessWidget {
   final ComicDiscovery? discovery;
+  final Widget? relatedLinks;
   final AppPreferencesStore appPreferences;
   final CoverCache? covers;
   final OfflineCoordinator? offline;
@@ -2451,6 +2580,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     this.wantToRead = false,
     this.onToggleWantToRead,
     this.discovery,
+    this.relatedLinks,
     required this.appPreferences,
     this.covers,
     this.offline,
@@ -2580,6 +2710,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                 ? CNEmptyState(
                     title: summary.series.title,
                     description: '这部作品暂无登记文件。',
+                    action: relatedLinks,
                   )
                 : Center(
                     child: Column(
@@ -2609,6 +2740,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                     fileAvailability: fileAvailability,
                     discovery: discovery,
                     shelfMenu: _shelfMenu(context),
+                    relatedLinks: relatedLinks,
                   ),
                 );
                 final resources = SliverToBoxAdapter(
@@ -2830,6 +2962,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     return PopupMenuButton<VoidCallback>(
       position: PopupMenuPosition.under,
       tooltip: '收藏到书架',
+      borderRadius: CNRadius.pill,
       onSelected: (action) => action(),
       itemBuilder: (context) => [
         for (final shelf in shelves)
@@ -2853,14 +2986,19 @@ class _SeriesDetailScreen extends StatelessWidget {
           ),
         ),
       ],
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+      child: Ink(
+        decoration: ShapeDecoration(
+          color: palette.hover.withValues(alpha: .6),
+          shape: const StadiumBorder(),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        height: 34,
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
               '收藏到书架',
-              style: TextStyle(fontSize: 12, color: palette.textSecondary),
+              style: TextStyle(fontSize: 13, color: palette.textSecondary),
             ),
             const SizedBox(width: 5),
             Icon(
