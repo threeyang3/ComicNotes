@@ -39,13 +39,37 @@ void main() {
           final add = find.byTooltip('加入欲读清单');
           final resume = find.text('继续阅读');
           final position = find.textContaining('第 2 / 3 页');
+          final title = find.text(summary.series.title);
+          final original = find.text(summary.series.originalTitle!);
           expect(add.hitTestable(), findsOneWidget);
           expect(resume.hitTestable(), findsOneWidget);
           expect(position.hitTestable(), findsOneWidget);
           expect(
-            tester.getCenter(position).dy,
-            closeTo(tester.getCenter(resume).dy, 1),
+            find.descendant(
+              of: find.widgetWithText(FilledButton, '继续阅读'),
+              matching: position,
+            ),
+            findsOneWidget,
           );
+          expect(
+            tester.getTopLeft(position).dy,
+            greaterThanOrEqualTo(tester.getBottomLeft(resume).dy),
+          );
+          if (narrow) {
+            expect(
+              tester.getTopLeft(original).dy,
+              greaterThanOrEqualTo(tester.getBottomLeft(title).dy),
+            );
+          } else {
+            expect(
+              tester.getTopLeft(original).dx,
+              greaterThan(tester.getTopRight(title).dx),
+            );
+            expect(
+              tester.getTopLeft(original).dy,
+              lessThan(tester.getBottomLeft(title).dy),
+            );
+          }
           expect(find.text('加入欲读'), narrow ? findsNothing : findsOneWidget);
           expect(tester.takeException(), isNull);
           await tester.tap(narrow ? add : find.text('加入欲读'));
@@ -54,7 +78,7 @@ void main() {
           expect(toggles, 1);
           expect(find.byTooltip('移出欲读清单').hitTestable(), findsOneWidget);
           expect(find.text('已在欲读'), narrow ? findsNothing : findsOneWidget);
-          await tester.tap(find.text('继续阅读'));
+          await tester.tap(position);
           await tester.pumpAndSettle();
           expect(reads, 1);
           expect(wanted, isTrue);
@@ -143,6 +167,7 @@ SeriesSummary _summary() {
   final series = Series(
     id: const SeriesId('wishlist-series'),
     title: '欲读作品与较长的副标题',
+    originalTitle: 'これは原題の長い作品タイトルです',
     author: '作品作者',
   );
   return summarizeSeries([

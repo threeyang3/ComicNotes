@@ -23,8 +23,9 @@ class SeriesDetailHeader extends StatelessWidget {
     this.wantToRead = false,
     this.onToggleWantToRead,
     this.shelfMenu,
-    this.relatedLinks,
   });
+
+  static const actionHeight = 42.0;
 
   final SeriesSummary summary;
   final VoidCallback? onContinue;
@@ -34,7 +35,6 @@ class SeriesDetailHeader extends StatelessWidget {
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
   final Widget? shelfMenu;
-  final Widget? relatedLinks;
 
   Widget _wantToReadAction(CNPalette palette, {required bool compact}) {
     final tooltip = wantToRead ? '移出欲读清单' : '加入欲读清单';
@@ -57,7 +57,7 @@ class SeriesDetailHeader extends StatelessWidget {
         style: TextButton.styleFrom(
           foregroundColor: wantToRead ? palette.accent : palette.textSecondary,
           backgroundColor: palette.hover.withValues(alpha: .6),
-          minimumSize: const Size(0, 34),
+          minimumSize: const Size(0, actionHeight),
           padding: const EdgeInsets.symmetric(horizontal: 10),
           shape: const StadiumBorder(),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -83,7 +83,8 @@ class SeriesDetailHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final secondary = TextStyle(fontSize: 12, color: palette.textSecondary);
+    final series = summary.series;
+    final originalTitle = series.originalTitle?.trim() ?? '';
     final reading = onContinue ?? onStart;
     final current =
         summary.lastRead ??
@@ -96,7 +97,7 @@ class SeriesDetailHeader extends StatelessWidget {
     final volume = current == null ? null : volumeDisplayName(current);
     final position = [
       if (pageIndex != null) ...[
-        if (volume != null && volume != summary.series.title) volume,
+        if (volume != null && volume != series.title) volume,
         '第 ${pageIndex + 1}${pageCount > 0 ? ' / $pageCount' : ''} 页',
       ] else ...[
         '未读',
@@ -109,14 +110,30 @@ class SeriesDetailHeader extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              summary.series.title,
-              style: TextStyle(
-                fontSize: compact ? 24 : 30,
-                height: 1.18,
-                fontWeight: FontWeight.w700,
-                color: palette.textPrimary,
-              ),
+            Wrap(
+              spacing: 12,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  series.title,
+                  style: TextStyle(
+                    fontSize: compact ? 24 : 30,
+                    height: 1.18,
+                    fontWeight: FontWeight.w700,
+                    color: palette.textPrimary,
+                  ),
+                ),
+                if (originalTitle.isNotEmpty &&
+                    originalTitle != series.title.trim())
+                  Text(
+                    originalTitle,
+                    style: TextStyle(
+                      fontSize: compact ? 12 : 14,
+                      color: palette.textSecondary,
+                    ),
+                  ),
+              ],
             ),
             if (discovery case final model?)
               SeriesPublicationStatus(
@@ -135,34 +152,15 @@ class SeriesDetailHeader extends StatelessWidget {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (reading != null)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (unavailable)
-                        OutlinedButton.icon(
-                          onPressed: reading,
-                          icon: const Icon(Icons.info_outline, size: 17),
-                          label: const Text('暂不可读'),
-                        )
-                      else
-                        FilledButton.icon(
-                          onPressed: reading,
-                          icon: const Icon(Icons.menu_book_rounded, size: 17),
-                          label: Text(onContinue == null ? '开始阅读' : '继续阅读'),
-                        ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Tooltip(
-                          message: position,
-                          child: Text(
-                            position,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: secondary,
-                          ),
-                        ),
-                      ),
-                    ],
+                  _SeriesReadingAction(
+                    onPressed: reading,
+                    label: unavailable
+                        ? '暂不可读'
+                        : onContinue == null
+                        ? '开始阅读'
+                        : '继续阅读',
+                    position: position,
+                    unavailable: unavailable,
                   ),
                 if (onToggleWantToRead != null || shelfMenu != null)
                   Wrap(
@@ -175,13 +173,86 @@ class SeriesDetailHeader extends StatelessWidget {
                       ?shelfMenu,
                     ],
                   ),
-                ?relatedLinks,
               ],
             ),
           ],
         );
       },
     );
+  }
+}
+
+class _SeriesReadingAction extends StatelessWidget {
+  const _SeriesReadingAction({
+    required this.onPressed,
+    required this.label,
+    required this.position,
+    required this.unavailable,
+  });
+
+  final VoidCallback onPressed;
+  final String label, position;
+  final bool unavailable;
+
+  @override
+  Widget build(BuildContext context) {
+    const style = ButtonStyle(
+      minimumSize: WidgetStatePropertyAll(
+        Size(0, SeriesDetailHeader.actionHeight),
+      ),
+      padding: WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      ),
+      shape: WidgetStatePropertyAll(StadiumBorder()),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.standard,
+    );
+    final color = unavailable
+        ? CNPalette.of(context).textSecondary
+        : Theme.of(context).colorScheme.onPrimary.withValues(alpha: .85);
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          unavailable ? Icons.info_outline : Icons.menu_book_rounded,
+          size: 17,
+        ),
+        const SizedBox(width: 7),
+        Flexible(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  height: 1.2,
+                ),
+              ),
+              Tooltip(
+                message: position,
+                excludeFromSemantics: true,
+                child: Text(
+                  position,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    height: 1.2,
+                    fontWeight: FontWeight.w400,
+                    color: color,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+    return unavailable
+        ? OutlinedButton(onPressed: onPressed, style: style, child: content)
+        : FilledButton(onPressed: onPressed, style: style, child: content);
   }
 }
 
@@ -194,6 +265,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
     this.cachedCoversOnly = false,
     this.discovery,
     this.appPreferences,
+    this.relatedLinks,
   });
 
   final SeriesSummary summary;
@@ -202,6 +274,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
   final bool cachedCoversOnly;
   final ComicDiscovery? discovery;
   final AppPreferencesStore? appPreferences;
+  final Widget? relatedLinks;
 
   @override
   Widget build(BuildContext context) {
@@ -229,18 +302,15 @@ class SeriesDetailCoverRail extends StatelessWidget {
             series.author!,
             style: TextStyle(fontSize: 13, color: palette.textSecondary),
           ),
-        if (series.originalTitle?.trim().isNotEmpty == true &&
-            series.originalTitle != series.title)
-          Text(
-            series.originalTitle!,
-            style: TextStyle(fontSize: 12, color: palette.textTertiary),
-          ),
         if (discovery case final model?)
           SeriesMetadataPanel(
             model: model,
             seriesId: series.id.value,
             title: series.title,
+            appPreferences: appPreferences,
           ),
+        if (relatedLinks case final links?)
+          Padding(padding: const EdgeInsets.only(top: 2), child: links),
       ],
     );
     return Column(

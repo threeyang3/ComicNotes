@@ -19,9 +19,11 @@ class SeriesMetadataPanel extends StatelessWidget {
     required this.model,
     required this.seriesId,
     required this.title,
+    this.appPreferences,
   });
   final ComicDiscovery model;
   final String seriesId, title;
+  final AppPreferencesStore? appPreferences;
   Future<void> match(BuildContext context) async {
     if (model.busy) return;
     final previous = model.store.metadata(seriesId);
@@ -48,14 +50,60 @@ class SeriesMetadataPanel extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: model,
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([model, model.bangumiAccount, appPreferences]),
     builder: (context, _) {
       final data = model.store.metadata(seriesId);
       final dark = Theme.of(context).brightness == Brightness.dark;
       final palette = CNPalette.of(context);
       final gold = dark ? const Color(0xFFF1C46D) : const Color(0xFF996700);
-      final score = data?['score'] as num?;
+      final community = switch (data?['score']) {
+        final num score when score > 0 => score,
+        _ => null,
+      };
+      final personal = switch (data?['id']) {
+        final int id => model.bangumiAccount?.cachedCollection(id)?.rating,
+        _ => null,
+      };
+      final usePersonal =
+          personal != null &&
+          (community == null ||
+              appPreferences?.value.seriesRatingSource ==
+                  SeriesRatingSource.personal);
+      final score = usePersonal ? personal : community;
+      final canChoose =
+          community != null && personal != null && appPreferences != null;
+      final ratingValue = score?.toStringAsFixed(usePersonal ? 0 : 1);
+      final rating = ratingValue == null
+          ? null
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.star_rounded, color: gold, size: 15),
+                const SizedBox(width: 4),
+                Text(
+                  ratingValue,
+                  semanticsLabel:
+                      '${usePersonal ? '我的评分' : '社区评分'} $ratingValue',
+                  style: TextStyle(fontWeight: FontWeight.w600, color: gold),
+                ),
+                if (usePersonal || canChoose) ...[
+                  const SizedBox(width: 4),
+                  Text(
+                    usePersonal ? '我的' : '社区',
+                    style: CNTypography.caption.copyWith(
+                      color: palette.textSecondary,
+                    ),
+                  ),
+                ],
+                if (canChoose)
+                  Icon(
+                    Icons.expand_more_rounded,
+                    size: 14,
+                    color: palette.textSecondary,
+                  ),
+              ],
+            );
       final publisher = data == null ? null : SeriesMetadata(data).publisher;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -83,21 +131,26 @@ class SeriesMetadataPanel extends StatelessWidget {
               runSpacing: 2,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (score != null && score > 0)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.star_rounded, color: gold, size: 15),
-                      const SizedBox(width: 4),
-                      Text(
-                        score.toStringAsFixed(1),
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          color: gold,
-                        ),
+                if (canChoose)
+                  PopupMenuButton<SeriesRatingSource>(
+                    tooltip: '选择评分来源',
+                    itemBuilder: (_) => [
+                      CheckedPopupMenuItem(
+                        checked: !usePersonal,
+                        value: SeriesRatingSource.community,
+                        child: const Text('社区评分'),
+                      ),
+                      CheckedPopupMenuItem(
+                        checked: usePersonal,
+                        value: SeriesRatingSource.personal,
+                        child: const Text('我的评分'),
                       ),
                     ],
-                  ),
+                    onSelected: appPreferences!.setSeriesRatingSource,
+                    child: SizedBox(height: 28, child: rating),
+                  )
+                else
+                  ?rating,
                 TextButton(
                   onPressed: () => _openSource(data),
                   style: TextButton.styleFrom(
@@ -139,11 +192,6 @@ class SeriesMetadataPanel extends StatelessWidget {
                 ),
               ],
             ),
-            if ((data['votes'] as num? ?? 0) > 0)
-              Text(
-                '${data['votes']} 人评分',
-                style: TextStyle(fontSize: 11, color: palette.textSecondary),
-              ),
           ],
           if (model.busy)
             const Padding(
