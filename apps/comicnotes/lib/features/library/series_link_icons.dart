@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
-import 'package:image/image.dart' as image;
 import 'package:path/path.dart' as p;
 
 const _maxBytes = 128 * 1024;
@@ -11,8 +11,13 @@ const _maxDimension = 256;
 const _timeout = Duration(seconds: 5);
 
 class SeriesLinkIcons {
-  SeriesLinkIcons(this._directory, {Future<Uint8List?> Function(Uri)? download})
-    : _download = download ?? _downloadFavicon;
+  SeriesLinkIcons(
+    this._directory, {
+    Future<Uint8List?> Function(Uri)? download,
+    Future<List<InternetAddress>> Function(String)? lookup,
+  }) : _download =
+           download ??
+           ((uri) => _downloadFavicon(uri, lookup ?? InternetAddress.lookup));
 
   final Directory _directory;
   final Future<Uint8List?> Function(Uri) _download;
@@ -75,7 +80,7 @@ class SeriesLinkIcons {
   Future<bool> _save(Uri favicon, File file) async {
     try {
       final bytes = await _download(favicon);
-      final png = bytes == null ? null : _smallPng(bytes);
+      final png = bytes == null ? null : await _smallPng(bytes);
       if (png == null) return false;
       await _directory.create(recursive: true);
       final staged = File('${file.path}.$pid.part');
@@ -102,6 +107,10 @@ bool _canFetchHost(String host) {
         !name.endsWith('.localhost') &&
         !RegExp(r'^[0-9.]+$').hasMatch(name);
   }
+  return _isPublicAddress(address);
+}
+
+bool _isPublicAddress(InternetAddress address) {
   if (address.isLoopback || address.isLinkLocal || address.isMulticast) {
     return false;
   }
@@ -118,13 +127,47 @@ bool _canFetchHost(String host) {
       !(a == 192 && b == 168);
 }
 
-Future<Uint8List?> _downloadFavicon(Uri uri) async {
+Future<Uint8List?> _downloadFavicon(
+  Uri uri,
+  Future<List<InternetAddress>> Function(String) lookup,
+) async {
+  var active = true;
   final client = HttpClient()
     ..connectionTimeout = _timeout
-    ..autoUncompress = false;
+    ..autoUncompress = false
+    ..findProxy = null
+    ..connectionFactory = (url, _, _) async {
+      final literal = InternetAddress.tryParse(url.host);
+      final addresses = literal == null ? await lookup(url.host) : [literal];
+      final address = addresses.where(_isPublicAddress).firstOrNull;
+      if (!active || address == null) {
+        throw const SocketException('No public address for the icon host.');
+      }
+      final secure = url.scheme == 'https';
+      final port = url.port == 0 ? (secure ? 443 : 80) : url.port;
+      // Connect to the inspected address, retaining the URL host for TLS.
+      final task = await Socket.startConnect(address, port);
+      if (!active) {
+        task.cancel();
+        throw const SocketException('The icon request is no longer active.');
+      }
+      if (!secure) return task;
+      Socket? connection;
+      return ConnectionTask.fromSocket(
+        task.socket.then((socket) {
+          connection = socket;
+          return SecureSocket.secure(socket, host: url.host);
+        }),
+        () {
+          task.cancel();
+          connection?.destroy();
+        },
+      );
+    };
   try {
     return await _readFavicon(client, uri).timeout(_timeout);
   } finally {
+    active = false;
     client.close(force: true);
   }
 }
@@ -146,26 +189,36 @@ Future<Uint8List?> _readFavicon(HttpClient client, Uri uri) async {
   return bytes.takeBytes();
 }
 
-Uint8List? _smallPng(Uint8List bytes) {
+Future<Uint8List?> _smallPng(Uint8List bytes) async {
   if (bytes.length < 24 || bytes.length > _maxBytes) return null;
   final data = ByteData.sublistView(bytes);
-  final image.Image? decoded;
-  if (data.getUint32(0) == 0x89504e47) {
-    if (!_smallPngHeader(data)) return null;
-    decoded = image.PngDecoder().decode(bytes, frame: 0);
-  } else {
-    if (!_smallIcoHeader(bytes, data)) return null;
-    decoded = image.IcoDecoder().decode(bytes, frame: 0);
+  final icon = _smallPngHeader(data) ? bytes : _firstIcoImage(bytes, data);
+  if (icon == null) return null;
+
+  // Decode just the first frame with the platform codec. The compressed PNG
+  // stream is not expanded into an unbounded Dart byte buffer.
+  final buffer = await ui.ImmutableBuffer.fromUint8List(icon);
+  ui.ImageDescriptor? descriptor;
+  ui.Codec? codec;
+  ui.Image? frame;
+  try {
+    descriptor = await ui.ImageDescriptor.encoded(buffer);
+    final width = descriptor.width, height = descriptor.height;
+    if (!_smallDimensions(width, height)) return null;
+    final downsize = width > 64 || height > 64;
+    codec = await descriptor.instantiateCodec(
+      targetWidth: downsize && width >= height ? 64 : null,
+      targetHeight: downsize && height > width ? 64 : null,
+    );
+    frame = (await codec.getNextFrame()).image;
+    final png = await frame.toByteData(format: ui.ImageByteFormat.png);
+    return png?.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes);
+  } finally {
+    frame?.dispose();
+    codec?.dispose();
+    descriptor?.dispose();
+    buffer.dispose();
   }
-  if (decoded == null) return null;
-  final resized = decoded.width <= 64 && decoded.height <= 64
-      ? decoded
-      : image.copyResize(
-          decoded,
-          width: decoded.width >= decoded.height ? 64 : null,
-          height: decoded.height > decoded.width ? 64 : null,
-        );
-  return image.encodePng(resized);
 }
 
 bool _smallPngHeader(ByteData data) =>
@@ -174,8 +227,8 @@ bool _smallPngHeader(ByteData data) =>
     data.getUint32(12) == 0x49484452 && // IHDR
     _smallDimensions(data.getUint32(16), data.getUint32(20));
 
-bool _smallIcoHeader(Uint8List bytes, ByteData data) {
-  if (data.getUint32(0) != 0x00000100) return false;
+Uint8List? _firstIcoImage(Uint8List bytes, ByteData data) {
+  if (data.getUint32(0) != 0x00000100) return null;
   final frames = data.getUint16(4, Endian.little);
   final length = data.getUint32(14, Endian.little);
   final offset = data.getUint32(18, Endian.little);
@@ -183,17 +236,32 @@ bool _smallIcoHeader(Uint8List bytes, ByteData data) {
       offset < 6 + 16 * frames ||
       length < 24 ||
       offset + length > bytes.length) {
-    return false;
+    return null;
   }
   // The embedded image dimensions, not the ICO directory, govern allocation.
   final first = ByteData.sublistView(bytes, offset, offset + length);
-  if (first.getUint32(0) == 0x89504e47) return _smallPngHeader(first);
-  return first.getUint32(0, Endian.little) == 40 &&
-      length >= 40 &&
-      _smallDimensions(
+  if (first.getUint32(0) == 0x89504e47) {
+    return _smallPngHeader(first)
+        ? Uint8List.sublistView(bytes, offset, offset + length)
+        : null;
+  }
+  if (first.getUint32(0, Endian.little) != 40 ||
+      length < 40 ||
+      !_smallDimensions(
         first.getInt32(4, Endian.little),
         first.getInt32(8, Endian.little).abs() ~/ 2,
-      );
+      )) {
+    return null;
+  }
+  // Keep the first DIB in an ICO container for the platform decoder.
+  const headerSize = 6 + 16;
+  final single = Uint8List(headerSize + length)
+    ..setRange(0, headerSize, bytes)
+    ..setRange(headerSize, headerSize + length, bytes, offset);
+  ByteData.sublistView(single)
+    ..setUint16(4, 1, Endian.little)
+    ..setUint32(18, headerSize, Endian.little);
+  return single;
 }
 
 bool _smallDimensions(int width, int height) =>

@@ -91,4 +91,56 @@ void main() {
     expect(await icons.fetch(Uri.parse('http://[::1]/page')), isFalse);
     expect(requests, [Uri.https('invalid.example', '/favicon.ico')]);
   });
+
+  test('rejects a public-looking host that resolves to loopback', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    var requests = 0;
+    server.listen((request) async {
+      requests++;
+      await request.response.close();
+    });
+    final lookups = <String>[];
+    final icons = SeriesLinkIcons(
+      directory,
+      lookup: (host) async {
+        lookups.add(host);
+        return [InternetAddress.loopbackIPv4];
+      },
+    );
+    final link = Uri.http('bookmark.example:${server.port}', '/chapter');
+    expect(await icons.fetch(link), isFalse);
+    expect(lookups, ['bookmark.example']);
+    expect(requests, 0);
+  });
+
+  test('uses the first bitmap frame in a classic ICO', () async {
+    const size = 16;
+    const bitmap = 22;
+    const pixels = bitmap + 40;
+    final bytes = ByteData(pixels + size * size * 4 + size * 4)
+      ..setUint16(2, 1, Endian.little)
+      ..setUint16(4, 1, Endian.little)
+      ..setUint8(6, size)
+      ..setUint8(7, size)
+      ..setUint16(10, 1, Endian.little)
+      ..setUint16(12, 32, Endian.little)
+      ..setUint32(14, 40 + size * size * 4 + size * 4, Endian.little)
+      ..setUint32(18, bitmap, Endian.little)
+      ..setUint32(bitmap, 40, Endian.little)
+      ..setUint32(bitmap + 4, size, Endian.little)
+      ..setUint32(bitmap + 8, size * 2, Endian.little)
+      ..setUint16(bitmap + 12, 1, Endian.little)
+      ..setUint16(bitmap + 14, 32, Endian.little);
+    for (var index = 0; index < size * size; index++) {
+      bytes.setUint32(pixels + index * 4, 0xff5e2c17, Endian.little);
+    }
+    final icons = SeriesLinkIcons(
+      directory,
+      download: (_) async => bytes.buffer.asUint8List(),
+    );
+    final uri = Uri.https('bitmap.example', '/book');
+    expect(await icons.fetch(uri), isTrue);
+    expect(image.decodePng(icons.cached(uri)!.readAsBytesSync())?.width, size);
+  });
 }
