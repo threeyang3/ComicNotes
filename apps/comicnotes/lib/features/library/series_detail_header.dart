@@ -282,7 +282,6 @@ class SeriesDetailCoverRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = CNPalette.of(context);
     final series = summary.series;
     final description = series.description?.trim() ?? '';
     final cover = SizedBox(
@@ -302,20 +301,20 @@ class SeriesDetailCoverRail extends StatelessWidget {
     final sources = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (series.author?.trim().isNotEmpty ?? false)
-          Text(
-            series.author!,
-            style: TextStyle(fontSize: 13, color: palette.textSecondary),
-          ),
         if (discovery case final model?)
           SeriesMetadataPanel(
             model: model,
             seriesId: series.id.value,
             title: series.title,
+            author: series.author,
             appPreferences: appPreferences,
-          ),
-        if (relatedLinks case final links?)
-          Padding(padding: const EdgeInsets.only(top: 2), child: links),
+            relatedLinks: relatedLinks,
+          )
+        else ...[
+          SeriesCredits(author: series.author),
+          if (relatedLinks case final links?)
+            Padding(padding: const EdgeInsets.only(top: 2), child: links),
+        ],
       ],
     );
     return Column(

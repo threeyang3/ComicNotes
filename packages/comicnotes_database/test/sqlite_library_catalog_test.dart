@@ -9,6 +9,60 @@ import 'package:test/test.dart';
 
 void main() {
   test(
+    'batch editions commit once and roll back if a selected file is gone',
+    () {
+      final catalog = SqliteLibraryCatalog(sqlite3.openInMemory());
+      addTearDown(catalog.close);
+      final series = Series(id: const SeriesId('series'), title: 'Series');
+      const first = DocumentId('first');
+      const second = DocumentId('second');
+      for (final id in [first, second]) {
+        catalog.add(
+          LibraryEntry(
+            series: series,
+            publication: Publication(
+              id: PublicationId(id.value),
+              seriesId: series.id,
+              title: id.value,
+            ),
+            document: Document(
+              id: id,
+              format: DocumentFormat.cbz,
+              pageCount: 1,
+            ),
+          ),
+        );
+      }
+      var notifications = 0;
+      final changes = catalog.organizationChanges.listen(
+        (_) => notifications++,
+      );
+      addTearDown(changes.cancel);
+
+      expect(
+        () => catalog.saveDocumentEditions([
+          first,
+          const DocumentId('removed'),
+        ], '连载版'),
+        throwsStateError,
+      );
+      expect(
+        catalog.entries.map((entry) => entry.edition),
+        everyElement(isNull),
+      );
+      expect(notifications, 0);
+
+      catalog.saveDocumentEditions([first, second, first], '民间版');
+      expect(
+        catalog.entries.map((entry) => entry.edition),
+        everyElement('民间版'),
+      );
+      expect(catalog.entries.every((entry) => entry.editionIsManual), isTrue);
+      expect(notifications, 1);
+    },
+  );
+
+  test(
     'manual want to read survives reopening without changing library data',
     () {
       final directory = Directory.systemTemp.createTempSync('want-to-read-');

@@ -14,17 +14,107 @@ Future<bool> openSeriesMetadataLink(Uri link) async =>
     ).invokeMethod<bool>('openMetadataLink', {'url': link.toString()}) ==
     true;
 
+class SeriesCredits extends StatelessWidget {
+  const SeriesCredits({super.key, this.author, this.publisher});
+
+  final String? author, publisher;
+
+  @override
+  Widget build(BuildContext context) {
+    final author = this.author?.trim() ?? '';
+    final publisher = this.publisher?.trim() ?? '';
+    if (author.isEmpty && publisher.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: CNSpace.xxs),
+      child: Row(
+        children: [
+          if (author.isNotEmpty) Flexible(child: _SeriesCredit.author(author)),
+          if (author.isNotEmpty && publisher.isNotEmpty)
+            const SizedBox(width: CNSpace.xs),
+          if (publisher.isNotEmpty)
+            Flexible(flex: 2, child: _SeriesCredit.publisher(publisher)),
+        ],
+      ),
+    );
+  }
+}
+
+class _SeriesCredit extends StatelessWidget {
+  const _SeriesCredit.author(this.value)
+    : _label = '作者',
+      _icon = CupertinoIcons.person_crop_circle,
+      _emphasized = true;
+
+  const _SeriesCredit.publisher(this.value)
+    : _label = '出版社',
+      _icon = CupertinoIcons.book,
+      _emphasized = false;
+
+  final String value, _label;
+  final IconData _icon;
+  final bool _emphasized;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    return Tooltip(
+      message: '$_label\n$value',
+      excludeFromSemantics: true,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 20,
+            height: 20,
+            decoration: BoxDecoration(
+              color: _emphasized
+                  ? palette.accent.withValues(alpha: .12)
+                  : palette.hover,
+              borderRadius: CNRadius.surface,
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              _icon,
+              size: 12,
+              color: _emphasized ? palette.accent : palette.textSecondary,
+            ),
+          ),
+          const SizedBox(width: CNSpace.xxs),
+          Flexible(
+            child: Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              semanticsLabel: '$_label，$value',
+              style: CNTypography.bodySecondary.copyWith(
+                color: _emphasized
+                    ? palette.textPrimary
+                    : palette.textSecondary,
+                fontWeight: _emphasized ? FontWeight.w600 : FontWeight.w400,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class SeriesMetadataPanel extends StatelessWidget {
   const SeriesMetadataPanel({
     super.key,
     required this.model,
     required this.seriesId,
     required this.title,
+    this.author,
     this.appPreferences,
+    this.relatedLinks,
   });
   final ComicDiscovery model;
   final String seriesId, title;
+  final String? author;
   final AppPreferencesStore? appPreferences;
+  final Widget? relatedLinks;
   Future<void> match(BuildContext context) async {
     if (model.busy) return;
     final previous = model.store.metadata(seriesId);
@@ -108,15 +198,6 @@ class SeriesMetadataPanel extends StatelessWidget {
                       '${usePersonal ? '我的评分' : '社区评分'} $ratingValue',
                   style: TextStyle(fontWeight: FontWeight.w600, color: gold),
                 ),
-                if (usePersonal || canChoose) ...[
-                  const SizedBox(width: 4),
-                  Text(
-                    usePersonal ? '我的' : '社区',
-                    style: CNTypography.caption.copyWith(
-                      color: palette.textSecondary,
-                    ),
-                  ),
-                ],
                 if (canChoose)
                   Icon(
                     Icons.expand_more_rounded,
@@ -129,29 +210,23 @@ class SeriesMetadataPanel extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (data == null)
-            TextButton.icon(
-              onPressed: model.busy ? null : () => match(context),
-              style: TextButton.styleFrom(
-                padding: EdgeInsets.zero,
-                alignment: Alignment.centerLeft,
-              ),
-              icon: const Icon(Icons.auto_awesome_outlined, size: 16),
-              label: const Text('匹配在线资料'),
-            )
-          else ...[
-            if (publisher != null)
-              Text(
-                publisher,
-                style: CNTypography.bodySecondary.copyWith(
-                  color: palette.textSecondary,
-                ),
-              ),
-            Wrap(
-              spacing: 6,
-              runSpacing: 2,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
+          SeriesCredits(author: author, publisher: publisher),
+          Wrap(
+            spacing: 6,
+            runSpacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (data == null)
+                TextButton.icon(
+                  onPressed: model.busy ? null : () => match(context),
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    alignment: Alignment.centerLeft,
+                  ),
+                  icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+                  label: const Text('匹配在线资料'),
+                )
+              else ...[
                 if (canChoose)
                   PopupMenuButton<SeriesRatingSource>(
                     tooltip: '选择评分来源',
@@ -172,15 +247,21 @@ class SeriesMetadataPanel extends StatelessWidget {
                   )
                 else
                   ?rating,
-                TextButton(
+                IconButton(
+                  tooltip: '打开 Bangumi 条目',
                   onPressed: () => _openSource(data),
-                  style: TextButton.styleFrom(
-                    foregroundColor: palette.textSecondary,
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    minimumSize: const Size(0, 28),
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size.square(30),
+                    fixedSize: const Size.square(30),
+                    padding: EdgeInsets.zero,
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  child: const Text('Bangumi'),
+                  icon: Image.asset(
+                    'assets/series_links/bangumi.png',
+                    width: 16,
+                    height: 16,
+                    excludeFromSemantics: true,
+                  ),
                 ),
                 CNGlass(
                   background: false,
@@ -227,8 +308,9 @@ class SeriesMetadataPanel extends StatelessWidget {
                   ),
                 ),
               ],
-            ),
-          ],
+              ?relatedLinks,
+            ],
+          ),
           if (model.busy)
             const Padding(
               padding: EdgeInsets.only(top: 10),

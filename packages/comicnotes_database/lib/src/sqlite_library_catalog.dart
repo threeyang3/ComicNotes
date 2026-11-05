@@ -665,6 +665,23 @@ class SqliteLibraryCatalog
     if (_database.updatedRows > 0) organizationDidChange();
   }
 
+  @override
+  void saveDocumentEditions(Iterable<DocumentId> ids, String? edition) {
+    final selected = ids.toSet();
+    if (selected.isEmpty) return;
+    commitOrganizationChanges(() {
+      for (final id in selected) {
+        if (_database.select(
+          'SELECT 1 FROM publication_documents WHERE document_id=? LIMIT 1',
+          [id.value],
+        ).isEmpty) {
+          throw StateError('所选文件已不在书库中');
+        }
+        _writeDocumentEdition(id, edition, manual: true);
+      }
+    });
+  }
+
   void _writeDocumentEdition(
     DocumentId id,
     String? edition, {

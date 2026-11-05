@@ -6,6 +6,7 @@ import 'library_resource_link_menu.dart';
 import 'library_file_locations.dart';
 import 'baidu_file_relocation.dart';
 import 'document_edition_editor.dart';
+import 'batch_document_edition_editor.dart';
 import '../discovery/comic_discovery.dart';
 import '../discovery/bangumi_account.dart';
 import '../discovery/bangumi_account_dialog.dart';
@@ -1213,6 +1214,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   refresh(() {});
                 }
               },
+              onBatchEdition: fullSummary.documents.isEmpty
+                  ? null
+                  : (currentGroup) async {
+                      final entries = [...fullSummary.documents]
+                        ..sort(
+                          (a, b) => _compareSeriesVolumes(
+                            _VolumeSort.numberAscending,
+                            a,
+                            b,
+                          ),
+                        );
+                      if (await editDocumentEditions(
+                            context,
+                            _catalog,
+                            entries: entries,
+                            currentGroup: currentGroup,
+                          ) &&
+                          context.mounted) {
+                        refresh(() {});
+                      }
+                    },
               onMove: (entry) async {
                 if (await moveToSeries(context, _catalog, entry) &&
                     context.mounted) {
@@ -2649,6 +2671,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     required this.onEdit,
     required this.onMove,
     required this.onEdition,
+    this.onBatchEdition,
     required this.onBookShelves,
     this.fullSeries = false,
     this.storageScope,
@@ -2671,6 +2694,7 @@ class _SeriesDetailScreen extends StatelessWidget {
   final VoidCallback onEdit;
   final ValueChanged<LibraryEntry> onMove;
   final ValueChanged<LibraryEntry> onEdition;
+  final ValueChanged<Set<DocumentId>>? onBatchEdition;
   final ValueChanged<LibraryEntry> onBookShelves;
   final ValueChanged<LibraryEntry> onOpen;
   final VoidCallback? onContinue;
@@ -2722,6 +2746,11 @@ class _SeriesDetailScreen extends StatelessWidget {
               tooltip: '作品更多操作',
               icon: const Icon(CupertinoIcons.ellipsis),
               itemBuilder: (_) => [
+                if (onBatchEdition != null)
+                  const PopupMenuItem(
+                    value: 'batch-edition',
+                    child: Text('批量设置版本…'),
+                  ),
                 if (discovery != null)
                   const PopupMenuItem(
                     value: 'publication-reference',
@@ -2730,7 +2759,12 @@ class _SeriesDetailScreen extends StatelessWidget {
                 ..._seriesLinkMenuItems(),
               ],
               onSelected: (value) {
-                if (value == 'publication-reference') {
+                if (value == 'batch-edition') {
+                  onBatchEdition?.call({
+                    if (groups.length > 1)
+                      for (final entry in visibleDocuments) entry.document.id,
+                  });
+                } else if (value == 'publication-reference') {
                   showSeriesPublicationReferenceDialog(
                     context,
                     model: discovery!,

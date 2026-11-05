@@ -313,12 +313,15 @@ void main() {
           );
           final title = tester.getRect(find.text('我内心的糟糕念头'));
           final score = tester.getRect(find.text('8.2'));
+          final bangumi = tester.getRect(find.byTooltip('打开 Bangumi 条目'));
           final relatedLinks = tester.getRect(find.byKey(relatedLinksKey));
           final originalTitle = find.text('僕の心のヤバイやつ');
           expect(originalTitle, findsOneWidget);
           final original = tester.getRect(originalTitle);
           final tag = tester.getRect(find.text('恋爱'));
-          expect(relatedLinks.top, greaterThanOrEqualTo(score.bottom));
+          expect(bangumi.left, greaterThan(score.right));
+          expect(relatedLinks.left, greaterThan(bangumi.right));
+          expect(relatedLinks.center.dy, closeTo(score.center.dy, 1));
           if (narrow) {
             expect(title.bottom, lessThan(cover.top));
             expect(rail.bottom, lessThanOrEqualTo(resources.top));
@@ -915,7 +918,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byType(DropdownButtonFormField<String>));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('日版').last);
+    expect(find.text('民间版'), findsOneWidget);
+    await tester.tap(find.text('连载版').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
@@ -923,7 +927,7 @@ void main() {
       fixture.catalog.entries
           .singleWhere((e) => e.document.id.value == 'd2')
           .edition,
-      '日版',
+      '连载版',
     );
     expect(
       fixture.catalog.entries
@@ -971,7 +975,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('我内心的糟糕念头'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Bangumi'));
+      await tester.tap(find.byTooltip('打开 Bangumi 条目'));
       await tester.pump();
       expect(link?.method, 'openMetadataLink');
       expect(link?.arguments['url'], 'https://bgm.tv/subject/240256');

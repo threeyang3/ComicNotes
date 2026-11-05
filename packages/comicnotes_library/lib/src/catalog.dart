@@ -21,6 +21,9 @@ abstract interface class LibraryCatalog {
     String? edition, {
     bool manual = true,
   });
+
+  /// Applies one manual edition to all selected library files atomically.
+  void saveDocumentEditions(Iterable<DocumentId> ids, String? edition);
   void movePublication(PublicationId publicationId, Series target);
   void saveDocumentPages(DocumentId documentId, Iterable<DocumentPage> pages);
   List<DocumentPage> pagesForDocument(DocumentId documentId);
@@ -391,11 +394,28 @@ class MemoryLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
     DocumentId id,
     String? edition, {
     bool manual = true,
+  }) => _saveDocumentEditions({id}, edition, manual: manual);
+
+  @override
+  void saveDocumentEditions(Iterable<DocumentId> ids, String? edition) {
+    final selected = ids.toSet();
+    if (selected.isEmpty) return;
+    final available = _entries.map((entry) => entry.document.id).toSet();
+    if (!available.containsAll(selected)) throw StateError('所选文件已不在书库中');
+    _saveDocumentEditions(selected, edition, manual: true);
+  }
+
+  void _saveDocumentEditions(
+    Set<DocumentId> ids,
+    String? edition, {
+    required bool manual,
   }) {
     final value = normalizeDocumentEdition(edition);
     for (var i = 0; i < _entries.length; i++) {
       final e = _entries[i];
-      if (e.document.id != id || (!manual && e.editionIsManual)) continue;
+      if (!ids.contains(e.document.id) || (!manual && e.editionIsManual)) {
+        continue;
+      }
       _entries[i] = LibraryEntry(
         series: e.series,
         publication: e.publication,
