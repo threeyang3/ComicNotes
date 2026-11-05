@@ -20,6 +20,7 @@ class SeriesDetailHeader extends StatelessWidget {
     this.onStart,
     this.fileAvailability = libraryFileAvailability,
     this.discovery,
+    this.onContextMenu,
     this.wantToRead = false,
     this.onToggleWantToRead,
     this.shelfMenu,
@@ -33,6 +34,7 @@ class SeriesDetailHeader extends StatelessWidget {
   final VoidCallback? onStart;
   final LibraryFileAvailability Function(LibraryEntry) fileAvailability;
   final ComicDiscovery? discovery;
+  final ValueChanged<Offset>? onContextMenu;
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
   final Widget? shelfMenu, batchDownloadAction;
@@ -111,30 +113,39 @@ class SeriesDetailHeader extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Wrap(
-              spacing: 12,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  series.title,
-                  style: TextStyle(
-                    fontSize: compact ? 24 : 30,
-                    height: 1.18,
-                    fontWeight: FontWeight.w700,
-                    color: palette.textPrimary,
-                  ),
-                ),
-                if (originalTitle.isNotEmpty &&
-                    originalTitle != series.title.trim())
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onSecondaryTapUp: onContextMenu == null
+                  ? null
+                  : (details) => onContextMenu!(details.globalPosition),
+              onLongPressStart: onContextMenu == null
+                  ? null
+                  : (details) => onContextMenu!(details.globalPosition),
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
                   Text(
-                    originalTitle,
+                    series.title,
                     style: TextStyle(
-                      fontSize: compact ? 12 : 14,
-                      color: palette.textSecondary,
+                      fontSize: compact ? 24 : 30,
+                      height: 1.18,
+                      fontWeight: FontWeight.w700,
+                      color: palette.textPrimary,
                     ),
                   ),
-              ],
+                  if (originalTitle.isNotEmpty &&
+                      originalTitle != series.title.trim())
+                    Text(
+                      originalTitle,
+                      style: TextStyle(
+                        fontSize: compact ? 12 : 14,
+                        color: palette.textSecondary,
+                      ),
+                    ),
+                ],
+              ),
             ),
             if (discovery case final model?)
               SeriesPublicationStatus(
@@ -270,6 +281,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
     this.discovery,
     this.appPreferences,
     this.relatedLinks,
+    this.onContextMenu,
   });
 
   final SeriesSummary summary;
@@ -279,22 +291,32 @@ class SeriesDetailCoverRail extends StatelessWidget {
   final ComicDiscovery? discovery;
   final AppPreferencesStore? appPreferences;
   final Widget? relatedLinks;
+  final ValueChanged<Offset>? onContextMenu;
 
   @override
   Widget build(BuildContext context) {
     final series = summary.series;
     final description = series.description?.trim() ?? '';
-    final cover = SizedBox(
-      width: compact ? 88 : double.infinity,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(6),
-        child: ComicCover(
-          title: series.title,
-          seriesCover: series.coverUri,
-          document: seriesCoverEntry(summary).document,
-          cache: covers,
-          cachedOnly: cachedCoversOnly,
-          adaptiveHeight: true,
+    final cover = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onSecondaryTapUp: onContextMenu == null
+          ? null
+          : (details) => onContextMenu!(details.globalPosition),
+      onLongPressStart: onContextMenu == null
+          ? null
+          : (details) => onContextMenu!(details.globalPosition),
+      child: SizedBox(
+        width: compact ? 88 : double.infinity,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: ComicCover(
+            title: series.title,
+            seriesCover: series.coverUri,
+            document: seriesCoverEntry(summary).document,
+            cache: covers,
+            cachedOnly: cachedCoversOnly,
+            adaptiveHeight: true,
+          ),
         ),
       ),
     );

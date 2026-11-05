@@ -1,7 +1,9 @@
 import 'native_glass.dart';
 import 'tokens.dart';
 import 'dart:ui';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// A restrained glass-like control surface, not Apple's native Liquid Glass.
 class CNGlass extends StatelessWidget {
@@ -173,6 +175,80 @@ class CNGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
       child: splitSurface ? SafeArea(bottom: false, child: toolbar) : toolbar,
     );
   }
+}
+
+/// Toolbar for the main macOS window with content behind its title bar.
+class CNCompactWindowToolbar extends StatelessWidget
+    implements PreferredSizeWidget {
+  const CNCompactWindowToolbar({
+    super.key,
+    required this.onBack,
+    required this.actions,
+    this.title,
+    this.foregroundColor,
+    this.reserveWindowButtons = true,
+  });
+
+  static bool available = false;
+  static const height = 44.0;
+
+  static Future<void> initialize() async {
+    try {
+      available =
+          await const MethodChannel(
+            'comicnotes/platform',
+          ).invokeMethod<bool>('usesCompactWindowToolbar') ??
+          false;
+    } on MissingPluginException {
+      available = false;
+    }
+  }
+
+  static ButtonStyle buttonStyle(
+    BuildContext context, {
+    Color? foregroundColor,
+  }) => IconButton.styleFrom(
+    foregroundColor: foregroundColor ?? CNPalette.of(context).textSecondary,
+    fixedSize: const Size.square(30),
+    minimumSize: const Size.square(30),
+    padding: EdgeInsets.zero,
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+  );
+
+  final VoidCallback onBack;
+  final List<Widget> actions;
+  final Widget? title;
+  final Color? foregroundColor;
+  final bool reserveWindowButtons;
+
+  @override
+  Size get preferredSize => const Size.fromHeight(height);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    // The row center is 26 pt from the top, aligned with the native buttons.
+    padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+    child: AppBar(
+      primary: false,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      toolbarHeight: 36,
+      leadingWidth: reserveWindowButtons ? 95 : 30,
+      leading: Align(
+        alignment: Alignment.centerRight,
+        child: IconButton(
+          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+          style: buttonStyle(context, foregroundColor: foregroundColor),
+          onPressed: onBack,
+          icon: const Icon(CupertinoIcons.chevron_left, size: 14),
+        ),
+      ),
+      title: title,
+      centerTitle: true,
+      actions: actions,
+    ),
+  );
 }
 
 /// Desktop menu row; Material's CheckedPopupMenuItem embeds a mobile ListTile.

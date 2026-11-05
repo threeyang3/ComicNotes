@@ -144,7 +144,16 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
     final shelves = widget.catalog.shelves;
     final rows = _groups.entries.toList();
     return Scaffold(
-      appBar: AppBar(title: const Text('批量管理漫画')),
+      appBar: CNCompactWindowToolbar.available
+          ? CNCompactWindowToolbar(
+              onBack: () => Navigator.maybePop(context),
+              title: const Text(
+                '批量管理漫画',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+              actions: const [],
+            )
+          : AppBar(title: const Text('批量管理漫画')),
       body: Column(
         children: [
           Padding(

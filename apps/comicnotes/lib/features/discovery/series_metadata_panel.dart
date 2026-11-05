@@ -100,6 +100,79 @@ class _SeriesCredit extends StatelessWidget {
   }
 }
 
+enum SeriesMetadataAction {
+  match('匹配在线资料'),
+  rematch('重新匹配'),
+  refresh('刷新在线资料'),
+  restoreDescription('使用 Bangumi 简介'),
+  unlink('解除关联…');
+
+  const SeriesMetadataAction(this.label);
+
+  final String label;
+
+  static List<SeriesMetadataAction> available(
+    ComicDiscovery model,
+    String seriesId,
+  ) {
+    final data = model.store.metadata(seriesId);
+    if (data == null) return [match];
+    final onlineDescription = data['summary'];
+    final savedDescription = model.catalog
+        .findSeries(SeriesId(seriesId))
+        ?.description;
+    return [
+      rematch,
+      refresh,
+      if (onlineDescription is String &&
+          onlineDescription.trim().isNotEmpty &&
+          savedDescription?.trim().isNotEmpty != true)
+        restoreDescription,
+      unlink,
+    ];
+  }
+
+  Future<void> run(
+    BuildContext context, {
+    required ComicDiscovery model,
+    required String seriesId,
+    required String title,
+  }) async {
+    if (model.busy) return;
+    switch (this) {
+      case match:
+      case rematch:
+        final previous = model.store.metadata(seriesId);
+        final original = previous == null
+            ? ''
+            : SeriesMetadata(previous).originalTitle;
+        final selected = await showBangumiMatchDialog(
+          context,
+          title: original.isEmpty ? title : original,
+          search: (query) => model.searchMetadata(query, refresh: true),
+          initialResults: this == match
+              ? model.initialMatchCandidates(seriesId, title.trim())
+              : null,
+        );
+        if (selected != null && context.mounted) {
+          await model.bindMetadata(seriesId, selected);
+        }
+      case refresh:
+        await model.refreshMetadata(seriesId);
+      case restoreDescription:
+        model.restoreOnlineDescription(seriesId);
+      case unlink:
+        final confirmed = await cnConfirm(
+          context,
+          title: '解除 Bangumi 关联？',
+          message: '已采纳的在线资料和题材会移除，作品资料及人工编辑会保留。',
+          confirm: '解除关联',
+        );
+        if (confirmed && context.mounted) model.removeMetadata(seriesId);
+    }
+  }
+}
+
 class SeriesMetadataPanel extends StatelessWidget {
   const SeriesMetadataPanel({
     super.key,
@@ -115,31 +188,6 @@ class SeriesMetadataPanel extends StatelessWidget {
   final String? author;
   final AppPreferencesStore? appPreferences;
   final Widget? relatedLinks;
-  Future<void> match(BuildContext context) async {
-    if (model.busy) return;
-    final previous = model.store.metadata(seriesId);
-    final original = previous == null
-        ? ''
-        : SeriesMetadata(previous).originalTitle;
-    final selected = await showBangumiMatchDialog(
-      context,
-      title: original.isEmpty ? title : original,
-      search: (query) => model.searchMetadata(query, refresh: true),
-    );
-    if (selected != null && context.mounted) {
-      await model.bindMetadata(seriesId, selected);
-    }
-  }
-
-  Future<void> _unlink(BuildContext context) async {
-    final confirmed = await cnConfirm(
-      context,
-      title: '解除 Bangumi 关联？',
-      message: '已采纳的在线资料和题材会移除，作品资料及人工编辑会保留。',
-      confirm: '解除关联',
-    );
-    if (confirmed && context.mounted) model.removeMetadata(seriesId);
-  }
 
   Future<void> _openSource(Map<String, dynamic> data) async {
     final link = 'https://bgm.tv/subject/${data['id']}';
@@ -155,16 +203,6 @@ class SeriesMetadataPanel extends StatelessWidget {
     listenable: Listenable.merge([model, model.bangumiAccount, appPreferences]),
     builder: (context, _) {
       final data = model.store.metadata(seriesId);
-      final onlineDescription = data?['summary'];
-      final canRestoreDescription =
-          onlineDescription is String &&
-          onlineDescription.trim().isNotEmpty &&
-          model.catalog
-                  .findSeries(SeriesId(seriesId))
-                  ?.description
-                  ?.trim()
-                  .isNotEmpty !=
-              true;
       final dark = Theme.of(context).brightness == Brightness.dark;
       final palette = CNPalette.of(context);
       final gold = dark ? const Color(0xFFF1C46D) : const Color(0xFF996700);
@@ -218,13 +256,20 @@ class SeriesMetadataPanel extends StatelessWidget {
             children: [
               if (data == null)
                 TextButton.icon(
-                  onPressed: model.busy ? null : () => match(context),
+                  onPressed: model.busy
+                      ? null
+                      : () => SeriesMetadataAction.match.run(
+                          context,
+                          model: model,
+                          seriesId: seriesId,
+                          title: title,
+                        ),
                   style: TextButton.styleFrom(
                     padding: EdgeInsets.zero,
                     alignment: Alignment.centerLeft,
                   ),
                   icon: const Icon(Icons.auto_awesome_outlined, size: 16),
-                  label: const Text('匹配在线资料'),
+                  label: Text(SeriesMetadataAction.match.label),
                 )
               else ...[
                 if (canChoose)
@@ -261,50 +306,6 @@ class SeriesMetadataPanel extends StatelessWidget {
                     width: 16,
                     height: 16,
                     excludeFromSemantics: true,
-                  ),
-                ),
-                CNGlass(
-                  background: false,
-                  child: PopupMenuButton<String>(
-                    tooltip: '在线资料选项',
-                    enabled: !model.busy,
-                    padding: EdgeInsets.zero,
-                    icon: Icon(
-                      CupertinoIcons.ellipsis,
-                      size: 17,
-                      color: palette.textSecondary,
-                    ),
-                    itemBuilder: (_) => [
-                      const PopupMenuItem(
-                        height: 30,
-                        value: 'match',
-                        child: Text('重新匹配'),
-                      ),
-                      const PopupMenuItem(
-                        height: 30,
-                        value: 'refresh',
-                        child: Text('刷新在线资料'),
-                      ),
-                      if (canRestoreDescription)
-                        const PopupMenuItem(
-                          height: 30,
-                          value: 'restoreDescription',
-                          child: Text('使用 Bangumi 简介'),
-                        ),
-                      const PopupMenuItem(
-                        height: 30,
-                        value: 'unlink',
-                        child: Text('解除关联…'),
-                      ),
-                    ],
-                    onSelected: (action) {
-                      if (action == 'match') match(context);
-                      if (action == 'refresh') model.refreshMetadata(seriesId);
-                      if (action == 'restoreDescription') {
-                        model.restoreOnlineDescription(seriesId);
-                      }
-                      if (action == 'unlink') _unlink(context);
-                    },
                   ),
                 ),
               ],

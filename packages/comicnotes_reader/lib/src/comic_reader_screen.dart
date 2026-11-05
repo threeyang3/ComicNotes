@@ -885,10 +885,14 @@ F  沉浸阅读    Esc  恢复工具栏
           ),
         );
 
-  Widget _readingLayoutMenu() => PopupMenuButton<Object>(
+  Widget _readingLayoutMenu(
+    ButtonStyle? toolbarButton,
+  ) => PopupMenuButton<Object>(
     tooltip: '阅读布局',
     enabled: !_volumeBusy,
-    icon: const Icon(CupertinoIcons.book),
+    style: toolbarButton,
+    padding: toolbarButton == null ? const EdgeInsets.all(8) : EdgeInsets.zero,
+    icon: Icon(CupertinoIcons.book, size: toolbarButton == null ? null : 14),
     onSelected: _selectLayoutAction,
     itemBuilder: (_) => [
       CNCheckedMenuItem(
@@ -1044,24 +1048,32 @@ F  沉浸阅读    Esc  恢复工具栏
     });
   }
 
-  Widget _annotationMenu() {
+  Widget _annotationMenu(ButtonStyle? toolbarButton) {
+    final iconSize = toolbarButton == null ? null : 14.0;
+    final accent = _annotationMode ? CNPalette.of(context).accent : null;
     if (widget.createAnnotation == null) {
       return IconButton(
         tooltip: _annotationMode ? '退出批注模式' : '选择区域添加批注',
         onPressed: _canCapture
             ? () => _toggleAnnotationSelection(quick: false)
             : null,
-        color: _annotationMode ? CNPalette.of(context).accent : null,
-        icon: const Icon(CupertinoIcons.pencil),
+        color: accent,
+        style: toolbarButton,
+        icon: Icon(
+          CupertinoIcons.pencil,
+          size: iconSize,
+          color: toolbarButton == null ? null : accent,
+        ),
       );
     }
     return PopupMenuButton<_ReaderCapture>(
       tooltip: '添加笔记',
       enabled: _canCapture,
-      icon: Icon(
-        CupertinoIcons.pencil,
-        color: _annotationMode ? CNPalette.of(context).accent : null,
-      ),
+      style: toolbarButton,
+      padding: toolbarButton == null
+          ? const EdgeInsets.all(8)
+          : EdgeInsets.zero,
+      icon: Icon(CupertinoIcons.pencil, size: iconSize, color: accent),
       itemBuilder: (_) => [
         for (final action in _ReaderCapture.values)
           if (action != _ReaderCapture.cancel || _annotationMode)
@@ -1446,9 +1458,89 @@ F  沉浸阅读    Esc  恢复工具栏
     super.dispose();
   }
 
+  PreferredSizeWidget _readerToolbar(String title, bool compact) {
+    final palette = CNPalette.of(context);
+    final toolbarButton = compact
+        ? CNCompactWindowToolbar.buttonStyle(
+            context,
+            foregroundColor: palette.textPrimary,
+          )
+        : null;
+    final iconSize = compact ? 14.0 : null;
+    final heading = Text(
+      title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+        color: palette.textPrimary,
+      ),
+    );
+    final actions = [
+      IconButton(
+        tooltip: '页面与笔记',
+        onPressed: _volumeBusy ? null : _openNavigator,
+        style: toolbarButton,
+        icon: Icon(CupertinoIcons.list_bullet, size: iconSize),
+      ),
+      _readingLayoutMenu(toolbarButton),
+      if (_supportsFullscreen)
+        IconButton(
+          tooltip: '全屏沉浸',
+          onPressed: _volumeBusy ? null : _enterFullscreenFocus,
+          style: toolbarButton,
+          icon: Icon(
+            CupertinoIcons.arrow_up_left_arrow_down_right,
+            size: iconSize,
+          ),
+        ),
+      _annotationMenu(toolbarButton),
+      _shareMenu(toolbarButton),
+      if (!compact) const SizedBox(width: 12),
+    ];
+    if (compact) {
+      return CNCompactWindowToolbar(
+        onBack: _closeReader,
+        title: heading,
+        actions: actions,
+        foregroundColor: palette.textPrimary,
+      );
+    }
+    return CNGlassAppBar(
+      key: _shareToolbar,
+      leadingBackground: false,
+      child: AppBar(
+        leading: BackButton(onPressed: _closeReader),
+        backgroundColor: Colors.transparent,
+        foregroundColor: palette.textPrimary,
+        titleSpacing: 20,
+        centerTitle: true,
+        title: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            heading,
+            if (widget.subtitle case final String subtitle
+                when subtitle.isNotEmpty) ...[
+              const SizedBox(height: 3),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11, color: palette.textSecondary),
+              ),
+            ],
+          ],
+        ),
+        actions: actions,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final current = widget.document.pages[_page];
+    final compactToolbar = CNCompactWindowToolbar.available;
     final background = Theme.of(context).brightness == Brightness.dark
         ? const Color(0xff191919)
         : const Color(0xffe9e9e7);
@@ -1485,63 +1577,7 @@ F  沉浸阅读    Esc  恢复工具栏
           backgroundColor: background,
           appBar: _focusMode
               ? null
-              : CNGlassAppBar(
-                  key: _shareToolbar,
-                  leadingBackground: false,
-                  child: AppBar(
-                    leading: BackButton(onPressed: _closeReader),
-                    backgroundColor: Colors.transparent,
-                    foregroundColor: CNPalette.of(context).textPrimary,
-                    titleSpacing: 20,
-                    centerTitle: true,
-                    title: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          widget.title ?? current.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: CNPalette.of(context).textPrimary,
-                          ),
-                        ),
-                        if (widget.subtitle?.isNotEmpty ?? false) ...[
-                          const SizedBox(height: 3),
-                          Text(
-                            widget.subtitle!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: CNPalette.of(context).textSecondary,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    actions: [
-                      IconButton(
-                        tooltip: '页面与笔记',
-                        onPressed: _volumeBusy ? null : _openNavigator,
-                        icon: const Icon(CupertinoIcons.list_bullet),
-                      ),
-                      _readingLayoutMenu(),
-                      if (_supportsFullscreen)
-                        IconButton(
-                          tooltip: '全屏沉浸',
-                          onPressed: _volumeBusy ? null : _enterFullscreenFocus,
-                          icon: const Icon(
-                            CupertinoIcons.arrow_up_left_arrow_down_right,
-                          ),
-                        ),
-                      _annotationMenu(),
-                      _shareMenu(),
-                      const SizedBox(width: 12),
-                    ],
-                  ),
-                ),
+              : _readerToolbar(widget.title ?? current.name, compactToolbar),
           body: _withAnnotationEditor(
             Stack(
               fit: StackFit.expand,
@@ -1641,15 +1677,18 @@ F  沉浸阅读    Esc  恢复工具栏
                     top: 0,
                     left: 0,
                     right: 0,
-                    height: 100,
+                    height: compactToolbar ? 64 : 100,
                     child: IgnorePointer(
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
+                            stops: compactToolbar ? const [0, .42, 1] : null,
                             colors: [
                               background.withValues(alpha: .92),
+                              if (compactToolbar)
+                                background.withValues(alpha: .78),
                               background.withValues(alpha: 0),
                             ],
                           ),
@@ -1868,10 +1907,18 @@ F  沉浸阅读    Esc  恢复工具栏
     ),
   );
 
-  Widget _shareMenu() => PopupMenuButton<_ReaderShareAction>(
+  Widget _shareMenu(
+    ButtonStyle? toolbarButton,
+  ) => PopupMenuButton<_ReaderShareAction>(
+    key: toolbarButton == null ? null : _shareToolbar,
     tooltip: '分享',
     enabled: !_volumeBusy && !_sharingPage,
-    icon: const Icon(CupertinoIcons.square_arrow_up),
+    style: toolbarButton,
+    padding: toolbarButton == null ? const EdgeInsets.all(8) : EdgeInsets.zero,
+    icon: Icon(
+      CupertinoIcons.square_arrow_up,
+      size: toolbarButton == null ? null : 14,
+    ),
     itemBuilder: (_) => [
       if (_supportsFullscreen) ...[
         _shareItem(_ReaderShareAction.image, CupertinoIcons.square_arrow_up),
@@ -1942,7 +1989,12 @@ F  沉浸阅读    Esc  恢复工具栏
           final toolbar = _shareToolbar.currentContext?.findRenderObject();
           final anchor = toolbar is RenderBox && toolbar.hasSize
               ? toolbar.localToGlobal(
-                  Offset(toolbar.size.width - 44, toolbar.size.height / 2),
+                  CNCompactWindowToolbar.available
+                      ? toolbar.size.center(Offset.zero)
+                      : Offset(
+                          toolbar.size.width - 44,
+                          toolbar.size.height / 2,
+                        ),
                 )
               : null;
           await _readerShare.invokeMethod<void>('shareImage', {

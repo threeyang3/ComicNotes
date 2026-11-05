@@ -261,6 +261,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     let keychainQueue = DispatchQueue(label: "comicnotes.keychain")
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(FlutterError(code: "unavailable", message: "Window unavailable", details: nil)); return }
+      if call.method == "usesCompactWindowToolbar" {
+        result(self.styleMask.contains(.fullSizeContentView)); return
+      }
       if call.method == "showLibraryWindow" {
         self.showLibrary()
         result(nil); return
@@ -398,8 +401,16 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
 
     super.awakeFromNib()
     title = "漫笺"
+    styleMask.insert(.fullSizeContentView)
+    titleVisibility = .hidden
     titlebarAppearsTransparent = true
-    toolbarStyle = .unifiedCompact
+    // The empty native toolbar aligns the system window buttons with Flutter's
+    // top controls and leaves the window background available for dragging.
+    let windowToolbar = NSToolbar(identifier: "ManjianWindowToolbar")
+    windowToolbar.showsBaselineSeparator = false
+    toolbar = windowToolbar
+    toolbarStyle = .unified
+    isMovableByWindowBackground = true
     backgroundColor = .windowBackgroundColor
   }
 

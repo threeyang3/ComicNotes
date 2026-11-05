@@ -233,7 +233,7 @@ class BangumiMetadataProvider implements SeriesMetadataProvider {
   @override
   Future<List<SeriesMetadata>> search(String query, {bool refresh = false}) =>
       _serial(() async {
-        final key = 'search:v2:${query.trim()}';
+        final key = 'search:v3:${query.trim()}';
         final cached = refresh ? null : store.cached(key);
         if (cached is List) {
           return cached
@@ -266,7 +266,6 @@ class BangumiMetadataProvider implements SeriesMetadataProvider {
           } on FormatException {
             continue;
           }
-          if (result.length == 5) break;
         }
         store.cache(key, result.map((v) => v.data).toList());
         return result;

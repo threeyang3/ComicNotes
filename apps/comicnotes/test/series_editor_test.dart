@@ -23,6 +23,7 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -280,7 +281,7 @@ void main() {
           expect(find.text('校园'), findsOneWidget);
           expect(find.text('https://bgm.tv/subject/240256'), findsNothing);
           expect(find.text('继续阅读').hitTestable(), findsOneWidget);
-          expect(find.byTooltip('在线资料选项').hitTestable(), findsOneWidget);
+          expect(find.byTooltip('在线资料选项'), findsNothing);
           final shelfMenu = find.byTooltip('收藏到书架');
           final wantToRead = find.byTooltip('加入欲读清单');
           final batchDownload = find.text('批量下载');
@@ -417,12 +418,12 @@ void main() {
           await tester.tap(resourceToggle);
           await tester.pumpAndSettle();
           await tester.scrollUntilVisible(
-            find.byKey(const ValueKey('volume-actions-d3')),
+            find.byKey(const ValueKey(DocumentId('d3'))),
             250,
             scrollable: find.byType(Scrollable).first,
           );
           await tester.pumpAndSettle();
-          expect(find.byTooltip('卷册操作'), findsNWidgets(3));
+          expect(find.byTooltip('卷册操作'), findsNothing);
           expect(
             find
                 .descendant(
@@ -438,6 +439,20 @@ void main() {
               matching: find.byType(ComicCover),
             );
             expect(tester.widget<ComicCover>(thumbnail).document.id.value, id);
+            expect(tester.getSize(thumbnail), const Size(48, 72));
+          }
+          final firstVolume = tester.getTopLeft(
+            find.byKey(const ValueKey(DocumentId('d1'))),
+          );
+          final secondVolume = tester.getTopLeft(
+            find.byKey(const ValueKey(DocumentId('d2'))),
+          );
+          if (narrow) {
+            expect(secondVolume.dx, firstVolume.dx);
+            expect(secondVolume.dy, greaterThan(firstVolume.dy));
+          } else {
+            expect(secondVolume.dx, greaterThan(firstVolume.dx));
+            expect(secondVolume.dy, firstVolume.dy);
           }
           expect(tester.takeException(), isNull);
           await Scrollable.ensureVisible(
@@ -570,13 +585,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byTooltip('选择卷册范围'), findsNothing);
       Finder row(String id) => find.byKey(ValueKey(DocumentId(id)));
-      List<String> order() => books.map((book) => book.id).toList()
-        ..sort(
-          (a, b) => tester
-              .getTopLeft(row(a))
-              .dy
-              .compareTo(tester.getTopLeft(row(b)).dy),
-        );
+      List<String> order() =>
+          books.map((book) => book.id).toList()..sort((a, b) {
+            final first = tester.getTopLeft(row(a));
+            final second = tester.getTopLeft(row(b));
+            final rowOrder = first.dy.compareTo(second.dy);
+            return rowOrder == 0 ? first.dx.compareTo(second.dx) : rowOrder;
+          });
       for (final pair in [
         ('a', '台版'),
         ('b', null),
@@ -888,10 +903,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('我内心的糟糕念头'));
     await tester.pumpAndSettle();
-    final actions = find.byKey(const ValueKey('volume-actions-d2'));
-    await tester.ensureVisible(actions);
+    final volume = find.byKey(const ValueKey(DocumentId('d2')));
+    await tester.ensureVisible(volume);
     await tester.pumpAndSettle();
-    await tester.tap(actions);
+    final cover = find.descendant(
+      of: volume,
+      matching: find.byType(ComicCover),
+    );
+    await tester.longPress(cover);
     await tester.pumpAndSettle();
     for (final label in ['单本加入书架', '设置文件版本', '更改所属系列']) {
       expect(find.text(label), findsOneWidget);
@@ -901,7 +920,11 @@ void main() {
     expect(fixture.identity(), before);
     expect(fixture.catalog.documentsOnShelf(const ShelfId('want')), isEmpty);
 
-    await tester.tap(actions);
+    await tester.tap(
+      cover,
+      buttons: kSecondaryMouseButton,
+      kind: ui.PointerDeviceKind.mouse,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('单本加入书架'));
     await tester.pumpAndSettle();
@@ -912,7 +935,7 @@ void main() {
       const DocumentId('d2'),
     });
 
-    await tester.tap(actions);
+    await tester.longPress(cover);
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置文件版本'));
     await tester.pumpAndSettle();
@@ -936,7 +959,7 @@ void main() {
       everyElement('台版'),
     );
 
-    await tester.tap(actions);
+    await tester.longPress(cover);
     await tester.pumpAndSettle();
     await tester.tap(find.text('更改所属系列'));
     await tester.pumpAndSettle();
@@ -979,7 +1002,7 @@ void main() {
       await tester.pump();
       expect(link?.method, 'openMetadataLink');
       expect(link?.arguments['url'], 'https://bgm.tv/subject/240256');
-      await tester.tap(find.byTooltip('在线资料选项'));
+      await tester.tap(find.byTooltip('作品更多操作'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('重新匹配'));
       await tester.pumpAndSettle();
@@ -987,7 +1010,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(fixture.metadata.searches, 0);
       expect(fixture.identity(), before);
-      await tester.tap(find.byTooltip('在线资料选项'));
+      await tester.tap(find.byTooltip('作品更多操作'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('刷新在线资料'));
       await tester.pumpAndSettle();
@@ -1417,7 +1440,7 @@ void main() {
     await tester.tap(find.text('我内心的糟糕念头'));
     await tester.pumpAndSettle();
     expect(find.text('作品简介'), findsNothing);
-    await tester.tap(find.byTooltip('在线资料选项'));
+    await tester.tap(find.byTooltip('作品更多操作'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('使用 Bangumi 简介'));
     await tester.pumpAndSettle();

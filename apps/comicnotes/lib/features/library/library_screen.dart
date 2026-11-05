@@ -1,6 +1,7 @@
 import 'shelf_management.dart';
 import 'shelf_filter.dart';
 import 'single_book_view.dart';
+import 'library_context_menu.dart';
 import 'library_resource_link.dart';
 import 'library_resource_link_menu.dart';
 import 'library_file_locations.dart';
@@ -10,6 +11,7 @@ import 'batch_document_edition_editor.dart';
 import '../discovery/comic_discovery.dart';
 import '../discovery/bangumi_account.dart';
 import '../discovery/bangumi_account_dialog.dart';
+import '../discovery/series_metadata_panel.dart' show SeriesMetadataAction;
 import '../discovery/wikipedia_publication_panel.dart';
 import 'series_detail_header.dart';
 import 'series_resource_overview.dart';
@@ -1874,6 +1876,7 @@ class _LibraryRail extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (CNCompactWindowToolbar.available) const SizedBox(height: 16),
           Expanded(
             child: SingleChildScrollView(
               child: Column(
@@ -2306,7 +2309,6 @@ class _PublicationGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ShelfGrid(
     coverWidth: coverWidth,
-    metadataMinHeight: CNNativeGlass.available ? 34 : 24,
     itemCount: series.length,
     itemBuilder: (context, index) => _PublicationTile(
       key: ValueKey(series[index].series.id.value),
@@ -2342,37 +2344,22 @@ class _PublicationTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final primary = seriesCoverEntry(summary);
     final progress = summary.lastRead?.progress;
+    void showMenuAt(Offset point) => _showSeriesMenu(
+      context,
+      point,
+      summary.series,
+      onOpen,
+      onRead,
+      wantToRead,
+      onToggleWantToRead,
+    );
+
     return GestureDetector(
-      onSecondaryTapDown: (details) => _showSeriesMenu(
-        context,
-        details.globalPosition,
-        summary.series,
-        onOpen,
-        onRead,
-        wantToRead,
-        onToggleWantToRead,
-      ),
+      behavior: HitTestBehavior.opaque,
+      onSecondaryTapDown: (details) => showMenuAt(details.globalPosition),
+      onLongPressStart: (details) => showMenuAt(details.globalPosition),
       child: CNPosterCard(
         alignMetadata: true,
-        trailing: SizedBox(
-          width: CNNativeGlass.available ? 34 : 24,
-          height: CNNativeGlass.available ? 34 : 24,
-          child: CNGlass(
-            background: false,
-            child: PopupMenuButton<String>(
-              tooltip: '更多操作',
-              padding: EdgeInsets.zero,
-              icon: const Icon(CupertinoIcons.ellipsis, size: 16),
-              itemBuilder: (_) => _seriesMenuItems(wantToRead),
-              onSelected: (value) {
-                if (value == 'read') onRead();
-                if (value == 'details') onOpen();
-                if (value == 'want') onToggleWantToRead();
-                _copySeriesMenuLink(context, summary.series, value);
-              },
-            ),
-          ),
-        ),
         cover: ComicCover(
           document: primary.document,
           title: summary.series.title,
@@ -2429,15 +2416,10 @@ Future<void> _showSeriesMenu(
   bool wantToRead,
   VoidCallback onToggleWantToRead,
 ) async {
-  final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
-  final local = overlay.globalToLocal(point);
-  final value = await showMenu<String>(
-    context: context,
-    position: RelativeRect.fromRect(
-      Rect.fromLTWH(local.dx, local.dy, 0, 0),
-      Offset.zero & overlay.size,
-    ),
-    items: _seriesMenuItems(wantToRead),
+  final value = await showLibraryContextMenu(
+    context,
+    point,
+    _seriesMenuItems(wantToRead),
   );
   if (!context.mounted) return;
   if (value == 'read') onRead();
@@ -2728,63 +2710,107 @@ class _SeriesDetailScreen extends StatelessWidget {
       for (final (index, entry) in visibleDocuments.indexed)
         entry.document.id: index,
     };
-    return Scaffold(
-      extendBodyBehindAppBar: true,
-      appBar: CNGlassAppBar(
-        leadingBackground: false,
-        compact: true,
-        splitSurface: true,
-        child: AppBar(
-          backgroundColor: Colors.transparent,
-          actions: [
-            IconButton(
-              tooltip: '编辑系列',
-              onPressed: onEdit,
-              icon: const Icon(CupertinoIcons.pencil),
-            ),
-            PopupMenuButton<String>(
-              tooltip: '作品更多操作',
-              icon: const Icon(CupertinoIcons.ellipsis),
-              itemBuilder: (_) => [
-                if (onBatchEdition != null)
-                  const PopupMenuItem(
-                    value: 'batch-edition',
-                    child: Text('批量设置版本…'),
-                  ),
-                if (discovery != null)
-                  const PopupMenuItem(
-                    value: 'publication-reference',
-                    child: Text('出版参考…'),
-                  ),
-                ..._seriesLinkMenuItems(),
-              ],
-              onSelected: (value) {
-                if (value == 'batch-edition') {
-                  onBatchEdition?.call({
-                    if (groups.length > 1)
-                      for (final entry in visibleDocuments) entry.document.id,
-                  });
-                } else if (value == 'publication-reference') {
-                  showSeriesPublicationReferenceDialog(
-                    context,
-                    model: discovery!,
-                    seriesId: summary.series.id.value,
-                  );
-                } else {
-                  _copySeriesMenuLink(context, summary.series, value);
-                }
-              },
-            ),
-          ],
-          title: Text(
-            '作品详情',
-            style: TextStyle(
-              fontSize: 13,
-              color: CNPalette.of(context).textSecondary,
-            ),
+    List<PopupMenuEntry<Object>> menuItems(BuildContext context) => [
+      if (onBatchEdition != null)
+        const PopupMenuItem(value: 'batch-edition', child: Text('批量设置版本…')),
+      if (discovery case final model?) ...[
+        if (onBatchEdition != null) const PopupMenuDivider(),
+        for (final action in SeriesMetadataAction.available(
+          model,
+          summary.series.id.value,
+        ))
+          PopupMenuItem(
+            value: action,
+            enabled: !model.busy,
+            child: Text(action.label),
           ),
+        const PopupMenuItem(
+          value: 'publication-reference',
+          child: Text('出版参考…'),
         ),
+        const PopupMenuDivider(),
+      ],
+      ..._seriesLinkMenuItems(),
+    ];
+
+    void selectAction(Object value) {
+      if (value == 'batch-edition') {
+        onBatchEdition?.call({
+          if (groups.length > 1)
+            for (final entry in visibleDocuments) entry.document.id,
+        });
+      } else if (value is SeriesMetadataAction) {
+        value.run(
+          context,
+          model: discovery!,
+          seriesId: summary.series.id.value,
+          title: summary.series.title,
+        );
+      } else if (value == 'publication-reference') {
+        showSeriesPublicationReferenceDialog(
+          context,
+          model: discovery!,
+          seriesId: summary.series.id.value,
+        );
+      } else if (value is String) {
+        _copySeriesMenuLink(context, summary.series, value);
+      }
+    }
+
+    Future<void> showContextMenu(Offset position) async {
+      final value = await showLibraryContextMenu(
+        context,
+        position,
+        menuItems(context),
+      );
+      if (context.mounted && value != null) selectAction(value);
+    }
+
+    final compactToolbar = CNCompactWindowToolbar.available;
+    final buttonStyle = compactToolbar
+        ? CNCompactWindowToolbar.buttonStyle(context)
+        : null;
+    final iconSize = compactToolbar ? 14.0 : null;
+    final actions = [
+      IconButton(
+        tooltip: '编辑系列',
+        onPressed: onEdit,
+        style: buttonStyle,
+        icon: Icon(CupertinoIcons.pencil, size: iconSize),
       ),
+      PopupMenuButton<Object>(
+        tooltip: '作品更多操作',
+        icon: Icon(CupertinoIcons.ellipsis, size: iconSize),
+        style: buttonStyle,
+        padding: compactToolbar ? EdgeInsets.zero : const EdgeInsets.all(8),
+        itemBuilder: menuItems,
+        onSelected: selectAction,
+      ),
+    ];
+    return Scaffold(
+      primary: !compactToolbar,
+      extendBodyBehindAppBar: true,
+      appBar: compactToolbar
+          ? CNCompactWindowToolbar(
+              onBack: () => Navigator.maybePop(context),
+              actions: actions,
+            )
+          : CNGlassAppBar(
+              leadingBackground: false,
+              compact: true,
+              splitSurface: true,
+              child: AppBar(
+                backgroundColor: Colors.transparent,
+                actions: actions,
+                title: Text(
+                  '作品详情',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: CNPalette.of(context).textSecondary,
+                  ),
+                ),
+              ),
+            ),
       body: summary.documents.isEmpty
           ? SafeArea(
               bottom: false,
@@ -2822,6 +2848,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                     onStart: () => onOpen(firstSeriesEntry(summary)),
                     fileAvailability: fileAvailability,
                     discovery: discovery,
+                    onContextMenu: showContextMenu,
                     shelfMenu: _shelfMenu(context),
                     batchDownloadAction: _batchDownloadAction(
                       context,
@@ -2843,6 +2870,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                   discovery: discovery,
                   appPreferences: appPreferences,
                   relatedLinks: relatedLinks,
+                  onContextMenu: showContextMenu,
                 );
                 final rail = SliverToBoxAdapter(
                   child: compact
@@ -2865,50 +2893,44 @@ class _SeriesDetailScreen extends StatelessWidget {
                   SliverToBoxAdapter(
                     child: _volumeListHeading(context, groups, activeGroup),
                   ),
-                  SliverList.builder(
-                    itemCount: visibleDocuments.length,
-                    findChildIndexCallback: (key) => key is ValueKey<DocumentId>
-                        ? documentOrder[key.value]
-                        : null,
-                    itemBuilder: (context, index) {
-                      final entry = visibleDocuments[index];
-                      return Column(
-                        key: ValueKey(entry.document.id),
-                        children: [
-                          Divider(
-                            height: 1,
-                            color: CNPalette.of(context).separator,
-                          ),
-                          _SeriesVolumeRow(
-                            entry: entry,
-                            availability: fileAvailability(entry),
-                            covers: covers,
-                            cachedCoversOnly: fullSeries,
-                            showProgress:
-                                entry.document.id !=
-                                summary.lastRead?.document.id,
-                            offline: offline,
-                            downloadQueue: downloadQueue,
-                            onOpen: () => onOpen(entry),
-                            onBookShelves: () => onBookShelves(entry),
-                            onEdition: () => onEdition(entry),
-                            onMove: () => onMove(entry),
-                            imported: imported.contains(entry.document.id),
-                            onRemoveLocal:
-                                imported.contains(entry.document.id) &&
-                                    onRemoveLocal != null
-                                ? () => onRemoveLocal!(entry)
-                                : null,
-                            onRemoveDownload:
-                                downloaded.contains(entry.document.id) &&
-                                    onRemoveDownload != null
-                                ? () => onRemoveDownload!(entry)
-                                : null,
-                            onPermanentlyDelete: onPermanentlyDelete == null
-                                ? null
-                                : () => onPermanentlyDelete!(entry),
-                          ),
-                        ],
+                  SliverLayoutBuilder(
+                    builder: (context, constraints) {
+                      // Leave room for the cover, status and menu in each cell.
+                      final columns = constraints.crossAxisExtent >= 510
+                          ? 2
+                          : 1;
+                      return SliverList.builder(
+                        itemCount:
+                            (visibleDocuments.length + columns - 1) ~/ columns,
+                        findChildIndexCallback: (key) {
+                          final index = key is ValueKey<DocumentId>
+                              ? documentOrder[key.value]
+                              : null;
+                          return index != null && index % columns == 0
+                              ? index ~/ columns
+                              : null;
+                        },
+                        itemBuilder: (context, row) {
+                          final first = row * columns;
+                          final entry = visibleDocuments[first];
+                          if (columns == 1) return _volumeTile(context, entry);
+                          return Row(
+                            key: _VolumePairKey(entry.document.id),
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(child: _volumeTile(context, entry)),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: first + 1 < visibleDocuments.length
+                                    ? _volumeTile(
+                                        context,
+                                        visibleDocuments[first + 1],
+                                      )
+                                    : const SizedBox.shrink(),
+                              ),
+                            ],
+                          );
+                        },
                       );
                     },
                   ),
@@ -2968,6 +2990,39 @@ class _SeriesDetailScreen extends StatelessWidget {
                 );
               },
             ),
+    );
+  }
+
+  Widget _volumeTile(BuildContext context, LibraryEntry entry) {
+    final id = entry.document.id;
+    return Column(
+      key: ValueKey(id),
+      children: [
+        Divider(height: 1, color: CNPalette.of(context).separator),
+        _SeriesVolumeRow(
+          entry: entry,
+          availability: fileAvailability(entry),
+          covers: covers,
+          cachedCoversOnly: fullSeries,
+          showProgress: id != summary.lastRead?.document.id,
+          offline: offline,
+          downloadQueue: downloadQueue,
+          onOpen: () => onOpen(entry),
+          onBookShelves: () => onBookShelves(entry),
+          onEdition: () => onEdition(entry),
+          onMove: () => onMove(entry),
+          imported: imported.contains(id),
+          onRemoveLocal: imported.contains(id) && onRemoveLocal != null
+              ? () => onRemoveLocal!(entry)
+              : null,
+          onRemoveDownload: downloaded.contains(id) && onRemoveDownload != null
+              ? () => onRemoveDownload!(entry)
+              : null,
+          onPermanentlyDelete: onPermanentlyDelete == null
+              ? null
+              : () => onPermanentlyDelete!(entry),
+        ),
+      ],
     );
   }
 
@@ -3205,6 +3260,10 @@ class _SeriesDetailScreen extends StatelessWidget {
   }
 }
 
+class _VolumePairKey extends ValueKey<DocumentId> {
+  const _VolumePairKey(super.value);
+}
+
 class _SeriesVolumeRow extends StatelessWidget {
   const _SeriesVolumeRow({
     required this.entry,
@@ -3266,21 +3325,20 @@ class _SeriesVolumeRow extends StatelessWidget {
     final progressColor = Theme.of(context).brightness == Brightness.dark
         ? const Color(0xFF8AC7AC)
         : const Color(0xFF347C68);
-    return ListTile(
+    final card = ListTile(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       onTap: onOpen,
       hoverColor: palette.hover.withValues(alpha: .5),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-      minTileHeight: 76,
-      minVerticalPadding: 8,
-      horizontalTitleGap: 12,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+      minTileHeight: 84,
+      minVerticalPadding: 6,
       title: Row(
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: SizedBox(
-              width: 40,
-              height: 60,
+              width: 48,
+              height: 72,
               child: ComicCover(
                 title: entry.publication.title,
                 document: entry.document,
@@ -3290,13 +3348,14 @@ class _SeriesVolumeRow extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Tooltip(
                   message: originalTitle == title ? '' : originalTitle,
+                  triggerMode: TooltipTriggerMode.manual,
                   child: Text(
                     title,
                     maxLines: 2,
@@ -3410,88 +3469,97 @@ class _SeriesVolumeRow extends StatelessWidget {
           ),
         ],
       ),
-      trailing: CNGlass(
-        background: false,
-        child: PopupMenuButton<String>(
-          key: ValueKey('volume-actions-${entry.document.id.value}'),
-          tooltip: '卷册操作',
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(minWidth: 190),
-          icon: Icon(CupertinoIcons.ellipsis, size: 17, color: palette.accent),
-          onSelected: (value) {
-            switch (value) {
-              case 'shelf':
-                onBookShelves();
-              case 'edition':
-                onEdition();
-              case 'series':
-                onMove();
-              case copyResourceUri:
-              case copyResourceMarkdown:
-                copyDocumentResourceLink(
-                  context,
-                  entry,
-                  markdown: value == copyResourceMarkdown,
-                );
-              case 'removeLocal':
-                onRemoveLocal?.call();
-              case 'removeDownload':
-                onRemoveDownload?.call();
-              case 'permanentlyDelete':
-                onPermanentlyDelete?.call();
-            }
-          },
-          itemBuilder: (_) => [
-            for (final item in [
-              ('shelf', '单本加入书架', CupertinoIcons.bookmark),
-              ('edition', '设置文件版本', CupertinoIcons.doc_on_doc),
-              ('series', '更改所属系列', CupertinoIcons.square_stack_3d_up),
-            ])
-              PopupMenuItem(
-                value: item.$1,
-                height: 30,
-                child: Row(
-                  children: [
-                    Icon(item.$3, size: 14, color: palette.textSecondary),
-                    const SizedBox(width: 10),
-                    Text(item.$2),
-                  ],
-                ),
-              ),
-            const PopupMenuDivider(),
-            ...resourceLinkMenuItems(
-              uriAction: copyResourceUri,
-              markdownAction: copyResourceMarkdown,
-              uriLabel: '复制单本首页链接',
-            ),
-            if (onRemoveLocal != null || onRemoveDownload != null)
-              const PopupMenuDivider(),
-            if (onRemoveDownload != null)
-              const PopupMenuItem(
-                value: 'removeDownload',
-                height: 30,
-                child: Text('移除下载…'),
-              ),
-            if (onRemoveLocal != null)
-              const PopupMenuItem(
-                value: 'removeLocal',
-                height: 30,
-                child: Text('删除本地文件…'),
-              ),
-            if (onPermanentlyDelete != null) ...[
-              const PopupMenuDivider(),
-              PopupMenuItem(
-                value: 'permanentlyDelete',
-                child: Text(
-                  '永久删除书库记录…',
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
     );
+    Future<void> openMenu(Offset position) async {
+      final value = await showLibraryContextMenu(
+        context,
+        position,
+        _menuItems(context),
+      );
+      if (context.mounted && value != null) _select(context, value);
+    }
+
+    return GestureDetector(
+      onSecondaryTapUp: (details) => openMenu(details.globalPosition),
+      onLongPressStart: (details) => openMenu(details.globalPosition),
+      child: card,
+    );
+  }
+
+  void _select(BuildContext context, String value) {
+    switch (value) {
+      case 'shelf':
+        onBookShelves();
+      case 'edition':
+        onEdition();
+      case 'series':
+        onMove();
+      case copyResourceUri:
+      case copyResourceMarkdown:
+        copyDocumentResourceLink(
+          context,
+          entry,
+          markdown: value == copyResourceMarkdown,
+        );
+      case 'removeLocal':
+        onRemoveLocal?.call();
+      case 'removeDownload':
+        onRemoveDownload?.call();
+      case 'permanentlyDelete':
+        onPermanentlyDelete?.call();
+    }
+  }
+
+  List<PopupMenuEntry<String>> _menuItems(BuildContext context) {
+    final palette = CNPalette.of(context);
+    return [
+      for (final item in [
+        ('shelf', '单本加入书架', CupertinoIcons.bookmark),
+        ('edition', '设置文件版本', CupertinoIcons.doc_on_doc),
+        ('series', '更改所属系列', CupertinoIcons.square_stack_3d_up),
+      ])
+        PopupMenuItem(
+          value: item.$1,
+          height: 30,
+          child: Row(
+            children: [
+              Icon(item.$3, size: 14, color: palette.textSecondary),
+              const SizedBox(width: 10),
+              Text(item.$2),
+            ],
+          ),
+        ),
+      const PopupMenuDivider(),
+      ...resourceLinkMenuItems(
+        uriAction: copyResourceUri,
+        markdownAction: copyResourceMarkdown,
+        uriLabel: '复制单本首页链接',
+      ),
+      if (onRemoveLocal != null || onRemoveDownload != null)
+        const PopupMenuDivider(),
+      if (onRemoveDownload != null)
+        const PopupMenuItem(
+          value: 'removeDownload',
+          height: 30,
+          child: Text('移除下载…'),
+        ),
+      if (onRemoveLocal != null)
+        const PopupMenuItem(
+          value: 'removeLocal',
+          height: 30,
+          child: Text('删除本地文件…'),
+        ),
+      if (onPermanentlyDelete != null) ...[
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: 'permanentlyDelete',
+          child: Text(
+            '永久删除书库记录…',
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ),
+      ],
+    ];
   }
 }
 

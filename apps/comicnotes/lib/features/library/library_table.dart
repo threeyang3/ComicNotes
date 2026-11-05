@@ -201,7 +201,12 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
             ),
           );
           return styled && value.isNotEmpty
-              ? Tooltip(message: value, excludeFromSemantics: true, child: text)
+              ? Tooltip(
+                  message: value,
+                  triggerMode: TooltipTriggerMode.manual,
+                  excludeFromSemantics: true,
+                  child: text,
+                )
               : text;
         }
 
@@ -258,6 +263,11 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
                 final item = widget.items[index];
                 final id = widget.itemId(item);
                 final selected = id == _selectedId;
+                void showMenuAt(Offset point) {
+                  _select(item);
+                  widget.onContextMenu?.call(context, item, point);
+                }
+
                 return Semantics(
                   key: ValueKey(id),
                   selected: selected,
@@ -273,32 +283,32 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Expanded(
-                          child: InkWell(
-                            onTapDown: (_) => _select(item),
-                            onTap: () => _select(item),
-                            onDoubleTap: () => widget.onOpen(item),
-                            onSecondaryTapDown: widget.onContextMenu == null
+                          child: GestureDetector(
+                            onLongPressStart: widget.onContextMenu == null
                                 ? null
-                                : (details) {
-                                    _select(item);
-                                    widget.onContextMenu!(
-                                      context,
+                                : (details) =>
+                                      showMenuAt(details.globalPosition),
+                            child: InkWell(
+                              onTapDown: (_) => _select(item),
+                              onTap: () => _select(item),
+                              onDoubleTap: () => widget.onOpen(item),
+                              onSecondaryTapDown: widget.onContextMenu == null
+                                  ? null
+                                  : (details) =>
+                                        showMenuAt(details.globalPosition),
+                              child: row(
+                                LibraryListColumn.title.formatValue(
+                                  widget.title(item),
+                                  titleStyle?.template,
+                                ),
+                                [
+                                  for (final column in columns)
+                                    column.formatValue(
                                       item,
-                                      details.globalPosition,
-                                    );
-                                  },
-                            child: row(
-                              LibraryListColumn.title.formatValue(
-                                widget.title(item),
-                                titleStyle?.template,
+                                      styles[column.column.name]?.template,
+                                    ),
+                                ],
                               ),
-                              [
-                                for (final column in columns)
-                                  column.formatValue(
-                                    item,
-                                    styles[column.column.name]?.template,
-                                  ),
-                              ],
                             ),
                           ),
                         ),

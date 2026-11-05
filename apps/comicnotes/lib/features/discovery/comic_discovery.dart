@@ -68,6 +68,7 @@ class ComicDiscovery extends ChangeNotifier {
   final candidates = <String, List<SeriesMetadata>>{};
   final matchingErrors = <String, String>{};
   final selectedMetadata = <String, SeriesMetadata>{};
+  final _initialMatchesInFlight = <String>{};
   String groupKey(String root, String series) => '$root\n$series';
   List<ScanItem> items(String root) =>
       store.items(root).map(ScanItem.new).toList();
@@ -412,6 +413,7 @@ class ComicDiscovery extends ChangeNotifier {
       volumeNumber: item.number,
       seriesId: target == null ? null : SeriesId(target),
       newSeriesTitle: item.series,
+      notifyNewSeries: false,
       cancellation: token,
     );
     item.data['target'] = result.entry.series.id.value;
@@ -444,6 +446,58 @@ class ComicDiscovery extends ChangeNotifier {
       return [await metadata.subject(text, refresh: refresh)];
     }
     return metadata.search(text, refresh: refresh);
+  }
+
+  String _initialMatchKey(String seriesId, String title) =>
+      'first-import-metadata:$seriesId:$title';
+
+  List<SeriesMetadata>? initialMatchCandidates(String seriesId, String title) {
+    final cached = store.cached(_initialMatchKey(seriesId, title));
+    if (cached is! List) return null;
+    return [
+      for (final data in cached)
+        SeriesMetadata(Map<String, dynamic>.from(data as Map)),
+    ];
+  }
+
+  Future<void> matchOnFirstImport(Series series) async {
+    final id = series.id.value;
+    final title = series.title.trim();
+    if (_disposed ||
+        matchName(title).isEmpty ||
+        store.metadata(id) != null ||
+        !_initialMatchesInFlight.add(id)) {
+      return;
+    }
+    bool stillCurrent() =>
+        !_disposed &&
+        _initialMatchesInFlight.contains(id) &&
+        catalog.findSeries(series.id)?.title.trim() == title &&
+        store.metadata(id) == null;
+
+    try {
+      // A title that looks like a number is still a title on first import.
+      final results = await metadata.search(title);
+      if (!stillCurrent()) return;
+      store.cache(_initialMatchKey(id, title), [
+        for (final result in results) result.data,
+      ]);
+      final exact = {
+        for (final result in results)
+          if (result.matches(title)) result.id: result,
+      };
+      if (exact.length == 1) {
+        final selected = await _completeMetadata(exact.values.single);
+        if (stillCurrent()) {
+          store.applyMetadata(id, selected.data, freshSeries: true);
+        }
+      }
+    } catch (_) {
+      // The file is already registered. Manual matching remains available.
+    } finally {
+      _initialMatchesInFlight.remove(id);
+      changed();
+    }
   }
 
   Future<void> lookup(
@@ -559,6 +613,7 @@ class ComicDiscovery extends ChangeNotifier {
 
   Future<void> bindMetadata(String series, SeriesMetadata selected) async {
     if (busy) return;
+    _initialMatchesInFlight.remove(series);
     final op = _operation = CancellationController();
     error = null;
     changed();
@@ -616,10 +671,10 @@ class ComicDiscovery extends ChangeNotifier {
   }
 
   Future<SeriesMetadata> _completeMetadata(
-    SeriesMetadata value,
-    CancellationToken token,
-  ) async {
-    token.throwIfCancelled();
+    SeriesMetadata value, [
+    CancellationToken? token,
+  ]) async {
+    token?.throwIfCancelled();
     try {
       return await metadata.artwork(value);
     } catch (_) {

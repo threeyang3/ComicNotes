@@ -10,6 +10,7 @@ export 'app/comicnotes_app.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await CNNativeGlass.initialize();
+  await CNCompactWindowToolbar.initialize();
   late final AppDependencies dependencies;
   try {
     dependencies = await openAppDependencies();

@@ -6,6 +6,7 @@ import 'package:comicnotes/features/library/library_home.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -249,15 +250,19 @@ void main() {
         await tester.tap(_key('home-show-$section'));
       }
       await tester.tap(_key('home-want-to-read-open:A'));
-      await tester.tap(_key('home-want-to-read-menu:A'));
+      await tester.longPress(_key('home-want-to-read-open:A'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('移出欲读清单'));
       await tester.pumpAndSettle();
-      await tester.tap(_key('home-recent-added-menu:A'));
+      await tester.tap(
+        _key('home-recent-added-open:A'),
+        kind: ui.PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.text('打开阅读'));
       await tester.pumpAndSettle();
-      await tester.tap(_key('home-reading-menu:A'));
+      await tester.longPress(_key('home-reading-open:A'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('查看作品详情'));
       await tester.pumpAndSettle();
@@ -299,12 +304,12 @@ void main() {
       ),
     );
     expect(find.text('从书库打开一本漫画，下次就能从这里继续。'), findsOneWidget);
-    expect(find.text('在作品的“更多操作”菜单中加入欲读清单。'), findsOneWidget);
+    expect(find.text('右键单击或长按作品，选择“加入欲读清单”。'), findsOneWidget);
     expect(_key('home-reading:A'), findsNothing);
     await tester.tap(_key('home-open-library'));
     expect(library, 1);
-    await tester.ensureVisible(_key('home-recent-added-menu:A'));
-    await tester.tap(_key('home-recent-added-menu:A'));
+    await tester.ensureVisible(_key('home-recent-added-open:A'));
+    await tester.longPress(_key('home-recent-added-open:A'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('加入欲读清单'));
     await tester.pumpAndSettle();
@@ -344,7 +349,7 @@ void main() {
     );
     final cover = tester.widget<InkWell>(_key('home-reading-open:A'));
     expect(cover.onTap, isNull);
-    await tester.tap(_key('home-reading-menu:A'));
+    await tester.longPress(_key('home-reading-open:A'));
     await tester.pumpAndSettle();
     final action = tester.widget<PopupMenuItem<Object?>>(
       find.ancestor(
@@ -358,7 +363,7 @@ void main() {
   });
 
   testWidgets(
-    'native menus fit narrow posters and preserve action callbacks',
+    'narrow posters open their menu without a native button',
     (tester) async {
       tester.view.physicalSize = const Size(360, 700);
       tester.view.devicePixelRatio = 1;
@@ -386,31 +391,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final views = tester.widgetList<AppKitView>(find.byType(AppKitView));
-      expect(views, hasLength(3));
-      for (final element in find.byType(AppKitView).evaluate()) {
-        expect(
-          tester.getSize(find.byWidget(element.widget)),
-          const Size(34, 34),
-        );
-      }
-      final view = views.first;
-      final menu =
-          ((view.creationParams as Map)['items'] as List).single as Map;
-      final options = (menu['options'] as List).cast<Map>();
-      expect(options.first['label'], '继续阅读');
-      final wanted = options.singleWhere(
-        (option) => option['label'] == '移出欲读清单',
-      );
-      view.onPlatformViewCreated!(839);
-      await messenger.handlePlatformMessage(
-        'comicnotes/native-glass/839',
-        const StandardMethodCodec().encodeMethodCall(
-          MethodCall('action', {'id': wanted['id']}),
-        ),
-        (_) {},
-      );
-      await tester.pump();
+      expect(find.byType(AppKitView), findsNothing);
+      await tester.longPress(_key('home-reading-open:A'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移出欲读清单'));
+      await tester.pumpAndSettle();
       expect(toggled, same(data.single));
       expect(reads, 0);
       expect(tester.takeException(), isNull);

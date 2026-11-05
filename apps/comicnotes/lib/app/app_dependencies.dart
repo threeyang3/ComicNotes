@@ -224,6 +224,9 @@ Future<AppDependencies> openAppDependencies() async {
     onRegistered: preparations.schedule,
     isReading: () => preparations.isReading,
   );
+  catalog.onNewSeriesImported = (series) {
+    unawaited(discovery.matchOnFirstImport(series));
+  };
   final browsing = SourcesController(
     discovery: discovery,
     registry: sources,

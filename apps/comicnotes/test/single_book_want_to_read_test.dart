@@ -110,7 +110,7 @@ void main() {
           reason:
               'Another volume of the same series shares its wishlist membership',
         );
-        await tester.tap(find.text('打开阅读'));
+        await tester.tap(find.widgetWithText(PopupMenuItem<String>, '打开阅读'));
         await tester.pumpAndSettle();
         expect(reads, [entries.last.document.id]);
         expect(wanted, {entries.first.series.id});
@@ -237,7 +237,10 @@ void _viewport(WidgetTester tester) {
 }
 
 Future<void> _menu(WidgetTester tester, int index) async {
-  await tester.tap(find.byTooltip('单本操作').at(index));
+  final view = tester.widget<SingleBookView>(find.byType(SingleBookView));
+  final id = view.entries[index].document.id;
+  final key = view.listView ? ValueKey<Object>(id) : ValueKey(id);
+  await tester.longPress(find.byKey(key));
   await tester.pumpAndSettle();
 }
 

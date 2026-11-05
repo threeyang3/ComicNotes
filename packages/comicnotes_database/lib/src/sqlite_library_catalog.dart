@@ -23,11 +23,13 @@ class SqliteLibraryCatalog
   Stream<void> get organizationChanges => _organizationChanges.stream;
   int _organizationDepth = 0;
   bool _pendingOrganizationChange = false;
+  final _pendingNewSeries = <Series>[];
 
   /// A batch of existing UI and Agent writers can share this transaction.
   T commitOrganizationChanges<T>(T Function() changes, {bool notify = true}) {
     final savepoint = 'catalog_organization_$_organizationDepth';
     final pendingBefore = _pendingOrganizationChange;
+    final newSeriesBefore = _pendingNewSeries.length;
     _database.execute('SAVEPOINT $savepoint');
     _organizationDepth++;
     late final T result;
@@ -39,13 +41,19 @@ class SqliteLibraryCatalog
       _database.execute('ROLLBACK TO $savepoint');
       _database.execute('RELEASE $savepoint');
       _pendingOrganizationChange = pendingBefore;
+      _pendingNewSeries.length = newSeriesBefore;
       rethrow;
     } finally {
       _organizationDepth--;
     }
     if (_organizationDepth == 0 && _pendingOrganizationChange) {
       _pendingOrganizationChange = false;
+      final newSeries = List<Series>.of(_pendingNewSeries);
+      _pendingNewSeries.clear();
       organizationDidChange();
+      for (final series in newSeries) {
+        _reportNewSeries(series);
+      }
     }
     return result;
   }
@@ -93,6 +101,17 @@ class SqliteLibraryCatalog
   /// Used by the optional progress sync to schedule an outbound snapshot.
   void Function()? onLocalProgressChanged;
   void Function()? onLocalLibraryChanged;
+
+  /// Reports newly imported local series after the outer transaction commits.
+  void Function(Series)? onNewSeriesImported;
+
+  void _reportNewSeries(Series series) {
+    try {
+      onNewSeriesImported?.call(series);
+    } catch (_) {
+      // Optional follow-up work cannot fail an already committed import.
+    }
+  }
 
   @override
   List<LibraryEntry> get entries => _readEntries();
@@ -380,6 +399,11 @@ class SqliteLibraryCatalog
       beforeCommit();
       final result = RemoteImportResult(entry, created: true);
       data.onRegistered?.call(result);
+      if (known == null &&
+          data.notifyNewSeries &&
+          onNewSeriesImported != null) {
+        _pendingNewSeries.add(series);
+      }
       organizationDidChange();
       return result;
     }, notify: false);
@@ -767,7 +791,10 @@ class SqliteLibraryCatalog
   @override
   void add(LibraryEntry entry) {
     _database.execute('BEGIN IMMEDIATE');
+    late final bool newSeries;
     try {
+      newSeries =
+          onNewSeriesImported != null && findSeries(entry.series.id) == null;
       _writeEntry(entry);
       if (entry.edition != null || entry.editionIsManual)
         _writeDocumentEdition(
@@ -781,6 +808,7 @@ class SqliteLibraryCatalog
       rethrow;
     }
     organizationDidChange();
+    if (newSeries) _reportNewSeries(entry.series);
   }
 
   Iterable<DocumentId> exportLibraryDeletions() => [

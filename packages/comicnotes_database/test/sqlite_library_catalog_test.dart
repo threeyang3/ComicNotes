@@ -8,6 +8,86 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('reports first series import only after the outer write commits', () {
+    final catalog = SqliteLibraryCatalog(sqlite3.openInMemory());
+    addTearDown(catalog.close);
+    final imported = <SeriesId>[];
+    catalog.onNewSeriesImported = (series) {
+      imported.add(series.id);
+    };
+
+    void register(
+      String filename,
+      SeriesId seriesId, {
+      bool notifyNewSeries = true,
+    }) {
+      final document = Document(
+        id: DocumentId(filename),
+        format: DocumentFormat.cbz,
+        pageCount: 0,
+      );
+      catalog.importRemote(
+        RemoteImport(
+          document: document,
+          replica: DocumentReplica(
+            id: DocumentReplicaId(filename),
+            documentId: document.id,
+            sourceId: const SourceId('remote'),
+            locator: SourceLocator(filename),
+            kind: DocumentReplicaKind.remote,
+          ),
+          pages: const [],
+          title: filename,
+          deferred: true,
+          newSeriesId: seriesId,
+          newSeriesTitle: seriesId.value,
+          notifyNewSeries: notifyNewSeries,
+        ),
+        beforeCommit: () {},
+      );
+    }
+
+    const remote = SeriesId('remote');
+    expect(() {
+      catalog.commitOrganizationChanges(() {
+        register('rolled-back.cbz', remote);
+        expect(imported, isEmpty);
+        throw StateError('rollback');
+      });
+    }, throwsStateError);
+    expect(catalog.findSeries(remote), isNull);
+    expect(imported, isEmpty);
+
+    catalog.commitOrganizationChanges(() {
+      register('first.cbz', remote);
+      register('second.cbz', remote);
+      expect(imported, isEmpty);
+    });
+    register('first.cbz', remote);
+    register('scanned.cbz', const SeriesId('scanner'), notifyNewSeries: false);
+    expect(imported, [remote]);
+
+    final local = Series(id: const SeriesId('local'), title: 'Local');
+    for (final name in ['local-first', 'local-second']) {
+      catalog.add(
+        LibraryEntry(
+          series: local,
+          publication: Publication(
+            id: PublicationId(name),
+            seriesId: local.id,
+            title: name,
+          ),
+          document: Document(
+            id: DocumentId(name),
+            format: DocumentFormat.cbz,
+            pageCount: 1,
+          ),
+        ),
+      );
+    }
+    expect(imported, [remote, local.id]);
+  });
+
   test(
     'batch editions commit once and roll back if a selected file is gone',
     () {

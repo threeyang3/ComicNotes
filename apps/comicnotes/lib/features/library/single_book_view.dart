@@ -6,6 +6,7 @@ import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import '../settings/app_preferences.dart';
 import 'document_edition_editor.dart';
+import 'library_context_menu.dart';
 import 'library_file_locations.dart';
 import 'library_resource_link_menu.dart';
 import 'library_columns.dart';
@@ -158,6 +159,7 @@ class SingleBookView extends StatelessWidget {
           ),
         ],
         menu: _menu,
+        onContextMenu: _showContextMenu,
         preview: _preview,
         onOpen: onRead,
       );
@@ -173,28 +175,29 @@ class SingleBookView extends StatelessWidget {
         if (imported.contains(entry.document.id)) '本地导入',
         if (_unavailable(entry)) '暂不可读',
       ].join(' · ');
-      return CNPosterCard(
+      return GestureDetector(
         key: ValueKey(entry.document.id),
-        alignMetadata: true,
-        cover: ComicCover(
-          document: entry.document,
-          title: entry.series.title,
-          cache: covers,
+        behavior: HitTestBehavior.opaque,
+        onSecondaryTapDown: (details) =>
+            _showContextMenu(context, entry, details.globalPosition),
+        onLongPressStart: (details) =>
+            _showContextMenu(context, entry, details.globalPosition),
+        child: CNPosterCard(
+          alignMetadata: true,
+          cover: ComicCover(
+            document: entry.document,
+            title: entry.series.title,
+            cache: covers,
+          ),
+          title: _title(entry),
+          subtitle: subtitle,
+          placeholderSeed: entry.document.id.value,
+          onTap: () => onRead(entry),
         ),
-        title: _title(entry),
-        subtitle: subtitle,
-        placeholderSeed: entry.document.id.value,
-        trailing: SizedBox(
-          width: CNNativeGlass.available ? 34 : 24,
-          height: CNNativeGlass.available ? 34 : 24,
-          child: _menu(context, entry),
-        ),
-        onTap: () => onRead(entry),
       );
     }
 
     return ShelfGrid(
-      metadataMinHeight: CNNativeGlass.available ? 34 : 24,
       coverWidth: coverWidth,
       itemCount: entries.length,
       itemBuilder: item,
@@ -207,63 +210,80 @@ class SingleBookView extends StatelessWidget {
       tooltip: '单本操作',
       padding: EdgeInsets.zero,
       icon: const Icon(CupertinoIcons.ellipsis, size: 16),
-      itemBuilder: (_) => [
-        PopupMenuItem(
-          value: 'read',
-          child: Text(_unavailable(entry) ? '查看文件状态' : '打开阅读'),
-        ),
-        if (onToggleWantToRead != null)
-          PopupMenuItem(
-            value: 'wantToRead',
-            child: Text(
-              wantToRead.contains(entry.series.id) ? '移出欲读清单' : '加入欲读清单',
-            ),
-          ),
-        const PopupMenuItem(value: 'shelves', child: Text('加入书架…')),
-        const PopupMenuItem(value: 'details', child: Text('查看所属系列')),
-        const PopupMenuDivider(),
-        ...resourceLinkMenuItems(
-          uriAction: copyResourceUri,
-          markdownAction: copyResourceMarkdown,
-          uriLabel: '复制单本首页链接',
-        ),
-        if ((downloaded.contains(entry.document.id) &&
-                onRemoveDownload != null) ||
-            (imported.contains(entry.document.id) && onRemoveLocal != null))
-          const PopupMenuDivider(),
-        if (downloaded.contains(entry.document.id) && onRemoveDownload != null)
-          const PopupMenuItem(value: 'removeDownload', child: Text('移除下载…')),
-        if (imported.contains(entry.document.id) && onRemoveLocal != null)
-          const PopupMenuItem(value: 'removeLocal', child: Text('删除本地文件…')),
-        if (onPermanentlyDelete != null) ...[
-          const PopupMenuDivider(),
-          PopupMenuItem(
-            value: 'permanentlyDelete',
-            child: Text(
-              '永久删除书库记录…',
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-        ],
-      ],
-      onSelected: (value) {
-        if (value == 'read') onRead(entry);
-        if (value == 'wantToRead') onToggleWantToRead?.call(entry);
-        if (value == 'shelves') onShelves(entry);
-        if (value == 'details') onDetails(entry);
-        if (value == copyResourceUri || value == copyResourceMarkdown) {
-          copyDocumentResourceLink(
-            context,
-            entry,
-            markdown: value == copyResourceMarkdown,
-          );
-        }
-        if (value == 'removeDownload') onRemoveDownload?.call(entry);
-        if (value == 'removeLocal') onRemoveLocal?.call(entry);
-        if (value == 'permanentlyDelete') onPermanentlyDelete?.call(entry);
-      },
+      itemBuilder: (_) => _menuItems(context, entry),
+      onSelected: (value) => _selectAction(context, entry, value),
     ),
   );
+
+  Future<void> _showContextMenu(
+    BuildContext context,
+    LibraryEntry entry,
+    Offset point,
+  ) async {
+    final value = await showLibraryContextMenu(
+      context,
+      point,
+      _menuItems(context, entry),
+    );
+    if (context.mounted && value != null) _selectAction(context, entry, value);
+  }
+
+  List<PopupMenuEntry<String>> _menuItems(
+    BuildContext context,
+    LibraryEntry entry,
+  ) => [
+    PopupMenuItem(
+      value: 'read',
+      child: Text(_unavailable(entry) ? '查看文件状态' : '打开阅读'),
+    ),
+    if (onToggleWantToRead != null)
+      PopupMenuItem(
+        value: 'wantToRead',
+        child: Text(wantToRead.contains(entry.series.id) ? '移出欲读清单' : '加入欲读清单'),
+      ),
+    const PopupMenuItem(value: 'shelves', child: Text('加入书架…')),
+    const PopupMenuItem(value: 'details', child: Text('查看所属系列')),
+    const PopupMenuDivider(),
+    ...resourceLinkMenuItems(
+      uriAction: copyResourceUri,
+      markdownAction: copyResourceMarkdown,
+      uriLabel: '复制单本首页链接',
+    ),
+    if ((downloaded.contains(entry.document.id) && onRemoveDownload != null) ||
+        (imported.contains(entry.document.id) && onRemoveLocal != null))
+      const PopupMenuDivider(),
+    if (downloaded.contains(entry.document.id) && onRemoveDownload != null)
+      const PopupMenuItem(value: 'removeDownload', child: Text('移除下载…')),
+    if (imported.contains(entry.document.id) && onRemoveLocal != null)
+      const PopupMenuItem(value: 'removeLocal', child: Text('删除本地文件…')),
+    if (onPermanentlyDelete != null) ...[
+      const PopupMenuDivider(),
+      PopupMenuItem(
+        value: 'permanentlyDelete',
+        child: Text(
+          '永久删除书库记录…',
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+      ),
+    ],
+  ];
+
+  void _selectAction(BuildContext context, LibraryEntry entry, String value) {
+    if (value == 'read') onRead(entry);
+    if (value == 'wantToRead') onToggleWantToRead?.call(entry);
+    if (value == 'shelves') onShelves(entry);
+    if (value == 'details') onDetails(entry);
+    if (value == copyResourceUri || value == copyResourceMarkdown) {
+      copyDocumentResourceLink(
+        context,
+        entry,
+        markdown: value == copyResourceMarkdown,
+      );
+    }
+    if (value == 'removeDownload') onRemoveDownload?.call(entry);
+    if (value == 'removeLocal') onRemoveLocal?.call(entry);
+    if (value == 'permanentlyDelete') onPermanentlyDelete?.call(entry);
+  }
 }
 
 Future<void> editBookShelves(

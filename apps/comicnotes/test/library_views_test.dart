@@ -106,7 +106,7 @@ void main() {
         tester.widget<ComicCover>(cover).document.id,
         const DocumentId('Alpha'),
       );
-      await tester.tap(find.byTooltip('更多操作').first);
+      await tester.longPress(row('Alpha'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('查看卷册与书架'));
       await tester.pumpAndSettle();

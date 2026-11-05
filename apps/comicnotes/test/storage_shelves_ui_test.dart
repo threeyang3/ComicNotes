@@ -58,7 +58,7 @@ void main() {
     expect(fixture.remote.opens, remoteOpens);
     await _goShelf(tester, '全部');
     expect(_visibleFiles(tester), [fixture.entry.document.id]);
-    await tester.tap(find.byTooltip('单本操作'));
+    await tester.longPress(find.byType(CNPosterCard));
     await tester.pumpAndSettle();
     expect(find.text('移除下载…'), findsNothing);
     expect(find.text('删除本地文件…'), findsNothing);
@@ -196,11 +196,11 @@ void main() {
       );
       expect(find.text('仅显示「已下载」中的文件'), findsOneWidget);
       expect(
-        find.byKey(const ValueKey('volume-actions-undownloaded-document')),
+        find.byKey(const ValueKey(DocumentId('undownloaded-document'))),
         findsNothing,
       );
 
-      await tester.tap(find.byTooltip('卷册操作'));
+      await tester.longPress(find.byKey(ValueKey(fixture.entry.document.id)));
       await tester.pumpAndSettle();
       await tester.tap(find.text('移除下载…'));
       await tester.pumpAndSettle();
@@ -262,7 +262,7 @@ Iterable<DocumentId> _visibleFiles(WidgetTester tester) => tester
     .map((entry) => entry.document.id);
 
 Future<void> _singleMenu(WidgetTester tester, String action) async {
-  await tester.tap(find.byTooltip('单本操作'));
+  await tester.longPress(find.byType(CNPosterCard));
   await tester.pumpAndSettle();
   await tester.tap(find.text(action));
   await tester.pumpAndSettle();

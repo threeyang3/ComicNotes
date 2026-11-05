@@ -211,14 +211,21 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     builder: (context, _) {
       final roots = model.store.roots;
       final root = roots.where((r) => r.id == selected).firstOrNull;
+      final actions = <Widget>[
+        if (model.busy)
+          TextButton(onPressed: model.cancel, child: const Text('取消扫描')),
+      ];
       return Scaffold(
-        appBar: AppBar(
-          title: const Text('漫画目录'),
-          actions: [
-            if (model.busy)
-              TextButton(onPressed: model.cancel, child: const Text('取消扫描')),
-          ],
-        ),
+        appBar: CNCompactWindowToolbar.available
+            ? CNCompactWindowToolbar(
+                onBack: () => Navigator.maybePop(context),
+                title: const Text(
+                  '漫画目录',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+                actions: actions,
+              )
+            : AppBar(title: const Text('漫画目录'), actions: actions),
         body: Row(
           children: [
             SizedBox(

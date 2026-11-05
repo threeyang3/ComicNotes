@@ -66,6 +66,7 @@ class AddRemotePublication {
     SeriesId? seriesId,
     String? newSeriesTitle,
     SeriesId? newSeriesId,
+    bool notifyNewSeries = true,
     void Function(RemoteImportResult)? onRegistered,
     required CancellationToken cancellation,
   }) async {
@@ -102,6 +103,7 @@ class AddRemotePublication {
         seriesId: seriesId,
         newSeriesTitle: newSeriesTitle,
         newSeriesId: newSeriesId,
+        notifyNewSeries: notifyNewSeries,
         onRegistered: onRegistered,
       ),
       beforeCommit: () => binding.check(cancellation),
