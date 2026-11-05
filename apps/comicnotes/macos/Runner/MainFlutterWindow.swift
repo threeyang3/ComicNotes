@@ -268,8 +268,20 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       }
       if call.method == "openMetadataLink" {
         guard let raw = args["url"], let url = URL(string: raw),
-          url.scheme == "https", url.host == "bgm.tv", url.query == nil,
-          url.path.range(of: "^/subject/[0-9]+$", options: .regularExpression) != nil else {
+          url.scheme == "https", url.query == nil, url.user == nil, url.password == nil,
+          (url.port == nil || url.port == 443) else {
+          result(FlutterError(code: "invalid_link", message: "Invalid metadata link", details: nil)); return
+        }
+        let bangumi = url.host == "bgm.tv" &&
+          url.path.range(of: "^/subject/[0-9]+$", options: .regularExpression) != nil
+        let wikipedia = url.host == "zh.wikipedia.org" &&
+          url.path.hasPrefix("/wiki/") && url.path.count > "/wiki/".count
+        let moegirl = ["zh.moegirl.org.cn", "mzh.moegirl.org.cn"].contains(url.host ?? "") &&
+          url.pathComponents.count == 2 &&
+          !url.lastPathComponent.contains(":") && !url.lastPathComponent.contains("/") &&
+          !url.lastPathComponent.lowercased().hasSuffix(".php") &&
+          ![".", ".."].contains(url.lastPathComponent)
+        guard bangumi || wikipedia || moegirl else {
           result(FlutterError(code: "invalid_link", message: "Invalid metadata link", details: nil)); return
         }
         result(NSWorkspace.shared.open(url)); return

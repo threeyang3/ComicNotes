@@ -658,6 +658,68 @@ class SqliteLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
 
   static const _baiduUploadReplicaPrefix = 'baidu-upload-';
 
+  /// Updates only the location of an existing, verified remote replica.
+  bool relocateBaiduReplica({
+    required DocumentReplica previous,
+    required Document verified,
+    required SourceLocator location,
+  }) {
+    if (previous.kind != DocumentReplicaKind.remote ||
+        previous.documentId != verified.id ||
+        !_canMatchDocument(verified) ||
+        !location.value.startsWith('file:')) {
+      return false;
+    }
+    final fsid = location.value.substring('file:'.length);
+    if (int.tryParse(fsid) == null ||
+        !RegExp(r'^[1-9][0-9]{0,18}$').hasMatch(fsid)) {
+      return false;
+    }
+    _database.execute('BEGIN IMMEDIATE');
+    var changed = false;
+    try {
+      _database.execute(
+        '''UPDATE document_replicas SET location=?, availability='available', updated_at=?
+        WHERE id=? AND document_id=? AND source_id=? AND location=? AND kind='remote'
+        AND EXISTS (SELECT 1 FROM publication_documents pd JOIN documents d ON d.id=pd.document_id
+          WHERE d.id=? AND d.format=? AND d.fingerprint=? AND d.page_count=?)
+        AND NOT EXISTS (SELECT 1 FROM document_replicas r
+          WHERE r.source_id=? AND r.location=? AND r.id!=?)''',
+        [
+          location.value,
+          DateTime.now().toUtc().toIso8601String(),
+          previous.id.value,
+          previous.documentId.value,
+          previous.sourceId.value,
+          previous.locator.value,
+          verified.id.value,
+          verified.format.name,
+          verified.fingerprint,
+          verified.pageCount,
+          previous.sourceId.value,
+          location.value,
+          previous.id.value,
+        ],
+      );
+      changed = _database.updatedRows == 1;
+      if (changed &&
+          previous.id.value ==
+              '$_baiduUploadReplicaPrefix${verified.id.value}') {
+        _database.execute(
+          '''UPDATE library_baidu_uploads SET fsid=?
+          WHERE document_id=? AND 'file:' || fsid=?''',
+          [fsid, verified.id.value, previous.locator.value],
+        );
+      }
+      _database.execute('COMMIT');
+    } catch (_) {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
+    if (changed) onLocalLibraryChanged?.call();
+    return changed;
+  }
+
   /// Build local replica registrations using this device's connected accounts.
   /// A snapshot carries no usable credential or device-specific source ID.
   int reconcileBaiduUploads(Map<String, SourceId> connectedAccounts) {

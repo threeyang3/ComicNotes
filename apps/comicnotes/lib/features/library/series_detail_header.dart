@@ -6,7 +6,9 @@ import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import '../discovery/comic_discovery.dart';
 import '../discovery/series_metadata_panel.dart';
+import '../discovery/wikipedia_publication_panel.dart';
 import '../settings/app_preferences.dart';
+import 'library_file_locations.dart';
 import 'series_cover.dart';
 import 'volume_display_name.dart';
 
@@ -16,6 +18,7 @@ class SeriesDetailHeader extends StatelessWidget {
     required this.summary,
     this.onContinue,
     this.onStart,
+    this.fileAvailability = libraryFileAvailability,
     this.discovery,
     this.wantToRead = false,
     this.onToggleWantToRead,
@@ -26,6 +29,7 @@ class SeriesDetailHeader extends StatelessWidget {
   final SeriesSummary summary;
   final VoidCallback? onContinue;
   final VoidCallback? onStart;
+  final LibraryFileAvailability Function(LibraryEntry) fileAvailability;
   final ComicDiscovery? discovery;
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
@@ -40,6 +44,9 @@ class SeriesDetailHeader extends StatelessWidget {
     final current =
         summary.lastRead ??
         (summary.publications.isEmpty ? null : firstSeriesEntry(summary));
+    final unavailable =
+        current != null &&
+        fileAvailability(current) != LibraryFileAvailability.readable;
     final pageCount = current?.document.pageCount ?? 0;
     final pageIndex = current?.progress?.pageIndex;
     final volume = current == null ? null : volumeDisplayName(current);
@@ -71,6 +78,11 @@ class SeriesDetailHeader extends StatelessWidget {
               SeriesPublicationStatus(
                 model: model,
                 seriesId: summary.series.id.value,
+                onPressed: () => showSeriesPublicationReferenceDialog(
+                  context,
+                  model: model,
+                  seriesId: summary.series.id.value,
+                ),
               ),
             const SizedBox(height: 10),
             Wrap(
@@ -82,11 +94,18 @@ class SeriesDetailHeader extends StatelessWidget {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      FilledButton.icon(
-                        onPressed: reading,
-                        icon: const Icon(Icons.menu_book_rounded, size: 17),
-                        label: Text(onContinue == null ? '开始阅读' : '继续阅读'),
-                      ),
+                      if (unavailable)
+                        OutlinedButton.icon(
+                          onPressed: reading,
+                          icon: const Icon(Icons.info_outline, size: 17),
+                          label: const Text('暂不可读'),
+                        )
+                      else
+                        FilledButton.icon(
+                          onPressed: reading,
+                          icon: const Icon(Icons.menu_book_rounded, size: 17),
+                          label: Text(onContinue == null ? '开始阅读' : '继续阅读'),
+                        ),
                       const SizedBox(width: 8),
                       Flexible(
                         child: Tooltip(

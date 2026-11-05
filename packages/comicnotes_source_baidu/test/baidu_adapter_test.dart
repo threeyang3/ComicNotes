@@ -147,22 +147,26 @@ void main() {
     },
   );
 
-  test('refreshes the dlink once after a temporary-link rejection', () async {
-    final bytes = Uint8List.fromList(List<int>.generate(32, (index) => index));
-    final transport = _FakeTransport(bytes)..rejectFirstRange = true;
-    final links = _FakeLinkProvider(bytes.length);
-    final dataSource = BaiduRandomAccessDataSource(
-      sourceId: const SourceId('baidu'),
-      fsid: '123',
-      credentials: StaticBaiduCredentialProvider('access-token'),
-      downloadLinks: links,
-      transport: transport,
-    );
+  for (final status in [403, 404]) {
+    test('refreshes a temporary dlink once after CDN $status', () async {
+      final bytes = Uint8List.fromList(
+        List<int>.generate(32, (index) => index),
+      );
+      final transport = _FakeTransport(bytes)..firstRangeError = status;
+      final links = _FakeLinkProvider(bytes.length);
+      final dataSource = BaiduRandomAccessDataSource(
+        sourceId: const SourceId('baidu'),
+        fsid: '123',
+        credentials: StaticBaiduCredentialProvider('access-token'),
+        downloadLinks: links,
+        transport: transport,
+      );
 
-    expect(await dataSource.read(0, 4), bytes.sublist(0, 4));
-    expect(transport.rangeRequests, 2);
-    expect(links.invalidations, 1);
-  });
+      expect(await dataSource.read(0, 4), bytes.sublist(0, 4));
+      expect(transport.rangeRequests, 2);
+      expect(links.invalidations, 1);
+    });
+  }
 
   test('rejects a CDN response that ignores Range', () async {
     final bytes = Uint8List.fromList(List<int>.generate(32, (index) => index));
@@ -388,7 +392,7 @@ final class _FakeTransport implements BaiduHttpTransport {
   _FakeTransport(this.bytes);
 
   final Uint8List bytes;
-  bool rejectFirstRange = false;
+  int? firstRangeError;
   bool ignoreRange = false;
   String? variant;
   int rangeRequests = 0;
@@ -448,9 +452,12 @@ final class _FakeTransport implements BaiduHttpTransport {
     lastHeaders = headers.map(
       (key, value) => MapEntry(key.toLowerCase(), value),
     );
-    if (variant == 'forbidden' || (rejectFirstRange && rangeRequests == 1)) {
+    final failure = variant == 'forbidden'
+        ? 403
+        : (rangeRequests == 1 ? firstRangeError : null);
+    if (failure != null) {
       return BaiduHttpResponse(
-        statusCode: 403,
+        statusCode: failure,
         headers: {},
         body: Uint8List(0),
       );

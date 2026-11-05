@@ -44,6 +44,8 @@ class ReaderLauncher {
     bool lookupOnly = false,
     bool fromStart = false,
     Future<void> Function(LibraryEntry)? onUnavailableFile,
+    // Null keeps the existing error UI. True retries the same document once.
+    Future<bool?> Function(BuildContext, LibraryEntry, Object)? onOpenFailure,
     ValueChanged<Future<bool> Function()>? onSourceCloseAvailable,
     VoidCallback? onSourceLocationChanged,
   }) async {
@@ -77,6 +79,36 @@ class ReaderLauncher {
         readerContext.mounted &&
         active() &&
         ModalRoute.of(readerContext)?.isCurrent == true;
+
+    Future<_ReaderVolume?> prepareWithRecovery(
+      BuildContext location,
+      LibraryEntry entry,
+      Future<_ReaderVolume> Function(LibraryEntry) prepare, {
+      required bool Function() isActive,
+      VoidCallback? beforeRecovery,
+      VoidCallback? beforeRetry,
+    }) async {
+      try {
+        return await prepare(entry);
+      } catch (error) {
+        final latest = _entry(entry.document.id);
+        if (latest == null ||
+            onOpenFailure == null ||
+            !isActive() ||
+            !location.mounted) {
+          rethrow;
+        }
+        beforeRecovery?.call();
+        final recovered = await onOpenFailure(location, latest, error);
+        if (recovered == null) rethrow;
+        final refreshed = recovered && isActive()
+            ? _entry(entry.document.id)
+            : null;
+        if (refreshed == null) return null;
+        beforeRetry?.call();
+        return prepare(refreshed);
+      }
+    }
 
     Future<void> switchVolume(
       BuildContext readerContext,
@@ -157,14 +189,22 @@ class ReaderLauncher {
         );
         refresh(() => loadingLabel = '正在打开 $title…');
         try {
-          prepared = await _prepareVolume(
+          prepared = await prepareWithRecovery(
+            readerContext,
             latest,
-            active: () =>
+            (entry) => _prepareVolume(
+              entry,
+              active: () =>
+                  onReader(readerContext) && !operation.token.isCancelled,
+              recordProgress: current.recordProgress,
+              restart: start,
+              cancellation: operation.token,
+              decodeWidth: decodeWidth,
+            ),
+            isActive: () =>
                 onReader(readerContext) && !operation.token.isCancelled,
-            recordProgress: current.recordProgress,
-            restart: start,
-            cancellation: operation.token,
-            decodeWidth: decodeWidth,
+            beforeRecovery: () => refresh(() => loadingLabel = null),
+            beforeRetry: () => refresh(() => loadingLabel = '正在打开 $title…'),
           );
         } catch (error) {
           if (readerContext.mounted &&
@@ -175,7 +215,8 @@ class ReaderLauncher {
           }
           return;
         }
-        if (operation.token.isCancelled ||
+        if (prepared == null ||
+            operation.token.isCancelled ||
             !readerContext.mounted ||
             !onReader(readerContext)) {
           return;
@@ -202,16 +243,26 @@ class ReaderLauncher {
     }
 
     try {
-      volume = await _prepareVolume(
+      volume = await prepareWithRecovery(
+        context,
         entry,
-        active: active,
-        recordProgress: !lookupOnly && !fromStart,
-        targetAnnotation: targetAnnotation,
-        targetPageId: targetPageId,
-        onOpened: finishLoading,
-        restart: fromStart,
+        (entry) => _prepareVolume(
+          entry,
+          active: active,
+          recordProgress: !lookupOnly && !fromStart,
+          targetAnnotation: targetAnnotation,
+          targetPageId: targetPageId,
+          onOpened: finishLoading,
+          restart: fromStart,
+        ),
+        isActive: active,
+        beforeRecovery: finishLoading,
+        beforeRetry: () {
+          loading = true;
+          onLoading?.call(true);
+        },
       );
-      if (!context.mounted || !active()) return;
+      if (volume == null || !context.mounted || !active()) return;
       final navigator = Navigator.of(context);
       final route = MaterialPageRoute<void>(
         builder: (_) => StatefulBuilder(

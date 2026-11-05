@@ -4,10 +4,12 @@ import 'single_book_view.dart';
 import 'library_resource_link.dart';
 import 'library_resource_link_menu.dart';
 import 'library_file_locations.dart';
+import 'baidu_file_relocation.dart';
 import 'document_edition_editor.dart';
 import '../discovery/comic_discovery.dart';
 import '../discovery/bangumi_account.dart';
 import '../discovery/bangumi_account_dialog.dart';
+import '../discovery/wikipedia_publication_panel.dart';
 import 'series_detail_header.dart';
 import 'series_resource_overview.dart';
 import 'series_resource_overview_panel.dart';
@@ -247,6 +249,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
   int _nutstoreNotesRevision = 0;
   final _storageRevision = ValueNotifier(0);
   StreamSubscription<void>? _offlineChanges;
+  StreamSubscription<void>? _librarySourceChanges;
+  SourceRegistry? get _librarySourceRegistry =>
+      widget.sources?.registry ?? widget.offline?.registry;
   String? _offlineActivity;
   late final LocalImportRemoval? _localRemoval =
       widget.offline == null || widget.documentsDirectory == null
@@ -295,6 +300,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _nutstoreNotesRevision = widget.nutstoreSync?.notesRevision ?? 0;
     widget.nutstoreSync?.addListener(_nutstoreDataChanged);
     _offlineChanges = widget.offline?.changes.listen((_) => _offlineChanged());
+    _librarySourceChanges = _librarySourceRegistry?.changes.listen(
+      (_) => _refreshStorage(),
+    );
     _menu.setMethodCallHandler((call) async {
       if (!mounted) return;
       if (call.method == 'importComic') {
@@ -387,6 +395,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     widget.baiduImportUpload?.removeListener(_baiduBindingsChanged);
     widget.nutstoreSync?.removeListener(_nutstoreDataChanged);
     _offlineChanges?.cancel();
+    _librarySourceChanges?.cancel();
     _storageRevision.dispose();
     _globalSearch.dispose();
     _genreSearch.dispose();
@@ -837,6 +846,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                       listView: _listView,
                                       coverWidth: _coverWidth,
                                       covers: _covers,
+                                      fileAvailability: _fileAvailability,
                                       onRead: _openEntry,
                                       onShelves: _editBookShelves,
                                       onDetails: (entry) => _showSeries(
@@ -1051,6 +1061,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
             final currentSummary = fullSeries
                 ? fullSummary
                 : _seriesForView(fullSummary, storage);
+            void open(LibraryEntry entry) {
+              if (_shouldShowFileLocations(entry)) {
+                unawaited(_showFileLocations(entry));
+              } else {
+                Navigator.of(context).pop(entry);
+              }
+            }
+
             return _SeriesDetailScreen(
               wantToRead: _catalog.wantToReadSeriesIds.contains(
                 summary.series.id,
@@ -1075,6 +1093,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               sort: _volumeSort,
               onSort: (value) => refresh(() => _volumeSort = value),
               summary: currentSummary,
+              fileAvailability: _fileAvailability,
               resourceOverview: SeriesResourceOverview(
                 fullSummary.documents,
                 availableLocalDocuments: storage.availableLocal,
@@ -1118,23 +1137,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
               fullSeries: fullSeries,
               offline: widget.offline,
               downloadQueue: widget.downloadQueue,
-              onOpen: (entry) {
-                if (hasUnavailableLibraryFile(entry)) {
-                  unawaited(_showFileLocations(entry));
-                } else {
-                  Navigator.of(context).pop(entry);
-                }
-              },
+              onOpen: open,
               onContinue: currentSummary.lastRead == null
                   ? null
-                  : () {
-                      final entry = currentSummary.lastRead!;
-                      if (hasUnavailableLibraryFile(entry)) {
-                        unawaited(_showFileLocations(entry));
-                      } else {
-                        Navigator.of(context).pop(entry);
-                      }
-                    },
+                  : () => open(currentSummary.lastRead!),
               shelves: _catalog.shelves,
               seriesShelves: [
                 for (final shelf in _catalog.shelves)
@@ -1498,10 +1504,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
           p.join(p.dirname(widget.documentsDirectory!), 'note-attachments'),
         );
 
+  LibraryFileAvailability _fileAvailability(LibraryEntry entry) {
+    final isConnected = _librarySourceRegistry?.contains;
+    final preferred = libraryFileAvailability(entry, isConnected: isConnected);
+    final store = widget.offline?.replicas;
+    if (store == null ||
+        (entry.replica != null &&
+            preferred == LibraryFileAvailability.readable)) {
+      return preferred;
+    }
+    return libraryFileAvailability(
+      entry,
+      replicas: store.replicasForDocument(entry.document.id),
+      isConnected: isConnected,
+    );
+  }
+
+  bool _shouldShowFileLocations(LibraryEntry entry) =>
+      _fileAvailability(entry) != LibraryFileAvailability.readable &&
+      !_canRelocateMissingBaidu(entry);
+
   Future<void> _showFileLocations(LibraryEntry entry) async {
     final selected = await showLibraryFileLocations(
       context,
       entry,
+      availability: _fileAvailability(entry),
       canSelectFile:
           _catalog is SqliteLibraryCatalog &&
           widget.documentsDirectory != null &&
@@ -1514,6 +1541,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (selected && mounted) await _importCbz(reattachTo: entry.document.id);
   }
 
+  bool _canRelocateMissingBaidu(LibraryEntry entry) =>
+      canRelocateMissingBaidu(entry, _catalog, widget.sources);
+
   Future<void> _openEntry(
     LibraryEntry entry, {
     Annotation? targetAnnotation,
@@ -1521,7 +1551,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     bool lookupOnly = false,
     bool fromStart = false,
   }) async {
-    if (hasUnavailableLibraryFile(entry)) {
+    if (_shouldShowFileLocations(entry)) {
       await _showFileLocations(entry);
       return;
     }
@@ -1542,6 +1572,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
       lookupOnly: lookupOnly,
       fromStart: fromStart,
       onUnavailableFile: _showFileLocations,
+      onOpenFailure: (context, entry, error) async {
+        final catalog = _catalog;
+        final sources = widget.sources;
+        if (catalog is! SqliteLibraryCatalog || sources == null) return null;
+        return offerBaiduFileRelocation(
+          context,
+          entry: entry,
+          catalog: catalog,
+          sources: sources,
+          error: error,
+          isCurrent: () => mounted && navigation == _navigation,
+        );
+      },
       onSourceCloseAvailable: (close) =>
           _closeReaderForSource = closeForSource = close,
       onSourceLocationChanged: () {
@@ -2421,6 +2464,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     this.downloadQueue,
     required this.summary,
     required this.resourceOverview,
+    required this.fileAvailability,
     required this.sort,
     required this.onSort,
     required this.onOpen,
@@ -2446,6 +2490,7 @@ class _SeriesDetailScreen extends StatelessWidget {
   final VoidCallback? onToggleWantToRead;
   final SeriesSummary summary;
   final SeriesResourceOverview resourceOverview;
+  final LibraryFileAvailability Function(LibraryEntry) fileAvailability;
   final _VolumeSort sort;
   final ValueChanged<_VolumeSort> onSort;
   final VoidCallback onEdit;
@@ -2507,9 +2552,25 @@ class _SeriesDetailScreen extends StatelessWidget {
             PopupMenuButton<String>(
               tooltip: '作品更多操作',
               icon: const Icon(CupertinoIcons.ellipsis),
-              itemBuilder: (_) => _seriesLinkMenuItems(),
-              onSelected: (value) =>
-                  _copySeriesMenuLink(context, summary.series, value),
+              itemBuilder: (_) => [
+                if (discovery != null)
+                  const PopupMenuItem(
+                    value: 'publication-reference',
+                    child: Text('出版参考…'),
+                  ),
+                ..._seriesLinkMenuItems(),
+              ],
+              onSelected: (value) {
+                if (value == 'publication-reference') {
+                  showSeriesPublicationReferenceDialog(
+                    context,
+                    model: discovery!,
+                    seriesId: summary.series.id.value,
+                  );
+                } else {
+                  _copySeriesMenuLink(context, summary.series, value);
+                }
+              },
             ),
           ],
           title: Text(
@@ -2553,6 +2614,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                     summary: summary,
                     onContinue: onContinue,
                     onStart: () => onOpen(firstSeriesEntry(summary)),
+                    fileAvailability: fileAvailability,
                     discovery: discovery,
                     shelfMenu: _shelfMenu(context),
                     relatedLinks: relatedLinks,
@@ -2562,8 +2624,6 @@ class _SeriesDetailScreen extends StatelessWidget {
                   child: SeriesResourceOverviewPanel(
                     key: ValueKey(summary.series.id),
                     overview: resourceOverview,
-                    discovery: discovery,
-                    seriesId: summary.series.id.value,
                   ),
                 );
                 final coverRail = SeriesDetailCoverRail(
@@ -2609,6 +2669,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                           ),
                           _SeriesVolumeRow(
                             entry: entry,
+                            availability: fileAvailability(entry),
                             covers: covers,
                             cachedCoversOnly: fullSeries,
                             showProgress:
@@ -2826,6 +2887,7 @@ class _SeriesDetailScreen extends StatelessWidget {
 class _SeriesVolumeRow extends StatelessWidget {
   const _SeriesVolumeRow({
     required this.entry,
+    required this.availability,
     required this.showProgress,
     this.covers,
     this.cachedCoversOnly = false,
@@ -2842,6 +2904,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   });
 
   final LibraryEntry entry;
+  final LibraryFileAvailability availability;
   final bool showProgress;
   final CoverCache? covers;
   final bool cachedCoversOnly;
@@ -2867,7 +2930,7 @@ class _SeriesVolumeRow extends StatelessWidget {
       DocumentFormat.remotePages => '在线页面',
       final format => format.name.toUpperCase(),
     };
-    final unavailable = hasUnavailableLibraryFile(entry);
+    final unavailable = availability != LibraryFileAvailability.readable;
     final preparing = entry.document.needsPreparation && !unavailable;
     final progress =
         showProgress &&
@@ -2974,9 +3037,13 @@ class _SeriesVolumeRow extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(
-                      entry.originLocations.isEmpty
+                      availability == LibraryFileAvailability.disconnected
+                          ? '暂不可读 · 来源账号未连接'
+                          : entry.originLocations.isNotEmpty
+                          ? '暂不可读 · ${entry.originLocations.first}'
+                          : entry.isSyncedOnly
                           ? '已同步 · 此 Mac 暂不可读'
-                          : '暂不可读 · ${entry.originLocations.first}',
+                          : '此 Mac 暂不可读',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(

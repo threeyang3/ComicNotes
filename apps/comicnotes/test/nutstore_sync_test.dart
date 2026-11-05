@@ -1,15 +1,18 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:comicnotes/features/library/local_import_removal.dart';
 import 'package:comicnotes/features/notes/note_attachments.dart';
 import 'package:comicnotes/features/notes/note_export_service.dart';
 import 'package:comicnotes/features/sync/notes_sync_data.dart';
 import 'package:comicnotes/features/sync/nutstore_sync.dart';
+import 'package:comicnotes/features/upload/baidu_import_upload.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
@@ -24,7 +27,6 @@ const _davUser = 'fixture@example.com';
 const _davPassword = 'fixture-webdav-password';
 const _baiduCredentialRef = 'local/keychain/baidu-ref';
 const _origin = '/first-device/original/volume.cbz';
-const _managed = '/first-device/managed/volume.cbz';
 
 // Frozen v1 payload. Keep it independent of the production serializers.
 const _historicalV1 = '''{
@@ -172,6 +174,10 @@ void main() {
     final a = _device(temp, dav.endpoint, 'first');
     final b = _device(temp, dav.endpoint, 'second');
     final now = DateTime.utc(2026, 11, 1);
+    final documents = await Directory('${temp.path}/first/documents').create();
+    final managed = await File(
+      '${documents.path}/volume.cbz',
+    ).writeAsBytes([1]);
     final fingerprint = 'a' * 64;
     const page = PageId('page-2');
     final note = Annotation(
@@ -229,23 +235,16 @@ void main() {
           id: const DocumentReplicaId('local-volume'),
           documentId: _document,
           sourceId: const SourceId('local'),
-          location: _managed,
+          location: managed.path,
           kind: DocumentReplicaKind.managedLocal,
         ),
         originLocations: const [_origin],
       ),
     );
-    a.catalog.updateProgress(
-      DocumentProgress(
-        documentId: _document,
-        pageId: page,
-        pageIndex: 1,
-        updatedAt: now,
-      ),
-    );
+    const baiduId = SourceId('first-baidu');
     a.accounts.save(
       SourceAccount(
-        id: const SourceId('first-baidu'),
+        id: baiduId,
         provider: 'baidu',
         accountId: '123456',
         authProfileId: 'development:fixture',
@@ -257,16 +256,85 @@ void main() {
         enabled: true,
       ),
     );
+    final baidu = BaiduNetdiskStorageSource(
+      id: baiduId,
+      credentials: StaticBaiduCredentialProvider('fixture-token'),
+    );
+    addTearDown(baidu.dispose);
+    a.registry.register(baidu);
+    final database = (a.accounts as SqliteSourceAccountStore).database;
+    final replicas = SqliteDocumentStore(database);
+    final baiduUpload = BaiduImportUploadController(
+      database: database,
+      catalog: a.catalog,
+      replicas: replicas,
+      accounts: a.accounts,
+      registry: a.registry,
+      documentsDirectory: documents.path,
+    );
+    addTearDown(baiduUpload.dispose);
+    expect(
+      a.catalog.recordBaiduUpload(
+        _document,
+        BaiduUploadedReplica(
+          accountKey: BaiduImportUploadController.accountKey('123456'),
+          fsid: '9876543',
+        ),
+      ),
+      isTrue,
+    );
+    baiduUpload.reconcile();
+    expect(replicas.replicasForDocument(_document), hasLength(2));
 
     await a.chooseFolder(const SourceId('first'), _target);
     expect(a.message, isNull);
     expect(a.lastSyncedAt, isNotNull);
+
+    a.catalog.updateProgress(
+      DocumentProgress(
+        documentId: _document,
+        pageId: page,
+        pageIndex: 1,
+        updatedAt: now,
+      ),
+    );
+    final credentials = _DisconnectCredentials();
+    await SourceAccounts(
+      records: a.accounts,
+      credentials: credentials,
+      registry: a.registry,
+      factory: (_, _, _, _, _) => throw StateError('Unexpected account login'),
+    ).disconnect(baiduId);
+    expect(a.registry.contains(baiduId), isFalse);
+    expect(credentials.deleted, _baiduCredentialRef);
+    expect(
+      replicas.replicasForDocument(_document).single.kind,
+      DocumentReplicaKind.managedLocal,
+    );
+    final removal = LocalImportRemoval(
+      replicas: replicas,
+      usage: ReplicaUsage(),
+      offline: SqliteOfflineStore(database),
+      documentsDirectory: documents.path,
+    );
+    expect((await removal.remove(_document)).deletedFiles, 1);
+    expect(await managed.exists(), isFalse);
+    expect(replicas.replicasForDocument(_document), isEmpty);
+    final retained = a.catalog.entries.single;
+    expect(retained.series.id, _series);
+    expect(retained.progress?.pageIndex, 1);
+    expect(a.notes.store.noteForSync(note.id)?.toJson(), note.toJson());
+    expect((await a.notes.attachments.read(note))?.bytes, png);
+    await a.syncNow();
+    expect(a.message, isNull);
+
     await b.chooseFolder(const SourceId('second'), _target);
     expect(b.message, isNull);
     expect(b.lastSyncedAt, isNotNull);
     expect(b.target!.deviceId, isNot(a.target!.deviceId));
 
     final mirrored = b.catalog.entries.single;
+    expect(mirrored.series.id, _series);
     expect(mirrored.document.id, _document);
     expect(mirrored.document.fingerprint, fingerprint);
     expect(mirrored.publication.title, 'Volume 1');
@@ -284,7 +352,7 @@ void main() {
     expect(discovered.accountId, '123456');
     expect(discovered.lifecycle, SourceLifecycle.disconnected);
     expect(discovered.enabled, isFalse);
-    expect(discovered.id, isNot(const SourceId('first-baidu')));
+    expect(discovered.id, isNot(baiduId));
     expect(discovered.credentialRef, isNot(_baiduCredentialRef));
 
     expect(dav.files.keys.where((path) => path.endsWith('.png')), hasLength(1));
@@ -295,7 +363,11 @@ void main() {
     for (final entry in manifests) {
       expect(entry.key, startsWith('${_directory}manjian-progress-'));
       final text = utf8.decode(entry.value);
-      for (final localValue in [_davPassword, _baiduCredentialRef, _managed]) {
+      for (final localValue in [
+        _davPassword,
+        _baiduCredentialRef,
+        managed.path,
+      ]) {
         expect(text, isNot(contains(localValue)));
       }
       final snapshot = jsonDecode(text) as Map<String, Object?>;
@@ -331,6 +403,21 @@ void main() {
     expect(b.notes.store.noteForSync(note.id)?.body, note.body);
     expect((await b.notes.attachments.read(note))?.bytes, png);
   });
+}
+
+class _DisconnectCredentials implements CredentialStore {
+  String? deleted;
+
+  @override
+  Future<void> delete(String reference) async => deleted = reference;
+
+  @override
+  Future<CredentialBundle?> read(String reference) =>
+      throw StateError('Unexpected credential read');
+
+  @override
+  Future<void> write(String reference, CredentialBundle bundle) =>
+      throw StateError('Unexpected credential write');
 }
 
 NutstoreSyncController _device(Directory temp, Uri endpoint, String name) {
@@ -436,18 +523,23 @@ final class _DavFixture {
           response.add(bytes);
         }
       case 'PUT':
+        final replacing = files.containsKey(path);
         files[path] = await request.fold<List<int>>(
           [],
           (all, next) => all..addAll(next),
         );
-        response.statusCode = HttpStatus.created;
+        response.statusCode = replacing
+            ? HttpStatus.noContent
+            : HttpStatus.created;
       case 'MOVE':
         final destination = Uri.parse(request.headers.value('Destination')!);
         final target = Uri.decodeComponent(destination.path);
         expect(target, startsWith(_directory));
-        response.statusCode = files.containsKey(target)
-            ? HttpStatus.noContent
-            : HttpStatus.created;
+        if (files.containsKey(target)) {
+          response.statusCode = HttpStatus.conflict;
+          break;
+        }
+        response.statusCode = HttpStatus.created;
         files[target] = files.remove(path)!;
         moves++;
       case 'DELETE':

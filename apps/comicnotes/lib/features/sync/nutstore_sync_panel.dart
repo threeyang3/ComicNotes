@@ -33,6 +33,7 @@ Future<void> showNutstoreSyncPanel(
       title: '选择同步目录',
       provider: '坚果云',
       accepts: model.canChooseFolder,
+      allowCreate: true,
     );
     if (destination == null || !context.mounted) continue;
     final confirmed = await cnConfirm(

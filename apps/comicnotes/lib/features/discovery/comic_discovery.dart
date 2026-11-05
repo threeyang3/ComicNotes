@@ -13,6 +13,7 @@ import 'bangumi_account.dart';
 import 'discovery_store.dart';
 import 'scan_report.dart';
 import 'series_metadata.dart';
+import 'wikipedia_publication_service.dart';
 
 class ScanItem {
   ScanItem(this.data);
@@ -46,6 +47,7 @@ class ComicDiscovery extends ChangeNotifier {
     required this.importer,
     required this.metadata,
     this.bangumiAccount,
+    this.wikipedia,
     this.onRegistered,
     this.isReading,
   });
@@ -55,6 +57,7 @@ class ComicDiscovery extends ChangeNotifier {
   final AddRemotePublication importer;
   final SeriesMetadataProvider metadata;
   final BangumiAccount? bangumiAccount;
+  final WikipediaPublicationService? wikipedia;
   final VoidCallback? onRegistered;
   final bool Function()? isReading;
   CancellationController? _operation;
@@ -581,9 +584,19 @@ class ComicDiscovery extends ChangeNotifier {
     try {
       await _yield(op.token);
       final updated = await metadata.subject('${old['id']}', refresh: true);
-      final value = await _completeMetadata(updated, op.token, refresh: true);
+      final value = await _completeMetadata(updated, op.token);
       op.token.throwIfCancelled();
-      store.applyMetadata(series, value.data);
+      final previousCount = old['legacyVolumeCount'] ?? old['volumeCount'];
+      store.applyMetadata(series, {
+        ...value.data,
+        if (old['id'] == value.id) ...{
+          if (old['latestVerifiedVolume'] case final int number)
+            'latestVerifiedVolume': number,
+          if (previousCount is int &&
+              previousCount != value.data['volumeCount'])
+            'legacyVolumeCount': previousCount,
+        },
+      });
     } catch (e) {
       error = '在线资料刷新失败，请稍后重试。';
     } finally {
@@ -594,17 +607,11 @@ class ComicDiscovery extends ChangeNotifier {
 
   Future<SeriesMetadata> _completeMetadata(
     SeriesMetadata value,
-    CancellationToken token, {
-    bool refresh = false,
-  }) async {
-    token.throwIfCancelled();
-    final provider = metadata;
-    if (provider is BangumiMetadataProvider) {
-      value = await provider.publication(value, refresh: refresh);
-    }
+    CancellationToken token,
+  ) async {
     token.throwIfCancelled();
     try {
-      return await provider.artwork(value);
+      return await metadata.artwork(value);
     } catch (_) {
       return value;
     }

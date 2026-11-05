@@ -10,6 +10,82 @@ import 'package:test/test.dart';
 
 void main() {
   test(
+    'creates only the requested WebDAV folder and rejects a duplicate',
+    () async {
+      final paths = <String>[];
+      final source = await _fixture((request) async {
+        expect(request.method, 'MKCOL');
+        expect(request.headers.value(HttpHeaders.authorizationHeader), _auth);
+        paths.add(Uri.decodeComponent(request.uri.path));
+        request.response.statusCode = paths.length == 1
+            ? HttpStatus.created
+            : HttpStatus.methodNotAllowed;
+        await request.response.close();
+      });
+      final parent = SourceLocator('webdav:/%E6%BC%AB%E7%94%BB/');
+      final entry = await source.createFolder(parent, ' 阅读 同步 ');
+      expect(entry.name, '阅读 同步');
+      expect(entry.kind, SourceEntryKind.directory);
+      expect(
+        entry.locator.value,
+        'webdav:/%E6%BC%AB%E7%94%BB/${Uri.encodeComponent(entry.name)}/',
+      );
+      await expectLater(
+        source.createFolder(parent, entry.name),
+        throwsA(same(WebDavStorageSource.folderAlreadyExists)),
+      );
+      expect(paths, ['/dav/漫画/阅读 同步/', '/dav/漫画/阅读 同步/']);
+    },
+  );
+
+  test(
+    'folder creation rejects invalid paths, cancellation and redirects',
+    () async {
+      final paths = <String>[];
+      final source = await _fixture((request) async {
+        expect(request.method, 'MKCOL');
+        paths.add(request.uri.path);
+        if (request.uri.path.endsWith('/redirect/')) {
+          request.response.statusCode = HttpStatus.temporaryRedirect;
+          request.response.headers.set(
+            HttpHeaders.locationHeader,
+            '/dav/other/',
+          );
+        } else {
+          request.response.statusCode = HttpStatus.forbidden;
+        }
+        await request.response.close();
+      });
+      final root = WebDavStorageSource.root;
+      for (final invalid in ['', ' ', '.', '..', 'a/b', r'a\b', 'a\n']) {
+        await expectLater(
+          source.createFolder(root, invalid),
+          throwsArgumentError,
+        );
+      }
+      await expectLater(
+        source.createFolder(SourceLocator('webdav:/file.cbz'), 'folder'),
+        _failsWith(SourceErrorKind.notFound),
+      );
+      final cancellation = CancellationController()..cancel();
+      await expectLater(
+        source.createFolder(root, 'folder', cancellation: cancellation.token),
+        _failsWith(SourceErrorKind.cancelled),
+      );
+      expect(paths, isEmpty);
+      await expectLater(
+        source.createFolder(root, 'forbidden'),
+        _failsWith(SourceErrorKind.forbidden),
+      );
+      await expectLater(
+        source.createFolder(root, 'redirect'),
+        _failsWith(SourceErrorKind.protocol),
+      );
+      expect(paths, ['/dav/forbidden/', '/dav/redirect/']);
+    },
+  );
+
+  test(
     'sync publishes snapshots and immutable images inside the selected folder',
     () async {
       const parent = '/dav/漫画/';
@@ -21,6 +97,7 @@ void main() {
       final files = <String, List<int>>{};
       final staged = <String>[];
       final moved = <String>[];
+      final updatedInPlace = <String>[];
       final deleted = <String>[];
       final source = await _fixture((request) async {
         expect(request.headers.value(HttpHeaders.authorizationHeader), _auth);
@@ -52,14 +129,21 @@ void main() {
                 ? HttpStatus.created
                 : HttpStatus.methodNotAllowed;
           case 'PUT':
-            expect(path.split('/').last, startsWith('manjian-pending-'));
-            expect(request.headers.value(HttpHeaders.ifNoneMatchHeader), '*');
-            staged.add(path);
+            if (path == '$directory$manifest') {
+              expect(files, contains(path));
+              expect(request.headers.contentType?.mimeType, 'application/json');
+              updatedInPlace.add(path);
+              response.statusCode = HttpStatus.noContent;
+            } else {
+              expect(path.split('/').last, startsWith('manjian-pending-'));
+              expect(request.headers.value(HttpHeaders.ifNoneMatchHeader), '*');
+              staged.add(path);
+              response.statusCode = HttpStatus.created;
+            }
             files[path] = await request.fold<List<int>>(
               [],
               (all, next) => all..addAll(next),
             );
-            response.statusCode = HttpStatus.created;
           case 'MOVE':
             expect(staged, contains(path));
             final destination = Uri.parse(
@@ -80,9 +164,11 @@ void main() {
               expect(overwrite, 'T');
               expect(target, '$directory$manifest');
               response.statusCode = files.containsKey(target)
-                  ? HttpStatus.noContent
+                  ? HttpStatus.conflict
                   : HttpStatus.created;
-              files[target] = files.remove(path)!;
+              if (response.statusCode == HttpStatus.created) {
+                files[target] = files.remove(path)!;
+              }
             }
             moved.add(target);
           case 'DELETE':
@@ -113,7 +199,7 @@ void main() {
       final bytes = Uint8List.fromList(utf8.encode('{"version":1}'));
       final updated = Uint8List.fromList(utf8.encode('{"version":2}'));
       await sync.writeManifest(manifest, bytes);
-      await sync.writeManifest(manifest, updated);
+      await sync.writeManifest(manifest, updated, replaceExisting: true);
       expect(await sync.listManifests(), [manifest]);
       expect(await sync.readManifest(manifest), updated);
 
@@ -124,11 +210,8 @@ void main() {
       expect(await sync.readImage(digest), image);
       expect(await sync.listManifests(), [manifest]);
       await sync.writeImage(digest, image);
-      expect(moved, [
-        '$directory$manifest',
-        '$directory$manifest',
-        '$imageDirectory$digest.png',
-      ]);
+      expect(moved, ['$directory$manifest', '$imageDirectory$digest.png']);
+      expect(updatedInPlace, ['$directory$manifest']);
       expect(deleted, hasLength(1));
       expect(files.keys, unorderedEquals(moved.toSet()));
       await expectLater(
