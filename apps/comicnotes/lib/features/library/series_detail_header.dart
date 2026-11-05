@@ -36,6 +36,50 @@ class SeriesDetailHeader extends StatelessWidget {
   final Widget? shelfMenu;
   final Widget? relatedLinks;
 
+  Widget _wantToReadAction(CNPalette palette, {required bool compact}) {
+    final tooltip = wantToRead ? '移出欲读清单' : '加入欲读清单';
+    if (compact) {
+      return CNGlass(
+        background: false,
+        child: IconButton(
+          tooltip: tooltip,
+          color: wantToRead ? palette.accent : null,
+          onPressed: onToggleWantToRead,
+          icon: const Icon(CupertinoIcons.bookmark, size: 17),
+        ),
+      );
+    }
+
+    return Tooltip(
+      message: tooltip,
+      child: TextButton(
+        onPressed: onToggleWantToRead,
+        style: TextButton.styleFrom(
+          foregroundColor: wantToRead ? palette.accent : palette.textSecondary,
+          backgroundColor: palette.hover.withValues(alpha: .6),
+          minimumSize: const Size(0, 34),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          shape: const StadiumBorder(),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.standard,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              wantToRead
+                  ? CupertinoIcons.bookmark_solid
+                  : CupertinoIcons.bookmark,
+              size: 16,
+            ),
+            const SizedBox(width: 5),
+            Text(wantToRead ? '已在欲读' : '加入欲读'),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
@@ -86,7 +130,7 @@ class SeriesDetailHeader extends StatelessWidget {
               ),
             const SizedBox(height: 10),
             Wrap(
-              spacing: 12,
+              spacing: 8,
               runSpacing: 6,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
@@ -122,33 +166,12 @@ class SeriesDetailHeader extends StatelessWidget {
                   ),
                 if (onToggleWantToRead != null || shelfMenu != null)
                   Wrap(
-                    spacing: 12,
+                    spacing: 6,
                     runSpacing: 6,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       if (onToggleWantToRead != null)
-                        CNGlass(
-                          background: false,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: wantToRead ? '移出欲读清单' : '加入欲读清单',
-                                color: wantToRead ? palette.accent : null,
-                                onPressed: onToggleWantToRead,
-                                icon: const Icon(
-                                  CupertinoIcons.bookmark,
-                                  size: 17,
-                                ),
-                              ),
-                              if (!compact)
-                                Text(
-                                  wantToRead ? '已在欲读' : '加入欲读',
-                                  style: secondary,
-                                ),
-                            ],
-                          ),
-                        ),
+                        _wantToReadAction(palette, compact: compact),
                       ?shelfMenu,
                     ],
                   ),

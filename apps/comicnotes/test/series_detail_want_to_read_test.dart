@@ -48,7 +48,7 @@ void main() {
           );
           expect(find.text('加入欲读'), narrow ? findsNothing : findsOneWidget);
           expect(tester.takeException(), isNull);
-          await tester.tap(add);
+          await tester.tap(narrow ? add : find.text('加入欲读'));
           await tester.pumpAndSettle();
           expect(wanted, isTrue);
           expect(toggles, 1);
@@ -63,7 +63,9 @@ void main() {
             1,
             reason: 'Continuing never changes the manual wishlist',
           );
-          await tester.tap(find.byTooltip('移出欲读清单'));
+          await tester.tap(
+            narrow ? find.byTooltip('移出欲读清单') : find.text('已在欲读'),
+          );
           await tester.pumpAndSettle();
           expect(wanted, isFalse);
           expect(toggles, 2);

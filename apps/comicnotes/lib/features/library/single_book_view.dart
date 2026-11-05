@@ -4,9 +4,12 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:flutter/material.dart';
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
+import '../settings/app_preferences.dart';
 import 'document_edition_editor.dart';
 import 'library_file_locations.dart';
 import 'library_resource_link_menu.dart';
+import 'library_columns.dart';
+import 'library_table.dart';
 import 'shelf_grid.dart';
 import 'volume_display_name.dart';
 
@@ -16,6 +19,8 @@ class SingleBookView extends StatelessWidget {
     required this.entries,
     required this.listView,
     required this.coverWidth,
+    this.visibleColumns,
+    this.columnStyles = const {},
     this.covers,
     required this.onRead,
     required this.onShelves,
@@ -32,6 +37,8 @@ class SingleBookView extends StatelessWidget {
   final List<LibraryEntry> entries;
   final bool listView;
   final double coverWidth;
+  final Set<String>? visibleColumns;
+  final Map<String, LibraryColumnStyle> columnStyles;
   final CoverCache? covers;
   final ValueChanged<LibraryEntry> onRead, onShelves, onDetails;
   final LibraryFileAvailability Function(LibraryEntry) fileAvailability;
@@ -41,145 +48,222 @@ class SingleBookView extends StatelessWidget {
   final Set<SeriesId> wantToRead;
   final ValueChanged<LibraryEntry>? onToggleWantToRead;
 
+  String _title(LibraryEntry entry) =>
+      volumeDisplayName(entry, includeSeries: true);
+
+  bool _unavailable(LibraryEntry entry) =>
+      fileAvailability(entry) != LibraryFileAvailability.readable;
+
+  String _progress(LibraryEntry entry) => entry.progress == null
+      ? '未读'
+      : entry.progress!.completed
+      ? '已读完'
+      : '已读 ${(entry.progressFraction * 100).round()}%';
+
+  String _format(LibraryEntry entry) => switch (entry.document.format) {
+    DocumentFormat.folder => '文件夹',
+    DocumentFormat.imageSequence => '图像序列',
+    DocumentFormat.remotePages => '在线页面',
+    final format => format.name.toUpperCase(),
+  };
+
+  String _location(LibraryEntry entry) => _unavailable(entry)
+      ? '暂不可读'
+      : downloaded.contains(entry.document.id)
+      ? '已下载'
+      : imported.contains(entry.document.id)
+      ? '本地导入'
+      : switch (entry.replica?.kind) {
+          DocumentReplicaKind.remote => '网盘',
+          DocumentReplicaKind.local || DocumentReplicaKind.managedLocal => '本机',
+          null => '—',
+        };
+
+  LibraryTablePreviewData _preview(LibraryEntry entry) =>
+      LibraryTablePreviewData(
+        cover: ComicCover(
+          document: entry.document,
+          title: entry.series.title,
+          cache: covers,
+          cachedOnly: _unavailable(entry),
+          centerInFrame: true,
+        ),
+        title: _title(entry),
+        subtitle: entry.series.author,
+        description: entry.series.description,
+        facts: [
+          ('格式', _format(entry)),
+          if (fileEdition(entry) case final edition?) ('版本', edition),
+          if (entry.document.pageCount > 0)
+            ('页数', '${entry.document.pageCount} 页'),
+          ('进度', _progress(entry)),
+          if (_location(entry) case final location when location != '—')
+            ('文件', location),
+          if (_unavailable(entry) && entry.originLocations.isNotEmpty)
+            ('原始位置', entry.originLocations.first),
+        ],
+        actions: [
+          FilledButton(
+            onPressed: () => onRead(entry),
+            child: Text(_unavailable(entry) ? '查看文件状态' : '打开阅读'),
+          ),
+          TextButton(
+            onPressed: () => onDetails(entry),
+            child: const Text('查看所属系列'),
+          ),
+        ],
+      );
+
   @override
   Widget build(BuildContext context) {
+    if (listView) {
+      return LibraryTable<LibraryEntry>(
+        items: entries,
+        itemId: (entry) => entry.document.id,
+        title: _title,
+        visibleColumns: visibleColumns,
+        columnStyles: columnStyles,
+        columns: [
+          LibraryTableColumn(
+            column: LibraryListColumn.author,
+            width: 106,
+            minTableWidth: 620,
+            value: (entry) => entry.series.author ?? '—',
+          ),
+          LibraryTableColumn(
+            column: LibraryListColumn.edition,
+            width: 66,
+            minTableWidth: 460,
+            value: (entry) => fileEdition(entry) ?? '—',
+          ),
+          LibraryTableColumn(
+            column: LibraryListColumn.format,
+            width: 62,
+            minTableWidth: 285,
+            value: _format,
+          ),
+          LibraryTableColumn(
+            column: LibraryListColumn.progress,
+            width: 70,
+            value: _progress,
+            fields: (entry) => {
+              '百分比': '${(entry.progressFraction * 100).round()}',
+            },
+          ),
+          LibraryTableColumn(
+            column: LibraryListColumn.file,
+            width: 78,
+            minTableWidth: 340,
+            value: _location,
+          ),
+        ],
+        menu: _menu,
+        preview: _preview,
+        onOpen: onRead,
+      );
+    }
+
     Widget item(BuildContext context, int index) {
       final entry = entries[index];
-      final edition = fileEdition(entry);
-      final title = volumeDisplayName(entry, includeSeries: true);
-      final unavailable =
-          fileAvailability(entry) != LibraryFileAvailability.readable;
-      final status = entry.progress == null
-          ? '未读'
-          : entry.progress!.completed
-          ? '已读完'
-          : '已读 ${(entry.progressFraction * 100).round()}%';
       final subtitle = [
-        ?edition,
+        ?fileEdition(entry),
         entry.document.format.name.toUpperCase(),
-        status,
+        _progress(entry),
         if (downloaded.contains(entry.document.id)) '已下载',
         if (imported.contains(entry.document.id)) '本地导入',
-        if (unavailable) '暂不可读',
+        if (_unavailable(entry)) '暂不可读',
       ].join(' · ');
-      final cover = ComicCover(
-        document: entry.document,
-        title: entry.series.title,
-        cache: covers,
-      );
-      final menu = CNGlass(
-        background: false,
-        child: PopupMenuButton<String>(
-          tooltip: '单本操作',
-          padding: EdgeInsets.zero,
-          icon: const Icon(CupertinoIcons.ellipsis, size: 16),
-          itemBuilder: (_) => [
-            PopupMenuItem(
-              value: 'read',
-              child: Text(unavailable ? '查看文件状态' : '打开阅读'),
-            ),
-            if (onToggleWantToRead != null)
-              PopupMenuItem(
-                value: 'wantToRead',
-                child: Text(
-                  wantToRead.contains(entry.series.id) ? '移出欲读清单' : '加入欲读清单',
-                ),
-              ),
-            const PopupMenuItem(value: 'shelves', child: Text('加入书架…')),
-            const PopupMenuItem(value: 'details', child: Text('查看所属系列')),
-            const PopupMenuDivider(),
-            ...resourceLinkMenuItems(
-              uriAction: copyResourceUri,
-              markdownAction: copyResourceMarkdown,
-              uriLabel: '复制单本首页链接',
-            ),
-            if ((downloaded.contains(entry.document.id) &&
-                    onRemoveDownload != null) ||
-                (imported.contains(entry.document.id) && onRemoveLocal != null))
-              const PopupMenuDivider(),
-            if (downloaded.contains(entry.document.id) &&
-                onRemoveDownload != null)
-              const PopupMenuItem(
-                value: 'removeDownload',
-                child: Text('移除下载…'),
-              ),
-            if (imported.contains(entry.document.id) && onRemoveLocal != null)
-              const PopupMenuItem(value: 'removeLocal', child: Text('删除本地文件…')),
-            if (onPermanentlyDelete != null) ...[
-              const PopupMenuDivider(),
-              PopupMenuItem(
-                value: 'permanentlyDelete',
-                child: Text(
-                  '永久删除书库记录…',
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
-            ],
-          ],
-          onSelected: (value) {
-            if (value == 'read') onRead(entry);
-            if (value == 'wantToRead') onToggleWantToRead?.call(entry);
-            if (value == 'shelves') onShelves(entry);
-            if (value == 'details') onDetails(entry);
-            if (value == copyResourceUri || value == copyResourceMarkdown) {
-              copyDocumentResourceLink(
-                context,
-                entry,
-                markdown: value == copyResourceMarkdown,
-              );
-            }
-            if (value == 'removeDownload') onRemoveDownload?.call(entry);
-            if (value == 'removeLocal') onRemoveLocal?.call(entry);
-            if (value == 'permanentlyDelete') onPermanentlyDelete?.call(entry);
-          },
-        ),
-      );
-      if (listView) {
-        return ListTile(
-          key: ValueKey(entry.document.id),
-          leading: SizedBox(width: 40, height: 60, child: cover),
-          title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(
-            unavailable && entry.originLocations.isNotEmpty
-                ? '$subtitle\n${entry.originLocations.first}'
-                : subtitle,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-          trailing: menu,
-          onTap: () => onRead(entry),
-        );
-      }
       return CNPosterCard(
         key: ValueKey(entry.document.id),
         alignMetadata: true,
-        cover: cover,
-        title: title,
+        cover: ComicCover(
+          document: entry.document,
+          title: entry.series.title,
+          cache: covers,
+        ),
+        title: _title(entry),
         subtitle: subtitle,
         placeholderSeed: entry.document.id.value,
         trailing: SizedBox(
           width: CNNativeGlass.available ? 34 : 24,
           height: CNNativeGlass.available ? 34 : 24,
-          child: menu,
+          child: _menu(context, entry),
         ),
         onTap: () => onRead(entry),
       );
     }
 
-    return listView
-        ? ListView.separated(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            itemCount: entries.length,
-            itemBuilder: item,
-            separatorBuilder: (_, _) => const Divider(height: 1),
-          )
-        : ShelfGrid(
-            metadataMinHeight: CNNativeGlass.available ? 34 : 24,
-            coverWidth: coverWidth,
-            itemCount: entries.length,
-            itemBuilder: item,
-          );
+    return ShelfGrid(
+      metadataMinHeight: CNNativeGlass.available ? 34 : 24,
+      coverWidth: coverWidth,
+      itemCount: entries.length,
+      itemBuilder: item,
+    );
   }
+
+  Widget _menu(BuildContext context, LibraryEntry entry) => CNGlass(
+    background: false,
+    child: PopupMenuButton<String>(
+      tooltip: '单本操作',
+      padding: EdgeInsets.zero,
+      icon: const Icon(CupertinoIcons.ellipsis, size: 16),
+      itemBuilder: (_) => [
+        PopupMenuItem(
+          value: 'read',
+          child: Text(_unavailable(entry) ? '查看文件状态' : '打开阅读'),
+        ),
+        if (onToggleWantToRead != null)
+          PopupMenuItem(
+            value: 'wantToRead',
+            child: Text(
+              wantToRead.contains(entry.series.id) ? '移出欲读清单' : '加入欲读清单',
+            ),
+          ),
+        const PopupMenuItem(value: 'shelves', child: Text('加入书架…')),
+        const PopupMenuItem(value: 'details', child: Text('查看所属系列')),
+        const PopupMenuDivider(),
+        ...resourceLinkMenuItems(
+          uriAction: copyResourceUri,
+          markdownAction: copyResourceMarkdown,
+          uriLabel: '复制单本首页链接',
+        ),
+        if ((downloaded.contains(entry.document.id) &&
+                onRemoveDownload != null) ||
+            (imported.contains(entry.document.id) && onRemoveLocal != null))
+          const PopupMenuDivider(),
+        if (downloaded.contains(entry.document.id) && onRemoveDownload != null)
+          const PopupMenuItem(value: 'removeDownload', child: Text('移除下载…')),
+        if (imported.contains(entry.document.id) && onRemoveLocal != null)
+          const PopupMenuItem(value: 'removeLocal', child: Text('删除本地文件…')),
+        if (onPermanentlyDelete != null) ...[
+          const PopupMenuDivider(),
+          PopupMenuItem(
+            value: 'permanentlyDelete',
+            child: Text(
+              '永久删除书库记录…',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+        ],
+      ],
+      onSelected: (value) {
+        if (value == 'read') onRead(entry);
+        if (value == 'wantToRead') onToggleWantToRead?.call(entry);
+        if (value == 'shelves') onShelves(entry);
+        if (value == 'details') onDetails(entry);
+        if (value == copyResourceUri || value == copyResourceMarkdown) {
+          copyDocumentResourceLink(
+            context,
+            entry,
+            markdown: value == copyResourceMarkdown,
+          );
+        }
+        if (value == 'removeDownload') onRemoveDownload?.call(entry);
+        if (value == 'removeLocal') onRemoveLocal?.call(entry);
+        if (value == 'permanentlyDelete') onPermanentlyDelete?.call(entry);
+      },
+    ),
+  );
 }
 
 Future<void> editBookShelves(
