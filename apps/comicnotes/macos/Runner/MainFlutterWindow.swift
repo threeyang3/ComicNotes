@@ -413,7 +413,12 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     // Keep the live Flutter view, including the open reader or editor.
     orderOut(nil)
+    (NSApp.delegate as? AppDelegate)?.showBackgroundMenu()
     return false
+  }
+
+  func windowDidBecomeKey(_ notification: Notification) {
+    (NSApp.delegate as? AppDelegate)?.hideBackgroundMenu()
   }
 
   private func requestReaderFullscreen(_ fullscreen: Bool) -> Bool {
