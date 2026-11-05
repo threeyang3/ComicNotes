@@ -15,7 +15,9 @@ flutter test packages/comicnotes_reader/test --reporter expanded
 flutter test packages/comicnotes_design/test --reporter expanded
 flutter test apps/comicnotes/test --reporter expanded
 if [[ "${1:-}" == "--macos" ]]; then
-  (cd apps/comicnotes && flutter build macos --debug)
   (cd apps/comicnotes && flutter test integration_test/keychain_smoke_test.dart -d macos --reporter expanded)
+  # The native test builds its own Dart entrypoint into the Debug bundle.
+  # Leave the normal application in that location for local installation.
+  (cd apps/comicnotes && flutter build macos --debug --target lib/main.dart)
 fi
 git diff --check

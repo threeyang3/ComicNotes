@@ -10,10 +10,10 @@
 
 ```sh
 cd apps/comicnotes
-flutter build macos --debug
+flutter build macos --debug --target lib/main.dart
 ```
 
-构建输出仍为 `build/macos/Build/Products/Debug/comicnotes.app`。个人本机版现使用固定自签名身份和不随日常构建重编译的凭据组件；先退出旧应用，再在仓库根目录执行：
+构建输出仍为 `build/macos/Build/Products/Debug/comicnotes.app`。安装脚本会校验应用包中的入口标记，遇到测试构建或缺少标记时会提示重新构建。个人本机版使用固定自签名身份和不随日常构建重编译的凭据组件。先退出旧应用，再在仓库根目录执行以下命令。
 
 ```sh
 bash tools/install_manjian_local.sh

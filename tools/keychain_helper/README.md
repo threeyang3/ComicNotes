@@ -1,8 +1,14 @@
 # Personal-Mac credential helper
 
-Ordinary updates must use `tools/install_manjian_local.sh` after building the
-Flutter app and quitting the installed app. The installer copies the existing
-signed helper unchanged from `~/Library/Application Support/ManjianSigning/`.
+Build the production entrypoint with
+`flutter build macos --debug --target lib/main.dart` from `apps/comicnotes`.
+Quit the installed app, then run `tools/install_manjian_local.sh` from the
+repository root. The installer checks the bundle's entrypoint stamp before
+signing and copying it. An alternate or missing stamp requires a fresh
+production build.
+
+The installer copies the existing signed helper unchanged from
+`~/Library/Application Support/ManjianSigning/`.
 Do not rebuild or re-sign it on every update: its stable cdhash is what retains
 login Keychain partition access on this self-signed development installation.
 
