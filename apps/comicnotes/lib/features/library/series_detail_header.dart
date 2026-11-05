@@ -335,16 +335,16 @@ class SeriesDetailCoverRail extends StatelessWidget {
           const SizedBox(height: 10),
           sources,
         ],
-        if (description.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: _SeriesSynopsis(description: description),
-          ),
         if (discovery case final model?)
           SeriesMetadataTagsPanel(
             model: model,
             seriesId: series.id.value,
             appPreferences: appPreferences,
+          ),
+        if (description.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.only(top: compact ? 10 : 12),
+            child: _SeriesSynopsis(description: description),
           ),
       ],
     );

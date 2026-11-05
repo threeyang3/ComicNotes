@@ -362,6 +362,7 @@ void main() {
             find.descendant(of: coverRail, matching: description),
             findsOneWidget,
           );
+          expect(tester.getTopLeft(description).dy, greaterThan(tag.bottom));
           expect(tester.widget<Text>(description).maxLines, 3);
           await tester.tap(find.text('展开简介'));
           await tester.pumpAndSettle();
