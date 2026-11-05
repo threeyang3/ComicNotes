@@ -3013,31 +3013,31 @@ class _SeriesDetailScreen extends StatelessWidget {
             ],
           ),
         ],
-        PopupMenuButton<_VolumeSort>(
-          tooltip: '卷册排序',
-          onSelected: onSort,
-          itemBuilder: (_) => [
-            for (final value in _VolumeSort.values)
-              CNCheckedMenuItem(
-                value: value,
-                checked: value == sort,
-                child: Text(value.label),
-              ),
-          ],
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  sort.label,
-                  style: TextStyle(fontSize: 12, color: palette.textSecondary),
-                ),
-                const SizedBox(width: 6),
-                const Icon(CupertinoIcons.arrow_up_arrow_down, size: 15),
-              ],
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              sort.label,
+              style: TextStyle(fontSize: 12, color: palette.textSecondary),
             ),
-          ),
+            const SizedBox(width: 6),
+            CNGlass(
+              background: false,
+              child: PopupMenuButton<_VolumeSort>(
+                tooltip: '卷册排序',
+                icon: const Icon(CupertinoIcons.arrow_up_arrow_down, size: 16),
+                onSelected: onSort,
+                itemBuilder: (_) => [
+                  for (final value in _VolumeSort.values)
+                    CNCheckedMenuItem(
+                      value: value,
+                      checked: value == sort,
+                      child: Text(value.label),
+                    ),
+                ],
+              ),
+            ),
+          ],
         ),
       ],
     );
