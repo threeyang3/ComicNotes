@@ -619,7 +619,7 @@ void main() {
     },
   );
 
-  testWidgets('selects a chapter range without scrolling through earlier files', (
+  testWidgets('jumps to a chapter range and remembers it per series', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(960, 1000);
@@ -627,23 +627,28 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final series = Series(id: const SeriesId('chapters'), title: '长篇测试');
-    final catalog = MemoryLibraryCatalog([
-      for (var i = 1; i <= 23; i++)
+    final other = Series(id: const SeriesId('other'), title: '另一部作品');
+    List<LibraryEntry> chapters(Series series, int count) => [
+      for (var i = 1; i <= count; i++)
         LibraryEntry(
           series: series,
           publication: Publication(
-            id: PublicationId('part-$i'),
+            id: PublicationId('${series.id.value}-part-$i'),
             seriesId: series.id,
             title:
                 '第${(i * 10 - 9).toString().padLeft(3, '0')}–${(i * 10).toString().padLeft(3, '0')}话',
             type: i == 1 ? PublicationType.volume : PublicationType.chapter,
           ),
           document: Document(
-            id: DocumentId('file-$i'),
+            id: DocumentId('${series.id.value}-file-$i'),
             format: DocumentFormat.epub,
             pageCount: 1,
           ),
         ),
+    ];
+    final catalog = MemoryLibraryCatalog([
+      ...chapters(series, 23),
+      ...chapters(other, 23),
     ]);
     await tester.pumpWidget(ComicNotesApp(catalog: catalog));
     await tester.tap(find.text('全部').first);
@@ -662,6 +667,19 @@ void main() {
     expect(find.text('第221–230话'), findsOneWidget);
     expect(find.text('3 / 3'), findsOneWidget);
 
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(other.title));
+    await tester.pumpAndSettle();
+    expect(find.text('第001–100话'), findsOneWidget);
+    expect(find.text('1 / 3'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(series.title));
+    await tester.pumpAndSettle();
+    expect(find.text('第201–230话'), findsOneWidget);
+    expect(find.text('第221–230话'), findsOneWidget);
+
     await tester.tap(find.byTooltip('上一组卷册'));
     await tester.pumpAndSettle();
     expect(find.text('第101–200话'), findsOneWidget);
@@ -672,7 +690,7 @@ void main() {
     expect(find.text('1 / 3'), findsOneWidget);
     expect(find.text('第131–230话'), findsOneWidget);
     expect(find.text('第221–230话'), findsOneWidget);
-    expect(catalog.entries, hasLength(23));
+    expect(catalog.entries, hasLength(46));
   });
 
   test(

@@ -257,6 +257,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _showDownloadQueue = false;
   _LibrarySort _sort = _LibrarySort.recentRead;
   _VolumeSort _volumeSort = _VolumeSort.numberAscending;
+  final _volumeGroupAnchors =
+      <(SeriesId, _VolumeSort, String?, LibraryReadingFilter?), DocumentId>{};
   double _coverWidth = 160;
   int _navigation = 0;
   int _readingSyncRevision = 0;
@@ -1103,7 +1105,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     bool fullSeries = false,
   }) async {
     final navigation = ++_navigation;
-    var volumeGroup = 0;
+    final storageScope = !fullSeries && _storageShelf ? _filter : null;
     if (_opening) setState(() => _opening = false);
     final route = PageRouteBuilder<LibraryEntry>(
       transitionDuration: Duration.zero,
@@ -1136,6 +1138,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
             final currentSummary = fullSeries
                 ? fullSummary
                 : _seriesForView(fullSummary, storage);
+            final groupKey = (
+              summary.series.id,
+              _volumeSort,
+              storageScope,
+              storageScope == null ? null : _readingFilter,
+            );
             void open(LibraryEntry entry) {
               if (_shouldShowFileLocations(entry)) {
                 unawaited(_showFileLocations(entry));
@@ -1152,7 +1160,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 _toggleWantToRead(summary.series.id);
                 refresh(() {});
               },
-              storageScope: !fullSeries && _storageShelf ? _filter : null,
+              storageScope: storageScope,
               imported: storage.imported,
               downloaded: storage.downloaded,
               onRemoveLocal: _localRemoval == null ? null : _removeLocal,
@@ -1166,16 +1174,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
               appPreferences: _appPreferences,
               sort: _volumeSort,
-              onSort: (value) {
-                if (value == _volumeSort) return;
-                refresh(() {
-                  _volumeSort = value;
-                  volumeGroup = 0;
-                });
-              },
-              volumeGroup: volumeGroup,
-              onVolumeGroupChanged: (value) =>
-                  refresh(() => volumeGroup = value),
+              onSort: (value) => refresh(() => _volumeSort = value),
+              volumeGroupAnchor: _volumeGroupAnchors[groupKey],
+              onVolumeGroupChanged: (anchor) =>
+                  refresh(() => _volumeGroupAnchors[groupKey] = anchor),
               summary: currentSummary,
               fileAvailability: _fileAvailability,
               resourceOverview: SeriesResourceOverview(
@@ -2636,7 +2638,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     required this.fileAvailability,
     required this.sort,
     required this.onSort,
-    required this.volumeGroup,
+    required this.volumeGroupAnchor,
     required this.onVolumeGroupChanged,
     required this.onOpen,
     this.onContinue,
@@ -2664,8 +2666,8 @@ class _SeriesDetailScreen extends StatelessWidget {
   final LibraryFileAvailability Function(LibraryEntry) fileAvailability;
   final _VolumeSort sort;
   final ValueChanged<_VolumeSort> onSort;
-  final int volumeGroup;
-  final ValueChanged<int> onVolumeGroupChanged;
+  final DocumentId? volumeGroupAnchor;
+  final ValueChanged<DocumentId> onVolumeGroupChanged;
   final VoidCallback onEdit;
   final ValueChanged<LibraryEntry> onMove;
   final ValueChanged<LibraryEntry> onEdition;
@@ -2687,9 +2689,14 @@ class _SeriesDetailScreen extends StatelessWidget {
     final documents = [...summary.documents]
       ..sort((a, b) => _compareSeriesVolumes(sort, a, b));
     final groups = groupSeriesVolumes(documents, byNumber: sort.byNumber);
-    final activeGroup = groups.isEmpty
-        ? 0
-        : volumeGroup.clamp(0, groups.length - 1);
+    final savedGroup = volumeGroupAnchor == null
+        ? -1
+        : groups.indexWhere(
+            (group) => group.entries.any(
+              (entry) => entry.document.id == volumeGroupAnchor,
+            ),
+          );
+    final activeGroup = savedGroup < 0 ? 0 : savedGroup;
     final visibleDocuments = groups.isEmpty
         ? documents
         : groups[activeGroup].entries;
@@ -2937,6 +2944,8 @@ class _SeriesDetailScreen extends StatelessWidget {
   ) {
     final palette = CNPalette.of(context);
     final description = summary.series.description?.trim() ?? '';
+    void selectGroup(int index) =>
+        onVolumeGroupChanged(groups[index].entries.first.document.id);
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Column(
@@ -3010,7 +3019,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                   child: PopupMenuButton<int>(
                     tooltip: '选择卷册范围',
                     initialValue: activeGroup,
-                    onSelected: onVolumeGroupChanged,
+                    onSelected: selectGroup,
                     itemBuilder: (_) => [
                       for (final (index, group) in groups.indexed)
                         CNCheckedMenuItem(
@@ -3045,14 +3054,14 @@ class _SeriesDetailScreen extends StatelessWidget {
                 IconButton(
                   tooltip: '上一组卷册',
                   onPressed: activeGroup > 0
-                      ? () => onVolumeGroupChanged(activeGroup - 1)
+                      ? () => selectGroup(activeGroup - 1)
                       : null,
                   icon: const Icon(CupertinoIcons.chevron_left, size: 14),
                 ),
                 IconButton(
                   tooltip: '下一组卷册',
                   onPressed: activeGroup < groups.length - 1
-                      ? () => onVolumeGroupChanged(activeGroup + 1)
+                      ? () => selectGroup(activeGroup + 1)
                       : null,
                   icon: const Icon(CupertinoIcons.chevron_right, size: 14),
                 ),
