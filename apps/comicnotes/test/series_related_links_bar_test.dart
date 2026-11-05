@@ -81,6 +81,10 @@ void main() {
     final add = find.byTooltip('添加网页书签');
     final inBar = find.byType(SeriesRelatedLinksBar);
     expect(add, findsOneWidget);
+    expect(
+      find.ancestor(of: inBar, matching: find.byType(SeriesDetailCoverRail)),
+      findsOneWidget,
+    );
     expect(tester.getSize(add), const Size.square(30));
     expect(
       find.descendant(of: inBar, matching: find.byType(IconButton)),
@@ -168,7 +172,7 @@ void main() {
     for (var i = 0; i < 9; i++) {
       store.add(_series, url: 'https://example.invalid/$i', label: '第 $i 条');
     }
-    Future<void> header(double width) => tester.pumpWidget(
+    Future<void> details(double width) => tester.pumpWidget(
       MaterialApp(
         theme: CNTheme.light(),
         home: Scaffold(
@@ -176,10 +180,18 @@ void main() {
             alignment: Alignment.topLeft,
             child: SizedBox(
               width: width,
-              child: SeriesDetailHeader(
-                summary: catalog.seriesSummaries.single,
-                onStart: () {},
-                relatedLinks: bar(_series),
+              child: Column(
+                children: [
+                  SeriesDetailHeader(
+                    summary: catalog.seriesSummaries.single,
+                    onStart: () {},
+                  ),
+                  SeriesDetailCoverRail(
+                    summary: catalog.seriesSummaries.single,
+                    compact: true,
+                    relatedLinks: bar(_series),
+                  ),
+                ],
               ),
             ),
           ),
@@ -189,9 +201,9 @@ void main() {
 
     final first = find.byTooltip('第 0 条\nexample.invalid');
     final last = find.byTooltip('第 8 条\nexample.invalid');
-    await header(700);
+    await details(700);
     expect(tester.getTopLeft(first).dy, tester.getTopLeft(last).dy);
-    await header(252);
+    await details(252);
     expect(
       tester.getTopLeft(last).dy,
       greaterThan(tester.getTopLeft(first).dy),

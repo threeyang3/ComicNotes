@@ -3,10 +3,19 @@ import 'dart:io';
 
 import 'package:comicnotes/features/discovery/bangumi_account.dart';
 import 'package:comicnotes/features/discovery/bangumi_collection_panel.dart';
+import 'package:comicnotes/features/discovery/comic_discovery.dart';
+import 'package:comicnotes/features/discovery/discovery_store.dart';
+import 'package:comicnotes/features/discovery/series_metadata.dart';
+import 'package:comicnotes/features/discovery/series_metadata_panel.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   testWidgets(
@@ -14,38 +23,14 @@ void main() {
     (tester) async {
       var collectionRequests = 0;
       final account = (await tester.runAsync(() async {
-        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-        addTearDown(() => server.close(force: true));
-        server.listen((request) {
-          request.response.headers.contentType = ContentType.json;
-          switch (request.uri.path) {
-            case '/v0/me':
-              request.response.write(
-                jsonEncode({'id': 1, 'username': 'reader'}),
-              );
-            case '/v0/users/reader/collections/101':
-              collectionRequests++;
-              request.response.write(
-                jsonEncode({
-                  'subject_id': 101,
-                  'tags': ['甲', '乙'],
-                  'vol_status': 3,
-                }),
-              );
-            default:
-              request.response.statusCode = HttpStatus.notFound;
-          }
-          request.response.close();
+        final value = await _signedInAccount(() {
+          collectionRequests++;
+          return {
+            'tags': ['甲', '乙'],
+            'vol_status': 3,
+          };
         });
-        final value = HttpOverrides.runWithHttpOverrides(
-          () => BangumiAccount(
-            credentials: _Credentials(),
-            apiBase: Uri(scheme: 'http', host: '127.0.0.1', port: server.port),
-          ),
-          _FixtureHttpOverrides(),
-        );
         addTearDown(value.dispose);
-        await value.signIn('test-token');
         await value.collection(101);
         return value;
       }))!;
@@ -109,6 +94,131 @@ void main() {
       expect(find.text('社区特有'), findsOneWidget);
     },
   );
+
+  testWidgets('series rating can use the cached personal score', (
+    tester,
+  ) async {
+    var personalRating = 9;
+    var collectionRequests = 0;
+    final account = (await tester.runAsync(
+      () => _signedInAccount(() {
+        collectionRequests++;
+        return {'rate': personalRating};
+      }),
+    ))!;
+    final directory = Directory.systemTemp.createTempSync('series-rating');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final preferencesFile = File('${directory.path}/preferences.json');
+    final preferences = AppPreferencesStore(file: preferencesFile);
+    addTearDown(preferences.dispose);
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    final catalog = SqliteLibraryCatalog(db);
+    final series = Series(id: const SeriesId('series'), title: 'Series');
+    catalog.add(
+      LibraryEntry(
+        series: series,
+        publication: Publication(
+          id: const PublicationId('volume'),
+          seriesId: series.id,
+          title: 'Volume 1',
+        ),
+        document: Document(
+          id: const DocumentId('file'),
+          format: DocumentFormat.cbz,
+          pageCount: 1,
+        ),
+      ),
+    );
+    final store = DiscoveryStore(db);
+    store.applyMetadata(series.id.value, {
+      'id': 101,
+      'score': 8.2,
+      'votes': 1284,
+    });
+    final model = ComicDiscovery(
+      store: store,
+      registry: SourceRegistry([]),
+      catalog: catalog,
+      importer: AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: (_) async {},
+      ),
+      metadata: BangumiMetadataProvider(store, directory.path),
+      bangumiAccount: account,
+    );
+    addTearDown(model.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SeriesMetadataPanel(
+            model: model,
+            seriesId: series.id.value,
+            title: series.title,
+            appPreferences: preferences,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('8.2'), findsOneWidget);
+    expect(find.text('1284 人评分'), findsNothing);
+    expect(find.byTooltip('选择评分来源'), findsNothing);
+    expect(collectionRequests, 0);
+
+    await tester.runAsync(() => account.collection(101));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('选择评分来源'));
+    await tester.pumpAndSettle();
+    expect(find.text('社区评分'), findsOneWidget);
+    await tester.tap(
+      find.widgetWithText(CheckedPopupMenuItem<SeriesRatingSource>, '我的评分'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('9'), findsOneWidget);
+    expect(find.text('8.2'), findsNothing);
+    expect(collectionRequests, 1);
+    final reopened = AppPreferencesStore(file: preferencesFile);
+    addTearDown(reopened.dispose);
+    expect(reopened.value.seriesRatingSource, SeriesRatingSource.personal);
+
+    personalRating = 0;
+    await tester.runAsync(() => account.collection(101, refresh: true));
+    await tester.pumpAndSettle();
+    expect(find.text('8.2'), findsOneWidget);
+    expect(find.byTooltip('选择评分来源'), findsNothing);
+    expect(preferences.value.seriesRatingSource, SeriesRatingSource.personal);
+    expect(collectionRequests, 2);
+  });
+}
+
+Future<BangumiAccount> _signedInAccount(
+  Map<String, dynamic> Function() collection,
+) async {
+  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  addTearDown(() => server.close(force: true));
+  server.listen((request) {
+    request.response.headers.contentType = ContentType.json;
+    switch (request.uri.path) {
+      case '/v0/me':
+        request.response.write(jsonEncode({'id': 1, 'username': 'reader'}));
+      case '/v0/users/reader/collections/101':
+        request.response.write(
+          jsonEncode({'subject_id': 101, ...collection()}),
+        );
+      default:
+        request.response.statusCode = HttpStatus.notFound;
+    }
+    request.response.close();
+  });
+  final account = HttpOverrides.runWithHttpOverrides(
+    () => BangumiAccount(
+      credentials: _Credentials(),
+      apiBase: Uri(scheme: 'http', host: '127.0.0.1', port: server.port),
+    ),
+    _FixtureHttpOverrides(),
+  );
+  await account.signIn('test-token');
+  return account;
 }
 
 class _FixtureHttpOverrides extends HttpOverrides {}

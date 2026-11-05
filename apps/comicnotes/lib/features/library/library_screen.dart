@@ -2641,6 +2641,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     };
     return Scaffold(
       appBar: CNGlassAppBar(
+        leadingBackground: false,
         child: AppBar(
           backgroundColor: Colors.transparent,
           actions: [
@@ -2740,7 +2741,6 @@ class _SeriesDetailScreen extends StatelessWidget {
                     fileAvailability: fileAvailability,
                     discovery: discovery,
                     shelfMenu: _shelfMenu(context),
-                    relatedLinks: relatedLinks,
                   ),
                 );
                 final resources = SliverToBoxAdapter(
@@ -2756,6 +2756,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                   cachedCoversOnly: fullSeries,
                   discovery: discovery,
                   appPreferences: appPreferences,
+                  relatedLinks: relatedLinks,
                 );
                 final rail = SliverToBoxAdapter(
                   child: compact
@@ -2992,7 +2993,7 @@ class _SeriesDetailScreen extends StatelessWidget {
           shape: const StadiumBorder(),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 10),
-        height: 34,
+        height: SeriesDetailHeader.actionHeight,
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [

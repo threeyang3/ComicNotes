@@ -14,6 +14,7 @@ import 'package:comicnotes_application/comicnotes_application.dart';
 import 'dart:io';
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -131,6 +132,7 @@ void main() {
           );
           final before = fixture.identity();
           final key = GlobalKey();
+          const relatedLinksKey = ValueKey('detail-test-related-links');
           if (capture && coverPath.isNotEmpty) {
             final imageContext = GlobalKey();
             await tester.pumpWidget(
@@ -152,6 +154,8 @@ void main() {
                 catalog: fixture.catalog,
                 sources: fixture.sources,
                 offline: fixture.offline,
+                buildSeriesRelatedLinks: (_) =>
+                    const SizedBox(key: relatedLinksKey, width: 30, height: 30),
               ),
             ),
           );
@@ -166,7 +170,13 @@ void main() {
             await tester.pumpAndSettle();
           }
           expect(find.text('8.2'), findsOneWidget);
-          expect(find.text('1284 人评分'), findsOneWidget);
+          expect(find.textContaining('人评分'), findsNothing);
+          expect(
+            tester
+                .widget<CNGlassAppBar>(find.byType(CNGlassAppBar))
+                .leadingBackground,
+            isFalse,
+          );
           expect(find.text('恋爱'), findsOneWidget);
           expect(find.text('校园'), findsOneWidget);
           expect(find.text('https://bgm.tv/subject/240256'), findsNothing);
@@ -188,7 +198,12 @@ void main() {
           );
           final title = tester.getRect(find.text('我内心的糟糕念头'));
           final score = tester.getRect(find.text('8.2'));
+          final relatedLinks = tester.getRect(find.byKey(relatedLinksKey));
+          final originalTitle = find.text('僕の心のヤバイやつ');
+          expect(originalTitle, findsOneWidget);
+          final original = tester.getRect(originalTitle);
           final tag = tester.getRect(find.text('恋爱'));
+          expect(relatedLinks.top, greaterThanOrEqualTo(score.bottom));
           if (narrow) {
             expect(title.bottom, lessThan(cover.top));
             expect(rail.bottom, lessThanOrEqualTo(resources.top));
@@ -196,6 +211,8 @@ void main() {
           } else {
             expect(title.top, closeTo(cover.top, 1));
             expect(title.left, greaterThan(cover.right));
+            expect(original.left, greaterThan(title.right));
+            expect(original.top, lessThan(title.bottom));
             expect(resources.left, greaterThan(rail.right));
             expect(cover.width, closeTo(208, 1));
             expect(score.left, lessThan(cover.right));

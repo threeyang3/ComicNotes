@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 
 enum AppStartupPage { home, library, search, notes }
 
+enum SeriesRatingSource { community, personal }
+
 typedef LibraryColumnStyle = ({String? title, String? template});
 
 enum CommunityTagVisibility {
@@ -25,6 +27,7 @@ class AppPreferences {
     this.theme = ThemeMode.system,
     this.startupPage = AppStartupPage.home,
     this.communityTagVisibility = CommunityTagVisibility.automatic,
+    this.seriesRatingSource = SeriesRatingSource.community,
     this.visibleSeriesColumns,
     this.visibleSingleBookColumns,
     this.seriesColumnStyles = const {},
@@ -34,6 +37,7 @@ class AppPreferences {
   final ThemeMode theme;
   final AppStartupPage startupPage;
   final CommunityTagVisibility communityTagVisibility;
+  final SeriesRatingSource seriesRatingSource;
   final Set<String>? visibleSeriesColumns;
   final Set<String>? visibleSingleBookColumns;
   final Map<String, LibraryColumnStyle> seriesColumnStyles;
@@ -43,11 +47,13 @@ class AppPreferences {
     ThemeMode? theme,
     AppStartupPage? startupPage,
     CommunityTagVisibility? communityTagVisibility,
+    SeriesRatingSource? seriesRatingSource,
   }) => AppPreferences(
     theme: theme ?? this.theme,
     startupPage: startupPage ?? this.startupPage,
     communityTagVisibility:
         communityTagVisibility ?? this.communityTagVisibility,
+    seriesRatingSource: seriesRatingSource ?? this.seriesRatingSource,
     visibleSeriesColumns: visibleSeriesColumns,
     visibleSingleBookColumns: visibleSingleBookColumns,
     seriesColumnStyles: seriesColumnStyles,
@@ -62,6 +68,7 @@ class AppPreferences {
     theme: theme,
     startupPage: startupPage,
     communityTagVisibility: communityTagVisibility,
+    seriesRatingSource: seriesRatingSource,
     visibleSeriesColumns: singleBooks ? visibleSeriesColumns : columns,
     visibleSingleBookColumns: singleBooks ? columns : visibleSingleBookColumns,
     seriesColumnStyles: singleBooks
@@ -90,6 +97,9 @@ class AppPreferences {
         (json['showCommunityTagsWithPersonal'] == true
             ? CommunityTagVisibility.alwaysShow
             : CommunityTagVisibility.automatic),
+    seriesRatingSource: json['seriesRatingSource'] == 'personal'
+        ? SeriesRatingSource.personal
+        : SeriesRatingSource.community,
     visibleSeriesColumns: _readVisibleColumns(json['visibleSeriesColumns']),
     visibleSingleBookColumns: _readVisibleColumns(
       json['visibleSingleBookColumns'],
@@ -147,6 +157,7 @@ class AppPreferences {
     'theme': theme.name,
     'startupPage': startupPage.name,
     'communityTagVisibility': communityTagVisibility.name,
+    'seriesRatingSource': seriesRatingSource.name,
     if (visibleSeriesColumns case final columns?)
       'visibleSeriesColumns': columns.toList()..sort(),
     if (visibleSingleBookColumns case final columns?)
@@ -186,6 +197,8 @@ class AppPreferencesStore extends ChangeNotifier {
       _save(_value.copyWith(startupPage: value));
   void setCommunityTagVisibility(CommunityTagVisibility value) =>
       _save(_value.copyWith(communityTagVisibility: value));
+  void setSeriesRatingSource(SeriesRatingSource value) =>
+      _save(_value.copyWith(seriesRatingSource: value));
   void setVisibleLibraryColumns({
     required bool singleBooks,
     required Set<String>? columns,
@@ -202,6 +215,7 @@ class AppPreferencesStore extends ChangeNotifier {
     if (next.theme == _value.theme &&
         next.startupPage == _value.startupPage &&
         next.communityTagVisibility == _value.communityTagVisibility &&
+        next.seriesRatingSource == _value.seriesRatingSource &&
         setEquals(next.visibleSeriesColumns, _value.visibleSeriesColumns) &&
         setEquals(
           next.visibleSingleBookColumns,

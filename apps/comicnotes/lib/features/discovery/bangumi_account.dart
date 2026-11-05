@@ -24,6 +24,10 @@ class BangumiCollection {
       }),
       volumes = _count(data['vol_status']),
       chapters = _count(data['ep_status']),
+      rating = switch (data['rate']) {
+        final int rate when rate >= 1 && rate <= 10 => rate,
+        _ => null,
+      },
       statusLabel = switch (data['type']) {
         1 => '想读',
         2 => '已读',
@@ -35,6 +39,7 @@ class BangumiCollection {
 
   final List<String> tags;
   final int? volumes, chapters;
+  final int? rating;
   final String? statusLabel;
 
   static int? _count(Object? value) =>
@@ -82,6 +87,9 @@ class BangumiAccount extends ChangeNotifier {
   bool get busy => _busy;
   bool get hasSavedCredentials => _hasSavedCredentials;
   String? get restoreError => _restoreError;
+
+  BangumiCollection? cachedCollection(int subjectId) =>
+      _session?.collections[subjectId];
 
   static Uri _trustedOrigin(Uri? input) {
     if (input == null) return Uri.https('api.bgm.tv');
@@ -254,9 +262,11 @@ class BangumiAccount extends ChangeNotifier {
               (data['tags'] != null && data['tags'] is! List))) {
         throw _invalidResponse;
       }
-      return session.collections[subjectId] = data == null
-          ? null
-          : BangumiCollection._(data);
+      final previousRating = session.collections[subjectId]?.rating;
+      final collection = data == null ? null : BangumiCollection._(data);
+      session.collections[subjectId] = collection;
+      if (collection?.rating != previousRating) notifyListeners();
+      return collection;
     } on BangumiAccountException catch (error) {
       if (_session != session) return null;
       if (error._unauthorized) {
