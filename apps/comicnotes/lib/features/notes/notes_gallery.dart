@@ -212,7 +212,8 @@ class NotesGalleryState extends State<NotesGallery> {
 
   void _reload({bool reset = true}) {
     _availableSources = {
-      for (final entry in widget.catalog.entries) entry.document.id: entry,
+      for (final entry in widget.catalog.browseEntries)
+        entry.document.id: entry,
     };
     final known = Map<DocumentId, LibraryEntry>.of(_availableSources);
     // A fallback DocumentId never compares equal to a real SeriesId, even
@@ -224,14 +225,15 @@ class NotesGalleryState extends State<NotesGallery> {
       (documentId, entry) => MapEntry(documentId, entry.publication.id),
     );
     for (final note in widget.store.sourceRepresentatives()) {
+      final alias = _aliasSource(note);
       known.putIfAbsent(note.documentId, () => unavailableNoteSource(note));
       _seriesGroups.putIfAbsent(
         note.documentId,
-        () => note.source?.seriesId ?? note.documentId,
+        () => alias?.series.id ?? note.source?.seriesId ?? note.documentId,
       );
       _volumeGroups.putIfAbsent(
         note.documentId,
-        () => note.publicationId ?? note.documentId,
+        () => alias?.publication.id ?? note.publicationId ?? note.documentId,
       );
     }
     _entries = known.values.toList()
@@ -290,12 +292,26 @@ class NotesGalleryState extends State<NotesGallery> {
   }
 
   NoteGalleryItem _item(Annotation note) {
-    final available = _availableSources[note.documentId];
+    final available = _availableSources[note.documentId] ?? _aliasSource(note);
     return NoteGalleryItem(
       available ?? unavailableNoteSource(note),
       note,
       sourceAvailable: available != null,
     );
+  }
+
+  LibraryEntry? _aliasSource(Annotation note) {
+    final fingerprint = note.source?.fingerprint;
+    final page = note.pageIndex;
+    if (fingerprint == null || fingerprint.isEmpty || page == null) return null;
+    final id = widget.catalog.resolveDocumentAlias(note.documentId);
+    final candidate = _availableSources[id];
+    return candidate != null &&
+            candidate.document.fingerprint == fingerprint &&
+            page >= 0 &&
+            page < candidate.document.pageCount
+        ? candidate
+        : null;
   }
 
   void _setReference(LibraryEntry entry, [Annotation? note]) {

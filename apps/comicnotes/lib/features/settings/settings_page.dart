@@ -15,6 +15,7 @@ class SettingsPage extends StatefulWidget {
     this.onReadingSync,
     this.onBaiduUpload,
     this.onNutstoreSync,
+    this.onAgentSettings,
     this.onBackup,
     this.onNotes,
     this.showData = false,
@@ -23,7 +24,7 @@ class SettingsPage extends StatefulWidget {
   final AppPreferencesStore appPreferences;
   final ReaderPreferencesStore readerPreferences;
   final VoidCallback? onAccounts, onBangumi, onBackup, onNotes, onReadingSync;
-  final VoidCallback? onBaiduUpload, onNutstoreSync;
+  final VoidCallback? onBaiduUpload, onNutstoreSync, onAgentSettings;
   final bool showData;
 
   @override
@@ -318,6 +319,15 @@ class _SettingsPageState extends State<SettingsPage> {
         _action('完整资料库', '备份书库、阅读进度、笔记与设置。', '备份与恢复…', widget.onBackup),
         _action('笔记独立备份', '在笔记工作区备份或恢复笔记，管理附件。', '前往笔记…', widget.onNotes),
       ], compact: true),
+      if (widget.onAgentSettings != null)
+        _section('自动化', CupertinoIcons.gear, [
+          _action(
+            'Agent 接入',
+            '允许本机客户端查询和整理此资料库。',
+            '管理 Agent 接入…',
+            widget.onAgentSettings,
+          ),
+        ], compact: true),
     ],
   );
 

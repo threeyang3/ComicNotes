@@ -54,11 +54,13 @@ class WikipediaPublicationService {
     WikipediaPublicationClient? client,
     MoegirlPublicationClient? moegirlClient,
     DateTime Function()? now,
+    this.onOrganizationChanged,
   }) : _client = client ?? WikipediaPublicationClient(),
        _moegirlClient = moegirlClient ?? MoegirlPublicationClient(),
        _now = now ?? DateTime.now;
 
   final Database _database;
+  final void Function()? onOrganizationChanged;
   final WikipediaPublicationClient _client;
   final MoegirlPublicationClient _moegirlClient;
   final DateTime Function() _now;
@@ -364,13 +366,16 @@ class WikipediaPublicationService {
         'DELETE FROM series_wikipedia_publication WHERE series_id = ?',
         [seriesId],
       );
+      if (_database.updatedRows > 0) onOrganizationChanged?.call();
       return;
     }
     _database.execute(
       '''INSERT INTO series_wikipedia_publication (series_id, data) VALUES (?, ?)
-         ON CONFLICT(series_id) DO UPDATE SET data = excluded.data''',
+         ON CONFLICT(series_id) DO UPDATE SET data = excluded.data
+         WHERE data != excluded.data''',
       [seriesId, jsonEncode(data)],
     );
+    if (_database.updatedRows > 0) onOrganizationChanged?.call();
   }
 }
 

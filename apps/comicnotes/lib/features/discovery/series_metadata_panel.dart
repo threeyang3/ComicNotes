@@ -40,6 +40,16 @@ class SeriesMetadataPanel extends StatelessWidget {
     }
   }
 
+  Future<void> _unlink(BuildContext context) async {
+    final confirmed = await cnConfirm(
+      context,
+      title: '解除 Bangumi 关联？',
+      message: '已采纳的在线资料和题材会移除，作品资料及人工编辑会保留。',
+      confirm: '解除关联',
+    );
+    if (confirmed && context.mounted) model.removeMetadata(seriesId);
+  }
+
   Future<void> _openSource(Map<String, dynamic> data) async {
     final link = 'https://bgm.tv/subject/${data['id']}';
     try {
@@ -183,10 +193,16 @@ class SeriesMetadataPanel extends StatelessWidget {
                         value: 'refresh',
                         child: Text('刷新在线资料'),
                       ),
+                      PopupMenuItem(
+                        height: 30,
+                        value: 'unlink',
+                        child: Text('解除关联…'),
+                      ),
                     ],
                     onSelected: (action) {
                       if (action == 'match') match(context);
                       if (action == 'refresh') model.refreshMetadata(seriesId);
+                      if (action == 'unlink') _unlink(context);
                     },
                   ),
                 ),

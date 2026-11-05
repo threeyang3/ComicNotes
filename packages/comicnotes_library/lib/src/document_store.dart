@@ -12,6 +12,12 @@ abstract interface class DocumentReplicaStore {
   void removeReplica(DocumentReplicaId replicaId);
 }
 
+abstract interface class BatchDocumentReplicaQueries {
+  Map<DocumentId, List<DocumentReplica>> replicasForDocuments(
+    Set<DocumentId> documentIds,
+  );
+}
+
 final class MemoryDocumentStore implements DocumentStore, DocumentReplicaStore {
   MemoryDocumentStore({
     Iterable<Document> documents = const [],

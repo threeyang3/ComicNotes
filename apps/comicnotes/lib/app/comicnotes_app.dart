@@ -17,6 +17,7 @@ import '../features/library/library_screen.dart';
 import '../features/accounts/account_model.dart';
 import '../features/accounts/account_sheet.dart';
 import '../features/accounts/cloud_accounts.dart';
+import '../features/automation/agent_settings.dart';
 import '../features/settings/app_preferences.dart';
 import '../features/settings/native_appearance.dart';
 import '../features/reader/reader_preferences_store.dart';
@@ -45,6 +46,8 @@ class ComicNotesApp extends StatefulWidget {
     this.readingProgressSync,
     this.baiduImportUpload,
     this.nutstoreSync,
+    this.agentSettings,
+    this.agentResourceLinks,
     this.buildSeriesRelatedLinks,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
@@ -68,6 +71,8 @@ class ComicNotesApp extends StatefulWidget {
   final ReadingProgressSyncController? readingProgressSync;
   final BaiduImportUploadController? baiduImportUpload;
   final NutstoreSyncController? nutstoreSync;
+  final AgentSettings? agentSettings;
+  final Stream<Uri>? agentResourceLinks;
   final Widget Function(SeriesId)? buildSeriesRelatedLinks;
 
   @override
@@ -122,6 +127,7 @@ class _ComicNotesAppState extends State<ComicNotesApp> {
   void dispose() {
     _appPreferences.removeListener(_syncNativeAppearance);
     if (widget.appPreferences == null) _appPreferences.dispose();
+    widget.agentSettings?.dispose();
     super.dispose();
   }
 
@@ -182,6 +188,8 @@ class _ComicNotesAppState extends State<ComicNotesApp> {
           readingProgressSync: widget.readingProgressSync,
           baiduImportUpload: widget.baiduImportUpload,
           nutstoreSync: widget.nutstoreSync,
+          agentSettings: widget.agentSettings,
+          agentResourceLinks: widget.agentResourceLinks,
           buildSeriesRelatedLinks: widget.buildSeriesRelatedLinks,
         ),
       ),

@@ -269,7 +269,7 @@ class ReaderLauncher {
           builder: (readerContext, refresh) {
             final current = volume!;
             final sequence = ReaderVolumeSequence(
-              catalog.entries,
+              catalog.browseEntries,
               current.entry,
             );
             final previous = sequence.previous;
@@ -392,8 +392,7 @@ class ReaderLauncher {
     }
   }
 
-  LibraryEntry? _entry(DocumentId id) =>
-      catalog.entries.where((entry) => entry.document.id == id).firstOrNull;
+  LibraryEntry? _entry(DocumentId id) => catalog.browseDocument(id);
 
   Future<_ReaderVolume> _prepareVolume(
     LibraryEntry entry, {
@@ -420,8 +419,13 @@ class ReaderLauncher {
     }
 
     try {
+      final alias =
+          targetAnnotation != null &&
+          targetAnnotation.documentId != id &&
+          !recordProgress &&
+          catalog.resolveDocumentAlias(targetAnnotation.documentId) == id;
       if (targetAnnotation != null &&
-          (targetAnnotation.documentId != id ||
+          ((!alias && targetAnnotation.documentId != id) ||
               (targetPageId != null &&
                   targetAnnotation.pageId != targetPageId))) {
         throw const ReaderSourceUnavailable('摘录的文档或页面标识不匹配，未打开其他页面。');
@@ -439,7 +443,7 @@ class ReaderLauncher {
       if (targetAnnotation != null && attachmentStore != null) {
         var attachment = await attachmentStore.inspect(targetAnnotation);
         ensureActive();
-        if (attachment.state == NoteAttachmentState.anchorMismatch) {
+        if (!alias && attachment.state == NoteAttachmentState.anchorMismatch) {
           await attachmentStore.migrateLegacyPage(
             targetAnnotation,
             document,
@@ -470,12 +474,25 @@ class ReaderLauncher {
           '笔记来自其他文件版本，当前原作与收藏时的版本不一致，未跳转。已保存的摘录仍可在笔记工作区查看和导出。',
         );
       }
+      final aliasIndex = alias
+          ? verifiedAliasedNotePage(
+              targetAnnotation,
+              document,
+              entry.document,
+              capturedFingerprint,
+            )
+          : null;
+      if (alias && aliasIndex == null) {
+        throw const ReaderSourceUnavailable('无法核实这则笔记在本机副本中的页面，未跳转。');
+      }
       final stableIndex = document.documentPages.indexWhere(
         (p) => p.id == entry.progress?.pageId,
       );
-      final stableTargetIndex = targetPageId == null
-          ? null
-          : document.documentPages.indexWhere((p) => p.id == targetPageId);
+      final stableTargetIndex =
+          aliasIndex ??
+          (targetPageId == null
+              ? null
+              : document.documentPages.indexWhere((p) => p.id == targetPageId));
       final legacyTargetIndex =
           stableTargetIndex == -1 &&
               targetAnnotation != null &&
@@ -538,7 +555,16 @@ class ReaderLauncher {
         }
         ensureActive();
       }
-      final sourceAnnotation = targetAnnotation == null
+      // Only the reader highlight uses the local page ID. The stored note,
+      // attachment anchor and deep link retain their original identities.
+      final sourceAnnotation = alias
+          ? Annotation.fromJson({
+              ...targetAnnotation.toJson(),
+              'documentId': id.value,
+              'pageId': opened.pageAt(page).id.value,
+              'pageIndex': page,
+            })
+          : targetAnnotation == null
           ? null
           : annotations.where((n) => n.id == targetAnnotation.id).firstOrNull ??
                 targetAnnotation;

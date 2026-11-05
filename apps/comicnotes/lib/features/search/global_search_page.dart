@@ -125,7 +125,8 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     final query = widget.controller.query;
     try {
       final entries = {
-        for (final entry in widget.catalog.entries) entry.document.id: entry,
+        for (final entry in widget.catalog.browseEntries)
+          entry.document.id: entry,
       };
       final books = searchLibraryEntries(
         entries.values,

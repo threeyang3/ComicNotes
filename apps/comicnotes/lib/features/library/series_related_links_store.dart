@@ -28,7 +28,7 @@ Uri? parseSeriesWebUrl(String input) {
 
 /// User-managed links are keyed by series and included in the SQLite backup.
 class SeriesRelatedLinksStore {
-  SeriesRelatedLinksStore(this._database) {
+  SeriesRelatedLinksStore(this._database, {this.onChanged}) {
     _database.execute('''CREATE TABLE IF NOT EXISTS series_related_links (
       series_id TEXT NOT NULL REFERENCES series(id) ON DELETE CASCADE,
       id TEXT NOT NULL,
@@ -40,6 +40,7 @@ class SeriesRelatedLinksStore {
   }
 
   final Database _database;
+  final void Function()? onChanged;
 
   List<SeriesRelatedLink> linksFor(SeriesId id) => [
     for (final row in _database.select(
@@ -53,8 +54,13 @@ class SeriesRelatedLinksStore {
       ),
   ];
 
-  SeriesRelatedLink add(SeriesId id, {required String url, String? label}) {
-    final link = _validatedLink(generateUuidV4(), url, label);
+  SeriesRelatedLink add(
+    SeriesId id, {
+    required String url,
+    String? label,
+    String? linkId,
+  }) {
+    final link = _validatedLink(linkId ?? generateUuidV4(), url, label);
     _database.execute(
       '''INSERT INTO series_related_links (series_id, id, url, label, position)
          VALUES (?, ?, ?, ?, (
@@ -63,6 +69,7 @@ class SeriesRelatedLinksStore {
          ))''',
       [id.value, link.id, link.url, link.label, id.value],
     );
+    onChanged?.call();
     return link;
   }
 
@@ -78,18 +85,23 @@ class SeriesRelatedLinksStore {
       [link.url, link.label, id.value, link.id],
     );
     if (_database.updatedRows == 0) throw StateError('找不到该系列的书签。');
+    onChanged?.call();
     return link;
   }
 
-  void remove(SeriesId id, String linkId) => _database.execute(
-    'DELETE FROM series_related_links WHERE series_id = ? AND id = ?',
-    [id.value, linkId],
-  );
+  void remove(SeriesId id, String linkId) {
+    _database.execute(
+      'DELETE FROM series_related_links WHERE series_id = ? AND id = ?',
+      [id.value, linkId],
+    );
+    if (_database.updatedRows > 0) onChanged?.call();
+  }
 
   void move(SeriesId id, String linkId, int offset) {
     if (offset != -1 && offset != 1) {
       throw ArgumentError.value(offset, 'offset', 'Expected a single step');
     }
+    var changed = false;
     _database.execute('SAVEPOINT series_related_links_move');
     try {
       final links = _database.select(
@@ -99,6 +111,7 @@ class SeriesRelatedLinksStore {
       final index = links.indexWhere((row) => row['id'] == linkId);
       final neighbor = index + offset;
       if (index >= 0 && neighbor >= 0 && neighbor < links.length) {
+        changed = true;
         final adjacent = links[neighbor];
         _database.execute(
           '''UPDATE series_related_links
@@ -120,6 +133,7 @@ class SeriesRelatedLinksStore {
       _database.execute('RELEASE series_related_links_move');
       rethrow;
     }
+    if (changed) onChanged?.call();
   }
 }
 

@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as image;
@@ -74,6 +75,34 @@ Annotation? resolveLegacyNotePage(Annotation note, ComicDocument document) {
   return page == null
       ? null
       : Annotation.fromJson({...note.toJson(), 'pageId': page.id.value});
+}
+
+/// The caller has already matched an existing content-verified catalog alias.
+/// Recheck the opened file and saved page before using a device-local page ID.
+int? verifiedAliasedNotePage(
+  Annotation note,
+  ComicDocument document,
+  Document expected,
+  String? capturedFingerprint,
+) {
+  final index = note.pageIndex;
+  if (document.id != expected.id ||
+      capturedFingerprint == null ||
+      capturedFingerprint.isEmpty ||
+      capturedFingerprint != expected.fingerprint ||
+      capturedFingerprint != document.fingerprint ||
+      document.pageCount != expected.pageCount ||
+      index == null ||
+      index < 0 ||
+      index >= document.pageCount) {
+    return null;
+  }
+  final page = document.pageAt(index);
+  return page.index == index &&
+          page.id.value.isNotEmpty &&
+          !page.id.value.startsWith('legacy-')
+      ? index
+      : null;
 }
 
 ComicPage? _stablePageAtSavedIndex(Annotation note, ComicDocument document) {

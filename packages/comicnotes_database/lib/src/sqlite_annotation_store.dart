@@ -4,6 +4,7 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'annotation_sync_state.dart';
 import 'database_schema.dart';
 
 class SqliteAnnotationStore implements AnnotationStore {
@@ -31,11 +32,53 @@ class SqliteAnnotationStore implements AnnotationStore {
       AnnotationId(row['annotation_id'] as String),
   };
 
-  Annotation? noteForSync(AnnotationId id) {
-    final rows = _database.select('SELECT * FROM annotations WHERE id = ?', [
-      id.value,
-    ]);
-    return rows.isEmpty ? null : _decode(rows.single);
+  Annotation? noteForSync(AnnotationId id) => readForSync(id)?.note;
+
+  AnnotationSyncState? readForSync(AnnotationId id) => _database
+      .select('$_syncSelect WHERE a.id = ?', [id.value])
+      .map(_decodeSyncState)
+      .firstOrNull;
+
+  List<AnnotationSyncState> readAllForSync() => _database
+      .select('$_syncSelect ORDER BY a.id')
+      .map(_decodeSyncState)
+      .toList();
+
+  static const _syncSelect = '''SELECT a.*, s.content, s.trash
+    FROM annotations a LEFT JOIN annotation_sync_state s ON s.annotation_id = a.id''';
+
+  AnnotationSyncState _decodeSyncState(Row row) => AnnotationSyncState(
+    _decode(row),
+    content: _decodeRevision(row['content'] as String?),
+    trash: _decodeRevision(row['trash'] as String?),
+  );
+
+  static AnnotationSyncRevision? _decodeRevision(String? value) =>
+      value == null ? null : AnnotationSyncRevision.fromJson(jsonDecode(value));
+
+  Map<AnnotationId, String> conflictsForSync() => {
+    for (final row in _database.select(
+      'SELECT annotation_id, variants FROM annotation_sync_conflicts ORDER BY annotation_id',
+    ))
+      AnnotationId(row['annotation_id'] as String): row['variants'] as String,
+  };
+
+  String? conflictForSync(AnnotationId id) =>
+      _database.select(
+            'SELECT variants FROM annotation_sync_conflicts WHERE annotation_id = ?',
+            [id.value],
+          ).firstOrNull?['variants']
+          as String?;
+
+  bool saveSyncConflict(AnnotationId id, String variants) {
+    if (_isPermanentlyDeleted(id)) return false;
+    _database.execute(
+      '''INSERT INTO annotation_sync_conflicts (annotation_id, variants) VALUES (?, ?)
+      ON CONFLICT(annotation_id) DO UPDATE SET variants = excluded.variants
+      WHERE variants <> excluded.variants''',
+      [id.value, variants],
+    );
+    return true;
   }
 
   bool _isPermanentlyDeleted(AnnotationId id) => _database.select(
@@ -45,23 +88,54 @@ class SqliteAnnotationStore implements AnnotationStore {
 
   /// Compare after the caller finishes preparing any attachment. This keeps
   /// an in-flight download from overwriting a new edit or a permanent delete.
-  bool saveFromSync(Annotation note, {required Annotation? expected}) {
+  bool saveFromSync(
+    AnnotationSyncState state, {
+    required AnnotationSyncState? expected,
+    required String? expectedConflict,
+    bool notify = false,
+  }) {
+    final id = state.note.id;
     _database.execute('SAVEPOINT annotation_sync_merge');
+    late final bool changed;
     try {
-      final current = noteForSync(note.id);
-      final matches = current == null || expected == null
-          ? current == null && expected == null
-          : jsonEncode(current.toJson()) == jsonEncode(expected.toJson());
-      final changed = matches && !_isPermanentlyDeleted(note.id);
-      if (changed) _save(note);
+      final current = readForSync(id);
+      changed =
+          jsonEncode(current?.toJson()) == jsonEncode(expected?.toJson()) &&
+          conflictForSync(id) == expectedConflict &&
+          !_isPermanentlyDeleted(id);
+      if (changed) {
+        _save(state.note);
+        _saveRevisions(state);
+        _deleteSyncConflict(id);
+      }
       _database.execute('RELEASE SAVEPOINT annotation_sync_merge');
-      return changed;
     } catch (_) {
       _database.execute('ROLLBACK TO SAVEPOINT annotation_sync_merge');
       _database.execute('RELEASE SAVEPOINT annotation_sync_merge');
       rethrow;
     }
+    if (changed && notify) onChanged?.call();
+    return changed;
   }
+
+  void _saveRevisions(AnnotationSyncState state) {
+    if (state.content == null && state.trash == null) return;
+    _database.execute(
+      '''INSERT INTO annotation_sync_state (annotation_id, content, trash)
+      VALUES (?, ?, ?) ON CONFLICT(annotation_id) DO UPDATE SET
+        content = excluded.content, trash = excluded.trash''',
+      [
+        state.note.id.value,
+        state.content == null ? null : jsonEncode(state.content!.toJson()),
+        state.trash == null ? null : jsonEncode(state.trash!.toJson()),
+      ],
+    );
+  }
+
+  void _deleteSyncConflict(AnnotationId id) => _database.execute(
+    'DELETE FROM annotation_sync_conflicts WHERE annotation_id = ?',
+    [id.value],
+  );
 
   @override
   List<Annotation> sourceRepresentatives() => _database
@@ -265,7 +339,28 @@ class SqliteAnnotationStore implements AnnotationStore {
     _database.execute('SAVEPOINT annotation_batch');
     try {
       for (final note in notes) {
+        final previous = readForSync(note.id);
         _save(note);
+        if (previous == null) continue;
+        final contentChanged =
+            jsonEncode(AnnotationSyncState.contentSnapshot(previous.note)) !=
+            jsonEncode(AnnotationSyncState.contentSnapshot(note));
+        final trashChanged =
+            AnnotationSyncState.trashSnapshot(previous.note) !=
+            AnnotationSyncState.trashSnapshot(note);
+        if (contentChanged || trashChanged) {
+          _saveRevisions(
+            AnnotationSyncState(
+              note,
+              content: contentChanged
+                  ? AnnotationSyncRevision.edit(previous.contentRevision)
+                  : previous.content,
+              trash: trashChanged
+                  ? AnnotationSyncRevision.edit(previous.trashRevision)
+                  : previous.trash,
+            ),
+          );
+        }
       }
       _database.execute('RELEASE SAVEPOINT annotation_batch');
     } catch (_) {
@@ -361,6 +456,11 @@ class SqliteAnnotationStore implements AnnotationStore {
           [id.value],
         );
         _database.execute('DELETE FROM annotations WHERE id = ?', [id.value]);
+        _database.execute(
+          'DELETE FROM annotation_sync_state WHERE annotation_id = ?',
+          [id.value],
+        );
+        _deleteSyncConflict(id);
       }
       _database.execute('RELEASE SAVEPOINT annotation_delete_batch');
       return changed;

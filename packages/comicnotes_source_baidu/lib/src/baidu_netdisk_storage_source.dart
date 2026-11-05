@@ -84,7 +84,8 @@ final class BaiduNetdiskStorageSource implements StorageSource {
               : SourceEntryKind.file,
           size: entry.size,
           modifiedAt: entry.modifiedAt,
-          revision: entry.revision,
+          revision: _version(entry.revision, entry.modifiedAt),
+          path: entry.path,
         ),
     ];
   }
@@ -106,14 +107,32 @@ final class BaiduNetdiskStorageSource implements StorageSource {
       BaiduLocator.fsid(locator),
       cancellation: cancellation,
     );
+    if (metadata.fsid != BaiduLocator.fsid(locator)) {
+      throw const SourceException(
+        kind: SourceErrorKind.protocol,
+        message: 'Baidu returned a different file identity',
+        retryable: false,
+      );
+    }
     return SourceStat(
       locator: locator,
       kind: SourceEntryKind.file,
       size: metadata.size,
       modifiedAt: metadata.modifiedAt,
-      revision: metadata.revision,
+      revision: _version(metadata.revision, metadata.modifiedAt),
+      name: metadata.name.isEmpty
+          ? metadata.path.split('/').last
+          : metadata.name,
+      path: metadata.path,
     );
   }
+
+  static String? _version(String? revision, DateTime? modifiedAt) =>
+      revision?.isNotEmpty == true
+      ? revision
+      : modifiedAt == null
+      ? null
+      : 'mtime:${modifiedAt.millisecondsSinceEpoch}';
 
   @override
   Future<BaiduRandomAccessDataSource> openRandomAccess(

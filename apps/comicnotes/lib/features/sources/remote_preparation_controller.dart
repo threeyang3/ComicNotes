@@ -48,8 +48,7 @@ class RemotePreparationController extends ChangeNotifier {
       ? '解析失败 · 点击重试'
       : '等待后台解析 · 可直接打开';
 
-  LibraryEntry? _entry(DocumentId id) =>
-      catalog.entries.where((e) => e.document.id == id).firstOrNull;
+  LibraryEntry? _entry(DocumentId id) => catalog.browseDocument(id);
   void _changed() {
     if (!_disposed) notifyListeners();
   }
@@ -68,7 +67,7 @@ class RemotePreparationController extends ChangeNotifier {
     _running = true;
     try {
       while (!_disposed && _foreground == 0) {
-        final pending = catalog.entries
+        final pending = catalog.browseEntries
             .where(
               (e) =>
                   e.document.needsPreparation &&

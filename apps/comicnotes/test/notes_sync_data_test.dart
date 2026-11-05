@@ -5,6 +5,7 @@ import 'package:comicnotes/features/notes/note_attachments.dart';
 import 'package:comicnotes/features/notes/note_export_service.dart';
 import 'package:comicnotes/features/sync/notes_sync_data.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
@@ -164,6 +165,188 @@ void main() {
     expect(b.store.noteForSync(remote.id)?.title, local.title);
     expect((await b.attachments.read(local))?.bytes, png);
   });
+
+  test(
+    'same-time V1 trash fork is retained and resolved without changing content',
+    () async {
+      final b = device('b');
+      final path = '${temp.path}/durable.sqlite';
+      var database = sqlite3.open(path);
+      addTearDown(() => database.dispose());
+      final a = NotesSyncData(
+        store: SqliteAnnotationStore(database),
+        attachments: NoteAttachments('${temp.path}/a'),
+      );
+      final active = _note();
+      final trashed = Annotation.fromJson({
+        ...active.toJson(),
+        'deletedAt': '2026-11-03T00:00:00.000Z',
+      });
+      NotesSyncManifest legacy(Annotation note) => NotesSyncManifest.fromJson({
+        'format': 'manjian-notes-sync',
+        'version': 1,
+        'records': [
+          {'note': note.toJson()},
+        ],
+        'deleted': <String>[],
+      }, expectedVersion: 1);
+      final old = [legacy(active), legacy(trashed)];
+      a.store.save(active);
+      await saveImage(a, active);
+      final result = await a.merge(old, fetchAsset: (_) async => null);
+      expect(result.conflicts, 1);
+      expect(result.changed, 0);
+
+      database.dispose();
+      database = sqlite3.open(path);
+      final reopened = NotesSyncData(
+        store: SqliteAnnotationStore(database),
+        attachments: a.attachments,
+      );
+      final fork = reopened.conflicts.single;
+      expect(fork.trashConflict, isTrue);
+      expect(fork.contentConflict, isFalse);
+      expect(
+        fork.trashVersions.map((variant) => variant.note.deletedAt),
+        unorderedEquals([null, trashed.deletedAt]),
+      );
+      // A fresh body edit carries no authority over the unresolved trash fork.
+      final edited =
+          NoteService(
+            reopened.store,
+            now: () => DateTime.utc(2026, 11, 8),
+          ).update(
+            active,
+            body: 'Body edited while awaiting a choice',
+            tags: active.tags,
+          );
+      final afterEdit = reopened.conflicts.single;
+      expect(afterEdit.trashConflict, isTrue);
+      expect(afterEdit.contentConflict, isFalse);
+      await reopened.resolveConflict(
+        active.id,
+        trashSelection: afterEdit.trashVersions
+            .singleWhere((v) => v.note.deletedAt != null)
+            .key,
+        fetchAsset: (_) async =>
+            fail('State choice must not read remote image'),
+      );
+      expect(reopened.conflicts, isEmpty);
+      final resolved = {
+        ...edited.toJson(),
+        'deletedAt': trashed.deletedAt!.toIso8601String(),
+      };
+      expect(reopened.store.noteForSync(active.id)?.toJson(), resolved);
+      expect((await reopened.attachments.read(active))?.bytes, png);
+
+      final repaired = NotesSyncManifest.decode(
+        (await reopened.snapshot(uploadAsset: (_, _) async {})).encode(),
+      );
+      final incoming = await b.merge([
+        ...old,
+        repaired,
+      ], fetchAsset: (_) async => png);
+      expect(incoming.conflicts, 0);
+      expect(b.store.noteForSync(active.id)?.toJson(), resolved);
+      expect((await b.attachments.read(active))?.bytes, png);
+    },
+  );
+
+  test(
+    'offline body and tag edits survive as separate persistent versions',
+    () async {
+      final a = device('a'), b = device('b'), c = device('c');
+      final note = _note(bookmark: true);
+      a.store.save(note);
+      Future<NotesSyncManifest> publish(NotesSyncData data) async =>
+          NotesSyncManifest.decode(
+            (await data.snapshot(uploadAsset: (_, _) async {})).encode(),
+          );
+      Future<Uint8List?> fetch(String _) async => null;
+      final common = await publish(a);
+      await b.merge([common], fetchAsset: fetch);
+
+      final aService = NoteService(
+        a.store,
+        now: () => DateTime.utc(2026, 11, 2),
+      );
+      final bService = NoteService(
+        b.store,
+        now: () => DateTime.utc(2026, 11, 10),
+      );
+      final body = aService.update(note, body: 'Edited body', tags: note.tags);
+      final tags = bService
+          .changeTags([note], ['edited tag'], operation: NoteTagOperation.add)
+          .single;
+      final left = await publish(a), right = await publish(b);
+      final merged = await a.merge([common, left, right], fetchAsset: fetch);
+      expect(merged.conflicts, 1);
+      expect(a.store.noteForSync(note.id)?.body, body.body);
+      final retained = await publish(a);
+      expect(
+        retained.conflicts.map((record) => record.note.toJson()),
+        unorderedEquals([tags.toJson(), body.toJson()]),
+      );
+
+      // The peer can review both branches even when only one manifest survives.
+      await c.merge([retained], fetchAsset: fetch);
+      final fork = c.conflicts.single;
+      expect(fork.contentConflict, isTrue);
+      expect(fork.trashConflict, isFalse);
+      await c.resolveConflict(
+        note.id,
+        contentSelection: fork.contentVersions
+            .singleWhere((v) => v.note.body == body.body)
+            .key,
+        fetchAsset: fetch,
+      );
+      final resolved = await publish(c);
+      final peer = await b.merge([
+        left,
+        right,
+        retained,
+        resolved,
+      ], fetchAsset: fetch);
+      expect(peer.conflicts, 0);
+      expect(b.conflicts, isEmpty);
+      expect(b.store.noteForSync(note.id)?.toJson(), body.toJson());
+      expect((await b.merge([right], fetchAsset: fetch)).changed, 0);
+    },
+  );
+
+  test(
+    'a trash operation and an offline content edit merge independently',
+    () async {
+      final a = device('a'), b = device('b');
+      final note = _note(bookmark: true);
+      a.store.save(note);
+      Future<void> discardUpload(String _, Uint8List _) async {}
+      Future<Uint8List?> fetch(String _) async => null;
+      final common = await a.snapshot(uploadAsset: discardUpload);
+      await b.merge([common], fetchAsset: fetch);
+      final trashed = NoteService(
+        a.store,
+        now: () => DateTime.utc(2026, 11, 2),
+      ).deleteAll([note]).single;
+      final edited = NoteService(
+        b.store,
+        now: () => DateTime.utc(2026, 11, 3),
+      ).update(note, body: 'Body edited before seeing trash', tags: note.tags);
+      final aVersion = await a.snapshot(uploadAsset: discardUpload);
+      final bVersion = await b.snapshot(uploadAsset: discardUpload);
+      for (final device in [a, b]) {
+        final outcome = await device.merge([
+          aVersion,
+          bVersion,
+        ], fetchAsset: fetch);
+        expect(outcome.conflicts, 0);
+        expect(device.store.noteForSync(note.id)?.toJson(), {
+          ...edited.toJson(),
+          'deletedAt': trashed.deletedAt!.toIso8601String(),
+        });
+      }
+    },
+  );
 
   test(
     'SQLite failure after attachment installation rolls the new PNG back',

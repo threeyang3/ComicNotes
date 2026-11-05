@@ -26,6 +26,8 @@ import 'local_import_removal.dart';
 import '../settings/app_preferences.dart';
 import '../settings/settings_page.dart';
 import '../settings/native_settings.dart';
+import '../automation/agent_settings.dart';
+import '../automation/agent_settings_panel.dart';
 import '../sync/reading_progress_sync.dart';
 import '../sync/reading_progress_sync_panel.dart';
 import '../sync/nutstore_sync.dart';
@@ -94,6 +96,8 @@ class LibraryScreen extends StatefulWidget {
     this.readingProgressSync,
     this.baiduImportUpload,
     this.nutstoreSync,
+    this.agentSettings,
+    this.agentResourceLinks,
     this.buildSeriesRelatedLinks,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
@@ -103,6 +107,8 @@ class LibraryScreen extends StatefulWidget {
   final ReadingProgressSyncController? readingProgressSync;
   final BaiduImportUploadController? baiduImportUpload;
   final NutstoreSyncController? nutstoreSync;
+  final AgentSettings? agentSettings;
+  final Stream<Uri>? agentResourceLinks;
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final String? documentsDirectory;
@@ -194,6 +200,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  VoidCallback? get _openAgentSettings {
+    final settings = widget.agentSettings;
+    return settings == null ? null : () => showAgentSettings(context, settings);
+  }
+
   bool _managingRemoteFolders = false;
 
   Future<void> _manageRemoteFolders(Future<void> Function() show) async {
@@ -219,6 +230,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         onReadingSync: _openReadingSync,
         onBaiduUpload: _openBaiduUpload,
         onNutstoreSync: _openNutstoreSync,
+        onAgentSettings: _openAgentSettings,
         onBackup: widget.documentsDirectory == null
             ? null
             : () => showBackupPanel(
@@ -253,6 +265,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   final _storageRevision = ValueNotifier(0);
   StreamSubscription<void>? _offlineChanges;
   StreamSubscription<void>? _librarySourceChanges;
+  StreamSubscription<void>? _organizationChanges;
   SourceRegistry? get _librarySourceRegistry =>
       widget.sources?.registry ?? widget.offline?.registry;
   String? _offlineActivity;
@@ -279,6 +292,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   static const _menu = MethodChannel('comicnotes/menu');
   late final _sourceLinks = NoteSourceLinks(onOpen: _openSourceUrl);
+  StreamSubscription<Uri>? _agentLinks;
   int _sourceRequest = 0;
   ({Uri uri, int request, int navigation})? _activeSource;
   Future<bool>? _sourceDeparture;
@@ -306,6 +320,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _librarySourceChanges = _librarySourceRegistry?.changes.listen(
       (_) => _refreshStorage(),
     );
+    if (_catalog case final SqliteLibraryCatalog catalog) {
+      _organizationChanges = catalog.organizationChanges.listen(
+        (_) => _refreshStorage(),
+      );
+    }
     _menu.setMethodCallHandler((call) async {
       if (!mounted) return;
       if (call.method == 'importComic') {
@@ -320,6 +339,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _sourceLinks.start();
+        _agentLinks = widget.agentResourceLinks?.listen(
+          (uri) => unawaited(_openSourceUrl(uri.toString())),
+        );
         if (_filter == '搜索') _globalSearch.focusNode.requestFocus();
       }
     });
@@ -374,8 +396,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _refreshStorage();
   }
 
-  LibraryStorage get _storage =>
-      LibraryStorage(_catalog.entries, offline: widget.offline);
   bool get _storageShelf => _filter == '已下载' || _filter == '本地导入';
   bool _downloadBusy() {
     final queue = widget.downloadQueue;
@@ -391,6 +411,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   void dispose() {
     _sourceLinks.dispose();
+    unawaited(_agentLinks?.cancel());
     _menu.setMethodCallHandler(null);
     widget.preparations?.removeListener(_refreshPreparation);
     widget.sources?.discovery?.removeListener(_refreshPreparation);
@@ -399,6 +420,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     widget.nutstoreSync?.removeListener(_nutstoreDataChanged);
     _offlineChanges?.cancel();
     _librarySourceChanges?.cancel();
+    _organizationChanges?.cancel();
     _storageRevision.dispose();
     _globalSearch.dispose();
     _genreSearch.dispose();
@@ -483,14 +505,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final storage = _storage;
+    final allEntries = _catalog.browseEntries;
+    final allSeries = summarizeSeries(allEntries);
+    final storage = LibraryStorage(allEntries, offline: widget.offline);
     final navigation = _navigation;
     Shelf? selectedShelf;
     for (final shelf in _catalog.shelves) {
       if ('shelf:${shelf.id.value}' == _filter) selectedShelf = shelf;
     }
     final tagsBySeries = <String, Set<String>>{
-      for (final summary in _catalog.seriesSummaries)
+      for (final summary in allSeries)
         summary.series.id.value: {
           for (final tag
               in (widget.sources?.discovery?.store.metadata(
@@ -509,8 +533,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     final entries = filterLibraryEntries(
       selectedShelf == null
-          ? _catalog.entries
-          : _catalog.entriesOnShelf(selectedShelf.id),
+          ? allEntries
+          : _catalog.entriesOnShelf(selectedShelf.id, candidates: allEntries),
       _filter,
       tagsBySeries: tagsBySeries,
       downloaded: storage.downloaded,
@@ -638,6 +662,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onReadingSync: _openReadingSync,
                         onBaiduUpload: _openBaiduUpload,
                         onNutstoreSync: _openNutstoreSync,
+                        onAgentSettings: _openAgentSettings,
                         onBackup: widget.documentsDirectory == null
                             ? null
                             : () => showBackupPanel(
@@ -660,7 +685,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '主页'
                     ? LibraryHome(
-                        series: _catalog.seriesSummaries,
+                        series: allSeries,
                         wantToRead: _catalog.wantToReadSeriesIds,
                         covers: _covers,
                         onRead: _openEntry,
@@ -1089,8 +1114,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
             _storageRevision,
           ]),
           builder: (context, _) {
+            final catalog = _catalog;
+            final summaries = catalog is SqliteLibraryCatalog
+                ? summarizeSeries(catalog.summariesForSeries(summary.series.id))
+                : catalog.seriesSummaries;
             final fullSummary =
-                _catalog.seriesSummaries
+                summaries
                     .where((series) => series.series.id == summary.series.id)
                     .firstOrNull ??
                 SeriesSummary(
@@ -1669,6 +1698,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
           _showMessage('来源链接与当前笔记不一致，未跳转到其他页面。');
           return;
         }
+        if (entry.document.id != link.documentId && note == null) {
+          _showMessage('这则笔记尚未同步到本机，无法核实本机副本中的页面。');
+          return;
+        }
         uri = link.uri;
         open = () => _openEntry(
           entry,
@@ -1737,7 +1770,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   LibraryEntry? _entryForSource(DocumentId id) =>
-      _catalog.entries.where((entry) => entry.document.id == id).firstOrNull;
+      _catalog.browseDocument(_catalog.resolveDocumentAlias(id) ?? id);
 
   Future<bool> _leaveForSource() async {
     bool blocked() {

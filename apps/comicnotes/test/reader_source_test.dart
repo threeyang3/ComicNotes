@@ -706,6 +706,79 @@ void main() {
     expect(fixture.catalog.entries.single.progress, same(fixture.progress));
   });
 
+  testWidgets(
+    'a verified sync alias opens the local page and preserves the note anchor',
+    (tester) async {
+      _viewport(tester);
+      final db = sqlite3.openInMemory();
+      final catalog = SqliteLibraryCatalog(db);
+      addTearDown(catalog.close);
+      final fixture = _Fixture();
+      final reader = _VerifiedAliasDocument();
+      final original = fixture.catalog.entries.single;
+      LibraryEntry entry(DocumentId id) => LibraryEntry(
+        series: original.series,
+        publication: original.publication,
+        document: Document(
+          id: id,
+          format: DocumentFormat.cbz,
+          pageCount: reader.pageCount,
+          fingerprint: reader.fingerprint,
+        ),
+      );
+      const peerId = DocumentId('remote-device-document');
+      catalog.add(entry(reader.id));
+      catalog.updateProgress(fixture.progress);
+      catalog.mergeLibraryEntries([entry(peerId)]);
+      expect(catalog.lookupDocumentAlias(peerId), reader.id);
+      final note = Annotation.fromJson({
+        ...fixture.note.toJson(),
+        'documentId': peerId.value,
+        'pageId': 'different-device-page',
+        'pageIndex': 1,
+        'source': AnnotationSourceSnapshot(
+          seriesTitle: original.series.title,
+          publicationTitle: original.publication.title,
+          fingerprint: reader.fingerprint,
+          format: 'cbz',
+        ).toJson(),
+      });
+      final store = SqliteAnnotationStore(db)..save(note);
+      final openedIds = <DocumentId>[];
+      _sourceInbox(tester);
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: catalog,
+          annotationStore: store,
+          openDocument: (id) async {
+            openedIds.add(id);
+            return reader;
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      _sendSourceLink(
+        tester,
+        NoteSourceLink.fromAnnotation(note).uri.toString(),
+      );
+      await tester.pumpAndSettle();
+
+      final open = tester.widget<ComicReaderScreen>(
+        find.byType(ComicReaderScreen),
+      );
+      expect(openedIds, [reader.id]);
+      expect(open.initialPage, 1);
+      expect(open.sourceAnnotation?.pageId, const PageId('stable-1'));
+      expect(open.lookupOnly, isTrue);
+      expect(store.noteForSync(note.id)?.toJson(), note.toJson());
+      expect(
+        catalog.summaryForDocument(reader.id)?.progress?.pageIndex,
+        fixture.progress.pageIndex,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('annotation from another document is rejected before opening', (
     tester,
   ) async {
@@ -932,6 +1005,11 @@ class _FailingLegacyStore extends MemoryAnnotationStore {
 class _DifferentVersionDocument extends _Document {
   @override
   String get fingerprint => 'different-version';
+}
+
+class _VerifiedAliasDocument extends _Document {
+  @override
+  String get fingerprint => 'a' * 64;
 }
 
 class _RecordingStore extends MemoryAnnotationStore {

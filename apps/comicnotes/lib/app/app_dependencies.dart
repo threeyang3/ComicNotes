@@ -1,4 +1,7 @@
 import '../features/discovery/comic_discovery.dart';
+import '../features/automation/agent_library_service.dart';
+import '../features/automation/agent_server.dart';
+import '../features/automation/agent_settings.dart';
 import '../features/discovery/bangumi_account.dart';
 import '../features/discovery/discovery_store.dart';
 import '../features/discovery/series_metadata.dart';
@@ -19,6 +22,8 @@ import '../features/library/series_link_icons.dart';
 import '../features/library/series_related_links_store.dart';
 import 'dart:ui' as ui;
 import 'dart:io';
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import '../features/sources/sources_controller.dart';
@@ -53,6 +58,8 @@ class AppDependencies {
     required this.nutstoreSync,
     required this.seriesRelatedLinks,
     required this.seriesLinkIcons,
+    required this.agentSettings,
+    required this.agentResourceLinks,
   });
 
   final RemotePreparationController preparations;
@@ -70,6 +77,8 @@ class AppDependencies {
   final NutstoreSyncController nutstoreSync;
   final SeriesRelatedLinksStore seriesRelatedLinks;
   final SeriesLinkIcons seriesLinkIcons;
+  final AgentSettings agentSettings;
+  final Stream<Uri> agentResourceLinks;
 }
 
 Future<AppDependencies> openAppDependencies() async {
@@ -190,7 +199,10 @@ Future<AppDependencies> openAppDependencies() async {
     accountActivity: accountActivity,
     accountsRestoring: () => accounts.restoring,
   )..recover();
-  final discoveryStore = DiscoveryStore(database);
+  final discoveryStore = DiscoveryStore(
+    database,
+    onOrganizationChanged: catalog.organizationDidChange,
+  );
   final bangumiAccount = BangumiAccount(
     credentials: const KeychainCredentialStore(),
   );
@@ -200,7 +212,10 @@ Future<AppDependencies> openAppDependencies() async {
     catalog: catalog,
     importer: importer,
     bangumiAccount: bangumiAccount,
-    wikipedia: WikipediaPublicationService(database),
+    wikipedia: WikipediaPublicationService(
+      database,
+      onOrganizationChanged: catalog.organizationDidChange,
+    ),
     metadata: BangumiMetadataProvider(
       discoveryStore,
       p.join(directory.path, 'metadata-covers'),
@@ -241,6 +256,43 @@ Future<AppDependencies> openAppDependencies() async {
   unawaited(accounts.restore());
   unawaited(bangumiAccount.restore());
   unawaited(readingProgressSync.restore());
+  final seriesRelatedLinks = SeriesRelatedLinksStore(
+    database,
+    onChanged: catalog.organizationDidChange,
+  );
+  final agentLinks = StreamController<Uri>.broadcast();
+  final agent = AgentLibraryService(
+    catalog: catalog,
+    database: database,
+    registry: sources,
+    accounts: accounts.accounts.records,
+    importer: importer,
+    preparations: preparations,
+    downloadQueue: downloadQueue,
+    links: seriesRelatedLinks,
+    syncConfigured: () => nutstoreSync.wasConfigured,
+    lastSyncSnapshotAt: () => nutstoreSync.lastPublishedSnapshotAt,
+    openResource: (uri) async {
+      if (!agentLinks.hasListener) {
+        throw const AgentToolException(
+          'ui_not_ready',
+          'Wait for the Manjian library window to open, then retry.',
+          statusCode: 503,
+        );
+      }
+      agentLinks.add(uri);
+    },
+  );
+  const credentials = KeychainCredentialStore();
+  final agentKey =
+      'comicnotes/agent/v1/${sha256.convert(utf8.encode(directory.path))}';
+  final agentSettings = AgentSettings(
+    handle: agent.call,
+    flag: File(p.join(directory.path, 'agent-enabled')),
+    readToken: () => credentials.readSecret(agentKey),
+    saveToken: (token) => credentials.writeSecret(agentKey, token),
+  );
+  unawaited(agentSettings.restore());
   return AppDependencies(
     preparations: preparations,
     accounts: accounts,
@@ -255,10 +307,12 @@ Future<AppDependencies> openAppDependencies() async {
     readingProgressSync: readingProgressSync,
     baiduImportUpload: baiduImportUpload,
     nutstoreSync: nutstoreSync,
-    seriesRelatedLinks: SeriesRelatedLinksStore(database),
+    seriesRelatedLinks: seriesRelatedLinks,
     seriesLinkIcons: SeriesLinkIcons(
       Directory(p.join(directory.path, 'series-link-icons')),
     ),
+    agentSettings: agentSettings,
+    agentResourceLinks: agentLinks.stream,
   );
 }
 

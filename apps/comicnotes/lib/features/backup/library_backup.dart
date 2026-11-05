@@ -18,7 +18,7 @@ class LibraryBackup {
   String get _request => p.join(_parent, '.manjian-restore-request.json');
   bool get hasPendingRestore => File(_request).existsSync();
   static const _format = 'manjian-library-backup';
-  static const _version = 1;
+  static const _version = 2;
   static const _databaseFile = 'comicnotes.sqlite';
   static final _sha256 = RegExp(r'^[a-f0-9]{64}$');
   static const _files = [
@@ -29,7 +29,12 @@ class LibraryBackup {
     NotePublicationStore.fileName,
     'sidebar-width.txt',
   ];
-  static const _folders = ['documents', 'offline', 'note-attachments'];
+  static const _v1Folders = ['documents', 'offline', 'note-attachments'];
+  static const _v2Folders = [
+    ..._v1Folders,
+    'organization-covers',
+    'metadata-covers',
+  ];
 
   Future<String> create(String destination) async {
     if (p.equals(p.normalize(destination), p.normalize(dataDirectory)) ||
@@ -67,13 +72,17 @@ class LibraryBackup {
         final sidecar = File('$targetPath$suffix');
         if (await sidecar.exists()) await sidecar.delete();
       }
-      for (final name in [..._files.skip(1), ..._folders]) {
+      for (final name in [
+        ..._files.skip(1),
+        ..._v2Folders.where((name) => name != 'metadata-covers'),
+      ]) {
         final path = p.join(dataDirectory, name);
         if (await FileSystemEntity.type(path, followLinks: false) !=
             FileSystemEntityType.notFound) {
           await _copy(path, p.join(stage.path, name));
         }
       }
+      await _copyReferencedMetadataCovers(targetPath, stage.path);
       final hashes = await _hashes(stage.path);
       await File(p.join(stage.path, 'backup.json')).writeAsString(
         jsonEncode({
@@ -97,6 +106,47 @@ class LibraryBackup {
     }
   }
 
+  Future<void> _copyReferencedMetadataCovers(
+    String snapshot,
+    String stage,
+  ) async {
+    final db = sqlite3.open(snapshot, mode: OpenMode.readOnly);
+    final paths = <String>{};
+    final cache = p.normalize(p.join(dataDirectory, 'metadata-covers'));
+    try {
+      final hasLocks = db
+          .select("SELECT 1 FROM sqlite_master WHERE name='series_field_locks'")
+          .isNotEmpty;
+      final rows = db.select("""
+        SELECT cover_uri FROM publications WHERE cover_uri IS NOT NULL
+        ${hasLocks ? """
+        UNION
+        SELECT s.cover_uri FROM series s JOIN series_field_locks f
+          ON f.series_id=s.id WHERE f.field='cover_uri' AND s.cover_uri IS NOT NULL
+        """ : ""}
+      """);
+      for (final row in rows) {
+        final uri = Uri.tryParse(row['cover_uri'] as String);
+        if (uri?.scheme != 'file' || uri!.host.isNotEmpty) continue;
+        final path = p.normalize(uri.toFilePath());
+        if (p.dirname(path) == cache) paths.add(path);
+      }
+    } finally {
+      db.dispose();
+    }
+    for (final path in paths) {
+      if (await FileSystemEntity.type(cache, followLinks: false) !=
+              FileSystemEntityType.directory ||
+          await FileSystemEntity.type(path, followLinks: false) !=
+              FileSystemEntityType.file) {
+        continue;
+      }
+      final target = p.join(stage, 'metadata-covers', p.basename(path));
+      await Directory(p.dirname(target)).create(recursive: true);
+      await _copy(path, target);
+    }
+  }
+
   Future<Map<String, dynamic>> inspect(String backup) async {
     final json = jsonDecode(
       await File(p.join(backup, 'backup.json')).readAsString(),
@@ -105,7 +155,8 @@ class LibraryBackup {
       throw const FormatException('无效的资料库备份格式');
     }
     final files = switch (json['version']) {
-      int version when version == _version => _readV1Files(json['files']),
+      int v when v == 1 => _readFiles(json['files'], _v1Folders),
+      int v when v == _version => _readFiles(json['files'], _v2Folders),
       _ => throw const FormatException('不支持的资料库备份版本'),
     };
     if (json['dataDirectory'] != p.normalize(p.absolute(dataDirectory))) {
@@ -129,7 +180,7 @@ class LibraryBackup {
     return {...json, 'files': files};
   }
 
-  static Map<String, String> _readV1Files(Object? value) {
+  static Map<String, String> _readFiles(Object? value, List<String> folders) {
     if (value is! Map<String, dynamic> || !value.containsKey(_databaseFile)) {
       throw const FormatException('无效的备份文件清单');
     }
@@ -141,7 +192,7 @@ class LibraryBackup {
           parts.contains('..') ||
           p.normalize(name) != name ||
           !(_files.contains(name) ||
-              (parts.length > 1 && _folders.contains(parts.first)))) {
+              (parts.length > 1 && folders.contains(parts.first)))) {
         throw FormatException('备份包含不支持的路径: $name');
       }
       final digest = entry.value;
@@ -169,7 +220,7 @@ class LibraryBackup {
       await _verifyHashes(stage.path, files);
       await _validateStagedSnapshot(stage.path);
       final request = {
-        'version': 1,
+        'version': 2,
         'id': id,
         'dataDirectory': dataDirectory,
         'files': files,
@@ -237,7 +288,8 @@ class LibraryBackup {
     }
     final files = switch (request['version']) {
       null when !request.containsKey('version') => null,
-      int version when version == 1 => _readV1Files(request['files']),
+      int v when v == 1 => _readFiles(request['files'], _v1Folders),
+      int v when v == 2 => _readFiles(request['files'], _v2Folders),
       _ => throw const FormatException('不支持的恢复请求版本'),
     };
     return (id: request['id'] as String, files: files);

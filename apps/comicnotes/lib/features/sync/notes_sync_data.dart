@@ -14,19 +14,29 @@ class NotesSyncManifest {
   NotesSyncManifest._(
     Iterable<NotesSyncRecord> records,
     Iterable<AnnotationId> deletions, {
+    Iterable<NotesSyncRecord> conflicts = const [],
     this.missingAttachments = 0,
   }) : records = List.unmodifiable(
          records.toList()
            ..sort((a, b) => a.note.id.value.compareTo(b.note.id.value)),
        ),
+       conflicts = List.unmodifiable(
+         conflicts.toList()..sort((a, b) => a.key.compareTo(b.key)),
+       ),
        deletions = Set.unmodifiable(deletions);
 
   final List<NotesSyncRecord> records;
+  final List<NotesSyncRecord> conflicts;
   final Set<AnnotationId> deletions;
   final int missingAttachments;
 
+  Iterable<NotesSyncRecord> get allVersions sync* {
+    yield* records;
+    yield* conflicts;
+  }
+
   Set<String> get assetDigests => {
-    for (final record in records)
+    for (final record in allVersions)
       if (record.asset case final asset?) asset.digest,
   };
 
@@ -34,21 +44,16 @@ class NotesSyncManifest {
 
   Map<String, Object?> toJson() => {
     'format': 'manjian-notes-sync',
-    'version': 1,
-    'records': [
-      for (final record in records)
-        {
-          'note': record.note.toJson(),
-          if (record.asset case final asset?) 'image': asset.toJson(),
-        },
-    ],
+    'version': 2,
+    'records': records.map((record) => record.toJson()).toList(),
+    'conflicts': conflicts.map((record) => record.toJson()).toList(),
     'deleted': deletions.map((id) => id.value).toList()..sort(),
   };
 
   factory NotesSyncManifest.decode(String text) =>
       NotesSyncManifest.fromJson(jsonDecode(text));
 
-  factory NotesSyncManifest.fromJson(Object? json) {
+  factory NotesSyncManifest.fromJson(Object? json, {int? expectedVersion}) {
     try {
       if (json
           case final Map<String, Object?> object &&
@@ -57,44 +62,35 @@ class NotesSyncManifest {
                 'version': final int version,
                 'records': final List<Object?> rawRecords,
                 'deleted': final List<Object?> rawDeleted,
-              } when version == 1 && object.length == 4) {
+              }
+          when (expectedVersion == null || version == expectedVersion) &&
+              ((version == 1 && object.length == 4) ||
+                  (version == 2 &&
+                      object.length == 5 &&
+                      object['conflicts'] is List<Object?>))) {
         final ids = <AnnotationId>{};
         final deletions = rawDeleted.map((id) => AnnotationId(_id(id))).toSet();
         final records = <NotesSyncRecord>[];
         for (final raw in rawRecords) {
-          final row = _object(raw, {'note', 'image'});
-          final value = _object(row['note'], _noteV1Fields);
-          if (value.length != _noteV1Fields.length) {
-            throw const FormatException('Incomplete v1 annotation');
-          }
-          _id(value['id']);
-          _id(value['documentId']);
-          _id(value['pageId']);
-          if (value['publicationId'] != null) _id(value['publicationId']);
-          final index = value['pageIndex'];
-          if (index != null && (index is! int || index < 0)) {
-            throw const FormatException('Invalid annotation page index');
-          }
-          _validateV1Annotation(value);
-          final note = Annotation.fromJson(value);
-          if (!note.style.strokeWidth.isFinite ||
-              !note.style.opacity.isFinite ||
-              !ids.add(note.id) ||
-              deletions.contains(note.id)) {
+          final record = NotesSyncRecord._fromJson(raw, version: version);
+          if (!ids.add(record.note.id) || deletions.contains(record.note.id)) {
             throw const FormatException('Invalid annotation');
           }
-          final image = row['image'];
-          if (image != null && note.kind == AnnotationKind.bookmark) {
-            throw const FormatException('Invalid bookmark attachment');
-          }
-          records.add(
-            NotesSyncRecord(
-              note,
-              image == null ? null : NotesSyncAsset._fromJson(image),
-            ),
-          );
+          records.add(record);
         }
-        return NotesSyncManifest._(records, deletions);
+        final variants = <String>{};
+        final conflicts = <NotesSyncRecord>[];
+        if (version == 2) {
+          for (final raw in object['conflicts'] as List<Object?>) {
+            final record = NotesSyncRecord._fromJson(raw, version: version);
+            if (!variants.add(record.key) ||
+                deletions.contains(record.note.id)) {
+              throw const FormatException('Invalid annotation conflict');
+            }
+            conflicts.add(record);
+          }
+        }
+        return NotesSyncManifest._(records, deletions, conflicts: conflicts);
       }
     } on FormatException {
       rethrow;
@@ -108,9 +104,60 @@ class NotesSyncManifest {
 }
 
 class NotesSyncRecord {
-  const NotesSyncRecord(this.note, this.asset);
-  final Annotation note;
+  const NotesSyncRecord(this.state, this.asset);
+
+  final AnnotationSyncState state;
   final NotesSyncAsset? asset;
+  Annotation get note => state.note;
+
+  String get key =>
+      sha256.convert(utf8.encode(jsonEncode(toJson()))).toString();
+
+  Map<String, Object?> toJson() => {
+    ...state.toJson(),
+    if (asset case final image?) 'image': image.toJson(),
+  };
+
+  factory NotesSyncRecord._fromJson(Object? raw, {required int version}) {
+    final row = _object(raw, {
+      'note',
+      'image',
+      if (version == 2) ...{'content', 'trash'},
+    });
+    final value = _object(row['note'], _noteV1Fields);
+    if (value.length != _noteV1Fields.length) {
+      throw const FormatException('Incomplete annotation');
+    }
+    _id(value['id']);
+    _id(value['documentId']);
+    _id(value['pageId']);
+    if (value['publicationId'] != null) _id(value['publicationId']);
+    final index = value['pageIndex'];
+    if (index != null && (index is! int || index < 0)) {
+      throw const FormatException('Invalid annotation page index');
+    }
+    _validateV1Annotation(value);
+    final note = Annotation.fromJson(value);
+    if (!note.style.strokeWidth.isFinite || !note.style.opacity.isFinite) {
+      throw const FormatException('Invalid annotation');
+    }
+    final image = row['image'];
+    if (image != null && note.kind == AnnotationKind.bookmark) {
+      throw const FormatException('Invalid bookmark attachment');
+    }
+    return NotesSyncRecord(
+      AnnotationSyncState(
+        note,
+        content: row.containsKey('content')
+            ? AnnotationSyncRevision.fromJson(row['content'])
+            : null,
+        trash: row.containsKey('trash')
+            ? AnnotationSyncRevision.fromJson(row['trash'])
+            : null,
+      ),
+      image == null ? null : NotesSyncAsset._fromJson(image),
+    );
+  }
 }
 
 class NotesSyncAsset {
@@ -192,26 +239,24 @@ class NotesSyncData {
     final earlier = <AnnotationId, List<NotesSyncRecord>>{};
     for (final manifest in previous) {
       published.addAll(manifest.assetDigests);
-      for (final record in manifest.records) {
+      for (final record in manifest.allVersions) {
         if (record.asset != null) {
           earlier.putIfAbsent(record.note.id, () => []).add(record);
         }
       }
     }
-    final count = store.count(
-      AnnotationQuery(deletion: AnnotationDeletion.all),
-    );
-    final notes = store.query(
-      AnnotationQuery(
-        deletion: AnnotationDeletion.all,
-        limit: count == 0 ? 1 : count,
-      ),
-    );
+    final notes = store.readAllForSync();
+    final variants = store
+        .conflictsForSync()
+        .values
+        .expand(_readVariants)
+        .toList();
     final records = <NotesSyncRecord>[];
     var missing = 0;
-    for (final note in notes) {
+    for (final state in notes) {
+      final note = state.note;
       if (note.kind == AnnotationKind.bookmark) {
-        records.add(NotesSyncRecord(note, null));
+        records.add(NotesSyncRecord(state, null));
         continue;
       }
       final image = await _readLocalAttachment(note);
@@ -223,14 +268,14 @@ class NotesSyncData {
         compatible?.sort(
           (a, b) => b.note.updatedAt.compareTo(a.note.updatedAt),
         );
-        records.add(NotesSyncRecord(note, compatible?.firstOrNull?.asset));
+        records.add(NotesSyncRecord(state, compatible?.firstOrNull?.asset));
         continue;
       }
       final digest = sha256.convert(image.bytes).toString();
       if (published.add(digest)) await uploadAsset(digest, image.bytes);
       records.add(
         NotesSyncRecord(
-          note,
+          state,
           NotesSyncAsset._(
             digest: digest,
             quality: image.quality,
@@ -240,10 +285,35 @@ class NotesSyncData {
         ),
       );
     }
+    final outgoingVariants = <String, NotesSyncRecord>{};
+    for (final variant in variants) {
+      final asset = variant.asset;
+      if (asset == null || published.contains(asset.digest)) {
+        outgoingVariants[variant.key] = variant;
+        continue;
+      }
+      // A conflict may have come from a previously selected sync directory.
+      // Carry its content forward, and only publish an image that exists here.
+      final image = await _readLocalAttachment(variant.note);
+      if (image != null &&
+          _isPng(image.bytes) &&
+          sha256.convert(image.bytes).toString() == asset.digest) {
+        await uploadAsset(asset.digest, image.bytes);
+        published.add(asset.digest);
+        outgoingVariants[variant.key] = variant;
+      } else {
+        missing++;
+        final withoutAsset = NotesSyncRecord(variant.state, null);
+        outgoingVariants[withoutAsset.key] = withoutAsset;
+      }
+    }
     final deletions = store.permanentDeletions();
     return NotesSyncManifest._(
       records.where((record) => !deletions.contains(record.note.id)),
       deletions,
+      conflicts: outgoingVariants.values.where(
+        (record) => !deletions.contains(record.note.id),
+      ),
       missingAttachments: missing,
     );
   }
@@ -257,9 +327,13 @@ class NotesSyncData {
     final deletions = <AnnotationId>{};
     for (final manifest in snapshots) {
       deletions.addAll(manifest.deletions);
-      for (final record in manifest.records) {
+      for (final record in manifest.allVersions) {
         byId.putIfAbsent(record.note.id, () => []).add(record);
       }
+    }
+
+    for (final entry in store.conflictsForSync().entries) {
+      byId.putIfAbsent(entry.key, () => []).addAll(_readVariants(entry.value));
     }
 
     var changed = store.mergePermanentDeletions(deletions);
@@ -269,97 +343,199 @@ class NotesSyncData {
     final permanent = store.permanentDeletions();
     for (final item in byId.entries) {
       if (permanent.contains(item.key)) continue;
-      final candidates = item.value
-        ..sort((a, b) => b.note.updatedAt.compareTo(a.note.updatedAt));
-      final incoming = candidates.first.note;
-      final current = store.noteForSync(incoming.id);
-      if (candidates.any(
-            (candidate) =>
-                !_sameAnchor(candidate.note, incoming) ||
-                (candidate.note.updatedAt.isAtSameMomentAs(
-                      incoming.updatedAt,
-                    ) &&
-                    !_sameNote(candidate.note, incoming)),
-          ) ||
-          (current != null &&
-              (!_sameAnchor(current, incoming) ||
-                  (current.updatedAt.isAtSameMomentAs(incoming.updatedAt) &&
-                      !_sameNote(current, incoming))))) {
-        conflicts++;
+      final id = item.key;
+      final current = store.readForSync(id);
+      final previousConflict = store.conflictForSync(id);
+      final versions = _variants(item.value, current);
+      final fork = _NoteFork(versions);
+      if (fork.conflicts) {
+        final retained = store.saveSyncConflict(
+          id,
+          jsonEncode(
+            fork.retainedVersions.map((record) => record.toJson()).toList(),
+          ),
+        );
+        if (retained) conflicts++;
         continue;
       }
-
-      final update =
-          current == null || incoming.updatedAt.isAfter(current.updatedAt);
-      final selected = update ? _keepKnownSource(incoming, current) : current;
-      final asset = candidates
-          .map((candidate) => candidate.asset)
-          .nonNulls
-          .firstOrNull;
-      var installed = false;
-      if (asset != null) {
-        final saved = await _readLocalAttachment(selected);
-        if (saved == null) {
-          final bytes = await fetchAsset(asset.digest);
-          if (bytes == null ||
-              !_isPng(bytes) ||
-              sha256.convert(bytes).toString() != asset.digest) {
-            pendingAttachments++;
-            continue;
-          }
-          try {
-            installed = await attachments.restoreExact(
-              selected,
-              asset.image(bytes),
-            );
-          } on FormatException {
-            pendingAttachments++;
-            continue;
-          } on StateError {
-            // A different existing image or damaged attachment needs user
-            // attention. Keep it and its note intact.
-            conflicts++;
-            continue;
-          }
-        } else if (update &&
-            sha256.convert(saved.bytes).toString() != asset.digest) {
-          conflicts++;
-          continue;
-        }
-      } else if (selected.kind != AnnotationKind.bookmark &&
-          await _readLocalAttachment(selected) == null) {
-        pendingAttachments++;
-      }
-
-      try {
-        if (update && !store.saveFromSync(selected, expected: current)) {
-          conflicts++;
-          if (installed) await _discardIfUnused(selected, asset!.digest);
-          continue;
-        }
-        if (installed && !update) {
-          final local = store.noteForSync(selected.id);
-          if (local == null || !_sameAnchor(local, selected)) {
-            await attachments.discardNew(
-              selected,
-              expectedSha256: asset!.digest,
-            );
-            continue;
-          }
-        }
-      } catch (_) {
-        if (installed) await _discardIfUnused(selected, asset!.digest);
-        rethrow;
-      }
-      if (update || installed) {
+      final selected = fork.select(current: current);
+      final result = await _apply(
+        selected,
+        asset: fork.assetFor(selected.note),
+        current: current,
+        previousConflict: previousConflict,
+        fetchAsset: fetchAsset,
+      );
+      if (result.changed) {
         changed++;
         onCommittedChange?.call();
       }
+      if (result.conflict) conflicts++;
+      if (result.pendingAttachment) pendingAttachments++;
     }
     return NotesSyncMergeResult(
       changed: changed,
       conflicts: conflicts,
       pendingAttachments: pendingAttachments,
+    );
+  }
+
+  List<NotesSyncConflict> get conflicts => [
+    for (final entry in store.conflictsForSync().entries)
+      ?_conflictFor(entry.key, entry.value),
+  ];
+
+  NotesSyncConflict? _conflictFor(AnnotationId id, String stored) {
+    final current = store.readForSync(id);
+    final fork = _NoteFork(_variants(_readVariants(stored), current));
+    return fork.conflicts
+        ? NotesSyncConflict(
+            id: id,
+            local: current?.note,
+            versions: fork.retainedVersions,
+            contentVersions: fork.contentChoices,
+            trashVersions: fork.trashChoices,
+            anchorConflict: fork.anchorConflict,
+            contentConflict: fork.contentConflict,
+            trashConflict: fork.trashConflict,
+          )
+        : null;
+  }
+
+  /// Resolve only the conflicting domains. All observed versions become
+  /// ancestors of the chosen one so an unchanged offline snapshot cannot
+  /// reopen the same conflict. The compare-and-save also covers downloads.
+  Future<void> resolveConflict(
+    AnnotationId id, {
+    String? contentSelection,
+    String? trashSelection,
+    required Future<Uint8List?> Function(String sha256) fetchAsset,
+  }) async {
+    final previousConflict = store.conflictForSync(id);
+    if (previousConflict == null) throw StateError('冲突已处理，请重新查看');
+    final current = store.readForSync(id);
+    final fork = _NoteFork(_variants(_readVariants(previousConflict), current));
+    if (!fork.conflicts) throw StateError('冲突已处理，请重新查看');
+    if (fork.anchorConflict) throw StateError('笔记出处不一致，无法直接替换');
+    final chosenContent = _choose(
+      fork.content,
+      contentSelection,
+      fork.contentConflict,
+    );
+    final chosenTrash = _choose(fork.trash, trashSelection, fork.trashConflict);
+    final selected = fork.select(
+      current: current,
+      chosenContent: chosenContent,
+      chosenTrash: chosenTrash,
+    );
+    final result = await _apply(
+      selected,
+      asset: chosenContent?.asset ?? fork.assetFor(selected.note),
+      current: current,
+      previousConflict: previousConflict,
+      fetchAsset: fetchAsset,
+      notify: true,
+    );
+    if (result.pendingAttachment && !result.changed) {
+      throw StateError('图片暂不可用，请同步后重试');
+    }
+    if (result.conflict) throw StateError('本机笔记或图片已变更，请重新查看');
+  }
+
+  static NotesSyncRecord? _choose(
+    List<NotesSyncRecord> versions,
+    String? selection,
+    bool conflict,
+  ) {
+    if (!conflict) return null;
+    final version = versions
+        .where((version) => version.key == selection)
+        .firstOrNull;
+    if (version == null) throw StateError('笔记版本已变更，请重新查看');
+    return version;
+  }
+
+  Future<({bool changed, bool conflict, bool pendingAttachment})> _apply(
+    AnnotationSyncState selected, {
+    required NotesSyncAsset? asset,
+    required AnnotationSyncState? current,
+    required String? previousConflict,
+    required Future<Uint8List?> Function(String sha256) fetchAsset,
+    bool notify = false,
+  }) async {
+    final note = selected.note;
+    final update =
+        previousConflict != null ||
+        jsonEncode(selected.toJson()) != jsonEncode(current?.toJson());
+    final statusOnly =
+        current != null &&
+        current.contentRevision.head == selected.contentRevision.head &&
+        _sameAnchor(current.note, note);
+    const conflict = (changed: false, conflict: true, pendingAttachment: false);
+    const pending = (changed: false, conflict: false, pendingAttachment: true);
+    var installed = false;
+    var pendingAttachment = false;
+    // Explicitly resolving a trash fork never touches an existing note's image.
+    final checkAttachment = !statusOnly || !notify;
+    if (checkAttachment && asset != null) {
+      final saved = await _readLocalAttachment(note);
+      if (saved == null) {
+        final bytes = await fetchAsset(asset.digest);
+        if (bytes == null ||
+            !_isPng(bytes) ||
+            sha256.convert(bytes).toString() != asset.digest) {
+          if (!statusOnly) return pending;
+          pendingAttachment = true;
+        } else {
+          try {
+            installed = await attachments.restoreExact(
+              note,
+              asset.image(bytes),
+            );
+          } on FormatException {
+            if (!statusOnly) return pending;
+            pendingAttachment = true;
+          } on StateError {
+            // A different existing image or damaged attachment needs attention.
+            return conflict;
+          }
+        }
+      } else if (update &&
+          sha256.convert(saved.bytes).toString() != asset.digest) {
+        return conflict;
+      }
+    } else if (checkAttachment &&
+        note.kind != AnnotationKind.bookmark &&
+        await _readLocalAttachment(note) == null) {
+      pendingAttachment = true;
+    }
+
+    try {
+      if (update &&
+          !store.saveFromSync(
+            selected,
+            expected: current,
+            expectedConflict: previousConflict,
+            notify: notify,
+          )) {
+        if (installed) await _discardIfUnused(note, asset!.digest);
+        return conflict;
+      }
+      if (installed && !update) {
+        final local = store.noteForSync(note.id);
+        if (local == null || !_sameAnchor(local, note)) {
+          await attachments.discardNew(note, expectedSha256: asset!.digest);
+          return conflict;
+        }
+      }
+    } catch (_) {
+      if (installed) await _discardIfUnused(note, asset!.digest);
+      rethrow;
+    }
+    return (
+      changed: update || installed,
+      conflict: false,
+      pendingAttachment: pendingAttachment,
     );
   }
 
@@ -486,19 +662,201 @@ bool _sameAnchor(Annotation a, Annotation b) =>
         b.source?.fingerprint == null ||
         a.source?.fingerprint == b.source?.fingerprint);
 
-bool _sameNote(Annotation a, Annotation b) {
-  final first = a.toJson(), second = b.toJson();
-  // Optional display provenance may have been enriched from the local
-  // library without changing the user's annotation or its edit timestamp.
-  if (a.source == null || b.source == null) {
-    first.remove('source');
-    second.remove('source');
-  }
-  return jsonEncode(first) == jsonEncode(second);
+class NotesSyncConflict {
+  const NotesSyncConflict({
+    required this.id,
+    required this.local,
+    required this.versions,
+    required this.contentVersions,
+    required this.trashVersions,
+    required this.anchorConflict,
+    required this.contentConflict,
+    required this.trashConflict,
+  });
+
+  final AnnotationId id;
+  final Annotation? local;
+  final List<NotesSyncRecord> versions, contentVersions, trashVersions;
+  final bool anchorConflict, contentConflict, trashConflict;
 }
 
-Annotation _keepKnownSource(Annotation incoming, Annotation? current) {
-  final known = current?.source;
-  if (incoming.source != null || known == null) return incoming;
-  return Annotation.fromJson({...incoming.toJson(), 'source': known.toJson()});
+List<NotesSyncRecord> _readVariants(String stored) =>
+    (jsonDecode(stored) as List<Object?>)
+        .map((row) => NotesSyncRecord._fromJson(row, version: 2))
+        .toList();
+
+List<NotesSyncRecord> _variants(
+  Iterable<NotesSyncRecord> records,
+  AnnotationSyncState? current,
+) {
+  final withImages = {
+    for (final record in records)
+      if (record.asset != null) jsonEncode(record.state.toJson()),
+  };
+  final versions = <String, NotesSyncRecord>{
+    for (final record in records)
+      if (record.asset != null ||
+          !withImages.contains(jsonEncode(record.state.toJson())))
+        record.key: record,
+  };
+  if (current != null) {
+    final local = NotesSyncRecord(current, null);
+    final same = records.any(
+      (record) =>
+          jsonEncode(record.state.toJson()) == jsonEncode(current.toJson()),
+    );
+    if (!same) versions[local.key] = local;
+  }
+  return versions.values.toList()..sort((a, b) {
+    final order = b.note.updatedAt.compareTo(a.note.updatedAt);
+    return order == 0 ? a.key.compareTo(b.key) : order;
+  });
+}
+
+class _NoteFork {
+  _NoteFork(this.versions)
+    : anchorConflict = _anchorConflict(versions),
+      content = _frontier(versions, trash: false),
+      trash = _frontier(versions, trash: true);
+
+  final List<NotesSyncRecord> versions, content, trash;
+  final bool anchorConflict;
+
+  late final contentChoices = _distinctVersions(
+    content,
+    (note) => jsonEncode(
+      AnnotationSyncState.contentSnapshot(note, includeTimestamp: false),
+    ),
+  );
+
+  late final trashChoices = _distinctVersions(
+    trash,
+    AnnotationSyncState.trashSnapshot,
+  );
+
+  bool get contentConflict => contentChoices.length > 1;
+  bool get trashConflict => trashChoices.length > 1;
+
+  bool get conflicts => anchorConflict || contentConflict || trashConflict;
+
+  List<NotesSyncRecord> get retainedVersions =>
+      anchorConflict ? versions : {...content, ...trash}.toList()
+        ..sort((a, b) => a.key.compareTo(b.key));
+
+  NotesSyncAsset? assetFor(Annotation note) => versions
+      .where((version) => _sameAnchor(note, version.note))
+      .map((version) => version.asset)
+      .nonNulls
+      .firstOrNull;
+
+  AnnotationSyncState select({
+    required AnnotationSyncState? current,
+    NotesSyncRecord? chosenContent,
+    NotesSyncRecord? chosenTrash,
+  }) {
+    final body = (chosenContent ?? content.first).state;
+    final status = (chosenTrash ?? trash.first).state;
+    final knownSource =
+        current?.note.source ??
+        versions.map((record) => record.note.source).nonNulls.firstOrNull;
+    final note = Annotation.fromJson({
+      ...(current?.note ?? body.note).toJson(),
+      ...AnnotationSyncState.contentSnapshot(body.note),
+      'deletedAt': AnnotationSyncState.trashSnapshot(status.note),
+      'source': knownSource?.toJson(),
+    });
+    return AnnotationSyncState(
+      note,
+      content: _selectRevision(
+        content.map((version) => version.state.contentRevision),
+        currentRevision: body.content,
+        choice: chosenContent == null
+            ? null
+            : AnnotationSyncState.contentSnapshot(body.note),
+      ),
+      trash: _selectRevision(
+        trash.map((version) => version.state.trashRevision),
+        currentRevision: status.trash,
+        choice: chosenTrash == null
+            ? null
+            : ['trash', AnnotationSyncState.trashSnapshot(status.note)],
+      ),
+    );
+  }
+
+  static AnnotationSyncRevision? _selectRevision(
+    Iterable<AnnotationSyncRevision> revisions, {
+    required AnnotationSyncRevision? currentRevision,
+    required Object? choice,
+  }) =>
+      revisions.map((revision) => revision.head).toSet().length > 1 ||
+          choice != null
+      ? AnnotationSyncRevision.join(revisions, choice: choice)
+      : currentRevision;
+
+  static List<NotesSyncRecord> _frontier(
+    List<NotesSyncRecord> versions, {
+    required bool trash,
+  }) {
+    final revisions = {
+      for (final version in versions)
+        version: trash
+            ? version.state.trashRevision
+            : version.state.contentRevision,
+    };
+    final result = <NotesSyncRecord>[];
+    for (final candidate in versions) {
+      final revision = revisions[candidate]!;
+      final dominated = versions.any((other) {
+        if (other == candidate) return false;
+        final head = revisions[other]!;
+        if (head.ancestors.contains(revision.head) &&
+            !revision.ancestors.contains(head.head)) {
+          return true;
+        }
+        // The published V1 protocol only had an edit timestamp. Preserve
+        // that ordering when both versions lack recorded ancestry. If a
+        // revised head has evidence of a branch, wall time cannot win.
+        final legacyContent =
+            candidate.state.content == null && other.state.content == null;
+        return legacyContent &&
+            (!trash ||
+                (candidate.state.trash == null && other.state.trash == null)) &&
+            other.note.updatedAt.isAfter(candidate.note.updatedAt);
+      });
+      if (!dominated) result.add(candidate);
+    }
+    final seen = <(String, String?)>{};
+    return [
+      for (final version in result.isEmpty ? versions : result)
+        if (seen.add((
+          revisions[version]!.head,
+          trash
+              ? AnnotationSyncState.trashSnapshot(version.note)
+              : jsonEncode(AnnotationSyncState.contentSnapshot(version.note)),
+        )))
+          version,
+    ];
+  }
+
+  static List<NotesSyncRecord> _distinctVersions(
+    List<NotesSyncRecord> candidates,
+    String? Function(Annotation) value,
+  ) {
+    final seen = <String?>{};
+    return [
+      for (final record in candidates)
+        if (seen.add(value(record.note))) record,
+    ];
+  }
+
+  static bool _anchorConflict(List<NotesSyncRecord> versions) {
+    final anchor = versions
+        .firstWhere(
+          (record) => record.note.source?.fingerprint != null,
+          orElse: () => versions.first,
+        )
+        .note;
+    return versions.any((version) => !_sameAnchor(version.note, anchor));
+  }
 }

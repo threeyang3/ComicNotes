@@ -18,7 +18,7 @@ class ComicRoot {
 }
 
 class DiscoveryStore {
-  DiscoveryStore(this.db) {
+  DiscoveryStore(this.db, {this.onOrganizationChanged}) {
     db.execute(
       "UPDATE comic_roots SET status='扫描中断 · 请重新扫描' WHERE status='正在扫描'",
     );
@@ -40,6 +40,7 @@ class DiscoveryStore {
     }
   }
   final Database db;
+  final void Function()? onOrganizationChanged;
   List<ComicRoot> get roots => [
     for (final r in db.select('SELECT * FROM comic_roots ORDER BY name'))
       ComicRoot(
@@ -181,54 +182,70 @@ class DiscoveryStore {
       series,
     ]).firstOrNull;
     if (row == null) return;
-    final old = metadata(series);
-    final locks = db
-        .select('SELECT field FROM series_field_locks WHERE series_id=?', [
-          series,
-        ])
-        .map((r) => r['field'])
-        .toSet();
-    final fields = {
-      'author': data['author'],
-      'description': data['summary'],
-      'original_title': data['name'],
-      'cover_uri': data['coverLocal'],
-    };
-    final applied = <String, dynamic>{
-      ...?old?['applied'] as Map<String, dynamic>?,
-    };
-    for (final entry in fields.entries) {
-      if (entry.value == null ||
-          entry.value == '' ||
-          locks.contains(entry.key)) {
-        continue;
+    db.execute('SAVEPOINT adopt_series_metadata');
+    try {
+      final old = metadata(series);
+      final locks = db
+          .select('SELECT field FROM series_field_locks WHERE series_id=?', [
+            series,
+          ])
+          .map((r) => r['field'])
+          .toSet();
+      final fields = {
+        'author': data['author'],
+        'description': data['summary'],
+        'original_title': data['name'],
+        'cover_uri': data['coverLocal'],
+      };
+      final applied = <String, dynamic>{
+        ...?old?['applied'] as Map<String, dynamic>?,
+      };
+      for (final entry in fields.entries) {
+        if (entry.value == null ||
+            entry.value == '' ||
+            locks.contains(entry.key)) {
+          continue;
+        }
+        if (entry.key == 'cover_uri' &&
+            !freshSeries &&
+            applied[entry.key] == null) {
+          continue;
+        }
+        if (row[entry.key] == null ||
+            row[entry.key] == '' ||
+            (applied.containsKey(entry.key) &&
+                row[entry.key] == applied[entry.key])) {
+          db.execute('UPDATE series SET ${entry.key}=? WHERE id=?', [
+            entry.value,
+            series,
+          ]);
+          applied[entry.key] = entry.value;
+        }
       }
-      if (entry.key == 'cover_uri' &&
-          !freshSeries &&
-          applied[entry.key] == null) {
-        continue;
-      }
-      if (row[entry.key] == null ||
-          row[entry.key] == '' ||
-          (applied.containsKey(entry.key) &&
-              row[entry.key] == applied[entry.key])) {
-        db.execute('UPDATE series SET ${entry.key}=? WHERE id=?', [
-          entry.value,
+      for (final alias in (data['aliases'] as List? ?? [])) {
+        db.execute('INSERT OR IGNORE INTO series_aliases VALUES (?,?)', [
           series,
+          alias,
         ]);
-        applied[entry.key] = entry.value;
       }
-    }
-    for (final alias in (data['aliases'] as List? ?? [])) {
-      db.execute('INSERT OR IGNORE INTO series_aliases VALUES (?,?)', [
+      db.execute('INSERT OR REPLACE INTO series_metadata VALUES (?,?,?)', [
         series,
-        alias,
+        jsonEncode({...data, 'applied': applied}),
+        DateTime.now().toUtc().toIso8601String(),
       ]);
+      db.execute('RELEASE adopt_series_metadata');
+    } catch (_) {
+      db.execute('ROLLBACK TO adopt_series_metadata');
+      db.execute('RELEASE adopt_series_metadata');
+      rethrow;
     }
-    db.execute('INSERT OR REPLACE INTO series_metadata VALUES (?,?,?)', [
-      series,
-      jsonEncode({...data, 'applied': applied}),
-      DateTime.now().toUtc().toIso8601String(),
-    ]);
+    onOrganizationChanged?.call();
+  }
+
+  /// Unlinks adopted Bangumi data. The user's bibliographic overrides and
+  /// field locks continue to belong to the series.
+  void removeMetadata(String series) {
+    db.execute('DELETE FROM series_metadata WHERE series_id=?', [series]);
+    if (db.updatedRows > 0) onOrganizationChanged?.call();
   }
 }

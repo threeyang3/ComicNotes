@@ -1,6 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:comicnotes/features/discovery/discovery_store.dart';
+import 'package:comicnotes/features/discovery/wikipedia_publication.dart';
+import 'package:comicnotes/features/discovery/wikipedia_publication_client.dart';
+import 'package:comicnotes/features/discovery/wikipedia_publication_service.dart';
+import 'package:comicnotes/features/library/series_related_links_store.dart';
 import 'package:comicnotes/features/library/local_import_removal.dart';
 import 'package:comicnotes/features/notes/note_attachments.dart';
 import 'package:comicnotes/features/notes/note_export_service.dart';
@@ -164,6 +169,351 @@ void main() {
       expect(receiver.message, contains('同步已暂停'));
       expect(utf8.decode(dav.files[ownPath]!), future);
       expect(dav.moves, moves);
+    },
+  );
+
+  test(
+    'V2 propagates organization edits, cover bytes, and durable removals',
+    () async {
+      final temp = await Directory.systemTemp.createTemp(
+        'nutstore-organization-',
+      );
+      addTearDown(() => temp.delete(recursive: true));
+      final dav = await _DavFixture.start();
+      final a = _device(temp, dav.endpoint, 'catalog-a');
+      final b = _device(temp, dav.endpoint, 'catalog-b');
+      final dbA = (a.accounts as SqliteSourceAccountStore).database;
+      final dbB = (b.accounts as SqliteSourceAccountStore).database;
+      final linksA = SeriesRelatedLinksStore(
+        dbA,
+        onChanged: a.catalog.organizationDidChange,
+      );
+      final linksB = SeriesRelatedLinksStore(dbB);
+      final discoveryA = DiscoveryStore(
+        dbA,
+        onOrganizationChanged: a.catalog.organizationDidChange,
+      );
+      final discoveryB = DiscoveryStore(dbB);
+      final publicationA = WikipediaPublicationService(dbA);
+      final publicationB = WikipediaPublicationService(dbB);
+      final now = DateTime.utc(2026, 11, 5);
+      final series = Series(
+        id: _series,
+        title: 'Original',
+        createdAt: now,
+        updatedAt: now,
+      );
+      a.catalog.add(
+        LibraryEntry(
+          series: series,
+          publication: Publication(
+            id: _publication,
+            seriesId: _series,
+            title: 'Volume 1',
+            number: 1,
+          ),
+          document: Document(
+            id: _document,
+            format: DocumentFormat.cbz,
+            pageCount: 2,
+            fingerprint: 'a' * 64,
+          ),
+        ),
+      );
+      await a.chooseFolder(const SourceId('catalog-a'), _target);
+      await b.chooseFolder(const SourceId('catalog-b'), _target);
+      expect(b.catalog.entries.single.series.title, 'Original');
+
+      final cachedCover = await Directory(
+        '${temp.path}/catalog-a/metadata-covers',
+      ).create();
+      final cover = File('${cachedCover.path}/chosen.png');
+      final pixels = image.encodePng(image.Image(width: 5, height: 7));
+      await cover.writeAsBytes(pixels);
+
+      a.catalog.saveSeries(
+        Series(
+          id: _series,
+          title: 'Revised title',
+          author: 'Revised author',
+          originalTitle: '原題',
+          sortTitle: 'Title, Revised',
+          coverUri: cover.uri,
+          createdAt: series.createdAt,
+        ),
+      );
+      dbA.execute(
+        "UPDATE publications SET number=8, release_date=?, cover_uri=? WHERE id=?",
+        [now.toIso8601String(), cover.uri.toString(), _publication.value],
+      );
+      a.catalog.saveDocumentEdition(_document, 'Deluxe');
+      const shelf = ShelfId('shared-shelf');
+      a.catalog.saveShelf(
+        Shelf(id: shelf, title: 'Reading', sortOrder: 4),
+        initialSeries: _series,
+      );
+      a.catalog.setDocumentOnShelf(shelf, _document, true);
+      a.catalog.setShelfExclusion(shelf, _document, true);
+      a.catalog.setWantToRead(_series, true);
+      final link = linksA.add(
+        _series,
+        url: 'https://example.com/book?edition=2#volume8',
+        label: 'Deluxe source',
+      );
+      discoveryA.applyMetadata(_series.value, {
+        'id': 123,
+        'name': 'Source',
+        'author': 'Automated author',
+        'tags': ['Adventure'],
+      });
+      final moegirl = Uri.parse('https://zh.moegirl.org.cn/漫画');
+      publicationA.setMoegirlLink(_series.value, moegirl);
+      final range = WikipediaPublicationRange(
+        section: ['出版書籍'],
+        headers: ['日本', '發售日期'],
+        records: [
+          const WikipediaVolumeRecord(
+            volume: 1,
+            status: WikipediaVolumeStatus.released,
+            date: '2026-01-01',
+          ),
+        ],
+        anchor: '出版書籍',
+      );
+      publicationA.save(
+        _series.value,
+        WikipediaPublicationPreview(
+          page: const WikipediaPageIdentity(pageId: 81, title: '漫画'),
+          revision: 312,
+          fetchedAt: now,
+          result: WikipediaPublicationParse(ranges: [range], reasons: []),
+        ),
+        range: range,
+        userLabel: '普通版',
+      );
+      await a.syncNow();
+      await b.syncNow();
+
+      var mirrored = b.catalog.entries.single;
+      expect(b.message, isNull);
+      expect(mirrored.series.title, 'Revised title');
+      expect(mirrored.series.author, 'Revised author');
+      expect(mirrored.series.originalTitle, '原題');
+      expect(mirrored.series.sortTitle, 'Title, Revised');
+      expect(mirrored.publication.number, 8);
+      expect(mirrored.publication.releaseDate, now);
+      expect(mirrored.edition, 'Deluxe');
+      expect(mirrored.editionIsManual, isTrue);
+      expect(b.catalog.shelves.single.sortOrder, 4);
+      expect(b.catalog.seriesOnShelf(shelf).single.id, _series);
+      expect(b.catalog.documentsOnShelf(shelf), {_document});
+      expect(b.catalog.excludedFromShelf(shelf), {_document});
+      expect(b.catalog.wantToReadSeriesIds, {_series});
+      expect(linksB.linksFor(_series).single.url, link.url);
+      expect(discoveryB.metadata(_series.value)?['tags'], ['Adventure']);
+      expect(publicationB.moegirlLink(_series.value), moegirl);
+      final reference = publicationB.reference(_series.value)!;
+      expect(reference.page.pageId, 81);
+      expect(reference.revision, 312);
+      expect(reference.range?.records.single.date, '2026-01-01');
+      expect(reference.userLabel, '普通版');
+      expect(mirrored.replica, isNull);
+      expect(mirrored.series.coverUri?.toString(), isNot(cover.uri.toString()));
+      expect(
+        await File.fromUri(mirrored.series.coverUri!).readAsBytes(),
+        pixels,
+      );
+      expect(
+        await File.fromUri(mirrored.publication.coverUri!).readAsBytes(),
+        pixels,
+      );
+      expect(
+        dav.files.values.any(
+          (bytes) =>
+              utf8.decode(bytes, allowMalformed: true).contains(cover.path),
+        ),
+        isFalse,
+      );
+
+      final stale = _device(temp, dav.endpoint, 'catalog-stale');
+      await stale.chooseFolder(const SourceId('catalog-stale'), _target);
+      final aBook = a.catalog.entries.single;
+      final bBook = b.catalog.entries.single;
+      a.catalog.saveSeries(
+        Series(
+          id: _series,
+          title: 'A title',
+          author: aBook.series.author,
+          originalTitle: aBook.series.originalTitle,
+          sortTitle: aBook.series.sortTitle,
+          coverUri: aBook.series.coverUri,
+          createdAt: aBook.series.createdAt,
+        ),
+      );
+      b.catalog.saveSeries(
+        Series(
+          id: _series,
+          title: bBook.series.title,
+          author: null,
+          originalTitle: bBook.series.originalTitle,
+          sortTitle: bBook.series.sortTitle,
+          coverUri: bBook.series.coverUri,
+          createdAt: bBook.series.createdAt,
+        ),
+      );
+      b.catalog.setWantToRead(_series, false);
+      b.catalog.setDocumentOnShelf(shelf, _document, false);
+      b.catalog.setShelfExclusion(shelf, _document, false);
+      linksB.remove(_series, link.id);
+      discoveryB.removeMetadata(_series.value);
+      publicationB.remove(_series.value);
+      publicationB.setMoegirlLink(_series.value, null);
+      b.catalog.saveDocumentEdition(_document, null);
+      await a.syncNow();
+      await b.syncNow();
+      await a.syncNow();
+      mirrored = a.catalog.entries.single;
+      expect(a.organizationConflicts, isEmpty);
+      expect(mirrored.series.title, 'A title');
+      expect(mirrored.series.author, isNull);
+      expect(mirrored.edition, isNull);
+      expect(mirrored.editionIsManual, isTrue);
+      expect(a.catalog.wantToReadSeriesIds, isEmpty);
+      expect(a.catalog.documentsOnShelf(shelf), isEmpty);
+      expect(a.catalog.excludedFromShelf(shelf), isEmpty);
+      expect(linksA.linksFor(_series), isEmpty);
+      expect(discoveryA.metadata(_series.value), isNull);
+      expect(publicationA.moegirlLink(_series.value), isNull);
+      expect(publicationA.reference(_series.value), isNull);
+      discoveryA.applyMetadata(_series.value, {
+        'id': 123,
+        'author': 'automatic',
+      });
+      expect(a.catalog.entries.single.series.author, isNull);
+
+      // Both writers observed the same base before editing the same field.
+      a.catalog.saveShelf(Shelf(id: shelf, title: 'Shelf A', sortOrder: 4));
+      b.catalog.saveShelf(Shelf(id: shelf, title: 'Shelf B', sortOrder: 4));
+      await a.syncNow();
+      await b.syncNow();
+      final conflict = b.organizationConflicts.singleWhere(
+        (row) => row.table == 'shelves' && row.field == 'title',
+      );
+      expect(conflict.values, unorderedEquals(['Shelf A', 'Shelf B']));
+      b.resolveOrganizationConflict(
+        conflict,
+        conflict.values.indexOf('Shelf A'),
+      );
+      await b.syncNow();
+      await a.syncNow();
+      expect(a.organizationConflicts, isEmpty);
+      expect(a.catalog.shelves.single.title, 'Shelf A');
+
+      a.catalog.deleteShelf(shelf);
+      await a.syncNow();
+      await b.syncNow();
+      await stale.syncNow();
+      expect(a.catalog.entries.single.document.id, _document);
+      expect(b.catalog.shelves, isEmpty);
+      expect(stale.catalog.shelves, isEmpty);
+    },
+  );
+
+  test(
+    'V2 binds pending Baidu files only under the receiving account',
+    () async {
+      final temp = await Directory.systemTemp.createTemp(
+        'nutstore-baidu-binding-',
+      );
+      addTearDown(() => temp.delete(recursive: true));
+      final dav = await _DavFixture.start();
+      final a = _device(temp, dav.endpoint, 'portable-a');
+      final b = _device(temp, dav.endpoint, 'portable-b');
+      const origin = SourceId('authorized-on-a');
+      final locator = SourceLocator('file:9223372036854775806');
+      final now = DateTime.utc(2026, 11, 5);
+      final revision = 'a' * 32;
+      void saveAccount(
+        NutstoreSyncController device,
+        SourceId id,
+        String identity,
+      ) {
+        device.accounts.save(
+          SourceAccount(
+            id: id,
+            provider: 'baidu',
+            accountId: identity,
+            authProfileId: 'development:fixture',
+            displayName: 'Fixture Baidu',
+            credentialRef: 'local/keychain/${id.value}',
+            lifecycle: SourceLifecycle.configured,
+            enabled: true,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+      }
+
+      void authorize(NutstoreSyncController device, SourceId id) {
+        final source = BaiduNetdiskStorageSource(
+          id: id,
+          credentials: StaticBaiduCredentialProvider('synthetic-only'),
+        );
+        addTearDown(source.dispose);
+        device.registry.register(source);
+      }
+
+      saveAccount(a, origin, '12345');
+      authorize(a, origin);
+      a.catalog.importRemote(
+        RemoteImport(
+          document: Document(
+            id: _document,
+            format: DocumentFormat.cbz,
+            pageCount: 0,
+            expectedRemoteRevision: revision,
+            expectedRemoteSize: 4096,
+          ),
+          replica: DocumentReplica(
+            id: const DocumentReplicaId('original-remote'),
+            documentId: _document,
+            sourceId: origin,
+            locator: locator,
+            kind: DocumentReplicaKind.remote,
+          ),
+          title: 'Remote volume',
+          newSeriesTitle: 'Remote series',
+          deferred: true,
+          pages: const [],
+        ),
+        beforeCommit: () {},
+      );
+      await a.chooseFolder(const SourceId('portable-a'), _target);
+      await b.chooseFolder(const SourceId('portable-b'), _target);
+      expect(a.message, isNull);
+      expect(b.message, isNull);
+      expect(b.catalog.entries.single.replica, isNull);
+      expect(b.catalog.entries.single.document.needsPreparation, isTrue);
+
+      const other = SourceId('different-baidu-identity');
+      saveAccount(b, other, '67890');
+      authorize(b, other);
+      expect(b.catalog.entries.single.replica, isNull);
+      final correct = b.accounts
+          .all()
+          .singleWhere((row) => row.accountId == '12345')
+          .id;
+      expect(correct, isNot(origin));
+      authorize(b, correct);
+      var entry = b.catalog.entries.single;
+      expect(entry.replica?.sourceId, correct);
+      expect(entry.replica?.locator, locator);
+      expect(entry.document.expectedRemoteRevision, revision);
+      expect(entry.document.expectedRemoteSize, 4096);
+      b.registry.unregister(correct);
+      entry = b.catalog.entries.single;
+      expect(entry.replica, isNull);
+      expect(entry.document.id, _document);
     },
   );
 
@@ -383,6 +733,34 @@ void main() {
         ),
       );
     }
+
+    final firstNotes = NoteService(
+      a.notes.store,
+      now: () => now.subtract(const Duration(hours: 2)),
+    );
+    final secondNotes = NoteService(
+      b.notes.store,
+      now: () => now.subtract(const Duration(hours: 3)),
+    );
+    final trashed = firstNotes.deleteAll([note]).single;
+    expect(firstNotes.deleteAll([note]), isEmpty);
+    expect(a.notes.store.noteForSync(note.id)?.deletedAt, trashed.deletedAt);
+    expect(trashed.updatedAt, note.updatedAt);
+    await a.syncNow();
+    await b.syncNow();
+    expect(a.message, isNull);
+    expect(b.message, isNull);
+    expect(b.notes.store.noteForSync(note.id)?.toJson(), trashed.toJson());
+    expect((await b.notes.attachments.read(trashed))?.bytes, png);
+
+    expect(secondNotes.restoreAll([trashed]).single.toJson(), note.toJson());
+    await b.syncNow();
+    await a.syncNow();
+    expect(a.message, isNull);
+    expect(b.message, isNull);
+    expect(a.notes.store.noteForSync(note.id)?.toJson(), note.toJson());
+    expect(b.notes.store.noteForSync(note.id)?.toJson(), note.toJson());
+    expect((await a.notes.attachments.read(note))?.bytes, png);
 
     final moves = dav.moves;
     final notesRevision = b.notesRevision;

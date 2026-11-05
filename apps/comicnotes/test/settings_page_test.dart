@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/automation/agent_settings.dart';
 import 'package:comicnotes/features/backup/backup_sheet.dart';
 import 'package:comicnotes/features/library/library_screen.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
@@ -13,56 +14,76 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('sidebar routes accounts and backups through settings', (
-    tester,
-  ) async {
-    _viewport(tester, const Size(1200, 900));
-    final directory = Directory.systemTemp.createTempSync('settings-entry-');
-    addTearDown(() => directory.deleteSync(recursive: true));
-    final documents = Directory('${directory.path}/documents')..createSync();
-    var accountOpens = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: CNTheme.light(),
-        home: LibraryScreen(
-          catalog: MemoryLibraryCatalog(),
-          documentsDirectory: documents.path,
-          openDocument: (_) async =>
-              throw StateError('Unexpected document open'),
-          onAccounts: () => accountOpens++,
+  testWidgets(
+    'sidebar routes accounts, backups and automation through settings',
+    (tester) async {
+      _viewport(tester, const Size(1200, 900));
+      final directory = Directory.systemTemp.createTempSync('settings-entry-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final documents = Directory('${directory.path}/documents')..createSync();
+      final agent = AgentSettings(
+        handle: (_, _) async => {},
+        flag: File('${directory.path}/agent-enabled'),
+        readToken: () async => null,
+        saveToken: (_) async {},
+      );
+      addTearDown(agent.dispose);
+      var accountOpens = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light(),
+          home: LibraryScreen(
+            catalog: MemoryLibraryCatalog(),
+            documentsDirectory: documents.path,
+            openDocument: (_) async =>
+                throw StateError('Unexpected document open'),
+            onAccounts: () => accountOpens++,
+            agentSettings: agent,
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final sidebarItems = tester.widgetList<CNSidebarItem>(
-      find.byType(CNSidebarItem),
-    );
-    expect(sidebarItems.last.label, '设置');
-    expect(
-      sidebarItems.map((item) => item.label),
-      isNot(contains(anyOf('来源账号', '备份与恢复'))),
-    );
-    await tester.tap(
-      find.byWidgetPredicate(
-        (widget) => widget is CNSidebarItem && widget.label == '设置',
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
+      final sidebarItems = tester.widgetList<CNSidebarItem>(
+        find.byType(CNSidebarItem),
+      );
+      expect(sidebarItems.last.label, '设置');
+      expect(
+        sidebarItems.map((item) => item.label),
+        isNot(contains(anyOf('来源账号', '备份与恢复'))),
+      );
+      await tester.tap(
+        find.byWidgetPredicate(
+          (widget) => widget is CNSidebarItem && widget.label == '设置',
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    final accounts = find.widgetWithText(ListTile, '来源账号');
-    await tester.ensureVisible(accounts);
-    await tester.tap(accounts);
-    expect(accountOpens, 1);
+      final accounts = find.widgetWithText(ListTile, '来源账号');
+      await tester.ensureVisible(accounts);
+      await tester.tap(accounts);
+      expect(accountOpens, 1);
 
-    final backup = find.widgetWithText(ListTile, '完整资料库');
-    await tester.ensureVisible(backup);
-    await tester.tap(backup);
-    await tester.pumpAndSettle();
-    expect(find.byType(BackupSheet), findsOneWidget);
-    await tester.tap(find.widgetWithText(TextButton, '关闭'));
-    await tester.pumpAndSettle();
-    expect(find.byType(SettingsPage), findsOneWidget);
-  });
+      final backup = find.widgetWithText(ListTile, '完整资料库');
+      await tester.ensureVisible(backup);
+      await tester.tap(backup);
+      await tester.pumpAndSettle();
+      expect(find.byType(BackupSheet), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, '关闭'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsPage), findsOneWidget);
+
+      final automation = find.text('管理 Agent 接入…');
+      await tester.ensureVisible(automation);
+      await tester.tap(automation);
+      await tester.pumpAndSettle();
+      expect(find.text('接入已关闭'), findsOneWidget);
+      final copy = find.widgetWithText(FilledButton, '复制 Codex 配置');
+      expect(tester.widget<FilledButton>(copy).onPressed, isNull);
+      await tester.tap(find.widgetWithText(TextButton, '完成'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsPage), findsOneWidget);
+    },
+  );
 
   testWidgets('data shortcut reveals four ordered groups and their actions', (
     tester,

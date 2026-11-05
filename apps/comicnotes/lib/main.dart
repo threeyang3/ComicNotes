@@ -38,6 +38,8 @@ Future<void> main() async {
       readingProgressSync: dependencies.readingProgressSync,
       baiduImportUpload: dependencies.baiduImportUpload,
       nutstoreSync: dependencies.nutstoreSync,
+      agentSettings: dependencies.agentSettings,
+      agentResourceLinks: dependencies.agentResourceLinks,
       annotationStore: dependencies.annotationStore,
       documentsDirectory: dependencies.documentsDirectory,
       buildSeriesRelatedLinks: (id) => SeriesRelatedLinksBar(

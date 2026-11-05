@@ -28,14 +28,19 @@ class KeychainCredentialStore implements CredentialStore {
 
   @override
   Future<CredentialBundle?> read(String reference) async {
-    final value = await _invoke<String>('read', {'key': reference});
+    final value = await readSecret(reference);
     return value == null ? null : CredentialBundle.decode(value);
   }
 
   @override
-  Future<void> write(String reference, CredentialBundle bundle) async {
-    await _invoke<void>('write', {'key': reference, 'value': bundle.encode()});
-  }
+  Future<void> write(String reference, CredentialBundle bundle) =>
+      writeSecret(reference, bundle.encode());
+
+  Future<String?> readSecret(String reference) =>
+      _invoke<String>('read', {'key': reference});
+
+  Future<void> writeSecret(String reference, String value) =>
+      _invoke<void>('write', {'key': reference, 'value': value});
 
   @override
   Future<void> delete(String reference) async {

@@ -575,6 +575,12 @@ class ComicDiscovery extends ChangeNotifier {
     }
   }
 
+  void removeMetadata(String series) {
+    if (busy) return;
+    store.removeMetadata(series);
+    changed();
+  }
+
   Future<void> refreshMetadata(String series) async {
     final old = store.metadata(series);
     if (old == null || busy) return;
