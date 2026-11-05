@@ -9,6 +9,8 @@ import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/discovery/moegirl_publication_client.dart';
 import 'package:comicnotes/features/discovery/wikipedia_publication_client.dart';
 import 'package:comicnotes/features/discovery/wikipedia_publication_service.dart';
+import 'package:comicnotes/features/offline/download_queue.dart';
+import 'package:comicnotes/features/offline/download_queue_store.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'dart:io';
@@ -92,12 +94,88 @@ void main() {
       expect(find.text('匹配在线资料').hitTestable(), findsOneWidget);
       expect(find.text('暂无出版参考'), findsNothing);
       expect(find.text('暂无评分'), findsNothing);
+      expect(find.text('批量下载'), findsNothing);
       expect(find.text('未读 · 180 页').hitTestable(), findsOneWidget);
       await tester.tap(find.text('开始阅读'));
       await tester.pumpAndSettle();
       expect(opened, const DocumentId('d1'));
     },
   );
+
+  testWidgets('detail content scrolls under the split floating toolbar', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(960, 440);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fixture = _DetailFixture(matched: false);
+    addTearDown(fixture.dispose);
+    final captureKey = GlobalKey();
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: captureKey,
+        child: ComicNotesApp(
+          catalog: fixture.catalog,
+          sources: fixture.sources,
+        ),
+      ),
+    );
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
+    final title = find.text('我内心的糟糕念头');
+    await tester.tap(title);
+    await tester.pumpAndSettle();
+
+    final toolbar = find.byType(CNGlassAppBar);
+    final toolbarRect = tester.getRect(toolbar);
+    final detailScroll = find.ancestor(
+      of: title,
+      matching: find.byType(Scrollable),
+    );
+    final surfaces = find.descendant(
+      of: toolbar,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is DecoratedBox &&
+            widget.decoration is BoxDecoration &&
+            (widget.decoration as BoxDecoration).borderRadius == CNRadius.pill,
+      ),
+    );
+    expect(surfaces, findsNWidgets(2));
+    final titleSurface = find.ancestor(
+      of: find.text('作品详情'),
+      matching: surfaces,
+    );
+    final actionSurface = find.ancestor(
+      of: find.byTooltip('编辑系列'),
+      matching: surfaces,
+    );
+    final titleRect = tester.getRect(titleSurface);
+    final actionRect = tester.getRect(actionSurface);
+    expect(titleRect.right, lessThan(actionRect.left));
+    final back = find.descendant(
+      of: titleSurface,
+      matching: find.byType(BackButton),
+    );
+    expect(back.hitTestable(), findsOneWidget);
+    expect(
+      find.descendant(of: actionSurface, matching: find.byTooltip('作品更多操作')),
+      findsOneWidget,
+    );
+    expect(tester.getTopLeft(detailScroll).dy, toolbarRect.top);
+    expect(tester.getTopLeft(title).dy, greaterThan(toolbarRect.bottom));
+
+    final position = tester.state<ScrollableState>(detailScroll).position;
+    position.jumpTo(tester.getCenter(title).dy - toolbarRect.center.dy);
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(title).dy, closeTo(toolbarRect.center.dy, 1));
+    expect(tester.getRect(toolbar), toolbarRect);
+    expect(tester.getRect(titleSurface), titleRect);
+    expect(tester.getRect(actionSurface), actionRect);
+    expect(back.hitTestable(), findsOneWidget);
+    if (capture) await _captureDetail(tester, captureKey, 'scrolled-toolbar');
+  });
 
   for (final dark in [false, true]) {
     for (final narrow in [false, true]) {
@@ -130,6 +208,14 @@ void main() {
               kind: DocumentReplicaKind.remote,
             ),
           );
+          final queue = DownloadQueue(
+            store: SqliteDownloadQueueStore(fixture.db),
+            offline: fixture.offline,
+            readingActivity: const AlwaysStoppedAnimation(false),
+            isReading: () => false,
+            inspect: (_, _, _) async => fail('the picker should not download'),
+          );
+          addTearDown(queue.dispose);
           final before = fixture.identity();
           final key = GlobalKey();
           const relatedLinksKey = ValueKey('detail-test-related-links');
@@ -154,6 +240,7 @@ void main() {
                 catalog: fixture.catalog,
                 sources: fixture.sources,
                 offline: fixture.offline,
+                downloadQueue: queue,
                 buildSeriesRelatedLinks: (_) =>
                     const SizedBox(key: relatedLinksKey, width: 30, height: 30),
               ),
@@ -171,12 +258,22 @@ void main() {
           }
           expect(find.text('8.2'), findsOneWidget);
           expect(find.textContaining('人评分'), findsNothing);
+          final toolbar = find.byType(CNGlassAppBar);
+          expect(tester.getSize(toolbar).height, lessThan(74));
           expect(
-            tester
-                .widget<CNGlassAppBar>(find.byType(CNGlassAppBar))
-                .leadingBackground,
+            tester.widget<CNGlassAppBar>(toolbar).leadingBackground,
             isFalse,
           );
+          for (final action in [
+            find.byType(BackButton),
+            find.byTooltip('编辑系列'),
+            find.byTooltip('作品更多操作'),
+          ]) {
+            expect(
+              find.descendant(of: toolbar, matching: action).hitTestable(),
+              findsOneWidget,
+            );
+          }
           expect(find.text('恋爱'), findsOneWidget);
           expect(find.text('校园'), findsOneWidget);
           expect(find.text('https://bgm.tv/subject/240256'), findsNothing);
@@ -184,6 +281,22 @@ void main() {
           expect(find.byTooltip('在线资料选项').hitTestable(), findsOneWidget);
           final shelfMenu = find.byTooltip('收藏到书架');
           final wantToRead = find.byTooltip('加入欲读清单');
+          final batchDownload = find.text('批量下载');
+          expect(batchDownload.hitTestable(), findsOneWidget);
+          expect(
+            find.ancestor(
+              of: batchDownload,
+              matching: find.byType(SeriesDetailHeader),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.ancestor(
+              of: batchDownload,
+              matching: find.byType(CustomScrollView),
+            ),
+            findsOneWidget,
+          );
           expect(
             tester.getTopLeft(shelfMenu).dx,
             greaterThan(tester.getTopRight(wantToRead).dx),
@@ -217,9 +330,29 @@ void main() {
             expect(cover.width, closeTo(208, 1));
             expect(score.left, lessThan(cover.right));
             expect(score.top, greaterThan(cover.bottom));
+            expect(
+              tester.getTopLeft(batchDownload).dx,
+              greaterThan(tester.getTopRight(shelfMenu).dx),
+            );
+            expect(
+              tester.getCenter(batchDownload).dy,
+              closeTo(tester.getCenter(shelfMenu).dy, 2),
+            );
           }
           expect(tag.top, greaterThan(cover.bottom));
           expect(tag.left, lessThan(cover.right));
+          if (!dark) {
+            await tester.tap(batchDownload);
+            await tester.pumpAndSettle();
+            expect(find.text('选择要下载的文件'), findsOneWidget);
+            expect(
+              find.byKey(const ValueKey('download-pick-d2')),
+              findsOneWidget,
+            );
+            await tester.tap(find.text('取消'));
+            await tester.pumpAndSettle();
+            expect(queue.items, isEmpty);
+          }
           final description = find.text(
             fixture.catalog.entries.first.series.description!,
           );

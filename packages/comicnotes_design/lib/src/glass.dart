@@ -1,4 +1,5 @@
 import 'native_glass.dart';
+import 'tokens.dart';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 
@@ -79,46 +80,99 @@ class CNGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     super.key,
     required this.child,
     this.leadingBackground = true,
+    this.compact = false,
+    this.splitSurface = false,
   });
   final AppBar child;
   final bool leadingBackground;
+  final bool compact;
+  final bool splitSurface;
   @override
-  Size get preferredSize => const Size.fromHeight(74);
+  Size get preferredSize => Size.fromHeight(compact ? 56 : 74);
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(18, 10, 18, 8),
-    child: AppBar(
+  Widget build(BuildContext context) {
+    final leading = CNGlass(
+      radius: 20,
+      background: leadingBackground && !splitSurface,
+      child: child.leading ?? const BackButton(),
+    );
+    final title = child.title;
+    final actions = child.actions;
+
+    Widget floatingGroup(Widget content, EdgeInsetsGeometry padding) {
+      final palette = CNPalette.of(context);
+      return SizedBox(
+        height: 40,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            // A tint shows content moving beneath the bar without backdrop blur.
+            color: palette.surfaceElevated.withValues(
+              alpha: MediaQuery.highContrastOf(context) ? 1 : .94,
+            ),
+            borderRadius: CNRadius.pill,
+            border: Border.all(color: palette.separator),
+          ),
+          child: Padding(padding: padding, child: content),
+        ),
+      );
+    }
+
+    final actionGroup = actions == null || actions.isEmpty
+        ? null
+        : CNGlass(
+            radius: 22,
+            background: !splitSurface,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: Row(mainAxisSize: MainAxisSize.min, children: actions),
+          );
+
+    final toolbar = AppBar(
       backgroundColor: Colors.transparent,
       foregroundColor: child.foregroundColor,
       elevation: 0,
       scrolledUnderElevation: 0,
+      toolbarHeight: compact ? 48 : null,
       automaticallyImplyLeading: false,
       leadingWidth: CNNativeGlass.available ? 50 : 42,
-      leading: Center(
-        child: CNGlass(
-          radius: 20,
-          background: leadingBackground,
-          child: child.leading ?? const BackButton(),
-        ),
-      ),
-      title: child.title,
-      titleSpacing: 14,
+      leading: splitSurface ? null : Center(child: leading),
+      excludeHeaderSemantics: splitSurface,
+      title: splitSurface
+          ? Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: floatingGroup(
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    leading,
+                    if (title != null)
+                      Flexible(child: Semantics(header: true, child: title)),
+                  ],
+                ),
+                const EdgeInsetsDirectional.only(start: 4, end: 14),
+              ),
+            )
+          : title,
+      titleSpacing: splitSurface ? 0 : (compact ? 8 : 14),
       centerTitle: child.centerTitle ?? false,
       actions: [
-        if (child.actions?.isNotEmpty ?? false)
+        if (actionGroup != null)
           Center(
-            child: CNGlass(
-              radius: 22,
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: child.actions!,
-              ),
-            ),
+            child: splitSurface
+                ? floatingGroup(
+                    actionGroup,
+                    const EdgeInsets.symmetric(horizontal: 4),
+                  )
+                : actionGroup,
           ),
       ],
-    ),
-  );
+    );
+    return Padding(
+      padding: compact
+          ? const EdgeInsets.symmetric(horizontal: 18, vertical: 4)
+          : const EdgeInsets.fromLTRB(18, 10, 18, 8),
+      child: splitSurface ? SafeArea(bottom: false, child: toolbar) : toolbar,
+    );
+  }
 }
 
 /// Desktop menu row; Material's CheckedPopupMenuItem embeds a mobile ListTile.
