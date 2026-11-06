@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:crypto/crypto.dart';
 
 import '../notes/note_attachments.dart';
@@ -480,7 +481,13 @@ class NotesSyncData {
     if (checkAttachment && asset != null) {
       final saved = await _readLocalAttachment(note);
       if (saved == null) {
-        final bytes = await fetchAsset(asset.digest);
+        Uint8List? bytes;
+        try {
+          bytes = await fetchAsset(asset.digest);
+        } on SourceException catch (error) {
+          // A single damaged screenshot must not block the remaining sync.
+          if (error.kind != SourceErrorKind.integrity) rethrow;
+        }
         if (bytes == null ||
             !_isPng(bytes) ||
             sha256.convert(bytes).toString() != asset.digest) {

@@ -80,6 +80,60 @@ void main() {
       expect(storage.opened.closeCount, 1);
     },
   );
+
+  test(
+    'preserves the preferred remote notFound if all replicas are gone',
+    () async {
+      final document = Document(
+        id: const DocumentId('document'),
+        format: DocumentFormat.cbz,
+        pageCount: 1,
+      );
+      final storage = _TrackingStorageSource();
+      const preferred = SourceException(
+        kind: SourceErrorKind.notFound,
+        message: 'Preferred remote file no longer exists',
+        retryable: false,
+      );
+      const fallback = SourceException(
+        kind: SourceErrorKind.notFound,
+        message: 'Fallback remote file no longer exists',
+        retryable: false,
+      );
+      final preferredLocator = SourceLocator('/preferred.cbz');
+      final fallbackLocator = SourceLocator('/fallback.cbz');
+      storage.openErrors.addAll({
+        preferredLocator: preferred,
+        fallbackLocator: fallback,
+      });
+      final store = MemoryDocumentStore(
+        documents: [document],
+        replicas: [
+          for (final (locator, age) in [
+            (preferredLocator, 2),
+            (fallbackLocator, 1),
+          ])
+            DocumentReplica(
+              id: DocumentReplicaId(locator.value),
+              documentId: document.id,
+              sourceId: storage.id,
+              locator: locator,
+              kind: DocumentReplicaKind.remote,
+              updatedAt: DateTime.utc(2026, 1, age),
+            ),
+        ],
+      );
+      final useCase = OpenDocumentUseCase(
+        documents: store,
+        replicas: store,
+        pageMaps: MemoryLibraryCatalog(),
+        sources: SourceRegistry([storage]),
+      );
+
+      await expectLater(useCase.execute(document.id), throwsA(same(preferred)));
+      expect(storage.openAttempts, [preferredLocator, fallbackLocator]);
+    },
+  );
 }
 
 final class _ThrowingDocumentFactory implements DocumentFactory {
@@ -111,6 +165,8 @@ final class _TrackingStorageSource implements StorageSource {
   );
 
   final _TrackingDataSource opened;
+  final openAttempts = <SourceLocator>[];
+  final openErrors = <SourceLocator, SourceException>{};
   CancellationController? cancelOnOpen;
 
   @override
@@ -132,6 +188,9 @@ final class _TrackingStorageSource implements StorageSource {
     SourceLocator locator, {
     CancellationToken? cancellation,
   }) async {
+    openAttempts.add(locator);
+    final error = openErrors[locator];
+    if (error != null) throw error;
     cancelOnOpen?.cancel();
     return opened;
   }

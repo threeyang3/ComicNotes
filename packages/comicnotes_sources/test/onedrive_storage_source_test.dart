@@ -60,6 +60,45 @@ void main() {
         if (download != null) '@microsoft.graph.downloadUrl': download,
       };
 
+  test('finds a sidecar by the file parent and exact sibling name', () async {
+    respond = (request) {
+      switch (request.uri.path) {
+        case itemPath:
+          expect(
+            request.uri.queryParameters[r'$select']?.split(','),
+            contains('parentReference'),
+          );
+          sendJson(request.response, {
+            ...volume(),
+            'parentReference': {'id': 'folder', 'driveId': drive},
+          });
+        case folderPath:
+          sendJson(request.response, {
+            'value': [
+              {
+                'id': 'sidecar',
+                'name': '星之旅 02.cbz.mangatag.json',
+                'file': {},
+                'size': 9,
+              },
+            ],
+          });
+        default:
+          request.response
+            ..statusCode = 404
+            ..close();
+      }
+    };
+    expect(
+      await source.siblingWithSuffix(
+        OneDriveLocator.item(drive, 'volume'),
+        '.mangatag.json',
+      ),
+      OneDriveLocator.item(drive, 'sidecar'),
+    );
+    expect(requests.map((request) => request.path), [itemPath, folderPath]);
+  });
+
   test(
     'browses all pages and opens a file using an unauthenticated range',
     () async {

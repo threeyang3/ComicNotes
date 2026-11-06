@@ -53,6 +53,7 @@ Future<void> main() async {
       openVolumeDocument: (documentId, cancellation) => dependencies
           .preparations
           .open(documentId, cancellation: cancellation),
+      chapterOpener: dependencies.openDocument,
       sources: dependencies.sources,
       preparations: dependencies.preparations,
       offline: dependencies.offline,

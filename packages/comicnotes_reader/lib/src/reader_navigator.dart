@@ -31,6 +31,27 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
     Navigator.pop(context, page - 1);
   }
 
+  Widget _pageJump() => Row(
+    children: [
+      Expanded(
+        child: TextField(
+          controller: _pageNumber,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          decoration: InputDecoration(
+            labelText: '跳转页码',
+            suffixText: '/ ${widget.document.pageCount}',
+            errorText: _error,
+            isDense: true,
+          ),
+          onSubmitted: (_) => _jump(),
+        ),
+      ),
+      const SizedBox(width: 12),
+      FilledButton(onPressed: _jump, child: const Text('跳转')),
+    ],
+  );
+
   @override
   void dispose() {
     _pageNumber.dispose();
@@ -46,6 +67,64 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
           if (widget.document.pageAt(i).id == note.pageId) (note, i),
     ];
     notes.sort((a, b) => a.$2.compareTo(b.$2));
+    final chapters = widget.document.embeddedComicInfo?.chapters ?? const [];
+    final pages = ListView.builder(
+      controller: _pages,
+      itemExtent: 52,
+      itemCount: widget.document.pageCount,
+      itemBuilder: (context, index) => ListTile(
+        selected: index == widget.page,
+        leading: SizedBox(
+          width: 30,
+          child: Text('${index + 1}', textAlign: TextAlign.center),
+        ),
+        title: Text('第 ${index + 1} 页', style: const TextStyle(fontSize: 13)),
+        subtitle: Text(
+          widget.document.pages[index].name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 11),
+        ),
+        trailing: index == widget.page
+            ? const Icon(Icons.check, size: 16)
+            : null,
+        onTap: () => Navigator.pop(context, index),
+      ),
+    );
+    final pagesTab = Column(
+      children: [
+        const SizedBox(height: 12),
+        _pageJump(),
+        const SizedBox(height: 8),
+        Expanded(child: pages),
+      ],
+    );
+    final notesTab = notes.isEmpty
+        ? const Center(
+            child: Text('还没有笔记，使用铅笔框选区域即可添加。', style: TextStyle(fontSize: 13)),
+          )
+        : ListView.builder(
+            itemCount: notes.length,
+            itemBuilder: (context, index) {
+              final (note, page) = notes[index];
+              return ListTile(
+                title: Text(
+                  note.body.isNotEmpty
+                      ? note.body
+                      : switch (note.kind) {
+                          AnnotationKind.region => '画面收藏',
+                          AnnotationKind.pageNote => '整页笔记',
+                          AnnotationKind.bookmark => '页面书签',
+                        },
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13),
+                ),
+                subtitle: Text('第 ${page + 1} 页'),
+                onTap: () => Navigator.pop(context, page),
+              );
+            },
+          );
     return Dialog(
       child: SizedBox(
         width: 520,
@@ -53,14 +132,14 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: DefaultTabController(
-            length: 2,
+            length: 3,
             child: Column(
               children: [
                 Row(
                   children: [
                     const Expanded(
                       child: Text(
-                        '页面与笔记',
+                        '章节目录',
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w600,
@@ -75,98 +154,40 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _pageNumber,
-                        autofocus: true,
-                        keyboardType: TextInputType.number,
-                        inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly,
-                        ],
-                        decoration: InputDecoration(
-                          labelText: '跳转页码',
-                          suffixText: '/ ${widget.document.pageCount}',
-                          errorText: _error,
-                          isDense: true,
-                        ),
-                        onSubmitted: (_) => _jump(),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    FilledButton(onPressed: _jump, child: const Text('跳转')),
-                  ],
-                ),
-                const SizedBox(height: 12),
                 TabBar(
                   tabs: [
-                    Tab(text: '页面 ${widget.document.pageCount}'),
+                    Tab(text: '目录 ${chapters.length}'),
                     Tab(text: '笔记 ${notes.length}'),
+                    Tab(text: '页面 ${widget.document.pageCount}'),
                   ],
                 ),
                 Expanded(
                   child: TabBarView(
                     children: [
-                      ListView.builder(
-                        controller: _pages,
-                        itemExtent: 52,
-                        itemCount: widget.document.pageCount,
-                        itemBuilder: (context, index) => ListTile(
-                          selected: index == widget.page,
-                          leading: SizedBox(
-                            width: 30,
-                            child: Text(
-                              '${index + 1}',
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                          title: Text(
-                            '第 ${index + 1} 页',
-                            style: const TextStyle(fontSize: 13),
-                          ),
-                          subtitle: Text(
-                            widget.document.pages[index].name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                          trailing: index == widget.page
-                              ? const Icon(Icons.check, size: 16)
-                              : null,
-                          onTap: () => Navigator.pop(context, index),
-                        ),
-                      ),
-                      if (notes.isEmpty)
+                      if (chapters.isEmpty)
                         const Center(
                           child: Text(
-                            '还没有笔记，使用铅笔框选区域即可添加。',
+                            '此卷没有可用的章节目录',
                             style: TextStyle(fontSize: 13),
                           ),
                         )
                       else
                         ListView.builder(
-                          itemCount: notes.length,
+                          itemCount: chapters.length,
                           itemBuilder: (context, index) {
-                            final (note, page) = notes[index];
+                            final chapter = chapters[index];
                             return ListTile(
-                              title: Text(
-                                note.body.isNotEmpty
-                                    ? note.body
-                                    : switch (note.kind) {
-                                        AnnotationKind.region => '画面收藏',
-                                        AnnotationKind.pageNote => '整页笔记',
-                                        AnnotationKind.bookmark => '页面书签',
-                                      },
-                                maxLines: 3,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                              subtitle: Text('第 ${page + 1} 页'),
-                              onTap: () => Navigator.pop(context, page),
+                              selected: chapter.pageIndex == widget.page,
+                              dense: true,
+                              title: Text(chapter.title),
+                              trailing: Text('第 ${chapter.pageIndex + 1} 页'),
+                              onTap: () =>
+                                  Navigator.pop(context, chapter.pageIndex),
                             );
                           },
                         ),
+                      notesTab,
+                      pagesTab,
                     ],
                   ),
                 ),

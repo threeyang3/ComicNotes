@@ -50,7 +50,8 @@ abstract final class OneDriveLocator {
       id.isNotEmpty && id != '.' && id != '..' && !id.contains('/');
 }
 
-final class OneDriveStorageSource implements StorageSource {
+final class OneDriveStorageSource
+    implements StorageSource, SiblingStorageSource {
   OneDriveStorageSource({
     required this.id,
     required this.driveId,
@@ -212,12 +213,17 @@ final class OneDriveStorageSource implements StorageSource {
   Future<_OneDriveItem> _item(
     SourceLocator locator, {
     bool includeDownload = false,
+    bool includeParent = false,
     CancellationToken? cancellation,
   }) async {
     final response = await _graph(
       _graphUri(
         _itemPath(locator),
-        select: includeDownload ? '$_itemFields,$_downloadField' : _itemFields,
+        select: [
+          _itemFields,
+          if (includeDownload) _downloadField,
+          if (includeParent) 'parentReference',
+        ].join(','),
       ),
       cancellation: cancellation,
     );
@@ -228,6 +234,39 @@ final class OneDriveStorageSource implements StorageSource {
       throw oneDriveProtocol('OneDrive returned a different item');
     }
     return item;
+  }
+
+  @override
+  Future<SourceLocator?> siblingWithSuffix(
+    SourceLocator file,
+    String suffix, {
+    CancellationToken? cancellation,
+  }) async {
+    final item = await _item(
+      file,
+      includeParent: true,
+      cancellation: cancellation,
+    );
+    final parent = item.parentReference;
+    final parentId = parent?['id'];
+    final parentDrive = parent?['driveId'];
+    if (item.kind != SourceEntryKind.file ||
+        parentId is! String ||
+        !OneDriveLocator._validId(parentId) ||
+        (parentDrive != null && parentDrive != driveId)) {
+      return null;
+    }
+    final entries = await list(
+      OneDriveLocator.item(driveId, parentId),
+      cancellation: cancellation,
+    );
+    final name = '${item.name}$suffix';
+    return entries
+        .where(
+          (entry) => entry.kind == SourceEntryKind.file && entry.name == name,
+        )
+        .map((entry) => entry.locator)
+        .firstOrNull;
   }
 
   @override
@@ -345,6 +384,7 @@ final class _OneDriveItem {
     required this.modifiedAt,
     required this.revision,
     required this.downloadUrl,
+    required this.parentReference,
   });
 
   factory _OneDriveItem.fromJson(Map<String, Object?> json) {
@@ -354,6 +394,7 @@ final class _OneDriveItem {
     final modified = json['lastModifiedDateTime'];
     final tag = json['cTag'] ?? json['eTag'];
     final download = json[OneDriveStorageSource._downloadField];
+    final parent = json['parentReference'];
     if (id is! String ||
         !OneDriveLocator._validId(id) ||
         name is! String ||
@@ -373,6 +414,7 @@ final class _OneDriveItem {
       modifiedAt: modified is String ? DateTime.tryParse(modified) : null,
       revision: tag is String ? tag : null,
       downloadUrl: download is String ? download : null,
+      parentReference: parent is Map<String, Object?> ? parent : null,
     );
   }
 
@@ -381,6 +423,7 @@ final class _OneDriveItem {
   final int? size;
   final DateTime? modifiedAt;
   final String? revision, downloadUrl;
+  final Map<String, Object?>? parentReference;
 }
 
 final class _OneDriveFile

@@ -18,7 +18,8 @@ part 'webdav_sync_storage.dart';
 
 /// WebDAV over HTTPS. General manga access is read-only. Locators are relative
 /// to this account's root.
-final class WebDavStorageSource implements StorageSource, SessionBoundSource {
+final class WebDavStorageSource
+    implements StorageSource, SessionBoundSource, SiblingStorageSource {
   WebDavStorageSource({
     required this.id,
     required this.displayName,
@@ -246,6 +247,21 @@ final class WebDavStorageSource implements StorageSource, SessionBoundSource {
       }
     }
     throw _protocol;
+  }
+
+  @override
+  Future<SourceLocator?> siblingWithSuffix(
+    SourceLocator file,
+    String suffix, {
+    CancellationToken? cancellation,
+  }) async {
+    session.check();
+    cancellation?.throwIfCancelled();
+    if (file.value.endsWith('/')) return null;
+    final path = _relativeLocator(file);
+    final name = '${path.removeLast()}$suffix';
+    if (!_isPathSegment(name)) return null;
+    return _locator([...path, name], SourceEntryKind.file);
   }
 
   @override

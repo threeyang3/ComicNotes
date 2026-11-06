@@ -196,9 +196,12 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
         guard self.livePanel == nil, self.attachedSheet == nil else {
           result(FlutterError(code: "panel_open", message: "请先关闭当前面板", details: nil)); return
         }
-        let panel = ManjianLivePanel(title: args["title"] as? String ?? "", channel: panelChannel)
+        let items = args["items"] as? [[String: Any]] ?? []
+        let navigator = items.first.flatMap { $0["type"] as? String == "navigator" ? $0 : nil }
+        let panel = ManjianLivePanel(
+          title: args["title"] as? String ?? "", channel: panelChannel, navigator: navigator)
         self.livePanel = panel
-        panel.render(args["items"] as? [[String:Any]] ?? [])
+        if navigator == nil { panel.render(items) }
         self.beginSheet(panel.window) { [weak self] _ in
           result(panel.resultValue)
           self?.livePanel = nil
@@ -481,6 +484,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   }
 
   private func finishFullscreenTransition(_ fullscreen: Bool) {
+    toolbar?.isVisible = !fullscreen
     fullscreenTransitionTarget = nil
     if let pendingReaderFullscreen, pendingReaderFullscreen != fullscreen {
       // AppKit must finish handling the current transition before another begins.
@@ -491,7 +495,12 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     }
   }
 
-  func windowWillEnterFullScreen(_ notification: Notification) { fullscreenTransitionTarget = true }
+  func windowWillEnterFullScreen(_ notification: Notification) {
+    fullscreenTransitionTarget = true
+    // Flutter draws the reader controls. The empty window toolbar would
+    // otherwise reserve a strip above the content in native fullscreen.
+    toolbar?.isVisible = false
+  }
   func windowWillExitFullScreen(_ notification: Notification) { fullscreenTransitionTarget = false }
   func windowDidEnterFullScreen(_ notification: Notification) { finishFullscreenTransition(true) }
   func windowDidExitFullScreen(_ notification: Notification) { finishFullscreenTransition(false) }
@@ -1143,6 +1152,186 @@ private final class ManjianPanelDocument: NSView {
   override var isFlipped: Bool { true }
 }
 
+private final class ManjianNavigatorTable: NSTableView {
+  var activateRow: ((Int) -> Void)?
+
+  override func keyDown(with event: NSEvent) {
+    if (event.charactersIgnoringModifiers == "\r" || event.charactersIgnoringModifiers == "\u{3}"),
+       selectedRow >= 0 {
+      activateRow?(selectedRow)
+    } else {
+      super.keyDown(with: event)
+    }
+  }
+}
+
+private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTableViewDelegate {
+  private struct Destination {
+    let title: String
+    let page: Int
+  }
+
+  private let pageCount: Int
+  private let currentPage: Int
+  private let chapters: [Destination]
+  private let notes: [Destination]
+  private let jump: (Int) -> Void
+  private let sections = NSSegmentedControl(labels: ["目录", "笔记", "页面"], trackingMode: .selectOne,
+                                            target: nil, action: nil)
+  private let table = ManjianNavigatorTable()
+  private let emptySection = NSTextField(labelWithString: "")
+  private let pageField = NSTextField()
+  private let pageHint = NSTextField(labelWithString: "")
+  private let pageJump = NSStackView()
+  private let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("destination"))
+
+  var initialFocus: NSView { table }
+
+  init(_ payload: [String: Any], jump: @escaping (Int) -> Void) {
+    let count = payload["pageCount"] as? Int ?? 0
+    func destinations(_ key: String) -> [Destination] {
+      (payload[key] as? [[String: Any]] ?? []).compactMap { item in
+        guard let title = item["title"] as? String, let page = item["page"] as? Int,
+              page >= 0, page < count else { return nil }
+        return Destination(title: title, page: page)
+      }
+    }
+    pageCount = count
+    currentPage = payload["currentPage"] as? Int ?? 0
+    chapters = destinations("chapters")
+    notes = destinations("notes")
+    self.jump = jump
+    super.init(frame: .zero)
+
+    sections.selectedSegment = 0
+    sections.target = self
+    sections.action = #selector(changeSection)
+    sections.setAccessibilityLabel("阅读导航")
+    table.addTableColumn(column)
+    table.headerView = nil
+    table.autoresizingMask = [.width]
+    table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+    table.style = .inset
+    table.rowHeight = 30
+    table.intercellSpacing = NSSize(width: 0, height: 2)
+    table.gridStyleMask = .solidHorizontalGridLineMask
+    table.gridColor = .separatorColor
+    table.delegate = self
+    table.dataSource = self
+    table.target = self
+    table.action = #selector(clickRow)
+    table.activateRow = { [weak self] row in self?.openRow(row) }
+
+    let scroll = NSScrollView()
+    scroll.documentView = table
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.borderType = .bezelBorder
+    emptySection.textColor = .secondaryLabelColor
+    pageField.stringValue = "\(currentPage + 1)"
+    pageField.setAccessibilityLabel("跳转页码")
+    pageField.target = self
+    pageField.action = #selector(jumpToPage)
+    pageHint.stringValue = "/ \(pageCount)"
+    pageHint.textColor = .secondaryLabelColor
+    let button = NSButton(title: "跳转", target: self, action: #selector(jumpToPage))
+    button.bezelStyle = .rounded
+    pageJump.orientation = .horizontal
+    pageJump.alignment = .centerY
+    pageJump.spacing = 8
+    [pageField, pageHint, button].forEach { pageJump.addArrangedSubview($0) }
+
+    let content = NSStackView(views: [sections, pageJump, scroll])
+    content.orientation = .vertical
+    content.alignment = .centerX
+    content.spacing = 12
+    content.translatesAutoresizingMaskIntoConstraints = false
+    emptySection.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(content)
+    addSubview(emptySection)
+    NSLayoutConstraint.activate([
+      content.leadingAnchor.constraint(equalTo: leadingAnchor),
+      content.trailingAnchor.constraint(equalTo: trailingAnchor),
+      content.topAnchor.constraint(equalTo: topAnchor),
+      content.bottomAnchor.constraint(equalTo: bottomAnchor),
+      scroll.widthAnchor.constraint(equalTo: content.widthAnchor),
+      pageField.widthAnchor.constraint(equalToConstant: 60),
+      emptySection.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
+      emptySection.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
+    ])
+    changeSection()
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  private var showingPages: Bool { sections.selectedSegment == 2 }
+  private var destinations: [Destination] { sections.selectedSegment == 0 ? chapters : notes }
+
+  func numberOfRows(in tableView: NSTableView) -> Int {
+    showingPages ? pageCount : destinations.count
+  }
+
+  func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+    let destination = showingPages ? Destination(title: "第 \(row + 1) 页", page: row) : destinations[row]
+    let cell = NSTableCellView()
+    let title = NSTextField(labelWithString: destination.title)
+    title.lineBreakMode = .byTruncatingTail
+    title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    title.toolTip = destination.title
+    cell.textField = title
+    let details = NSTextField(labelWithString: showingPages ? "" : "第 \(destination.page + 1) 页")
+    details.textColor = .secondaryLabelColor
+    details.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+    details.setContentCompressionResistancePriority(.required, for: .horizontal)
+    let labels = NSStackView(views: [title, details])
+    labels.alignment = .centerY
+    labels.distribution = .fill
+    labels.spacing = 12
+    labels.translatesAutoresizingMaskIntoConstraints = false
+    cell.addSubview(labels)
+    NSLayoutConstraint.activate([
+      labels.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 10),
+      labels.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -10),
+      labels.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+    ])
+    return cell
+  }
+
+  @objc private func changeSection() {
+    pageJump.isHidden = !showingPages
+    emptySection.stringValue = sections.selectedSegment == 0 ? "此卷没有可用的章节目录" : "还没有笔记"
+    emptySection.isHidden = showingPages || !destinations.isEmpty
+    table.setAccessibilityLabel(sections.label(forSegment: sections.selectedSegment))
+    table.reloadData()
+    let row = showingPages ? currentPage : destinations.firstIndex { $0.page == currentPage }
+    if let row, (0..<table.numberOfRows).contains(row) {
+      table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+      table.scrollRowToVisible(row)
+    } else {
+      table.deselectAll(nil)
+      if table.numberOfRows > 0 { table.scrollRowToVisible(0) }
+    }
+  }
+
+  @objc private func clickRow() { openRow(table.clickedRow) }
+
+  private func openRow(_ row: Int) {
+    guard (0..<table.numberOfRows).contains(row) else { return }
+    jump(showingPages ? row : destinations[row].page)
+  }
+
+  @objc private func jumpToPage() {
+    guard let page = Int(pageField.stringValue.trimmingCharacters(in: .whitespaces)),
+          page >= 1, page <= pageCount else {
+      pageHint.stringValue = "请输入 1–\(pageCount)"
+      pageHint.textColor = .systemRed
+      pageField.selectText(nil)
+      return
+    }
+    jump(page - 1)
+  }
+}
+
 private final class ManjianLivePanel: NSObject {
   let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 500, height: 560),
                        styleMask: [.titled, .resizable], backing: .buffered, defer: false)
@@ -1160,7 +1349,7 @@ private final class ManjianLivePanel: NSObject {
   private let horizontalInset: CGFloat = 24
   private let documentBottomInset: CGFloat = 12
 
-  init(title: String, channel: FlutterMethodChannel) {
+  init(title: String, channel: FlutterMethodChannel, navigator: [String: Any]?) {
     self.channel = channel
     super.init()
     window.title = title
@@ -1168,18 +1357,38 @@ private final class ManjianLivePanel: NSObject {
     window.isReleasedWhenClosed = false
     let root = NSView()
     window.contentView = root
-    scroll.translatesAutoresizingMaskIntoConstraints = false
-    scroll.hasVerticalScroller = true
-    scroll.autohidesScrollers = true
-    scroll.drawsBackground = false
-    stack.orientation = .vertical
-    stack.alignment = .leading
-    stack.spacing = 12
-    stack.translatesAutoresizingMaskIntoConstraints = false
-    document.translatesAutoresizingMaskIntoConstraints = false
-    scroll.documentView = document
-    document.addSubview(stack)
-    root.addSubview(scroll)
+    let content: NSView
+    if let navigator {
+      let readerNavigator = ManjianReaderNavigator(navigator) { [weak self] page in
+        self?.finish(String(page))
+      }
+      content = readerNavigator
+      window.setContentSize(NSSize(width: 500, height: 394))
+    } else {
+      scroll.hasVerticalScroller = true
+      scroll.autohidesScrollers = true
+      scroll.drawsBackground = false
+      stack.orientation = .vertical
+      stack.alignment = .leading
+      stack.spacing = 12
+      stack.translatesAutoresizingMaskIntoConstraints = false
+      document.translatesAutoresizingMaskIntoConstraints = false
+      scroll.documentView = document
+      document.addSubview(stack)
+      NSLayoutConstraint.activate([
+        document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+        stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+        stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+        stack.topAnchor.constraint(equalTo: document.topAnchor),
+        stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -documentBottomInset),
+      ])
+      content = scroll
+    }
+    content.translatesAutoresizingMaskIntoConstraints = false
+    root.addSubview(content)
+    if let readerNavigator = content as? ManjianReaderNavigator {
+      window.initialFirstResponder = readerNavigator.initialFocus
+    }
     done.title = "完成"
     done.bezelStyle = .rounded
     done.target = self
@@ -1188,15 +1397,10 @@ private final class ManjianLivePanel: NSObject {
     done.translatesAutoresizingMaskIntoConstraints = false
     root.addSubview(done)
     NSLayoutConstraint.activate([
-      scroll.topAnchor.constraint(equalTo: root.topAnchor, constant: 20),
-      scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: horizontalInset),
-      scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -horizontalInset),
-      scroll.bottomAnchor.constraint(equalTo: done.topAnchor, constant: -18),
-      document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-      stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
-      stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
-      stack.topAnchor.constraint(equalTo: document.topAnchor),
-      stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -documentBottomInset),
+      content.topAnchor.constraint(equalTo: root.topAnchor, constant: 20),
+      content.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: horizontalInset),
+      content.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -horizontalInset),
+      content.bottomAnchor.constraint(equalTo: done.topAnchor, constant: -18),
       done.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -horizontalInset),
       done.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -18),
     ])

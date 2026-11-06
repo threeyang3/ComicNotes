@@ -1,5 +1,6 @@
 import '../discovery/comic_discovery.dart';
 import 'dart:async';
+import 'dart:collection';
 import 'package:flutter/foundation.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
@@ -77,6 +78,7 @@ class SourcesController extends ChangeNotifier {
   CancellationController? _adding;
   void Function()? _removeSessionListener;
   bool get adding => _adding != null;
+  bool scanningFolder = false;
   int batchCompleted = 0, batchTotal = 0;
   String? importingName;
 
@@ -84,10 +86,65 @@ class SourcesController extends ChangeNotifier {
       ? ImportTitle.forScan(file.name, path.last.name)
       : ImportTitle.parse(file.name);
 
+  /// Lists a folder tree for review before registering any books.
+  Future<List<(SourceEntry, ImportTitle)>?> collectFolder(
+    DirectoryCrumb folder,
+  ) async {
+    final binding = _binding;
+    if (binding == null || adding) return null;
+    final request = _generation;
+    final operation = _adding = CancellationController();
+    final pending = Queue<DirectoryCrumb>()..add(folder);
+    final directories = {folder.locator};
+    final files = <SourceLocator>{};
+    final books = <(SourceEntry, ImportTitle)>[];
+    scanningFolder = true;
+    batchCompleted = 0;
+    batchTotal = 0;
+    error = null;
+    try {
+      while (pending.isNotEmpty) {
+        final current = pending.removeFirst();
+        importingName = current.name;
+        _notify();
+        final children = await const BrowseDirectory().execute(
+          binding,
+          current.locator,
+          cancellation: operation.token,
+        );
+        for (final child in children) {
+          if (child.kind == SourceEntryKind.directory) {
+            if (directories.add(child.locator)) {
+              pending.add(DirectoryCrumb(child.name, child.locator));
+            }
+          } else if (child.kind == SourceEntryKind.file &&
+              remoteDocumentFormat(child.name) != null &&
+              files.add(child.locator)) {
+            books.add((child, ImportTitle.forScan(child.name, current.name)));
+          }
+        }
+      }
+      return request == _generation ? books : null;
+    } catch (e) {
+      if (_alive && request == _generation && !operation.token.isCancelled) {
+        error = sourceMessage(e);
+      }
+      return null;
+    } finally {
+      if (identical(_adding, operation)) {
+        _adding = null;
+        scanningFolder = false;
+        importingName = null;
+      }
+      _notify();
+    }
+  }
+
   Future<List<BatchImportItem>> addBatch(
     List<SourceEntry> files, {
     SeriesId? seriesId,
     String? newSeriesTitle,
+    Map<SourceLocator, ImportTitle> hints = const {},
   }) async {
     final binding = _binding;
     if (binding == null || adding || files.isEmpty) return const [];
@@ -116,7 +173,7 @@ class SourcesController extends ChangeNotifier {
             _notify();
             continue;
           }
-          final hint = importTitle(file);
+          final hint = hints[file.locator] ?? importTitle(file);
           final result =
               await (deferredImport ? importer.register : importer.execute)(
                 binding: binding,
@@ -280,6 +337,7 @@ class SourcesController extends ChangeNotifier {
     _listing = null;
     _adding?.cancel();
     _adding = null;
+    scanningFolder = false;
     importingName = null;
     batchTotal = 0;
     _removeSessionListener?.call();

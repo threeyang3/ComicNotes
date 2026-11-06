@@ -31,6 +31,7 @@ class ComicPage {
     required this.locator,
     String? sourceName,
     String? name,
+    this.chapterResource,
     required this.size,
   }) : sourceName = sourceName ?? name ?? 'page-$index';
 
@@ -38,6 +39,9 @@ class ComicPage {
   final int index;
   final SourcePageLocator locator;
   final String sourceName;
+
+  /// A logical reading resource when it differs from the rendered image.
+  final String? chapterResource;
   final int size;
 
   String get name => sourceName;
@@ -75,4 +79,70 @@ extension ComicPresentationAccess on ComicDocument {
   Future<Uint8List> coverBytes() => this is ComicPresentation
       ? (this as ComicPresentation).readCover()
       : readPage(0);
+}
+
+/// Metadata and navigation supplied with a comic document.
+class ComicInfo {
+  const ComicInfo({
+    this.title,
+    this.series,
+    this.number,
+    this.writer,
+    this.penciller,
+    this.translator,
+    this.publisher,
+    this.imprint,
+    this.edition,
+    this.summary,
+    this.gtin,
+    this.web,
+    this.languageIso,
+    this.originalTitle,
+    this.originalLanguageIso,
+    this.isManga = false,
+    this.releaseDate,
+    this.originalReleaseDate,
+    this.chapters = const [],
+  });
+
+  final String? title;
+  final String? series;
+  final String? number;
+  final String? writer;
+  final String? penciller;
+  final String? translator;
+  final String? publisher;
+  final String? imprint;
+  final String? edition;
+  final String? summary;
+  final String? gtin;
+  final String? web;
+  final String? languageIso;
+  final String? originalTitle;
+  final String? originalLanguageIso;
+
+  /// Whether ComicInfo explicitly identifies the archive as manga.
+  final bool isManga;
+  final DateTime? releaseDate;
+  final DateTime? originalReleaseDate;
+  final List<ComicChapter> chapters;
+}
+
+class ComicChapter {
+  const ComicChapter({required this.title, required this.pageIndex});
+
+  final String title;
+
+  /// The zero-based index in the document's established reading order.
+  final int pageIndex;
+}
+
+abstract interface class ComicInfoDocument {
+  ComicInfo? get embeddedComicInfo;
+}
+
+extension ComicInfoAccess on ComicDocument {
+  ComicInfo? get embeddedComicInfo => this is ComicInfoDocument
+      ? (this as ComicInfoDocument).embeddedComicInfo
+      : null;
 }

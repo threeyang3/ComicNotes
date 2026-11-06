@@ -73,7 +73,7 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
 
 /// The reader cache consumes these bytes once, then owns their normal lifetime.
 class PreparedVolumeDocument extends ComicDocument
-    implements ComicPresentation {
+    implements ComicPresentation, ComicInfoDocument {
   PreparedVolumeDocument(this._inner, this._firstScreen);
 
   final ComicDocument _inner;
@@ -87,6 +87,8 @@ class PreparedVolumeDocument extends ComicDocument
   List<ComicPage> get pages => _inner.pages;
   @override
   List<DocumentPage> get documentPages => _inner.documentPages;
+  @override
+  ComicInfo? get embeddedComicInfo => _inner.embeddedComicInfo;
   @override
   bool get rightToLeft => _inner.prefersRightToLeft;
   @override

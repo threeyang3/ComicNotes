@@ -9,7 +9,8 @@ import 'baidu_http_transport.dart';
 import 'baidu_locator.dart';
 import 'baidu_random_access_data_source.dart';
 
-final class BaiduNetdiskStorageSource implements StorageSource {
+final class BaiduNetdiskStorageSource
+    implements StorageSource, SiblingStorageSource {
   BaiduNetdiskStorageSource({
     required BaiduCredentialProvider credentials,
     this.id = const SourceId('baidu-netdisk'),
@@ -133,6 +134,29 @@ final class BaiduNetdiskStorageSource implements StorageSource {
       : modifiedAt == null
       ? null
       : 'mtime:${modifiedAt.millisecondsSinceEpoch}';
+
+  @override
+  Future<SourceLocator?> siblingWithSuffix(
+    SourceLocator file,
+    String suffix, {
+    CancellationToken? cancellation,
+  }) async {
+    final metadata = await stat(file, cancellation: cancellation);
+    final path = metadata.path;
+    if (path == null || !path.startsWith('/') || path.endsWith('/'))
+      return null;
+    final separator = path.lastIndexOf('/');
+    final parent = separator == 0 ? '/' : path.substring(0, separator);
+    final siblingPath = '$path$suffix';
+    final entries = await _api.listDirectory(
+      parent,
+      cancellation: cancellation,
+    );
+    return entries
+        .where((entry) => !entry.isDirectory && entry.path == siblingPath)
+        .map((entry) => BaiduLocator.file(entry.fsid))
+        .firstOrNull;
+  }
 
   @override
   Future<BaiduRandomAccessDataSource> openRandomAccess(

@@ -67,6 +67,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
     final values = await CNNativeForms.show(
       title: dialog.count == null ? '加入资料库' : '导入 ${dialog.count} 本漫画',
       message: [
+        ?dialog.folderMessage,
         '加入书库后后台准备页数和封面，打开时优先加载。',
         '初始预览（按所选系列统一命名）',
         for (final (file, hint) in dialog.books.take(3))
@@ -105,32 +106,82 @@ class _SourcesScreenState extends State<SourcesScreen> {
   }
 
   Future<void> _addSelected() async {
-    final navigation = _navigation;
     final files = model.entries
         .where((e) => _selected.contains(e.locator))
         .toList();
     if (files.isEmpty) return;
     final books = [for (final file in files) (file, model.importTitle(file))];
     final series = books.map((book) => book.$2.series).toSet();
+    await _confirmBatch(
+      books,
+      series.length == 1
+          ? series.single
+          : model.path.length > 1
+          ? ImportTitle.parse(model.path.last.name).series
+          : books.first.$2.series,
+    );
+  }
+
+  Future<void> _addFolder(DirectoryCrumb folder) async {
+    final navigation = _navigation;
+    final binding = model.browsingBinding;
+    final books = await model.collectFolder(folder);
+    if (!mounted ||
+        navigation != _navigation ||
+        !identical(binding, model.browsingBinding) ||
+        books == null) {
+      return;
+    }
+    if (books.isEmpty) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('此文件夹及其子文件夹没有可导入的漫画。')));
+      return;
+    }
+    final series = books.map((book) => book.$2.series).toSet();
+    await _confirmBatch(
+      books,
+      series.length == 1
+          ? series.single
+          : ImportTitle.parse(folder.name).series,
+      folderName: folder.name,
+    );
+  }
+
+  Future<void> _confirmBatch(
+    List<(SourceEntry, ImportTitle)> books,
+    String suggestedSeries, {
+    String? folderName,
+  }) async {
+    final navigation = _navigation;
+    final binding = model.browsingBinding;
     final draft = await _showRemoteDraft(
       _AddRemoteDialog(
         books: books,
         catalog: model.catalog,
-        suggestedSeries: series.length == 1
-            ? series.single
-            : model.path.length > 1
-            ? ImportTitle.parse(model.path.last.name).series
-            : books.first.$2.series,
-        count: files.length,
+        suggestedSeries: suggestedSeries,
+        count: books.length,
+        folderName: folderName,
       ),
     );
-    if (draft == null || !mounted || navigation != _navigation) return;
+    if (draft == null ||
+        !mounted ||
+        navigation != _navigation ||
+        !identical(binding, model.browsingBinding)) {
+      return;
+    }
+    final files = [for (final (file, _) in books) file];
     final results = await model.addBatch(
       files,
       seriesId: draft.series,
       newSeriesTitle: draft.newSeries,
+      hints: {for (final (file, hint) in books) file.locator: hint},
     );
-    if (!mounted || navigation != _navigation) return;
+    if (!mounted ||
+        navigation != _navigation ||
+        !identical(binding, model.browsingBinding)) {
+      return;
+    }
     setState(() {
       for (final item in results) {
         if (item.result != null) _selected.remove(item.file.locator);
@@ -547,7 +598,9 @@ class _SourcesScreenState extends State<SourcesScreen> {
                     children: [
                       Expanded(
                         child: Text(
-                          model.batchTotal == 0
+                          model.scanningFolder
+                              ? '正在查找文件夹中的漫画…'
+                              : model.batchTotal == 0
                               ? '正在加入书库…'
                               : '正在导入 ${model.batchCompleted + 1} / ${model.batchTotal} · ${model.importingName ?? ''}',
                           overflow: TextOverflow.ellipsis,
@@ -643,6 +696,19 @@ class _SourcesScreenState extends State<SourcesScreen> {
                     spacing: 8,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
+                      if (model.path.length > 1)
+                        TextButton(
+                          onPressed:
+                              model.adding ||
+                                  (model.state != DirectoryState.ready &&
+                                      model.state != DirectoryState.empty)
+                              ? null
+                              : () => _addFolder(model.path.last),
+                          child: const Text(
+                            '导入当前文件夹',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
                       if (selectable.isNotEmpty)
                         TextButton(
                           onPressed: model.adding
@@ -793,13 +859,29 @@ class _SourcesScreenState extends State<SourcesScreen> {
                 SizedBox(
                   width: 126,
                   child: directory
-                      ? Align(
-                          alignment: Alignment.centerRight,
-                          child: Icon(
-                            CupertinoIcons.chevron_right,
-                            size: 12,
-                            color: palette.textTertiary,
-                          ),
+                      ? Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                ),
+                                textStyle: const TextStyle(fontSize: 12),
+                              ),
+                              onPressed: enabled
+                                  ? () => _addFolder(
+                                      DirectoryCrumb(entry.name, entry.locator),
+                                    )
+                                  : null,
+                              child: const Text('导入文件夹'),
+                            ),
+                            Icon(
+                              CupertinoIcons.chevron_right,
+                              size: 12,
+                              color: palette.textTertiary,
+                            ),
+                          ],
                         )
                       : issue != null
                       ? Text(
@@ -903,16 +985,21 @@ class _AddRemoteDialog extends StatefulWidget {
     required this.catalog,
     required this.suggestedSeries,
     this.count,
+    this.folderName,
   });
   final List<(SourceEntry, ImportTitle)> books;
   final LibraryCatalog catalog;
   final String suggestedSeries;
   final int? count;
+  final String? folderName;
+  String? get folderMessage =>
+      folderName == null ? null : '来自「$folderName」，包含子文件夹中的漫画。';
   String get initialVolumeTitle {
     final hint = books.first.$2;
-    return hint.number == null
+    final edition = hint.edition;
+    return edition == null
         ? hint.publication
-        : ImportTitle.volumeLabel(hint.number!);
+        : hint.publication.replaceFirst('$edition · ', '');
   }
 
   @override
@@ -968,6 +1055,10 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (widget.folderMessage case final message?) ...[
+                  Text(message),
+                  const SizedBox(height: 8),
+                ],
                 const Text('加入书库后后台准备页数和封面，打开时优先加载。在线阅读需要联网。'),
                 const SizedBox(height: 20),
                 DropdownButtonFormField<SeriesId>(

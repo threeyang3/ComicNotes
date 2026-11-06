@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:comicnotes/features/reader/reader_launcher.dart';
+import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
@@ -12,6 +13,69 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
 void main() {
+  for (final (label, size, japanese, saved, spread) in const [
+    (
+      'wide Japanese CBZ defaults to RTL spreads',
+      Size(1400, 900),
+      true,
+      false,
+      true,
+    ),
+    (
+      'narrow Japanese CBZ defaults to RTL single pages',
+      Size(760, 950),
+      true,
+      false,
+      false,
+    ),
+    (
+      'saved single-page LTR overrides manga and wide defaults',
+      Size(1400, 900),
+      true,
+      true,
+      false,
+    ),
+    (
+      'wide unclassified CBZ defaults to LTR spreads',
+      Size(1400, 900),
+      false,
+      false,
+      true,
+    ),
+  ]) {
+    testWidgets(label, (tester) async {
+      final document = _VolumeDocument(
+        'book',
+        1,
+        resumePage: 1,
+        embeddedComicInfo: japanese ? const ComicInfo(languageIso: 'ja') : null,
+      );
+      final fixture = _Fixture([document]);
+      final preferences = ReaderPreferencesStore();
+      if (saved) {
+        preferences.save(
+          'series',
+          const ReaderPreferences(direction: 'leftToRight', doublePage: false),
+        );
+      }
+
+      await fixture.mount(tester, size: size, preferences: preferences);
+
+      final reader = _reader(tester);
+      expect(reader.initialPage, 1);
+      expect(fixture.progress(document)?.pageId, document.pageAt(1).id);
+      expect(
+        ReaderPreset.manga.matches(reader.preferences),
+        japanese && !saved,
+      );
+      expect(
+        tester.widget<PageView>(find.byType(PageView)).reverse,
+        japanese && !saved,
+      );
+      expect(find.text(spread ? '2-3 / 3' : '2 / 3'), findsOneWidget);
+    });
+  }
+
   for (final exitsWithSystemButton in [false, true]) {
     testWidgets('macOS fullscreen follows the reading route '
         '(system exit: $exitsWithSystemButton)', (tester) async {
@@ -485,10 +549,12 @@ class _Fixture {
   Future<void> mount(
     WidgetTester tester, {
     bool lookupOnly = false,
+    Size size = const Size(1400, 1000),
+    ReaderPreferencesStore? preferences,
     Future<ComicDocument> Function(DocumentId, CancellationToken)?
     openVolumeDocument,
   }) async {
-    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -497,6 +563,7 @@ class _Fixture {
       annotationStore: notes,
       openDocument: (id) async => document(id),
       openVolumeDocument: openVolumeDocument,
+      preferences: preferences,
     );
     await tester.pumpWidget(
       MaterialApp(
@@ -524,7 +591,7 @@ class _FailingNoteStore extends MemoryAnnotationStore {
   void save(Annotation annotation) => throw StateError('Synthetic write error');
 }
 
-class _VolumeDocument extends ComicDocument {
+class _VolumeDocument extends ComicDocument implements ComicInfoDocument {
   _VolumeDocument(
     String id,
     this.number, {
@@ -532,6 +599,7 @@ class _VolumeDocument extends ComicDocument {
     this.resumePage,
     this.invalid = false,
     this.completed = false,
+    this.embeddedComicInfo,
   }) : id = DocumentId(id);
 
   @override
@@ -541,6 +609,8 @@ class _VolumeDocument extends ComicDocument {
   final int? resumePage;
   final bool invalid;
   final bool completed;
+  @override
+  final ComicInfo? embeddedComicInfo;
   final reads = <int>[];
   int closes = 0;
 

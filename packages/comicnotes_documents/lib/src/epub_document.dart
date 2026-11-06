@@ -198,6 +198,7 @@ class EpubComicDocument extends ComicDocument implements ComicPresentation {
           id: saved[index] ?? PageId('${id.value}/epub/$index'),
           index: index,
           name: '第 ${index + 1} 页',
+          chapterResource: logicalNames[index],
           size: archive.locator(ordered[index]).uncompressedSize,
           locator: archive.locator(ordered[index]),
         ),

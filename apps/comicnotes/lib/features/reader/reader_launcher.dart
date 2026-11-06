@@ -16,6 +16,7 @@ import 'reader_volume_picker.dart';
 import 'reader_volume_sequence.dart';
 import 'reader_volume_preparation.dart';
 import '../notes/note_previews.dart' show notePageIndex;
+import '../library/document_edition_editor.dart' show fileEdition;
 import '../library/library_file_locations.dart';
 
 class ReaderLauncher {
@@ -184,9 +185,7 @@ class ReaderLauncher {
         }
         final operation = pending = CancellationController();
         final title = readerVolumeTitle(latest);
-        final decodeWidth = readerPageDecodeWidth(
-          MediaQuery.sizeOf(readerContext).width,
-        );
+        final viewport = MediaQuery.sizeOf(readerContext);
         refresh(() => loadingLabel = '正在打开 $title…');
         try {
           prepared = await prepareWithRecovery(
@@ -199,7 +198,7 @@ class ReaderLauncher {
               recordProgress: current.recordProgress,
               restart: start,
               cancellation: operation.token,
-              decodeWidth: decodeWidth,
+              viewport: viewport,
             ),
             isActive: () =>
                 onReader(readerContext) && !operation.token.isCancelled,
@@ -243,6 +242,7 @@ class ReaderLauncher {
     }
 
     try {
+      final viewport = MediaQuery.sizeOf(context);
       volume = await prepareWithRecovery(
         context,
         entry,
@@ -254,6 +254,7 @@ class ReaderLauncher {
           targetPageId: targetPageId,
           onOpened: finishLoading,
           restart: fromStart,
+          viewport: viewport,
         ),
         isActive: active,
         beforeRecovery: finishLoading,
@@ -394,16 +395,48 @@ class ReaderLauncher {
 
   LibraryEntry? _entry(DocumentId id) => catalog.browseDocument(id);
 
+  static final _kana = RegExp(r'[ぁ-ゖァ-ヺ]');
+
+  ReaderPreferences _preferencesFor(
+    LibraryEntry entry,
+    ComicDocument document,
+    Size viewport,
+  ) {
+    final info = document.embeddedComicInfo;
+    final language = (info?.originalLanguageIso ?? info?.languageIso)
+        ?.toLowerCase()
+        .split(RegExp('[-_]'))
+        .first;
+    final manga =
+        document.prefersRightToLeft ||
+        info?.isManga == true ||
+        language == 'ja' ||
+        language == 'jpn' ||
+        fileEdition(entry) == '日版' ||
+        _kana.hasMatch(entry.series.originalTitle ?? '') ||
+        _kana.hasMatch(entry.series.title);
+    final base = ReaderPreferences(
+      doublePage:
+          viewport.width >= 900 && viewport.width >= viewport.height * 1.45,
+    );
+    final automatic = manga ? ReaderPreset.manga.apply(base) : base;
+    return preferences?.forSeries(
+          entry.series.id.value,
+          automatic: automatic,
+        ) ??
+        automatic;
+  }
+
   Future<_ReaderVolume> _prepareVolume(
     LibraryEntry entry, {
     required bool Function() active,
     required bool recordProgress,
+    required Size viewport,
     Annotation? targetAnnotation,
     PageId? targetPageId,
     VoidCallback? onOpened,
     bool restart = false,
     CancellationToken? cancellation,
-    int? decodeWidth,
   }) async {
     final id = entry.document.id;
     ComicDocument? document;
@@ -513,16 +546,14 @@ class ReaderLauncher {
                         : entry.progress?.pageIndex ?? 0))
                 .clamp(0, document.pageCount - 1)
                 .toInt();
-      final readerPreferences =
-          preferences?.forSeries(entry.series.id.value) ??
-          const ReaderPreferences();
-      if (decodeWidth != null) {
+      final readerPreferences = _preferencesFor(entry, document, viewport);
+      if (cancellation != null) {
         final bytes = await prepareVolumeFirstScreen(
           document,
           page: page,
           preferences: readerPreferences,
-          decodeWidth: decodeWidth,
-          cancellation: cancellation!,
+          decodeWidth: readerPageDecodeWidth(viewport.width),
+          cancellation: cancellation,
         );
         ensureActive();
         document = PreparedVolumeDocument(document, bytes);
@@ -572,6 +603,7 @@ class ReaderLauncher {
         entry: entry,
         document: opened,
         page: page,
+        preferences: readerPreferences,
         recordProgress: recordProgress,
         annotations: annotations,
         sourceAnnotation: sourceAnnotation,
@@ -631,8 +663,7 @@ class ReaderLauncher {
       key: ValueKey(entry.document.id),
       document: opened,
       fullscreenSession: fullscreenSession,
-      preferences:
-          preferences?.forSeries(seriesId) ?? const ReaderPreferences(),
+      preferences: volume.preferences,
       onPreferencesChanged: preferences == null
           ? null
           : (value) =>
@@ -644,7 +675,7 @@ class ReaderLauncher {
           ? null
           : () {
               updatePreferences(() => preferences!.reset(seriesId));
-              return preferences!.defaults;
+              return _preferencesFor(entry, opened, MediaQuery.sizeOf(context));
             },
       onPreviousVolume: onPrevious,
       previousVolumeTitle: previousTitle,
@@ -866,6 +897,7 @@ class _ReaderVolume {
     required this.entry,
     required this.document,
     required this.page,
+    required this.preferences,
     required this.recordProgress,
     required this.annotations,
     required this.sourceAnnotation,
@@ -874,6 +906,7 @@ class _ReaderVolume {
   final LibraryEntry entry;
   final ComicDocument document;
   final int page;
+  final ReaderPreferences preferences;
   final List<Annotation> annotations;
   final Annotation? sourceAnnotation;
   final editorKey = GlobalKey<NoteComposerState>();

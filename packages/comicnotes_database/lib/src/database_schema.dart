@@ -1,6 +1,6 @@
 import 'package:sqlite3/sqlite3.dart';
 
-const comicNotesSchemaVersion = 21;
+const comicNotesSchemaVersion = 24;
 
 void migrateComicNotesDatabase(Database database) {
   final current =
@@ -288,6 +288,52 @@ void migrateComicNotesDatabase(Database database) {
             'CREATE INDEX IF NOT EXISTS library_remote_object ON library_remote_replicas(provider,account_id,file_id)',
           );
           version = 21;
+        case 21:
+          database.execute(
+            '''CREATE TABLE IF NOT EXISTS document_chapter_cache (
+            document_id TEXT PRIMARY KEY NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+            source_version TEXT NOT NULL, chapters TEXT NOT NULL
+          )''',
+          );
+          version = 22;
+        case 22:
+          final chapterColumns = database
+              .select('PRAGMA table_info(document_chapter_cache)')
+              .map((row) => row['name'])
+              .toSet();
+          for (final (name, type) in const [
+            ('fingerprint', 'TEXT'),
+            ('page_count', 'INTEGER'),
+            ('observed_at', 'TEXT'),
+          ]) {
+            if (!chapterColumns.contains(name)) {
+              database.execute(
+                'ALTER TABLE document_chapter_cache ADD COLUMN $name $type',
+              );
+            }
+          }
+          database.execute('''
+            CREATE TABLE IF NOT EXISTS document_shared_chapters (
+              document_id TEXT PRIMARY KEY NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+              format TEXT NOT NULL, fingerprint TEXT NOT NULL, page_count INTEGER NOT NULL,
+              updated_at TEXT NOT NULL, chapters TEXT NOT NULL
+            );
+          ''');
+          version = 23;
+        case 23:
+          database.execute('''
+            CREATE TABLE IF NOT EXISTS library_remote_relocations (
+              id TEXT PRIMARY KEY NOT NULL,
+              document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+              account_id TEXT NOT NULL, account_key TEXT NOT NULL,
+              previous_file_id TEXT NOT NULL, file_id TEXT NOT NULL,
+              format TEXT NOT NULL, fingerprint TEXT NOT NULL, page_count INTEGER NOT NULL,
+              updated_at_us INTEGER NOT NULL, size INTEGER, revision TEXT
+            );
+            CREATE INDEX IF NOT EXISTS library_remote_relocation_scope
+              ON library_remote_relocations(document_id,account_id,updated_at_us,id);
+          ''');
+          version = 24;
         default:
           throw StateError('No migration registered for schema $version');
       }

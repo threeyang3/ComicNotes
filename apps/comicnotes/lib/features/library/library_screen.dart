@@ -14,6 +14,8 @@ import '../discovery/bangumi_account_dialog.dart';
 import '../discovery/series_metadata_panel.dart' show SeriesMetadataAction;
 import '../discovery/wikipedia_publication_panel.dart';
 import 'series_detail_header.dart';
+import 'series_chapter_loader.dart';
+import 'series_chapter_panel.dart';
 import 'series_resource_overview.dart';
 import 'series_resource_overview_panel.dart';
 import 'series_volume_groups.dart';
@@ -44,6 +46,7 @@ import '../sources/remote_preparation_controller.dart';
 import 'series_editor.dart';
 import 'package:flutter/services.dart';
 import 'import_title.dart';
+import 'book_metadata.dart';
 import 'volume_display_name.dart';
 import '../documents/local_document_factory.dart';
 import 'dart:io';
@@ -90,6 +93,7 @@ class LibraryScreen extends StatefulWidget {
     this.importCbz,
     required this.openDocument,
     this.openVolumeDocument,
+    this.chapterOpener,
     this.sources,
     this.offline,
     this.downloadQueue,
@@ -122,6 +126,7 @@ class LibraryScreen extends StatefulWidget {
   final Future<ComicDocument> Function(DocumentId) openDocument;
   final Future<ComicDocument> Function(DocumentId, CancellationToken)?
   openVolumeDocument;
+  final OpenDocumentUseCase Function()? chapterOpener;
   final SourcesController? sources;
   final OfflineCoordinator? offline;
   final DownloadQueue? downloadQueue;
@@ -862,6 +867,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                     )
                                   : _singleBooks
                                   ? SingleBookView(
+                                      openMetadataDocument: widget.openDocument,
                                       wantToRead: _catalog.wantToReadSeriesIds,
                                       onToggleWantToRead: (entry) =>
                                           _toggleWantToRead(entry.series.id),
@@ -1155,7 +1161,33 @@ class _LibraryScreenState extends State<LibraryScreen> {
               }
             }
 
+            void openChapters(LibraryEntry? entry) {
+              final preparations = widget.preparations;
+              final cancellable = preparations?.openRawCancellable;
+              unawaited(
+                showSeriesChapters(
+                  context,
+                  summary: fullSummary,
+                  initialVolume: entry,
+                  loader: SeriesChapterLoader(
+                    catalog: catalog,
+                    opener: widget.chapterOpener?.call(),
+                    openDocument: preparations?.openRaw ?? widget.openDocument,
+                    openVolumeDocument: cancellable != null
+                        ? (id, token) => cancellable(id, cancellation: token)
+                        : preparations == null
+                        ? widget.openVolumeDocument
+                        : null,
+                  ),
+                ),
+              );
+            }
+
             return _SeriesDetailScreen(
+              openMetadataDocument: widget.openDocument,
+              onShowChapters: fullSummary.documents.any(supportsSeriesChapters)
+                  ? openChapters
+                  : null,
               wantToRead: _catalog.wantToReadSeriesIds.contains(
                 summary.series.id,
               ),
@@ -1458,16 +1490,38 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _importCbz({DocumentId? reattachTo}) async {
-    final selectedPath = widget.selectCbzPath == null
-        ? (await openFile(
-            acceptedTypeGroups: const [
-              XTypeGroup(
-                label: '漫画与 PDF',
-                extensions: ['cbz', 'pdf', 'epub', 'mobi'],
-              ),
-            ],
-          ))?.path
-        : await widget.selectCbzPath!();
+    final picker = widget.selectCbzPath;
+    final String? selectedPath;
+    if (picker != null) {
+      selectedPath = await picker();
+    } else {
+      final files = await openFiles(
+        confirmButtonText: '导入',
+        acceptedTypeGroups: const [
+          XTypeGroup(
+            label: '漫画及同名 MangaTag 外挂',
+            extensions: ['cbz', 'pdf', 'epub', 'mobi', 'json'],
+          ),
+        ],
+      );
+      if (!mounted || files.isEmpty) return;
+      final comics = files
+          .where((file) => !file.path.toLowerCase().endsWith('.json'))
+          .toList();
+      if (comics.length != 1 ||
+          files.any(
+            (file) =>
+                file != comics.single &&
+                !p.equals(
+                  file.path,
+                  '${comics.single.path}$mangaTagSidecarSuffix',
+                ),
+          )) {
+        _showMessage('请选择一本漫画，可同时选中同目录的同名 MangaTag JSON。');
+        return;
+      }
+      selectedPath = comics.single.path;
+    }
     if (selectedPath == null || !mounted) return;
     final managedDirectory = widget.documentsDirectory;
     if (managedDirectory == null) {
@@ -1489,11 +1543,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     try {
       final documentId = reattachTo ?? _catalog.allocateDocumentId();
+      String? chapterVersion;
       final imported = widget.importCbz == null
           ? await LocalDocumentFactory.importCopy(
               selectedPath,
               managedDirectory,
               documentId,
+              onChapterVersion: (version) => chapterVersion = version,
             )
           : await widget.importCbz!(selectedPath, managedDirectory, documentId);
       final document = imported.document;
@@ -1501,6 +1557,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await document.close();
         throw StateError('Imported document identity does not match Catalog');
       }
+      final comicInfo = document.embeddedComicInfo;
+      final pageCount = document.pages.length;
+      final documentPages = document.documentPages;
+      final documentFingerprint = document.fingerprint;
+      final documentPath = imported.replicaLocation;
+      await document.close();
       final now = DateTime.now().toUtc();
       final basename = p.basenameWithoutExtension(selectedPath);
       final entries = _catalog.entries;
@@ -1518,32 +1580,42 @@ class _LibraryScreenState extends State<LibraryScreen> {
         basename,
         isKnownSeries: (name) => findSeriesByTitle(name) != null,
       );
+      final seriesTitle = comicInfo?.series ?? title.series;
       final series =
-          findSeriesByTitle(title.series) ??
+          findSeriesByTitle(seriesTitle) ??
           Series(
             id: SeriesId('series-${now.microsecondsSinceEpoch}'),
-            title: title.series,
+            title: seriesTitle,
+            author: comicInfo?.writer ?? comicInfo?.penciller,
+            originalTitle: comicInfo?.originalTitle,
           );
-      final pageCount = document.pages.length;
-      final documentPath = imported.replicaLocation;
-      await document.close();
+      final embeddedNumber = int.tryParse(comicInfo?.number ?? '', radix: 10);
+      final number = embeddedNumber != null && embeddedNumber >= 0
+          ? embeddedNumber
+          : title.number;
+      final fallbackTitle = number != title.number && number != null
+          ? ImportTitle.volumeLabel(number)
+          : number == null
+          ? seriesTitle
+          : title.publication;
       final publication = Publication(
         id: PublicationId('publication-${now.microsecondsSinceEpoch}'),
         seriesId: series.id,
-        title: title.publication,
-        number: title.number,
-        sortOrder: title.number ?? 0,
+        title: comicInfo?.title ?? fallbackTitle,
+        number: number,
+        sortOrder: number ?? 0,
+        releaseDate: comicInfo?.releaseDate,
       );
-      final documentPages = document.documentPages;
-      final documentFingerprint = document.fingerprint;
       final entry = LibraryEntry(
         series: series,
         publication: publication,
         originLocations: [p.normalize(p.absolute(selectedPath))],
+        edition:
+            comicInfo?.edition ?? (comicInfo == null ? null : title.edition),
         document: Document(
           id: documentId,
           format: LocalDocumentFactory.formatForPath(selectedPath),
-          title: basename,
+          title: comicInfo?.title ?? basename,
           pageCount: pageCount,
           fingerprint: documentFingerprint,
           pages: documentPages,
@@ -1566,6 +1638,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (attached == null && reattachTo != null) {
         if (widget.importCbz == null) {
           await File(documentPath).delete();
+          final sidecar = File('$documentPath$mangaTagSidecarSuffix');
+          if (await sidecar.exists()) await sidecar.delete();
           final parent = p.dirname(documentPath);
           if (p.equals(p.dirname(parent), managedDirectory)) {
             await Directory(parent).delete();
@@ -1575,6 +1649,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
         return;
       }
       if (attached == null) catalog.add(entry);
+      if (catalog is DocumentChapterCacheStore && chapterVersion != null) {
+        (catalog as DocumentChapterCacheStore).saveChapterCache(
+          attached ?? documentId,
+          chapterCacheEntry(
+            chapterVersion,
+            comicInfo?.chapters ?? const [],
+            fingerprint: documentFingerprint,
+            pageCount: pageCount,
+          ),
+        );
+      }
       if (!mounted) return;
       if (reattachTo == null) _selectSection('全部');
       _refreshStorage();
@@ -2628,7 +2713,10 @@ class _SeriesDetailScreen extends StatelessWidget {
   final CoverCache? covers;
   final OfflineCoordinator? offline;
   final DownloadQueue? downloadQueue;
+  final Future<ComicDocument> Function(DocumentId) openMetadataDocument;
   const _SeriesDetailScreen({
+    required this.openMetadataDocument,
+    this.onShowChapters,
     this.wantToRead = false,
     this.onToggleWantToRead,
     this.discovery,
@@ -2679,6 +2767,7 @@ class _SeriesDetailScreen extends StatelessWidget {
   final ValueChanged<Set<DocumentId>>? onBatchEdition;
   final ValueChanged<LibraryEntry> onBookShelves;
   final ValueChanged<LibraryEntry> onOpen;
+  final ValueChanged<LibraryEntry?>? onShowChapters;
   final VoidCallback? onContinue;
   final List<Shelf> shelves;
   final List<ShelfId> seriesShelves;
@@ -2846,6 +2935,9 @@ class _SeriesDetailScreen extends StatelessWidget {
                     summary: summary,
                     onContinue: onContinue,
                     onStart: () => onOpen(firstSeriesEntry(summary)),
+                    onShowChapters: onShowChapters == null
+                        ? null
+                        : () => onShowChapters!(null),
                     fileAvailability: fileAvailability,
                     discovery: discovery,
                     onContextMenu: showContextMenu,
@@ -3000,6 +3092,7 @@ class _SeriesDetailScreen extends StatelessWidget {
       children: [
         Divider(height: 1, color: CNPalette.of(context).separator),
         _SeriesVolumeRow(
+          openMetadataDocument: openMetadataDocument,
           entry: entry,
           availability: fileAvailability(entry),
           covers: covers,
@@ -3008,6 +3101,10 @@ class _SeriesDetailScreen extends StatelessWidget {
           offline: offline,
           downloadQueue: downloadQueue,
           onOpen: () => onOpen(entry),
+          onShowChapters:
+              onShowChapters == null || !supportsSeriesChapters(entry)
+              ? null
+              : () => onShowChapters!(entry),
           onBookShelves: () => onBookShelves(entry),
           onEdition: () => onEdition(entry),
           onMove: () => onMove(entry),
@@ -3265,7 +3362,9 @@ class _VolumePairKey extends ValueKey<DocumentId> {
 }
 
 class _SeriesVolumeRow extends StatelessWidget {
+  final Future<ComicDocument> Function(DocumentId) openMetadataDocument;
   const _SeriesVolumeRow({
+    required this.openMetadataDocument,
     required this.entry,
     required this.availability,
     required this.showProgress,
@@ -3274,6 +3373,7 @@ class _SeriesVolumeRow extends StatelessWidget {
     this.offline,
     this.downloadQueue,
     required this.onOpen,
+    this.onShowChapters,
     required this.onBookShelves,
     required this.onEdition,
     required this.onMove,
@@ -3291,6 +3391,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   final OfflineCoordinator? offline;
   final DownloadQueue? downloadQueue;
   final VoidCallback onOpen;
+  final VoidCallback? onShowChapters;
   final VoidCallback onBookShelves;
   final VoidCallback onEdition;
   final VoidCallback onMove;
@@ -3301,7 +3402,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final title = volumeDisplayName(entry);
+    final title = volumeDisplayName(entry, includeVolumeTitle: true);
     final originalTitle = entry.document.title ?? entry.publication.title;
     final edition = fileEdition(entry);
     final format = switch (entry.document.format) {
@@ -3332,6 +3433,17 @@ class _SeriesVolumeRow extends StatelessWidget {
       contentPadding: const EdgeInsets.symmetric(horizontal: 8),
       minTileHeight: 84,
       minVerticalPadding: 6,
+      trailing: canShowBookMetadata(entry)
+          ? IconButton(
+              tooltip: '查看书目信息',
+              onPressed: () => showBookMetadata(
+                context,
+                entry,
+                openDocument: openMetadataDocument,
+              ),
+              icon: const Icon(CupertinoIcons.info_circle, size: 16),
+            )
+          : null,
       title: Row(
         children: [
           ClipRRect(
@@ -3494,6 +3606,10 @@ class _SeriesVolumeRow extends StatelessWidget {
         onEdition();
       case 'series':
         onMove();
+      case 'bookMetadata':
+        showBookMetadata(context, entry, openDocument: openMetadataDocument);
+      case 'volumeChapters':
+        onShowChapters?.call();
       case copyResourceUri:
       case copyResourceMarkdown:
         copyDocumentResourceLink(
@@ -3514,9 +3630,13 @@ class _SeriesVolumeRow extends StatelessWidget {
     final palette = CNPalette.of(context);
     return [
       for (final item in [
+        if (onShowChapters != null)
+          ('volumeChapters', '查看本卷目录…', CupertinoIcons.list_bullet),
         ('shelf', '单本加入书架', CupertinoIcons.bookmark),
         ('edition', '设置文件版本', CupertinoIcons.doc_on_doc),
         ('series', '更改所属系列', CupertinoIcons.square_stack_3d_up),
+        if (canShowBookMetadata(entry))
+          ('bookMetadata', '查看书目信息…', CupertinoIcons.info_circle),
       ])
         PopupMenuItem(
           value: item.$1,

@@ -163,9 +163,108 @@ void main() {
       );
       addTearDown(reopened.close);
       expect(await reopened.coverBytes(), [2, 2]);
+      expect(reopened.embeddedComicInfo?.isManga, isTrue);
       expect(reopened.prefersRightToLeft, isTrue);
       expect(reopened.documentPages.map((p) => p.id), pages.map((p) => p.id));
       expect(await reopened.readPage(0), [1, 1]);
+    },
+  );
+
+  test(
+    'reads partial ComicInfo fields and valid bookmarks in page order',
+    () async {
+      final archive = ZipDecoder().decodeBytes(
+        await File(sourcePath).readAsBytes(),
+      );
+      archive.addFile(
+        ArchiveFile.bytes(
+          'COMICINFO.XML',
+          utf8.encode(r'''
+<?xml version="1.0" encoding="utf-8"?>
+<ComicInfo>
+  <Title>  測試卷  </Title>
+  <Series>アーカイブ</Series>
+  <Number>17.5</Number>
+  <Writer>原作者</Writer>
+  <Penciller>漫画家</Penciller>
+  <Translator> </Translator>
+  <Publisher>出版社</Publisher>
+  <Summary>短い &amp; 中文</Summary>
+  <Year>2024</Year><Month>2</Month><Day>29</Day>
+  <LanguageISO>zh-TW</LanguageISO>
+  <Manga>Yes</Manga>
+  <GTIN>9781234567897</GTIN>
+  <Pages>
+    <Page Image="2" Bookmark=" 最終話 "/>
+    <Page Image="x" Bookmark="Invalid"/>
+    <Page Image="99" Bookmark="Out of range"/>
+    <Page Image="-1" Bookmark="Negative"/>
+    <Page Image="1" Bookmark="   "/>
+    <Page Image="0" Bookmark="第一話"/>
+  </Pages>
+</ComicInfo>'''),
+        ),
+      );
+      await File(sourcePath).writeAsBytes(ZipEncoder().encode(archive));
+
+      final ComicDocument document = await CbzDocument.open(
+        sourcePath,
+        id: const DocumentId('metadata-fields'),
+      );
+      addTearDown(document.close);
+      final info = document.embeddedComicInfo!;
+      expect(info.title, '測試卷');
+      expect(info.series, 'アーカイブ');
+      expect(info.number, '17.5');
+      expect(info.writer, '原作者');
+      expect(info.penciller, '漫画家');
+      expect(info.translator, isNull);
+      expect(info.publisher, '出版社');
+      expect(info.summary, '短い & 中文');
+      expect(info.gtin, '9781234567897');
+      expect(info.languageIso, 'zh-TW');
+      expect(info.isManga, isTrue);
+      expect(document.prefersRightToLeft, isFalse);
+      expect(info.releaseDate, DateTime.utc(2024, 2, 29));
+      expect(
+        info.chapters.map((chapter) => (chapter.title, chapter.pageIndex)),
+        [('第一話', 0), ('最終話', 2)],
+      );
+      expect(document.pageAt(info.chapters.last.pageIndex).name, '10.png');
+      expect(await document.readPage(info.chapters.last.pageIndex), [10, 10]);
+    },
+  );
+
+  test(
+    'an incomplete or invalid release date leaves other ComicInfo usable',
+    () async {
+      for (final date in [
+        '<Year>2024</Year>',
+        '<Year>2025</Year><Month>2</Month><Day>29</Day>',
+      ]) {
+        final archive = Archive()
+          ..addFile(ArchiveFile.bytes('1.jpg', [1, 1]))
+          ..addFile(
+            ArchiveFile.bytes(
+              'ComicInfo.xml',
+              utf8.encode(
+                '<ComicInfo><Series>Series</Series>$date</ComicInfo>',
+              ),
+            ),
+          );
+        await File(sourcePath).writeAsBytes(ZipEncoder().encode(archive));
+        final document = await CbzDocument.open(
+          sourcePath,
+          id: const DocumentId('partial-date'),
+        );
+        try {
+          expect(document.embeddedComicInfo?.series, 'Series');
+          expect(document.embeddedComicInfo?.isManga, isFalse);
+          expect(document.embeddedComicInfo?.releaseDate, isNull);
+        } finally {
+          await document.close();
+        }
+      }
     },
   );
 
@@ -183,6 +282,11 @@ void main() {
         id: const DocumentId('fallback'),
       );
       expect(await document.coverBytes(), [1, 1]);
+      if (metadata == '<broken') {
+        expect(document.embeddedComicInfo, isNull);
+      } else {
+        expect(document.embeddedComicInfo?.chapters, isEmpty);
+      }
       await document.close();
     }
   });

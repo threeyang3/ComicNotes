@@ -78,6 +78,31 @@ abstract interface class LibraryDocumentAliases {
   DocumentId? lookupDocumentAlias(DocumentId peerDocument);
 }
 
+/// Device-local derived chapter metadata for the last observed file version.
+abstract interface class DocumentChapterCacheStore {
+  DocumentChapterCacheEntry? chapterCache(
+    DocumentId id, {
+    bool offline = false,
+  });
+  void saveChapterCache(DocumentId id, DocumentChapterCacheEntry entry);
+}
+
+final class DocumentChapterCacheEntry {
+  DocumentChapterCacheEntry({
+    required this.sourceVersion,
+    required Iterable<({String title, int pageIndex})> chapters,
+    this.fingerprint,
+    this.pageCount,
+  }) : chapters = List.unmodifiable(chapters);
+
+  final String sourceVersion;
+  final String? fingerprint;
+  final int? pageCount;
+
+  /// An empty list records a successful read of a file with no chapters.
+  final List<({String title, int pageIndex})> chapters;
+}
+
 extension LibraryBrowsing on LibraryCatalog {
   List<LibraryEntry> get browseEntries {
     final catalog = this;
@@ -207,7 +232,9 @@ mixin ShelfBatchOperations implements LibraryCatalog {
   }
 }
 
-class MemoryLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
+class MemoryLibraryCatalog
+    with ShelfBatchOperations
+    implements LibraryCatalog, DocumentChapterCacheStore {
   MemoryLibraryCatalog([Iterable<LibraryEntry> seed = const []])
     : _entries = [...seed];
 
@@ -218,6 +245,7 @@ class MemoryLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
   final Map<ShelfId, Set<DocumentId>> _shelfDocuments = {};
   final Map<ShelfId, Set<DocumentId>> _shelfExclusions = {};
   final Map<DocumentId, List<DocumentPage>> _documentPages = {};
+  final Map<DocumentId, DocumentChapterCacheEntry> _chapterCache = {};
   final Set<SeriesId> _wantToReadSeriesIds = {};
 
   @override
@@ -496,6 +524,19 @@ class MemoryLibraryCatalog with ShelfBatchOperations implements LibraryCatalog {
   @override
   List<DocumentPage> pagesForDocument(DocumentId documentId) =>
       _documentPages[documentId] ?? const [];
+
+  @override
+  DocumentChapterCacheEntry? chapterCache(
+    DocumentId id, {
+    bool offline = false,
+  }) => _chapterCache[id];
+
+  @override
+  void saveChapterCache(DocumentId id, DocumentChapterCacheEntry entry) {
+    if (_entries.any((book) => book.document.id == id)) {
+      _chapterCache[id] = entry;
+    }
+  }
 
   @override
   void updateProgress(DocumentProgress progress) {

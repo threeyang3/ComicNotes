@@ -181,7 +181,7 @@ Future<AppDependencies> openAppDependencies() async {
   );
   final covers = CoverCache(
     directory: p.join(directory.path, 'covers'),
-    openDocument: opener.execute,
+    openDocument: (id) => opener.execute(id, includeSidecar: false),
   );
   final preparations = RemotePreparationController(
     catalog: catalog,

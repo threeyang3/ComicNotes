@@ -316,7 +316,8 @@ void mergeLatestReadingProgress(
 ) {
   for (final entry in incoming.entries) {
     final current = into[entry.key];
-    if (current == null || entry.value.updatedAt.isAfter(current.updatedAt)) {
+    if (current == null ||
+        compareReadingProgressForSync(entry.value, current) > 0) {
       into[entry.key] = entry.value;
     }
   }

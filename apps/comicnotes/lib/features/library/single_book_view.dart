@@ -1,3 +1,4 @@
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import '../settings/app_preferences.dart';
+import 'book_metadata.dart';
 import 'document_edition_editor.dart';
 import 'library_context_menu.dart';
 import 'library_file_locations.dart';
@@ -18,6 +20,7 @@ class SingleBookView extends StatelessWidget {
   const SingleBookView({
     super.key,
     required this.entries,
+    this.openMetadataDocument,
     required this.listView,
     required this.coverWidth,
     this.visibleColumns,
@@ -35,6 +38,7 @@ class SingleBookView extends StatelessWidget {
     this.wantToRead = const {},
     this.onToggleWantToRead,
   });
+  final Future<ComicDocument> Function(DocumentId)? openMetadataDocument;
   final List<LibraryEntry> entries;
   final bool listView;
   final double coverWidth;
@@ -80,7 +84,7 @@ class SingleBookView extends StatelessWidget {
           null => '—',
         };
 
-  LibraryTablePreviewData _preview(LibraryEntry entry) =>
+  LibraryTablePreviewData _preview(BuildContext context, LibraryEntry entry) =>
       LibraryTablePreviewData(
         cover: ComicCover(
           document: entry.document,
@@ -108,6 +112,15 @@ class SingleBookView extends StatelessWidget {
             onPressed: () => onRead(entry),
             child: Text(_unavailable(entry) ? '查看文件状态' : '打开阅读'),
           ),
+          if (openMetadataDocument != null && canShowBookMetadata(entry))
+            TextButton(
+              onPressed: () => showBookMetadata(
+                context,
+                entry,
+                openDocument: openMetadataDocument!,
+              ),
+              child: const Text('查看书目信息'),
+            ),
           TextButton(
             onPressed: () => onDetails(entry),
             child: const Text('查看所属系列'),
@@ -160,7 +173,7 @@ class SingleBookView extends StatelessWidget {
         ],
         menu: _menu,
         onContextMenu: _showContextMenu,
-        preview: _preview,
+        preview: (entry) => _preview(context, entry),
         onOpen: onRead,
       );
     }
@@ -243,6 +256,8 @@ class SingleBookView extends StatelessWidget {
       ),
     const PopupMenuItem(value: 'shelves', child: Text('加入书架…')),
     const PopupMenuItem(value: 'details', child: Text('查看所属系列')),
+    if (openMetadataDocument != null && canShowBookMetadata(entry))
+      const PopupMenuItem(value: 'bookMetadata', child: Text('查看书目信息…')),
     const PopupMenuDivider(),
     ...resourceLinkMenuItems(
       uriAction: copyResourceUri,
@@ -273,6 +288,9 @@ class SingleBookView extends StatelessWidget {
     if (value == 'wantToRead') onToggleWantToRead?.call(entry);
     if (value == 'shelves') onShelves(entry);
     if (value == 'details') onDetails(entry);
+    if (value == 'bookMetadata' && openMetadataDocument != null) {
+      showBookMetadata(context, entry, openDocument: openMetadataDocument!);
+    }
     if (value == copyResourceUri || value == copyResourceMarkdown) {
       copyDocumentResourceLink(
         context,

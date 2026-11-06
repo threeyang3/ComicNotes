@@ -79,3 +79,13 @@ abstract interface class StorageSource {
     CancellationToken? cancellation,
   });
 }
+
+/// Optional lookup for a file whose name is the original name plus a suffix
+/// in the same folder, including sources that use opaque file locators.
+abstract interface class SiblingStorageSource {
+  Future<SourceLocator?> siblingWithSuffix(
+    SourceLocator file,
+    String suffix, {
+    CancellationToken? cancellation,
+  });
+}

@@ -2,6 +2,18 @@ import 'package:comicnotes/features/library/import_title.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('keeps a subtitle after an explicit volume marker', () {
+    final local = ImportTitle.parse('作品 第02卷：追逐星星.cbz');
+    expect(local.series, '作品');
+    expect(local.number, 2);
+    expect(local.publication, '第 2 卷 · 追逐星星');
+
+    final remote = ImportTitle.forScan('Vol.02 - 追逐星星.cbz', '作品 [台版]');
+    expect(remote.series, '作品');
+    expect(remote.number, 2);
+    expect(remote.publication, '台版 · 第 2 卷 · 追逐星星');
+  });
+
   test(
     'edition and Arabic or Chinese volumes belong to publication, not series',
     () {

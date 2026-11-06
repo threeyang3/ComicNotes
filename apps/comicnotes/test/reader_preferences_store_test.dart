@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
@@ -38,6 +39,77 @@ void main() {
     addTearDown(() => dir.deleteSync(recursive: true));
     final file = File('${dir.path}/preferences.json')..writeAsStringSync('{');
     expect(ReaderPreferencesStore(file: file).forSeries('a').fit, 'page');
+  });
+
+  test(
+    'automatic defaults yield to saved series and explicit global defaults',
+    () {
+      const automatic = ReaderPreferences(doublePage: true);
+      const stock = ReaderPreferences();
+      final dir = Directory.systemTemp.createTempSync('reader-settings-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/preferences.json');
+      final store = ReaderPreferencesStore(file: file);
+      store.save('single', stock);
+
+      final reopened = ReaderPreferencesStore(file: file);
+      expect(
+        reopened.forSeries('new', automatic: automatic).doublePage,
+        isTrue,
+      );
+      expect(
+        reopened.forSeries('single', automatic: automatic).doublePage,
+        isFalse,
+      );
+      reopened.reset('single');
+      expect(
+        reopened.forSeries('single', automatic: automatic).doublePage,
+        isTrue,
+      );
+
+      reopened.setDefaults(stock);
+      final withGlobalDefaults = ReaderPreferencesStore(file: file);
+      expect(
+        withGlobalDefaults.forSeries('new', automatic: automatic).doublePage,
+        isFalse,
+      );
+    },
+  );
+
+  test('legacy files keep series and non-stock global preferences', () {
+    const automatic = ReaderPreferences(doublePage: true);
+    const stock = ReaderPreferences();
+    final dir = Directory.systemTemp.createTempSync('reader-settings-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/preferences.json');
+    void writeLegacy(ReaderPreferences defaults) {
+      file.writeAsStringSync(
+        jsonEncode({
+          'version': 1,
+          'defaults': defaults.toJson(),
+          'series': {'single': stock.toJson()},
+        }),
+      );
+    }
+
+    writeLegacy(stock);
+    final fromStock = ReaderPreferencesStore(file: file);
+    expect(fromStock.forSeries('new', automatic: automatic).doublePage, isTrue);
+    expect(
+      fromStock.forSeries('single', automatic: automatic).doublePage,
+      isFalse,
+    );
+
+    writeLegacy(const ReaderPreferences(layout: 'vertical'));
+    final fromCustom = ReaderPreferencesStore(file: file);
+    expect(
+      fromCustom.forSeries('new', automatic: automatic).layout,
+      'vertical',
+    );
+    expect(
+      fromCustom.forSeries('single', automatic: automatic).layout,
+      'horizontal',
+    );
   });
 
   test('changing global reading defaults keeps existing series overrides', () {

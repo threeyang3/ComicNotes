@@ -2,7 +2,9 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
+import 'chapter_source_version.dart';
 import 'document_factory.dart';
+import 'remote_library.dart' show SourceBinding;
 import 'replica_resolver.dart';
 import 'source_registry.dart';
 import 'session_document.dart';
@@ -36,8 +38,79 @@ final class OpenDocumentUseCase {
   Future<ComicDocument> execute(
     DocumentId documentId, {
     CancellationToken? cancellation,
+    bool includeSidecar = true,
+  }) async => (await _execute(
+    documentId,
+    cancellation: cancellation,
+    includeSidecar: includeSidecar,
+  )).$1;
+
+  /// Stat the first readable replica without opening the comic or companion.
+  Future<String?> chapterSourceVersion(
+    DocumentId documentId, {
+    CancellationToken? cancellation,
   }) async {
     cancellation?.throwIfCancelled();
+    final document = _document(documentId);
+    final candidates = _candidates(documentId);
+    while (true) {
+      final replica = resolver.resolve(candidates);
+      final storage = _storage(replica);
+      try {
+        final version = await chapterSourceVersionForReplica(
+          storage,
+          replica.locator,
+          format: document.format,
+          origins: _origins(documentId, storage),
+          cancellation: cancellation,
+        );
+        _checkSource(storage, cancellation);
+        return version;
+      } on SourceException catch (error) {
+        cancellation?.throwIfCancelled();
+        if (error.kind != SourceErrorKind.notFound) rethrow;
+        candidates.remove(replica);
+        if (!_hasAvailable(candidates)) rethrow;
+      }
+    }
+  }
+
+  /// The TOC can describe a replacement file without changing the stored page
+  /// map, reading progress, or the reader's expected fingerprint.
+  Future<
+    ({
+      String? sourceVersion,
+      String fingerprint,
+      int pageCount,
+      List<ComicChapter> chapters,
+    })
+  >
+  readChapterSnapshot(
+    DocumentId documentId, {
+    CancellationToken? cancellation,
+  }) async {
+    final (document, sourceVersion) = await _execute(
+      documentId,
+      cancellation: cancellation,
+      includeSidecar: true,
+      chaptersOnly: true,
+    );
+    try {
+      cancellation?.throwIfCancelled();
+      return (
+        sourceVersion: sourceVersion,
+        fingerprint: document.fingerprint,
+        pageCount: document.pageCount,
+        chapters: List<ComicChapter>.unmodifiable(
+          document.embeddedComicInfo?.chapters ?? const [],
+        ),
+      );
+    } finally {
+      await document.close();
+    }
+  }
+
+  Document _document(DocumentId documentId) {
     final document = documents.documentById(documentId);
     if (document == null) {
       throw SourceException(
@@ -46,7 +119,10 @@ final class OpenDocumentUseCase {
         retryable: false,
       );
     }
+    return document;
+  }
 
+  List<DocumentReplica> _candidates(DocumentId documentId) {
     final candidates = replicas.replicasForDocument(documentId).toList();
     final localState = offline?.latest(documentId);
     if (localState?.phase == OfflinePhase.cleanupRequired &&
@@ -57,54 +133,116 @@ final class OpenDocumentUseCase {
         retryable: false,
       );
     }
+    return candidates;
+  }
+
+  StorageSource _storage(DocumentReplica replica) {
+    if (replica.kind == DocumentReplicaKind.remote &&
+        !sources.contains(replica.sourceId)) {
+      throw const SourceException(
+        kind: SourceErrorKind.unauthorized,
+        message: 'Remote source is signed out; reconnect it to read this file',
+        retryable: false,
+      );
+    }
+    final storage = sources.require(replica.sourceId);
+    if (!storage.capabilities.randomAccess) {
+      throw const SourceException(
+        kind: SourceErrorKind.rangeUnsupported,
+        message: 'Source does not support random access',
+        retryable: false,
+      );
+    }
+    return storage;
+  }
+
+  Iterable<String> _origins(DocumentId id, StorageSource storage) =>
+      storage is LocalStorageSource
+      ? pageMaps.browseDocument(id)?.originLocations ?? const []
+      : const [];
+
+  void _checkSource(StorageSource storage, CancellationToken? cancellation) {
+    SourceBinding(sources, storage).check(cancellation);
+  }
+
+  bool _hasAvailable(List<DocumentReplica> candidates) => candidates.any(
+    (replica) => replica.availability == DocumentAvailability.available,
+  );
+
+  Future<(ComicDocument, String?)> _execute(
+    DocumentId documentId, {
+    required CancellationToken? cancellation,
+    required bool includeSidecar,
+    bool chaptersOnly = false,
+  }) async {
+    cancellation?.throwIfCancelled();
+    final document = _document(documentId);
+    final candidates = _candidates(documentId);
+    (SourceException, StackTrace)? firstMissingRemote;
     while (true) {
       cancellation?.throwIfCancelled();
       final replica = resolver.resolve(candidates);
-      if (replica.kind == DocumentReplicaKind.remote &&
-          !sources.contains(replica.sourceId)) {
-        throw const SourceException(
-          kind: SourceErrorKind.unauthorized,
-          message:
-              'Remote source is signed out; reconnect it to read this file',
-          retryable: false,
-        );
-      }
-      final storage = sources.require(replica.sourceId);
-      if (!storage.capabilities.randomAccess) {
-        throw const SourceException(
-          kind: SourceErrorKind.rangeUnsupported,
-          message: 'Source does not support random access',
-          retryable: false,
-        );
-      }
+      final storage = _storage(replica);
+      final origins = includeSidecar
+          ? _origins(documentId, storage)
+          : const <String>[];
       final release = usage?.acquire(replica.id) ?? () {};
       RandomAccessDataSource raw;
+      String? before;
       try {
+        if (chaptersOnly) {
+          before = await chapterSourceVersionForReplica(
+            storage,
+            replica.locator,
+            format: document.format,
+            origins: origins,
+            cancellation: cancellation,
+          );
+          _checkSource(storage, cancellation);
+        }
         raw = await storage.openRandomAccess(
           replica.locator,
           cancellation: cancellation,
         );
-      } on SourceException catch (error) {
+        if (chaptersOnly && replica.kind == DocumentReplicaKind.remote) {
+          try {
+            await refreshChapterReadSource(raw, cancellation: cancellation);
+          } catch (_) {
+            try {
+              await raw.close();
+            } catch (_) {}
+            rethrow;
+          }
+        }
+      } on SourceException catch (error, stackTrace) {
         release();
         cancellation?.throwIfCancelled();
-        if (replica.kind == DocumentReplicaKind.remote ||
-            error.kind != SourceErrorKind.notFound)
-          rethrow;
-        replicas.saveReplica(
-          DocumentReplica(
-            id: replica.id,
-            documentId: replica.documentId,
-            sourceId: replica.sourceId,
-            locator: replica.locator,
-            kind: replica.kind,
-            availability: DocumentAvailability.missing,
-            fingerprint: replica.fingerprint,
-            cachedAt: replica.cachedAt,
-          ),
-        );
-        final owned = offline?.latest(documentId);
-        if (owned?.replicaId == replica.id) offline!.missing(owned!);
-        candidates.removeWhere((r) => r.id == replica.id);
+        if (error.kind != SourceErrorKind.notFound) rethrow;
+        candidates.remove(replica);
+        if (replica.kind == DocumentReplicaKind.remote) {
+          firstMissingRemote ??= (error, stackTrace);
+          if (!_hasAvailable(candidates)) {
+            Error.throwWithStackTrace(
+              firstMissingRemote.$1,
+              firstMissingRemote.$2,
+            );
+          }
+        } else if (!chaptersOnly) {
+          replicas.saveReplica(
+            DocumentReplica(
+              id: replica.id,
+              documentId: replica.documentId,
+              sourceId: replica.sourceId,
+              locator: replica.locator,
+              kind: replica.kind,
+              availability: DocumentAvailability.missing,
+              fingerprint: replica.fingerprint,
+              cachedAt: replica.cachedAt,
+            ),
+          );
+          final owned = offline?.latest(documentId);
+          if (owned?.replicaId == replica.id) offline!.missing(owned!);
+        }
         if (candidates.isEmpty) rethrow;
         continue;
       } catch (_) {
@@ -118,8 +256,12 @@ final class OpenDocumentUseCase {
           storage,
           raw,
           cancellation,
+          includeSidecar: includeSidecar,
+          chaptersOnly: chaptersOnly,
+          chapterVersion: before,
+          origins: origins,
         );
-        return LeasedDocument(opened, release);
+        return (LeasedDocument(opened, release), before);
       } catch (_) {
         release();
         rethrow;
@@ -132,8 +274,12 @@ final class OpenDocumentUseCase {
     DocumentReplica replica,
     StorageSource storage,
     RandomAccessDataSource raw,
-    CancellationToken? cancellation,
-  ) async {
+    CancellationToken? cancellation, {
+    required bool includeSidecar,
+    required bool chaptersOnly,
+    required String? chapterVersion,
+    required Iterable<String> origins,
+  }) async {
     var input = raw;
     try {
       if (replica.kind == DocumentReplicaKind.remote) {
@@ -152,27 +298,63 @@ final class OpenDocumentUseCase {
     }
     // Calling the factory transfers source ownership to the returned document
     // or to the factory's failure path.
-    final opened = await factory.open(
-      document: document,
+    var opened = await factory.open(
+      document: chaptersOnly
+          ? Document(id: document.id, format: document.format, pageCount: 0)
+          : document,
       source: input,
-      pageMap: pageMaps.pagesForDocument(document.id),
+      pageMap: chaptersOnly ? const [] : pageMaps.pagesForDocument(document.id),
     );
-    if (cancellation?.isCancelled ?? false) {
+    try {
+      if (includeSidecar && !(cancellation?.isCancelled ?? false)) {
+        if (replica.kind == DocumentReplicaKind.remote) {
+          opened = await attachRemoteMangaTagSidecar(
+            opened,
+            storage,
+            replica.locator,
+            format: document.format,
+            cancellation: cancellation,
+            requireRead: chaptersOnly,
+          );
+        } else if (storage is LocalStorageSource) {
+          opened = await attachLocalMangaTagSidecar(
+            opened,
+            replica.locator.value,
+            format: document.format.name,
+            origins: origins,
+            requireRead: chaptersOnly,
+          );
+        }
+      }
+      cancellation?.throwIfCancelled();
+      if (chapterVersion != null) {
+        final after = await chapterSourceVersionForReplica(
+          storage,
+          replica.locator,
+          format: document.format,
+          origins: origins,
+          cancellation: cancellation,
+        );
+        _checkSource(storage, cancellation);
+        if (after != chapterVersion) {
+          throw const SourceException(
+            kind: SourceErrorKind.integrity,
+            message: 'Comic or companion changed while reading its chapters',
+            retryable: true,
+          );
+        }
+      }
+      if (storage is SessionBoundSource) {
+        final session = (storage as SessionBoundSource).session;
+        session.check();
+        return SessionDocument(opened, session);
+      }
+      return opened;
+    } catch (_) {
       try {
         await opened.close();
       } catch (_) {}
-      cancellation!.throwIfCancelled();
+      rethrow;
     }
-    if (storage is SessionBoundSource) {
-      final session = (storage as SessionBoundSource).session;
-      if (!session.active) {
-        try {
-          await opened.close();
-        } catch (_) {}
-        session.check();
-      }
-      return SessionDocument(opened, session);
-    }
-    return opened;
   }
 }

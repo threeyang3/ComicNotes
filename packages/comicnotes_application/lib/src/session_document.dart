@@ -3,10 +3,13 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 
 /// Guard outside CBZ and its block cache: even cache hits cannot bypass revoke.
-class SessionDocument implements ComicDocument, ComicPresentation {
+class SessionDocument
+    implements ComicDocument, ComicPresentation, ComicInfoDocument {
   SessionDocument(this.inner, this.session);
   final ComicDocument inner;
   final SourceSession session;
+  @override
+  ComicInfo? get embeddedComicInfo => inner.embeddedComicInfo;
   @override
   bool get rightToLeft => inner.prefersRightToLeft;
   @override

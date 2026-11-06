@@ -215,6 +215,8 @@ Future<bool> relocateBaiduFile({
         previous: previous,
         verified: document,
         location: file.locator,
+        size: after.size,
+        revision: after.revision,
       );
 }
 

@@ -8,6 +8,167 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('migrates, persists and clears derived chapter data per document', () {
+    final directory = Directory.systemTemp.createTempSync('chapter-cache-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/library.sqlite';
+    final oldDatabase = sqlite3.open(path);
+    final oldCatalog = SqliteLibraryCatalog(oldDatabase);
+    final series = Series(id: const SeriesId('series'), title: 'Series');
+    const first = DocumentId('first');
+    const second = DocumentId('second');
+    for (final id in [first, second]) {
+      oldCatalog.add(
+        LibraryEntry(
+          series: series,
+          publication: Publication(
+            id: PublicationId(id.value),
+            seriesId: series.id,
+            title: id.value,
+          ),
+          document: Document(id: id, format: DocumentFormat.cbz, pageCount: 30),
+        ),
+      );
+    }
+    oldDatabase.execute('''
+      DROP TABLE document_shared_chapters;
+      DROP TABLE document_chapter_cache;
+      CREATE TABLE document_chapter_cache (
+        document_id TEXT PRIMARY KEY NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+        source_version TEXT NOT NULL, chapters TEXT NOT NULL
+      );
+      INSERT INTO document_chapter_cache VALUES ('first','legacy-local','[["旧目录",4]]');
+    ''');
+    oldDatabase.userVersion = 22;
+    oldCatalog.close();
+
+    final migrated = SqliteLibraryCatalog(sqlite3.open(path));
+    expect(migrated.entries, hasLength(2));
+    expect(migrated.chapterCache(first)?.chapters.single.title, '旧目录');
+    expect(migrated.chapterCache(first)?.fingerprint, isNull);
+    expect(migrated.exportChapterDirectories(), isEmpty);
+    final chapters = DocumentChapterCacheEntry(
+      sourceVersion: 'file-a',
+      chapters: const [
+        (title: '第一話', pageIndex: 3),
+        (title: '第二話', pageIndex: 21),
+      ],
+    );
+    migrated.saveChapterCache(first, chapters);
+    migrated.saveChapterCache(
+      second,
+      DocumentChapterCacheEntry(sourceVersion: 'file-b', chapters: const []),
+    );
+    migrated.close();
+
+    final reopened = SqliteLibraryCatalog(sqlite3.open(path));
+    addTearDown(reopened.close);
+    expect(reopened.chapterCache(first)?.sourceVersion, 'file-a');
+    expect(reopened.chapterCache(first)?.chapters, chapters.chapters);
+    expect(reopened.chapterCache(second)?.chapters, isEmpty);
+    reopened.saveChapterCache(
+      first,
+      DocumentChapterCacheEntry(
+        sourceVersion: 'file-a-new',
+        chapters: const [],
+      ),
+    );
+    expect(reopened.chapterCache(first)?.sourceVersion, 'file-a-new');
+    expect(reopened.chapterCache(first)?.chapters, isEmpty);
+    reopened.permanentlyDeleteLibraryDocument(first);
+    expect(reopened.chapterCache(first), isNull);
+    reopened.saveChapterCache(first, chapters);
+    expect(reopened.chapterCache(first), isNull);
+    expect(reopened.chapterCache(second)?.sourceVersion, 'file-b');
+  });
+
+  test('shares only verified directories and keeps local source stamps', () {
+    final catalog = SqliteLibraryCatalog(sqlite3.openInMemory());
+    addTearDown(catalog.close);
+    const id = DocumentId('volume');
+    const series = SeriesId('series');
+    final fingerprint = 'a' * 64;
+    catalog.add(
+      LibraryEntry(
+        series: Series(id: series, title: 'Series'),
+        publication: Publication(
+          id: const PublicationId('book'),
+          seriesId: series,
+          title: 'Book',
+        ),
+        document: Document(
+          id: id,
+          format: DocumentFormat.cbz,
+          pageCount: 10,
+          fingerprint: fingerprint,
+        ),
+      ),
+    );
+    LibraryChapterDirectory peer(String fingerprint, int pageIndex) =>
+        LibraryChapterDirectory(
+          documentId: id,
+          format: DocumentFormat.cbz,
+          fingerprint: fingerprint,
+          pageCount: 10,
+          updatedAt: DateTime.now().toUtc().add(const Duration(seconds: 1)),
+          chapters: [(title: '同步目录', pageIndex: pageIndex)],
+        );
+    expect(
+      catalog.mergeChapterDirectories([
+        peer('b' * 64, 3),
+        peer(fingerprint, 10),
+      ]),
+      0,
+    );
+    expect(catalog.chapterCache(id), isNull);
+    expect(catalog.mergeChapterDirectories([peer(fingerprint, 3)]), 1);
+    expect(catalog.chapterCache(id)?.sourceVersion, isEmpty);
+    expect(catalog.chapterCache(id)?.chapters.single.title, '同步目录');
+
+    // A first read on the receiving device has no adjacent sidecar. Its empty
+    // result can be locally valid without removing the peer's directory.
+    catalog.saveChapterCache(
+      id,
+      DocumentChapterCacheEntry(
+        sourceVersion: '/this-device/private/volume.cbz',
+        fingerprint: fingerprint,
+        pageCount: 10,
+        chapters: const [],
+      ),
+    );
+    expect(catalog.chapterCache(id)?.chapters, isEmpty);
+    expect(
+      catalog.chapterCache(id, offline: true)?.chapters.single.title,
+      '同步目录',
+    );
+    expect(
+      catalog.exportChapterDirectories().single.chapters.single.title,
+      '同步目录',
+    );
+
+    catalog.saveChapterCache(
+      id,
+      DocumentChapterCacheEntry(
+        sourceVersion: '/this-device/private/volume.cbz',
+        fingerprint: fingerprint,
+        pageCount: 10,
+        chapters: const [(title: '本机更新', pageIndex: 4)],
+      ),
+    );
+    expect(
+      catalog.exportChapterDirectories().single.chapters.single.title,
+      '本机更新',
+    );
+    expect(
+      catalog.exportChapterDirectories().single.toJson().toString(),
+      isNot(contains('/this-device')),
+    );
+    catalog.permanentlyDeleteLibraryDocument(id);
+    expect(catalog.exportChapterDirectories(), isEmpty);
+    expect(catalog.mergeChapterDirectories([peer(fingerprint, 3)]), 0);
+    expect(catalog.chapterCache(id), isNull);
+  });
+
   test('reports first series import only after the outer write commits', () {
     final catalog = SqliteLibraryCatalog(sqlite3.openInMemory());
     addTearDown(catalog.close);

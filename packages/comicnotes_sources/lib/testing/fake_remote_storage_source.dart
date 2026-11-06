@@ -15,7 +15,8 @@ final class RequestedRange {
 ///
 /// It supports latency, short reads, offline failures, cancellation, and
 /// request accounting without coupling tests to a real network protocol.
-final class FakeRemoteStorageSource implements StorageSource {
+final class FakeRemoteStorageSource
+    implements StorageSource, SiblingStorageSource {
   FakeRemoteStorageSource({
     this.id = const SourceId('fake-remote'),
     this.displayName = 'Fake Remote',
@@ -100,6 +101,18 @@ final class FakeRemoteStorageSource implements StorageSource {
       kind: SourceEntryKind.file,
       size: bytes.length,
     );
+  }
+
+  @override
+  Future<SourceLocator?> siblingWithSuffix(
+    SourceLocator file,
+    String suffix, {
+    CancellationToken? cancellation,
+  }) async {
+    cancellation?.throwIfCancelled();
+    _throwIfOffline();
+    final sibling = SourceLocator('${file.value}$suffix');
+    return _files.containsKey(sibling) ? sibling : null;
   }
 
   @override

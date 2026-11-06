@@ -162,6 +162,120 @@ void main() {
     sources.dispose();
   });
 
+  testWidgets('imports a remote folder and its subfolders from the browser', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1100, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final root = SourceLocator('opaque-root');
+    final nested = SourceEntry(
+      locator: SourceLocator('nested-folder'),
+      name: '特典',
+      kind: SourceEntryKind.directory,
+    );
+    final first = SourceEntry(
+      locator: SourceLocator('first-volume'),
+      name: '01.cbz',
+      kind: SourceEntryKind.file,
+    );
+    final second = SourceEntry(
+      locator: SourceLocator('second-volume'),
+      name: '02.CBZ',
+      kind: SourceEntryKind.file,
+    );
+    final unsupported = SourceEntry(
+      locator: SourceLocator('readme'),
+      name: '说明.txt',
+      kind: SourceEntryKind.file,
+    );
+    final remote = RemoteFixture(remoteArchive(count: 2));
+    remote.directories[childDirectory.locator] = [first, nested, unsupported];
+    remote.directories[nested.locator] = [first, second];
+    final catalog = MemoryLibraryCatalog();
+    final registry = SourceRegistry([remote]);
+    final importer = AddRemotePublication(
+      catalog: catalog,
+      validateFirstPage: checkImage,
+    );
+    final saved = (await importer.execute(
+      binding: SourceBinding(registry, remote),
+      entry: first,
+      title: '原卷册',
+      newSeriesTitle: '原系列',
+      cancellation: CancellationController().token,
+    )).entry;
+    final pageId = catalog.pagesForDocument(saved.document.id).last.id;
+    catalog.updateProgress(
+      DocumentProgress(
+        documentId: saved.document.id,
+        pageId: pageId,
+        pageIndex: 1,
+        updatedAt: DateTime.utc(2026),
+      ),
+    );
+    final sources = SourcesController(
+      registry: registry,
+      catalog: catalog,
+      importer: importer,
+      deferredImport: true,
+      describeSources: () => [
+        BrowseSourceInfo(remote.id, 'Synthetic', root, ''),
+      ],
+    );
+    await sources.select(sources.sources.single);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SourcesScreen(
+            controller: sources,
+            onShow: (_) => fail('folder import stays in browser'),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('导入文件夹'));
+    await tester.pumpAndSettle();
+    expect(sources.path.single.locator, root);
+    expect(remote.listed, [root, childDirectory.locator, nested.locator]);
+    expect(find.text('导入 2 本漫画'), findsOneWidget);
+    expect(find.textContaining('原文件：02.CBZ'), findsOneWidget);
+    expect(find.textContaining('说明.txt'), findsNothing);
+    expect(catalog.entries, hasLength(1));
+    await tester.enterText(find.widgetWithText(TextFormField, '新系列标题'), '自选系列');
+    await tester.pump();
+    expect(find.text('自选系列 · 第 2 卷'), findsOneWidget);
+    await tester.tap(find.text('加入书库'));
+    await tester.pumpAndSettle();
+    expect(find.text('导入结果'), findsOneWidget);
+    expect(find.textContaining('新增 1 本，已在资料库 1 本'), findsOneWidget);
+    expect(catalog.entries, hasLength(2));
+    final existing = catalog.findRemote(remote.id, first.locator)!;
+    expect(existing.document.id, saved.document.id);
+    expect(existing.series.id, saved.series.id);
+    expect(existing.progress?.pageId, pageId);
+    final added = catalog.findRemote(remote.id, second.locator)!;
+    expect(added.series.title, '自选系列');
+    expect(added.publication.number, 2);
+    expect(catalog.findRemote(remote.id, unsupported.locator), isNull);
+    expect(remote.opens, 1);
+
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(childDirectory.name));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('导入当前文件夹'));
+    await tester.pumpAndSettle();
+    expect(find.text('导入 2 本漫画'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(catalog.entries, hasLength(2));
+    await tester.pumpWidget(const SizedBox.shrink());
+    sources.dispose();
+  });
+
   testWidgets(
     'D02 long names resize safely and Escape cancels add confirmation',
     (tester) async {

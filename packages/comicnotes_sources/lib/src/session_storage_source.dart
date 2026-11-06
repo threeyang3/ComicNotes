@@ -5,7 +5,8 @@ import 'random_access_data_source.dart';
 import 'cancellation.dart';
 import 'source_account.dart';
 
-class SessionStorageSource implements StorageSource, SessionBoundSource {
+class SessionStorageSource
+    implements StorageSource, SessionBoundSource, SiblingStorageSource {
   SessionStorageSource(this.inner, this.session);
   final StorageSource inner;
   @override
@@ -32,6 +33,23 @@ class SessionStorageSource implements StorageSource, SessionBoundSource {
     () =>
         inner.stat(locator, cancellation: cancellation ?? session.cancellation),
   );
+  @override
+  Future<SourceLocator?> siblingWithSuffix(
+    SourceLocator file,
+    String suffix, {
+    CancellationToken? cancellation,
+  }) async {
+    final source = inner;
+    if (source is! SiblingStorageSource) return null;
+    return session.protect(
+      () => (source as SiblingStorageSource).siblingWithSuffix(
+        file,
+        suffix,
+        cancellation: cancellation ?? session.cancellation,
+      ),
+    );
+  }
+
   @override
   Future<RandomAccessDataSource> openRandomAccess(
     SourceLocator locator, {

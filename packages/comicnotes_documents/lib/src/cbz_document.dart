@@ -17,12 +17,14 @@ import 'comic_document.dart';
 /// page data is read from disk when [readPage] is called, which keeps large
 /// archives from occupying memory merely because they are displayed in the
 /// library.
-class CbzDocument implements ComicDocument, ComicPresentation {
+class CbzDocument
+    implements ComicDocument, ComicPresentation, ComicInfoDocument {
   CbzDocument._({
     required RandomAccessDataSource source,
     required this.id,
     required this.fingerprint,
     required this.rightToLeft,
+    required this.embeddedComicInfo,
     required int coverIndex,
     required List<_ZipEntry> pageEntries,
     required List<PageId> pageIds,
@@ -44,6 +46,8 @@ class CbzDocument implements ComicDocument, ComicPresentation {
   final int _coverIndex;
   @override
   final bool rightToLeft;
+  @override
+  final ComicInfo? embeddedComicInfo;
   @override
   Future<Uint8List> readCover() => readPage(_coverIndex);
   @override
@@ -142,13 +146,14 @@ class CbzDocument implements ComicDocument, ComicPresentation {
         final key = _pageMatchSignature(page.locator, duplicateOccurrence).key;
         pageIds.add(persisted[key] ?? PageId(generateUuidV4()));
       }
-      final presentation = await _presentation(source, entries, pages.length);
+      final comicInfo = await _readComicInfo(source, entries, pages.length);
       return CbzDocument._(
         source: source,
         id: id,
         fingerprint: actualFingerprint,
-        coverIndex: presentation.$1,
-        rightToLeft: presentation.$2,
+        coverIndex: comicInfo.coverIndex,
+        rightToLeft: comicInfo.rightToLeft,
+        embeddedComicInfo: comicInfo.metadata,
         pageEntries: pages,
         pageIds: pageIds,
       );
@@ -161,13 +166,14 @@ class CbzDocument implements ComicDocument, ComicPresentation {
     }
   }
 
-  // ComicInfo affects presentation only: do not change established fingerprints
-  // or page IDs when adding metadata support to an existing library.
-  static Future<(int, bool)> _presentation(
+  // ComicInfo is independent of the page identities and fingerprint.
+  static Future<({int coverIndex, bool rightToLeft, ComicInfo? metadata})>
+  _readComicInfo(
     RandomAccessDataSource source,
     List<_ZipEntry> entries,
     int count,
   ) async {
+    const fallback = (coverIndex: 0, rightToLeft: false, metadata: null);
     final candidates = entries
         .where(
           (entry) =>
@@ -177,29 +183,86 @@ class CbzDocument implements ComicDocument, ComicPresentation {
               entry.uncompressedSize <= 1024 * 1024,
         )
         .toList();
-    if (candidates.length != 1) return (0, false);
+    if (candidates.length != 1) return fallback;
     try {
       final xml = XmlDocument.parse(
         utf8.decode(await _readZipEntry(source, candidates.single)),
       );
-      var cover = 0;
-      for (final page in xml.findAllElements('Page')) {
-        if (page.getAttribute('Type') != 'FrontCover') continue;
-        final index = int.tryParse(page.getAttribute('Image') ?? '');
-        if (index != null && index >= 0 && index < count) {
+      final root = xml.rootElement;
+      if (root.name.local != 'ComicInfo') return fallback;
+
+      String? field(String name) {
+        final value = root.getElement(name)?.innerText.trim();
+        return value == null || value.isEmpty ? null : value;
+      }
+
+      int? cover;
+      final chapters = <ComicChapter>[];
+      for (final page in root.findAllElements('Page')) {
+        final index = int.tryParse(
+          page.getAttribute('Image')?.trim() ?? '',
+          radix: 10,
+        );
+        if (index == null || index < 0 || index >= count) continue;
+        if (cover == null && page.getAttribute('Type') == 'FrontCover') {
           cover = index;
-          break;
+        }
+        final bookmark = page.getAttribute('Bookmark')?.trim();
+        if (bookmark != null && bookmark.isNotEmpty) {
+          chapters.add(ComicChapter(title: bookmark, pageIndex: index));
         }
       }
-      final rtl = xml
-          .findAllElements('Manga')
-          .any((element) => element.innerText.trim() == 'YesAndRightToLeft');
-      return (cover, rtl);
+      chapters.sort((a, b) => a.pageIndex.compareTo(b.pageIndex));
+      final manga = field('Manga');
+      return (
+        coverIndex: cover ?? 0,
+        rightToLeft: manga == 'YesAndRightToLeft',
+        metadata: ComicInfo(
+          title: field('Title'),
+          series: field('Series'),
+          number: field('Number'),
+          writer: field('Writer'),
+          penciller: field('Penciller'),
+          translator: field('Translator'),
+          publisher: field('Publisher'),
+          imprint: field('Imprint'),
+          summary: field('Summary'),
+          gtin: field('GTIN'),
+          web: field('Web'),
+          languageIso: field('LanguageISO'),
+          isManga: manga == 'Yes' || manga == 'YesAndRightToLeft',
+          releaseDate: _comicInfoDate(
+            field('Year'),
+            field('Month'),
+            field('Day'),
+          ),
+          chapters: List.unmodifiable(chapters),
+        ),
+      );
     } on SourceException {
       rethrow;
     } catch (_) {
-      return (0, false);
+      return fallback;
     }
+  }
+
+  static DateTime? _comicInfoDate(String? year, String? month, String? day) {
+    final y = int.tryParse(year ?? '', radix: 10);
+    final m = int.tryParse(month ?? '', radix: 10);
+    final d = int.tryParse(day ?? '', radix: 10);
+    if (y == null ||
+        y < 1 ||
+        y > 9999 ||
+        m == null ||
+        m < 1 ||
+        m > 12 ||
+        d == null ||
+        d < 1 ||
+        d > 31) {
+      return null;
+    }
+    final date = DateTime.utc(y, m, d);
+    return date.year == y && date.month == m && date.day == d ? date : null;
   }
 
   static Future<ImportedComicDocument> importCopy(

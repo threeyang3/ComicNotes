@@ -70,6 +70,336 @@ const _oldFile =
     '${_directory}manjian-progress-00000000-0000-4000-8000-000000000001.json';
 
 void main() {
+  test(
+    'verified source moves survive an older device snapshot and relay',
+    () async {
+      final temp = await Directory.systemTemp.createTemp(
+        'nutstore-relocations-',
+      );
+      addTearDown(() => temp.delete(recursive: true));
+      final dav = await _DavFixture.start();
+      final a = _device(temp, dav.endpoint, 'moves-a');
+      final b = _device(temp, dav.endpoint, 'moves-b');
+      final now = DateTime.utc(2026, 11, 6);
+      final old = SourceLocator('file:123456789012345678');
+      final moved = SourceLocator('file:123456789012345679');
+      const accountId = '123456';
+      const origin = SourceId('baidu-origin');
+      const stablePage = PageId('move-stable-page');
+      final fingerprint = 'd' * 64;
+      final document = Document(
+        id: _document,
+        format: DocumentFormat.cbz,
+        pageCount: 3,
+        fingerprint: fingerprint,
+        pages: const [
+          DocumentPage(
+            id: stablePage,
+            pageIndex: 1,
+            sourceName: '002.jpg',
+            locator: SourcePageLocator(
+              entryName: '002.jpg',
+              entryOccurrence: 0,
+              archiveOrder: 1,
+              uncompressedSize: 10,
+              crc32: 20,
+            ),
+          ),
+        ],
+      );
+
+      SourceId authorize(NutstoreSyncController device) {
+        final id = device.accounts
+            .all()
+            .singleWhere((account) => account.accountId == accountId)
+            .id;
+        final source = BaiduNetdiskStorageSource(
+          id: id,
+          credentials: StaticBaiduCredentialProvider('synthetic-only'),
+        );
+        addTearDown(source.dispose);
+        device.registry.register(source);
+        return id;
+      }
+
+      String core(NutstoreSyncController device) =>
+          '${_directory}manjian-progress-${device.target!.deviceId}.json';
+      String extension(NutstoreSyncController device) =>
+          '${_directory}manjian-relocations-${device.target!.deviceId}.json';
+      List<SourceLocator> locations(NutstoreSyncController device) => device
+          .catalog
+          .exportRemoteReferences()
+          .map((reference) => reference.locator)
+          .map(SourceLocator.new)
+          .toList();
+
+      a.accounts.save(
+        SourceAccount(
+          id: origin,
+          provider: 'baidu',
+          accountId: accountId,
+          authProfileId: 'development:fixture',
+          displayName: 'Fixture Baidu',
+          credentialRef: _baiduCredentialRef,
+          createdAt: now,
+          updatedAt: now,
+          lifecycle: SourceLifecycle.configured,
+          enabled: true,
+        ),
+      );
+      authorize(a);
+      final replica = DocumentReplica(
+        id: const DocumentReplicaId('move-original'),
+        documentId: _document,
+        sourceId: origin,
+        locator: old,
+        kind: DocumentReplicaKind.remote,
+      );
+      a.catalog.add(
+        LibraryEntry(
+          series: Series(id: _series, title: 'Moved manga'),
+          publication: const Publication(
+            id: _publication,
+            seriesId: _series,
+            title: 'Original volume title',
+            number: 1,
+          ),
+          document: document,
+          replica: replica,
+        ),
+      );
+      a.catalog.updateProgress(
+        DocumentProgress(
+          documentId: _document,
+          pageId: stablePage,
+          pageIndex: 1,
+          updatedAt: now,
+        ),
+      );
+      final note = Annotation(
+        id: 'move-bookmark',
+        documentId: _document.value,
+        publicationId: _publication.value,
+        pageId: stablePage.value,
+        pageIndex: 1,
+        kind: AnnotationKind.bookmark,
+        body: 'Retain this note',
+        createdAt: now,
+        updatedAt: now,
+      );
+      a.notes.store.save(note);
+
+      await a.chooseFolder(const SourceId('moves-a'), _target);
+      await b.chooseFolder(const SourceId('moves-b'), _target);
+      expect(a.message, isNull);
+      expect(b.message, isNull);
+      final peerAccount = authorize(b);
+      expect(b.catalog.entries.single.replica?.locator, old);
+      final stale = List<int>.of(dav.files[core(b)]!);
+      final staleCore =
+          '${_directory}manjian-progress-00000000-0000-4000-8000-000000000123.json';
+
+      expect(
+        a.catalog.relocateBaiduReplica(
+          previous: replica,
+          verified: document,
+          location: moved,
+          size: 4096,
+          revision: 'new-revision',
+        ),
+        isTrue,
+      );
+      await a.syncNow();
+      expect(a.message, isNull);
+      expect(locations(a), [moved]);
+      expect(a.catalog.entries.single.progress?.pageId, stablePage);
+      expect(a.catalog.pagesForDocument(_document).single.id, stablePage);
+      expect(dav.files[extension(a)], isNotNull);
+      expect(
+        (jsonDecode(utf8.decode(dav.files[core(a)]!)) as Map).keys,
+        unorderedEquals([
+          'version',
+          'organization',
+          'remoteReferences',
+          'notes',
+          'reading',
+          'accounts',
+        ]),
+      );
+      final legacyNames =
+          await (a.registry.require(const SourceId('moves-a'))
+                  as WebDavStorageSource)
+              .syncStorage(_target)
+              .listManifests();
+      expect(legacyNames, hasLength(2));
+
+      await b.syncNow();
+      expect(b.message, isNull);
+      expect(b.catalog.entries.single.replica?.locator, moved);
+      expect(b.catalog.entries.single.replica?.sourceId, peerAccount);
+      expect(locations(b), [moved]);
+      expect(dav.files[extension(b)], isNotNull);
+
+      // Replay a V2-only snapshot after the first move has already arrived.
+      dav.files[staleCore] = stale;
+      await b.syncNow();
+      expect(b.catalog.entries.single.replica?.locator, moved);
+      expect(locations(b), [moved]);
+      expect(b.catalog.entries.single.progress?.pageIndex, 1);
+      expect(b.notes.store.noteForSync(note.id)?.pageId, stablePage);
+      expect(
+        b.catalog.entries.single.publication.title,
+        'Original volume title',
+      );
+
+      final relay = dav.files[extension(b)]!;
+      const damaged = '{"version":99}';
+      dav.files[extension(b)] = utf8.encode(damaged);
+      a.catalog.updateProgress(
+        DocumentProgress(
+          documentId: _document,
+          pageIndex: 2,
+          updatedAt: now.add(const Duration(seconds: 1)),
+        ),
+      );
+      await a.syncNow();
+      await b.syncNow();
+      expect(b.message, contains('网盘换源记录未能同步'));
+      expect(utf8.decode(dav.files[extension(b)]!), damaged);
+      expect(b.catalog.entries.single.progress?.pageIndex, 2);
+      expect(locations(b), [moved]);
+      dav.files[extension(b)] = relay;
+
+      // The receiving device relays the move, independently of the sender.
+      dav.files.remove(core(a));
+      dav.files.remove(extension(a));
+      final c = _device(temp, dav.endpoint, 'moves-c');
+      await c.chooseFolder(const SourceId('moves-c'), _target);
+      authorize(c);
+      expect(c.message, isNull);
+      expect(locations(c), [moved]);
+      expect(c.catalog.entries.single.replica?.locator, moved);
+      expect(c.catalog.entries.single.progress?.pageIndex, 2);
+      expect(c.notes.store.noteForSync(note.id)?.body, note.body);
+    },
+  );
+
+  test(
+    'shares chapter directories without changing the core V2 manifest',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('nutstore-chapters-');
+      addTearDown(() => temp.delete(recursive: true));
+      final dav = await _DavFixture.start();
+      final sender = _device(temp, dav.endpoint, 'chapters-sender');
+      final receiver = _device(temp, dav.endpoint, 'chapters-receiver');
+      final fingerprint = 'a' * 64;
+      const localStamp = '/first-device/private/chapter-source';
+      sender.catalog.add(
+        LibraryEntry(
+          series: Series(id: _series, title: '目录测试'),
+          publication: Publication(
+            id: _publication,
+            seriesId: _series,
+            title: '第一卷',
+            number: 1,
+          ),
+          document: Document(
+            id: _document,
+            format: DocumentFormat.cbz,
+            pageCount: 3,
+            fingerprint: fingerprint,
+          ),
+        ),
+      );
+      void saveChapters(String title) => sender.catalog.saveChapterCache(
+        _document,
+        DocumentChapterCacheEntry(
+          sourceVersion: localStamp,
+          fingerprint: fingerprint,
+          pageCount: 3,
+          chapters: [(title: title, pageIndex: 1)],
+        ),
+      );
+
+      saveChapters('第一话');
+      const senderId = SourceId('chapters-sender');
+      await sender.chooseFolder(senderId, _target);
+      final device = sender.target!.deviceId;
+      final coreName = 'manjian-progress-$device.json';
+      final chapterPath = '${_directory}manjian-chapters-$device.json';
+      final core = jsonDecode(utf8.decode(dav.files['$_directory$coreName']!));
+      expect(
+        (core as Map).keys,
+        unorderedEquals([
+          'version',
+          'organization',
+          'remoteReferences',
+          'notes',
+          'reading',
+          'accounts',
+        ]),
+      );
+      expect(core['version'], 2);
+      expect(utf8.decode(dav.files[chapterPath]!), isNot(contains(localStamp)));
+      final legacyNames =
+          await (sender.registry.require(senderId) as WebDavStorageSource)
+              .syncStorage(_target)
+              .listManifests();
+      expect(legacyNames, [coreName]);
+
+      await receiver.chooseFolder(const SourceId('chapters-receiver'), _target);
+      expect(receiver.message, isNull);
+      expect(receiver.catalog.entries.single.replica, isNull);
+      expect(receiver.catalog.chapterCache(_document)?.sourceVersion, isEmpty);
+      expect(receiver.catalog.chapterCache(_document)?.chapters, [
+        (title: '第一话', pageIndex: 1),
+      ]);
+      final receivedChapterPath =
+          '${_directory}manjian-chapters-${receiver.target!.deviceId}.json';
+      expect(dav.files[receivedChapterPath], dav.files[chapterPath]);
+
+      saveChapters('第一话修订');
+      await sender.syncNow();
+      await receiver.syncNow();
+      expect(receiver.catalog.chapterCache(_document)?.chapters, [
+        (title: '第一话修订', pageIndex: 1),
+      ]);
+
+      // A malformed optional manifest must survive as-is and cannot block
+      // the regular library/progress exchange on either device.
+      const damaged = '{"version":99}';
+      dav.files[chapterPath] = utf8.encode(damaged);
+      sender.catalog.updateProgress(
+        DocumentProgress(
+          documentId: _document,
+          pageIndex: 2,
+          updatedAt: DateTime.utc(2026, 11, 6),
+        ),
+      );
+      await sender.syncNow();
+      expect(sender.message, contains('章节目录未能同步'));
+      expect(utf8.decode(dav.files[chapterPath]!), damaged);
+      await receiver.syncNow();
+      expect(receiver.message, contains('章节目录未能同步'));
+      expect(receiver.catalog.entries.single.progress?.pageIndex, 2);
+      expect(receiver.catalog.chapterCache(_document)?.chapters, [
+        (title: '第一话修订', pageIndex: 1),
+      ]);
+
+      // A new device can recover the accepted directory from the receiver
+      // even if the originating device's two manifests are removed.
+      dav.files.remove('$_directory$coreName');
+      dav.files.remove(chapterPath);
+      final third = _device(temp, dav.endpoint, 'chapters-third');
+      await third.chooseFolder(const SourceId('chapters-third'), _target);
+      expect(third.message, isNull);
+      expect(third.catalog.entries.single.progress?.pageIndex, 2);
+      expect(third.catalog.chapterCache(_document)?.chapters, [
+        (title: '第一话修订', pageIndex: 1),
+      ]);
+    },
+  );
+
   test('restores and republishes a frozen v1 snapshot', () async {
     final temp = await Directory.systemTemp.createTemp('nutstore-v1-');
     addTearDown(() => temp.delete(recursive: true));
