@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart'
+    show mangaTagSidecarSuffix;
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:path/path.dart' as p;
 
@@ -89,6 +91,14 @@ class LocalImportRemoval {
             deleted++;
           } on FileSystemException catch (error) {
             if (!_missing(error)) rethrow;
+          }
+          final sidecar = await _ownedPath('$owned$mangaTagSidecarSuffix');
+          if (sidecar != null) {
+            try {
+              await File(sidecar).delete();
+            } on FileSystemException catch (error) {
+              if (!_missing(error)) rethrow;
+            }
           }
         }
         // No catalog/document deletion: the retained entry still provides note

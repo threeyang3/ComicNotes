@@ -2,7 +2,7 @@ import 'dart:typed_data';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
-import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'chapter_source_version.dart';
 import 'document_factory.dart';
 import 'source_registry.dart';
 
@@ -122,8 +122,8 @@ class AddRemotePublication {
   }) async {
     void check() => binding.check(cancellation);
     check();
-    if (entry.kind != SourceEntryKind.file ||
-        remoteDocumentFormat(entry.name) == null) {
+    final format = remoteDocumentFormat(entry.name);
+    if (entry.kind != SourceEntryKind.file || format == null) {
       throw const RemoteImportException('unsupported');
     }
     final prior = catalog.findRemote(binding.source.id, entry.locator);
@@ -135,6 +135,22 @@ class AddRemotePublication {
     if (before.kind != SourceEntryKind.file)
       throw const RemoteImportException('unsupported');
     _sameVersion(entry.size, entry.revision, before);
+    final cache = switch (catalog) {
+      DocumentChapterCacheStore store
+          when format == DocumentFormat.cbz || format == DocumentFormat.epub =>
+        store,
+      _ => null,
+    };
+    var chapterVersion = cache == null
+        ? null
+        : await _chapterVersion(
+            binding,
+            entry.locator,
+            format,
+            before,
+            cancellation,
+          );
+    check();
     final id = prior?.document.id ?? catalog.allocateDocumentId();
     final raw = await binding.source.openRandomAccess(
       entry.locator,
@@ -143,6 +159,14 @@ class AddRemotePublication {
     RandomAccessDataSource input = raw;
     try {
       check();
+      if (chapterVersion != null) {
+        try {
+          await refreshChapterReadSource(raw, cancellation: cancellation);
+        } on SourceException {
+          chapterVersion = null;
+        }
+        check();
+      }
       input = CachedRandomAccessDataSource(
         raw,
         blockSize: cacheBlockSize,
@@ -158,22 +182,34 @@ class AddRemotePublication {
     // its input and must be closed. No library writes occur until it finishes.
     final document = await inspector.inspect(
       id: id,
-      format: remoteDocumentFormat(entry.name)!,
+      format: format,
       source: input,
       pageMap: prior == null ? const [] : catalog.pagesForDocument(id),
       expectedFingerprint: prior?.document.fingerprint,
     );
     late RemoteImport data;
+    DocumentChapterCacheEntry? chapterCache;
     try {
       check();
       final first = await document.readPage(0);
       check();
       await validateFirstPage(first);
       check();
+      if (chapterVersion != null) {
+        chapterCache = await _readChapterCache(
+          document,
+          binding,
+          entry.locator,
+          format,
+          chapterVersion,
+          cancellation,
+        );
+        check();
+      }
       data = RemoteImport(
         document: Document(
           id: id,
-          format: remoteDocumentFormat(entry.name)!,
+          format: format,
           title: originalTitle ?? title,
           pageCount: document.pageCount,
           fingerprint: document.fingerprint,
@@ -203,17 +239,90 @@ class AddRemotePublication {
       cancellation: cancellation,
     );
     _sameVersion(before.size, before.revision, after);
+    if (chapterCache != null) {
+      final afterVersion = await _chapterVersion(
+        binding,
+        entry.locator,
+        format,
+        after,
+        cancellation,
+      );
+      if (afterVersion != chapterCache.sourceVersion) chapterCache = null;
+    }
     check();
     // Synchronous short transaction: cancellation cannot interleave its writes.
     // After commit return the authoritative result, even if the UI has left.
+    final RemoteImportResult result;
     if (prior?.document.needsPreparation == true) {
       catalog.completePreparation(data.document, data.pages);
-      return RemoteImportResult(
+      result = RemoteImportResult(
         catalog.findRemote(binding.source.id, entry.locator)!,
         created: false,
       );
+    } else {
+      result = catalog.importRemote(data, beforeCommit: check);
     }
-    return catalog.importRemote(data, beforeCommit: check);
+    if (cache != null &&
+        chapterCache != null &&
+        result.entry.document.fingerprint == data.document.fingerprint) {
+      cache.saveChapterCache(result.entry.document.id, chapterCache);
+    }
+    return result;
+  }
+
+  Future<String?> _chapterVersion(
+    SourceBinding binding,
+    SourceLocator locator,
+    DocumentFormat format,
+    SourceStat comicStat,
+    CancellationToken cancellation,
+  ) async {
+    try {
+      return await chapterSourceVersionForReplica(
+            binding.source,
+            locator,
+            format: format,
+            comicStat: comicStat,
+            cancellation: cancellation,
+          ) ??
+          '';
+    } on SourceException {
+      // A transient metadata failure should leave the existing cache intact.
+      return null;
+    }
+  }
+
+  Future<DocumentChapterCacheEntry?> _readChapterCache(
+    ComicDocument document,
+    SourceBinding binding,
+    SourceLocator locator,
+    DocumentFormat format,
+    String version,
+    CancellationToken cancellation,
+  ) async {
+    try {
+      final withSidecar = await attachRemoteMangaTagSidecar(
+        document,
+        binding.source,
+        locator,
+        format: format,
+        cancellation: cancellation,
+        requireRead: true,
+      );
+      return DocumentChapterCacheEntry(
+        sourceVersion: version,
+        fingerprint: document.fingerprint,
+        pageCount: document.pageCount,
+        chapters: [
+          for (final chapter
+              in withSidecar.embeddedComicInfo?.chapters ??
+                  const <ComicChapter>[])
+            (title: chapter.title, pageIndex: chapter.pageIndex),
+        ],
+      );
+    } on SourceException {
+      return null;
+    }
   }
 
   void _sameVersion(int? size, String? revision, SourceStat stat) {

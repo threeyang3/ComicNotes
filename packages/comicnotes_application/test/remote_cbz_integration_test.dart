@@ -1,16 +1,89 @@
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_sources/comicnotes_sources_testing.dart';
 import 'package:test/test.dart';
 
 void main() {
+  for (final deferred in [false, true]) {
+    test(
+      'saves chapter cache on ${deferred ? 'deferred preparation' : 'direct import'}',
+      () async {
+        final catalog = MemoryLibraryCatalog();
+        final source = FakeRemoteStorageSource();
+        final binding = SourceBinding(SourceRegistry([source]), source);
+        final importer = AddRemotePublication(
+          catalog: catalog,
+          validateFirstPage: (_) async {},
+        );
+        final cancellation = CancellationController().token;
+        final locator = SourceLocator('/books/volume.cbz');
+        final archive = Archive()
+          ..addFile(ArchiveFile.bytes('1.png', [1, 2, 3]))
+          ..addFile(ArchiveFile.bytes('2.png', [4, 5, 6]));
+        final bytes = ZipEncoder().encode(archive);
+        source.addFile(locator, bytes);
+        if (deferred) {
+          source.addFile(
+            SourceLocator('${locator.value}.mangatag.json'),
+            utf8.encode(
+              jsonEncode({
+                'version': 1,
+                'format': 'cbz',
+                'chapters': [
+                  {
+                    'title': 'Chapter two',
+                    'start': {'index': 1, 'resource': '2.png'},
+                  },
+                ],
+              }),
+            ),
+          );
+        }
+        final entry = SourceEntry(
+          locator: locator,
+          name: 'volume.cbz',
+          kind: SourceEntryKind.file,
+          size: bytes.length,
+        );
+        if (deferred) {
+          final registered = await importer.register(
+            binding: binding,
+            entry: entry,
+            title: 'Volume',
+            newSeriesTitle: 'Series',
+            cancellation: cancellation,
+          );
+          expect(catalog.chapterCache(registered.entry.document.id), isNull);
+          expect(source.requestCount, 0);
+        }
+
+        final imported = await importer.execute(
+          binding: binding,
+          entry: entry,
+          title: 'Volume',
+          newSeriesTitle: 'Series',
+          cancellation: cancellation,
+        );
+
+        expect(imported.created, !deferred);
+        expect(imported.entry.document.pageCount, 2);
+        expect(
+          catalog.chapterCache(imported.entry.document.id)?.chapters,
+          deferred ? [(title: 'Chapter two', pageIndex: 1)] : isEmpty,
+        );
+      },
+    );
+  }
+
   test(
-    'opens a CBZ from fake remote without downloading the full archive',
+    'opens a fallback remote CBZ without downloading the full archive',
     () async {
       final random = Random(42);
       final pages = <Uint8List>[
@@ -42,6 +115,21 @@ void main() {
           document: document,
         ),
       ]);
+      const savedPageId = PageId('saved-page');
+      catalog.saveDocumentPages(document.id, [
+        DocumentPage(
+          id: savedPageId,
+          pageIndex: 0,
+          sourceName: '1.png',
+          locator: SourcePageLocator(
+            entryName: '1.png',
+            entryOccurrence: 0,
+            archiveOrder: 0,
+            uncompressedSize: pages.first.length,
+            crc32: getCrc32(pages.first),
+          ),
+        ),
+      ]);
       final store = MemoryDocumentStore(
         documents: [document],
         replicas: [
@@ -51,6 +139,15 @@ void main() {
             sourceId: const SourceId('remote'),
             locator: SourceLocator('/books/remote.cbz'),
             kind: DocumentReplicaKind.remote,
+            updatedAt: DateTime.utc(2026, 1, 1),
+          ),
+          DocumentReplica(
+            id: const DocumentReplicaId('stale-remote-replica'),
+            documentId: document.id,
+            sourceId: const SourceId('remote'),
+            locator: SourceLocator('/books/stale.cbz'),
+            kind: DocumentReplicaKind.remote,
+            updatedAt: DateTime.utc(2026, 1, 2),
           ),
         ],
       );
@@ -59,11 +156,31 @@ void main() {
         maxBytesPerRead: 4096,
       );
       remote.addFile(SourceLocator('/books/remote.cbz'), archiveBytes);
+      remote.addFile(
+        SourceLocator('/books/remote.cbz.mangatag.json'),
+        utf8.encode(
+          jsonEncode({
+            'version': 1,
+            'format': 'cbz',
+            'fields': {
+              'title': {'value': 'Supplemented volume'},
+            },
+            'chapters': [
+              {
+                'title': 'Chapter two',
+                'start': {'index': 1, 'resource': '2.png'},
+              },
+            ],
+          }),
+        ),
+      );
       final open = OpenDocumentUseCase(
         documents: store,
         replicas: store,
         pageMaps: catalog,
-        sources: SourceRegistry([remote]),
+        sources: SourceRegistry([
+          SessionStorageSource(remote, SourceSession()),
+        ]),
         remoteCacheBlockSize: 64 * 1024,
         remoteCacheMaxBytes: 256 * 1024,
       );
@@ -73,6 +190,9 @@ void main() {
 
       expect(opened.id, document.id);
       expect(opened.pageCount, pages.length);
+      expect(opened.embeddedComicInfo?.title, 'Supplemented volume');
+      expect(opened.embeddedComicInfo?.chapters.single.pageIndex, 1);
+      expect(opened.pages.first.id, savedPageId);
       expect(await opened.readPage(0), pages.first);
       expect(
         opened.pages.map((page) => page.id).toSet(),

@@ -1,6 +1,7 @@
 library;
 
 export 'src/document_factory.dart';
+export 'src/chapter_source_version.dart';
 export 'src/open_document_use_case.dart';
 export 'src/replica_resolver.dart';
 export 'src/source_registry.dart';

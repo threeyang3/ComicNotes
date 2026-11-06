@@ -30,11 +30,14 @@ class ReplicaUsage {
   }
 }
 
-class LeasedDocument implements ComicDocument, ComicPresentation {
+class LeasedDocument
+    implements ComicDocument, ComicPresentation, ComicInfoDocument {
   LeasedDocument(this.inner, this.release);
   final ComicDocument inner;
   final void Function() release;
   Future<void>? _closing;
+  @override
+  ComicInfo? get embeddedComicInfo => inner.embeddedComicInfo;
   @override
   bool get rightToLeft => inner.prefersRightToLeft;
   @override

@@ -462,6 +462,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     });
   }
 
+  static const _navigatorTitle = '章节目录';
+
   Future<void> _openNavigator() async {
     final target = CNNativeForms.available
         ? await _nativeNavigator()
@@ -667,44 +669,32 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   }
 
   Future<int?> _nativeNavigator() async {
-    late CNNativePanel panel;
-    panel = CNNativePanel(
-      title: '页面与笔记',
+    final chapters = widget.document.embeddedComicInfo?.chapters ?? const [];
+    final notes = [
+      for (final note in _annotations)
+        for (var page = 0; page < widget.document.pageCount; page++)
+          if (widget.document.pageAt(page).id == note.pageId)
+            (page: page, title: _noteTitle(note)),
+    ];
+    final panel = CNNativePanel(
+      title: _navigatorTitle,
       items: [
         {
-          'type': 'choice',
-          'id': 'page',
-          'label': '跳转页面',
-          'value': '$_page',
-          'options': [
-            for (var i = 0; i < widget.document.pageCount; i++)
-              {'value': '$i', 'label': '第 ${i + 1} 页'},
+          'type': 'navigator',
+          'currentPage': _page,
+          'pageCount': widget.document.pageCount,
+          'chapters': [
+            for (final chapter in chapters)
+              {'title': chapter.title, 'page': chapter.pageIndex},
+          ],
+          'notes': [
+            for (final note in notes) {'title': note.title, 'page': note.page},
           ],
         },
-        {
-          'type': 'choice',
-          'id': 'note',
-          'label': '笔记',
-          'value': '',
-          'options': [
-            {'value': '', 'label': '选择笔记…'},
-            for (final note in _annotations)
-              for (var i = 0; i < widget.document.pageCount; i++)
-                if (widget.document.pageAt(i).id == note.pageId)
-                  {
-                    'value': '$i',
-                    'label': '第 ${i + 1} 页 · ${_noteTitle(note)}',
-                  },
-          ],
-        },
-        {'label': '选择页面或笔记后直接跳转。'},
       ],
-      onAction: (_, value) async {
-        if (value is String && value.isNotEmpty) await panel.close(value);
-      },
+      onAction: (_, _) async {},
     );
-    final result = await panel.show();
-    return result == null ? null : int.tryParse(result);
+    return int.tryParse(await panel.show() ?? '');
   }
 
   Future<void> _nativePictureTools() async {
@@ -740,7 +730,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         'value': _brightness,
       },
       {'label': '仅调整阅读画面，不改变系统亮度。'},
-      {'label': 'G 页面与笔记 · ＋ / － 缩放 · 0 重置 · F 沉浸阅读'},
+      {'label': 'G 章节目录 · ＋ / － 缩放 · 0 重置 · F 沉浸阅读'},
     ];
     panel = CNNativePanel(
       title: '画面调整',
@@ -864,7 +854,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                         style: TextStyle(fontSize: 11),
                       ),
                       const Divider(),
-                      const Text('''G  页面与笔记
+                      const Text('''G  章节目录
 ＋ / －  缩放    0  重置
 F  沉浸阅读    Esc  恢复工具栏
 方向键 / PgUp / PgDn  翻页
@@ -1479,7 +1469,7 @@ F  沉浸阅读    Esc  恢复工具栏
     );
     final actions = [
       IconButton(
-        tooltip: '页面与笔记',
+        tooltip: _navigatorTitle,
         onPressed: _volumeBusy ? null : _openNavigator,
         style: toolbarButton,
         icon: Icon(CupertinoIcons.list_bullet, size: iconSize),
@@ -2844,6 +2834,12 @@ class _PageScrubberState extends State<_PageScrubber> {
   bool _loading = false;
   bool _dragging = false;
 
+  bool get _rightToLeft =>
+      widget.direction == ComicReadingDirection.rightToLeft;
+
+  double _trackFraction(double fraction) =>
+      _rightToLeft ? 1 - fraction : fraction;
+
   void _preview(double? value) {
     final page = value?.round().clamp(0, widget.pageCount - 1);
     if (_previewPage == page) return;
@@ -2900,7 +2896,7 @@ class _PageScrubberState extends State<_PageScrubber> {
     final left =
         (origin.dx +
                 trackInset +
-                fraction * (box.size.width - 2 * trackInset) -
+                _trackFraction(fraction) * (box.size.width - 2 * trackInset) -
                 70)
             .clamp(8.0, (width - 148).clamp(8.0, double.infinity));
     return Positioned(
@@ -3007,11 +3003,11 @@ class _PageScrubberState extends State<_PageScrubber> {
             _preview(null);
             return;
           }
-          _preview(
-            ((local.dx - 24) / (box.size.width - 48).clamp(1, double.infinity))
-                    .clamp(0, 1) *
-                (widget.pageCount - 1),
-          );
+          final fraction =
+              ((local.dx - 24) /
+                      (box.size.width - 48).clamp(1, double.infinity))
+                  .clamp(0.0, 1.0);
+          _preview(_trackFraction(fraction) * (widget.pageCount - 1));
         },
         child: SafeArea(
           top: false,
@@ -3057,30 +3053,36 @@ class _PageScrubberState extends State<_PageScrubber> {
                           ),
                         ),
                         Expanded(
-                          child: _readerSliderOverlay(
-                            CNPreviewSlider(
-                              key: _slider,
-                              onPreview: _preview,
-                              min: 0,
-                              max: (widget.pageCount - 1).toDouble(),
-                              divisions: widget.pageCount > 1
-                                  ? widget.pageCount - 1
-                                  : null,
-                              value: widget.page.toDouble().clamp(
-                                0,
-                                (widget.pageCount - 1).toDouble(),
+                          child: Directionality(
+                            textDirection: _rightToLeft
+                                ? TextDirection.rtl
+                                : TextDirection.ltr,
+                            child: _readerSliderOverlay(
+                              CNPreviewSlider(
+                                key: _slider,
+                                onPreview: _preview,
+                                min: 0,
+                                max: (widget.pageCount - 1).toDouble(),
+                                divisions: widget.pageCount > 1
+                                    ? widget.pageCount - 1
+                                    : null,
+                                value: widget.page.toDouble().clamp(
+                                  0,
+                                  (widget.pageCount - 1).toDouble(),
+                                ),
+                                label:
+                                    '${widget.page + 1} / ${widget.pageCount}',
+                                onChanged: (value) {
+                                  _dragging = true;
+                                  _preview(value);
+                                  widget.onChanged(value.round());
+                                },
+                                onChangeEnd: (value) {
+                                  _dragging = false;
+                                  _preview(null);
+                                  widget.onChangeEnd(value.round());
+                                },
                               ),
-                              label: '${widget.page + 1} / ${widget.pageCount}',
-                              onChanged: (value) {
-                                _dragging = true;
-                                _preview(value);
-                                widget.onChanged(value.round());
-                              },
-                              onChangeEnd: (value) {
-                                _dragging = false;
-                                _preview(null);
-                                widget.onChangeEnd(value.round());
-                              },
                             ),
                           ),
                         ),

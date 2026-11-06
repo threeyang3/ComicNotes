@@ -4,6 +4,7 @@ import 'dart:ui' show Size;
 
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
+import 'package:comicnotes/features/upload/baidu_import_upload.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -91,12 +92,26 @@ void main() {
           documentPages: pages,
         ),
       );
-      const accountKey =
-          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+      const accountId = 'test-baidu-account';
+      final accountKey = BaiduImportUploadController.accountKey(accountId);
+      SqliteSourceAccountStore(database).save(
+        SourceAccount(
+          id: source.id,
+          provider: 'baidu',
+          accountId: accountId,
+          authProfileId: 'fixture',
+          displayName: '测试百度账号',
+          credentialRef: 'fixture',
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          lifecycle: SourceLifecycle.configured,
+          enabled: true,
+        ),
+      );
       expect(
         catalog.recordBaiduUpload(
           document,
-          const BaiduUploadedReplica(accountKey: accountKey, fsid: '11'),
+          BaiduUploadedReplica(accountKey: accountKey, fsid: '11'),
         ),
         isTrue,
       );
@@ -163,6 +178,11 @@ void main() {
       expect(saved.document.id, document);
       expect(saved.progress?.pageIndex, 1);
       expect(annotations.forDocument(document.value).single.body, '既有笔记');
+      final relocation = catalog.exportRemoteRelocations().single;
+      expect(relocation.previousFileId, '11');
+      expect(relocation.fileId, '33');
+      expect(relocation.size, originalBytes.length);
+      expect(relocation.revision, 'fixture-33');
       catalog.reconcileBaiduUploads({accountKey: source.id});
       expect(catalog.entries.single.replica?.locator, BaiduLocator.file('33'));
     },

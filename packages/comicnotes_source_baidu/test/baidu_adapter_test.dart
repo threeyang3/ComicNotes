@@ -121,6 +121,24 @@ void main() {
     expect(source.capabilities.download, isFalse);
   });
 
+  test('finds a same-folder sidecar by opaque Baidu file ID', () async {
+    final transport = _FakeTransport(Uint8List(128))..includeSidecar = true;
+    final source = BaiduNetdiskStorageSource(
+      credentials: StaticBaiduCredentialProvider('synthetic'),
+      transport: transport,
+    );
+    addTearDown(source.dispose);
+    expect(
+      await source.siblingWithSuffix(
+        BaiduLocator.file('123'),
+        '.mangatag.json',
+      ),
+      BaiduLocator.file('124'),
+    );
+    expect(transport.lastJsonUri?.queryParameters['dir'], '/library');
+    expect(transport.rangeRequests, 0);
+  });
+
   test(
     'reads an exact authorized range and appends the access token',
     () async {
@@ -394,6 +412,7 @@ final class _FakeTransport implements BaiduHttpTransport {
   final Uint8List bytes;
   int? firstRangeError;
   bool ignoreRange = false;
+  bool includeSidecar = false;
   String? variant;
   int rangeRequests = 0;
   int bytesRead = 0;
@@ -419,6 +438,14 @@ final class _FakeTransport implements BaiduHttpTransport {
                 'isdir': 0,
                 'size': bytes.length,
               },
+              if (includeSidecar)
+                {
+                  'fsid': 124,
+                  'filename': 'fixture.cbz.mangatag.json',
+                  'path': '/library/fixture.cbz.mangatag.json',
+                  'isdir': 0,
+                  'size': 32,
+                },
             ],
           }
         : {

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:flutter/foundation.dart';
 
 /// Small local preference file, separate from library data and credentials.
 class ReaderPreferencesStore {
@@ -19,7 +20,11 @@ class ReaderPreferencesStore {
             entry.value as Map<String, dynamic>,
           );
         }
-        _defaults = defaults;
+        // Older files wrote the stock defaults when saving a series override.
+        final hasCustomDefaults =
+            json['hasCustomDefaults'] as bool? ??
+            !mapEquals(defaults.toJson(), _stockDefaults.toJson());
+        if (hasCustomDefaults) _defaults = defaults;
         _series.addAll(overrides);
       } on FormatException {
         /* Invalid preferences do not block reading. */
@@ -31,10 +36,12 @@ class ReaderPreferencesStore {
     }
   }
   final File? file;
-  ReaderPreferences _defaults = const ReaderPreferences();
+  static const _stockDefaults = ReaderPreferences();
+  ReaderPreferences? _defaults;
   final _series = <String, ReaderPreferences>{};
-  ReaderPreferences forSeries(String id) => _series[id] ?? _defaults;
-  ReaderPreferences get defaults => _defaults;
+  ReaderPreferences forSeries(String id, {ReaderPreferences? automatic}) =>
+      _series[id] ?? _defaults ?? automatic ?? _stockDefaults;
+  ReaderPreferences get defaults => _defaults ?? _stockDefaults;
   void save(String id, ReaderPreferences value) {
     _persist(_defaults, {..._series, id: value});
     _series[id] = value;
@@ -52,7 +59,7 @@ class ReaderPreferencesStore {
   }
 
   void _persist(
-    ReaderPreferences defaults,
+    ReaderPreferences? defaults,
     Map<String, ReaderPreferences> series,
   ) {
     if (file == null) return;
@@ -62,7 +69,8 @@ class ReaderPreferencesStore {
       temporary.writeAsStringSync(
         jsonEncode({
           'version': 1,
-          'defaults': defaults.toJson(),
+          'hasCustomDefaults': defaults != null,
+          'defaults': (defaults ?? _stockDefaults).toJson(),
           'series': series.map((key, value) => MapEntry(key, value.toJson())),
         }),
         flush: true,

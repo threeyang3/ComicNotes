@@ -1,9 +1,12 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
@@ -82,7 +85,227 @@ RemoteImport _remote(String id) => RemoteImport(
   deferred: true,
 );
 
+void _saveBaiduAccount(Database db, SourceId id, String accountId) {
+  final now = DateTime.utc(2026);
+  SqliteSourceAccountStore(db).save(
+    SourceAccount(
+      id: id,
+      provider: 'baidu',
+      accountId: accountId,
+      authProfileId: 'profile-${id.value}',
+      displayName: accountId,
+      credentialRef: 'credential-${id.value}',
+      lifecycle: SourceLifecycle.configured,
+      enabled: true,
+      generation: 0,
+      createdAt: now,
+      updatedAt: now,
+    ),
+  );
+}
+
+DocumentReplica _baiduReplica(DocumentId doc, SourceId source, String fsid) =>
+    DocumentReplica(
+      id: DocumentReplicaId('${source.value}-$fsid'),
+      documentId: doc,
+      sourceId: source,
+      locator: SourceLocator('file:$fsid'),
+      kind: DocumentReplicaKind.remote,
+    );
+
 void main() {
+  test(
+    'verified replacement retires only the old file across stale snapshots and aliases',
+    () {
+      final localDb = sqlite3.openInMemory();
+      final peerDb = sqlite3.openInMemory();
+      final local = SqliteLibraryCatalog(localDb);
+      final peer = SqliteLibraryCatalog(peerDb);
+      addTearDown(local.close);
+      addTearDown(peer.close);
+      final original = _local('book', original: '/books/first.cbz');
+      final peerBook = _local('peer-book', original: '/peer/first.cbz');
+      local.add(original);
+      peer.add(peerBook);
+      final doc = original.document;
+      const homeSource = SourceId('home-account');
+      const homeOther = SourceId('home-other');
+      const peerSource = SourceId('peer-account');
+      const peerOther = SourceId('peer-other');
+      for (final (db, source, account) in [
+        (localDb, homeSource, 'account'),
+        (localDb, homeOther, 'other'),
+        (peerDb, peerSource, 'account'),
+        (peerDb, peerOther, 'other'),
+      ]) {
+        _saveBaiduAccount(db, source, account);
+      }
+      final accountKey = sha256
+          .convert(utf8.encode('baidu:account'))
+          .toString();
+      expect(
+        local.recordBaiduUpload(
+          doc.id,
+          BaiduUploadedReplica(accountKey: accountKey, fsid: '11'),
+        ),
+        isTrue,
+      );
+      final store = SqliteDocumentStore(localDb);
+      final old = _baiduReplica(doc.id, homeSource, '11');
+      final replacement = _baiduReplica(doc.id, homeSource, '22');
+      final alternative = _baiduReplica(doc.id, homeOther, '11');
+      for (final replica in [old, replacement, alternative]) {
+        store.saveReplica(replica);
+      }
+      local.updateProgress(
+        DocumentProgress(
+          documentId: doc.id,
+          pageId: doc.pages.last.id,
+          pageIndex: 1,
+          updatedAt: DateTime.utc(2026),
+        ),
+      );
+      final staleLibrary = local.exportLibraryEntries().toList();
+      final staleReferences = local.exportRemoteReferences();
+      expect(staleReferences, hasLength(3));
+      final authorized = {
+        ('baidu', 'account'): peerSource,
+        ('baidu', 'other'): peerOther,
+      };
+      peer.mergeLibraryEntries(staleLibrary);
+      expect(peer.organizationDocumentAliases(), {
+        doc.id.value: peerBook.document.id.value,
+      });
+      expect(peer.mergeRemoteReferences(staleReferences), 3);
+      expect(peer.reconcileRemoteReferences(authorized), 3);
+      expect(peer.entries.single.baiduUpload?.fsid, '11');
+
+      expect(
+        local.commitOrganizationChanges(
+          () => local.relocateBaiduReplica(
+            previous: old,
+            verified: doc,
+            location: replacement.locator,
+            size: 42,
+            revision: 'verified-version',
+          ),
+          notify: false,
+        ),
+        isTrue,
+      );
+      final moved = local.exportRemoteRelocations().single;
+      expect(moved.previousFileId, '11');
+      expect(moved.destination.revision, 'verified-version');
+      expect(
+        store.replicasForDocument(doc.id).map((item) => item.id),
+        unorderedEquals([original.replica!.id, replacement.id, alternative.id]),
+      );
+      expect(local.entries.single.baiduUpload?.fsid, '22');
+      expect(local.entries.single.progress?.pageId, doc.pages.last.id);
+      expect(
+        local.pagesForDocument(doc.id).map((page) => page.id),
+        doc.pages.map((page) => page.id),
+      );
+
+      expect(peer.mergeRemoteRelocations([moved]), 1);
+      expect(peer.mergeRemoteRelocations([moved]), 0);
+      peer.mergeLibraryEntries(staleLibrary);
+      expect(peer.mergeRemoteReferences(staleReferences), 0);
+      peer.reconcileRemoteReferences(authorized);
+      final replicas = SqliteDocumentStore(
+        peerDb,
+      ).replicasForDocument(peerBook.document.id);
+      expect(
+        replicas
+            .where((replica) => replica.kind == DocumentReplicaKind.remote)
+            .map((replica) => (replica.sourceId, replica.location)),
+        unorderedEquals([(peerSource, 'file:22'), (peerOther, 'file:11')]),
+      );
+      expect(peer.entries.single.baiduUpload?.fsid, '22');
+      expect(
+        peer
+            .exportRemoteReferences()
+            .singleWhere((ref) => ref.accountId == 'account')
+            .revision,
+        'verified-version',
+      );
+      expect(
+        peer.exportRemoteRelocations().single.documentId,
+        peerBook.document.id,
+      );
+      expect(peerDb.select('PRAGMA foreign_key_check'), isEmpty);
+    },
+  );
+
+  test(
+    'receives a move chain out of order and allows an explicitly verified move back',
+    () {
+      final db = sqlite3.openInMemory();
+      final catalog = SqliteLibraryCatalog(db);
+      addTearDown(catalog.close);
+      final book = _local('book', original: '/first.cbz');
+      catalog.add(book);
+      final doc = book.document;
+      const source = SourceId('account');
+      _saveBaiduAccount(db, source, 'account');
+      final store = SqliteDocumentStore(db);
+      final first = _baiduReplica(doc.id, source, '11');
+      store.saveReplica(first);
+      LibraryRemoteRelocation move(String old, String current, int day) =>
+          LibraryRemoteRelocation(
+            id: 'move-$day',
+            documentId: doc.id,
+            accountId: 'account',
+            previousFileId: old,
+            fileId: current,
+            format: doc.format,
+            fingerprint: doc.fingerprint!,
+            pageCount: doc.pageCount,
+            updatedAt: DateTime.utc(2026, 1, day),
+            size: day,
+            revision: 'version-$day',
+          );
+      final invalid = LibraryRemoteRelocation(
+        id: 'invalid',
+        documentId: doc.id,
+        accountId: 'account',
+        previousFileId: '11',
+        fileId: '44',
+        format: doc.format,
+        fingerprint: _differentFingerprint,
+        pageCount: doc.pageCount,
+        updatedAt: DateTime.utc(2026, 1, 4),
+      );
+      final toSecond = move('11', '22', 1);
+      final toThird = move('22', '33', 2);
+      final back = move('33', '11', 3);
+      expect(catalog.mergeRemoteRelocations([invalid]), 0);
+      expect(catalog.mergeRemoteRelocations([toThird]), 1);
+      expect(catalog.mergeRemoteRelocations([back]), 1);
+      expect(catalog.mergeRemoteRelocations([toSecond]), 1);
+      expect(
+        catalog.mergeRemoteReferences([
+          toSecond.destination,
+          toThird.destination,
+        ]),
+        0,
+      );
+      catalog.reconcileRemoteReferences({('baidu', 'account'): source});
+      final current = catalog.exportRemoteReferences().single;
+      expect(current.fileId, '11');
+      expect(current.revision, 'version-3');
+      expect(
+        store.replicasForDocument(doc.id).map((replica) => replica.location),
+        unorderedEquals(['/managed/book.cbz', 'file:11']),
+      );
+      expect(catalog.exportRemoteRelocations().map((event) => event.id), [
+        'move-1',
+        'move-2',
+        'move-3',
+      ]);
+    },
+  );
+
   test('an uploaded copy binds to the matching account on each Mac', () {
     final localDb = sqlite3.openInMemory();
     final peerDb = sqlite3.openInMemory();
@@ -374,5 +597,85 @@ void main() {
     expect(peer.mergeLibraryEntries(exported), 0);
     expect(peer.mergeLibraryEntries(catalog.exportLibraryEntries()), 1);
     expect(peer.entries.single.document.id, again.document.id);
+  });
+
+  test('binds duplicate pending remote imports received in one exchange', () {
+    final peer = SqliteLibraryCatalog(sqlite3.openInMemory());
+    addTearDown(peer.close);
+    final entries = [
+      for (final id in ['device-a-doc', 'device-b-doc'])
+        _remote(id).entry(Series(id: SeriesId('series-$id'), title: 'Series')),
+    ];
+    final references = [
+      for (final entry in entries)
+        LibraryRemoteReference(
+          documentId: entry.document.id.value,
+          provider: 'baidu',
+          accountId: 'same-account',
+          fileId: '42',
+          size: 4096,
+          revision: 'same-version',
+        ),
+    ];
+
+    peer.mergeLibraryEntries(
+      entries,
+      portableReferences: {
+        for (final reference in references)
+          DocumentId(reference.documentId): [reference],
+      },
+    );
+    expect(peer.entries.single.document.id, entries.first.document.id);
+    expect(peer.organizationDocumentAliases(), {
+      entries.last.document.id.value: entries.first.document.id.value,
+    });
+    expect(peer.mergeRemoteReferences(references), 1);
+    expect(
+      peer.reconcileRemoteReferences({
+        ('baidu', 'same-account'): const SourceId('receiving-account'),
+      }),
+      1,
+    );
+    final restored = peer.entries.single;
+    expect(restored.replica?.locator, SourceLocator('file:42'));
+    expect(restored.document.expectedRemoteSize, 4096);
+    expect(restored.document.expectedRemoteRevision, 'same-version');
+  });
+
+  test('keeps pending copies with different remote versions separate', () {
+    final peer = SqliteLibraryCatalog(sqlite3.openInMemory());
+    addTearDown(peer.close);
+    final entries = [
+      for (final id in ['old-version', 'new-version'])
+        _remote(id).entry(Series(id: SeriesId('series-$id'), title: 'Series')),
+    ];
+    final references = [
+      for (final entry in entries)
+        LibraryRemoteReference(
+          documentId: entry.document.id.value,
+          provider: 'baidu',
+          accountId: 'same-account',
+          fileId: '42',
+          size: 4096,
+          revision: entry.document.id.value,
+        ),
+    ];
+
+    peer.mergeLibraryEntries(
+      entries,
+      portableReferences: {
+        for (final reference in references)
+          DocumentId(reference.documentId): [reference],
+      },
+    );
+    expect(peer.entries, hasLength(2));
+    expect(peer.organizationDocumentAliases(), isEmpty);
+    expect(peer.mergeRemoteReferences(references), 2);
+    expect(
+      peer.reconcileRemoteReferences({
+        ('baidu', 'same-account'): const SourceId('receiving-account'),
+      }),
+      0,
+    );
   });
 }

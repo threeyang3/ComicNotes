@@ -40,6 +40,7 @@ class NutstoreSyncController extends ChangeNotifier {
     this.onLibraryMerged,
   }) {
     notes.store.onChanged = schedule;
+    _chapterChanges = catalog.chapterDirectoryChanges.listen((_) => schedule());
     _changes = registry.changes.listen((_) {
       if (_disposed) return;
       if (reconcileRemoteReferences() > 0) {
@@ -133,6 +134,7 @@ class NutstoreSyncController extends ChangeNotifier {
   final SourceRegistry registry;
   final VoidCallback? onLibraryMerged;
   late final StreamSubscription<void> _changes;
+  late final StreamSubscription<void> _chapterChanges;
   Timer? _outbound, _poll;
   CancellationController? _operation;
   bool _configuring = false;
@@ -344,17 +346,24 @@ class NutstoreSyncController extends ChangeNotifier {
     String device,
     CancellationToken token,
   ) async {
-    final names = await store.listManifests(cancellation: token);
+    final names = await store.listSyncManifests(cancellation: token);
     final snapshots = <_NutstoreSnapshot>[];
     String? ownText;
     // Validate the complete input before applying any record or publishing.
-    for (final name in {...names, ownName}) {
+    for (final name in {...names.library, ownName}) {
       final bytes = await store.readManifest(name, cancellation: token);
       if (bytes == null) continue;
       final text = utf8.decode(bytes);
       snapshots.add(_NutstoreSnapshot.decode(text));
       if (name == ownName) ownText = text;
     }
+    final relocationName = 'manjian-relocations-$device.json';
+    final relocations = await _readRemoteRelocations(
+      store,
+      names.relocations,
+      relocationName,
+      token,
+    );
     token.throwIfCancelled();
 
     final coverDigests = {
@@ -444,6 +453,9 @@ class NutstoreSyncController extends ChangeNotifier {
             .map((id) => id.value)
             .toSet(),
       );
+      // Apply verified source moves first. An old V2 snapshot can still list
+      // the retired source as a normal reference.
+      final relocated = catalog.mergeRemoteRelocations(relocations.incoming);
       final references = catalog.mergeRemoteReferences([
         for (final snapshot in snapshots)
           for (final reference in snapshot.remoteReferences)
@@ -470,7 +482,13 @@ class NutstoreSyncController extends ChangeNotifier {
       return (
         reading: reading,
         accounts: exportSourceSyncConfigs(accounts),
-        library: deletions + additions + organization + references + bindings,
+        library:
+            deletions +
+            additions +
+            organization +
+            relocated +
+            references +
+            bindings,
         progress: progress,
         outgoing: outgoing,
         remoteReferences: catalog.exportRemoteReferences(),
@@ -528,6 +546,168 @@ class NutstoreSyncController extends ChangeNotifier {
         0) {
       message = '部分笔记图片或封面暂不可用，稍后会再次检查。';
     }
+    var relocationSyncComplete = false;
+    try {
+      await _publishRemoteRelocations(
+        store,
+        relocationName,
+        relocations,
+        token,
+      );
+      relocationSyncComplete = !relocations.incomplete;
+    } catch (_) {
+      token.throwIfCancelled();
+    }
+    if (!relocationSyncComplete) {
+      const warning = '部分网盘换源记录未能同步。可稍后点「立即同步」重试。';
+      message = message == null ? warning : '$message\n$warning';
+    }
+    var chapterSyncComplete = false;
+    try {
+      chapterSyncComplete = await _exchangeChapterDirectories(
+        store,
+        names.chapters,
+        'manjian-chapters-$device.json',
+        token,
+      );
+    } catch (_) {
+      token.throwIfCancelled();
+    }
+    if (!chapterSyncComplete) {
+      const warning = '部分章节目录未能同步，已保留原有目录。可稍后点「立即同步」重试。';
+      message = message == null ? warning : '$message\n$warning';
+    }
+  }
+
+  Future<_RelocationExchange> _readRemoteRelocations(
+    WebDavSyncStorage store,
+    List<String> names,
+    String ownName,
+    CancellationToken token,
+  ) async {
+    final incoming = <LibraryRemoteRelocation>[];
+    if (names.isEmpty && catalog.exportRemoteRelocations().isEmpty) {
+      return const _RelocationExchange();
+    }
+    String? ownText;
+    var canPublish = true;
+    var incomplete = false;
+    for (final name in {...names, ownName}) {
+      try {
+        final bytes = await store.readRelocationManifest(
+          name,
+          cancellation: token,
+        );
+        if (bytes == null) {
+          if (names.contains(name)) {
+            incomplete = true;
+            if (name == ownName) canPublish = false;
+          }
+          continue;
+        }
+        final text = utf8.decode(bytes);
+        final entries = _decodeRelocationManifest(text);
+        if (name == ownName) ownText = text;
+        incoming.addAll(entries);
+      } on FormatException {
+        incomplete = true;
+        if (name == ownName) canPublish = false;
+      } on SourceException {
+        token.throwIfCancelled();
+        incomplete = true;
+        if (name == ownName) canPublish = false;
+      }
+    }
+    return _RelocationExchange(
+      incoming: incoming,
+      ownText: ownText,
+      canPublish: canPublish,
+      incomplete: incomplete,
+    );
+  }
+
+  Future<void> _publishRemoteRelocations(
+    WebDavSyncStorage store,
+    String ownName,
+    _RelocationExchange exchange,
+    CancellationToken token,
+  ) async {
+    if (!exchange.canPublish) return;
+    // Export after merging so this device can relay a verified move even
+    // after the originating device's snapshot disappears.
+    final outgoing = catalog.exportRemoteRelocations();
+    if (outgoing.isEmpty && exchange.ownText == null) return;
+    final text = jsonEncode({
+      'version': 1,
+      'relocations': outgoing.map((relocation) => relocation.toJson()).toList(),
+    });
+    if (text == exchange.ownText) return;
+    _decodeRelocationManifest(text);
+    await store.writeRelocationManifest(
+      ownName,
+      utf8.encode(text),
+      replaceExisting: exchange.ownText != null,
+      cancellation: token,
+    );
+  }
+
+  Future<bool> _exchangeChapterDirectories(
+    WebDavSyncStorage store,
+    List<String> names,
+    String ownName,
+    CancellationToken token,
+  ) async {
+    // Keep the V2 library manifest usable by clients that ignore this sidecar.
+    if (names.isEmpty && catalog.exportChapterDirectories().isEmpty) {
+      return true;
+    }
+    final incoming = <LibraryChapterDirectory>[];
+    String? ownText;
+    var canPublish = true;
+    var pending = false;
+    for (final name in {...names, ownName}) {
+      try {
+        final bytes = await store.readChapterManifest(
+          name,
+          cancellation: token,
+        );
+        if (bytes == null) continue;
+        final text = utf8.decode(bytes);
+        final directories = _decodeChapterManifest(text);
+        if (name == ownName) ownText = text;
+        incoming.addAll(directories);
+      } on FormatException {
+        pending = true;
+        if (name == ownName) canPublish = false;
+      } on SourceException {
+        token.throwIfCancelled();
+        pending = true;
+        if (name == ownName) canPublish = false;
+      }
+    }
+    token.throwIfCancelled();
+    if (incoming.isNotEmpty && catalog.mergeChapterDirectories(incoming) > 0) {
+      libraryRevision++;
+      catalog.organizationDidMerge();
+    }
+    if (canPublish) {
+      final outgoing = catalog.exportChapterDirectories();
+      if (outgoing.isEmpty && ownText == null) return !pending;
+      final text = jsonEncode({
+        'version': 1,
+        'directories': outgoing.map((directory) => directory.toJson()).toList(),
+      });
+      if (text != ownText) {
+        _decodeChapterManifest(text);
+        await store.writeChapterManifest(
+          ownName,
+          utf8.encode(text),
+          replaceExisting: ownText != null,
+          cancellation: token,
+        );
+      }
+    }
+    return !pending;
   }
 
   static final _uuid = RegExp(
@@ -543,8 +723,53 @@ class NutstoreSyncController extends ChangeNotifier {
     _poll?.cancel();
     if (notes.store.onChanged == schedule) notes.store.onChanged = null;
     unawaited(_changes.cancel());
+    unawaited(_chapterChanges.cancel());
     super.dispose();
   }
+}
+
+class _RelocationExchange {
+  const _RelocationExchange({
+    this.incoming = const [],
+    this.ownText,
+    this.canPublish = true,
+    this.incomplete = false,
+  });
+
+  final List<LibraryRemoteRelocation> incoming;
+  final String? ownText;
+  final bool canPublish;
+  final bool incomplete;
+}
+
+List<LibraryRemoteRelocation> _decodeRelocationManifest(String text) {
+  final payload = jsonDecode(text);
+  if (payload
+      case final Map<String, Object?> object &&
+          {'version': 1, 'relocations': final List<Object?> relocations}
+      when object.length == 2) {
+    final result = relocations.map(LibraryRemoteRelocation.fromJson).toList();
+    if (result.map((relocation) => relocation.id).toSet().length ==
+        result.length) {
+      return result;
+    }
+  }
+  throw const FormatException('Invalid remote relocation manifest');
+}
+
+List<LibraryChapterDirectory> _decodeChapterManifest(String text) {
+  final payload = jsonDecode(text);
+  if (payload
+      case final Map<String, Object?> object &&
+          {'version': 1, 'directories': final List<Object?> directories}
+      when object.length == 2) {
+    final result = directories.map(LibraryChapterDirectory.fromJson).toList();
+    if (result.map((directory) => directory.documentId).toSet().length ==
+        result.length) {
+      return result;
+    }
+  }
+  throw const FormatException('Invalid chapter directory manifest');
 }
 
 class _NutstoreSnapshot {

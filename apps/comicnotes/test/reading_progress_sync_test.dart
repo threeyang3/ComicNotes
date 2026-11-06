@@ -186,6 +186,32 @@ void main() {
     },
   );
 
+  test('converges when two devices update progress at the same time', () async {
+    final files = <String, String>{};
+    final a = _mac('a', files);
+    final b = _mac('b', files);
+    final aBook = _book(a.catalog, 'a-volume');
+    final bBook = _book(b.catalog, 'b-volume');
+
+    _read(a.catalog, aBook, page: 1, day: 1);
+    _read(b.catalog, bBook, page: 2, day: 1);
+    await a.controller.chooseFolder();
+    await b.controller.chooseFolder();
+    await a.controller.syncNow();
+
+    expect(
+      _progress(a.catalog, aBook)?.pageId,
+      const PageId('a-volume-page-2'),
+    );
+    expect(
+      _progress(b.catalog, bBook)?.pageId,
+      const PageId('b-volume-page-2'),
+    );
+    expect(files['a'], files['b']);
+    expect(a.controller.error, isNull);
+    expect(b.controller.error, isNull);
+  });
+
   test('reads a frozen progress-only snapshot in migration mode', () async {
     final files = {'a': _legacyProgress};
     final mac = _mac('a', files);

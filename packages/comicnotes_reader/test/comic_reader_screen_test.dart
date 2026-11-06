@@ -165,7 +165,7 @@ void main() {
         );
         expect(tester.widget<PopupMenuButton>(button).enabled, isFalse);
       }
-      for (final action in ['页面与笔记', '下一卷']) {
+      for (final action in ['章节目录', '下一卷']) {
         final button = find.byWidgetPredicate(
           (widget) => widget is IconButton && widget.tooltip == action,
         );
@@ -697,7 +697,7 @@ void main() {
   );
 
   testWidgets(
-    'page navigator validates input and opens without image fetches',
+    'navigator without chapters opens on the directory and validates page input',
     (tester) async {
       await _setViewport(tester);
       final document = _TestDocument(30);
@@ -712,9 +712,14 @@ void main() {
       );
       await tester.pumpAndSettle();
       final reads = document.readPages.length;
-      await tester.tap(find.byTooltip('页面与笔记'));
+      await tester.tap(find.byTooltip('章节目录'));
       await tester.pumpAndSettle();
       expect(document.readPages.length, reads);
+      expect(find.text('此卷没有可用的章节目录'), findsOneWidget);
+      expect(find.text('笔记 0'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      await tester.tap(find.text('页面 30'));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), '31');
       await tester.tap(find.text('跳转'));
       await tester.pumpAndSettle();
@@ -726,6 +731,188 @@ void main() {
       expect(find.text('20 / 30'), findsOneWidget);
       expect(positions, [19]);
     },
+  );
+
+  testWidgets(
+    'chapter navigator opens the directory before notes and pages',
+    (tester) async {
+      await _setViewport(tester);
+      const channel = MethodChannel('comicnotes/panel');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final nativeCalls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        nativeCalls.add(call);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final document = _ChapterDocument();
+      final positions = <int>[];
+      final bookmark = Annotation(
+        id: 'personal-bookmark',
+        documentId: document.id,
+        pageId: document.pageAt(1).id,
+        kind: AnnotationKind.bookmark,
+        body: '我的页面书签',
+        createdAt: DateTime.utc(2026),
+        updatedAt: DateTime.utc(2026),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            annotations: [bookmark],
+            onPageChanged: positions.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final reads = document.readPages.length;
+      Future<void> openNavigator() async {
+        await tester.tap(find.byTooltip('章节目录'));
+        await tester.pumpAndSettle();
+      }
+
+      await openNavigator();
+      expect(nativeCalls, isEmpty);
+      expect(tester.widgetList<Tab>(find.byType(Tab)).map((tab) => tab.text), [
+        '目录 2',
+        '笔记 1',
+        '页面 4',
+      ]);
+      expect(find.text('第一话'), findsOneWidget);
+      expect(find.text('第二话'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text('我的页面书签'), findsNothing);
+      await tester.tap(find.text('笔记 1'));
+      await tester.pumpAndSettle();
+      expect(find.text('我的页面书签'), findsOneWidget);
+      await tester.tap(find.text('目录 2'));
+      await tester.pumpAndSettle();
+      expect(document.readPages.length, reads);
+      await tester.tap(find.text('第二话'));
+      await tester.pumpAndSettle();
+      expect(find.text('3 / 4'), findsOneWidget);
+      expect(positions, [2]);
+
+      await openNavigator();
+      expect(find.text('第一话'), findsOneWidget);
+      await tester.tap(find.text('页面 4'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '4');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.text('4 / 4'), findsOneWidget);
+      expect(positions, [2, 3]);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
+    'macOS chapter navigator sends metadata and jumps to the native selection',
+    (tester) async {
+      await _setViewport(tester);
+      const channel = MethodChannel('comicnotes/panel');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      final selection = Completer<String>();
+      messenger.setMockMethodCallHandler(channel, (call) {
+        calls.add(call);
+        return selection.future;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final document = _ChapterDocument();
+      final positions = <int>[];
+      final bookmark = Annotation(
+        id: 'personal-bookmark',
+        documentId: document.id,
+        pageId: document.pageAt(1).id,
+        pageIndex: 0,
+        kind: AnnotationKind.bookmark,
+        body: '我的页面书签',
+        createdAt: DateTime.utc(2026),
+        updatedAt: DateTime.utc(2026),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            initialPage: 1,
+            annotations: [bookmark],
+            onPageChanged: positions.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final reads = document.readPages.length;
+      await tester.tap(find.byTooltip('章节目录'));
+      await tester.pump();
+      expect(calls.single.method, 'show');
+      expect(calls.single.arguments, {
+        'title': '章节目录',
+        'items': [
+          {
+            'type': 'navigator',
+            'currentPage': 1,
+            'pageCount': 4,
+            'chapters': [
+              {'title': '第一话', 'page': 0},
+              {'title': '第二话', 'page': 2},
+            ],
+            'notes': [
+              {'title': '我的页面书签', 'page': 1},
+            ],
+          },
+        ],
+      });
+      expect(find.byType(ReaderNavigator), findsNothing);
+      expect(document.readPages.length, reads);
+      expect(positions, isEmpty);
+      selection.complete('2');
+      await tester.pumpAndSettle();
+      expect(calls, hasLength(1));
+      expect(find.text('3 / 4'), findsOneWidget);
+      expect(positions, [2]);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'macOS opens the same navigator for a book without chapters',
+    (tester) async {
+      await _setViewport(tester);
+      const channel = MethodChannel('comicnotes/panel');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return '2';
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        MaterialApp(home: ComicReaderScreen(document: _TestDocument(4))),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('章节目录'));
+      await tester.pumpAndSettle();
+      expect(calls.single.method, 'show');
+      expect(calls.single.arguments, {
+        'title': '章节目录',
+        'items': [
+          {
+            'type': 'navigator',
+            'currentPage': 0,
+            'pageCount': 4,
+            'chapters': [],
+            'notes': [],
+          },
+        ],
+      });
+      expect(find.text('3 / 4'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
   testWidgets('notes navigate by stable page identity without editing notes', (
@@ -748,7 +935,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('页面与笔记'));
+    await tester.tap(find.byTooltip('章节目录'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('笔记 1'));
     await tester.pumpAndSettle();
@@ -1098,6 +1285,59 @@ void main() {
     },
   );
 
+  testWidgets('right-to-left progress previews and seeks from right to left', (
+    tester,
+  ) async {
+    await _setViewport(tester);
+    final changed = <int>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: _TestDocument(5),
+          initialPage: 2,
+          preferences: const ReaderPreferences(direction: 'rightToLeft'),
+          onPageChanged: changed.add,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final track = tester.getRect(find.byType(CNPreviewSlider));
+    final right = Offset(track.right - 12, track.center.dy);
+    final left = Offset(track.left + 12, track.center.dy);
+    final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await pointer.addPointer(location: Offset.zero);
+    await pointer.moveTo(right);
+    await tester.pump();
+    final first = find.text('第 1 / 5 页');
+    expect(first, findsOneWidget);
+    expect(tester.getCenter(first).dx, greaterThan(track.center.dx));
+
+    await pointer.moveTo(left);
+    await tester.pump();
+    final last = find.text('第 5 / 5 页');
+    expect(last, findsOneWidget);
+    expect(tester.getCenter(last).dx, lessThan(track.center.dx));
+    expect(changed, isEmpty);
+    expect(find.text('3 / 5'), findsOneWidget);
+
+    await pointer.down(right);
+    await pointer.moveTo(left);
+    await tester.pump();
+    expect(last, findsOneWidget);
+    expect(changed, isEmpty);
+    await pointer.up();
+    await pointer.removePointer();
+    await tester.pumpAndSettle();
+    expect(changed, [4]);
+    expect(find.text('5 / 5'), findsOneWidget);
+
+    await tester.tapAt(right);
+    await tester.pumpAndSettle();
+    expect(changed, [4, 0]);
+    expect(find.text('1 / 5'), findsOneWidget);
+  });
+
   testWidgets('reader controls follow brightness without changing artwork', (
     tester,
   ) async {
@@ -1335,6 +1575,18 @@ class _TestDocument implements ComicDocument {
 
   @override
   void close() {}
+}
+
+class _ChapterDocument extends _TestDocument implements ComicInfoDocument {
+  _ChapterDocument() : super(4);
+
+  @override
+  ComicInfo get embeddedComicInfo => const ComicInfo(
+    chapters: [
+      ComicChapter(title: '第一话', pageIndex: 0),
+      ComicChapter(title: '第二话', pageIndex: 2),
+    ],
+  );
 }
 
 class _DelayedDocument extends _TestDocument {

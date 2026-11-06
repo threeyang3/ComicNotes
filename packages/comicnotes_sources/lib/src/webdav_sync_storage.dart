@@ -11,6 +11,12 @@ final class WebDavSyncStorage {
   static final _manifestName = RegExp(
     r'^manjian-(?:progress-)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
   );
+  static final _chapterManifestName = RegExp(
+    r'^manjian-chapters-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
+  );
+  static final _relocationManifestName = RegExp(
+    r'^manjian-relocations-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
+  );
   static final _imageHash = RegExp(r'^[a-f0-9]{64}$');
 
   final WebDavStorageSource _source;
@@ -53,18 +59,27 @@ final class WebDavSyncStorage {
     if (response.status == HttpStatus.methodNotAllowed) await verifyDirectory();
   }
 
-  Future<List<String>> listManifests({CancellationToken? cancellation}) async {
+  Future<List<String>> listManifests({CancellationToken? cancellation}) async =>
+      (await listSyncManifests(cancellation: cancellation)).library;
+
+  Future<
+    ({List<String> library, List<String> chapters, List<String> relocations})
+  >
+  listSyncManifests({CancellationToken? cancellation}) async {
     final files = await _source._list(
       _locator(_directory, SourceEntryKind.directory),
       cancellation,
       allowRedirects: false,
     );
-    return [
+    final names = [
       for (final entry in files)
-        if (entry.kind == SourceEntryKind.file &&
-            _manifestName.hasMatch(entry.name))
-          entry.name,
+        if (entry.kind == SourceEntryKind.file) entry.name,
     ]..sort();
+    return (
+      library: names.where(_manifestName.hasMatch).toList(),
+      chapters: names.where(_chapterManifestName.hasMatch).toList(),
+      relocations: names.where(_relocationManifestName.hasMatch).toList(),
+    );
   }
 
   Future<Uint8List?> readManifest(
@@ -72,7 +87,7 @@ final class WebDavSyncStorage {
     CancellationToken? cancellation,
   }) => _read(
     _directory,
-    _checkManifest(name),
+    _checkManifest(name, _manifestName),
     maximumManifestBytes,
     cancellation,
   );
@@ -82,8 +97,63 @@ final class WebDavSyncStorage {
     Uint8List bytes, {
     bool replaceExisting = false,
     CancellationToken? cancellation,
+  }) async => _writeManifest(
+    _checkManifest(name, _manifestName),
+    bytes,
+    replaceExisting: replaceExisting,
+    cancellation: cancellation,
+  );
+
+  Future<Uint8List?> readChapterManifest(
+    String name, {
+    CancellationToken? cancellation,
+  }) => _read(
+    _directory,
+    _checkManifest(name, _chapterManifestName),
+    maximumManifestBytes,
+    cancellation,
+  );
+
+  Future<void> writeChapterManifest(
+    String name,
+    Uint8List bytes, {
+    bool replaceExisting = false,
+    CancellationToken? cancellation,
+  }) async => _writeManifest(
+    _checkManifest(name, _chapterManifestName),
+    bytes,
+    replaceExisting: replaceExisting,
+    cancellation: cancellation,
+  );
+
+  Future<Uint8List?> readRelocationManifest(
+    String name, {
+    CancellationToken? cancellation,
+  }) => _read(
+    _directory,
+    _checkManifest(name, _relocationManifestName),
+    maximumManifestBytes,
+    cancellation,
+  );
+
+  Future<void> writeRelocationManifest(
+    String name,
+    Uint8List bytes, {
+    bool replaceExisting = false,
+    CancellationToken? cancellation,
+  }) => _writeManifest(
+    _checkManifest(name, _relocationManifestName),
+    bytes,
+    replaceExisting: replaceExisting,
+    cancellation: cancellation,
+  );
+
+  Future<void> _writeManifest(
+    String manifest,
+    Uint8List bytes, {
+    required bool replaceExisting,
+    required CancellationToken? cancellation,
   }) async {
-    final manifest = _checkManifest(name);
     _checkSize(bytes, maximumManifestBytes);
     if (replaceExisting) {
       // Nutstore rejects MOVE over an existing file even with Overwrite: T.
@@ -254,8 +324,8 @@ final class WebDavSyncStorage {
     cancellation: cancellation,
   );
 
-  static String _checkManifest(String name) {
-    if (!_manifestName.hasMatch(name)) {
+  static String _checkManifest(String name, RegExp pattern) {
+    if (!pattern.hasMatch(name)) {
       throw ArgumentError('Invalid WebDAV sync manifest name');
     }
     return name;

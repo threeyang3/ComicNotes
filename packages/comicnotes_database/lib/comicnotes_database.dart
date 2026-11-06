@@ -1,7 +1,9 @@
 library;
 
 export 'src/database_schema.dart';
+export 'src/library_chapter_directory.dart' show LibraryChapterDirectory;
 export 'src/library_remote_reference.dart';
+export 'src/library_remote_relocation.dart';
 export 'src/annotation_sync_state.dart';
 export 'src/sqlite_annotation_store.dart';
 export 'src/sqlite_document_store.dart';

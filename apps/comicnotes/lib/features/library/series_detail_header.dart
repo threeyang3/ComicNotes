@@ -18,6 +18,7 @@ class SeriesDetailHeader extends StatelessWidget {
     required this.summary,
     this.onContinue,
     this.onStart,
+    this.onShowChapters,
     this.fileAvailability = libraryFileAvailability,
     this.discovery,
     this.onContextMenu,
@@ -32,6 +33,7 @@ class SeriesDetailHeader extends StatelessWidget {
   final SeriesSummary summary;
   final VoidCallback? onContinue;
   final VoidCallback? onStart;
+  final VoidCallback? onShowChapters;
   final LibraryFileAvailability Function(LibraryEntry) fileAvailability;
   final ComicDiscovery? discovery;
   final ValueChanged<Offset>? onContextMenu;
@@ -173,6 +175,21 @@ class SeriesDetailHeader extends StatelessWidget {
                         : '继续阅读',
                     position: position,
                     unavailable: unavailable,
+                  ),
+                if (onShowChapters != null)
+                  TextButton.icon(
+                    onPressed: onShowChapters,
+                    style: TextButton.styleFrom(
+                      foregroundColor: palette.accent,
+                      backgroundColor: palette.hover.withValues(alpha: .6),
+                      minimumSize: const Size(0, actionHeight),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      shape: const StadiumBorder(),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      visualDensity: VisualDensity.standard,
+                    ),
+                    icon: const Icon(CupertinoIcons.list_bullet, size: 17),
+                    label: const Text('聚合目录'),
                   ),
                 if (onToggleWantToRead != null ||
                     shelfMenu != null ||

@@ -240,11 +240,17 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
   static Future<ImportedComicDocument> importCopy(
     String selectedPath,
     String directory,
-    DocumentId id,
-  ) async {
+    DocumentId id, {
+    void Function(String)? onChapterVersion,
+  }) async {
     final format = formatForPath(selectedPath);
     if (format == DocumentFormat.cbz) {
-      return CbzDocument.importCopy(selectedPath, directory, id: id);
+      final imported = await CbzDocument.importCopy(
+        selectedPath,
+        directory,
+        id: id,
+      );
+      return _importSidecar(imported, selectedPath, format, onChapterVersion);
     }
     await Directory(directory).create(recursive: true);
     // A new directory prevents accidental overwrite, even for concurrent imports.
@@ -263,11 +269,72 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
         await document.close();
         throw error;
       });
-      return ImportedComicDocument(document: document, replicaLocation: target);
+      return await _importSidecar(
+        ImportedComicDocument(document: document, replicaLocation: target),
+        selectedPath,
+        format,
+        format == DocumentFormat.epub ? onChapterVersion : null,
+      );
     } catch (_) {
       await owned.delete(recursive: true);
       rethrow;
     }
+  }
+
+  static Future<ImportedComicDocument> _importSidecar(
+    ImportedComicDocument imported,
+    String selectedPath,
+    DocumentFormat format,
+    void Function(String)? onChapterVersion,
+  ) async {
+    final path = p.normalize(p.absolute(selectedPath));
+    Future<String?> version() async {
+      if (onChapterVersion == null) return null;
+      try {
+        return await chapterSourceVersionForReplica(
+          const LocalStorageSource(),
+          SourceLocator(imported.replicaLocation),
+          format: format,
+          origins: [path],
+        );
+      } on SourceException {
+        return null;
+      } on FileSystemException {
+        return null;
+      }
+    }
+
+    final before = await version();
+    final String? json;
+    try {
+      json = await readLocalMangaTagSidecar(path, requireRead: before != null);
+    } on FileSystemException {
+      // A transient sidecar error must not be saved as a verified empty result.
+      return imported;
+    }
+    final document = json == null
+        ? imported.document
+        : withMangaTagSidecar(imported.document, json, format: format.name);
+    if (identical(document, imported.document)) {
+      if (before != null && before == await version()) {
+        onChapterVersion!(before);
+      }
+      return imported;
+    }
+    try {
+      await File(
+        '${imported.replicaLocation}$mangaTagSidecarSuffix',
+      ).writeAsString(json!);
+      // The cached metadata came from the exact JSON saved beside the copy.
+      final copiedVersion = await version();
+      if (copiedVersion != null) onChapterVersion!(copiedVersion);
+    } on FileSystemException {
+      // The original archive has already been copied and is still readable.
+    }
+    return ImportedComicDocument(
+      document: document,
+      replicaLocation: imported.replicaLocation,
+    );
   }
 }
 

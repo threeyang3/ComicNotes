@@ -7,6 +7,7 @@ import 'package:comicnotes/features/sync/notes_sync_data.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
 import 'package:sqlite3/sqlite3.dart';
@@ -143,6 +144,32 @@ void main() {
       expect(() => b.store.save(initial), throwsStateError);
     },
   );
+
+  test('a corrupt remote screenshot does not block unrelated notes', () async {
+    final a = device('a'), b = device('b');
+    final damaged = _note(id: 'first');
+    final unaffected = _note(id: 'second', bookmark: true);
+    a.store.saveAll([damaged, unaffected]);
+    await saveImage(a, damaged);
+    final manifest = await a.snapshot(uploadAsset: (_, _) async {});
+
+    final outcome = await b.merge(
+      [manifest],
+      fetchAsset: (_) async => throw const SourceException(
+        kind: SourceErrorKind.integrity,
+        message: 'Wrong PNG digest',
+        retryable: false,
+      ),
+    );
+    expect(outcome.pendingAttachments, 1);
+    expect(b.store.noteForSync(damaged.id), isNull);
+    expect(b.store.noteForSync(unaffected.id)?.toJson(), unaffected.toJson());
+
+    final recovered = await b.merge([manifest], fetchAsset: (_) async => png);
+    expect(recovered.pendingAttachments, 0);
+    expect(b.store.noteForSync(damaged.id)?.toJson(), damaged.toJson());
+    expect((await b.attachments.read(damaged))?.bytes, png);
+  });
 
   test('a concurrent local edit during PNG fetch survives the merge', () async {
     final a = device('a'), b = device('b');

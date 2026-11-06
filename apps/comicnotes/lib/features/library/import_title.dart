@@ -42,7 +42,7 @@ class ImportTitle {
       final edition = folder.edition;
       return ImportTitle(
         folder.series,
-        '${edition == null ? '' : '$edition · '}${volumeLabel(bareNumber)}',
+        _publicationTitle(bareNumber, edition, explicit?.group(3)),
         bareNumber,
         edition,
       );
@@ -105,15 +105,21 @@ class ImportTitle {
     final series = title.isEmpty ? (stem.isEmpty ? original : stem) : title;
     final publication = number == null
         ? series
-        : '${edition == null ? '' : '$edition · '}${volumeLabel(number)}';
+        : _publicationTitle(number, edition, volume?.group(3));
     return ImportTitle(series, publication, number, edition);
   }
 
   static final _explicitVolume = RegExp(
     r'(?:(?:第\s*|^|[\s._·-])([0-9０-９一二三四五六七八九十百零〇两]+)\s*[卷巻册冊]|'
-    r'(?:^|[\s._·-])(?:vol(?:ume)?\.?|v)\s*([0-9０-９]+))\s*$',
+    r'(?:^|[\s._·-])(?:vol(?:ume)?\.?|v)\s*([0-9０-９]+))'
+    r'(?:\s*(?:[·：:—–]|\s-\s)\s*(\S.*?))?\s*$',
     caseSensitive: false,
   );
+  static String _publicationTitle(
+    int number,
+    String? edition,
+    String? subtitle,
+  ) => [?edition, volumeLabel(number), ?subtitle].join(' · ');
   static final _bareNumber = RegExp(r'^(?:第\s*)?([0-9０-９一二三四五六七八九十百零〇两]+)$');
   // An unpadded hyphenated number can be part of a title, such as ゴルゴ-13.
   static final _numericSuffix = RegExp(r'(?:_|-(?=[0０]))([0-9０-９]{1,3})$');

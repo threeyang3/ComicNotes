@@ -36,6 +36,7 @@ class ComicNotesApp extends StatefulWidget {
     this.importCbz,
     this.openDocument,
     this.openVolumeDocument,
+    this.chapterOpener,
     this.accounts,
     this.cloudAccounts,
     this.sources,
@@ -63,6 +64,7 @@ class ComicNotesApp extends StatefulWidget {
   final Future<ComicDocument> Function(DocumentId)? openDocument;
   final Future<ComicDocument> Function(DocumentId, CancellationToken)?
   openVolumeDocument;
+  final OpenDocumentUseCase? chapterOpener;
   final SourcesController? sources;
   final OfflineCoordinator? offline;
   final DownloadQueue? downloadQueue;
@@ -165,6 +167,10 @@ class _ComicNotesAppState extends State<ComicNotesApp>
       return widget.openVolumeDocument!(id, cancellation);
     }
     if (widget.openDocument != null) return widget.openDocument!(id);
+    return _localOpener().execute(id, cancellation: cancellation);
+  }
+
+  OpenDocumentUseCase _localOpener() {
     final store = MemoryDocumentStore(
       documents: widget.catalog.entries.map((e) => e.document),
       replicas: widget.catalog.entries
@@ -177,7 +183,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
       replicas: store,
       pageMaps: widget.catalog,
       sources: SourceRegistry([const LocalStorageSource()]),
-    ).execute(id, cancellation: cancellation);
+    );
   }
 
   @override
@@ -205,6 +211,11 @@ class _ComicNotesAppState extends State<ComicNotesApp>
           importCbz: widget.importCbz,
           openDocument: _open,
           openVolumeDocument: (id, token) => _open(id, cancellation: token),
+          chapterOpener: widget.chapterOpener != null
+              ? () => widget.chapterOpener!
+              : widget.openDocument == null && widget.openVolumeDocument == null
+              ? _localOpener
+              : null,
           sources: widget.sources,
           offline: widget.offline,
           downloadQueue: widget.downloadQueue,
