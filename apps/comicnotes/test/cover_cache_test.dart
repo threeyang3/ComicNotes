@@ -6,6 +6,7 @@ import 'package:archive/archive.dart';
 import 'package:comicnotes/features/covers/cover_cache.dart';
 import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/covers/landscape_cover_matte.dart';
+import 'package:comicnotes/features/settings/local_storage_service.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
@@ -507,6 +508,53 @@ void main() {
     expect(await cached.readAsBytes(), broken);
     expect(opens, 1);
   });
+
+  test(
+    'cleanup skips queued covers and invalidates completed cover loads',
+    () async {
+      final activity = DiskCacheActivity();
+      final entered = Completer<void>();
+      final allowOpen = Completer<void>();
+      final covers = CoverCache(
+        directory: '${root.path}/covers',
+        openDocument: (id) async {
+          if (!entered.isCompleted) entered.complete();
+          await allowOpen.future;
+          return open(id);
+        },
+        cacheActivity: activity,
+      );
+      addTearDown(covers.dispose);
+      final loading = covers.load(record);
+      await entered.future;
+      try {
+        expect(activity.beginCleanup(), isNull);
+      } finally {
+        allowOpen.complete();
+      }
+      final thumbnail = (await loading)!;
+
+      final next = Document(
+        id: const DocumentId('pending-cover'),
+        format: DocumentFormat.cbz,
+        pageCount: 2,
+      );
+      covers.setWindowHidden(true);
+      final queued = covers.load(next);
+      final finish = activity.beginCleanup()!;
+      try {
+        await thumbnail.delete();
+      } finally {
+        finish();
+      }
+      covers.setWindowHidden(false);
+      expect(await queued, isNull);
+      expect(opens, 1);
+      expect(await covers.load(record, cachedOnly: true), isNull);
+      expect((await covers.load(record))!.path, thumbnail.path);
+      expect(opens, 2);
+    },
+  );
 
   test(
     'unavailable source fails softly and can retry when available',

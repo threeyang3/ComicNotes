@@ -43,6 +43,7 @@ Future<void> main() async {
       agentResourceLinks: dependencies.agentResourceLinks,
       annotationStore: dependencies.annotationStore,
       documentsDirectory: dependencies.documentsDirectory,
+      localStorage: dependencies.localStorage,
       buildSeriesRelatedLinks: (id) => SeriesRelatedLinksBar(
         key: ValueKey(id),
         seriesId: id,

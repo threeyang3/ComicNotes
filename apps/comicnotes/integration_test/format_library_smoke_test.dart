@@ -1,15 +1,19 @@
 // Two explicit runs: create drives real UI; restart uses a fresh process and DB.
-// Never points at the daily library and never adds fixtures to automatic CI.
+// Both runs share only the temporary acceptance workspace.
 import 'dart:convert';
 import 'dart:io';
 import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
+
+import 'support/acceptance_workspace.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -19,15 +23,13 @@ void main() {
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1200, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      final support = await getApplicationSupportDirectory();
-      final root = Directory('${support.path}/format-library-smoke');
-      await root.create(recursive: true);
+      final root = await acceptanceWorkspace();
       final database = sqlite3.open('${root.path}/library.sqlite');
       final catalog = SqliteLibraryCatalog(database);
       final annotations = SqliteAnnotationStore(database);
       addTearDown(database.dispose);
       final identityFile = File('${root.path}/identity.json');
-      List<Object?> identity() => [
+      List<Object?> identity({bool includeProgressTimestamp = true}) => [
         for (final table in [
           'series',
           'publications',
@@ -40,7 +42,12 @@ void main() {
             for (final row in database.select(
               'SELECT * FROM $table ORDER BY rowid',
             ))
-              Map<String, Object?>.from(row),
+              Map<String, Object?>.from(row)..removeWhere(
+                (column, _) =>
+                    !includeProgressTimestamp &&
+                    table == 'reading_progress' &&
+                    column == 'updated_at',
+              ),
           ],
       ];
       String? selected;
@@ -49,12 +56,27 @@ void main() {
           catalog: catalog,
           annotationStore: annotations,
           documentsDirectory: '${root.path}/documents',
+          readerPreferences: ReaderPreferencesStore()
+            ..setDefaults(const ReaderPreferences(doublePage: false)),
           selectCbzPath: () async => selected,
         ),
       );
       await tester.pump();
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
       final names = ['kaoru-141', 'kaoru-150-152', 'kaoru-vol01'];
       final extensions = ['pdf', 'epub', 'mobi'];
+      Future<void> openVolume(LibraryEntry entry) async {
+        await tester.tap(find.text(entry.series.title).first);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(ValueKey(entry.document.id)),
+            matching: find.byType(ListTile),
+          ),
+        );
+      }
+
       if (phase == 'create') {
         expect(
           catalog.entries,
@@ -63,28 +85,29 @@ void main() {
         );
         for (var i = 0; i < names.length; i++) {
           final name = names[i];
-          selected = '${support.path}/format-samples/$name.${extensions[i]}';
+          selected = '${root.path}/samples/$name.${extensions[i]}';
           await tester.tap(find.byTooltip('导入漫画'));
           await _until(
             tester,
             () => catalog.entries.length == i + 1,
             'import $name',
           );
-          await tester.tap(find.text(name).first);
-          await tester.pumpAndSettle();
-          await tester.tap(find.widgetWithText(ListTile, name));
+          final entry = catalog.entries.singleWhere(
+            (entry) => entry.document.format.name == extensions[i],
+          );
+          await openVolume(entry);
           await _until(
             tester,
             () => find.byType(ComicReaderScreen).evaluate().isNotEmpty,
             'open $name',
           );
           await tester.pumpAndSettle();
-          await tester.tap(find.byTooltip('下一页'));
+          await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
           await _until(
             tester,
             () =>
                 catalog.entries
-                    .firstWhere((e) => e.document.title == name)
+                    .singleWhere((e) => e.document.id == entry.document.id)
                     .progress
                     ?.pageIndex ==
                 1,
@@ -100,8 +123,10 @@ void main() {
             'canvas $name',
           );
           await tester.pumpAndSettle();
-          await tester.tap(find.byTooltip('选择区域添加批注'));
-          await tester.pump();
+          await tester.tap(find.byTooltip('添加笔记'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('画面笔记'));
+          await tester.pumpAndSettle();
           final rect = tester.getRect(
             find.byType(AnnotationCanvas).hitTestable().first,
           );
@@ -112,16 +137,16 @@ void main() {
           await tester.pump();
           await gesture.moveBy(Offset(rect.width * .15, rect.height * .15));
           await gesture.up();
+          final noteBody = find.byKey(const ValueKey('note-body'));
           await _until(
             tester,
-            () => find.text('添加笔记').evaluate().isNotEmpty,
-            'note dialog $name',
+            () => noteBody.evaluate().isNotEmpty,
+            'note editor $name',
           );
-          await tester.enterText(find.byType(TextField), '真实格式区域笔记 $name');
-          await tester.tap(find.text('保存笔记'));
-          final entry = catalog.entries.firstWhere(
-            (e) => e.document.title == name,
-          );
+          await tester.enterText(noteBody, '真实格式区域笔记 $name');
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
           await _until(
             tester,
             () => annotations.forDocument(entry.document.id.value).length == 1,
@@ -149,10 +174,14 @@ void main() {
           reason: 'Must be a separate app process',
         );
         expect(identity(), previous['rows']);
-        for (final name in names) {
-          await tester.tap(find.text(name).first);
-          await tester.pumpAndSettle();
-          await tester.tap(find.widgetWithText(ListTile, name));
+        // Opening the reader records its current position with a new timestamp.
+        final beforeOpen = identity(includeProgressTimestamp: false);
+        for (var i = 0; i < names.length; i++) {
+          final name = names[i];
+          final entry = catalog.entries.singleWhere(
+            (entry) => entry.document.format.name == extensions[i],
+          );
+          await openVolume(entry);
           await _until(
             tester,
             () => find.byType(ComicReaderScreen).evaluate().isNotEmpty,
@@ -189,9 +218,9 @@ void main() {
           debugPrint('LIBRARY_RESTART $name note=true progress=1');
         }
         expect(
-          identity(),
-          previous['rows'],
-          reason: 'Reopening must not mutate saved identities or notes',
+          identity(includeProgressTimestamp: false),
+          beforeOpen,
+          reason: 'Reopening preserves saved identities, notes and position',
         );
       } else {
         fail('Unknown phase');

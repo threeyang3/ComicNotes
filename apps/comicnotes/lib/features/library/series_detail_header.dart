@@ -10,6 +10,7 @@ import '../discovery/wikipedia_publication_panel.dart';
 import '../settings/app_preferences.dart';
 import 'library_file_locations.dart';
 import 'series_cover.dart';
+import 'series_resource_overview.dart';
 import 'volume_display_name.dart';
 
 class SeriesDetailHeader extends StatelessWidget {
@@ -18,14 +19,13 @@ class SeriesDetailHeader extends StatelessWidget {
     required this.summary,
     this.onContinue,
     this.onStart,
-    this.onShowChapters,
     this.fileAvailability = libraryFileAvailability,
     this.discovery,
     this.onContextMenu,
     this.wantToRead = false,
     this.onToggleWantToRead,
-    this.shelfMenu,
-    this.batchDownloadAction,
+    this.buildShelfMenu,
+    this.buildBatchDownloadAction,
   });
 
   static const actionHeight = 42.0;
@@ -33,13 +33,13 @@ class SeriesDetailHeader extends StatelessWidget {
   final SeriesSummary summary;
   final VoidCallback? onContinue;
   final VoidCallback? onStart;
-  final VoidCallback? onShowChapters;
   final LibraryFileAvailability Function(LibraryEntry) fileAvailability;
   final ComicDiscovery? discovery;
   final ValueChanged<Offset>? onContextMenu;
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
-  final Widget? shelfMenu, batchDownloadAction;
+  final Widget? Function(bool compact)? buildShelfMenu,
+      buildBatchDownloadAction;
 
   Widget _wantToReadAction(CNPalette palette, {required bool compact}) {
     final tooltip = wantToRead ? '移出欲读清单' : '加入欲读清单';
@@ -112,6 +112,25 @@ class SeriesDetailHeader extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 440;
+        final compactActions = constraints.maxWidth < 500;
+        final readingAction = reading == null
+            ? null
+            : _SeriesReadingAction(
+                onPressed: reading,
+                label: unavailable
+                    ? '暂不可读'
+                    : onContinue == null
+                    ? '开始阅读'
+                    : '继续阅读',
+                position: position,
+                unavailable: unavailable,
+              );
+        final secondaryActions = [
+          if (onToggleWantToRead != null)
+            _wantToReadAction(palette, compact: compactActions),
+          ?buildShelfMenu?.call(compactActions),
+          ?buildBatchDownloadAction?.call(compactActions),
+        ];
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -160,53 +179,21 @@ class SeriesDetailHeader extends StatelessWidget {
                 ),
               ),
             const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (reading != null)
-                  _SeriesReadingAction(
-                    onPressed: reading,
-                    label: unavailable
-                        ? '暂不可读'
-                        : onContinue == null
-                        ? '开始阅读'
-                        : '继续阅读',
-                    position: position,
-                    unavailable: unavailable,
-                  ),
-                if (onShowChapters != null)
-                  TextButton.icon(
-                    onPressed: onShowChapters,
-                    style: TextButton.styleFrom(
-                      foregroundColor: palette.accent,
-                      backgroundColor: palette.hover.withValues(alpha: .6),
-                      minimumSize: const Size(0, actionHeight),
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      shape: const StadiumBorder(),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      visualDensity: VisualDensity.standard,
-                    ),
-                    icon: const Icon(CupertinoIcons.list_bullet, size: 17),
-                    label: const Text('聚合目录'),
-                  ),
-                if (onToggleWantToRead != null ||
-                    shelfMenu != null ||
-                    batchDownloadAction != null)
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      if (onToggleWantToRead != null)
-                        _wantToReadAction(palette, compact: compact),
-                      ?shelfMenu,
-                      ?batchDownloadAction,
-                    ],
-                  ),
-              ],
-            ),
+            if (compactActions && constraints.maxWidth >= 260)
+              Row(
+                spacing: 8,
+                children: [
+                  if (readingAction != null) Flexible(child: readingAction),
+                  ...secondaryActions,
+                ],
+              )
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [?readingAction, ...secondaryActions],
+              ),
           ],
         );
       },
@@ -257,6 +244,8 @@ class _SeriesReadingAction extends StatelessWidget {
             children: [
               Text(
                 label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontWeight: FontWeight.w600,
                   height: 1.2,
@@ -293,6 +282,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
     super.key,
     required this.summary,
     required this.compact,
+    this.readingEditions = const [],
     this.covers,
     this.cachedCoversOnly = false,
     this.discovery,
@@ -303,6 +293,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
 
   final SeriesSummary summary;
   final bool compact;
+  final List<SeriesResourceEdition> readingEditions;
   final CoverCache? covers;
   final bool cachedCoversOnly;
   final ComicDiscovery? discovery;
@@ -373,6 +364,14 @@ class SeriesDetailCoverRail extends StatelessWidget {
           const SizedBox(height: 10),
           sources,
         ],
+        ListenableBuilder(
+          listenable: Listenable.merge([appPreferences]),
+          builder: (context, _) =>
+              appPreferences?.value.seriesReadingStatusSource ==
+                  SeriesReadingStatusSource.bangumi
+              ? const SizedBox.shrink()
+              : _LocalReadingStatus(editions: readingEditions),
+        ),
         if (discovery case final model?)
           SeriesMetadataTagsPanel(
             model: model,
@@ -385,6 +384,54 @@ class SeriesDetailCoverRail extends StatelessWidget {
             child: _SeriesSynopsis(description: description),
           ),
       ],
+    );
+  }
+}
+
+class _LocalReadingStatus extends StatelessWidget {
+  const _LocalReadingStatus({required this.editions});
+
+  final List<SeriesResourceEdition> editions;
+
+  String _status(SeriesResourceEdition edition) {
+    final total =
+        edition.registeredVolumes.length + edition.otherEntries.length;
+    final complete =
+        edition.completedVolumes.length +
+        edition.otherEntries.where((entry) => entry.isRead).length;
+    if (complete == total) return '已读';
+    if (complete == 0 && !edition.entries.any((entry) => entry.isReading)) {
+      return '未读';
+    }
+    final unit = edition.otherEntries.isEmpty ? '卷' : '项';
+    return '在读 · 已读 $complete / $total $unit';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (editions.isEmpty) return const SizedBox.shrink();
+    final palette = CNPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 16, bottom: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Divider(height: 1, color: palette.separator),
+          const SizedBox(height: 10),
+          for (final edition in editions)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                editions.length == 1
+                    ? _status(edition)
+                    : '${edition.edition ?? '未注明版本'} · ${_status(edition)}',
+                style: CNTypography.bodySecondary.copyWith(
+                  color: palette.textSecondary,
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

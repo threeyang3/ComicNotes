@@ -327,6 +327,46 @@ void main() {
     },
   );
 
+  testWidgets('N selects a region and P drafts a note for the current page', (
+    tester,
+  ) async {
+    await _setViewport(tester);
+    final drafts = <Annotation>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: _TestDocument(4),
+          initialPage: 1,
+          createAnnotation: (page, pageId, region, kind) {
+            final note = draft(page, pageId, region, kind);
+            drafts.add(note);
+            return note;
+          },
+          annotationEditorBuilder: (_, _, _, _) => const Text('笔记草稿'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await tester.pump();
+    final selectionHint = find.textContaining('拖动框选画面，在侧栏记录笔记');
+    expect(selectionHint, findsOneWidget);
+    expect(drafts, isEmpty);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(selectionHint, findsNothing);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    await tester.pumpAndSettle();
+    expect(selectionHint, findsNothing);
+    expect(find.text('笔记草稿'), findsOneWidget);
+    expect(drafts.single.kind, AnnotationKind.pageNote);
+    expect(drafts.single.pageId, const PageId('page-2'));
+    expect(drafts.single.region, isNull);
+  });
+
   testWidgets(
     'side editor remains anchored while paging; typing does not trigger reader shortcuts; cancel writes nothing',
     (tester) async {
@@ -718,8 +758,11 @@ void main() {
       expect(find.text('此卷没有可用的章节目录'), findsOneWidget);
       expect(find.text('笔记 0'), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
-      await tester.tap(find.text('页面 30'));
+      await tester.tap(find.text('页面'));
       await tester.pumpAndSettle();
+      expect(find.text('系列书签'), findsOneWidget);
+      expect(find.text('这个系列还没有页面书签。'), findsOneWidget);
+      expect(find.text('第 1 页'), findsNothing);
       await tester.enterText(find.byType(TextField), '31');
       await tester.tap(find.text('跳转'));
       await tester.pumpAndSettle();
@@ -777,14 +820,17 @@ void main() {
       expect(nativeCalls, isEmpty);
       expect(tester.widgetList<Tab>(find.byType(Tab)).map((tab) => tab.text), [
         '目录 2',
-        '笔记 1',
-        '页面 4',
+        '笔记 0',
+        '页面',
       ]);
       expect(find.text('第一话'), findsOneWidget);
       expect(find.text('第二话'), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
       expect(find.text('我的页面书签'), findsNothing);
-      await tester.tap(find.text('笔记 1'));
+      await tester.tap(find.text('笔记 0'));
+      await tester.pumpAndSettle();
+      expect(find.text('我的页面书签'), findsNothing);
+      await tester.tap(find.text('页面'));
       await tester.pumpAndSettle();
       expect(find.text('我的页面书签'), findsOneWidget);
       await tester.tap(find.text('目录 2'));
@@ -797,13 +843,21 @@ void main() {
 
       await openNavigator();
       expect(find.text('第一话'), findsOneWidget);
-      await tester.tap(find.text('页面 4'));
+      await tester.tap(find.text('页面'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), '4');
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(find.text('4 / 4'), findsOneWidget);
       expect(positions, [2, 3]);
+
+      await openNavigator();
+      await tester.tap(find.text('页面'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('我的页面书签'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 4'), findsOneWidget);
+      expect(positions, [2, 3, 1]);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
@@ -860,8 +914,14 @@ void main() {
               {'title': '第一话', 'page': 0},
               {'title': '第二话', 'page': 2},
             ],
-            'notes': [
-              {'title': '我的页面书签', 'page': 1},
+            'notes': [],
+            'bookmarks': [
+              {
+                'title': '我的页面书签',
+                'page': 1,
+                'detail': '第 2 页',
+                'action': 'annotation:0',
+              },
             ],
           },
         ],
@@ -907,6 +967,7 @@ void main() {
             'pageCount': 4,
             'chapters': [],
             'notes': [],
+            'bookmarks': [],
           },
         ],
       });

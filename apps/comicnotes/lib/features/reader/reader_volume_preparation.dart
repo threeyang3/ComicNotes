@@ -6,6 +6,27 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/painting.dart';
 
+List<int> _firstScreenPages(
+  ComicDocument document, {
+  required int page,
+  required ReaderPreferences preferences,
+}) {
+  final layout = ReaderLayoutEngine(
+    mode: preferences.doublePage && preferences.layout != 'continuous'
+        ? ReaderPageMode.double
+        : ReaderPageMode.single,
+    coverAlone: preferences.coverAlone,
+  );
+  final start = layout.pageAtPosition(layout.positionForPage(page));
+  return [
+    start,
+    if (layout.mode == ReaderPageMode.double &&
+        !(layout.coverAlone && start == 0) &&
+        start + 1 < document.pageCount)
+      start + 1,
+  ];
+}
+
 /// Validate only the pages that the target viewport will show on entry.
 Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
   ComicDocument document, {
@@ -14,20 +35,11 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
   required int decodeWidth,
   required CancellationToken cancellation,
 }) async {
-  final layout = ReaderLayoutEngine(
-    mode: preferences.doublePage && preferences.layout != 'continuous'
-        ? ReaderPageMode.double
-        : ReaderPageMode.single,
-    coverAlone: preferences.coverAlone,
+  final pages = _firstScreenPages(
+    document,
+    page: page,
+    preferences: preferences,
   );
-  final start = layout.pageAtPosition(layout.positionForPage(page));
-  final pages = [
-    start,
-    if (layout.mode == ReaderPageMode.double &&
-        !(layout.coverAlone && start == 0) &&
-        start + 1 < document.pageCount)
-      start + 1,
-  ];
   final bytes = <int, Uint8List>{};
   for (final index in pages) {
     cancellation.throwIfCancelled();
@@ -74,10 +86,33 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
 /// The reader cache consumes these bytes once, then owns their normal lifetime.
 class PreparedVolumeDocument extends ComicDocument
     implements ComicPresentation, ComicInfoDocument {
-  PreparedVolumeDocument(this._inner, this._firstScreen);
+  PreparedVolumeDocument(this._inner, Map<int, Uint8List> firstScreen)
+    : _firstScreen = firstScreen.map(
+        (page, data) => MapEntry(page, Future.value(data)),
+      );
+
+  // The initial reader can report its own image errors. Start its visible
+  // reads while the launcher restores notes, without waiting to enter the UI.
+  PreparedVolumeDocument.warming(
+    this._inner, {
+    required int page,
+    required ReaderPreferences preferences,
+  }) : _firstScreen = {
+         for (final index in _firstScreenPages(
+           _inner,
+           page: page,
+           preferences: preferences,
+         ))
+           index: Future.sync(() => _inner.readPage(index)),
+       } {
+    for (final read in _firstScreen.values) {
+      // A fast source error can arrive before the reader takes ownership.
+      read.ignore();
+    }
+  }
 
   final ComicDocument _inner;
-  final Map<int, Uint8List> _firstScreen;
+  final Map<int, Future<Uint8List>> _firstScreen;
 
   @override
   DocumentId get id => _inner.id;
@@ -95,7 +130,7 @@ class PreparedVolumeDocument extends ComicDocument
   Future<Uint8List> readCover() => _inner.coverBytes();
   @override
   Future<Uint8List> readPage(int index) async =>
-      _firstScreen.remove(index) ?? await _inner.readPage(index);
+      _firstScreen.remove(index) ?? _inner.readPage(index);
   @override
   Future<void> close() async {
     _firstScreen.clear();

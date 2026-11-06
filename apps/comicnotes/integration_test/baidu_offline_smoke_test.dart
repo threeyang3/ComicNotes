@@ -1,5 +1,5 @@
 // Explicit opt-in, real single-book download. Never included in automatic CI.
-// Credentials and chosen file live in a private sandbox input, never in logs.
+// Credentials and file selection live in private workspace input.
 import 'dart:convert';
 import 'dart:io';
 import 'package:comicnotes/app/app_dependencies.dart';
@@ -15,9 +15,11 @@ import 'package:flutter/material.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
-import 'baidu_readonly_smoke_test.dart' show Meter;
+
+import 'baidu_readonly_smoke_test.dart' show Meter, readBaiduSmokeInput;
+import 'support/acceptance_workspace.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -25,27 +27,41 @@ void main() {
   testWidgets(
     'authorized single CBZ download and offline restart',
     (tester) async {
-      final support = await getApplicationSupportDirectory();
-      final root = Directory('${support.path}/f4a-real-smoke');
+      expect([
+        'download',
+        'resumeOffline',
+        'restart',
+        'cleanup',
+      ], contains(phase));
+      final root = await acceptanceWorkspace();
       final input = File('${root.path}/input.json');
-      final db = sqlite3.open('${root.path}/library.sqlite');
+      const secure = KeychainCredentialStore();
+      final credentialRef =
+          'comicnotes/acceptance/f4a/${p.basename(root.path)}';
+      if (phase == 'cleanup') {
+        try {
+          await secure.delete(credentialRef);
+        } finally {
+          if (await input.exists()) await input.delete();
+        }
+        return;
+      }
+      final db = sqlite3.open(
+        '${root.path}/library.sqlite',
+        mode: phase == 'download'
+            ? OpenMode.readWriteCreate
+            : OpenMode.readWrite,
+      );
       final catalog = SqliteLibraryCatalog(db);
       final documents = SqliteDocumentStore(db);
       final offline = SqliteOfflineStore(db);
       final registry = SourceRegistry([const LocalStorageSource()]);
       final usage = ReplicaUsage();
       final meter = Meter();
-      const secure = KeychainCredentialStore();
-      const credentialRef = 'comicnotes/f4a-real-smoke';
       addTearDown(() {
         meter.inner.dispose();
         db.dispose();
       });
-      if (phase == 'cleanup') {
-        await secure.delete(credentialRef);
-        if (await input.exists()) await input.delete();
-        return;
-      }
       final coordinator = OfflineCoordinator(
         store: offline,
         documents: documents,
@@ -73,27 +89,32 @@ void main() {
       final report = <String, Object?>{'phase': phase, 'pid': pid};
       if (phase == 'download') {
         expect(catalog.entries, isEmpty);
-        final config =
-            jsonDecode(await input.readAsString()) as Map<String, dynamic>;
+        final config = await readBaiduSmokeInput(input);
         final size = config['size'] as int;
         // Single full transfer plus bounded indexing overhead; no automatic retry.
         meter.ceiling = size + 16 * 1024 * 1024;
         final token = config['token'] as Map<String, dynamic>;
         final nowToken = DateTime.now().toUtc();
-        await secure.write(
-          credentialRef,
-          CredentialBundle(
-            accessToken: token['access_token'] as String,
-            refreshToken: token['refresh_token'] as String,
-            receivedAt: nowToken,
-            expiresAt: nowToken.add(const Duration(minutes: 30)),
-            scope: 'existing-token-smoke',
-            accountId: 'validation',
-            authProfileId: 'f4a-smoke',
-            revision: 1,
-          ),
-        );
-        final restored = await secure.read(credentialRef);
+        CredentialBundle? restored;
+        try {
+          await secure.write(
+            credentialRef,
+            CredentialBundle(
+              accessToken: token['access_token'] as String,
+              refreshToken: token['refresh_token'] as String,
+              receivedAt: nowToken,
+              expiresAt: nowToken.add(const Duration(minutes: 30)),
+              scope: 'existing-token-smoke',
+              accountId: 'validation',
+              authProfileId: 'f4a-smoke',
+              revision: 1,
+            ),
+          );
+          restored = await secure.read(credentialRef);
+        } finally {
+          // The offline phases never need the credential again.
+          await secure.delete(credentialRef);
+        }
         expect(restored, isNotNull);
         final source = BaiduNetdiskStorageSource(
           id: const SourceId('f4a-real'),
@@ -160,7 +181,6 @@ void main() {
         ).writeAsString(jsonEncode(before));
         registry.unregister(source.id);
       } else {
-        expect(['restart', 'resumeOffline'], contains(phase));
         if (phase == 'restart') {
           final prior = jsonDecode(
             await File('${root.path}/resumeOffline.json').readAsString(),

@@ -284,7 +284,9 @@ void main() {
           expect(find.byTooltip('在线资料选项'), findsNothing);
           final shelfMenu = find.byTooltip('收藏到书架');
           final wantToRead = find.byTooltip('加入欲读清单');
-          final batchDownload = find.text('批量下载');
+          final batchDownload = narrow
+              ? find.byTooltip('批量下载')
+              : find.text('批量下载');
           expect(batchDownload.hitTestable(), findsOneWidget);
           expect(
             find.ancestor(
@@ -324,6 +326,13 @@ void main() {
           expect(relatedLinks.left, greaterThan(bangumi.right));
           expect(relatedLinks.center.dy, closeTo(score.center.dy, 1));
           if (narrow) {
+            final resume = find.widgetWithText(FilledButton, '继续阅读');
+            for (final action in [wantToRead, shelfMenu, batchDownload]) {
+              expect(
+                tester.getCenter(action).dy,
+                closeTo(tester.getCenter(resume).dy, 2),
+              );
+            }
             expect(title.bottom, lessThan(cover.top));
             expect(rail.bottom, lessThanOrEqualTo(resources.top));
             expect(score.left, greaterThan(cover.right));
@@ -439,7 +448,7 @@ void main() {
               matching: find.byType(ComicCover),
             );
             expect(tester.widget<ComicCover>(thumbnail).document.id.value, id);
-            expect(tester.getSize(thumbnail), const Size(48, 72));
+            expect(tester.getSize(thumbnail), const Size(56, 84));
           }
           final firstVolume = tester.getTopLeft(
             find.byKey(const ValueKey(DocumentId('d1'))),

@@ -20,6 +20,7 @@ import '../features/accounts/account_sheet.dart';
 import '../features/accounts/cloud_accounts.dart';
 import '../features/automation/agent_settings.dart';
 import '../features/settings/app_preferences.dart';
+import '../features/settings/local_storage_service.dart';
 import '../features/settings/native_appearance.dart';
 import '../features/reader/reader_preferences_store.dart';
 import '../features/sync/reading_progress_sync.dart';
@@ -32,6 +33,7 @@ class ComicNotesApp extends StatefulWidget {
     required this.catalog,
     AnnotationStore? annotationStore,
     this.documentsDirectory,
+    this.localStorage,
     this.selectCbzPath,
     this.importCbz,
     this.openDocument,
@@ -58,6 +60,7 @@ class ComicNotesApp extends StatefulWidget {
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final String? documentsDirectory;
+  final LocalStorageService? localStorage;
   final Future<String?> Function()? selectCbzPath;
   final Future<ImportedComicDocument> Function(String, String, DocumentId)?
   importCbz;
@@ -207,6 +210,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
           catalog: widget.catalog,
           annotationStore: widget.annotationStore,
           documentsDirectory: widget.documentsDirectory,
+          localStorage: widget.localStorage,
           selectCbzPath: widget.selectCbzPath,
           importCbz: widget.importCbz,
           openDocument: _open,

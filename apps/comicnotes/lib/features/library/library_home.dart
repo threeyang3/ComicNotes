@@ -162,7 +162,7 @@ LibraryEntry? _unfinishedEntry(SeriesSummary summary) {
   // Resume the actual most recently read unfinished document instead.
   for (final entry in summary.documents) {
     final progress = entry.progress;
-    if (progress == null || progress.completed) continue;
+    if (progress == null || !entry.isReading) continue;
     if (selected == null ||
         progress.updatedAt.isAfter(selected.progress!.updatedAt)) {
       selected = entry;

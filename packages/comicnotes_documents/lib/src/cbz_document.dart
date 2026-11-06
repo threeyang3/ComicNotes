@@ -335,29 +335,45 @@ class CbzDocument
   }
 
   Future<Uint8List> _readPage(int index) async {
-    return _readZipEntry(_source, _pageEntries[index]);
+    return _readZipEntry(
+      _source,
+      _pageEntries[index],
+      combineRanges: _source is CachedRandomAccessDataSource,
+    );
   }
 
   static Future<Uint8List> _readZipEntry(
     RandomAccessDataSource source,
-    _ZipEntry entry,
-  ) async {
+    _ZipEntry entry, {
+    bool combineRanges = false,
+  }) async {
     try {
       if ((entry.flags & 1) != 0) {
         throw const ComicDocumentException(
           'Encrypted CBZ entries are unsupported',
         );
       }
-      final localHeader = await _readExact(source, entry.localHeaderOffset, 30);
+      // The central filename length is only a hint. The actual local header
+      // decides the payload offset, and local extra fields may differ.
+      final hint = 30 + entry.nameByteLength + entry.compressedSize;
+      final prefix = combineRanges && hint <= _maxCombinedPageRead
+          ? await source.read(entry.localHeaderOffset, hint)
+          : null;
+      final localHeader =
+          prefix ?? await _readExact(source, entry.localHeaderOffset, 30);
+      if (localHeader.length < 30) {
+        throw const ComicDocumentException('Unexpected end of CBZ file');
+      }
       if (_u32(localHeader, 0) != _localFileHeaderSignature) {
         throw const ComicDocumentException('Invalid CBZ local file header');
       }
       final nameLength = _u16(localHeader, 26);
       final extraLength = _u16(localHeader, 28);
-      final compressed = await _readExact(
+      final compressed = await _readEntryPayload(
         source,
-        entry.localHeaderOffset + 30 + nameLength + extraLength,
-        entry.compressedSize,
+        entry,
+        30 + nameLength + extraLength,
+        prefix,
       );
       final bytes = switch (entry.compressionMethod) {
         0 => Uint8List.fromList(compressed),
@@ -392,6 +408,35 @@ class CbzDocument
     }
   }
 
+  static Future<Uint8List> _readEntryPayload(
+    RandomAccessDataSource source,
+    _ZipEntry entry,
+    int payloadOffset,
+    Uint8List? prefix,
+  ) async {
+    if (prefix == null || payloadOffset >= prefix.length) {
+      return _readExact(
+        source,
+        entry.localHeaderOffset + payloadOffset,
+        entry.compressedSize,
+      );
+    }
+    final end = payloadOffset + entry.compressedSize;
+    if (end <= prefix.length) {
+      return Uint8List.sublistView(prefix, payloadOffset, end);
+    }
+
+    final available = prefix.length - payloadOffset;
+    final suffix = await _readExact(
+      source,
+      entry.localHeaderOffset + prefix.length,
+      entry.compressedSize - available,
+    );
+    return Uint8List(entry.compressedSize)
+      ..setRange(0, available, prefix, payloadOffset)
+      ..setRange(available, entry.compressedSize, suffix);
+  }
+
   @override
   Future<void> close() async {
     if (_closed) return;
@@ -424,6 +469,8 @@ class CbzDocument
   static const _maxDirectorySize = 256 * 1024 * 1024;
   static const _maxEntries = 1_000_000;
   static const _maxPageSize = 256 * 1024 * 1024;
+  // An unaligned read of this size spans at most four default cache blocks.
+  static const _maxCombinedPageRead = 768 * 1024;
 
   static Future<List<_ZipEntry>> _readEntries(
     RandomAccessDataSource source,
@@ -522,6 +569,7 @@ class CbzDocument
       entries.add(
         _ZipEntry(
           name: _decodeName(nameBytes, flags),
+          nameByteLength: nameLength,
           archiveOrder: i,
           flags: flags,
           compressionMethod: method,
@@ -696,6 +744,7 @@ class CbzDocument
 class _ZipEntry {
   _ZipEntry({
     required this.name,
+    required this.nameByteLength,
     required this.archiveOrder,
     required this.flags,
     required this.compressionMethod,
@@ -707,6 +756,7 @@ class _ZipEntry {
   });
 
   final String name;
+  final int nameByteLength;
   final int archiveOrder;
   final int flags;
   final int compressionMethod;

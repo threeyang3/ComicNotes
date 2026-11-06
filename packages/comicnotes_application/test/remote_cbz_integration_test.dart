@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -82,6 +83,68 @@ void main() {
     );
   }
 
+  for (final disconnect in [false, true]) {
+    test(
+      '${disconnect ? 'disconnecting' : 'cancelling'} a reader aborts its pending sidecar lookup',
+      () async {
+        final remote = FakeRemoteStorageSource();
+        final locator = SourceLocator('/books/volume.cbz');
+        remote.addFile(
+          locator,
+          ZipEncoder().encode(
+            Archive()..addFile(ArchiveFile.bytes('1.png', [1, 2, 3])),
+          ),
+        );
+        final source = _GatedSiblingSource(remote);
+        const documentId = DocumentId('volume');
+        const replicaId = DocumentReplicaId('remote');
+        final store = MemoryDocumentStore(
+          documents: [
+            Document(id: documentId, format: DocumentFormat.cbz, pageCount: 1),
+          ],
+          replicas: [
+            DocumentReplica(
+              id: replicaId,
+              documentId: documentId,
+              sourceId: source.id,
+              locator: locator,
+              kind: DocumentReplicaKind.remote,
+            ),
+          ],
+        );
+        final usage = ReplicaUsage();
+        final open = OpenDocumentUseCase(
+          documents: store,
+          replicas: store,
+          pageMaps: MemoryLibraryCatalog(),
+          sources: SourceRegistry([source]),
+          usage: usage,
+        );
+        final cancellation = CancellationController();
+        final opening = expectLater(
+          open.execute(documentId, cancellation: cancellation.token),
+          throwsA(
+            isA<SourceException>().having(
+              (error) => error.kind,
+              'kind',
+              SourceErrorKind.cancelled,
+            ),
+          ),
+        );
+        await source.requestsAtLookup.future;
+        if (disconnect) {
+          source.session.revoke();
+        } else {
+          cancellation.cancel();
+        }
+        await opening;
+        expect(await source.lookupCancelled.future, isTrue);
+        expect(source.releaseLookup.isCompleted, isFalse);
+        usage.deleting(replicaId)();
+      },
+    );
+  }
+
   test(
     'opens a fallback remote CBZ without downloading the full archive',
     () async {
@@ -134,6 +197,13 @@ void main() {
         documents: [document],
         replicas: [
           DocumentReplica(
+            id: const DocumentReplicaId('missing-local-replica'),
+            documentId: document.id,
+            sourceId: const SourceId('remote'),
+            locator: SourceLocator('/missing-local.cbz'),
+            kind: DocumentReplicaKind.managedLocal,
+          ),
+          DocumentReplica(
             id: const DocumentReplicaId('remote-replica'),
             documentId: document.id,
             sourceId: const SourceId('remote'),
@@ -174,21 +244,41 @@ void main() {
           }),
         ),
       );
+      final gatedSource = _GatedSiblingSource(remote);
       final open = OpenDocumentUseCase(
         documents: store,
         replicas: store,
         pageMaps: catalog,
-        sources: SourceRegistry([
-          SessionStorageSource(remote, SourceSession()),
-        ]),
+        sources: SourceRegistry([gatedSource]),
         remoteCacheBlockSize: 64 * 1024,
         remoteCacheMaxBytes: 256 * 1024,
       );
 
-      final opened = await open.execute(document.id);
+      final opening = open.execute(document.id);
+      try {
+        expect(await gatedSource.requestsAtLookup.future, 0);
+        await Future<void>.delayed(Duration.zero);
+        expect(remote.requestCount, greaterThan(0));
+      } finally {
+        gatedSource.releaseLookup.complete();
+      }
+      final opened = await opening;
       addTearDown(opened.close);
 
       expect(opened.id, document.id);
+      expect(
+        (opened as LeasedDocument).replicaKind,
+        DocumentReplicaKind.remote,
+      );
+      expect(
+        store
+            .replicasForDocument(document.id)
+            .singleWhere(
+              (replica) => replica.kind == DocumentReplicaKind.managedLocal,
+            )
+            .availability,
+        DocumentAvailability.missing,
+      );
       expect(opened.pageCount, pages.length);
       expect(opened.embeddedComicInfo?.title, 'Supplemented volume');
       expect(opened.embeddedComicInfo?.chapters.single.pageIndex, 1);
@@ -202,4 +292,29 @@ void main() {
       expect(remote.requestCount, greaterThan(1));
     },
   );
+}
+
+final class _GatedSiblingSource extends SessionStorageSource {
+  _GatedSiblingSource(this.remote) : super(remote, SourceSession());
+
+  final FakeRemoteStorageSource remote;
+  final requestsAtLookup = Completer<int>();
+  final releaseLookup = Completer<void>();
+  final lookupCancelled = Completer<bool>();
+
+  @override
+  Future<SourceLocator?> siblingWithSuffix(
+    SourceLocator file,
+    String suffix, {
+    CancellationToken? cancellation,
+  }) async {
+    requestsAtLookup.complete(remote.requestCount);
+    final released = releaseLookup.future;
+    try {
+      await (cancellation?.wait(released) ?? released);
+    } finally {
+      lookupCancelled.complete(cancellation?.isCancelled ?? false);
+    }
+    return super.siblingWithSuffix(file, suffix, cancellation: cancellation);
+  }
 }

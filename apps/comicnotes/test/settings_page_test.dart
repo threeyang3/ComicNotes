@@ -179,6 +179,11 @@ void main() {
         app.value.communityTagVisibility,
         CommunityTagVisibility.alwaysHide,
       );
+      await _choose(tester, 'series-reading-status-source', 'Bangumi 收藏');
+      expect(
+        app.value.seriesReadingStatusSource,
+        SeriesReadingStatusSource.bangumi,
+      );
       expect(find.byType(SettingsPage), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpWidget(

@@ -230,9 +230,8 @@ class BangumiAccount extends ChangeNotifier {
     if (subjectId <= 0) {
       throw const BangumiAccountException('Bangumi 条目 ID 无效。');
     }
-    if (!refresh && session.collections.containsKey(subjectId)) {
-      return session.collections[subjectId];
-    }
+    final cached = session.collections[subjectId];
+    if (!refresh && cached != null) return cached;
     final pending = session.pending[subjectId];
     if (pending != null) return pending;
     final request = session.pending[subjectId] = _loadCollection(
@@ -264,7 +263,12 @@ class BangumiAccount extends ChangeNotifier {
       }
       final previousRating = session.collections[subjectId]?.rating;
       final collection = data == null ? null : BangumiCollection._(data);
-      session.collections[subjectId] = collection;
+      if (collection == null) {
+        // Reopening the details can pick up a newly added collection.
+        session.collections.remove(subjectId);
+      } else {
+        session.collections[subjectId] = collection;
+      }
       if (collection?.rating != previousRating) notifyListeners();
       return collection;
     } on BangumiAccountException catch (error) {
@@ -338,6 +342,6 @@ class _BangumiSession {
 
   final BangumiProfile profile;
   final String token;
-  final collections = <int, BangumiCollection?>{};
+  final collections = <int, BangumiCollection>{};
   final pending = <int, Future<BangumiCollection?>>{};
 }

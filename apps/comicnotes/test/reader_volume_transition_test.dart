@@ -316,6 +316,102 @@ void main() {
     expect(fixture.progress(second)?.pageIndex, 2);
   });
 
+  testWidgets(
+    'series navigation resolves annotations in their original volume',
+    (tester) async {
+      final first = _VolumeDocument('first', 1);
+      final second = _VolumeDocument(
+        'second',
+        2,
+        resumePage: 2,
+        completed: true,
+      );
+      final unrelated = _VolumeDocument('unrelated', 1);
+      Annotation note(
+        String id,
+        _VolumeDocument document,
+        int page,
+        AnnotationKind kind,
+      ) {
+        final now = DateTime.utc(2026, 1, 1);
+        return Annotation(
+          id: id,
+          documentId: document.id,
+          pageId: document.pageAt(page).id,
+          pageIndex: 0,
+          kind: kind,
+          body: '',
+          title: id,
+          createdAt: now,
+          updatedAt: now,
+        );
+      }
+
+      final firstBookmark = note(
+        'first bookmark',
+        first,
+        0,
+        AnnotationKind.bookmark,
+      );
+      final secondNote = note(
+        'second note',
+        second,
+        1,
+        AnnotationKind.pageNote,
+      );
+      final secondBookmark = note(
+        'second bookmark',
+        second,
+        2,
+        AnnotationKind.bookmark,
+      );
+      final fixture = _Fixture(
+        [first, second],
+        notes: MemoryAnnotationStore([
+          secondBookmark,
+          secondNote,
+          firstBookmark,
+          note('outside the series', unrelated, 0, AnnotationKind.pageNote),
+        ]),
+      );
+      fixture.catalog.saveDocumentPages(second.id, second.documentPages);
+      final previousProgress = fixture.progress(second);
+      await fixture.mount(tester, lookupOnly: true);
+
+      final initialReader = _reader(tester);
+      final rows = initialReader.navigatorAnnotations!();
+      expect(rows.map((row) => row.annotation), [
+        firstBookmark,
+        secondNote,
+        secondBookmark,
+      ]);
+      expect(rows.map((row) => row.pageIndex), [0, 1, 2]);
+      expect(rows.first.volumeLabel, isNot(rows.last.volumeLabel));
+
+      await tester.tap(find.byTooltip('章节目录'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('笔记 1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(secondNote.title));
+      await _waitForDocument(tester, second);
+      final secondReader = _reader(tester);
+      expect(secondReader.initialPage, 1);
+      expect(
+        secondReader.document.pageAt(secondReader.initialPage).id,
+        secondNote.pageId,
+      );
+      await tester.tap(find.byTooltip('章节目录'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('页面'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(secondBookmark.title));
+      await tester.pumpAndSettle();
+      expect(find.text('3 / 3'), findsOneWidget);
+      expect(fixture.progress(first), isNull);
+      expect(fixture.progress(second), same(previousProgress));
+    },
+  );
+
   testWidgets('a gap and different editions require an explicit choice', (
     tester,
   ) async {

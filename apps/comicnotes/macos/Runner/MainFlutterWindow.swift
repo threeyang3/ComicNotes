@@ -435,6 +435,25 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     (NSApp.delegate as? AppDelegate)?.hideBackgroundMenu()
   }
 
+  override func sendEvent(_ event: NSEvent) {
+    if event.type == .leftMouseDown, event.clickCount == 2,
+       fullscreenTransitionTarget == nil, !styleMask.contains(.fullScreen),
+       toolbar?.isVisible == true {
+      // Flutter draws behind the title bar. Handle the top gutter above its
+      // controls before the content view receives the second click.
+      let point = event.locationInWindow
+      if point.y >= frame.height - 10, point.y < frame.height {
+        performZoom(nil)
+        return
+      }
+    }
+    super.sendEvent(event)
+  }
+
+  func windowWillUseStandardFrame(_ window: NSWindow, defaultFrame: NSRect) -> NSRect {
+    window.screen?.visibleFrame ?? defaultFrame
+  }
+
   private func requestReaderFullscreen(_ fullscreen: Bool) -> Bool {
     let effectiveFullscreen = pendingReaderFullscreen ?? fullscreenTransitionTarget ?? styleMask.contains(.fullScreen)
     guard fullscreen != effectiveFullscreen else { return false }
@@ -1168,14 +1187,17 @@ private final class ManjianNavigatorTable: NSTableView {
 private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTableViewDelegate {
   private struct Destination {
     let title: String
-    let page: Int
+    let detail: String
+    let action: String
+    let chapterPage: Int?
   }
 
   private let pageCount: Int
   private let currentPage: Int
   private let chapters: [Destination]
   private let notes: [Destination]
-  private let jump: (Int) -> Void
+  private let bookmarks: [Destination]
+  private let jump: (String) -> Void
   private let sections = NSSegmentedControl(labels: ["目录", "笔记", "页面"], trackingMode: .selectOne,
                                             target: nil, action: nil)
   private let table = ManjianNavigatorTable()
@@ -1187,19 +1209,25 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
 
   var initialFocus: NSView { table }
 
-  init(_ payload: [String: Any], jump: @escaping (Int) -> Void) {
+  init(_ payload: [String: Any], jump: @escaping (String) -> Void) {
     let count = payload["pageCount"] as? Int ?? 0
-    func destinations(_ key: String) -> [Destination] {
+    func savedDestinations(_ key: String) -> [Destination] {
       (payload[key] as? [[String: Any]] ?? []).compactMap { item in
-        guard let title = item["title"] as? String, let page = item["page"] as? Int,
-              page >= 0, page < count else { return nil }
-        return Destination(title: title, page: page)
+        guard let title = item["title"] as? String, let detail = item["detail"] as? String,
+              let action = item["action"] as? String, !action.isEmpty else { return nil }
+        return Destination(title: title, detail: detail, action: action, chapterPage: nil)
       }
     }
     pageCount = count
     currentPage = payload["currentPage"] as? Int ?? 0
-    chapters = destinations("chapters")
-    notes = destinations("notes")
+    chapters = (payload["chapters"] as? [[String: Any]] ?? []).compactMap { item in
+      guard let title = item["title"] as? String, let page = item["page"] as? Int,
+            page >= 0, page < count else { return nil }
+      return Destination(
+        title: title, detail: "第 \(page + 1) 页", action: String(page), chapterPage: page)
+    }
+    notes = savedDestinations("notes")
+    bookmarks = savedDestinations("bookmarks")
     self.jump = jump
     super.init(frame: .zero)
 
@@ -1265,24 +1293,31 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
   required init?(coder: NSCoder) { nil }
 
   private var showingPages: Bool { sections.selectedSegment == 2 }
-  private var destinations: [Destination] { sections.selectedSegment == 0 ? chapters : notes }
+  private var destinations: [Destination] {
+    switch sections.selectedSegment {
+    case 1: notes
+    case 2: bookmarks
+    default: chapters
+    }
+  }
 
   func numberOfRows(in tableView: NSTableView) -> Int {
-    showingPages ? pageCount : destinations.count
+    destinations.count
   }
 
   func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-    let destination = showingPages ? Destination(title: "第 \(row + 1) 页", page: row) : destinations[row]
+    let destination = destinations[row]
     let cell = NSTableCellView()
     let title = NSTextField(labelWithString: destination.title)
     title.lineBreakMode = .byTruncatingTail
     title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     title.toolTip = destination.title
     cell.textField = title
-    let details = NSTextField(labelWithString: showingPages ? "" : "第 \(destination.page + 1) 页")
+    let details = NSTextField(labelWithString: destination.detail)
     details.textColor = .secondaryLabelColor
     details.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
-    details.setContentCompressionResistancePriority(.required, for: .horizontal)
+    details.lineBreakMode = .byTruncatingHead
+    details.toolTip = destination.detail
     let labels = NSStackView(views: [title, details])
     labels.alignment = .centerY
     labels.distribution = .fill
@@ -1299,11 +1334,15 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
 
   @objc private func changeSection() {
     pageJump.isHidden = !showingPages
-    emptySection.stringValue = sections.selectedSegment == 0 ? "此卷没有可用的章节目录" : "还没有笔记"
-    emptySection.isHidden = showingPages || !destinations.isEmpty
-    table.setAccessibilityLabel(sections.label(forSegment: sections.selectedSegment))
+    switch sections.selectedSegment {
+    case 1: emptySection.stringValue = "这个系列还没有笔记"
+    case 2: emptySection.stringValue = "这个系列还没有页面书签"
+    default: emptySection.stringValue = "此卷没有可用的章节目录"
+    }
+    emptySection.isHidden = !destinations.isEmpty
+    table.setAccessibilityLabel(showingPages ? "页面书签" : sections.label(forSegment: sections.selectedSegment))
     table.reloadData()
-    let row = showingPages ? currentPage : destinations.firstIndex { $0.page == currentPage }
+    let row = destinations.firstIndex { $0.chapterPage == currentPage }
     if let row, (0..<table.numberOfRows).contains(row) {
       table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
       table.scrollRowToVisible(row)
@@ -1317,7 +1356,7 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
 
   private func openRow(_ row: Int) {
     guard (0..<table.numberOfRows).contains(row) else { return }
-    jump(showingPages ? row : destinations[row].page)
+    jump(destinations[row].action)
   }
 
   @objc private func jumpToPage() {
@@ -1328,7 +1367,7 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
       pageField.selectText(nil)
       return
     }
-    jump(page - 1)
+    jump(String(page - 1))
   }
 }
 
@@ -1359,8 +1398,8 @@ private final class ManjianLivePanel: NSObject {
     window.contentView = root
     let content: NSView
     if let navigator {
-      let readerNavigator = ManjianReaderNavigator(navigator) { [weak self] page in
-        self?.finish(String(page))
+      let readerNavigator = ManjianReaderNavigator(navigator) { [weak self] destination in
+        self?.finish(destination)
       }
       content = readerNavigator
       window.setContentSize(NSSize(width: 500, height: 394))

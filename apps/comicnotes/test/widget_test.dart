@@ -417,7 +417,13 @@ void main() {
       );
     }
     expect(find.text('日版 · CBZ · 2 页'), findsOneWidget);
-    expect(find.byTooltip('Volume 1 Japanese edition'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(ValueKey(alternateDocument.id)),
+        matching: find.byTooltip('第 1 卷\nVolume 1 Japanese edition'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('继续阅读'), findsOneWidget);
 
     await tester.tap(find.text('继续阅读'));

@@ -200,7 +200,7 @@ class SqliteLibraryCatalog
              r.kind AS replica_kind, r.availability AS replica_availability,
              r.fingerprint AS replica_fingerprint, r.cached_at AS replica_cached_at,
              r.updated_at AS replica_updated_at, rp.page_id, rp.page_index,
-             rp.completed, rp.updated_at AS progress_updated_at,
+             rp.completed, rp.updated_at AS progress_updated_at, dro.is_read,
              synced.document_id IS NOT NULL AND COALESCE(r.availability, '') != 'available' AS is_synced_only,
              bu.account_key AS baidu_upload_account_key, bu.fsid AS baidu_upload_fsid
       FROM publications p
@@ -219,6 +219,7 @@ class SqliteLibraryCatalog
                  r2.updated_at DESC LIMIT 1
       )
       LEFT JOIN reading_progress rp ON rp.document_id = d.id
+      LEFT JOIN document_read_overrides dro ON dro.document_id = d.id
       LEFT JOIN library_synced_documents synced ON synced.document_id = d.id
       LEFT JOIN library_baidu_uploads bu ON bu.document_id = d.id
       ${conditions.isEmpty ? '' : 'WHERE ${conditions.join(' AND ')}'}
@@ -339,6 +340,9 @@ class SqliteLibraryCatalog
                 cachedAt: _dateOrNull(row['replica_cached_at'] as String?),
                 updatedAt: DateTime.parse(row['replica_updated_at'] as String),
               ),
+        readOverride: forSync || row['is_read'] == null
+            ? null
+            : row['is_read'] == 1,
         progress: forSync || row['page_index'] == null
             ? null
             : DocumentProgress(
@@ -1023,6 +1027,9 @@ class SqliteLibraryCatalog
           entry.edition,
           manual: entry.editionIsManual,
         );
+      if (entry.readOverride case final isRead?) {
+        setDocumentRead(entry.document.id, isRead);
+      }
       _database.execute('COMMIT');
     } catch (_) {
       _database.execute('ROLLBACK');
@@ -1722,6 +1729,10 @@ class SqliteLibraryCatalog
             [value],
           );
           _database.execute(
+            'DELETE FROM document_read_overrides WHERE document_id=?',
+            [value],
+          );
+          _database.execute(
             'DELETE FROM library_import_locations WHERE document_id=?',
             [value],
           );
@@ -2348,6 +2359,16 @@ class SqliteLibraryCatalog
   void updateProgress(DocumentProgress progress) {
     _writeProgress(progress);
     onLocalProgressChanged?.call();
+  }
+
+  @override
+  void setDocumentRead(DocumentId id, bool isRead) {
+    _database.execute(
+      '''INSERT INTO document_read_overrides(document_id, is_read)
+      SELECT ?, ? WHERE EXISTS (SELECT 1 FROM publication_documents WHERE document_id=?)
+      ON CONFLICT(document_id) DO UPDATE SET is_read=excluded.is_read''',
+      [id.value, isRead ? 1 : 0, id.value],
+    );
   }
 
   void _writeProgress(DocumentProgress progress) {

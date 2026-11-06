@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:comicnotes/features/library/series_link_icons.dart';
+import 'package:comicnotes/features/settings/local_storage_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
 
@@ -90,6 +91,47 @@ void main() {
     expect(await icons.fetch(Uri.parse('http://127.0.0.1/page')), isFalse);
     expect(await icons.fetch(Uri.parse('http://[::1]/page')), isFalse);
     expect(requests, [Uri.https('invalid.example', '/favicon.ico')]);
+  });
+
+  test('cleanup excludes active downloads and delays new writes', () async {
+    final activity = DiskCacheActivity();
+    final downloading = Completer<void>();
+    final firstResponse = Completer<Uint8List>();
+    final png = image.encodePng(image.Image(width: 16, height: 16));
+    var requests = 0;
+    final icons = SeriesLinkIcons(
+      directory,
+      cacheActivity: activity,
+      download: (_) async {
+        if (++requests != 1) return png;
+        downloading.complete();
+        return firstResponse.future;
+      },
+    );
+    final uri = Uri.https('example.com', '/book');
+    final first = icons.fetch(uri);
+    await downloading.future;
+    try {
+      expect(activity.beginCleanup(), isNull);
+    } finally {
+      firstResponse.complete(png);
+    }
+    expect(await first, isTrue);
+
+    final finish = activity.beginCleanup()!;
+    late Future<bool> pending;
+    try {
+      await icons.cached(uri)!.delete();
+      pending = icons.fetch(uri);
+      await Future<void>.delayed(Duration.zero);
+      expect(requests, 1);
+      expect(icons.cached(uri), isNull);
+    } finally {
+      finish();
+    }
+    expect(await pending, isTrue);
+    expect(requests, 2);
+    expect(icons.cached(uri), isNotNull);
   });
 
   test('rejects a public-looking host that resolves to loopback', () async {

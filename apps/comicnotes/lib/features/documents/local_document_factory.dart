@@ -9,10 +9,16 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
+import '../settings/local_storage_service.dart';
+
 /// Remote PDFs use native random access; legacy full hashes retain validation.
 class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
-  const LocalDocumentFactory({this.pdfCacheDirectory});
+  const LocalDocumentFactory({
+    this.pdfCacheDirectory,
+    this.remoteCacheActivity,
+  });
   final String? pdfCacheDirectory;
+  final DiskCacheActivity? remoteCacheActivity;
 
   @override
   Future<ComicDocument> open({
@@ -79,14 +85,12 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
           expectedFingerprint: document.fingerprint,
         );
     if (source is LocalFileDataSource) return openLocal(source);
-    Directory? staging;
-    try {
-      final cache = Directory(
-        pdfCacheDirectory == null
-            ? p.join(Directory.systemTemp.path, 'manjian-mobi-cache')
-            : p.join(pdfCacheDirectory!, 'mobi'),
-      );
-      await cache.create(recursive: true);
+    final cache = Directory(
+      pdfCacheDirectory == null
+          ? p.join(Directory.systemTemp.path, 'manjian-mobi-cache')
+          : p.join(pdfCacheDirectory!, 'mobi'),
+    );
+    return _openCachedRemote(source, cache, (createStaging) async {
       final expected = document.fingerprint;
       final hash = expected?.startsWith('mobi-sha256:') == true
           ? expected!.substring(12)
@@ -97,7 +101,7 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
           return await openLocal(await LocalFileDataSource.open(file.path));
         }
       }
-      staging = await cache.createTemp('pending-');
+      final staging = await createStaging();
       final file = File(p.join(staging.path, 'document.mobi'));
       final output = await file.open(mode: FileMode.write);
       try {
@@ -121,18 +125,10 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
       final target = File(p.join(cache.path, '$fingerprint.mobi'));
       if (!await target.exists()) await file.rename(target.path);
       return await openLocal(await LocalFileDataSource.open(target.path));
-    } finally {
-      try {
-        await source.close();
-      } finally {
-        if (staging != null && await staging.exists()) {
-          await staging.delete(recursive: true);
-        }
-      }
-    }
+    });
   }
 
-  Future<PdfComicDocument> _openPdf(
+  Future<ComicDocument> _openPdf(
     RandomAccessDataSource source, {
     required DocumentId id,
     required List<DocumentPage> pageMap,
@@ -155,13 +151,11 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
         expectedFingerprint: expectedFingerprint,
       );
     }
-    Directory? staging;
-    try {
-      final cache = Directory(
-        pdfCacheDirectory ??
-            p.join(Directory.systemTemp.path, 'manjian-pdf-cache'),
-      );
-      await cache.create(recursive: true);
+    final cache = Directory(
+      pdfCacheDirectory ??
+          p.join(Directory.systemTemp.path, 'manjian-pdf-cache'),
+    );
+    return _openCachedRemote(source, cache, (createStaging) async {
       // Content addressing avoids persisting expiring links or account tokens.
       final expectedHash = expectedFingerprint.startsWith('pdf-sha256:')
           ? expectedFingerprint.substring('pdf-sha256:'.length)
@@ -178,7 +172,7 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
           );
         }
       }
-      staging = await cache.createTemp('pending-');
+      final staging = await createStaging();
       final file = File(p.join(staging.path, 'document.pdf'));
       final output = await file.open(mode: FileMode.write);
       try {
@@ -215,15 +209,45 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
         pageMap: pageMap,
         expectedFingerprint: expectedFingerprint,
       );
-    } finally {
+    });
+  }
+
+  Future<ComicDocument> _openCachedRemote(
+    RandomAccessDataSource source,
+    Directory cache,
+    Future<ComicDocument> Function(Future<Directory> Function()) open,
+  ) async {
+    void Function()? release;
+    Directory? staging;
+    ComicDocument? document;
+    try {
       try {
-        await source.close();
+        release = await remoteCacheActivity?.acquire();
+        await cache.create(recursive: true);
+        document = await open(
+          () async => staging = await cache.createTemp('pending-'),
+        );
       } finally {
-        if (staging != null && await staging.exists()) {
-          await staging.delete(recursive: true);
+        try {
+          await source.close();
+        } finally {
+          final temp = staging;
+          if (temp != null && await temp.exists()) {
+            await temp.delete(recursive: true);
+          }
         }
       }
+    } catch (_) {
+      try {
+        await document?.close();
+      } catch (_) {
+        // Preserve the failure that prevented returning the opened document.
+      } finally {
+        release?.call();
+      }
+      rethrow;
     }
+    return release == null ? document : LeasedDocument(document, release);
   }
 
   static DocumentFormat formatForPath(String path) =>

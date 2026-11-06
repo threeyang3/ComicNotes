@@ -21,6 +21,7 @@ class SingleBookView extends StatelessWidget {
     super.key,
     required this.entries,
     this.openMetadataDocument,
+    this.loadMetadata,
     required this.listView,
     required this.coverWidth,
     this.visibleColumns,
@@ -35,10 +36,13 @@ class SingleBookView extends StatelessWidget {
     this.onRemoveDownload,
     this.onRemoveLocal,
     this.onPermanentlyDelete,
+    this.baiduRelocationAction,
     this.wantToRead = const {},
     this.onToggleWantToRead,
+    this.onToggleRead,
   });
   final Future<ComicDocument> Function(DocumentId)? openMetadataDocument;
+  final Future<ComicInfo?> Function(DocumentId)? loadMetadata;
   final List<LibraryEntry> entries;
   final bool listView;
   final double coverWidth;
@@ -50,8 +54,10 @@ class SingleBookView extends StatelessWidget {
   final Set<DocumentId> downloaded, imported;
   final ValueChanged<LibraryEntry>? onRemoveDownload, onRemoveLocal;
   final ValueChanged<LibraryEntry>? onPermanentlyDelete;
+  final VoidCallback? Function(LibraryEntry)? baiduRelocationAction;
   final Set<SeriesId> wantToRead;
   final ValueChanged<LibraryEntry>? onToggleWantToRead;
+  final ValueChanged<LibraryEntry>? onToggleRead;
 
   String _title(LibraryEntry entry) =>
       volumeDisplayName(entry, includeSeries: true);
@@ -59,11 +65,11 @@ class SingleBookView extends StatelessWidget {
   bool _unavailable(LibraryEntry entry) =>
       fileAvailability(entry) != LibraryFileAvailability.readable;
 
-  String _progress(LibraryEntry entry) => entry.progress == null
-      ? '未读'
-      : entry.progress!.completed
+  String _progress(LibraryEntry entry) => entry.isRead
       ? '已读完'
-      : '已读 ${(entry.progressFraction * 100).round()}%';
+      : entry.isReading
+      ? '已读 ${(entry.progressFraction * 100).round()}%'
+      : '未读';
 
   String _format(LibraryEntry entry) => switch (entry.document.format) {
     DocumentFormat.folder => '文件夹',
@@ -118,6 +124,7 @@ class SingleBookView extends StatelessWidget {
                 context,
                 entry,
                 openDocument: openMetadataDocument!,
+                loadMetadata: loadMetadata,
               ),
               child: const Text('查看书目信息'),
             ),
@@ -249,6 +256,11 @@ class SingleBookView extends StatelessWidget {
       value: 'read',
       child: Text(_unavailable(entry) ? '查看文件状态' : '打开阅读'),
     ),
+    if (onToggleRead != null)
+      PopupMenuItem(
+        value: 'toggleRead',
+        child: Text(entry.isRead ? '标为未读' : '标为已读'),
+      ),
     if (onToggleWantToRead != null)
       PopupMenuItem(
         value: 'wantToRead',
@@ -258,6 +270,8 @@ class SingleBookView extends StatelessWidget {
     const PopupMenuItem(value: 'details', child: Text('查看所属系列')),
     if (openMetadataDocument != null && canShowBookMetadata(entry))
       const PopupMenuItem(value: 'bookMetadata', child: Text('查看书目信息…')),
+    if (baiduRelocationAction?.call(entry) != null)
+      const PopupMenuItem(value: 'relocateBaidu', child: Text('更换百度网盘来源…')),
     const PopupMenuDivider(),
     ...resourceLinkMenuItems(
       uriAction: copyResourceUri,
@@ -285,11 +299,18 @@ class SingleBookView extends StatelessWidget {
 
   void _selectAction(BuildContext context, LibraryEntry entry, String value) {
     if (value == 'read') onRead(entry);
+    if (value == 'toggleRead') onToggleRead?.call(entry);
     if (value == 'wantToRead') onToggleWantToRead?.call(entry);
     if (value == 'shelves') onShelves(entry);
     if (value == 'details') onDetails(entry);
+    if (value == 'relocateBaidu') baiduRelocationAction?.call(entry)?.call();
     if (value == 'bookMetadata' && openMetadataDocument != null) {
-      showBookMetadata(context, entry, openDocument: openMetadataDocument!);
+      showBookMetadata(
+        context,
+        entry,
+        openDocument: openMetadataDocument!,
+        loadMetadata: loadMetadata,
+      );
     }
     if (value == copyResourceUri || value == copyResourceMarkdown) {
       copyDocumentResourceLink(

@@ -11,6 +11,7 @@ void main() {
     final file = File('${directory.path}/app-preferences.json');
     final preferences = AppPreferencesStore(file: file);
     addTearDown(preferences.dispose);
+    preferences.setSeriesReadingStatusSource(SeriesReadingStatusSource.bangumi);
     final columns = {'author', 'progress'};
     final styles = <String, LibraryColumnStyle>{
       'author': (title: ' 漫画家 ', template: '  '),
@@ -36,6 +37,10 @@ void main() {
     addTearDown(reopened.dispose);
     expect(reopened.value.theme, ThemeMode.dark);
     expect(reopened.value.startupPage, AppStartupPage.search);
+    expect(
+      reopened.value.seriesReadingStatusSource,
+      SeriesReadingStatusSource.bangumi,
+    );
     expect(
       reopened.value.communityTagVisibility,
       CommunityTagVisibility.alwaysHide,
@@ -77,12 +82,17 @@ void main() {
       '{',
       '[]',
       '{"theme":"unknown","startupPage":"unknown"}',
+      '{"seriesReadingStatusSource":"unknown"}',
       '{"visibleSeriesColumns":false,"visibleSingleBookColumns":[1]}',
     ]) {
       file.writeAsStringSync(text);
       final preferences = AppPreferencesStore(file: file);
       expect(preferences.value.theme, ThemeMode.system);
       expect(preferences.value.startupPage, AppStartupPage.home);
+      expect(
+        preferences.value.seriesReadingStatusSource,
+        SeriesReadingStatusSource.local,
+      );
       expect(
         preferences.value.communityTagVisibility,
         CommunityTagVisibility.automatic,

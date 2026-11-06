@@ -33,14 +33,10 @@
 手动验证命令（需用户授权及私有 input.json；默认不运行）：
 
 ```sh
-cd apps/comicnotes
-flutter test integration_test/baidu_offline_smoke_test.dart -d macos --dart-define=F4A_REAL_PHASE=download --reporter expanded
-flutter test integration_test/baidu_offline_smoke_test.dart -d macos --dart-define=F4A_REAL_PHASE=resumeOffline --reporter expanded
-flutter test integration_test/baidu_offline_smoke_test.dart -d macos --dart-define=F4A_REAL_PHASE=restart --reporter expanded
-flutter test integration_test/baidu_offline_smoke_test.dart -d macos --dart-define=F4A_REAL_PHASE=cleanup --reporter expanded
+bash tools/run_manjian_acceptance.sh baidu-offline /path/to/private-input.json
 ```
 
-`download` 要求空的隔离库；已有成功文件直接用 `resumeOffline`，不得清空日常库或反复下载来满足测试前提。输入结构同只读 smoke：token 对象、directory、fsid 字符串、size 整数。临时凭据输入权限0600，目录0700。cleanup 只删除本次临时 Keychain 项及 input.json，保留隔离漫画、SQLite 与无凭据报告；原 probe token 不变。
+脚本每次创建独立临时库，下载一次后，在独立进程复用该测试副本做离线验证。输入 JSON 包含 `token` 对象、`directory`、字符串 `fsid` 和整数 `size`。退出时清理本次临时 Keychain 项、测试漫画、SQLite 和报告。原始输入保存在调用方指定的位置。
 
 cleanup 原生阶段 **1 passed**，已确认临时 input.json 被删除；原 probe token 保留。安装副本重新启动成功，显示蓝色强调色与空资料库，日常库未被测试数据覆盖。
 

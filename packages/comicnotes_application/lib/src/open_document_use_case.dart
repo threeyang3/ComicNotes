@@ -261,7 +261,10 @@ final class OpenDocumentUseCase {
           chapterVersion: before,
           origins: origins,
         );
-        return (LeasedDocument(opened, release), before);
+        return (
+          LeasedDocument(opened, release, replicaKind: replica.kind),
+          before,
+        );
       } catch (_) {
         release();
         rethrow;
@@ -296,18 +299,60 @@ final class OpenDocumentUseCase {
       } catch (_) {}
       rethrow;
     }
-    // Calling the factory transfers source ownership to the returned document
-    // or to the factory's failure path.
-    var opened = await factory.open(
-      document: chaptersOnly
-          ? Document(id: document.id, format: document.format, pageCount: 0)
-          : document,
-      source: input,
-      pageMap: chaptersOnly ? const [] : pageMaps.pagesForDocument(document.id),
-    );
+    final session = storage is SessionBoundSource
+        ? (storage as SessionBoundSource).session
+        : null;
+    final sidecarCancellation =
+        includeSidecar &&
+            !chaptersOnly &&
+            replica.kind == DocumentReplicaKind.remote &&
+            document.format == DocumentFormat.cbz
+        ? CancellationController()
+        : null;
+    final stopOnCancel = sidecarCancellation == null
+        ? null
+        : cancellation?.onCancel(sidecarCancellation.cancel);
+    final stopOnDisconnect = sidecarCancellation == null
+        ? null
+        : session?.cancellation.onCancel(sidecarCancellation.cancel);
+    // The sidecar needs the archive's pages to resolve chapter targets, but
+    // finding and reading the companion can run while the ZIP index is loading.
+    final sidecar = sidecarCancellation == null
+        ? null
+        : readRemoteMangaTagSidecar(
+            storage,
+            replica.locator,
+            cancellation: sidecarCancellation.token,
+          );
+    // Observe failures immediately. Awaiting this same future below still
+    // propagates unexpected errors if the archive opens successfully.
+    sidecar?.ignore();
+    ComicDocument? opened;
     try {
+      // Calling the factory transfers source ownership to the returned document
+      // or to the factory's failure path.
+      opened = await factory.open(
+        document: chaptersOnly
+            ? Document(id: document.id, format: document.format, pageCount: 0)
+            : document,
+        source: input,
+        pageMap: chaptersOnly
+            ? const []
+            : pageMaps.pagesForDocument(document.id),
+      );
       if (includeSidecar && !(cancellation?.isCancelled ?? false)) {
-        if (replica.kind == DocumentReplicaKind.remote) {
+        if (sidecar != null) {
+          final json = await sidecar;
+          cancellation?.throwIfCancelled();
+          session?.check();
+          if (json != null) {
+            opened = withMangaTagSidecar(
+              opened,
+              json,
+              format: document.format.name,
+            );
+          }
+        } else if (replica.kind == DocumentReplicaKind.remote) {
           opened = await attachRemoteMangaTagSidecar(
             opened,
             storage,
@@ -344,17 +389,20 @@ final class OpenDocumentUseCase {
           );
         }
       }
-      if (storage is SessionBoundSource) {
-        final session = (storage as SessionBoundSource).session;
+      if (session != null) {
         session.check();
         return SessionDocument(opened, session);
       }
       return opened;
     } catch (_) {
       try {
-        await opened.close();
+        await opened?.close();
       } catch (_) {}
       rethrow;
+    } finally {
+      sidecarCancellation?.cancel();
+      stopOnCancel?.call();
+      stopOnDisconnect?.call();
     }
   }
 }

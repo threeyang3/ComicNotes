@@ -1,5 +1,5 @@
 // Explicitly authorized, opt-in native smoke. Never part of automatic CI.
-// Input is a private local JSON file; no credential is a dart-define or log.
+// Credentials live in private workspace input, never in defines or logs.
 import 'dart:convert';
 import 'dart:io';
 import 'package:comicnotes/app/app_dependencies.dart';
@@ -16,8 +16,48 @@ import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:comicnotes/features/sources/sources_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
+
+import 'support/acceptance_workspace.dart';
+
+const _authProfile = 'f3d-readonly-smoke';
+
+Future<Map<String, dynamic>> readBaiduSmokeInput(File input) async {
+  try {
+    return jsonDecode(await input.readAsString()) as Map<String, dynamic>;
+  } on FormatException {
+    throw const FormatException('Invalid Baidu smoke input JSON');
+  }
+}
+
+Future<void> _deleteTestCredentials(
+  File database,
+  KeychainCredentialStore secure,
+) async {
+  if (!await database.exists()) return;
+  final db = sqlite3.open(database.path, mode: OpenMode.readOnly);
+  try {
+    // A stopped first phase may have created the file without its schema.
+    if (db
+        .select(
+          "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='source_accounts'",
+        )
+        .isEmpty) {
+      return;
+    }
+    for (final row in db.select(
+      'SELECT credential_ref FROM source_accounts WHERE provider=? AND auth_profile_id=?',
+      ['baidu', _authProfile],
+    )) {
+      final reference = row['credential_ref'] as String;
+      if (reference.startsWith('comicnotes/baidu/$_authProfile/')) {
+        await secure.delete(reference);
+      }
+    }
+  } finally {
+    db.dispose();
+  }
+}
 
 class Meter implements BaiduHttpTransport {
   final inner = HttpBaiduHttpTransport();
@@ -68,13 +108,25 @@ void main() {
   testWidgets(
     'authorized real read-only Baidu smoke',
     (tester) async {
-      final support = await getApplicationSupportDirectory();
-      final root = Directory('${support.path}/f3d-real-smoke');
+      expect(['import', 'restart', 'cleanup'], contains(phase));
+      final root = await acceptanceWorkspace();
       final input = File('${root.path}/input.json');
-      final db = sqlite3.open('${root.path}/library.sqlite');
+      final database = File('${root.path}/library.sqlite');
+      const secure = KeychainCredentialStore();
+      if (phase == 'cleanup') {
+        try {
+          await _deleteTestCredentials(database, secure);
+        } finally {
+          if (await input.exists()) await input.delete();
+        }
+        return;
+      }
+      final db = sqlite3.open(
+        database.path,
+        mode: phase == 'import' ? OpenMode.readWriteCreate : OpenMode.readWrite,
+      );
       final catalog = SqliteLibraryCatalog(db);
       final records = SqliteSourceAccountStore(db);
-      const secure = KeychainCredentialStore();
       final registry = SourceRegistry();
       final meter = Meter();
       final adapters = <BaiduNetdiskStorageSource>[];
@@ -104,18 +156,10 @@ void main() {
           );
         },
       );
-      if (phase == 'cleanup') {
-        for (final row in records.all()) {
-          await secure.delete(row.credentialRef);
-        }
-        if (await input.exists()) await input.delete();
-        return;
-      }
       final reportFile = File('${root.path}/$phase.json');
       final report = <String, Object?>{'phase': phase, 'pid': pid};
       try {
-        final config =
-            jsonDecode(await input.readAsString()) as Map<String, dynamic>;
+        final config = await readBaiduSmokeInput(input);
         final size = config['size'] as int;
         if (phase == 'import') {
           expect(records.all(), isEmpty);
@@ -126,9 +170,14 @@ void main() {
               'access_token': token['access_token'] as String,
             }),
           );
-          final identity =
-              jsonDecode(utf8.decode(response.body)) as Map<String, dynamic>;
-          expect(identity['errno'], 0);
+          final Map<String, dynamic> identity;
+          try {
+            identity =
+                jsonDecode(utf8.decode(response.body)) as Map<String, dynamic>;
+          } on FormatException {
+            throw const FormatException('Invalid Baidu identity response');
+          }
+          expect(identity['errno'] as int?, 0);
           final now = DateTime.now().toUtc();
           await accounts.connect(
             provider: 'baidu',
@@ -140,13 +189,12 @@ void main() {
               expiresAt: now.add(const Duration(minutes: 30)),
               scope: 'existing-token-smoke',
               accountId: identity['uk'].toString(),
-              authProfileId: 'f3d-readonly-smoke',
+              authProfileId: _authProfile,
               revision: 1,
             ),
             operation: CancellationController().token,
           );
         } else {
-          expect(phase, 'restart');
           await accounts.restore();
         }
         final account = records.all().single;

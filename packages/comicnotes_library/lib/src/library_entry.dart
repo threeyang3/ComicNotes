@@ -7,6 +7,7 @@ class LibraryEntry {
     required this.document,
     this.documentPages = const [],
     this.progress,
+    this.readOverride,
     this.replica,
     this.edition,
     this.editionIsManual = false,
@@ -24,6 +25,9 @@ class LibraryEntry {
   final DocumentReplica? replica;
   final DocumentProgress? progress;
 
+  /// Explicitly marked read or unread. Null follows the actual page progress.
+  final bool? readOverride;
+
   /// Previously registered locations. These are display text, not replicas.
   final List<String> originLocations;
 
@@ -33,6 +37,8 @@ class LibraryEntry {
   final BaiduUploadedReplica? baiduUpload;
 
   double get progressFraction => progress?.fractionOf(document.pageCount) ?? 0;
+  bool get isRead => readOverride ?? (progress?.completed == true);
+  bool get isReading => readOverride == null && progress?.completed == false;
 }
 
 /// Identifies an uploaded file without publishing an account ID or credentials.

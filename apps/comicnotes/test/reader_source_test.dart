@@ -8,6 +8,7 @@ import 'package:comicnotes/features/notes/note_previews.dart';
 import 'package:comicnotes/features/notes/note_source_link.dart';
 import 'package:comicnotes/features/reader/reader_launcher.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
@@ -21,6 +22,73 @@ import 'package:image/image.dart' as img;
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  for (final kind in [null, ...DocumentReplicaKind.values]) {
+    testWidgets('initial page warm policy for the opened replica ($kind)', (
+      tester,
+    ) async {
+      _viewport(tester);
+      final fixture = _Fixture(listedReplicaKind: DocumentReplicaKind.remote);
+      final document = fixture.document;
+      final openedDocument = kind == null
+          ? document
+          : LeasedDocument(
+              LeasedDocument(document, () {}, replicaKind: kind),
+              () {},
+            );
+      final note = fixture.note;
+      final store = MemoryAnnotationStore([note]);
+      final attachments = _GatedNoteAttachments();
+      fixture.catalog.updateProgress(
+        DocumentProgress(
+          documentId: document.id,
+          pageId: document.pageAt(2).id,
+          pageIndex: 0, // The stable ID wins over an outdated numerical index.
+          updatedAt: DateTime.utc(2025),
+        ),
+      );
+
+      await _launcher(
+        tester,
+        fixture,
+        page: null,
+        lookupOnly: false,
+        store: store,
+        attachments: attachments,
+        openedDocument: openedDocument,
+      );
+      await tester.tap(find.text('查阅'));
+      await tester.pump();
+      try {
+        expect(attachments.started, isTrue);
+        expect(find.byType(ComicReaderScreen), findsNothing);
+        expect(
+          document.readPages,
+          kind == DocumentReplicaKind.remote ? [2] : [],
+        );
+      } finally {
+        attachments.finish.complete();
+      }
+
+      await tester.pumpAndSettle();
+      final reader = tester.widget<ComicReaderScreen>(
+        find.byType(ComicReaderScreen),
+      );
+      expect(reader.document.id, document.id);
+      expect(reader.document.fingerprint, document.fingerprint);
+      expect(reader.initialPage, 2);
+      expect(reader.lookupOnly, isFalse);
+      expect(reader.annotations, [same(note)]);
+      expect(document.readPages.where((page) => page == 2), hasLength(1));
+      expect(
+        fixture.catalog.entries.single.progress?.pageId,
+        document.pageAt(2).id,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(document.closed, isTrue);
+    });
+  }
+
   testWidgets(
     'cold series link opens the renamed full work over a storage shelf',
     (tester) async {
@@ -933,6 +1001,7 @@ Future<void> _launcher(
   Annotation? note,
   AnnotationStore? store,
   NoteAttachments? attachments,
+  ComicDocument? openedDocument,
   bool lookupOnly = true,
 }) async {
   final launcher = ReaderLauncher(
@@ -941,7 +1010,7 @@ Future<void> _launcher(
     attachments: attachments,
     openDocument: (_) async {
       fixture.opens++;
-      return fixture.document;
+      return openedDocument ?? fixture.document;
     },
   );
   await tester.pumpWidget(
@@ -991,6 +1060,24 @@ Future<ResolvedAnnotationImage> _saveLegacyImage(
     )
     .then((_) async => (await attachments.read(note))!);
 
+class _GatedNoteAttachments extends NoteAttachments {
+  _GatedNoteAttachments() : super('unused-by-gated-migration');
+
+  final finish = Completer<void>();
+  bool started = false;
+
+  @override
+  Future<Annotation?> migrateLegacyPage(
+    Annotation note,
+    ComicDocument document, {
+    required AnnotationStore store,
+  }) async {
+    started = true;
+    await finish.future;
+    return note;
+  }
+}
+
 class _FailingLegacyStore extends MemoryAnnotationStore {
   _FailingLegacyStore(Annotation note) : super([note]);
   var fail = true;
@@ -1023,7 +1110,7 @@ class _RecordingStore extends MemoryAnnotationStore {
 }
 
 class _Fixture {
-  _Fixture() {
+  _Fixture({DocumentReplicaKind? listedReplicaKind}) {
     final series = Series(id: const SeriesId('series'), title: 'Source Series');
     catalog = MemoryLibraryCatalog([
       LibraryEntry(
@@ -1039,6 +1126,15 @@ class _Fixture {
           pageCount: 3,
         ),
         progress: progress,
+        replica: listedReplicaKind == null
+            ? null
+            : DocumentReplica(
+                id: const DocumentReplicaId('listed-replica'),
+                documentId: document.id,
+                sourceId: const SourceId('listed-source'),
+                location: '/listed.cbz',
+                kind: listedReplicaKind,
+              ),
       ),
     ]);
   }
