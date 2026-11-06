@@ -29,6 +29,9 @@ abstract interface class LibraryCatalog {
   List<DocumentPage> pagesForDocument(DocumentId documentId);
   void updateProgress(DocumentProgress progress);
 
+  /// Sets a document's reading status independently of its saved page.
+  void setDocumentRead(DocumentId id, bool isRead);
+
   /// Manually selected series, independent of reading progress and shelves.
   Set<SeriesId> get wantToReadSeriesIds;
   void setWantToRead(SeriesId seriesId, bool included);
@@ -353,6 +356,7 @@ class MemoryLibraryCatalog
       documentPages: pages,
       replica: replica,
       progress: old.progress,
+      readOverride: old.readOverride,
     );
     saveDocumentPages(document.id, pages);
   }
@@ -372,6 +376,7 @@ class MemoryLibraryCatalog
       publication: old.publication,
       replica: old.replica,
       progress: old.progress,
+      readOverride: old.readOverride,
       document: Document(
         id: d.id,
         format: d.format,
@@ -405,6 +410,13 @@ class MemoryLibraryCatalog
 
   @override
   void add(LibraryEntry entry) {
+    final readOverride = _entries
+        .where((current) => current.document.id == entry.document.id)
+        .firstOrNull
+        ?.readOverride;
+    if (readOverride != null && entry.readOverride == null) {
+      entry = _withReadOverride(entry, readOverride);
+    }
     if (entry.replica case final replica?) _extraReplicas[replica.id] = replica;
     _entries.removeWhere(
       (current) =>
@@ -451,6 +463,7 @@ class MemoryLibraryCatalog
         documentPages: e.documentPages,
         replica: e.replica,
         progress: e.progress,
+        readOverride: e.readOverride,
         edition: value,
         editionIsManual: manual,
         originLocations: e.originLocations,
@@ -478,6 +491,7 @@ class MemoryLibraryCatalog
           document: e.document,
           documentPages: e.documentPages,
           progress: e.progress,
+          readOverride: e.readOverride,
           replica: e.replica,
         );
     }
@@ -511,6 +525,7 @@ class MemoryLibraryCatalog
         document: e.document,
         documentPages: e.documentPages,
         progress: e.progress,
+        readOverride: e.readOverride,
         replica: e.replica,
       );
     }
@@ -557,8 +572,35 @@ class MemoryLibraryCatalog
       documentPages: entry.documentPages,
       replica: entry.replica,
       progress: progress,
+      readOverride: entry.readOverride,
     );
   }
+
+  @override
+  void setDocumentRead(DocumentId id, bool isRead) {
+    for (var index = 0; index < _entries.length; index++) {
+      final entry = _entries[index];
+      if (entry.document.id == id) {
+        _entries[index] = _withReadOverride(entry, isRead);
+      }
+    }
+  }
+
+  LibraryEntry _withReadOverride(LibraryEntry entry, bool isRead) =>
+      LibraryEntry(
+        series: entry.series,
+        publication: entry.publication,
+        document: entry.document,
+        documentPages: entry.documentPages,
+        progress: entry.progress,
+        readOverride: isRead,
+        replica: entry.replica,
+        edition: entry.edition,
+        editionIsManual: entry.editionIsManual,
+        originLocations: entry.originLocations,
+        isSyncedOnly: entry.isSyncedOnly,
+        baiduUpload: entry.baiduUpload,
+      );
 
   @override
   void saveShelf(Shelf shelf, {SeriesId? initialSeries}) {
@@ -676,11 +718,17 @@ class SeriesSummary {
   int get publicationCount => publications.length;
   int get documentCount => documents.length;
   int get unreadCount =>
-      publications.where((entry) => entry.progress == null).length;
+      publications.where((entry) => !entry.isRead && !entry.isReading).length;
   double get progress => publications.isEmpty
       ? 0
       : publications
-                .map((entry) => entry.progressFraction)
+                .map(
+                  (entry) => entry.isRead
+                      ? 1.0
+                      : entry.isReading
+                      ? entry.progressFraction
+                      : 0.0,
+                )
                 .reduce((a, b) => a + b) /
             publications.length;
 }

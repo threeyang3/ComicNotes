@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -10,7 +11,6 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
-import 'package:path/path.dart' as p;
 
 import '../settings/remote_folder_picker.dart';
 import '../sources/source_errors.dart';
@@ -20,8 +20,25 @@ bool canRelocateMissingBaidu(
   LibraryEntry entry,
   LibraryCatalog catalog,
   SourcesController? sources,
+) => _canRelocateReplica(entry.replica, catalog, sources);
+
+bool canManuallyRelocateBaidu(
+  LibraryEntry entry,
+  LibraryCatalog catalog,
+  SourcesController? sources, {
+  DocumentReplica? replica,
+}) {
+  final candidate = replica ?? entry.replica;
+  return candidate?.documentId == entry.document.id &&
+      _canVerify(entry.document) &&
+      _canRelocateReplica(candidate, catalog, sources);
+}
+
+bool _canRelocateReplica(
+  DocumentReplica? replica,
+  LibraryCatalog catalog,
+  SourcesController? sources,
 ) {
-  final replica = entry.replica;
   if (catalog is! SqliteLibraryCatalog ||
       sources == null ||
       replica == null ||
@@ -42,6 +59,7 @@ Future<bool?> offerBaiduFileRelocation(
   required SourcesController sources,
   required Object error,
   required bool Function() isCurrent,
+  List<SourceEntry> Function()? indexedCandidates,
 }) async {
   if (error is! SourceException ||
       error.kind != SourceErrorKind.notFound ||
@@ -53,15 +71,11 @@ Future<bool?> offerBaiduFileRelocation(
     sources.registry,
     sources.registry.require(previous.sourceId),
   );
-  // A missing local copy or an error from another replica must not offer
-  // to change a Baidu location that still points to an existing file.
-  if (previous.availability != DocumentAvailability.missing) {
-    try {
-      await binding.source.stat(previous.locator);
-      return null;
-    } on SourceException catch (error) {
-      if (error.kind != SourceErrorKind.notFound) return null;
-    }
+  // Even a replica saved as missing may have since been restored.
+  try {
+    if (await _statOrMissing(binding, previous.locator) != null) return null;
+  } on SourceException {
+    return null;
   }
   if (!context.mounted || !isCurrent()) return false;
   final document = entry.document;
@@ -81,6 +95,42 @@ Future<bool?> offerBaiduFileRelocation(
     );
     return false;
   }
+  var indexedFiles = const <SourceEntry>[];
+  try {
+    indexedFiles = indexedCandidates?.call() ?? indexedFiles;
+  } catch (_) {
+    // A directory index read failure still permits choosing a file directly.
+  }
+  if (indexedFiles.isNotEmpty) {
+    final result = await showDialog<_IndexedRelocationResult>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => _IndexedRelocationDialog(
+        route: ModalRoute.of(dialogContext)!,
+        verify: (cancellation, dialogIsCurrent) => _relocateFromIndex(
+          catalog: catalog,
+          inspector: sources.importer.inspector,
+          binding: binding,
+          document: document,
+          previous: previous,
+          indexedFiles: indexedFiles,
+          cancellation: cancellation,
+          isCurrent: () => context.mounted && dialogIsCurrent() && isCurrent(),
+        ),
+      ),
+    );
+    if (result == _IndexedRelocationResult.applied) return true;
+    if (result == _IndexedRelocationResult.restored) {
+      return previous.availability == DocumentAvailability.available
+          ? true
+          : null;
+    }
+    if (result != _IndexedRelocationResult.fallback ||
+        !context.mounted ||
+        !isCurrent()) {
+      return false;
+    }
+  }
   final choose = await showDialog<bool>(
     context: context,
     builder: (context) => CNDialog(
@@ -99,7 +149,55 @@ Future<bool?> offerBaiduFileRelocation(
     ),
   );
   if (choose != true || !context.mounted || !isCurrent()) return false;
+  return _chooseBaiduFileRelocation(
+    context,
+    catalog: catalog,
+    sources: sources,
+    document: document,
+    previous: previous,
+    binding: binding,
+    isCurrent: isCurrent,
+  );
+}
 
+/// Lets the user select a replacement even when the original still opens.
+Future<bool> chooseBaiduFileRelocation(
+  BuildContext context, {
+  required LibraryEntry entry,
+  required SqliteLibraryCatalog catalog,
+  required SourcesController sources,
+  required bool Function() isCurrent,
+  DocumentReplica? replica,
+}) async {
+  if (!context.mounted ||
+      !isCurrent() ||
+      !canManuallyRelocateBaidu(entry, catalog, sources, replica: replica)) {
+    return false;
+  }
+  final previous = (replica ?? entry.replica)!;
+  return _chooseBaiduFileRelocation(
+    context,
+    catalog: catalog,
+    sources: sources,
+    document: entry.document,
+    previous: previous,
+    binding: SourceBinding(
+      sources.registry,
+      sources.registry.require(previous.sourceId),
+    ),
+    isCurrent: isCurrent,
+  );
+}
+
+Future<bool> _chooseBaiduFileRelocation(
+  BuildContext context, {
+  required SqliteLibraryCatalog catalog,
+  required SourcesController sources,
+  required Document document,
+  required DocumentReplica previous,
+  required SourceBinding binding,
+  required bool Function() isCurrent,
+}) async {
   final folder = await chooseRemoteFolder(
     context,
     sources: sources,
@@ -117,17 +215,23 @@ Future<bool?> offerBaiduFileRelocation(
   return await showDialog<bool>(
         context: context,
         barrierDismissible: false,
-        builder: (context) => _BaiduRelocationDialog(
+        builder: (dialogContext) => _BaiduRelocationDialog(
           folder: folder,
           document: document,
-          onSelect: (file, cancellation) => relocateBaiduFile(
+          originalLocator: previous.locator,
+          onSelect: (file, cancellation) => _verifyAndRelocate(
             catalog: catalog,
             inspector: sources.importer.inspector,
             binding: folder.binding,
-            original: entry,
+            document: document,
+            previous: previous,
             file: file,
             cancellation: cancellation,
-            isCurrent: isCurrent,
+            isCurrent: () =>
+                context.mounted &&
+                dialogContext.mounted &&
+                ModalRoute.of(dialogContext)?.isCurrent == true &&
+                isCurrent(),
           ),
         ),
       ) ??
@@ -140,83 +244,271 @@ bool _canVerify(Document document) => canSyncReadingProgress((
   pageCount: document.pageCount,
 ));
 
-/// Compare the actual candidate to the original before moving its replica.
-Future<bool> relocateBaiduFile({
+const _maxIndexedCandidates = 12;
+
+enum _IndexedRelocationResult { applied, restored, fallback }
+
+Future<_IndexedRelocationResult> _relocateFromIndex({
   required SqliteLibraryCatalog catalog,
   required DocumentInspector inspector,
   required SourceBinding binding,
-  required LibraryEntry original,
+  required Document document,
+  required DocumentReplica previous,
+  required List<SourceEntry> indexedFiles,
+  required CancellationToken cancellation,
+  required bool Function() isCurrent,
+}) async {
+  final files = <SourceLocator, SourceEntry>{};
+  for (final file in indexedFiles) {
+    if (!_isReplacement(file, document, previous.locator)) continue;
+    files.putIfAbsent(file.locator, () => file);
+    if (files.length > _maxIndexedCandidates) {
+      return _IndexedRelocationResult.fallback;
+    }
+  }
+  final checked = <SourceLocator, SourceStat?>{};
+  SourceStat? match;
+  for (final file in files.values) {
+    if (!isCurrent()) return _IndexedRelocationResult.fallback;
+    final before = await _statOrMissing(binding, file.locator, cancellation);
+    checked[file.locator] = before;
+    if (before == null) continue;
+    if (!_hasVersionEvidence(before)) return _IndexedRelocationResult.fallback;
+    final ({bool matches, SourceStat stat}) proof;
+    try {
+      proof = await _proveBaiduFile(
+        inspector: inspector,
+        binding: binding,
+        document: document,
+        file: file,
+        before: before,
+        cancellation: cancellation,
+      );
+    } on SourceException catch (error) {
+      if (error.kind != SourceErrorKind.notFound ||
+          await _statOrMissing(binding, file.locator, cancellation) != null) {
+        rethrow;
+      }
+      checked[file.locator] = null;
+      continue;
+    }
+    checked[file.locator] = proof.stat;
+    if (proof.matches) {
+      if (match != null) return _IndexedRelocationResult.fallback;
+      match = proof.stat;
+    }
+  }
+  if (match == null) return _IndexedRelocationResult.fallback;
+
+  // Recheck the complete set before committing the unique match. A previously
+  // different or missing candidate may have changed during verification.
+  for (final candidate in checked.entries) {
+    if (!isCurrent()) return _IndexedRelocationResult.fallback;
+    final current = await _statOrMissing(binding, candidate.key, cancellation);
+    if (!_sameEvidence(candidate.value, current)) {
+      return _IndexedRelocationResult.fallback;
+    }
+  }
+  if (await _statOrMissing(binding, previous.locator, cancellation) != null) {
+    return _IndexedRelocationResult.restored;
+  }
+  return _commitBaiduRelocation(
+        catalog: catalog,
+        binding: binding,
+        document: document,
+        previous: previous,
+        proof: match,
+        cancellation: cancellation,
+        isCurrent: isCurrent,
+      )
+      ? _IndexedRelocationResult.applied
+      : _IndexedRelocationResult.fallback;
+}
+
+Future<SourceStat?> _statOrMissing(
+  SourceBinding binding,
+  SourceLocator locator, [
+  CancellationToken? cancellation,
+]) async {
+  binding.check(cancellation);
+  try {
+    return await binding.source.stat(locator, cancellation: cancellation);
+  } on SourceException catch (error) {
+    if (error.kind != SourceErrorKind.notFound) rethrow;
+    return null;
+  } finally {
+    binding.check(cancellation);
+  }
+}
+
+bool _isReplacement(
+  SourceEntry file,
+  Document document,
+  SourceLocator originalLocator,
+) =>
+    file.locator != originalLocator &&
+    file.kind == SourceEntryKind.file &&
+    BaiduLocator.isFile(file.locator) &&
+    LibraryRemoteReference.isFile(
+      'baidu',
+      file.locator.value.substring('file:'.length),
+    ) &&
+    remoteDocumentFormat(file.name) == document.format;
+
+bool _hasVersionEvidence(SourceStat stat) =>
+    stat.revision?.isNotEmpty == true ||
+    (stat.modifiedAt != null && stat.size != null);
+
+bool _sameEvidence(SourceStat? before, SourceStat? after) =>
+    before == null || after == null
+    ? before == after
+    : before.locator == after.locator &&
+          before.kind == after.kind &&
+          before.revision == after.revision &&
+          before.size == after.size &&
+          before.modifiedAt == after.modifiedAt;
+
+Future<bool> _verifyAndRelocate({
+  required SqliteLibraryCatalog catalog,
+  required DocumentInspector inspector,
+  required SourceBinding binding,
+  required Document document,
+  required DocumentReplica previous,
   required SourceEntry file,
   required CancellationToken cancellation,
   required bool Function() isCurrent,
 }) async {
-  final document = original.document;
-  final previous = original.replica;
   if (!isCurrent() ||
       !_canVerify(document) ||
-      previous == null ||
       previous.kind != DocumentReplicaKind.remote ||
       previous.sourceId != binding.source.id ||
-      file.kind != SourceEntryKind.file ||
-      remoteDocumentFormat(file.name) != document.format) {
+      !_isReplacement(file, document, previous.locator)) {
     return false;
   }
-  binding.check(cancellation);
-  final before = await binding.source.stat(
-    file.locator,
-    cancellation: cancellation,
-  );
-  binding.check(cancellation);
-  if (before.kind != SourceEntryKind.file ||
+  final before = await _statOrMissing(binding, file.locator, cancellation);
+  if (before == null) return false;
+  try {
+    final proof = await _proveBaiduFile(
+      inspector: inspector,
+      binding: binding,
+      document: document,
+      file: file,
+      before: before,
+      cancellation: cancellation,
+    );
+    return proof.matches &&
+        _commitBaiduRelocation(
+          catalog: catalog,
+          binding: binding,
+          document: document,
+          previous: previous,
+          proof: proof.stat,
+          cancellation: cancellation,
+          isCurrent: isCurrent,
+        );
+  } on _CandidateChanged {
+    return false;
+  }
+}
+
+class _CandidateChanged implements Exception {
+  const _CandidateChanged();
+}
+
+Future<({bool matches, SourceStat stat})> _proveBaiduFile({
+  required DocumentInspector inspector,
+  required SourceBinding binding,
+  required Document document,
+  required SourceEntry file,
+  required SourceStat before,
+  required CancellationToken cancellation,
+}) async {
+  if (before.locator != file.locator ||
+      before.kind != SourceEntryKind.file ||
       (file.size != null && before.size != file.size) ||
       (file.revision != null && before.revision != file.revision)) {
-    return false;
+    throw const _CandidateChanged();
   }
-  final source = await binding.source.openRandomAccess(
-    file.locator,
+  final matches = await _matchesOriginal(
+    inspector: inspector,
+    binding: binding,
+    document: document,
+    before: before,
     cancellation: cancellation,
   );
-  final bool matches;
+  final after = await _statOrMissing(binding, file.locator, cancellation);
+  if (after == null) {
+    throw const SourceException(
+      kind: SourceErrorKind.notFound,
+      message: 'Candidate file disappeared during verification',
+      retryable: false,
+    );
+  }
+  if (!_sameEvidence(before, after)) throw const _CandidateChanged();
+  return (matches: matches, stat: after);
+}
+
+Future<bool> _matchesOriginal({
+  required DocumentInspector inspector,
+  required SourceBinding binding,
+  required Document document,
+  required SourceStat before,
+  required CancellationToken cancellation,
+}) async {
+  binding.check(cancellation);
+  final source = await binding.source.openRandomAccess(
+    before.locator,
+    cancellation: cancellation,
+  );
+  try {
+    await refreshChapterReadSource(source, cancellation: cancellation);
+    binding.check(cancellation);
+  } catch (_) {
+    await source.close();
+    rethrow;
+  }
   if (document.format == DocumentFormat.pdf) {
     try {
       // The PDF reader can reuse its cache given a known hash. Hash the
       // selected source directly so a cached copy cannot validate another file.
       final digest = await sha256.bind(_fileChunks(source, cancellation)).first;
-      matches = document.fingerprint == 'pdf-sha256:$digest';
+      return document.fingerprint == 'pdf-sha256:$digest';
     } finally {
       await source.close();
     }
-  } else {
-    final candidate = await inspector.inspect(
-      id: document.id,
-      format: document.format,
-      source: CachedRandomAccessDataSource(source),
-    );
-    try {
-      matches =
-          candidate.fingerprint == document.fingerprint &&
-          candidate.pageCount == document.pageCount;
-    } finally {
-      await candidate.close();
-    }
   }
-  if (!matches) return false;
-  binding.check(cancellation);
-  final after = await binding.source.stat(
-    file.locator,
-    cancellation: cancellation,
+  final candidate = await inspector.inspect(
+    id: document.id,
+    format: document.format,
+    source: CachedRandomAccessDataSource(
+      _VerificationReadSource(source, cancellation),
+    ),
   );
+  try {
+    return candidate.fingerprint == document.fingerprint &&
+        candidate.pageCount == document.pageCount;
+  } finally {
+    await candidate.close();
+  }
+}
+
+bool _commitBaiduRelocation({
+  required SqliteLibraryCatalog catalog,
+  required SourceBinding binding,
+  required Document document,
+  required DocumentReplica previous,
+  required SourceStat proof,
+  required CancellationToken cancellation,
+  required bool Function() isCurrent,
+}) {
   binding.check(cancellation);
   return isCurrent() &&
-      after.kind == SourceEntryKind.file &&
-      before.revision == after.revision &&
-      before.size == after.size &&
       catalog.relocateBaiduReplica(
         previous: previous,
         verified: document,
-        location: file.locator,
-        size: after.size,
-        revision: after.revision,
+        location: proof.locator,
+        size: proof.size,
+        revision: proof.revision,
       );
 }
 
@@ -238,15 +530,126 @@ Stream<List<int>> _fileChunks(
   }
 }
 
+/// Carries cancellation through archive inspectors that use plain reads.
+class _VerificationReadSource implements RandomAccessDataSource {
+  const _VerificationReadSource(this.source, this.cancellation);
+
+  final RandomAccessDataSource source;
+  final CancellationToken cancellation;
+
+  @override
+  String get identifier => source.identifier;
+
+  @override
+  bool get supportsRandomAccess => true;
+
+  @override
+  Future<int> length() {
+    cancellation.throwIfCancelled();
+    return source.length();
+  }
+
+  @override
+  Future<Uint8List> read(int offset, int maxLength) {
+    cancellation.throwIfCancelled();
+    final input = source;
+    return input is CancellableRandomAccessDataSource
+        ? input.readCancellable(offset, maxLength, cancellation: cancellation)
+        : cancellation.wait(input.read(offset, maxLength));
+  }
+
+  @override
+  Future<void> close() => source.close();
+}
+
+class _IndexedRelocationDialog extends StatefulWidget {
+  const _IndexedRelocationDialog({required this.route, required this.verify});
+
+  final ModalRoute<_IndexedRelocationResult> route;
+  final Future<_IndexedRelocationResult> Function(
+    CancellationToken,
+    bool Function(),
+  )
+  verify;
+
+  @override
+  State<_IndexedRelocationDialog> createState() =>
+      _IndexedRelocationDialogState();
+}
+
+class _IndexedRelocationDialogState extends State<_IndexedRelocationDialog> {
+  final _lifetime = CancellationController();
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_verify());
+  }
+
+  Future<void> _verify() async {
+    var result = _IndexedRelocationResult.fallback;
+    try {
+      result = await widget.verify(
+        _lifetime.token,
+        () => mounted && widget.route.isCurrent,
+      );
+    } catch (_) {
+      // An uncertain result requires the user to choose the replacement.
+    }
+    if (!mounted || _lifetime.token.isCancelled) return;
+    final navigator = Navigator.of(context);
+    if (widget.route.isCurrent) {
+      navigator.pop(result);
+    } else if (widget.route.isActive) {
+      navigator.removeRoute(widget.route);
+    }
+  }
+
+  @override
+  void dispose() {
+    _lifetime.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    onPopInvokedWithResult: (didPop, _) {
+      if (didPop) _lifetime.cancel();
+    },
+    child: CNDialog(
+      title: const Text('正在查找原漫画文件'),
+      content: const Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          LinearProgressIndicator(),
+          SizedBox(height: 8),
+          Text('正在核对索引中的候选文件…'),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            _lifetime.cancel();
+            Navigator.pop(context);
+          },
+          child: const Text('取消'),
+        ),
+      ],
+    ),
+  );
+}
+
 class _BaiduRelocationDialog extends StatefulWidget {
   const _BaiduRelocationDialog({
     required this.folder,
     required this.document,
+    required this.originalLocator,
     required this.onSelect,
   });
 
   final RemoteFolder folder;
   final Document document;
+  final SourceLocator originalLocator;
   final Future<bool> Function(SourceEntry, CancellationToken) onSelect;
 
   @override
@@ -275,16 +678,10 @@ class _BaiduRelocationDialogState extends State<_BaiduRelocationDialog> {
       if (!mounted) return;
       final compatible = [
         for (final file in files)
-          if (file.kind == SourceEntryKind.file &&
-              remoteDocumentFormat(file.name) == widget.document.format)
+          if (_isReplacement(file, widget.document, widget.originalLocator))
             file,
       ];
       setState(() => _files = compatible);
-      final originalName = widget.document.title;
-      final sameName = compatible.where(
-        (file) => p.basenameWithoutExtension(file.name) == originalName,
-      );
-      if (sameName.singleOrNull case final file?) unawaited(_select(file));
     } catch (error) {
       if (!mounted || _lifetime.token.isCancelled) return;
       setState(() {

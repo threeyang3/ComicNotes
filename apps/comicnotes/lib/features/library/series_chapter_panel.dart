@@ -207,38 +207,23 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                 ],
               ),
               const SizedBox(height: 14),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: CupertinoSlidingSegmentedControl<bool>(
-                  groupValue: _showAll,
-                  children: const {true: Text('全部卷册'), false: Text('单卷目录')},
-                  onValueChanged: (value) {
-                    if (value == null || value == _showAll) return;
-                    setState(() => _showAll = value);
-                    _load();
-                  },
-                ),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  CupertinoSlidingSegmentedControl<bool>(
+                    groupValue: _showAll,
+                    children: const {true: Text('全部卷册'), false: Text('单卷目录')},
+                    onValueChanged: (value) {
+                      if (value == null || value == _showAll) return;
+                      setState(() => _showAll = value);
+                      _load();
+                    },
+                  ),
+                  if (!_showAll && _files.length > 1) _volumePicker(palette),
+                ],
               ),
-              if (!_showAll && _files.length > 1)
-                DropdownButton<int>(
-                  isExpanded: true,
-                  value: _selectedVolume,
-                  items: [
-                    for (final (index, file) in _files.indexed)
-                      DropdownMenuItem(
-                        value: index,
-                        child: Text(
-                          volumeDisplayName(file, includeVolumeTitle: true),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                  ],
-                  onChanged: (value) {
-                    if (value == null || value == _selectedVolume) return;
-                    setState(() => _selectedVolume = value);
-                    _load();
-                  },
-                ),
               const SizedBox(height: 10),
               Expanded(
                 child: ListView.builder(
@@ -252,6 +237,78 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _volumePicker(CNPalette palette) {
+    String label(LibraryEntry file) =>
+        volumeDisplayName(file, includeVolumeTitle: true);
+    final textStyle = CNTypography.bodySecondary.copyWith(
+      color: palette.textPrimary,
+    );
+    return PopupMenuButton<int>(
+      tooltip: '选择目录卷册',
+      initialValue: _selectedVolume,
+      position: PopupMenuPosition.under,
+      offset: const Offset(0, 4),
+      constraints: const BoxConstraints(
+        minWidth: 144,
+        maxWidth: 272,
+        maxHeight: 282,
+      ),
+      menuPadding: const EdgeInsets.symmetric(vertical: 4),
+      color: palette.surfaceElevated,
+      surfaceTintColor: Colors.transparent,
+      shape: const RoundedRectangleBorder(borderRadius: CNRadius.control),
+      borderRadius: CNRadius.control,
+      itemBuilder: (_) => [
+        for (final (index, file) in _files.indexed)
+          CNCheckedMenuItem(
+            value: index,
+            checked: index == _selectedVolume,
+            child: Flexible(
+              child: Text(
+                label(file),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textStyle,
+              ),
+            ),
+          ),
+      ],
+      onSelected: (index) {
+        if (index == _selectedVolume) return;
+        setState(() => _selectedVolume = index);
+        _load();
+      },
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 218),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: palette.surfaceElevated,
+          border: Border.all(color: palette.separator),
+          borderRadius: CNRadius.control,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                label(_files[_selectedVolume]),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textStyle,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(
+              CupertinoIcons.chevron_down,
+              size: 11,
+              color: palette.textSecondary,
+            ),
+          ],
         ),
       ),
     );

@@ -7,9 +7,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/foundation.dart';
 import 'package:integration_test/integration_test.dart';
 
+import 'support/acceptance_workspace.dart';
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  const directory = String.fromEnvironment('MANJIAN_FORMAT_SAMPLES');
   for (final name in [
     'kaoru-141.pdf',
     'kaoru-150-152.epub',
@@ -18,15 +19,12 @@ void main() {
     testWidgets(
       'real $name decodes all pages and reopens stable page IDs',
       (tester) async {
-        final input = '$directory/$name';
-        final root = await Directory.systemTemp.createTemp(
-          'manjian-format-smoke-',
-        );
-        addTearDown(() => root.delete(recursive: true));
+        final root = await acceptanceWorkspace();
+        final input = '${root.path}/samples/$name';
         final id = DocumentId('format-$name');
         final imported = await LocalDocumentFactory.importCopy(
           input,
-          root.path,
+          '${root.path}/format-sample-copies/$name',
           id,
         );
         final book = imported.document;
@@ -65,7 +63,7 @@ void main() {
           'FORMAT_SAMPLE $name pages=$count allPagesDecoded=true stableIdentity=true',
         );
       },
-      skip: directory.isEmpty,
+      skip: acceptanceWorkspacePath.isEmpty,
       timeout: const Timeout(Duration(minutes: 5)),
     );
   }

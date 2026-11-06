@@ -29,6 +29,16 @@ void main() {
                         toggles++;
                       }),
                       onContinue: () => reads++,
+                      buildShelfMenu: (_) => IconButton(
+                        onPressed: () {},
+                        icon: const Icon(Icons.create_new_folder_outlined),
+                        tooltip: '收藏到书架',
+                      ),
+                      buildBatchDownloadAction: (_) => IconButton(
+                        onPressed: () {},
+                        icon: const Icon(Icons.download_outlined),
+                        tooltip: '批量下载',
+                      ),
                     ),
                   ),
                 ),
@@ -44,6 +54,17 @@ void main() {
           expect(add.hitTestable(), findsOneWidget);
           expect(resume.hitTestable(), findsOneWidget);
           expect(position.hitTestable(), findsOneWidget);
+          final primary = find.widgetWithText(FilledButton, '继续阅读');
+          for (final action in [
+            add,
+            find.byTooltip('收藏到书架'),
+            find.byTooltip('批量下载'),
+          ]) {
+            expect(
+              tester.getCenter(action).dy,
+              closeTo(tester.getCenter(primary).dy, 1),
+            );
+          }
           expect(
             find.descendant(
               of: find.widgetWithText(FilledButton, '继续阅读'),

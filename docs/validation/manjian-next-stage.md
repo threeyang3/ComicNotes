@@ -37,15 +37,14 @@
 
 ```sh
 bash tools/check_comicnotes.sh
-cd apps/comicnotes
-flutter test integration_test/pdf_smoke_test.dart -d macos
-flutter test integration_test/format_samples_smoke_test.dart -d macos "--dart-define=MANJIAN_FORMAT_SAMPLES=$HOME/Library/Containers/com.example.comicnotes/Data/Library/Application Support/com.example.comicnotes/format-samples"
-flutter test integration_test/format_library_smoke_test.dart -d macos --dart-define=MANJIAN_LIBRARY_PHASE=create
-flutter test integration_test/format_library_smoke_test.dart -d macos --dart-define=MANJIAN_LIBRARY_PHASE=restart
-flutter build macos --debug
+(cd apps/comicnotes && flutter test integration_test/pdf_smoke_test.dart -d macos)
+bash tools/run_manjian_acceptance.sh format-samples /path/to/format-samples
+bash tools/run_manjian_acceptance.sh format-library /path/to/format-samples
+bash tools/run_manjian_acceptance.sh light-preview
+(cd apps/comicnotes && flutter build macos --debug --target lib/main.dart)
 ```
 
-真实样本测试需本机已准备的沙盒 format-samples；create 阶段要求独立 format-library-smoke 库为空，重复执行前应先另存已有测试库（不得指向日常库）；不将漫画、token、个人数据库提交到仓库。运行集成测试后须重新正常构建，不能把测试入口的产物安装给用户。
+样本目录应包含 `kaoru-141.pdf`、`kaoru-150-152.epub`、`kaoru-vol01.mobi`。脚本将它们复制到应用容器的临时目录，格式书库验收在同一工作区完成创建和重启，退出时删除测试副本和数据库。浅色预览使用内存书库，手动导入的预览文件也保存在当次临时目录。运行验收后，安装本机版本前先重新构建正式入口。
 
 本机临时日志：`/tmp/manjian-final-check.log`、`/tmp/manjian-final-app-tests.log`、`/tmp/manjian-final-build.log`、`/tmp/manjian-formats-native.log`、`/tmp/manjian-library-create.log`、`/tmp/manjian-library-restart.log`。过程调查见 [阶段实现记录](manjian-next-stage-progress.md)，其中「待验证」指相应历史时点，当前结论以本文为准。
 
@@ -54,4 +53,4 @@ flutter build macos --debug
 - PDF 使用系统 PDFKit；EPUB 的 xml 6.6.1 和 MOBI HTML 解析的 html 0.15.6 均为 MIT，保留 pub 锁定及依赖许可。MOBI 解析为本项目实现，不打包 libmobi 或外部转换工具。公开发行前仍需做整个应用的完整许可与签名审查。
 - 未完成且不属于本轮承诺：文字书重排、任意 CSS 复合 EPUB、KF8-only/AZW3、HUFF/CDIC、DRM、新格式远程链路、视图偏好持久化、Notes Workspace/导出、后台下载队列、iPad、Intel/Release/公证、一键备份恢复与完整人工恢复演练。
 - 事实面：产品/代码/本机运行/用户文档 changed-and-verified；用户提供的浏览器和 CI 规则 verified-current；远端发布 out-of-scope。未新建治理规则文件。
-- 保留规范、验收测试、真实样本检查工具与浅色 QA 入口。`/tmp/Manjian-Light-Preview.app` 仅为已退出的临时核验副本；独立格式测试资料库和样本为验收材料，未自动清理。工作区原有 android/apple/ios/linux/macos/packages/rhttp/windows 未纳入本次改动，不删除、不提交。
+- 保留规范、验收测试、真实样本检查工具与浅色 QA 入口。历史验收使用的 `/tmp/Manjian-Light-Preview.app` 是已退出的临时核验副本。当前复现流程按上文清理临时工作区。

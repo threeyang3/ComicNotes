@@ -12,9 +12,9 @@ enum LibraryReadingFilter {
 
   bool includes(LibraryEntry entry) => switch (this) {
     all => true,
-    unread => entry.progress == null,
-    reading => entry.progress != null && !entry.progress!.completed,
-    completed => entry.progress?.completed == true,
+    unread => !entry.isRead && !entry.isReading,
+    reading => entry.isReading,
+    completed => entry.isRead,
   };
 }
 
@@ -30,12 +30,11 @@ List<LibraryEntry> filterLibraryEntries(
   LibraryReadingFilter reading = LibraryReadingFilter.all,
 }) => entries.where((entry) {
   if (!reading.includes(entry)) return false;
-  final progress = entry.progress;
   return switch (filter) {
-    '最近阅读' => progress != null,
-    '正在阅读' => progress != null && !progress.completed,
-    '未读' => progress == null,
-    '已读完' => progress?.completed == true,
+    '最近阅读' => entry.progress != null,
+    '正在阅读' => entry.isReading,
+    '未读' => !entry.isRead && !entry.isReading,
+    '已读完' => entry.isRead,
     '已下载' => downloaded.contains(entry.document.id),
     '本地导入' => imported.contains(entry.document.id),
     '欲读清单' => wantToRead.contains(entry.series.id),

@@ -16,6 +16,7 @@ class NativeSettingsController {
     this.onBaiduUpload,
     this.onNutstoreSync,
     this.onAgentSettings,
+    this.onLocalStorage,
     this.onBackup,
     this.onNotes,
     MethodChannel channel = const MethodChannel('comicnotes/settings'),
@@ -28,6 +29,7 @@ class NativeSettingsController {
   final ReaderPreferencesStore readerPreferences;
   final VoidCallback? onAccounts, onBangumi, onBackup, onNotes, onReadingSync;
   final VoidCallback? onBaiduUpload, onNutstoreSync, onAgentSettings;
+  final VoidCallback? onLocalStorage;
   final MethodChannel _channel;
   bool _closed = false;
 
@@ -35,6 +37,8 @@ class NativeSettingsController {
     'appearance': appPreferences.value.theme.name,
     'startupPage': appPreferences.value.startupPage.name,
     'communityTagVisibility': appPreferences.value.communityTagVisibility.name,
+    'seriesReadingStatusSource':
+        appPreferences.value.seriesReadingStatusSource.name,
     'reader': {
       ...readerPreferences.defaults.toJson(),
       'direction': readerPreferences.defaults.direction ?? 'document',
@@ -46,6 +50,7 @@ class NativeSettingsController {
       if (onBaiduUpload != null) 'baiduUpload': true,
       if (onNutstoreSync != null) 'nutstoreSync': true,
       if (onAgentSettings != null) 'agentSettings': true,
+      if (onLocalStorage != null) 'localStorage': true,
       'backup': onBackup != null,
       'notes': onNotes != null,
     },
@@ -82,6 +87,7 @@ class NativeSettingsController {
         'baiduUpload' => onBaiduUpload,
         'nutstoreSync' => onNutstoreSync,
         'agentSettings' => onAgentSettings,
+        'localStorage' => onLocalStorage,
         'backup' => onBackup,
         'notes' => onNotes,
         _ => null,
@@ -107,6 +113,10 @@ class NativeSettingsController {
       } else if (key == 'communityTagVisibility') {
         appPreferences.setCommunityTagVisibility(
           _enum(CommunityTagVisibility.values, value),
+        );
+      } else if (key == 'seriesReadingStatusSource') {
+        appPreferences.setSeriesReadingStatusSource(
+          _enum(SeriesReadingStatusSource.values, value),
         );
       } else if (key.startsWith('reader.')) {
         final field = key.substring('reader.'.length);

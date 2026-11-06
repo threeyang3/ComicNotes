@@ -157,10 +157,14 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       ])
       explanation("外观立即生效。启动页面会在下次启动漫笺时打开。")
       section("作品详情", [
+        choice("作品阅读状况：", key: "seriesReadingStatusSource", options: [
+          ("local", "漫笺阅读记录"), ("bangumi", "Bangumi 收藏"),
+        ]),
         choice("社区标签：", key: "communityTagVisibility", options: [
           ("automatic", "自动（有个人标签时隐藏）"), ("alwaysShow", "始终显示"), ("alwaysHide", "始终隐藏"),
         ]),
       ])
+      explanation("漫笺按版本汇总阅读记录。Bangumi 显示账号中的收藏状态。")
     case .reading:
       section("默认阅读方式", [
         choice("页面适应：", key: "reader.fit", options: [("page", "整页"), ("height", "适合高度"), ("width", "适合宽度")]),
@@ -204,6 +208,12 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
         ], compact: true)
       }
 
+      if available["localStorage"] == true {
+        section("本机存储", [
+          actionRow("空间占用与缓存", detail: "查看应用和资料占用的空间，清理可重新生成的缓存。",
+                    id: "localStorage", button: "管理存储…"),
+        ], compact: true)
+      }
       section("备份与恢复", [
         actionRow("完整资料库", detail: "备份书库、阅读进度、笔记与设置。", id: "backup", button: "备份与恢复…"),
         actionRow("笔记独立备份", detail: "在笔记工作区备份或恢复笔记，管理附件。", id: "notes", button: "前往笔记…"),

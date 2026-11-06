@@ -7,6 +7,7 @@ import '../notes/note_editor.dart';
 import 'package:flutter/material.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
@@ -116,6 +117,7 @@ class ReaderLauncher {
       StateSetter refresh, {
       required _ReaderVolume current,
       ReaderVolumeTarget? target,
+      ({LibraryEntry entry, Annotation annotation})? annotationTarget,
       List<ReaderVolumeTarget> volumes = const [],
       String pickerTitle = '选择下一卷版本',
     }) async {
@@ -128,30 +130,43 @@ class ReaderLauncher {
       _ReaderVolume? prepared;
       var committed = false;
       try {
-        final selection = target == null
-            ? await showReaderVolumePicker(
-                readerContext,
-                volumes,
-                current.entry,
-              )
-            : null;
-        target ??= selection?.target;
-        if (target == null ||
-            !readerContext.mounted ||
-            !onReader(readerContext)) {
-          return;
-        }
-        final publication = target.publication.id;
-        var candidate = selection?.entry;
-        if (candidate == null &&
-            !(failed.contains(publication) && target.candidates.length > 1)) {
-          candidate = target.preferred(
-            current.entry,
-            remembered: remembered[publication],
+        final PublicationId publication;
+        LibraryEntry? candidate;
+        var explicitlySelected = false;
+        if (annotationTarget != null) {
+          candidate = annotationTarget.entry;
+          publication = candidate.publication.id;
+        } else {
+          final selection = target == null
+              ? await showReaderVolumePicker(
+                  readerContext,
+                  volumes,
+                  current.entry,
+                )
+              : null;
+          final selectedTarget = target ?? selection?.target;
+          if (selectedTarget == null ||
+              !readerContext.mounted ||
+              !onReader(readerContext)) {
+            return;
+          }
+          publication = selectedTarget.publication.id;
+          candidate = selection?.entry;
+          if (candidate == null &&
+              !(failed.contains(publication) &&
+                  selectedTarget.candidates.length > 1)) {
+            candidate = selectedTarget.preferred(
+              current.entry,
+              remembered: remembered[publication],
+            );
+          }
+          explicitlySelected = selection != null || candidate == null;
+          candidate ??= await _chooseVersion(
+            readerContext,
+            selectedTarget,
+            pickerTitle,
           );
         }
-        final explicitlySelected = selection != null || candidate == null;
-        candidate ??= await _chooseVersion(readerContext, target, pickerTitle);
         if (candidate == null ||
             !readerContext.mounted ||
             !onReader(readerContext)) {
@@ -163,7 +178,7 @@ class ReaderLauncher {
           return;
         }
         if (latest.document.id == current.entry.document.id) return;
-        final start = latest.progress?.completed == true
+        final start = annotationTarget == null && latest.isRead
             ? await _restartChoice(readerContext, readerVolumeTitle(latest))
             : false;
         if (start == null ||
@@ -196,6 +211,8 @@ class ReaderLauncher {
               active: () =>
                   onReader(readerContext) && !operation.token.isCancelled,
               recordProgress: current.recordProgress,
+              targetAnnotation: annotationTarget?.annotation,
+              allowAliasedAnnotation: annotationTarget != null,
               restart: start,
               cancellation: operation.token,
               viewport: viewport,
@@ -209,7 +226,7 @@ class ReaderLauncher {
           if (readerContext.mounted &&
               onReader(readerContext) &&
               !operation.token.isCancelled) {
-            failed.add(publication);
+            if (annotationTarget == null) failed.add(publication);
             _message(readerContext, _readerMessage(error));
           }
           return;
@@ -238,6 +255,64 @@ class ReaderLauncher {
             ModalRoute.of(readerContext)?.isActive == true) {
           refresh(() => loadingLabel = null);
         }
+      }
+    }
+
+    Future<int?> navigateToAnnotation(
+      BuildContext readerContext,
+      StateSetter refresh,
+      _ReaderVolume current,
+      Annotation selection,
+    ) async {
+      bool activeVolume() =>
+          identical(volume, current) && onReader(readerContext);
+      if (!activeVolume() || switching) return null;
+      final annotation = annotationStore
+          .query(AnnotationQuery(annotationIds: [selection.id], limit: 1))
+          .firstOrNull;
+      if (annotation == null ||
+          annotation.documentId != selection.documentId ||
+          annotation.pageId != selection.pageId) {
+        _message(readerContext, '这则笔记或书签已更改，请重新打开阅读导航。');
+        return null;
+      }
+      final entry =
+          _entry(annotation.documentId) ??
+          switch (catalog.resolveDocumentAlias(annotation.documentId)) {
+            final alias? => _entry(alias),
+            null => null,
+          };
+      if (entry == null || entry.series.id != current.entry.series.id) {
+        _message(readerContext, '这则笔记或书签对应的卷册已不在当前系列。');
+        return null;
+      }
+      if (entry.document.id != current.entry.document.id) {
+        await switchVolume(
+          readerContext,
+          refresh,
+          current: current,
+          annotationTarget: (entry: entry, annotation: annotation),
+        );
+        return null;
+      }
+      try {
+        final page = await _annotationPage(
+          annotation,
+          current.document,
+          entry.document,
+          alias: annotation.documentId != entry.document.id,
+          checkActive: () {
+            if (!activeVolume() || switching) {
+              throw const ReaderSourceUnavailable('当前卷册已变更，请重新打开阅读导航。');
+            }
+          },
+        );
+        return activeVolume() && !switching ? page : null;
+      } catch (error) {
+        if (readerContext.mounted && activeVolume() && !switching) {
+          _message(readerContext, _readerMessage(error));
+        }
+        return null;
       }
     }
 
@@ -270,7 +345,7 @@ class ReaderLauncher {
           builder: (readerContext, refresh) {
             final current = volume!;
             final sequence = ReaderVolumeSequence(
-              catalog.browseEntries,
+              _seriesEntries(current.entry.series.id),
               current.entry,
             );
             final previous = sequence.previous;
@@ -298,6 +373,13 @@ class ReaderLauncher {
               readerContext,
               current,
               fullscreenSession: fullscreen,
+              navigatorAnnotations: () => _seriesAnnotations(current, sequence),
+              onNavigateToAnnotation: (annotation) => navigateToAnnotation(
+                readerContext,
+                refresh,
+                current,
+                annotation,
+              ),
               previousTitle: previous == null ? null : label(previous),
               nextTitle: next == null ? null : label(next),
               nextWarning: switch (next?.gap) {
@@ -395,6 +477,65 @@ class ReaderLauncher {
 
   LibraryEntry? _entry(DocumentId id) => catalog.browseDocument(id);
 
+  List<LibraryEntry> _seriesEntries(SeriesId seriesId) {
+    final library = catalog;
+    return library is SqliteLibraryCatalog
+        ? library.summariesForSeries(seriesId)
+        : library.browseEntries;
+  }
+
+  List<ReaderNavigatorAnnotation> _seriesAnnotations(
+    _ReaderVolume current,
+    ReaderVolumeSequence sequence,
+  ) {
+    final documents = <DocumentId, Set<DocumentId>>{
+      for (final volume in sequence.volumes)
+        for (final entry in volume.candidates)
+          entry.document.id: {entry.document.id},
+    };
+    for (final note in annotationStore.sourceRepresentatives()) {
+      if (documents.containsKey(note.documentId)) continue;
+      final alias = catalog.resolveDocumentAlias(note.documentId);
+      documents[alias]?.add(note.documentId);
+    }
+    return [
+      for (final volume in sequence.volumes)
+        for (final entry in volume.candidates)
+          ..._volumeAnnotations(current, entry, documents[entry.document.id]!),
+    ];
+  }
+
+  List<ReaderNavigatorAnnotation> _volumeAnnotations(
+    _ReaderVolume current,
+    LibraryEntry entry,
+    Set<DocumentId> sourceIds,
+  ) {
+    final notes = [
+      for (final id in sourceIds) ...annotationStore.forDocument(id),
+    ];
+    if (notes.isEmpty) return [];
+    final pages = entry.document.id == current.document.id
+        ? current.document.documentPages
+        : catalog.pagesForDocument(entry.document.id);
+    final pageById = {for (final page in pages) page.id: page.pageIndex};
+    final title = readerVolumeTitle(entry);
+    return [
+      for (final note in notes)
+        ReaderNavigatorAnnotation(
+          annotation: note,
+          pageIndex: pageById[note.pageId] ?? note.pageIndex,
+          volumeLabel: title,
+        ),
+    ]..sort((a, b) {
+      final pageOrder = (a.pageIndex ?? entry.document.pageCount).compareTo(
+        b.pageIndex ?? entry.document.pageCount,
+      );
+      return pageOrder == 0
+          ? b.annotation.updatedAt.compareTo(a.annotation.updatedAt)
+          : pageOrder;
+    });
+  }
+
   static final _kana = RegExp(r'[ぁ-ゖァ-ヺ]');
 
   ReaderPreferences _preferencesFor(
@@ -435,6 +576,7 @@ class ReaderLauncher {
     Annotation? targetAnnotation,
     PageId? targetPageId,
     VoidCallback? onOpened,
+    bool allowAliasedAnnotation = false,
     bool restart = false,
     CancellationToken? cancellation,
   }) async {
@@ -455,7 +597,7 @@ class ReaderLauncher {
       final alias =
           targetAnnotation != null &&
           targetAnnotation.documentId != id &&
-          !recordProgress &&
+          (!recordProgress || allowAliasedAnnotation) &&
           catalog.resolveDocumentAlias(targetAnnotation.documentId) == id;
       if (targetAnnotation != null &&
           ((!alias && targetAnnotation.documentId != id) ||
@@ -471,77 +613,33 @@ class ReaderLauncher {
       if (document.id != id || document.pageCount == 0) {
         throw const ReaderSourceUnavailable('打开的文件与书库记录不一致，或文件没有可阅读页面。');
       }
-      var capturedFingerprint = targetAnnotation?.source?.fingerprint;
-      final attachmentStore = attachments;
-      if (targetAnnotation != null && attachmentStore != null) {
-        var attachment = await attachmentStore.inspect(targetAnnotation);
-        ensureActive();
-        if (!alias && attachment.state == NoteAttachmentState.anchorMismatch) {
-          await attachmentStore.migrateLegacyPage(
-            targetAnnotation,
-            document,
-            store: annotationStore,
-          );
-          attachment = await attachmentStore.inspect(targetAnnotation);
-        }
-        ensureActive();
-        if (attachment.state == NoteAttachmentState.anchorMismatch) {
-          throw const ReaderSourceUnavailable('笔记附件与原始出处不一致，未跳转。请先在笔记工作区检查出处。');
-        }
-        final attachmentFingerprint = attachment.fingerprint;
-        if (attachmentFingerprint != null && attachmentFingerprint.isNotEmpty) {
-          if (capturedFingerprint != null &&
-              capturedFingerprint.isNotEmpty &&
-              capturedFingerprint != attachmentFingerprint) {
-            throw const ReaderSourceUnavailable(
-              '笔记与附件的原始版本记录不一致，未跳转。请先在笔记工作区检查出处，已保存的摘录仍保留。',
-            );
-          }
-          capturedFingerprint = attachmentFingerprint;
-        }
-      }
-      if (capturedFingerprint != null &&
-          capturedFingerprint.isNotEmpty &&
-          capturedFingerprint != document.fingerprint) {
-        throw const ReaderSourceUnavailable(
-          '笔记来自其他文件版本，当前原作与收藏时的版本不一致，未跳转。已保存的摘录仍可在笔记工作区查看和导出。',
-        );
-      }
-      final aliasIndex = alias
-          ? verifiedAliasedNotePage(
-              targetAnnotation,
-              document,
-              entry.document,
-              capturedFingerprint,
-            )
-          : null;
-      if (alias && aliasIndex == null) {
-        throw const ReaderSourceUnavailable('无法核实这则笔记在本机副本中的页面，未跳转。');
-      }
       final stableIndex = document.documentPages.indexWhere(
         (p) => p.id == entry.progress?.pageId,
       );
-      final stableTargetIndex =
-          aliasIndex ??
-          (targetPageId == null
-              ? null
-              : document.documentPages.indexWhere((p) => p.id == targetPageId));
-      final legacyTargetIndex =
-          stableTargetIndex == -1 &&
-              targetAnnotation != null &&
-              (capturedFingerprint?.isNotEmpty ?? false)
-          ? resolveLegacyNotePage(targetAnnotation, document)?.pageIndex
-          : null;
-      if (stableTargetIndex == -1 && legacyTargetIndex == null) {
-        throw const ReaderSourceUnavailable('摘录对应的稳定页面已不可用，未跳到其他页。请检查原文件版本。');
+      final int? targetIndex;
+      if (targetAnnotation != null) {
+        targetIndex = await _annotationPage(
+          targetAnnotation,
+          document,
+          entry.document,
+          alias: alias,
+          checkActive: ensureActive,
+          requireVerifiedLegacy: targetPageId != null,
+        );
+      } else if (targetPageId != null) {
+        targetIndex = document.documentPages.indexWhere(
+          (p) => p.id == targetPageId,
+        );
+        if (targetIndex == -1) {
+          throw const ReaderSourceUnavailable('摘录对应的稳定页面已不可用，未跳到其他页。请检查原文件版本。');
+        }
+      } else {
+        targetIndex = null;
       }
-      final targetIndex = legacyTargetIndex ?? stableTargetIndex;
       final page = restart
           ? 0
           : (targetIndex ??
-                    (targetAnnotation != null
-                        ? notePageIndex(document, targetAnnotation)
-                        : stableIndex >= 0
+                    (stableIndex >= 0
                         ? stableIndex
                         : entry.progress?.pageIndex ?? 0))
                 .clamp(0, document.pageCount - 1)
@@ -557,6 +655,13 @@ class ReaderLauncher {
         );
         ensureActive();
         document = PreparedVolumeDocument(document, bytes);
+      } else if (document is LeasedDocument &&
+          document.replicaKind == DocumentReplicaKind.remote) {
+        document = PreparedVolumeDocument.warming(
+          document,
+          page: page,
+          preferences: readerPreferences,
+        );
       }
       catalog.saveDocumentPages(id, document.documentPages);
       final opened = document;
@@ -564,6 +669,7 @@ class ReaderLauncher {
         entry.document.id.value,
       );
       final annotations = <Annotation>[];
+      final attachmentStore = attachments;
       for (final annotation in storedAnnotations) {
         try {
           if (attachmentStore != null &&
@@ -615,10 +721,78 @@ class ReaderLauncher {
     }
   }
 
+  Future<int> _annotationPage(
+    Annotation annotation,
+    ComicDocument document,
+    Document expected, {
+    required bool alias,
+    required VoidCallback checkActive,
+    bool requireVerifiedLegacy = false,
+  }) async {
+    var capturedFingerprint = annotation.source?.fingerprint;
+    final attachmentStore = attachments;
+    if (attachmentStore != null) {
+      var attachment = await attachmentStore.inspect(annotation);
+      checkActive();
+      if (!alias && attachment.state == NoteAttachmentState.anchorMismatch) {
+        await attachmentStore.migrateLegacyPage(
+          annotation,
+          document,
+          store: annotationStore,
+        );
+        attachment = await attachmentStore.inspect(annotation);
+      }
+      checkActive();
+      if (attachment.state == NoteAttachmentState.anchorMismatch) {
+        throw const ReaderSourceUnavailable('笔记附件与原始出处不一致，未跳转。请先在笔记工作区检查出处。');
+      }
+      final attachmentFingerprint = attachment.fingerprint;
+      if (attachmentFingerprint != null && attachmentFingerprint.isNotEmpty) {
+        if (capturedFingerprint != null &&
+            capturedFingerprint.isNotEmpty &&
+            capturedFingerprint != attachmentFingerprint) {
+          throw const ReaderSourceUnavailable(
+            '笔记与附件的原始版本记录不一致，未跳转。请先在笔记工作区检查出处，已保存的摘录仍保留。',
+          );
+        }
+        capturedFingerprint = attachmentFingerprint;
+      }
+    }
+    if (capturedFingerprint != null &&
+        capturedFingerprint.isNotEmpty &&
+        capturedFingerprint != document.fingerprint) {
+      throw const ReaderSourceUnavailable(
+        '笔记来自其他文件版本，当前原作与收藏时的版本不一致，未跳转。已保存的摘录仍可在笔记工作区查看和导出。',
+      );
+    }
+    if (alias) {
+      final page = verifiedAliasedNotePage(
+        annotation,
+        document,
+        expected,
+        capturedFingerprint,
+      );
+      if (page != null) return page;
+      throw const ReaderSourceUnavailable('无法核实这则笔记在本机副本中的页面，未跳转。');
+    }
+    if (!requireVerifiedLegacy) return notePageIndex(document, annotation);
+    final stable = document.documentPages.indexWhere(
+      (p) => p.id == annotation.pageId,
+    );
+    if (stable >= 0) return stable;
+    final legacy = (capturedFingerprint?.isNotEmpty ?? false)
+        ? resolveLegacyNotePage(annotation, document)?.pageIndex
+        : null;
+    if (legacy != null) return legacy;
+    throw const ReaderSourceUnavailable('摘录对应的稳定页面已不可用，未跳到其他页。请检查原文件版本。');
+  }
+
   ComicReaderScreen _readerScreen(
     BuildContext context,
     _ReaderVolume volume, {
     required ReaderFullscreenSession fullscreenSession,
+    required List<ReaderNavigatorAnnotation> Function() navigatorAnnotations,
+    required Future<int?> Function(Annotation) onNavigateToAnnotation,
     String? previousTitle,
     String? nextTitle,
     String? nextWarning,
@@ -700,6 +874,8 @@ class ReaderLauncher {
         saveProgress(page);
       },
       annotations: volume.annotations,
+      navigatorAnnotations: navigatorAnnotations,
+      onNavigateToAnnotation: onNavigateToAnnotation,
       createAnnotation: (page, pageId, region, kind) => _createAnnotation(
         entry,
         page,

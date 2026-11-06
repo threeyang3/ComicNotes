@@ -6,6 +6,8 @@ import 'dart:ui' as ui;
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import '../settings/local_storage_service.dart';
+
 const _maxBytes = 128 * 1024;
 const _maxDimension = 256;
 const _timeout = Duration(seconds: 5);
@@ -15,12 +17,14 @@ class SeriesLinkIcons {
     this._directory, {
     Future<Uint8List?> Function(Uri)? download,
     Future<List<InternetAddress>> Function(String)? lookup,
+    this.cacheActivity,
   }) : _download =
            download ??
            ((uri) => _downloadFavicon(uri, lookup ?? InternetAddress.lookup));
 
   final Directory _directory;
   final Future<Uint8List?> Function(Uri) _download;
+  final DiskCacheActivity? cacheActivity;
   final _pending = <Uri, Future<bool>>{};
 
   static String? assetFor(Uri uri) => switch (uri.host) {
@@ -48,7 +52,6 @@ class SeriesLinkIcons {
     final favicon = _faviconUri(uri);
     if (favicon == null) return false;
     final file = _fileFor(favicon);
-    if (file.existsSync()) return true;
     return _pending.putIfAbsent(
       favicon,
       () => _save(favicon, file).whenComplete(() {
@@ -78,7 +81,10 @@ class SeriesLinkIcons {
   }
 
   Future<bool> _save(Uri favicon, File file) async {
+    final activity = cacheActivity;
+    final release = activity == null ? null : await activity.acquire();
     try {
+      if (file.existsSync()) return true;
       final bytes = await _download(favicon);
       final png = bytes == null ? null : await _smallPng(bytes);
       if (png == null) return false;
@@ -94,6 +100,8 @@ class SeriesLinkIcons {
     } catch (_) {
       // Optional artwork failure leaves the saved link usable.
       return false;
+    } finally {
+      release?.call();
     }
   }
 }

@@ -164,17 +164,21 @@ Debug 引擎和采样开销。进程内重开复用系统及 Flutter 缓存，�
 从仓库根目录执行以下命令。先启动过一次本机测试版以创建应用容器。
 
 ```bash
-fixture_dir=$(mktemp -d "$HOME/Library/Containers/com.example.comicnotes/Data/tmp/reader-perf.XXXXXX")
-python3 tools/generate_reader_performance_fixtures.py "$fixture_dir"
 (
+  set -e
+  fixture_dir=$(mktemp -d "$HOME/Library/Containers/com.example.comicnotes/Data/tmp/reader-perf.XXXXXX")
+  trap 'rm -rf -- "$fixture_dir"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  python3 tools/generate_reader_performance_fixtures.py "$fixture_dir"
   cd apps/comicnotes
   flutter test -d macos integration_test/manual/reader_performance.dart \
     --dart-define="READER_PERF_FIXTURES=$fixture_dir" --reporter expanded
+  cat "$fixture_dir"/reader-perf-results-*.json
 )
 ```
 
-测量使用内存书库、笔记和阅读偏好，结果写入本次新建目录的
-`reader-perf-results-*.json`。每 20 ms 采样进程 RSS，同时记录末页稳定值、
+测量使用内存书库、笔记和阅读偏好，结果 JSON 输出到终端。命令退出时清理临时样本和结果文件。每 20 ms 采样进程 RSS，同时记录末页稳定值、
 关闭后缓存字节数和源读取计数。复测时对齐 JSON 中的实际窗口尺寸和像素比例，
 并避免与其他测试并发。A3 可用同一脚本比较结果，再补充真实网络及 Profile 读数。
 
@@ -254,9 +258,13 @@ Profile 验收使用本机引擎与隔离素材，远端仅测固定延迟模拟
 并把命令中的版本标签替换为 `fa24686`。每版单独运行，避免其他测试同时占用资源。
 
 ```bash
-fixture_dir=$(mktemp -d "$HOME/Library/Containers/com.example.comicnotes/Data/tmp/reader-a3.XXXXXX")
-python3 tools/generate_reader_performance_fixtures.py "$fixture_dir"
 (
+  set -e
+  fixture_dir=$(mktemp -d "$HOME/Library/Containers/com.example.comicnotes/Data/tmp/reader-a3.XXXXXX")
+  trap 'rm -rf -- "$fixture_dir"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  python3 tools/generate_reader_performance_fixtures.py "$fixture_dir"
   cd apps/comicnotes
   flutter drive --profile -d macos \
     --target integration_test/manual/reader_performance.dart \
@@ -264,10 +272,11 @@ python3 tools/generate_reader_performance_fixtures.py "$fixture_dir"
     --dart-define="READER_PERF_FIXTURES=$fixture_dir" \
     --dart-define=READER_PERF_REVISION=b52ecb2 \
     --dart-define=READER_PERF_TRIALS=5
+  cat "$fixture_dir"/reader-perf-results-*.json
 )
 ```
 
-命令将原始 JSON 写入素材目录。测试用内存书库与笔记，数据来自合成 CBZ。
+命令将原始 JSON 输出到终端，并在退出时清理临时素材目录。测试用内存书库与笔记，数据来自合成 CBZ。
 Profile 构建用于观察阅读路径，Debug 历史数据保留在上一节。
 [Flutter 性能测量说明](https://docs.flutter.dev/tools/devtools/performance)
 

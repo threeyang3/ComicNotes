@@ -1,7 +1,13 @@
 import 'dart:convert';
 import 'package:sqlite3/sqlite3.dart';
+import 'package:comicnotes_application/comicnotes_application.dart'
+    show remoteDocumentFormat;
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart'
+    show LibraryRemoteReference;
+import 'package:comicnotes_sources/comicnotes_sources.dart';
 
+import '../library/import_title.dart';
 import 'scan_report.dart';
 
 class ComicRoot {
@@ -122,6 +128,88 @@ class DiscoveryStore {
     ))
       Map<String, dynamic>.from(jsonDecode(r['data'] as String) as Map),
   ];
+
+  /// Finds candidates in this account's saved scans. These hints only choose
+  /// what to verify. The relocation flow reads the live file and its metadata.
+  List<SourceEntry> baiduRelocationCandidates(
+    SourceId sourceId,
+    SourceLocator original,
+    Document document,
+  ) {
+    final rows = db.select(
+      r'''
+      SELECT item.locator, item.data
+      FROM comic_roots root
+      JOIN comic_scan_items item ON item.root_id = root.id
+      WHERE root.source_id = ? AND item.locator GLOB 'file:*'
+      ORDER BY COALESCE(julianday(json_extract(item.data, '$.lastSeenAt')),
+                        julianday(root.updated_at)) DESC, root.id, item.locator
+      ''',
+      [sourceId.value],
+    );
+    Map<String, dynamic>? previous;
+    final available = <String, Map<String, dynamic>>{};
+    for (final row in rows) {
+      final locator = row['locator'] as String;
+      final item = jsonDecode(row['data'] as String) as Map<String, dynamic>;
+      if (locator == original.value) {
+        previous ??= item;
+        continue;
+      }
+      if (item['state'] == 'excluded' ||
+          item['state'] == 'missing' ||
+          item['missingAt'] != null ||
+          !LibraryRemoteReference.isFile('baidu', locator.substring(5))) {
+        continue;
+      }
+      available.putIfAbsent(locator, () => item);
+    }
+
+    final previousName = previous?['name'] as String?;
+    final title = ImportTitle.fileStem(
+      previousName == null || previousName.trim().isEmpty
+          ? document.title ?? ''
+          : previousName,
+    ).toLowerCase();
+    final sizes = {previous?['size'], document.expectedRemoteSize}
+      ..removeWhere((value) => value is! int || value <= 0);
+    final revisions = {previous?['revision'], document.expectedRemoteRevision}
+      ..removeWhere((value) => value is! String || value.isEmpty);
+    final ranked = <({SourceEntry file, int score})>[];
+    for (final MapEntry(key: locator, value: item) in available.entries) {
+      if (item['name'] case final String name
+          when remoteDocumentFormat(name) == document.format) {
+        final sameTitle =
+            title.isNotEmpty &&
+            ImportTitle.fileStem(name).toLowerCase() == title;
+        final score =
+            (sameTitle ? 4 : 0) +
+            (revisions.contains(item['revision']) ? 2 : 0) +
+            (sizes.contains(item['size']) ? 1 : 0);
+        if (score == 0) continue;
+        final parent = item['parent'];
+        ranked.add((
+          file: SourceEntry(
+            locator: SourceLocator(locator),
+            name: name,
+            kind: SourceEntryKind.file,
+            path: parent is String && parent.startsWith('/')
+                ? '${parent == '/' ? '' : parent}/$name'
+                : null,
+          ),
+          score: score,
+        ));
+      }
+    }
+    ranked.sort((a, b) {
+      final score = b.score.compareTo(a.score);
+      return score == 0
+          ? a.file.locator.value.compareTo(b.file.locator.value)
+          : score;
+    });
+    return [for (final candidate in ranked) candidate.file];
+  }
+
   void saveItem(String root, Map<String, dynamic> item) => db.execute(
     'INSERT OR REPLACE INTO comic_scan_items VALUES (?,?,?)',
     [root, item['locator'], jsonEncode(item)],

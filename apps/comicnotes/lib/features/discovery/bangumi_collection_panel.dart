@@ -29,6 +29,10 @@ class BangumiCollectionPanel extends StatelessWidget {
       final visibility =
           appPreferences?.value.communityTagVisibility ??
           CommunityTagVisibility.automatic;
+      final showStatus =
+          (appPreferences?.value.seriesReadingStatusSource ??
+              SeriesReadingStatusSource.local) ==
+          SeriesReadingStatusSource.bangumi;
       final Widget content;
       if (account != null && profile != null && subjectId != null) {
         content = _CollectionDetails(
@@ -37,6 +41,7 @@ class BangumiCollectionPanel extends StatelessWidget {
           subjectId: subjectId,
           communityTags: communityTags,
           visibility: visibility,
+          showStatus: showStatus,
         );
       } else {
         final canConnect =
@@ -66,9 +71,11 @@ class BangumiCollectionPanel extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const SizedBox(height: 16),
-          Divider(height: 1, color: CNPalette.of(context).separator),
-          const SizedBox(height: 12),
+          if (showStatus) ...[
+            const SizedBox(height: 16),
+            Divider(height: 1, color: CNPalette.of(context).separator),
+            const SizedBox(height: 12),
+          ],
           content,
         ],
       );
@@ -83,12 +90,14 @@ class _CollectionDetails extends StatefulWidget {
     required this.subjectId,
     required this.communityTags,
     required this.visibility,
+    required this.showStatus,
   });
 
   final BangumiAccount account;
   final int subjectId;
   final List<String> communityTags;
   final CommunityTagVisibility visibility;
+  final bool showStatus;
 
   @override
   State<_CollectionDetails> createState() => _CollectionDetailsState();
@@ -111,8 +120,10 @@ class _CollectionDetailsState extends State<_CollectionDetails> {
         color: palette.textSecondary,
       );
       final progress = [
-        if ((collection?.volumes ?? 0) > 0) '已读 ${collection!.volumes} 卷',
-        if ((collection?.chapters ?? 0) > 0) '已读 ${collection!.chapters} 话',
+        if (collection?.statusLabel == '在读') ...[
+          if ((collection?.volumes ?? 0) > 0) '已读 ${collection!.volumes} 卷',
+          if ((collection?.chapters ?? 0) > 0) '已读 ${collection!.chapters} 话',
+        ],
       ];
       final personalTags = collection?.tags ?? const <String>[];
       final hasPersonalTags = personalTags.isNotEmpty;
@@ -123,61 +134,46 @@ class _CollectionDetailsState extends State<_CollectionDetails> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            spacing: 6,
-            runSpacing: 2,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                '收藏',
-                style: CNTypography.label.copyWith(
-                  color: palette.textSecondary,
+          if (widget.showStatus &&
+              (collection?.statusLabel != null || error != null))
+            Wrap(
+              spacing: 6,
+              runSpacing: 2,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (collection?.statusLabel case final String status)
+                  Text([status, ...progress].join(' · '), style: secondary),
+                IconButton(
+                  tooltip: '刷新 Bangumi 收藏',
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size.square(28),
+                    padding: EdgeInsets.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: const Icon(CupertinoIcons.arrow_clockwise, size: 15),
+                  onPressed: loading
+                      ? null
+                      : () => setState(() {
+                          _collection = widget.account.collection(
+                            widget.subjectId,
+                            refresh: true,
+                          );
+                        }),
                 ),
-              ),
-              if (collection?.statusLabel != null || progress.isNotEmpty)
-                Text(
-                  [
-                    if (collection?.statusLabel case final String status)
-                      status,
-                    ...progress,
-                  ].join(' · '),
-                  style: secondary,
-                ),
-              IconButton(
-                tooltip: '刷新 Bangumi 收藏',
-                style: IconButton.styleFrom(
-                  minimumSize: const Size.square(28),
-                  padding: EdgeInsets.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                icon: const Icon(CupertinoIcons.arrow_clockwise, size: 15),
-                onPressed: loading
-                    ? null
-                    : () => setState(() {
-                        _collection = widget.account.collection(
-                          widget.subjectId,
-                          refresh: true,
-                        );
-                      }),
-              ),
-            ],
-          ),
-          if (loading)
+              ],
+            ),
+          if (widget.showStatus && loading)
             const SizedBox(
               width: 120,
               child: LinearProgressIndicator(minHeight: 2),
             )
-          else if (error != null)
+          else if (widget.showStatus && error != null)
             Text(
               error is BangumiAccountException
                   ? error.message
                   : '暂时无法读取 Bangumi 收藏，请重试。',
               style: secondary,
-            )
-          else if (collection == null)
-            Text('尚未收藏这部作品', style: secondary)
-          else if (progress.isEmpty)
-            Text('没有记录卷数或话数', style: secondary),
+            ),
           if (hasPersonalTags) ...[
             const SizedBox(height: 4),
             _ColoredTags(tags: personalTags),

@@ -20,6 +20,7 @@ import '../features/covers/cover_cache.dart';
 import '../features/documents/local_document_factory.dart';
 import '../features/library/series_link_icons.dart';
 import '../features/library/series_related_links_store.dart';
+import '../features/settings/local_storage_service.dart';
 import 'dart:ui' as ui;
 import 'dart:io';
 import 'dart:convert';
@@ -61,6 +62,7 @@ class AppDependencies {
     required this.seriesLinkIcons,
     required this.agentSettings,
     required this.agentResourceLinks,
+    required this.localStorage,
   });
 
   final RemotePreparationController preparations;
@@ -80,10 +82,21 @@ class AppDependencies {
   final SeriesLinkIcons seriesLinkIcons;
   final AgentSettings agentSettings;
   final Stream<Uri> agentResourceLinks;
+  final LocalStorageService localStorage;
 }
 
 Future<AppDependencies> openAppDependencies() async {
   final directory = await getApplicationSupportDirectory();
+  final cacheActivities = {
+    for (final kind in StorageCacheKind.values) kind: DiskCacheActivity(),
+  };
+  String cachePath(StorageCacheKind kind) =>
+      p.join(directory.path, kind.directoryName);
+  final localStorage = LocalStorageService(
+    supportDirectory: directory,
+    applicationBundle: _applicationBundle(),
+    activities: cacheActivities,
+  );
   await LibraryBackup(directory.path).applyPendingRestore();
   final database = sqlite3.open(p.join(directory.path, 'comicnotes.sqlite'));
   final catalog = SqliteLibraryCatalog(database);
@@ -151,7 +164,8 @@ Future<AppDependencies> openAppDependencies() async {
   await nutstoreSync.restore();
   final accountActivity = Listenable.merge([accounts, accounts.cloud]);
   final factory = LocalDocumentFactory(
-    pdfCacheDirectory: p.join(directory.path, 'remote-pdf-cache'),
+    pdfCacheDirectory: cachePath(StorageCacheKind.remoteDocuments),
+    remoteCacheActivity: cacheActivities[StorageCacheKind.remoteDocuments],
   );
   final usage = ReplicaUsage();
   final offline = OfflineCoordinator(
@@ -180,7 +194,8 @@ Future<AppDependencies> openAppDependencies() async {
     inspector: factory,
   );
   final covers = CoverCache(
-    directory: p.join(directory.path, 'covers'),
+    directory: cachePath(StorageCacheKind.covers),
+    cacheActivity: cacheActivities[StorageCacheKind.covers],
     openDocument: (id) => opener.execute(id, includeSidecar: false),
   );
   final preparations = RemotePreparationController(
@@ -318,11 +333,25 @@ Future<AppDependencies> openAppDependencies() async {
     nutstoreSync: nutstoreSync,
     seriesRelatedLinks: seriesRelatedLinks,
     seriesLinkIcons: SeriesLinkIcons(
-      Directory(p.join(directory.path, 'series-link-icons')),
+      Directory(cachePath(StorageCacheKind.linkIcons)),
+      cacheActivity: cacheActivities[StorageCacheKind.linkIcons],
     ),
     agentSettings: agentSettings,
     agentResourceLinks: agentLinks.stream,
+    localStorage: localStorage,
   );
+}
+
+Directory? _applicationBundle() {
+  if (!Platform.isMacOS) return null;
+  final executableDirectory = File(Platform.resolvedExecutable).parent;
+  final contents = executableDirectory.parent;
+  final bundle = contents.parent;
+  return p.basename(executableDirectory.path) == 'MacOS' &&
+          p.basename(contents.path) == 'Contents' &&
+          p.extension(bundle.path) == '.app'
+      ? bundle
+      : null;
 }
 
 Future<void> validatePageImage(Uint8List bytes) async {

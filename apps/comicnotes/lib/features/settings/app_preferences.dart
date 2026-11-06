@@ -8,6 +8,8 @@ enum AppStartupPage { home, library, search, notes }
 
 enum SeriesRatingSource { community, personal }
 
+enum SeriesReadingStatusSource { local, bangumi }
+
 typedef LibraryColumnStyle = ({String? title, String? template});
 
 enum CommunityTagVisibility {
@@ -28,6 +30,7 @@ class AppPreferences {
     this.startupPage = AppStartupPage.home,
     this.communityTagVisibility = CommunityTagVisibility.automatic,
     this.seriesRatingSource = SeriesRatingSource.community,
+    this.seriesReadingStatusSource = SeriesReadingStatusSource.local,
     this.visibleSeriesColumns,
     this.visibleSingleBookColumns,
     this.seriesColumnStyles = const {},
@@ -38,6 +41,7 @@ class AppPreferences {
   final AppStartupPage startupPage;
   final CommunityTagVisibility communityTagVisibility;
   final SeriesRatingSource seriesRatingSource;
+  final SeriesReadingStatusSource seriesReadingStatusSource;
   final Set<String>? visibleSeriesColumns;
   final Set<String>? visibleSingleBookColumns;
   final Map<String, LibraryColumnStyle> seriesColumnStyles;
@@ -48,12 +52,15 @@ class AppPreferences {
     AppStartupPage? startupPage,
     CommunityTagVisibility? communityTagVisibility,
     SeriesRatingSource? seriesRatingSource,
+    SeriesReadingStatusSource? seriesReadingStatusSource,
   }) => AppPreferences(
     theme: theme ?? this.theme,
     startupPage: startupPage ?? this.startupPage,
     communityTagVisibility:
         communityTagVisibility ?? this.communityTagVisibility,
     seriesRatingSource: seriesRatingSource ?? this.seriesRatingSource,
+    seriesReadingStatusSource:
+        seriesReadingStatusSource ?? this.seriesReadingStatusSource,
     visibleSeriesColumns: visibleSeriesColumns,
     visibleSingleBookColumns: visibleSingleBookColumns,
     seriesColumnStyles: seriesColumnStyles,
@@ -69,6 +76,7 @@ class AppPreferences {
     startupPage: startupPage,
     communityTagVisibility: communityTagVisibility,
     seriesRatingSource: seriesRatingSource,
+    seriesReadingStatusSource: seriesReadingStatusSource,
     visibleSeriesColumns: singleBooks ? visibleSeriesColumns : columns,
     visibleSingleBookColumns: singleBooks ? columns : visibleSingleBookColumns,
     seriesColumnStyles: singleBooks
@@ -100,6 +108,9 @@ class AppPreferences {
     seriesRatingSource: json['seriesRatingSource'] == 'personal'
         ? SeriesRatingSource.personal
         : SeriesRatingSource.community,
+    seriesReadingStatusSource: json['seriesReadingStatusSource'] == 'bangumi'
+        ? SeriesReadingStatusSource.bangumi
+        : SeriesReadingStatusSource.local,
     visibleSeriesColumns: _readVisibleColumns(json['visibleSeriesColumns']),
     visibleSingleBookColumns: _readVisibleColumns(
       json['visibleSingleBookColumns'],
@@ -158,6 +169,7 @@ class AppPreferences {
     'startupPage': startupPage.name,
     'communityTagVisibility': communityTagVisibility.name,
     'seriesRatingSource': seriesRatingSource.name,
+    'seriesReadingStatusSource': seriesReadingStatusSource.name,
     if (visibleSeriesColumns case final columns?)
       'visibleSeriesColumns': columns.toList()..sort(),
     if (visibleSingleBookColumns case final columns?)
@@ -199,6 +211,8 @@ class AppPreferencesStore extends ChangeNotifier {
       _save(_value.copyWith(communityTagVisibility: value));
   void setSeriesRatingSource(SeriesRatingSource value) =>
       _save(_value.copyWith(seriesRatingSource: value));
+  void setSeriesReadingStatusSource(SeriesReadingStatusSource value) =>
+      _save(_value.copyWith(seriesReadingStatusSource: value));
   void setVisibleLibraryColumns({
     required bool singleBooks,
     required Set<String>? columns,
@@ -216,6 +230,7 @@ class AppPreferencesStore extends ChangeNotifier {
         next.startupPage == _value.startupPage &&
         next.communityTagVisibility == _value.communityTagVisibility &&
         next.seriesRatingSource == _value.seriesRatingSource &&
+        next.seriesReadingStatusSource == _value.seriesReadingStatusSource &&
         setEquals(next.visibleSeriesColumns, _value.visibleSeriesColumns) &&
         setEquals(
           next.visibleSingleBookColumns,

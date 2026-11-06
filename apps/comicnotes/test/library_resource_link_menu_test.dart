@@ -99,4 +99,81 @@ void main() {
     expect(catalog.entries.every((entry) => entry.progress == null), isTrue);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'the macOS series toolbar dispatches the native menu choice',
+    (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final oldGlass = CNNativeGlass.available;
+      final oldToolbar = CNCompactWindowToolbar.available;
+      CNNativeGlass.available = true;
+      CNCompactWindowToolbar.available = true;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (_) async => null,
+      );
+      String? copied;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(() {
+        CNNativeGlass.available = oldGlass;
+        CNCompactWindowToolbar.available = oldToolbar;
+        messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+
+      const seriesId = SeriesId('series-id');
+      final series = Series(id: seriesId, title: '原生菜单测试作品');
+      final catalog = MemoryLibraryCatalog([
+        LibraryEntry(
+          series: series,
+          publication: const Publication(
+            id: PublicationId('volume-id'),
+            seriesId: seriesId,
+            title: '第一卷',
+            number: 1,
+          ),
+          document: Document(
+            id: const DocumentId('file'),
+            format: DocumentFormat.cbz,
+            pageCount: 4,
+          ),
+        ),
+      ]);
+      await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(series.title));
+      await tester.pumpAndSettle();
+
+      final menus = [
+        for (final view in tester.widgetList<AppKitView>(
+          find.byType(AppKitView),
+        ))
+          for (final item in (view.creationParams as Map)['items'] as List)
+            if (item['kind'] == 'menu' && item['label'] == '作品更多操作')
+              (view: view, options: item['options'] as List),
+      ];
+      final menu = menus.single;
+      final copy = menu.options.singleWhere((o) => o['label'] == '复制作品链接');
+      menu.view.onPlatformViewCreated!(832);
+      await messenger.handlePlatformMessage(
+        'comicnotes/native-glass/832',
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall('action', {'id': copy['id']}),
+        ),
+        (_) {},
+      );
+      await tester.pump();
+      expect(copied, 'manjian://series?v=1&series=series-id');
+      expect(catalog.entries.single.progress, isNull);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 }

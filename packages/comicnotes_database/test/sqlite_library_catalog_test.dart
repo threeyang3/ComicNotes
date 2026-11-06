@@ -8,6 +8,89 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test(
+    'manual volume status keeps page progress and is independent by edition',
+    () {
+      final directory = Directory.systemTemp.createTempSync('volume-status-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/library.sqlite';
+      final oldDatabase = sqlite3.open(path);
+      final oldCatalog = SqliteLibraryCatalog(oldDatabase);
+      final series = Series(id: const SeriesId('series'), title: 'Series');
+      final publication = Publication(
+        id: const PublicationId('volume'),
+        seriesId: series.id,
+        title: 'Volume',
+      );
+      const taiwan = DocumentId('taiwan');
+      const japan = DocumentId('japan');
+      for (final (id, edition) in [(taiwan, '台版'), (japan, '日版')]) {
+        oldCatalog.add(
+          LibraryEntry(
+            series: series,
+            publication: publication,
+            document: Document(
+              id: id,
+              format: DocumentFormat.cbz,
+              pageCount: 10,
+            ),
+            edition: edition,
+          ),
+        );
+      }
+      final firstRead = DateTime.utc(2026, 1, 1);
+      oldCatalog.updateProgress(
+        DocumentProgress(
+          documentId: taiwan,
+          pageId: const PageId('taiwan-3'),
+          pageIndex: 3,
+          updatedAt: firstRead,
+        ),
+      );
+      oldDatabase.execute('DROP TABLE document_read_overrides');
+      oldDatabase.userVersion = 24;
+      oldCatalog.close();
+
+      final migrated = SqliteLibraryCatalog(sqlite3.open(path));
+      expect(migrated.summaryForDocument(taiwan)?.isReading, isTrue);
+      expect(migrated.summaryForDocument(japan)?.isRead, isFalse);
+      migrated.setDocumentRead(taiwan, true);
+      final marked = migrated.summaryForDocument(taiwan)!;
+      expect(marked.isRead, isTrue);
+      expect(marked.progress?.pageId, const PageId('taiwan-3'));
+      expect(marked.progress?.pageIndex, 3);
+      expect(marked.progress?.updatedAt, firstRead);
+      expect(migrated.summaryForDocument(japan)?.isRead, isFalse);
+      migrated.setDocumentRead(japan, true);
+      expect(migrated.summaryForDocument(japan)?.progress, isNull);
+      migrated.setDocumentRead(taiwan, false);
+      migrated.updateProgress(
+        DocumentProgress(
+          documentId: taiwan,
+          pageId: const PageId('taiwan-9'),
+          pageIndex: 9,
+          completed: true,
+          updatedAt: DateTime.utc(2026, 1, 2),
+        ),
+      );
+      migrated.close();
+
+      final reopened = SqliteLibraryCatalog(sqlite3.open(path));
+      addTearDown(reopened.close);
+      final taiwanEntry = reopened.summaryForDocument(taiwan)!;
+      final japanEntry = reopened.summaryForDocument(japan)!;
+      expect(taiwanEntry.readOverride, isFalse);
+      expect(taiwanEntry.isRead, isFalse);
+      expect(taiwanEntry.isReading, isFalse);
+      expect(taiwanEntry.progress?.pageIndex, 9);
+      expect(taiwanEntry.progress?.pageId, const PageId('taiwan-9'));
+      expect(taiwanEntry.progress?.completed, isTrue);
+      expect(japanEntry.readOverride, isTrue);
+      expect(japanEntry.isRead, isTrue);
+      expect(japanEntry.progress, isNull);
+    },
+  );
+
   test('migrates, persists and clears derived chapter data per document', () {
     final directory = Directory.systemTemp.createTempSync('chapter-cache-');
     addTearDown(() => directory.deleteSync(recursive: true));

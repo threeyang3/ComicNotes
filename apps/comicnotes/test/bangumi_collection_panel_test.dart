@@ -54,12 +54,15 @@ void main() {
     'community tag settings react to whether personal tags are present',
     (tester) async {
       var collectionRequests = 0;
+      var status = 3;
       final account = (await tester.runAsync(() async {
         final value = await _signedInAccount(() {
           collectionRequests++;
           return {
             'tags': ['甲', '乙'],
             'vol_status': 3,
+            'ep_status': 22,
+            'type': status,
           };
         });
         addTearDown(value.dispose);
@@ -69,26 +72,31 @@ void main() {
       final preferences = AppPreferencesStore();
       addTearDown(preferences.dispose);
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: BangumiCollectionPanel(
-              account: account,
-              subjectId: 101,
-              communityTags: const ['甲', '社区特有'],
-              appPreferences: preferences,
-            ),
+      final panel = MaterialApp(
+        home: Scaffold(
+          body: BangumiCollectionPanel(
+            account: account,
+            subjectId: 101,
+            communityTags: const ['甲', '社区特有'],
+            appPreferences: preferences,
           ),
         ),
       );
+      await tester.pumpWidget(panel);
       await tester.pumpAndSettle();
       final firstColor = tester.widget<Text>(find.text('甲')).style!.color;
       expect(
         tester.widget<Text>(find.text('乙')).style!.color,
         isNot(firstColor),
       );
-      expect(find.text('已读 3 卷'), findsOneWidget);
-      expect(find.text('收藏'), findsOneWidget);
+      expect(find.textContaining('已读 3 卷'), findsNothing);
+      expect(find.text('收藏'), findsNothing);
+      preferences.setSeriesReadingStatusSource(
+        SeriesReadingStatusSource.bangumi,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('在读 · 已读 3 卷 · 已读 22 话'), findsOneWidget);
+      expect(find.text('收藏'), findsNothing);
       expect(find.text('社区'), findsNothing);
       expect(find.text('社区特有'), findsNothing);
 
@@ -109,6 +117,16 @@ void main() {
       );
       expect(communityColor, isNot(firstColor));
       expect(collectionRequests, 1);
+
+      status = 2;
+      await tester.runAsync(() => account.collection(101, refresh: true));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(panel);
+      await tester.pumpAndSettle();
+      expect(find.text('已读'), findsOneWidget);
+      expect(find.textContaining('已读 3 卷'), findsNothing);
+      expect(find.textContaining('已读 22 话'), findsNothing);
+      expect(find.text('收藏'), findsNothing);
 
       preferences.setCommunityTagVisibility(CommunityTagVisibility.alwaysHide);
       await tester.pumpAndSettle();

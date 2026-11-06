@@ -131,15 +131,13 @@ Fixture：12张256×256合成RGB PNG，像素采用固定随机种子，不使�
 
 ### 执行与结果
 
-在 `apps/comicnotes` 运行：
+在仓库根目录运行：
 
 ```sh
-flutter test integration_test/baidu_readonly_smoke_test.dart -d macos --dart-define=F3D_REAL_PHASE=import --reporter expanded
-flutter test integration_test/baidu_readonly_smoke_test.dart -d macos --dart-define=F3D_REAL_PHASE=restart --reporter expanded
-flutter test integration_test/baidu_readonly_smoke_test.dart -d macos --dart-define=F3D_REAL_PHASE=cleanup --reporter expanded
+bash tools/run_manjian_acceptance.sh baidu-readonly /path/to/private-input.json
 ```
 
-这是授权后手动准备私有输入的验证入口，默认 phase 为空时跳过，不加入自动 CI。首次运行需要空的隔离库；不要删除已有用户库来满足此前提。`input.json` 的结构为 `token`（原既有token JSON对象）、`directory`、`fsid`字符串、`size`整数；禁止提交真实输入。
+这项验收需要用户授权和私有输入。脚本每次创建独立临时库，依次执行导入、重启和凭据清理，退出时移除测试文件。输入 JSON 包含 `token` 对象、`directory`、字符串 `fsid` 和整数 `size`。原始输入保存在调用方指定的位置。
 
 - **import：1 passed，退出0。** 身份检查成功，真实目录浏览成功且不读取archive；控制器执行单本入库，新建一个系列/卷，得到192个页面映射；统一DocumentId打开，读取并解码前两页，保存第二页进度。
 - **restart：1 passed，退出0。** 首进程PID49696已退出，新进程PID50884重新读取SQLite与真正Keychain，执行restore；SourceId、DocumentId、PageId及第二页进度一致。重新浏览后查到已有入库记录；实际SourcesScreen滚动到该卷显示“已入库”，实际ComicReaderScreen从第二页解码、显示图片，无加载指示器和Flutter异常。

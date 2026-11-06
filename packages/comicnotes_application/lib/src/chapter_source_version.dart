@@ -143,30 +143,47 @@ Future<ComicDocument> attachRemoteMangaTagSidecar(
   CancellationToken? cancellation,
   bool requireRead = false,
 }) async {
+  final json = await readRemoteMangaTagSidecar(
+    source,
+    locator,
+    cancellation: cancellation,
+    requireRead: requireRead,
+  );
+  return json == null
+      ? document
+      : withMangaTagSidecar(document, json, format: format.name);
+}
+
+/// Retrieves a companion independently of the archive's page index.
+Future<String?> readRemoteMangaTagSidecar(
+  StorageSource source,
+  SourceLocator locator, {
+  CancellationToken? cancellation,
+  bool requireRead = false,
+}) async {
   SourceLocator? sibling;
   RandomAccessDataSource? sidecar;
   try {
+    cancellation?.throwIfCancelled();
     sibling = await _sibling(source, locator, cancellation);
-    if (sibling == null) return document;
+    cancellation?.throwIfCancelled();
+    if (sibling == null) return null;
     sidecar = await source.openRandomAccess(
       sibling,
       cancellation: cancellation,
     );
+    cancellation?.throwIfCancelled();
     if (requireRead) {
       await refreshChapterReadSource(sidecar, cancellation: cancellation);
     }
     final length = await sidecar.length();
-    if (length <= 0 || length > mangaTagSidecarMaxBytes) return document;
+    if (length <= 0 || length > mangaTagSidecarMaxBytes) return null;
     final bytes = await sidecar.readExact(
       0,
       length,
       cancellation: cancellation,
     );
-    return withMangaTagSidecar(
-      document,
-      utf8.decode(bytes),
-      format: format.name,
-    );
+    return utf8.decode(bytes);
   } on SourceException catch (error) {
     if (requireRead &&
         (error.kind != SourceErrorKind.notFound ||
@@ -175,9 +192,9 @@ Future<ComicDocument> attachRemoteMangaTagSidecar(
             await _statSibling(source, sibling, cancellation) != null)) {
       rethrow;
     }
-    return document;
+    return null;
   } on FormatException {
-    return document;
+    return null;
   } finally {
     try {
       await sidecar?.close();

@@ -7,14 +7,22 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:path/path.dart' as p;
 
+import '../settings/local_storage_service.dart';
+
 /// Derived thumbnails only: never changes document/page identity or progress.
 /// Uses the normal source opener, so remote reads retain its bounded cache and
 /// offline replicas retain the same usage lease as reading.
 class CoverCache {
-  CoverCache({required this.directory, required this.openDocument});
+  CoverCache({
+    required this.directory,
+    required this.openDocument,
+    this.cacheActivity,
+  });
   final String directory;
   final Future<ComicDocument> Function(DocumentId) openDocument;
+  final DiskCacheActivity? cacheActivity;
   final _pending = <String, Future<File?>>{};
+  int _generation = 0;
   Future<void> _queue = Future<void>.value();
   Completer<void>? _visibleAgain;
   bool _disposed = false;
@@ -38,6 +46,11 @@ class CoverCache {
 
   Future<File?> load(Document document, {bool cachedOnly = false}) {
     if (_disposed || document.needsPreparation) return Future.value(null);
+    final generation = cacheActivity?.generation ?? 0;
+    if (_generation != generation) {
+      _generation = generation;
+      _pending.clear();
+    }
     final identity = base64Url.encode(utf8.encode(document.id.value));
     // Fingerprints are part of the cache key, so a new edition cannot silently
     // reuse the previous cover. Encoding also keeps opaque IDs out of paths.
@@ -46,12 +59,14 @@ class CoverCache {
     );
     final key = 'cover-v2-$identity-$revision';
     final target = File(p.join(directory, '$key.png'));
-    if (cachedOnly) return _readCached(target);
+    if (cachedOnly) return _loadCached(target);
     return _pending.putIfAbsent(key, () {
-      final result = _queue.then((_) => _load(document, target));
+      final result = _queue.then((_) => _load(document, target, generation));
       unawaited(
         result.then((file) {
-          if (file == null) _pending.remove(key);
+          if (file == null && identical(_pending[key], result)) {
+            _pending.remove(key);
+          }
         }),
       );
       _queue = result.then<void>((_) {});
@@ -75,13 +90,39 @@ class CoverCache {
     return null;
   }
 
-  Future<File?> _load(Document document, File target) async {
-    if (_visibleAgain != null) await _waitForWindow();
-    if (_disposed) return null;
-    final cached = await _readCached(target);
-    if (cached != null) return cached;
-    if (_visibleAgain != null) await _waitForWindow();
-    if (_disposed) return null;
+  Future<File?> _loadCached(File target) async {
+    final activity = cacheActivity;
+    final release = activity == null ? null : await activity.acquire();
+    try {
+      return _disposed ? null : await _readCached(target);
+    } finally {
+      release?.call();
+    }
+  }
+
+  Future<File?> _load(Document document, File target, int generation) async {
+    final activity = cacheActivity;
+    bool stillNeeded() =>
+        !_disposed && generation == (activity?.generation ?? 0);
+    while (stillNeeded()) {
+      if (_visibleAgain != null) await _waitForWindow();
+      if (!stillNeeded()) break;
+      final release = activity == null ? null : await activity.acquire();
+      try {
+        if (!stillNeeded()) break;
+        if (_visibleAgain != null) continue;
+        final cached = await _readCached(target);
+        if (cached != null || _disposed) return cached;
+        if (_visibleAgain != null) continue;
+        return await _createCover(document, target);
+      } finally {
+        release?.call();
+      }
+    }
+    return null;
+  }
+
+  Future<File?> _createCover(Document document, File target) async {
     ComicDocument? opened;
     try {
       opened = await openDocument(document.id);

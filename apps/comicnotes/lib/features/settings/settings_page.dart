@@ -16,6 +16,7 @@ class SettingsPage extends StatefulWidget {
     this.onBaiduUpload,
     this.onNutstoreSync,
     this.onAgentSettings,
+    this.onLocalStorage,
     this.onBackup,
     this.onNotes,
     this.showData = false,
@@ -25,6 +26,7 @@ class SettingsPage extends StatefulWidget {
   final ReaderPreferencesStore readerPreferences;
   final VoidCallback? onAccounts, onBangumi, onBackup, onNotes, onReadingSync;
   final VoidCallback? onBaiduUpload, onNutstoreSync, onAgentSettings;
+  final VoidCallback? onLocalStorage;
   final bool showData;
 
   @override
@@ -152,6 +154,24 @@ class _SettingsPageState extends State<SettingsPage> {
                     },
                     (value) => _apply(
                       () => widget.appPreferences.setCommunityTagVisibility(
+                        value,
+                      ),
+                    ),
+                  ),
+                ),
+                _row(
+                  '作品阅读状况',
+                  detail: '漫笺按版本汇总阅读记录。Bangumi 显示账号中的收藏状态。',
+                  control: _choice<SeriesReadingStatusSource>(
+                    'series-reading-status-source',
+                    '作品阅读状况',
+                    app.seriesReadingStatusSource,
+                    const {
+                      SeriesReadingStatusSource.local: '漫笺阅读记录',
+                      SeriesReadingStatusSource.bangumi: 'Bangumi 收藏',
+                    },
+                    (value) => _apply(
+                      () => widget.appPreferences.setSeriesReadingStatusSource(
                         value,
                       ),
                     ),
@@ -313,6 +333,15 @@ class _SettingsPageState extends State<SettingsPage> {
             '将本地导入的漫画上传到指定目录，查看上传任务。',
             '管理上传…',
             widget.onBaiduUpload,
+          ),
+        ], compact: true),
+      if (widget.onLocalStorage != null)
+        _section('本机存储', CupertinoIcons.tray, [
+          _action(
+            '空间占用与缓存',
+            '查看应用和资料占用的空间，清理可重新生成的缓存。',
+            '管理存储…',
+            widget.onLocalStorage,
           ),
         ], compact: true),
       _section('备份与恢复', CupertinoIcons.archivebox, [

@@ -3,6 +3,34 @@ import 'package:flutter/services.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 
+/// A saved annotation and its destination label in the reader's series.
+class ReaderNavigatorAnnotation {
+  const ReaderNavigatorAnnotation({
+    required this.annotation,
+    required this.pageIndex,
+    required this.volumeLabel,
+  });
+
+  final Annotation annotation;
+  final int? pageIndex;
+  final String volumeLabel;
+
+  String get title => annotation.title.trim().isNotEmpty
+      ? annotation.title
+      : annotation.body.isNotEmpty
+      ? annotation.body
+      : switch (annotation.kind) {
+          AnnotationKind.region => '画面收藏',
+          AnnotationKind.pageNote => '整页笔记',
+          AnnotationKind.bookmark => '页面书签',
+        };
+
+  String get detail => [
+    if (volumeLabel.isNotEmpty) volumeLabel,
+    if (pageIndex case final page?) '第 ${page + 1} 页' else '页码待核对',
+  ].join(' · ');
+}
+
 /// Uses existing page metadata only; opening navigation never fetches images.
 class ReaderNavigator extends StatefulWidget {
   const ReaderNavigator({
@@ -13,14 +41,13 @@ class ReaderNavigator extends StatefulWidget {
   });
   final ComicDocument document;
   final int page;
-  final List<Annotation> annotations;
+  final List<ReaderNavigatorAnnotation> annotations;
   @override
   State<ReaderNavigator> createState() => _ReaderNavigatorState();
 }
 
 class _ReaderNavigatorState extends State<ReaderNavigator> {
   late final _pageNumber = TextEditingController(text: '${widget.page + 1}');
-  late final _pages = ScrollController(initialScrollOffset: widget.page * 52.0);
   String? _error;
   void _jump() {
     final page = int.tryParse(_pageNumber.text);
@@ -55,76 +82,54 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
   @override
   void dispose() {
     _pageNumber.dispose();
-    _pages.dispose();
     super.dispose();
+  }
+
+  Widget _annotationList(List<ReaderNavigatorAnnotation> items, String empty) {
+    if (items.isEmpty) {
+      return Center(child: Text(empty, style: const TextStyle(fontSize: 13)));
+    }
+    return ListView.builder(
+      itemCount: items.length,
+      itemBuilder: (context, index) {
+        final item = items[index];
+        return ListTile(
+          title: Text(
+            item.title,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13),
+          ),
+          subtitle: Text(item.detail),
+          onTap: () => Navigator.pop(context, item.annotation),
+        );
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final notes = [
-      for (final note in widget.annotations)
-        for (var i = 0; i < widget.document.pageCount; i++)
-          if (widget.document.pageAt(i).id == note.pageId) (note, i),
-    ];
-    notes.sort((a, b) => a.$2.compareTo(b.$2));
+    final notes = <ReaderNavigatorAnnotation>[];
+    final bookmarks = <ReaderNavigatorAnnotation>[];
+    for (final item in widget.annotations) {
+      (item.annotation.kind == AnnotationKind.bookmark ? bookmarks : notes).add(
+        item,
+      );
+    }
     final chapters = widget.document.embeddedComicInfo?.chapters ?? const [];
-    final pages = ListView.builder(
-      controller: _pages,
-      itemExtent: 52,
-      itemCount: widget.document.pageCount,
-      itemBuilder: (context, index) => ListTile(
-        selected: index == widget.page,
-        leading: SizedBox(
-          width: 30,
-          child: Text('${index + 1}', textAlign: TextAlign.center),
-        ),
-        title: Text('第 ${index + 1} 页', style: const TextStyle(fontSize: 13)),
-        subtitle: Text(
-          widget.document.pages[index].name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 11),
-        ),
-        trailing: index == widget.page
-            ? const Icon(Icons.check, size: 16)
-            : null,
-        onTap: () => Navigator.pop(context, index),
-      ),
-    );
     final pagesTab = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SizedBox(height: 12),
         _pageJump(),
-        const SizedBox(height: 8),
-        Expanded(child: pages),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(4, 16, 4, 4),
+          child: Text('系列书签', style: TextStyle(fontWeight: FontWeight.w600)),
+        ),
+        Expanded(child: _annotationList(bookmarks, '这个系列还没有页面书签。')),
       ],
     );
-    final notesTab = notes.isEmpty
-        ? const Center(
-            child: Text('还没有笔记，使用铅笔框选区域即可添加。', style: TextStyle(fontSize: 13)),
-          )
-        : ListView.builder(
-            itemCount: notes.length,
-            itemBuilder: (context, index) {
-              final (note, page) = notes[index];
-              return ListTile(
-                title: Text(
-                  note.body.isNotEmpty
-                      ? note.body
-                      : switch (note.kind) {
-                          AnnotationKind.region => '画面收藏',
-                          AnnotationKind.pageNote => '整页笔记',
-                          AnnotationKind.bookmark => '页面书签',
-                        },
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 13),
-                ),
-                subtitle: Text('第 ${page + 1} 页'),
-                onTap: () => Navigator.pop(context, page),
-              );
-            },
-          );
+    final notesTab = _annotationList(notes, '这个系列还没有笔记。');
     return Dialog(
       child: SizedBox(
         width: 520,
@@ -158,7 +163,7 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
                   tabs: [
                     Tab(text: '目录 ${chapters.length}'),
                     Tab(text: '笔记 ${notes.length}'),
-                    Tab(text: '页面 ${widget.document.pageCount}'),
+                    const Tab(text: '页面'),
                   ],
                 ),
                 Expanded(

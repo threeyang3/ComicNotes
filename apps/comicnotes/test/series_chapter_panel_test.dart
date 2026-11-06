@@ -2,11 +2,15 @@ import 'dart:typed_data';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/library/series_chapter_loader.dart';
+import 'package:comicnotes/features/library/series_chapter_panel.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -115,7 +119,16 @@ void main() {
       expect(inDialog('重试'), findsNothing);
       await tester.tap(find.byTooltip('关闭聚合目录'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextButton, '聚合目录'));
+      final aggregate = find.widgetWithText(TextButton, '聚合目录');
+      expect(
+        tester.getCenter(aggregate).dy,
+        closeTo(tester.getCenter(find.text('卷册与版本')).dy, 2),
+      );
+      expect(
+        tester.getCenter(aggregate).dy,
+        greaterThan(tester.getCenter(find.text('继续阅读')).dy),
+      );
+      await tester.tap(aggregate);
       await tester.pumpAndSettle();
       expect(requested, [first, second, third, second]);
       for (final number in [1, 2, 3]) {
@@ -130,6 +143,119 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  for (final dark in [false, true]) {
+    testWidgets('long volume menu stays compact and legible (dark=$dark)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1000, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const seriesId = SeriesId('chapter-series');
+      final series = Series(id: seriesId, title: '长篇系列');
+      final catalog = MemoryLibraryCatalog([
+        for (var number = 1; number <= 20; number++)
+          LibraryEntry(
+            series: series,
+            publication: Publication(
+              id: PublicationId('publication-$number'),
+              seriesId: seriesId,
+              number: number,
+              title: '第 $number 卷',
+            ),
+            document: Document(
+              id: DocumentId('volume-$number'),
+              format: DocumentFormat.cbz,
+              pageCount: 20,
+            ),
+          ),
+      ]);
+      final requested = <DocumentId>[];
+      final loader = SeriesChapterLoader(
+        catalog: catalog,
+        openDocument: (id) async {
+          requested.add(id);
+          return _DirectoryDocument(
+            id,
+            ComicChapter(title: '${id.value} 章节', pageIndex: 3),
+            () {},
+          );
+        },
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: dark ? CNTheme.dark() : CNTheme.light(),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showSeriesChapters(
+                  context,
+                  summary: catalog.seriesSummaries.single,
+                  initialVolume: catalog.entries.first,
+                  loader: loader,
+                ),
+                child: const Text('查看目录'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('查看目录'));
+      await tester.pumpAndSettle();
+      const first = DocumentId('volume-1');
+      const last = DocumentId('volume-20');
+      expect(requested, [first]);
+
+      final selector = find.byTooltip('选择目录卷册');
+      final anchor = tester.getRect(selector);
+      final dialog = tester.getRect(find.byType(Dialog));
+      await tester.tap(selector);
+      await tester.pumpAndSettle();
+      final firstOption = find.widgetWithText(CNCheckedMenuItem<int>, '第 1 卷');
+      final menu = find.ancestor(
+        of: firstOption,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Material && widget.type == MaterialType.card,
+        ),
+      );
+      final menuRect = tester.getRect(menu);
+      expect(anchor.width, lessThan(dialog.width / 2));
+      expect(menuRect.width, lessThan(dialog.width / 2));
+      expect(menuRect.height, lessThan(dialog.height / 2));
+      expect(menuRect.top, greaterThanOrEqualTo(anchor.bottom));
+      final foreground = tester
+          .widget<Text>(
+            find.descendant(of: firstOption, matching: find.text('第 1 卷')),
+          )
+          .style!
+          .color!
+          .computeLuminance();
+      final background = tester
+          .widget<Material>(menu)
+          .color!
+          .computeLuminance();
+      final contrast = (foreground + .05) / (background + .05);
+      expect(contrast < 1 ? 1 / contrast : contrast, greaterThan(4.5));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(firstOption, findsNothing);
+      expect(requested, [first]);
+
+      await tester.tap(selector);
+      await tester.pumpAndSettle();
+      final lastOption = find.widgetWithText(CNCheckedMenuItem<int>, '第 20 卷');
+      await tester.ensureVisible(lastOption);
+      await tester.pumpAndSettle();
+      await tester.tap(lastOption);
+      await tester.pumpAndSettle();
+      expect(requested, [first, last]);
+      expect(find.text('volume-20 章节'), findsOneWidget);
+      expect(find.text('第 4 页'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }
 
 class _DirectoryDocument extends ComicDocument implements ComicInfoDocument {

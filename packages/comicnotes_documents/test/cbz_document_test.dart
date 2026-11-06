@@ -323,6 +323,48 @@ void main() {
     expect(source.closed, isTrue);
   });
 
+  for (final withExtra in [false, true]) {
+    test(
+      withExtra
+          ? 'remote page uses the actual local extra length and reads its missing suffix'
+          : 'remote page reads the ZIP header and multiple payload blocks together',
+      () async {
+        const blockSize = 256 * 1024;
+        const name = '1.png';
+        // With no local extra, the payload ends two bytes before a block edge.
+        final page = Uint8List(2 * blockSize - 30 - name.length - 2);
+        for (var i = 0; i < page.length; i++) {
+          page[i] = i % 251;
+        }
+        final archive = Archive()
+          ..addFile(ArchiveFile.noCompress(name, page.length, page))
+          ..addFile(
+            ArchiveFile.noCompress(
+              'padding.bin',
+              4 * blockSize,
+              Uint8List(4 * blockSize),
+            ),
+          );
+        final bytes = ZipEncoder().encodeBytes(archive);
+        final upstream = _MemoryDataSource(
+          withExtra ? _withLocalExtra(bytes) : bytes,
+        );
+        final document = await CbzDocument.openSource(
+          CachedRandomAccessDataSource(upstream),
+          id: const DocumentId('remote-page'),
+        );
+        addTearDown(document.close);
+        upstream.ranges.clear();
+
+        expect(await document.readPage(0), page);
+        expect(upstream.ranges, [
+          (0, 2 * blockSize),
+          if (withExtra) (2 * blockSize, blockSize),
+        ]);
+      },
+    );
+  }
+
   test('reuses persisted page IDs and separates duplicate entries', () async {
     final random = Random(42);
     final pageBytes = List<int>.generate(
@@ -446,6 +488,38 @@ void main() {
   });
 }
 
+Uint8List _withLocalExtra(Uint8List bytes) {
+  // Two ordinary ZIP entries. Add an extra field only to the first local
+  // header and move the second entry and central directory offsets with it.
+  const extra = [0xfe, 0xca, 4, 0, 1, 2, 3, 4];
+  final original = ByteData.sublistView(bytes);
+  final payloadOffset = 30 + original.getUint16(26, Endian.little);
+  final result = Uint8List.fromList([
+    ...bytes.sublist(0, payloadOffset),
+    ...extra,
+    ...bytes.sublist(payloadOffset),
+  ]);
+  final data = ByteData.sublistView(result);
+  data.setUint16(28, extra.length, Endian.little);
+  final directoryPointer = result.length - 22 + 16;
+  final directory =
+      data.getUint32(directoryPointer, Endian.little) + extra.length;
+  data.setUint32(directoryPointer, directory, Endian.little);
+  final secondEntry =
+      directory +
+      46 +
+      data.getUint16(directory + 28, Endian.little) +
+      data.getUint16(directory + 30, Endian.little) +
+      data.getUint16(directory + 32, Endian.little);
+  final headerPointer = secondEntry + 42;
+  data.setUint32(
+    headerPointer,
+    data.getUint32(headerPointer, Endian.little) + extra.length,
+    Endian.little,
+  );
+  return result;
+}
+
 class _MemoryDataSource implements RandomAccessDataSource {
   _MemoryDataSource(this._bytes);
   final Uint8List _bytes;
@@ -458,6 +532,7 @@ class _MemoryDataSource implements RandomAccessDataSource {
   @override
   Future<int> length() async => _bytes.length;
   int bytesRead = 0;
+  final ranges = <(int, int)>[];
   @override
   Future<Uint8List> read(int offset, int length) async {
     if (closed) throw StateError('Source closed');
@@ -466,6 +541,7 @@ class _MemoryDataSource implements RandomAccessDataSource {
     }
     await Future<void>.delayed(Duration.zero);
     bytesRead += length;
+    ranges.add((offset, length));
     return Uint8List.sublistView(_bytes, offset, offset + length);
   }
 

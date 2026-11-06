@@ -70,6 +70,8 @@ class ComicReaderScreen extends StatefulWidget {
     this.onPageChanged,
     this.onProgressChanged,
     this.annotations = const [],
+    this.navigatorAnnotations,
+    this.onNavigateToAnnotation,
     this.onRegionCreated,
     this.createAnnotation,
     this.onSaveAnnotation,
@@ -117,6 +119,12 @@ class ComicReaderScreen extends StatefulWidget {
   /// the last page, including the first frame of normal reading.
   final void Function(int pageIndex, bool completed)? onProgressChanged;
   final List<Annotation> annotations;
+
+  /// Reads current bookmarks and notes across the series when navigation opens.
+  final List<ReaderNavigatorAnnotation> Function()? navigatorAnnotations;
+
+  /// Returns a page in this document, or null after handling a volume switch.
+  final Future<int?> Function(Annotation)? onNavigateToAnnotation;
   final Future<Annotation?> Function(
     int pageIndex,
     PageId pageId,
@@ -463,22 +471,58 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   }
 
   static const _navigatorTitle = '章节目录';
+  static const _annotationActionPrefix = 'annotation:';
 
   Future<void> _openNavigator() async {
+    final annotations =
+        widget.navigatorAnnotations?.call() ?? _currentNavigatorAnnotations();
     final target = CNNativeForms.available
-        ? await _nativeNavigator()
-        : await showDialog<int>(
+        ? await _nativeNavigator(annotations)
+        : await showDialog<Object>(
             context: context,
             builder: (_) => ReaderNavigator(
               document: widget.document,
               page: _page,
-              annotations: _annotations,
+              annotations: annotations,
             ),
           );
-    if (target != null && mounted) {
-      _setPage(target);
+    if (!mounted || _leavingReader || _volumeBusy) return;
+    final page = switch (target) {
+      final int page => page,
+      final Annotation annotation =>
+        widget.onNavigateToAnnotation != null
+            ? await widget.onNavigateToAnnotation!(annotation)
+            : annotations
+                  .where((item) => item.annotation.id == annotation.id)
+                  .firstOrNull
+                  ?.pageIndex,
+      _ => null,
+    };
+    if (mounted &&
+        !_leavingReader &&
+        !_volumeBusy &&
+        page != null &&
+        page >= 0 &&
+        page < widget.document.pageCount) {
+      _setPage(page);
       _focusNode.requestFocus();
     }
+  }
+
+  List<ReaderNavigatorAnnotation> _currentNavigatorAnnotations() {
+    final pages = {
+      for (var index = 0; index < widget.document.pageCount; index++)
+        widget.document.pageAt(index).id: index,
+    };
+    return [
+      for (final note in _annotations)
+        if (pages[note.pageId] case final page?)
+          ReaderNavigatorAnnotation(
+            annotation: note,
+            pageIndex: page,
+            volumeLabel: widget.subtitle ?? '',
+          ),
+    ]..sort((a, b) => a.pageIndex!.compareTo(b.pageIndex!));
   }
 
   void _shiftPair(int delta) {
@@ -668,14 +712,23 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     }
   }
 
-  Future<int?> _nativeNavigator() async {
+  Future<Object?> _nativeNavigator(
+    List<ReaderNavigatorAnnotation> annotations,
+  ) async {
     final chapters = widget.document.embeddedComicInfo?.chapters ?? const [];
-    final notes = [
-      for (final note in _annotations)
-        for (var page = 0; page < widget.document.pageCount; page++)
-          if (widget.document.pageAt(page).id == note.pageId)
-            (page: page, title: _noteTitle(note)),
-    ];
+    final notes = <Map<String, Object?>>[];
+    final bookmarks = <Map<String, Object?>>[];
+    for (final (index, item) in annotations.indexed) {
+      final list = item.annotation.kind == AnnotationKind.bookmark
+          ? bookmarks
+          : notes;
+      list.add({
+        'title': item.title,
+        'page': item.pageIndex,
+        'detail': item.detail,
+        'action': '$_annotationActionPrefix$index',
+      });
+    }
     final panel = CNNativePanel(
       title: _navigatorTitle,
       items: [
@@ -687,14 +740,22 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
             for (final chapter in chapters)
               {'title': chapter.title, 'page': chapter.pageIndex},
           ],
-          'notes': [
-            for (final note in notes) {'title': note.title, 'page': note.page},
-          ],
+          'notes': notes,
+          'bookmarks': bookmarks,
         },
       ],
       onAction: (_, _) async {},
     );
-    return int.tryParse(await panel.show() ?? '');
+    final result = await panel.show();
+    if (result == null) return null;
+    if (!result.startsWith(_annotationActionPrefix))
+      return int.tryParse(result);
+    final index = int.tryParse(
+      result.substring(_annotationActionPrefix.length),
+    );
+    return index != null && index >= 0 && index < annotations.length
+        ? annotations[index].annotation
+        : null;
   }
 
   Future<void> _nativePictureTools() async {
@@ -1038,6 +1099,22 @@ F  沉浸阅读    Esc  恢复工具栏
     });
   }
 
+  void _selectCaptureAction(_ReaderCapture action) {
+    if (!_canCapture) return;
+    switch (action) {
+      case _ReaderCapture.quick:
+        _toggleAnnotationSelection(quick: true);
+      case _ReaderCapture.region:
+        _toggleAnnotationSelection(quick: false);
+      case _ReaderCapture.page:
+        unawaited(_capture(_page, null, kind: AnnotationKind.pageNote));
+      case _ReaderCapture.bookmark:
+        unawaited(_capture(_page, null, kind: AnnotationKind.bookmark));
+      case _ReaderCapture.cancel:
+        setState(() => _annotationMode = false);
+    }
+  }
+
   Widget _annotationMenu(ButtonStyle? toolbarButton) {
     final iconSize = toolbarButton == null ? null : 14.0;
     final accent = _annotationMode ? CNPalette.of(context).accent : null;
@@ -1075,24 +1152,24 @@ F  沉浸阅读    Esc  恢复工具栏
                       (_quickCapture
                           ? _ReaderCapture.quick
                           : _ReaderCapture.region),
-              child: Text(action.label),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(action.label),
+                  if (action.shortcut case final shortcut?) ...[
+                    const SizedBox(width: 16),
+                    Text(
+                      shortcut,
+                      style: TextStyle(
+                        color: CNPalette.of(context).textSecondary,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
       ],
-      onSelected: (action) {
-        if (!_canCapture) return;
-        switch (action) {
-          case _ReaderCapture.quick:
-            _toggleAnnotationSelection(quick: true);
-          case _ReaderCapture.region:
-            _toggleAnnotationSelection(quick: false);
-          case _ReaderCapture.page:
-            unawaited(_capture(_page, null, kind: AnnotationKind.pageNote));
-          case _ReaderCapture.bookmark:
-            unawaited(_capture(_page, null, kind: AnnotationKind.bookmark));
-          case _ReaderCapture.cancel:
-            setState(() => _annotationMode = false);
-        }
-      },
+      onSelected: _selectCaptureAction,
     );
   }
 
@@ -1393,6 +1470,16 @@ F  沉浸阅读    Esc  恢复工具栏
         return;
       case LogicalKeyboardKey.keyF:
         if (!_volumeBusy) _setFocusMode(!_focusMode);
+        return;
+      case LogicalKeyboardKey.keyN:
+        if (widget.createAnnotation != null) {
+          _selectCaptureAction(_ReaderCapture.region);
+        }
+        return;
+      case LogicalKeyboardKey.keyP:
+        if (widget.createAnnotation != null) {
+          _selectCaptureAction(_ReaderCapture.page);
+        }
         return;
       case LogicalKeyboardKey.escape:
         if (_volumeBusy) {
@@ -1808,16 +1895,6 @@ F  沉浸阅读    Esc  恢复工具栏
       ),
     );
   }
-
-  static String _noteTitle(Annotation note) => note.title.trim().isNotEmpty
-      ? note.title
-      : note.body.isNotEmpty
-      ? note.body
-      : switch (note.kind) {
-          AnnotationKind.region => '画面收藏',
-          AnnotationKind.pageNote => '整页笔记',
-          AnnotationKind.bookmark => '页面书签',
-        };
 
   Widget _volumeEnd() {
     final nextTitle = widget.nextVolumeTitle;
@@ -2531,13 +2608,14 @@ enum _ReaderShareAction {
 
 enum _ReaderCapture {
   quick('收藏画面'),
-  region('画面笔记'),
-  page('整页笔记'),
+  region('画面笔记', shortcut: 'N'),
+  page('整页笔记', shortcut: 'P'),
   bookmark('页面书签'),
   cancel('退出批注模式');
 
-  const _ReaderCapture(this.label);
+  const _ReaderCapture(this.label, {this.shortcut});
   final String label;
+  final String? shortcut;
 }
 
 enum ReaderFit {

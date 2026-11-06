@@ -1,29 +1,24 @@
 // Local visual QA entrypoint; production main follows system brightness.
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 
-import 'package:comicnotes/app/app_dependencies.dart';
 import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:path/path.dart' as p;
 
-export 'package:comicnotes/app/comicnotes_app.dart';
+import '../integration_test/support/acceptance_workspace.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final dependencies = await openAppDependencies();
+  final workspace = await acceptanceWorkspace();
+  await CNNativeGlass.initialize();
+  await CNCompactWindowToolbar.initialize();
   runApp(
-    MediaQuery(
-      data: MediaQueryData.fromView(
-        WidgetsBinding.instance.platformDispatcher.views.first,
-      ).copyWith(platformBrightness: Brightness.light),
-      child: ComicNotesApp(
-        catalog: dependencies.catalog,
-        accounts: dependencies.accounts,
-        annotationStore: dependencies.annotationStore,
-        documentsDirectory: dependencies.documentsDirectory,
-        openDocument: (documentId) =>
-            dependencies.openDocument.execute(documentId),
-        sources: dependencies.sources,
-        offline: dependencies.offline,
-      ),
+    ComicNotesApp(
+      catalog: MemoryLibraryCatalog(),
+      appPreferences: AppPreferencesStore()..setTheme(ThemeMode.light),
+      documentsDirectory: p.join(workspace.path, 'documents'),
     ),
   );
 }

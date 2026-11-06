@@ -11,6 +11,7 @@ void main() {
     'verified credentials restore, and personal collection stays in session',
     () async {
       var collectionRequests = 0;
+      var collectedOnBangumi = false;
       final api = await _serve((request) {
         expect(request.method, 'GET');
         expect(
@@ -36,6 +37,8 @@ void main() {
             });
           case '/v0/users/reader/collections/102':
             _reply(request, {'subject_id': 102, 'type': 1});
+          case '/v0/users/reader/collections/103' when collectedOnBangumi:
+            _reply(request, {'subject_id': 103, 'type': 3});
           default:
             request.response.statusCode = HttpStatus.notFound;
         }
@@ -65,6 +68,8 @@ void main() {
       expect(wish.volumes, isNull);
       expect(wish.chapters, isNull);
       expect(await account.collection(103), isNull);
+      collectedOnBangumi = true;
+      expect((await account.collection(103))?.statusLabel, '在读');
 
       final reopened = BangumiAccount(credentials: credentials, apiBase: api);
       addTearDown(reopened.dispose);

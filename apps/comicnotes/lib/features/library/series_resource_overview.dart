@@ -94,7 +94,7 @@ class SeriesResourceEdition {
       }
       registered.add(number);
       if (hasLocalCopy) local.add(number);
-      if (entry.progress?.completed == true) completed.add(number);
+      if (entry.isRead) completed.add(number);
     }
     final registeredVolumes = registered.toList()..sort();
     return SeriesResourceEdition._(
@@ -137,8 +137,7 @@ class SeriesResourceEdition {
 
   int get fileCount => entries.length;
   int get localFileCount => availableLocalDocuments.length;
-  int get completedFileCount =>
-      entries.where((entry) => entry.progress?.completed == true).length;
+  int get completedFileCount => entries.where((entry) => entry.isRead).length;
 }
 
 bool _isMoreRecent(LibraryEntry candidate, LibraryEntry? previous) {

@@ -32,9 +32,14 @@ class ReplicaUsage {
 
 class LeasedDocument
     implements ComicDocument, ComicPresentation, ComicInfoDocument {
-  LeasedDocument(this.inner, this.release);
+  LeasedDocument(this.inner, this.release, {DocumentReplicaKind? replicaKind})
+    : replicaKind =
+          replicaKind ?? (inner is LeasedDocument ? inner.replicaKind : null);
   final ComicDocument inner;
   final void Function() release;
+
+  /// The replica that actually opened, including after a fallback.
+  final DocumentReplicaKind? replicaKind;
   Future<void>? _closing;
   @override
   ComicInfo? get embeddedComicInfo => inner.embeddedComicInfo;
