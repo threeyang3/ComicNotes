@@ -10,6 +10,7 @@ import 'cloud_accounts.dart';
 const _builtInClientId = String.fromEnvironment(
   'COMICNOTES_ONEDRIVE_CLIENT_ID',
 );
+final _quarkPin = RegExp(r'^[0-9]{6}$');
 
 class CloudAccountDraft {
   CloudAccountDraft(this.kind);
@@ -20,31 +21,51 @@ class CloudAccountDraft {
   String username = '';
   String clientId = _builtInClientId;
   bool _editing = false;
+  bool _updatingLocalQuark = false;
+  String? _inputError;
   bool useQuarkCookie = false;
 
   bool get microsoft => kind == CloudSourceKind.oneDrive;
   bool get custom => kind == CloudSourceKind.webDav;
   bool get quark => kind == CloudSourceKind.quark;
   bool get webDav => !microsoft && !quark;
+  bool get _showsQuarkPin =>
+      quark && (reconnect == null || _updatingLocalQuark);
+  String get _quarkPinLabel =>
+      _updatingLocalQuark ? '6 位数字连接密码' : '6 位数字连接密码（选填）';
 
   void toggleQuarkCookie() {
-    if (quark) useQuarkCookie = !useQuarkCookie;
+    if (!quark) return;
+    useQuarkCookie = !useQuarkCookie;
+    _inputError = null;
   }
 
-  String get title =>
-      reconnect != null ? '重新连接 ${kind.label}' : '连接 ${kind.label}';
-  String get submitLabel => quark && !useQuarkCookie ? '同意并打开夸克登录页' : title;
+  String get title => _updatingLocalQuark
+      ? '更新夸克会话'
+      : reconnect != null
+      ? '重新连接 ${kind.label}'
+      : '连接 ${kind.label}';
+  String get submitLabel => !quark
+      ? title
+      : useQuarkCookie
+      ? '确认账号一致并连接'
+      : _updatingLocalQuark
+      ? '同意并登录同一夸克账号'
+      : '同意并打开夸克登录页';
   String get userLabel => custom ? '用户名' : '坚果云邮箱';
   String get passwordLabel => custom ? '密码' : '应用密码';
-  String get _quarkBindingHelp =>
-      reconnect == null ? '缺少账号标识时会添加为本机来源，会话失效后需添加新来源。' : '只有核验为原账号才能恢复连接。';
+  String get _quarkBindingHelp => _updatingLocalQuark
+      ? '请确认登录同一个夸克账号，并输入这条来源的连接密码。旧来源尚未设置密码时，可在原设备设置。漫笺会核对夸克返回的昵称。'
+      : reconnect != null
+      ? '只有核验为原账号才能恢复连接。'
+      : '如果夸克未返回稳定账号标识，可用同一夸克昵称和连接密码恢复已有来源，包括从坚果云同步的来源。未设置连接密码时，重新登录会添加新来源。';
   String get help => switch (kind) {
     CloudSourceKind.nutstore => '在坚果云网页「账户信息 → 安全选项 → 第三方应用管理」生成应用密码。使用注册邮箱登录。',
     CloudSourceKind.webDav => '填写服务提供的 HTTPS 目录地址。漫笺只读取此目录及其子目录。',
     CloudSourceKind.quark =>
       useQuarkCookie
-          ? '从夸克网页的请求标头复制 Cookie，只粘贴到此处。核验通过后，登录信息保存在本机钥匙串。$_quarkBindingHelp'
-          : '同意后，在漫笺内登录夸克。漫笺会核验登录会话，只读访问网盘，登录信息保存在本机钥匙串。$_quarkBindingHelp',
+          ? '从夸克网页的请求标头复制 Cookie，只粘贴到此处。请确认 Cookie 来自你要连接的账号。核验通过后，登录信息保存在本机钥匙串。$_quarkBindingHelp'
+          : '在漫笺内登录夸克。漫笺会核验登录会话，只读访问网盘，登录信息保存在本机钥匙串。$_quarkBindingHelp',
     CloudSourceKind.oneDrive =>
       _builtInClientId.isEmpty
           ? '使用在 Microsoft Entra 注册的应用 Client ID。应用需支持个人 Microsoft 账号，并启用公共客户端流；授权只读取 OneDrive 文件。'
@@ -52,8 +73,9 @@ class CloudAccountDraft {
   };
 
   void edit(SourceAccount? row) {
-    if (row != null && !canReconnect(row)) return;
     _editing = true;
+    _updatingLocalQuark = row != null && isLocalQuarkSource(row);
+    _inputError = null;
     reconnect = row?.id;
     name = row?.displayName ?? '';
     address = custom ? row?.authProfileId ?? '' : '';
@@ -76,6 +98,16 @@ class CloudAccountDraft {
   ) async {
     if (accounts.busy) return;
     _editing = true;
+    _inputError = null;
+    final enteredPin = _showsQuarkPin
+        ? (fields['pin'] as String?)?.trim()
+        : null;
+    final pin = enteredPin == null || enteredPin.isEmpty ? null : enteredPin;
+    if ((_updatingLocalQuark && pin == null) ||
+        (pin != null && !_quarkPin.hasMatch(pin))) {
+      _inputError = '请输入 6 位数字连接密码。';
+      return;
+    }
     name = fields['name'] as String? ?? name;
     address = fields['address'] as String? ?? address;
     username = fields['username'] as String? ?? username;
@@ -89,6 +121,8 @@ class CloudAccountDraft {
       CloudSourceKind.quark => await accounts.connectQuark(
         cookie: useQuarkCookie ? fields['password'] as String? ?? '' : null,
         reconnect: reconnect,
+        pin: pin,
+        confirmLocalAccount: pin != null,
       ),
       _ => await accounts.connectWebDav(
         kind: kind,
@@ -107,17 +141,23 @@ class CloudAccountDraft {
       : microsoft
       ? 'Microsoft 账号'
       : isLocalQuarkSource(row)
-      ? '夸克网盘 · 本机来源'
+      ? '夸克网盘 · 昵称匹配'
       : quark
       ? '夸克网盘'
       : row.accountId;
 
   bool canDisconnect(SourceAccount row) =>
       row.lifecycle != SourceLifecycle.disconnected;
-  bool canReconnect(SourceAccount row) => !isLocalQuarkSource(row);
+  String reconnectLabel(SourceAccount row) =>
+      quark && row.lifecycle == SourceLifecycle.disconnected
+      ? '在此设备授权'
+      : isLocalQuarkSource(row)
+      ? '更新会话'
+      : '重新连接';
 
   List<Map<String, Object?>> nativeItems(CloudAccounts model) {
     final rows = model.rows(kind).toList();
+    final status = _inputError ?? model.status;
     final challenge = model.challenge;
     final active = challenge?.expiresAt.isAfter(DateTime.now()) ?? false;
     Map<String, Object?> button(
@@ -149,11 +189,13 @@ class CloudAccountDraft {
       'value': value,
       'placeholder': placeholder,
       'enabled': enabled,
-      'draftKey': '${kind.id}:${reconnect?.value ?? 'new'}',
+      'draftKey':
+          '${kind.id}:${reconnect?.value ?? 'new'}'
+          '${quark && useQuarkCookie ? ':cookie' : ''}',
     };
     if (!_showingForm(model, rows)) {
       return [
-        if (model.status case final status?) {'label': status},
+        if (status != null) {'label': status},
         for (final row in rows) ...[
           {
             'type': 'account',
@@ -165,8 +207,11 @@ class CloudAccountDraft {
             'status': model.rowStatus(row),
           },
           actions([
-            if (canReconnect(row))
-              button('edit:${row.id.value}', '重新连接', enabled: !model.busy),
+            button(
+              'edit:${row.id.value}',
+              reconnectLabel(row),
+              enabled: !model.busy,
+            ),
             if (model.needsKeychainAccess(row))
               button(
                 'keychain:${row.id.value}',
@@ -186,7 +231,7 @@ class CloudAccountDraft {
     }
     return [
       {'type': 'heading', 'label': title},
-      if (model.status case final status?) {'label': status},
+      if (status != null) {'label': status},
       if (challenge != null) ...[
         {'type': 'heading', 'label': '授权码：${challenge.userCode}'},
         {'label': active ? '先复制授权码，再打开 Microsoft 登录页。' : '授权码已过期，请重新连接。'},
@@ -222,6 +267,7 @@ class CloudAccountDraft {
         ],
         if (quark && useQuarkCookie)
           field('password', 'Cookie', '', secure: true),
+        if (_showsQuarkPin) field('pin', _quarkPinLabel, '', secure: true),
         actions([
           button('submit', submitLabel, submitFields: true),
           if (quark)
@@ -247,7 +293,14 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
   late final _draft = CloudAccountDraft(widget.kind);
   final _formKey = GlobalKey<FormState>();
   final _fields = {
-    for (final id in ['name', 'address', 'username', 'clientId', 'password'])
+    for (final id in [
+      'name',
+      'address',
+      'username',
+      'clientId',
+      'password',
+      'pin',
+    ])
       id: TextEditingController(text: id == 'clientId' ? _builtInClientId : ''),
   };
   String? _copiedCode;
@@ -286,13 +339,18 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
     _fields['address']!.text = _draft.address;
     _fields['username']!.text = _draft.username;
     _fields['clientId']!.text = _draft.clientId;
+    _clearSecrets();
+  }
+
+  void _clearSecrets() {
     _fields['password']!.clear();
+    _fields['pin']!.clear();
   }
 
   Future<void> _submit() async {
     if (_formKey.currentState?.validate() != true) return;
     final fields = _fields.map((key, value) => MapEntry(key, value.text));
-    _fields['password']!.clear();
+    _clearSecrets();
     await _draft.submit(widget.model, fields);
     if (mounted) setState(() {});
   }
@@ -304,6 +362,7 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
     bool required = true,
     bool readOnly = false,
     bool secret = false,
+    TextInputType? keyboardType,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: TextFormField(
@@ -312,6 +371,7 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
       enabled: !widget.model.busy,
       readOnly: readOnly,
       obscureText: secret,
+      keyboardType: keyboardType,
       autocorrect: !secret,
       enableSuggestions: !secret,
       validator: required
@@ -326,6 +386,7 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
   Widget build(BuildContext context) {
     final model = widget.model;
     final rows = model.rows(widget.kind).toList();
+    final status = _draft._inputError ?? model.status;
     final showingForm = _draft._showingForm(model, rows);
     final challenge = model.challenge;
     final active = challenge?.expiresAt.isAfter(DateTime.now()) ?? false;
@@ -338,7 +399,7 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
           Text(_draft.title, style: theme.textTheme.titleMedium),
           const SizedBox(height: 8),
         ],
-        if (model.status case final status?)
+        if (status != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Semantics(liveRegion: true, child: Text(status)),
@@ -366,11 +427,10 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                       Wrap(
                         spacing: 8,
                         children: [
-                          if (_draft.canReconnect(row))
-                            TextButton(
-                              onPressed: model.busy ? null : () => _edit(row),
-                              child: const Text('重新连接'),
-                            ),
+                          TextButton(
+                            onPressed: model.busy ? null : () => _edit(row),
+                            child: Text(_draft.reconnectLabel(row)),
+                          ),
                           if (model.needsKeychainAccess(row))
                             TextButton(
                               onPressed: model.busy
@@ -505,6 +565,14 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                   ],
                   if (_draft.quark && _draft.useQuarkCookie)
                     _field('password', 'Cookie', secret: true),
+                  if (_draft._showsQuarkPin)
+                    _field(
+                      'pin',
+                      _draft._quarkPinLabel,
+                      required: false,
+                      secret: true,
+                      keyboardType: TextInputType.number,
+                    ),
                   Wrap(
                     spacing: 8,
                     children: [
@@ -515,7 +583,7 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                       if (_draft.quark)
                         TextButton(
                           onPressed: () => setState(() {
-                            _fields['password']!.clear();
+                            _clearSecrets();
                             _draft.toggleQuarkCookie();
                           }),
                           child: Text(

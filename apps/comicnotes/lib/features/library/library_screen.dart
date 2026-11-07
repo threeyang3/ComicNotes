@@ -1781,12 +1781,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
       !_canRelocateMissingRemote(entry);
 
   Future<void> _showFileLocations(LibraryEntry entry) async {
+    final catalog = _catalog;
+    final sources = widget.sources;
+    final navigation = _navigation;
+    bool isCurrent() => mounted && navigation == _navigation;
+    final recoveryChoices = catalog is SqliteLibraryCatalog && sources != null
+        ? localQuarkVolumeRecoveryChoices(entry, catalog, sources)
+        : const <BrowseSourceInfo>[];
     final selected = await showLibraryFileLocations(
       context,
       entry,
       availability: _fileAvailability(entry),
+      canRecoverQuark: recoveryChoices.isNotEmpty,
       canSelectFile:
-          _catalog is SqliteLibraryCatalog &&
+          catalog is SqliteLibraryCatalog &&
           widget.documentsDirectory != null &&
           canSyncReadingProgress((
             format: entry.document.format.name,
@@ -1794,7 +1802,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
             pageCount: entry.document.pageCount,
           )),
     );
-    if (selected && mounted) await _importCbz(reattachTo: entry.document.id);
+    if (!mounted || !isCurrent()) return;
+    if (selected == LibraryFileLocationAction.selectLocal) {
+      await _importCbz(reattachTo: entry.document.id);
+    } else if (selected == LibraryFileLocationAction.recoverQuark &&
+        catalog is SqliteLibraryCatalog &&
+        sources != null) {
+      final recovered = await offerLocalQuarkVolumeRecovery(
+        context,
+        entry: entry,
+        catalog: catalog,
+        sources: sources,
+        choices: recoveryChoices,
+        isCurrent: isCurrent,
+      );
+      if (recovered && isCurrent()) _showMessage('已恢复此卷，可以继续阅读。');
+    }
   }
 
   bool _canRelocateMissingRemote(LibraryEntry entry) =>
@@ -1935,6 +1958,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
         final catalog = _catalog;
         final sources = widget.sources;
         if (catalog is! SqliteLibraryCatalog || sources == null) return null;
+        if (error is SourceException &&
+            error.kind == SourceErrorKind.unauthorized) {
+          final choices = localQuarkVolumeRecoveryChoices(
+            entry,
+            catalog,
+            sources,
+            afterUnauthorized: true,
+          );
+          if (choices.isNotEmpty) {
+            return offerLocalQuarkVolumeRecovery(
+              context,
+              entry: entry,
+              catalog: catalog,
+              sources: sources,
+              choices: choices,
+              isCurrent: () => mounted && navigation == _navigation,
+            );
+          }
+        }
         final store = sources.discovery?.store;
         final replica = entry.replica;
         final runtime =

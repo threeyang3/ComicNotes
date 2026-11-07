@@ -35,52 +35,60 @@ LibraryFileAvailability libraryFileAvailability(
 bool hasUnavailableLibraryFile(LibraryEntry entry) =>
     libraryFileAvailability(entry) != LibraryFileAvailability.readable;
 
-Future<bool> showLibraryFileLocations(
+enum LibraryFileLocationAction { selectLocal, recoverQuark }
+
+Future<LibraryFileLocationAction?> showLibraryFileLocations(
   BuildContext context,
   LibraryEntry entry, {
   LibraryFileAvailability? availability,
   bool canSelectFile = false,
-}) async =>
-    await showDialog<bool>(
-      context: context,
-      builder: (context) => CNDialog(
-        title: Text(volumeDisplayName(entry, includeSeries: true)),
-        content: SizedBox(
-          width: 480,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                availability == LibraryFileAvailability.disconnected
-                    ? '来源账号未连接，此 Mac 暂无可读文件。'
-                    : entry.isSyncedOnly
-                    ? '书库记录已同步，此 Mac 暂无可读文件。'
-                    : '此 Mac 暂无可读文件。',
+  bool canRecoverQuark = false,
+}) => showDialog<LibraryFileLocationAction>(
+  context: context,
+  builder: (context) => CNDialog(
+    title: Text(volumeDisplayName(entry, includeSeries: true)),
+    content: SizedBox(
+      width: 480,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            availability == LibraryFileAvailability.disconnected
+                ? '来源账号未连接，此 Mac 暂无可读文件。'
+                : entry.isSyncedOnly
+                ? '书库记录已同步，此 Mac 暂无可读文件。'
+                : '此 Mac 暂无可读文件。',
+          ),
+          if (entry.originLocations.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Text('原始位置', style: Theme.of(context).textTheme.titleSmall),
+            for (final location in entry.originLocations)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: SelectableText(location),
               ),
-              if (entry.originLocations.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                Text('原始位置', style: Theme.of(context).textTheme.titleSmall),
-                for (final location in entry.originLocations)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: SelectableText(location),
-                  ),
-              ],
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('完成'),
-          ),
-          if (canSelectFile)
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('选择原文件…'),
-            ),
+          ],
         ],
       ),
-    ) ??
-    false;
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('完成'),
+      ),
+      if (canSelectFile)
+        FilledButton(
+          onPressed: () =>
+              Navigator.pop(context, LibraryFileLocationAction.selectLocal),
+          child: const Text('选择原文件…'),
+        ),
+      if (canRecoverQuark)
+        TextButton(
+          onPressed: () =>
+              Navigator.pop(context, LibraryFileLocationAction.recoverQuark),
+          child: const Text('从夸克恢复此卷…'),
+        ),
+    ],
+  ),
+);

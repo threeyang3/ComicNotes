@@ -3,12 +3,18 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:comicnotes/app/account_controller.dart';
 import 'package:comicnotes/features/accounts/cloud_accounts.dart';
+import 'package:comicnotes/features/sync/quark_source_sync_configs.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+import 'remote_fixture.dart';
 
 class Records implements SourceAccountStore {
   final rows = <SourceId, SourceAccount>{};
@@ -107,6 +113,16 @@ class QrExchange extends Exchange {
 }
 
 class _QuarkLoginTransport implements QuarkTransport {
+  _QuarkLoginTransport({this.files = const {}, this.onRequest});
+
+  final Map<String, Uint8List> files;
+  final void Function(Uri)? onRequest;
+  static const accountA = 'verified-fixture-account';
+  static const accountB = 'other-fixture-account';
+  static const localBook = 'local-fixture-book';
+  static const fid = 'same-opaque-FID';
+  static const _cdn = 'dl-pc-zb-cf.pds.quark.cn';
+
   @override
   Future<QuarkResponse> send(
     String method,
@@ -115,18 +131,71 @@ class _QuarkLoginTransport implements QuarkTransport {
     String? body,
     required CancellationToken cancellation,
   }) async {
+    cancellation.throwIfCancelled();
+    onRequest?.call(uri);
+    if (uri.host == _cdn) {
+      final bytes = files[uri.pathSegments.single]!;
+      expect(headers['Cookie'], isNull);
+      final range = RegExp(
+        r'^bytes=(\d+)-(\d+)$',
+      ).firstMatch(headers['Range']!)!;
+      final start = int.parse(range[1]!);
+      final end = int.parse(range[2]!);
+      return QuarkResponse(
+        statusCode: 206,
+        headers: {
+          'content-range': ['bytes $start-$end/${bytes.length}'],
+        },
+        body: Stream.value(Uint8List.sublistView(bytes, start, end + 1)),
+      );
+    }
+
     final cookie = headers['Cookie'];
+    final account = switch (cookie) {
+      'session=verified' ||
+      'session=verified-rotated' ||
+      'session=verified-fresh' => accountA,
+      'session=verified-other' => accountB,
+      _ => null,
+    };
+    final bookKey = switch (cookie) {
+      'session=local-legacy' ||
+      'session=local-enrolled' ||
+      'session=local-rotated' => localBook,
+      _ => account,
+    };
+    final book = files[bookKey];
+    final item = {
+      'fid': fid,
+      'file': true,
+      'dir': false,
+      'file_name': '同名漫画.cbz',
+      'pdir_fid': '0',
+      'updated_at': 1794096000000,
+      if (book != null) 'size': book.length,
+    };
     final Object data = switch (uri.path) {
       '/account/info' => {
         'success': true,
         'data': {
-          'nickname': '同名读者',
-          if (cookie == 'session=verified') 'uid': 'verified-fixture-account',
+          'nickname': cookie == 'session=local-other-name' ? '另一个读者' : '同名读者',
+          'uid': ?account,
         },
       },
       '/1/clouddrive/file/sort' => {
         'code': 0,
-        'data': {'list': []},
+        'data': {
+          'list': [if (book != null) item],
+        },
+      },
+      '/1/clouddrive/file/info'
+          when book != null && uri.queryParameters['fid'] == fid =>
+        {'code': 0, 'data': item},
+      '/1/clouddrive/file/download' when book != null => {
+        'code': 0,
+        'data': [
+          {...item, 'download_url': 'https://$_cdn/$bookKey'},
+        ],
       },
       _ => throw StateError('Unexpected Quark request'),
     };
@@ -204,6 +273,546 @@ void main() {
         isTrue,
       );
       expect(records.all(), hasLength(3));
+    },
+    skip: !quarkExperimentEnabled ? 'Requires MANJIAN_QUARK_EXPERIMENT' : false,
+  );
+
+  test(
+    'Quark local nickname and PIN can explicitly reconnect the existing library source',
+    () async {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final records = SqliteSourceAccountStore(db);
+      final catalog = SqliteLibraryCatalog(db);
+      final store = SqliteDocumentStore(db);
+      final credentials = Credentials();
+      final registry = SourceRegistry();
+      final files = {_QuarkLoginTransport.localBook: remoteArchive(count: 2)};
+      final accounts = SourceAccounts(
+        records: records,
+        credentials: credentials,
+        registry: registry,
+        factory: (record, bundle, session, _, _) {
+          final api = QuarkApi(
+            session: QuarkSession.restore(bundle.accessToken),
+            requireVerifiedSession: true,
+            transport: _QuarkLoginTransport(files: files),
+          );
+          return AccountRuntime(
+            QuarkStorageSource(
+              id: record.id,
+              displayName: record.displayName,
+              api: api,
+              session: session,
+            ),
+            api.close,
+          );
+        },
+      );
+      const pin = '012345';
+      const otherPin = '654321';
+      final loginRequests = <Uri>[];
+      final cloud = CloudAccounts(
+        accounts,
+        quarkTransport: () =>
+            _QuarkLoginTransport(files: files, onRequest: loginRequests.add),
+      );
+      addTearDown(cloud.dispose);
+      addTearDown(() async {
+        for (final row in records.all()) {
+          await accounts.disconnect(row.id);
+        }
+      });
+
+      expect(await cloud.connectQuark(cookie: 'session=local-legacy'), isTrue);
+      final legacy = records.all().single;
+      expect(isLocalQuarkSource(legacy), isTrue);
+      expect(legacy.quarkLoginKey, isNull);
+      expect(legacy.quarkPinVerifier, isNull);
+      final binding = SourceBinding(registry, registry.require(legacy.id));
+      final token = CancellationController().token;
+      final entries = await const BrowseDirectory().execute(
+        binding,
+        QuarkLocator.root,
+        cancellation: token,
+      );
+      final original =
+          (await AddRemotePublication(
+                catalog: catalog,
+                validateFirstPage: checkImage,
+              ).execute(
+                binding: binding,
+                entry: entries.single,
+                title: '同名漫画',
+                newSeriesTitle: '本机夸克',
+                cancellation: token,
+              ))
+              .entry;
+      final id = original.document.id;
+      final page = catalog.pagesForDocument(id)[1];
+      catalog.updateProgress(
+        DocumentProgress(
+          documentId: id,
+          pageId: page.id,
+          pageIndex: 1,
+          updatedAt: DateTime.utc(2026, 11, 8),
+        ),
+      );
+      await cloud.disconnect(legacy.id);
+      expect(registry.contains(legacy.id), isFalse);
+      expect(credentials.data, isEmpty);
+
+      expect(
+        await cloud.connectQuark(
+          cookie: 'session=local-enrolled',
+          reconnect: legacy.id,
+          pin: pin,
+        ),
+        isFalse,
+      );
+      expect(records.all().single.quarkPinVerifier, isNull);
+      expect(credentials.data, isEmpty);
+      expect(
+        await cloud.connectQuark(
+          cookie: 'session=local-enrolled',
+          reconnect: legacy.id,
+          pin: pin,
+          confirmLocalAccount: true,
+        ),
+        isTrue,
+      );
+      final enrolled = records.all().single;
+      expect(enrolled.id, legacy.id);
+      expect(enrolled.accountId, legacy.accountId);
+      expect(enrolled.credentialRef, legacy.credentialRef);
+      expect(enrolled.quarkLoginKey, isNull);
+      expect(isPortableQuarkPinVerifier(enrolled.quarkPinVerifier), isTrue);
+      final enrolledCredential = credentials.data[legacy.credentialRef]!;
+      expect(enrolledCredential.accessToken, contains('local-enrolled'));
+      expect(enrolledCredential.accessToken, isNot(contains(pin)));
+      final enrolledRuntime = registry.require(legacy.id);
+
+      expect(
+        await cloud.connectQuark(cookie: 'session=local-rotated', pin: pin),
+        isFalse,
+      );
+      for (final (cookie, rejectedPin) in [
+        ('session=local-rotated', otherPin),
+        ('session=local-other-name', pin),
+      ]) {
+        expect(
+          await cloud.connectQuark(
+            cookie: cookie,
+            reconnect: legacy.id,
+            pin: rejectedPin,
+            confirmLocalAccount: true,
+          ),
+          isFalse,
+        );
+      }
+      expect(records.all().single.generation, enrolled.generation);
+      expect(credentials.data[legacy.credentialRef], same(enrolledCredential));
+      expect(registry.require(legacy.id), same(enrolledRuntime));
+
+      expect(
+        await cloud.connectQuark(
+          cookie: 'session=local-rotated',
+          pin: pin,
+          confirmLocalAccount: true,
+        ),
+        isTrue,
+      );
+      expect(records.all().single.id, legacy.id);
+      expect(records.all().single.quarkPinVerifier, enrolled.quarkPinVerifier);
+      final rotated = credentials.data[legacy.credentialRef]!;
+      expect(rotated.accessToken, contains('local-rotated'));
+      expect(registry.require(legacy.id), isNot(same(enrolledRuntime)));
+
+      for (final (cookie, separatePin) in [
+        ('session=local-same-name', otherPin),
+        ('session=local-other-name', pin),
+      ]) {
+        expect(
+          await cloud.connectQuark(
+            cookie: cookie,
+            pin: separatePin,
+            confirmLocalAccount: true,
+          ),
+          isTrue,
+        );
+      }
+      final verifiers = records
+          .all()
+          .map((row) => row.quarkPinVerifier)
+          .toSet();
+      expect(verifiers, hasLength(3));
+      expect(verifiers.map(isPortableQuarkPinVerifier), everyElement(isTrue));
+      expect(
+        records.all().map((row) => row.quarkLoginKey),
+        everyElement(isNull),
+      );
+      expect(records.all().map((row) => row.id).toSet(), hasLength(3));
+      expect(credentials.data[legacy.credentialRef], same(rotated));
+      expect(
+        loginRequests.map((uri) => uri.path),
+        everyElement(isIn(['/account/info', '/1/clouddrive/file/sort'])),
+      );
+      for (final uri in loginRequests.where(
+        (uri) => uri.path.endsWith('/sort'),
+      )) {
+        expect(uri.queryParameters['pdir_fid'], '0');
+        expect(uri.queryParameters['_size'], '1');
+      }
+
+      final reopened = await OpenDocumentUseCase(
+        documents: store,
+        replicas: store,
+        pageMaps: catalog,
+        sources: registry,
+      ).execute(id);
+      try {
+        expect(reopened.documentPages[1].id, page.id);
+        await checkImage(await reopened.readPage(1));
+      } finally {
+        await reopened.close();
+      }
+      final retained = catalog.browseDocument(id)!;
+      expect(retained.replica!.id, original.replica!.id);
+      expect(retained.replica!.sourceId, legacy.id);
+      expect(retained.progress!.pageId, page.id);
+      expect(retained.progress!.pageIndex, 1);
+      expect(catalog.entries, hasLength(1));
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+    skip: !quarkExperimentEnabled ? 'Requires MANJIAN_QUARK_EXPERIMENT' : false,
+  );
+
+  test(
+    'Quark legacy PIN migrates on the original device and reauthorizes on another',
+    () async {
+      ({
+        CloudAccounts cloud,
+        Credentials credentials,
+        Records records,
+        SourceRegistry registry,
+      })
+      device(Future<String> Function(String, String) legacyKey) {
+        final records = Records();
+        final credentials = Credentials();
+        final registry = SourceRegistry();
+        final accounts = SourceAccounts(
+          records: records,
+          credentials: credentials,
+          registry: registry,
+          factory: CloudAccounts.runtime,
+        );
+        final cloud = CloudAccounts(
+          accounts,
+          quarkLoginKey: legacyKey,
+          quarkTransport: _QuarkLoginTransport.new,
+        );
+        addTearDown(cloud.dispose);
+        addTearDown(() async {
+          for (final row in records.all()) {
+            await accounts.disconnect(row.id);
+          }
+        });
+        return (
+          cloud: cloud,
+          credentials: credentials,
+          records: records,
+          registry: registry,
+        );
+      }
+
+      const pin = '246801';
+      const wrongPin = '135790';
+      final legacyKey = 'a' * 64;
+      final original = device((nickname, enteredPin) async {
+        expect(nickname, '同名读者');
+        return enteredPin == pin ? legacyKey : 'b' * 64;
+      });
+      final receiving = device((_, _) async {
+        fail('The new device must never attempt to read the old HMAC key');
+      });
+      final time = DateTime.utc(2026, 11, 8);
+      final old = SourceAccount(
+        id: const SourceId('original-device-source'),
+        provider: 'quark',
+        accountId: 'local:${generateUuidV4()}',
+        authProfileId: quarkLocalAuthProfileId,
+        displayName: '同名读者',
+        credentialRef: 'comicnotes/quark/original-credential',
+        createdAt: time,
+        updatedAt: time,
+        lifecycle: SourceLifecycle.disconnected,
+        quarkLoginKey: legacyKey,
+        quarkPinVerifier: quarkLegacyPinVerifier,
+      );
+      original.records.save(old);
+      expect(
+        mergeQuarkSourceSyncConfigs(
+          receiving.records,
+          exportQuarkSourceSyncConfigs(original.records),
+        ),
+        1,
+      );
+      final placeholder = receiving.records.all().single;
+      expect(placeholder.id, isNot(old.id));
+      expect(placeholder.quarkPinVerifier, quarkLegacyPinVerifier);
+      expect(receiving.cloud.rowStatus(placeholder), '等待原设备更新连接密码并同步');
+      expect(
+        await receiving.cloud.connectQuark(
+          cookie: 'session=receiver-fixture',
+          reconnect: placeholder.id,
+          pin: pin,
+          confirmLocalAccount: true,
+        ),
+        isFalse,
+      );
+      expect(receiving.credentials.data, isEmpty);
+
+      expect(
+        await original.cloud.connectQuark(
+          cookie: 'session=origin-fixture',
+          reconnect: old.id,
+          pin: wrongPin,
+          confirmLocalAccount: true,
+        ),
+        isFalse,
+      );
+      expect(original.credentials.data, isEmpty);
+      expect(
+        original.records.all().single.quarkPinVerifier,
+        quarkLegacyPinVerifier,
+      );
+      expect(
+        await original.cloud.connectQuark(
+          cookie: 'session=origin-fixture',
+          reconnect: old.id,
+          pin: pin,
+          confirmLocalAccount: true,
+        ),
+        isTrue,
+      );
+      final migrated = original.records.all().single;
+      expect(migrated.id, old.id);
+      expect(migrated.quarkLoginKey, legacyKey);
+      expect(isPortableQuarkPinVerifier(migrated.quarkPinVerifier), isTrue);
+      expect(
+        mergeQuarkSourceSyncConfigs(
+          receiving.records,
+          exportQuarkSourceSyncConfigs(original.records),
+        ),
+        1,
+      );
+      final portable = receiving.records.all().single;
+      expect(portable.id, placeholder.id);
+      expect(portable.quarkPinVerifier, migrated.quarkPinVerifier);
+      expect(portable.quarkLoginKey, isNull);
+      expect(receiving.cloud.rowStatus(portable), '未授权此设备');
+      expect(receiving.registry.contains(placeholder.id), isFalse);
+      expect(receiving.credentials.data, isEmpty);
+
+      expect(
+        await receiving.cloud.connectQuark(
+          cookie: 'session=receiver-fixture',
+          reconnect: placeholder.id,
+          pin: wrongPin,
+          confirmLocalAccount: true,
+        ),
+        isFalse,
+      );
+      expect(receiving.credentials.data, isEmpty);
+      expect(receiving.registry.contains(placeholder.id), isFalse);
+      expect(
+        await receiving.cloud.connectQuark(
+          cookie: 'session=receiver-fixture',
+          pin: pin,
+          confirmLocalAccount: true,
+        ),
+        isTrue,
+      );
+      expect(receiving.records.all().single.id, placeholder.id);
+      expect(receiving.registry.contains(placeholder.id), isTrue);
+      expect(receiving.cloud.rowStatus(receiving.records.all().single), '已连接');
+      expect(
+        receiving.credentials.data[placeholder.credentialRef]!.accessToken,
+        contains('receiver-fixture'),
+      );
+      expect(
+        original.credentials.data[old.credentialRef]!.accessToken,
+        contains('origin-fixture'),
+      );
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+    skip: !quarkExperimentEnabled ? 'Requires MANJIAN_QUARK_EXPERIMENT' : false,
+  );
+
+  test(
+    'Quark verified re-login reconnects the library to the same account and FID',
+    () async {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final records = SqliteSourceAccountStore(db);
+      final catalog = SqliteLibraryCatalog(db);
+      final store = SqliteDocumentStore(db);
+      final credentials = Credentials();
+      final registry = SourceRegistry();
+      final files = {
+        _QuarkLoginTransport.accountA: remoteArchive(count: 2),
+        _QuarkLoginTransport.accountB: remoteArchive(count: 3),
+      };
+      final accounts = SourceAccounts(
+        records: records,
+        credentials: credentials,
+        registry: registry,
+        factory: (record, bundle, session, _, _) {
+          final api = QuarkApi(
+            session: QuarkSession.restore(bundle.accessToken),
+            expectedAccountId: record.accountId,
+            transport: _QuarkLoginTransport(files: files),
+          );
+          return AccountRuntime(
+            QuarkStorageSource(
+              id: record.id,
+              displayName: record.displayName,
+              api: api,
+              session: session,
+            ),
+            api.close,
+          );
+        },
+      );
+      final cloud = CloudAccounts(
+        accounts,
+        quarkTransport: () => _QuarkLoginTransport(files: files),
+      );
+      addTearDown(cloud.dispose);
+      addTearDown(() async {
+        for (final account in records.all()) {
+          await accounts.disconnect(account.id);
+        }
+      });
+      final importer = AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      );
+      final opener = OpenDocumentUseCase(
+        documents: store,
+        replicas: store,
+        pageMaps: catalog,
+        sources: registry,
+      );
+      Future<RemoteImportResult> add(SourceId sourceId, String series) async {
+        final source = registry.require(sourceId);
+        final token = CancellationController().token;
+        final binding = SourceBinding(registry, source);
+        final entries = await const BrowseDirectory().execute(
+          binding,
+          QuarkLocator.root,
+          cancellation: token,
+        );
+        return importer.execute(
+          binding: binding,
+          entry: entries.single,
+          title: '同名漫画',
+          newSeriesTitle: series,
+          cancellation: token,
+        );
+      }
+
+      expect(await cloud.connectQuark(cookie: 'session=verified'), isTrue);
+      final a = records.all().single;
+      final originalCredential = credentials.data[a.credentialRef];
+      final initial = (await add(a.id, '账号甲')).entry;
+      final id = initial.document.id;
+      final page = catalog.pagesForDocument(id)[1];
+      catalog.updateProgress(
+        DocumentProgress(
+          documentId: id,
+          pageId: page.id,
+          pageIndex: 1,
+          updatedAt: DateTime.utc(2026, 11, 8),
+        ),
+      );
+      final oldRuntime = registry.require(a.id);
+      expect(
+        await cloud.connectQuark(
+          cookie: 'session=verified-other',
+          reconnect: a.id,
+        ),
+        isFalse,
+      );
+      expect(registry.require(a.id), same(oldRuntime));
+      expect(credentials.data[a.credentialRef], same(originalCredential));
+
+      await cloud.disconnect(a.id);
+      expect(registry.contains(a.id), isFalse);
+      expect(credentials.data, isEmpty);
+      expect(
+        await cloud.connectQuark(cookie: 'session=verified-other'),
+        isTrue,
+      );
+      final b = records.all().singleWhere((row) => row.id != a.id);
+      expect(b.displayName, a.displayName);
+      expect(b.accountId, isNot(a.accountId));
+      final other = (await add(b.id, '账号乙')).entry;
+      expect(other.replica!.locator, initial.replica!.locator);
+      expect(other.document.id, isNot(id));
+      expect(other.document.pageCount, 3);
+      await expectLater(
+        opener.execute(id),
+        throwsA(
+          isA<SourceException>().having(
+            (error) => error.kind,
+            'kind',
+            SourceErrorKind.unauthorized,
+          ),
+        ),
+      );
+
+      expect(
+        await cloud.connectQuark(
+          cookie: 'session=verified-rotated',
+          reconnect: a.id,
+        ),
+        isTrue,
+      );
+      final restored = records.all().singleWhere((row) => row.id == a.id);
+      expect(restored.accountId, a.accountId);
+      expect(restored.credentialRef, a.credentialRef);
+      expect(restored.lifecycle, SourceLifecycle.configured);
+      expect(
+        credentials.data[a.credentialRef],
+        isNot(same(originalCredential)),
+      );
+      expect(registry.require(a.id), isNot(same(oldRuntime)));
+      expect(registry.contains(b.id), isTrue);
+
+      // A fresh login through the normal add-account flow also reuses A.
+      final restoredRuntime = registry.require(a.id);
+      expect(
+        await cloud.connectQuark(cookie: 'session=verified-fresh'),
+        isTrue,
+      );
+      expect(records.all().map((row) => row.id), unorderedEquals([a.id, b.id]));
+      expect(registry.require(a.id), isNot(same(restoredRuntime)));
+
+      final reopened = await opener.execute(id);
+      try {
+        expect(reopened.pageCount, 2);
+        expect(reopened.documentPages[1].id, page.id);
+        await checkImage(await reopened.readPage(1));
+      } finally {
+        await reopened.close();
+      }
+      final retained = catalog.browseDocument(id)!;
+      expect(retained.replica!.id, initial.replica!.id);
+      expect(retained.replica!.sourceId, a.id);
+      expect(retained.progress!.pageId, page.id);
+      expect(retained.progress!.pageIndex, 1);
+      expect(catalog.entries, hasLength(2));
     },
     skip: !quarkExperimentEnabled ? 'Requires MANJIAN_QUARK_EXPERIMENT' : false,
   );

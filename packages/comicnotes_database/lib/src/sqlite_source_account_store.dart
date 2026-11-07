@@ -20,6 +20,8 @@ class SqliteSourceAccountStore implements SourceAccountStore {
         authProfileId: r['auth_profile_id'] as String,
         displayName: r['display_name'] as String,
         credentialRef: r['credential_ref'] as String,
+        quarkLoginKey: r['quark_login_key'] as String?,
+        quarkPinVerifier: r['quark_pin_verifier'] as String?,
         lifecycle: SourceLifecycle.values.byName(r['lifecycle'] as String),
         enabled: r['enabled'] == 1,
         generation: r['generation'] as int,
@@ -30,10 +32,21 @@ class SqliteSourceAccountStore implements SourceAccountStore {
   @override
   void save(SourceAccount a) {
     database.execute(
-      '''INSERT INTO source_accounts VALUES (?,?,?,?,?,?,?,?,?,?,?)
+      '''INSERT INTO source_accounts
+        (id,provider,account_id,auth_profile_id,display_name,credential_ref,lifecycle,
+         enabled,generation,created_at,updated_at,quark_login_key,quark_pin_verifier)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET display_name=excluded.display_name,
       lifecycle=excluded.lifecycle, enabled=excluded.enabled,
-      generation=excluded.generation, updated_at=excluded.updated_at''',
+      generation=excluded.generation, updated_at=excluded.updated_at,
+      quark_login_key=COALESCE(source_accounts.quark_login_key,excluded.quark_login_key),
+      quark_pin_verifier=COALESCE(NULLIF(source_accounts.quark_pin_verifier,'legacy'),
+        excluded.quark_pin_verifier,source_accounts.quark_pin_verifier)
+      WHERE (source_accounts.quark_login_key IS NULL OR excluded.quark_login_key IS NULL
+        OR source_accounts.quark_login_key=excluded.quark_login_key)
+        AND (source_accounts.quark_pin_verifier IS NULL OR source_accounts.quark_pin_verifier='legacy'
+        OR excluded.quark_pin_verifier IS NULL
+        OR source_accounts.quark_pin_verifier=excluded.quark_pin_verifier)''',
       [
         a.id.value,
         a.provider,
@@ -46,7 +59,12 @@ class SqliteSourceAccountStore implements SourceAccountStore {
         a.generation,
         a.createdAt.toIso8601String(),
         a.updatedAt.toIso8601String(),
+        a.quarkLoginKey,
+        a.quarkPinVerifier,
       ],
     );
+    if (database.updatedRows == 0) {
+      throw const AccountException(AccountProblem.accountMismatch);
+    }
   }
 }

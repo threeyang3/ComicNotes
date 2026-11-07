@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
+import 'package:comicnotes/features/accounts/cloud_accounts.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/discovery/wikipedia_publication.dart';
 import 'package:comicnotes/features/discovery/wikipedia_publication_client.dart';
@@ -23,6 +26,8 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
 import 'package:sqlite3/sqlite3.dart';
+
+import 'remote_fixture.dart';
 
 const _directory = '/dav/Sync/Manjian Sync/';
 final _target = SourceLocator('webdav:/Sync/');
@@ -71,6 +76,131 @@ const _oldFile =
     '${_directory}manjian-progress-00000000-0000-4000-8000-000000000001.json';
 
 void main() {
+  test(
+    'Quark account sidecars restore pending accounts independently',
+    () async {
+      final temp = await Directory.systemTemp.createTemp(
+        'nutstore-quark-accounts-',
+      );
+      addTearDown(() => temp.delete(recursive: true));
+      final dav = await _DavFixture.start();
+      final a = _device(
+        temp,
+        dav.endpoint,
+        'quark-accounts-a',
+        quarkAccounts: true,
+      );
+      var notifications = 0;
+      final b = _device(
+        temp,
+        dav.endpoint,
+        'quark-accounts-b',
+        quarkAccounts: true,
+        onAccountsMerged: () => notifications++,
+      );
+      final now = DateTime.utc(2026, 11, 6);
+      const local = 'local:00000000-0000-4000-8000-000000000001';
+      final stable = 'uid-sha256:${'c' * 64}';
+      final verifier = 'pbkdf2-sha256-v1:${'a' * 32}:${'b' * 64}';
+
+      void save(
+        String id,
+        String account,
+        String profile, {
+        String? pinVerifier,
+      }) {
+        a.accounts.save(
+          SourceAccount(
+            id: SourceId(id),
+            provider: 'quark',
+            accountId: account,
+            authProfileId: profile,
+            displayName: 'Fixture $id',
+            credentialRef: 'fixture-quark-local-credential-$id',
+            createdAt: now,
+            updatedAt: now,
+            lifecycle: SourceLifecycle.configured,
+            quarkPinVerifier: pinVerifier,
+          ),
+        );
+      }
+
+      String manifest(NutstoreSyncController device, String prefix) =>
+          '$_directory$prefix-${device.target!.deviceId}.json';
+
+      save(
+        'local-quark',
+        local,
+        quarkLocalAuthProfileId,
+        pinVerifier: verifier,
+      );
+      await a.chooseFolder(const SourceId('quark-accounts-a'), _target);
+      final core = manifest(a, 'manjian-progress');
+      final refs = manifest(a, 'manjian-quark');
+      final settings = manifest(a, 'manjian-quark-accounts');
+      expect(dav.files[refs], isNull);
+      final coreText = utf8.decode(dav.files[core]!);
+      expect((jsonDecode(coreText) as Map)['accounts'], [
+        {
+          'provider': 'nutstore',
+          'accountId': _davUser,
+          'authProfileId': WebDavStorageSource.nutstoreEndpoint.toString(),
+          'displayName': 'Fixture Nutstore',
+        },
+      ]);
+      expect(coreText, isNot(contains(local)));
+      final settingsText = utf8.decode(dav.files[settings]!);
+      expect(jsonDecode(settingsText), {
+        'version': 1,
+        'accounts': [
+          {
+            'provider': 'quark',
+            'accountId': local,
+            'authProfileId': quarkLocalAuthProfileId,
+            'displayName': 'Fixture local-quark',
+            'quarkPinVerifier': verifier,
+          },
+        ],
+      });
+      expect(settingsText, isNot(contains('fixture-quark-local-credential')));
+
+      const oldReferences =
+          '{"version":1,"remoteReferences":[],"relocations":[]}';
+      dav.files[refs] = utf8.encode(oldReferences);
+      await b.chooseFolder(const SourceId('quark-accounts-b'), _target);
+      final imported = b.accounts.all().singleWhere(
+        (row) => row.provider == 'quark',
+      );
+      expect(imported.accountId, local);
+      expect(imported.id, isNot(const SourceId('local-quark')));
+      expect(imported.lifecycle, SourceLifecycle.disconnected);
+      expect(imported.quarkPinVerifier, verifier);
+      expect(b.registry.contains(imported.id), isFalse);
+      expect(notifications, 1);
+      final receivingSettings = manifest(b, 'manjian-quark-accounts');
+      expect(utf8.decode(dav.files[receivingSettings]!), settingsText);
+      expect(utf8.decode(dav.files[refs]!), oldReferences);
+
+      save('stable-quark', stable, 'quark-web-cookie-v1');
+      await a.syncNow();
+      const unknown = '{"version":99,"accounts":[]}';
+      dav.files[receivingSettings] = utf8.encode(unknown);
+      dav.files[_oldFile] = utf8.encode(_historicalV1);
+      await b.syncNow();
+      expect(b.message, contains('部分夸克账号配置未能同步'));
+      expect(utf8.decode(dav.files[receivingSettings]!), unknown);
+      expect(utf8.decode(dav.files[refs]!), oldReferences);
+      expect(
+        b.accounts
+            .all()
+            .singleWhere((row) => row.accountId == stable)
+            .lifecycle,
+        SourceLifecycle.disconnected,
+      );
+      expect(b.accounts.all().any((row) => row.displayName == '旧版网盘'), isTrue);
+    },
+  );
+
   test(
     'Quark sidecars bind the same account and retire verified moves independently of V2',
     () async {
@@ -286,6 +416,269 @@ void main() {
       expect(b.catalog.entries.single.progress?.pageIndex, 2);
       expect(fids(b), [movedFid]);
     },
+  );
+
+  test(
+    'Quark PIN reauthorization restores a synced CBZ at its previous page',
+    () async {
+      final temp = await Directory.systemTemp.createTemp(
+        'nutstore-quark-reader-',
+      );
+      addTearDown(() => temp.delete(recursive: true));
+      final dav = await _DavFixture.start();
+      const originDav = SourceId('quark-reader-a');
+      const receivingDav = SourceId('quark-reader-b');
+      final a = _device(
+        temp,
+        dav.endpoint,
+        originDav.value,
+        quarkAccounts: true,
+        inMemory: true,
+      );
+      final b = _device(
+        temp,
+        dav.endpoint,
+        receivingDav.value,
+        quarkAccounts: true,
+        inMemory: true,
+      );
+
+      const pin = '012345';
+      const otherPin = '654321';
+      const originCookie = 'session=fixture-quark-reader-origin';
+      const receivingCookie = 'session=fixture-quark-reader-receiving';
+      const otherCookie = 'session=fixture-quark-reader-unrelated';
+      const otherNameCookie = 'session=fixture-quark-reader-other-name';
+      final bytes = remoteArchive(count: 3);
+      final originTransport = _QuarkReaderTransport({originCookie: bytes});
+      final otherBytes = remoteArchive(count: 2);
+      final receiverTransport = _QuarkReaderTransport({
+        receivingCookie: bytes,
+        otherCookie: otherBytes,
+        otherNameCookie: otherBytes,
+      }, otherNameCookie: otherNameCookie);
+      final aCredentials = _QuarkReaderCredentials();
+      final bCredentials = _QuarkReaderCredentials();
+      final aCloud = _quarkReaderAccounts(a, originTransport, aCredentials);
+      final bCloud = _quarkReaderAccounts(b, receiverTransport, bCredentials);
+
+      expect(await aCloud.connectQuark(cookie: originCookie), isTrue);
+      final origin = aCloud.rows(CloudSourceKind.quark).single;
+      expect(origin.quarkPinVerifier, isNull);
+      final source = a.registry.require(origin.id);
+      final binding = SourceBinding(a.registry, source);
+      final token = CancellationController().token;
+      final entries = await const BrowseDirectory().execute(
+        binding,
+        QuarkLocator.root,
+        cancellation: token,
+      );
+      final original =
+          (await AddRemotePublication(
+                catalog: a.catalog,
+                validateFirstPage: checkImage,
+              ).execute(
+                binding: binding,
+                entry: entries.single,
+                title: '第一卷',
+                newSeriesTitle: '夸克跨设备阅读',
+                cancellation: token,
+              ))
+              .entry;
+      final id = original.document.id;
+      expect(original.document.pageCount, 3);
+      expect(original.document.fingerprint, isNotNull);
+      final previousPage = a.catalog.pagesForDocument(id)[1];
+      final now = DateTime.utc(2026, 11, 8);
+      a.catalog.updateProgress(
+        DocumentProgress(
+          documentId: id,
+          pageId: previousPage.id,
+          pageIndex: previousPage.pageIndex,
+          updatedAt: now,
+        ),
+      );
+      final note = Annotation(
+        id: 'quark-reader-cross-device-note',
+        documentId: id.value,
+        publicationId: original.publication.id.value,
+        pageId: previousPage.id.value,
+        pageIndex: previousPage.pageIndex,
+        kind: AnnotationKind.bookmark,
+        body: '第二页继续阅读',
+        createdAt: now,
+        updatedAt: now,
+      );
+      a.notes.store.save(note);
+
+      expect(
+        await aCloud.connectQuark(
+          cookie: originCookie,
+          reconnect: origin.id,
+          pin: pin,
+          confirmLocalAccount: true,
+        ),
+        isTrue,
+      );
+      final enrolled = aCloud.rows(CloudSourceKind.quark).single;
+      expect(enrolled.id, origin.id);
+      expect(isPortableQuarkPinVerifier(enrolled.quarkPinVerifier), isTrue);
+
+      await a.chooseFolder(originDav, _target);
+      expect(a.message, isNull);
+      final sender = a.target!.deviceId;
+      final core =
+          jsonDecode(
+                utf8.decode(
+                  dav.files['${_directory}manjian-progress-$sender.json']!,
+                ),
+              )
+              as Map;
+      expect(core['remoteReferences'], isEmpty);
+      expect(
+        (core['accounts'] as List).map((row) => (row as Map)['provider']),
+        ['nutstore'],
+      );
+      expect(dav.files['${_directory}manjian-quark-$sender.json'], isNull);
+      final refs = utf8.decode(
+        dav.files['${_directory}manjian-quark-local-$sender.json']!,
+      );
+      expect(jsonDecode(refs), {
+        'version': 1,
+        'remoteReferences': [
+          [id.value, 'quark', enrolled.accountId, _quarkReaderFid, null, null],
+        ],
+      });
+      for (final secret in [
+        origin.id.value,
+        enrolled.credentialRef,
+        originCookie,
+      ]) {
+        expect(refs, isNot(contains(secret)));
+      }
+      expect(refs, isNot(contains(jsonEncode(pin))));
+
+      await b.chooseFolder(receivingDav, _target);
+      expect(b.message, isNull);
+      final placeholder = bCloud.rows(CloudSourceKind.quark).single;
+      expect(placeholder.accountId, enrolled.accountId);
+      expect(placeholder.id, isNot(origin.id));
+      expect(placeholder.lifecycle, SourceLifecycle.disconnected);
+      final incoming = b.catalog.browseDocument(id)!;
+      expect(incoming.isSyncedOnly, isTrue);
+      expect(incoming.replica, isNull);
+      expect(incoming.progress?.pageIndex, 1);
+      expect(b.notes.store.noteForSync(note.id)?.body, note.body);
+      expect(receiverTransport.requests, isEmpty);
+      expect(bCredentials.data, isEmpty);
+
+      for (final (cookie, enteredPin) in [
+        (receivingCookie, otherPin),
+        (otherNameCookie, pin),
+      ]) {
+        expect(
+          await bCloud.connectQuark(
+            cookie: cookie,
+            reconnect: placeholder.id,
+            pin: enteredPin,
+            confirmLocalAccount: true,
+          ),
+          isFalse,
+        );
+        expect(b.catalog.browseDocument(id)!.replica, isNull);
+        expect(bCredentials.data, isEmpty);
+      }
+      expect(
+        await bCloud.connectQuark(
+          cookie: otherCookie,
+          pin: otherPin,
+          confirmLocalAccount: true,
+        ),
+        isTrue,
+      );
+      final unrelated = bCloud
+          .rows(CloudSourceKind.quark)
+          .singleWhere((row) => row.id != placeholder.id);
+      expect(unrelated.displayName, placeholder.displayName);
+      expect(unrelated.accountId, isNot(placeholder.accountId));
+      expect(b.registry.contains(unrelated.id), isTrue);
+      expect(b.catalog.browseDocument(id)!.replica, isNull);
+
+      expect(
+        await bCloud.connectQuark(
+          cookie: receivingCookie,
+          reconnect: placeholder.id,
+          pin: pin,
+          confirmLocalAccount: true,
+        ),
+        isTrue,
+      );
+      final ready = b.catalog.browseDocument(id)!;
+      expect(ready.isSyncedOnly, isFalse);
+      expect(ready.replica!.sourceId, placeholder.id);
+      expect(ready.replica!.locator, QuarkLocator.file(_quarkReaderFid));
+      expect(ready.document.fingerprint, original.document.fingerprint);
+      expect(ready.progress?.pageIndex, previousPage.pageIndex);
+      expect(receiverTransport.requests.map((request) => request.uri.path), [
+        for (var login = 0; login < 4; login++) ...[
+          '/account/info',
+          '/1/clouddrive/file/sort',
+        ],
+      ]);
+      expect(
+        receiverTransport.requests
+            .where((request) => request.uri.path.endsWith('/sort'))
+            .map((request) => request.uri.queryParameters['_size']),
+        everyElement('1'),
+      );
+
+      receiverTransport.requests.clear();
+      final store = SqliteDocumentStore(
+        (b.accounts as SqliteSourceAccountStore).database,
+      );
+      final opener = OpenDocumentUseCase(
+        documents: store,
+        replicas: store,
+        pageMaps: b.catalog,
+        sources: b.registry,
+      );
+      final opened = await opener.execute(id);
+      try {
+        expect(opened.id, id);
+        expect(opened.fingerprint, original.document.fingerprint);
+        expect(opened.pageCount, 3);
+        final resumePage = ready.progress!.pageIndex;
+        expect(
+          await opened.readPage(resumePage),
+          ZipDecoder().decodeBytes(bytes).files[resumePage].content,
+        );
+      } finally {
+        await opened.close();
+      }
+      expect(
+        receiverTransport.requests.any(
+          (request) => request.uri.host == _quarkReaderContentHost,
+        ),
+        isTrue,
+      );
+      expect(
+        receiverTransport.requests
+            .where((request) => request.uri.host != _quarkReaderContentHost)
+            .map((request) => request.cookie),
+        everyElement(receivingCookie),
+      );
+      await bCloud.disconnect(placeholder.id);
+      expect(b.registry.contains(unrelated.id), isTrue);
+      expect(b.catalog.browseDocument(id)!.replica, isNull);
+      expect(
+        b.catalog.browseDocument(id)!.progress?.pageIndex,
+        previousPage.pageIndex,
+      );
+      expect(b.notes.store.noteForSync(note.id)?.body, note.body);
+      await expectLater(opener.execute(id), throwsA(isA<SourceException>()));
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+    skip: !quarkExperimentEnabled ? 'Requires MANJIAN_QUARK_EXPERIMENT' : false,
   );
 
   test(
@@ -1445,10 +1838,164 @@ class _DisconnectCredentials implements CredentialStore {
       throw StateError('Unexpected credential write');
 }
 
-NutstoreSyncController _device(Directory temp, Uri endpoint, String name) {
+const _quarkReaderFid = '跨设备/原本:? %';
+const _quarkReaderContentHost = 'dl-pc-zb-cf.pds.quark.cn';
+
+CloudAccounts _quarkReaderAccounts(
+  NutstoreSyncController device,
+  _QuarkReaderTransport transport,
+  _QuarkReaderCredentials credentials,
+) {
+  final accounts = SourceAccounts(
+    records: device.accounts,
+    credentials: credentials,
+    registry: device.registry,
+    factory: (row, bundle, session, _, _) {
+      final api = QuarkApi(
+        session: QuarkSession.restore(bundle.accessToken),
+        transport: transport,
+        requireVerifiedSession: true,
+      );
+      return AccountRuntime(
+        QuarkStorageSource(
+          id: row.id,
+          displayName: row.displayName,
+          api: api,
+          session: session,
+        ),
+        api.close,
+      );
+    },
+  );
+  final cloud = CloudAccounts(accounts, quarkTransport: () => transport);
+  addTearDown(cloud.dispose);
+  addTearDown(() async {
+    for (final row in cloud.rows(CloudSourceKind.quark)) {
+      await accounts.disconnect(row.id);
+    }
+  });
+  return cloud;
+}
+
+final class _QuarkReaderCredentials implements CredentialStore {
+  final data = <String, CredentialBundle>{};
+
+  @override
+  Future<CredentialBundle?> read(String reference) async => data[reference];
+
+  @override
+  Future<void> write(String reference, CredentialBundle bundle) async {
+    data[reference] = bundle;
+  }
+
+  @override
+  Future<void> delete(String reference) async {
+    data.remove(reference);
+  }
+}
+
+final class _QuarkReaderTransport implements QuarkTransport {
+  _QuarkReaderTransport(this.files, {this.otherNameCookie});
+
+  final Map<String, Uint8List> files;
+  final String? otherNameCookie;
+  final requests = <({Uri uri, String? cookie})>[];
+
+  @override
+  Future<QuarkResponse> send(
+    String method,
+    Uri uri, {
+    required Map<String, String> headers,
+    String? body,
+    required CancellationToken cancellation,
+  }) async {
+    cancellation.throwIfCancelled();
+    final cookie = headers['Cookie'];
+    requests.add((uri: uri, cookie: cookie));
+    if (uri.host == _quarkReaderContentHost) {
+      expect(method, 'GET');
+      expect(cookie, isNull);
+      final bytes = files.values.elementAt(int.parse(uri.pathSegments.single));
+      final range = RegExp(
+        r'^bytes=(\d+)-(\d+)$',
+      ).firstMatch(headers['Range']!);
+      expect(range, isNotNull);
+      final start = int.parse(range![1]!);
+      final end = int.parse(range[2]!);
+      return QuarkResponse(
+        statusCode: 206,
+        headers: {
+          'content-range': ['bytes $start-$end/${bytes.length}'],
+        },
+        body: Stream.value(Uint8List.sublistView(bytes, start, end + 1)),
+      );
+    }
+    final bytes = files[cookie];
+    expect(
+      bytes,
+      isNotNull,
+      reason: 'Quark must use the device account session',
+    );
+    final item = {
+      'fid': _quarkReaderFid,
+      'file': true,
+      'dir': false,
+      'file_name': '第一卷.cbz',
+      'pdir_fid': '0',
+      'size': bytes!.length,
+      'updated_at': 1794009600000,
+    };
+    final Object data;
+    switch (uri.path) {
+      case '/account/info':
+        expect(uri.host, 'pan.quark.cn');
+        expect(method, 'GET');
+        data = {'nickname': cookie == otherNameCookie ? '不同昵称' : '夸克读者'};
+      case '/1/clouddrive/file/sort':
+        expect(uri.queryParameters['pdir_fid'], '0');
+        data = {
+          'list': [item],
+        };
+      case '/1/clouddrive/file/info':
+        expect(uri.queryParameters['fid'], _quarkReaderFid);
+        data = item;
+      case '/1/clouddrive/file/download':
+        expect(method, 'POST');
+        expect(jsonDecode(body!), {
+          'fids': [_quarkReaderFid],
+        });
+        final slot = files.keys.toList().indexOf(cookie!);
+        data = [
+          {...item, 'download_url': 'https://$_quarkReaderContentHost/$slot'},
+        ];
+      default:
+        throw StateError('Unexpected Quark fixture request');
+    }
+    return QuarkResponse(
+      statusCode: 200,
+      body: Stream.value(
+        utf8.encode(jsonEncode({'code': 0, 'success': true, 'data': data})),
+      ),
+    );
+  }
+
+  @override
+  void close() {}
+}
+
+NutstoreSyncController _device(
+  Directory temp,
+  Uri endpoint,
+  String name, {
+  bool quarkAccounts = false,
+  bool inMemory = false,
+  void Function()? onAccountsMerged,
+}) {
   final path = '${temp.path}/$name';
   Directory(path).createSync();
-  final database = sqlite3.open('$path/library.sqlite3');
+  final database = inMemory
+      ? sqlite3.openInMemory()
+      : sqlite3.open('$path/library.sqlite3');
   final catalog = SqliteLibraryCatalog(database);
   addTearDown(catalog.close);
   final source = WebDavStorageSource(
@@ -1485,6 +2032,8 @@ NutstoreSyncController _device(Directory temp, Uri endpoint, String name) {
     catalog: catalog,
     accounts: accounts,
     registry: SourceRegistry([source]),
+    onAccountsMerged: onAccountsMerged,
+    quarkAccountSyncEnabled: quarkAccounts,
   );
   addTearDown(controller.dispose);
   return controller;

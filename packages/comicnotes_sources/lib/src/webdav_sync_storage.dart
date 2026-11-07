@@ -20,6 +20,12 @@ final class WebDavSyncStorage {
   static final _quarkManifestName = RegExp(
     r'^manjian-quark-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
   );
+  static final _quarkLocalManifestName = RegExp(
+    r'^manjian-quark-local-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
+  );
+  static final _quarkAccountManifestName = RegExp(
+    r'^manjian-quark-accounts-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
+  );
   static final _imageHash = RegExp(r'^[a-f0-9]{64}$');
 
   final WebDavStorageSource _source;
@@ -71,6 +77,8 @@ final class WebDavSyncStorage {
       List<String> chapters,
       List<String> relocations,
       List<String> quark,
+      List<String> quarkLocal,
+      List<String> quarkAccounts,
     })
   >
   listSyncManifests({CancellationToken? cancellation}) async {
@@ -88,6 +96,8 @@ final class WebDavSyncStorage {
       chapters: names.where(_chapterManifestName.hasMatch).toList(),
       relocations: names.where(_relocationManifestName.hasMatch).toList(),
       quark: names.where(_quarkManifestName.hasMatch).toList(),
+      quarkLocal: names.where(_quarkLocalManifestName.hasMatch).toList(),
+      quarkAccounts: names.where(_quarkAccountManifestName.hasMatch).toList(),
     );
   }
 
@@ -159,10 +169,11 @@ final class WebDavSyncStorage {
 
   Future<Uint8List?> readQuarkManifest(
     String name, {
+    bool local = false,
     CancellationToken? cancellation,
   }) => _read(
     _directory,
-    _checkManifest(name, _quarkManifestName),
+    _checkManifest(name, local ? _quarkLocalManifestName : _quarkManifestName),
     maximumManifestBytes,
     cancellation,
   );
@@ -170,10 +181,33 @@ final class WebDavSyncStorage {
   Future<void> writeQuarkManifest(
     String name,
     Uint8List bytes, {
+    bool local = false,
     bool replaceExisting = false,
     CancellationToken? cancellation,
   }) => _writeManifest(
-    _checkManifest(name, _quarkManifestName),
+    _checkManifest(name, local ? _quarkLocalManifestName : _quarkManifestName),
+    bytes,
+    replaceExisting: replaceExisting,
+    cancellation: cancellation,
+  );
+
+  Future<Uint8List?> readQuarkAccountManifest(
+    String name, {
+    CancellationToken? cancellation,
+  }) => _read(
+    _directory,
+    _checkManifest(name, _quarkAccountManifestName),
+    maximumManifestBytes,
+    cancellation,
+  );
+
+  Future<void> writeQuarkAccountManifest(
+    String name,
+    Uint8List bytes, {
+    bool replaceExisting = false,
+    CancellationToken? cancellation,
+  }) => _writeManifest(
+    _checkManifest(name, _quarkAccountManifestName),
     bytes,
     replaceExisting: replaceExisting,
     cancellation: cancellation,

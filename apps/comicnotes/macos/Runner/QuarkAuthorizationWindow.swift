@@ -14,6 +14,7 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
     ("drive-pc.quark.cn", "/1/clouddrive/file/search"),
     ("drive-pc.quark.cn", "/1/clouddrive/file/info"),
     ("drive-pc.quark.cn", "/1/clouddrive/file/download"),
+    ("drive.quark.cn", "/1/clouddrive/file/download"),
     ("drive-pc.quark.cn", "/1/clouddrive/pdf/preview"),
     ("drive-pc.quark.cn", "/1/clouddrive/task"),
   ]
@@ -23,13 +24,16 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
   private let webView: WKWebView
   private let status = NSTextField(wrappingLabelWithString: waitingText)
   private let verifyButton = NSButton()
+  private let confirmAccountManually: Bool
   private let verify: ([[String: Any]], @escaping (String?) -> Void) -> Void
   private var completion: ((Bool) -> Void)?
   private var automaticCheck: Task<Void, Never>?
   private var cookieStore: WKHTTPCookieStore { webView.configuration.websiteDataStore.httpCookieStore }
 
-  init(verify: @escaping ([[String: Any]], @escaping (String?) -> Void) -> Void,
+  init(confirmAccountManually: Bool,
+       verify: @escaping ([[String: Any]], @escaping (String?) -> Void) -> Void,
        completion: @escaping (Bool) -> Void) {
+    self.confirmAccountManually = confirmAccountManually
     self.verify = verify
     self.completion = completion
     let configuration = WKWebViewConfiguration()
@@ -46,7 +50,10 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
     window.delegate = self
     webView.navigationDelegate = self
 
-    verifyButton.title = "已登录，立即核验"
+    verifyButton.title = confirmAccountManually ? "确认账号一致并连接" : "已登录，立即核验"
+    if confirmAccountManually {
+      status.stringValue = "请先在网页内完成登录，核对账号后再确认。"
+    }
     verifyButton.bezelStyle = .rounded
     verifyButton.target = self
     verifyButton.action = #selector(verifyManually)
@@ -84,7 +91,7 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
     window.center()
     window.makeKeyAndOrderFront(nil)
     webView.load(URLRequest(url: Self.driveURL))
-    watchForSession()
+    if !confirmAccountManually { watchForSession() }
   }
 
   @objc func close() {
@@ -199,7 +206,7 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
   }
 
   private func showVerificationFailure(_ message: String) {
-    verifyButton.title = "重试核验"
+    verifyButton.title = confirmAccountManually ? "确认账号一致并连接" : "重试核验"
     verifyButton.isEnabled = true
     status.stringValue = message
   }

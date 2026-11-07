@@ -508,19 +508,22 @@ final class _QuarkRandomAccess
         onRequest: onRequest,
       ),
     );
-    var link = await _getLink(cancellation);
+    var link = await _getLink(cancellation, ranged: range != null);
     var response = await request(link);
     if (const {401, 403, 404, 410}.contains(response.statusCode)) {
       await response.close();
       if (identical(link, _cachedLink)) _cachedLink = null;
       await _checkCurrentVersion(cancellation);
-      link = await _getLink(cancellation);
+      link = await _getLink(cancellation, ranged: range != null);
       response = await request(link);
     }
     return (link, response);
   }
 
-  Future<_QuarkLink> _getLink(CancellationToken cancellation) async {
+  Future<_QuarkLink> _getLink(
+    CancellationToken cancellation, {
+    required bool ranged,
+  }) async {
     final cached = _cachedLink;
     if (cached != null) return cached;
     final preview = _preview;
@@ -528,7 +531,7 @@ final class _QuarkRandomAccess
     if (preview == null) {
       next = await _api._inFileStage(
         QuarkFileStage.downloadLink,
-        () => _api._link(_item.fid, cancellation),
+        () => _api._link(_item, cancellation, ranged: ranged),
       );
       if (next.mtime != null &&
           _item.modifiedAt != null &&

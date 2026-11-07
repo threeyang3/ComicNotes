@@ -148,6 +148,8 @@ Future<AppDependencies> openAppDependencies() async {
     accounts: accounts.accounts.records,
     registry: sources,
     onLibraryMerged: baiduImportUpload.reconcile,
+    onAccountsMerged: accounts.cloud.runtimeChanged,
+    quarkAccountSyncEnabled: quarkExperimentEnabled,
   );
   final progressChanged = catalog.onLocalProgressChanged;
   final libraryChanged = catalog.onLocalLibraryChanged;

@@ -21,6 +21,7 @@ String? quarkAccountDiagnosticMessage(SourceException error) {
 Future<void> authorizeQuarkInWebView({
   required CancellationToken cancellation,
   required Future<void> Function(QuarkSession, CancellationToken) connect,
+  bool confirmAccountManually = false,
 }) async {
   cancellation.throwIfCancelled();
   final attempt = CancellationController();
@@ -55,7 +56,10 @@ Future<void> authorizeQuarkInWebView({
       };
     } on AccountException catch (error) {
       return switch (error.problem) {
-        AccountProblem.accountMismatch => '当前网页账号与原连接不同，请登录原账号。',
+        AccountProblem.accountMismatch =>
+          confirmAccountManually
+              ? '昵称或连接密码与原来源不一致。请核对账号，或返回修改密码。'
+              : '当前网页账号与原连接不同，请登录原账号。',
         AccountProblem.missing ||
         AccountProblem.corrupt => '未取得可核验的夸克网页会话，请重试。',
         AccountProblem.locked ||
@@ -70,7 +74,10 @@ Future<void> authorizeQuarkInWebView({
   });
   try {
     final verified = await cancellation.wait(
-      _platform.invokeMethod<bool>('openQuarkAuthorization'),
+      _platform.invokeMethod<bool>(
+        'openQuarkAuthorization',
+        confirmAccountManually ? {'confirmAccount': 'true'} : null,
+      ),
     );
     cancellation.throwIfCancelled();
     if (verified != true) {

@@ -16,6 +16,9 @@ const _cdn = 'dl-pc-zb-cf.pds.quark.cn';
 const _url = 'https://$_cdn/object?signature=fixture';
 const _originalHost = 'dl-pc-zb.drive.quark.cn';
 const _originalUrl = 'https://$_originalHost/signed?signature=fixture';
+const _comparisonDownloadHost = 'dl-pc-sz.drive.quark.cn';
+const _comparisonDownloadUrl =
+    'https://$_comparisonDownloadHost/signed?signature=fixture';
 const _previewHost = 'dl-c-zb-u.drive.quark.cn';
 const _previewUrl = 'https://$_previewHost/object?signature=fixture';
 
@@ -476,6 +479,11 @@ void main() {
       {'url': 'https://example.org/signed'},
       QuarkLinkIssue.rejectedTarget,
     ),
+    (
+      'comparison-only target on the default route',
+      {'url': _comparisonDownloadUrl},
+      QuarkLinkIssue.rejectedTarget,
+    ),
   ]) {
     test(
       'rejects a signed link with $shape without making a content request',
@@ -655,7 +663,10 @@ void main() {
     'PDF preview reports numeric API failure and rejects unsafe targets',
     () async {
       final failures = <QuarkFileDiagnostic>[];
-      final fixture = _Fixture(onFileFailure: failures.add);
+      final fixture = _Fixture(
+        compareOriginalLinkRoute: true,
+        onFileFailure: failures.add,
+      );
       addTearDown(fixture.close);
       fixture.row = {...fixture.row, 'file_name': '漫画.pdf'};
       fixture.previewReply = () => _json({
@@ -670,7 +681,11 @@ void main() {
       expect(failures.single.stage, QuarkFileStage.pdfPreview);
       expect(failures.single.httpStatus, 400);
       expect(failures.single.providerCode, 23018);
-      for (final url in ['https://example.org/preview', _originalUrl]) {
+      for (final url in [
+        'https://example.org/preview',
+        _originalUrl,
+        _comparisonDownloadUrl,
+      ]) {
         fixture.previewReply = () => _pdfPreviewResponse(64, url: url);
         await expectLater(
           fixture.source.openPdfPreview(locator),
@@ -728,6 +743,208 @@ void main() {
       );
     },
   );
+
+  test(
+    'original link route comparison preserves account and cookie scope',
+    () async {
+      final accountId =
+          'uid-sha256:${sha256.convert(utf8.encode('uid-fixture'))}';
+      final cookies = [
+        _cookie('account', 'fixture', 'pan.quark.cn', '/'),
+        _cookie('primary', 'fixture', 'drive-pc.quark.cn', '/'),
+        _cookie(
+          'comparison',
+          'fixture',
+          'drive.quark.cn',
+          '/1/clouddrive/file',
+        ),
+        _cookie('unrelated', 'fixture', 'drive.quark.cn', '/private'),
+        _cookie('content', 'fixture', _comparisonDownloadHost, '/signed'),
+      ];
+      final fixture = _Fixture(
+        expectedAccountId: accountId,
+        cookies: cookies,
+        compareOriginalLinkRoute: true,
+      )..links[0] = _comparisonDownloadUrl;
+      addTearDown(fixture.close);
+      final locator = QuarkLocator.file(_fid);
+      final input = await fixture.source.openRandomAccess(locator);
+      addTearDown(input.close);
+      expect(await input.read(12, 3), [12, 13, 14]);
+      expect(fixture.downloaded, 3);
+      expect(fixture.requests.map((request) => request.uri.host), [
+        'pan.quark.cn',
+        'drive-pc.quark.cn',
+        'drive-pc.quark.cn',
+        'drive.quark.cn',
+        _comparisonDownloadHost,
+      ]);
+      final link = fixture.requests[3];
+      expect(link.method, 'POST');
+      expect(
+        link.uri,
+        Uri.parse(
+          'https://drive.quark.cn/1/clouddrive/file/download?pr=ucpro&fr=pc',
+        ),
+      );
+      expect(jsonDecode(link.body!), {
+        'fids': [_fid],
+      });
+      expect(link.headers, {
+        'Accept': 'application/json, text/plain, */*',
+        'Accept-Encoding': 'identity',
+        'Referer': 'https://pan.quark.cn',
+        'Content-Type': 'application/json',
+        'Cookie': 'comparison=fixture',
+        'User-Agent': 'Manjian/Quark-Experimental',
+      });
+      final range = fixture.requests.last;
+      expect(range.uri, Uri.parse(_comparisonDownloadUrl));
+      expect(range.headers['Range'], 'bytes=12-14');
+      expect(range.headers['Cookie'], 'content=fixture');
+
+      final other = _Fixture(
+        uid: 'other',
+        expectedAccountId: accountId,
+        cookies: cookies,
+        compareOriginalLinkRoute: true,
+      );
+      addTearDown(other.close);
+      await expectLater(
+        other.source.openRandomAccess(locator),
+        throwsA(
+          isA<AccountException>().having(
+            (error) => error.problem,
+            'problem',
+            AccountProblem.accountMismatch,
+          ),
+        ),
+      );
+      expect(other.requests.single.uri.host, 'pan.quark.cn');
+    },
+  );
+
+  for (final (format, fileName, size) in [
+    ('EPUB', '任意图片书 04.EpUb', 73000013),
+    ('CBZ', 'Other Vol 93.CbZ', 98377209),
+  ]) {
+    test(
+      'original link route comparison changes only identity after the $format size limit',
+      () async {
+        final fixture = _Fixture(
+          cookies: [_cookie('auth', 'fixture', '.quark.cn', '/')],
+          compareOriginalLinkRoute: true,
+          allowLegacyDownloadIdentityForComparison: true,
+        );
+        addTearDown(fixture.close);
+        fixture.row['file_name'] = fileName;
+        fixture.row['size'] = size;
+        fixture.linkReply = () => fixture.linkRequests == 1
+            ? _json({'code': 23018}, statusCode: 400)
+            : _json({'code': 403}, statusCode: 403);
+
+        final input = await fixture.source.openRandomAccess(
+          QuarkLocator.file(_fid),
+        );
+        addTearDown(input.close);
+        expect(await input.length(), size);
+        await expectLater(
+          input.read(0, 1),
+          _sourceFailure(SourceErrorKind.forbidden),
+        );
+
+        final comparisons = fixture.requests
+            .where((request) => request.uri.host == 'drive.quark.cn')
+            .toList();
+        expect(comparisons, hasLength(2));
+        final [ordinary, legacy] = comparisons;
+        expect(ordinary.headers['User-Agent'], 'Manjian/Quark-Experimental');
+        expect(
+          legacy.headers['User-Agent'],
+          contains('quark-cloud-drive/2.5.20'),
+        );
+        expect(legacy.uri, ordinary.uri);
+        expect(legacy.method, ordinary.method);
+        expect(legacy.body, ordinary.body);
+        expect(legacy.headers, {
+          ...ordinary.headers,
+          'User-Agent': legacy.headers['User-Agent'],
+        });
+        expect(fixture.requests.map((request) => request.uri.host), [
+          'drive-pc.quark.cn',
+          'drive.quark.cn',
+          'drive.quark.cn',
+        ]);
+        expect(fixture.downloaded, 0);
+      },
+    );
+  }
+
+  for (final (reason, fileName, compareRoute, allowLegacy, status, download)
+      in [
+        ('a PDF file', 'Other Vol 93.pdf', true, true, 400, false),
+        (
+          'the legacy flag is disabled',
+          'Other Vol 93.CbZ',
+          true,
+          false,
+          400,
+          false,
+        ),
+        (
+          'the comparison route is disabled',
+          'Other Vol 93.CbZ',
+          false,
+          true,
+          400,
+          false,
+        ),
+        ('HTTP status is not 400', 'Other Vol 93.CbZ', true, true, 403, false),
+        (
+          'explicitly downloading a CBZ',
+          'Other Vol 93.CbZ',
+          true,
+          true,
+          400,
+          true,
+        ),
+      ]) {
+    test(
+      'original link route comparison does not retry when $reason',
+      () async {
+        final fixture = _Fixture(
+          cookies: [_cookie('auth', 'fixture', '.quark.cn', '/')],
+          compareOriginalLinkRoute: compareRoute,
+          allowLegacyDownloadIdentityForComparison: allowLegacy,
+        );
+        addTearDown(fixture.close);
+        fixture.row['file_name'] = fileName;
+        fixture.row['size'] = 98377209;
+        fixture.linkReply = () => _json({'code': 23018}, statusCode: status);
+
+        final locator = QuarkLocator.file(_fid);
+        final failure = status == 400
+            ? throwsA(same(QuarkStorageSource.originalDownloadTooLarge))
+            : _sourceFailure(SourceErrorKind.forbidden);
+        if (download) {
+          await expectLater(
+            fixture.source.openDownload(locator).drain<void>(),
+            failure,
+          );
+        } else {
+          final input = await fixture.source.openRandomAccess(locator);
+          addTearDown(input.close);
+          await expectLater(input.read(0, 1), failure);
+        }
+        expect(fixture.linkRequests, 1);
+        expect(
+          fixture.requests.last.headers['User-Agent'],
+          'Manjian/Quark-Experimental',
+        );
+        expect(fixture.downloaded, 0);
+      },
+    );
+  }
 
   test(
     'rejects 200 without consuming the body, but explicit download streams it',
@@ -949,7 +1166,7 @@ void main() {
 
       for (final blocked in [
         'https://drive-pc.quark.cn.example.org/object',
-        'https://dl-pc-sz.drive.quark.cn/object',
+        _comparisonDownloadUrl,
         'http://$_originalHost/signed',
       ]) {
         fixture.downloadReply = (_) => redirect(blocked);
@@ -1070,8 +1287,9 @@ void main() {
         pages.add(bytes);
         archive.addFile(ArchiveFile('page-$index.png', bytes.length, bytes));
       }
-      final fixture = _Fixture(
+      final fixture = _Fixture.forLegacyComparison(
         content: Uint8List.fromList(ZipEncoder().encode(archive)),
+        fileName: 'Island comics Volume 2.CbZ',
       );
       addTearDown(fixture.close);
       final documentId = DocumentId('cbz-fixture');
@@ -1097,14 +1315,109 @@ void main() {
       addTearDown(reopened.close);
       expect(reopened.fingerprint, doc.fingerprint);
       expect(await reopened.readPage(4), pages[4]);
-      expect(
-        fixture.requests
-            .where((r) => r.uri.host == _cdn)
-            .map((r) => r.headers['Range']),
-        everyElement(isNotNull),
-      );
+      _expectLegacyComparisonRanges(fixture, opens: 2);
     },
   );
+
+  test(
+    'remote EPUB batches its page index and fetches only selected images',
+    () async {
+      const block = 256 * 1024;
+      const order = [2, 0, 3, 1];
+      final archive = Archive();
+      void add(String name, List<int> bytes) =>
+          archive.addFile(ArchiveFile.noCompress(name, bytes.length, bytes));
+      add('mimetype', ascii.encode('application/epub+zip'));
+      add(
+        'META-INF/container.xml',
+        ascii.encode(
+          '''
+<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>''',
+        ),
+      );
+      add(
+        'OPS/book.opf',
+        ascii.encode('''
+<package><manifest>
+${[for (var i = 0; i < order.length; i++) '''
+<item id="page$i" href="$i.xhtml" media-type="application/xhtml+xml"/>
+<item id="img$i" href="$i.jpg" media-type="image/jpeg"/>'''].join()}
+</manifest><spine page-progression-direction="rtl">
+${order.map((i) => '<itemref idref="page$i"/>').join()}
+</spine></package>'''),
+      );
+      final images = [
+        for (var i = 0; i < order.length; i++)
+          Uint8List(4 * block)..fillRange(0, 4 * block, 20 + i),
+      ];
+      add('OPS/0.jpg', images[0]);
+      // Four adjacent markup entries cross a cache boundary. Image 0 keeps
+      // this run away from the package header, and the other images separate
+      // it from the ZIP directory at the end.
+      for (var i = 0; i < order.length; i++) {
+        add(
+          'OPS/$i.xhtml',
+          ascii.encode(
+            '<html><body><!--${'x' * 100000}--><img src="$i.jpg"/></body></html>',
+          ),
+        );
+      }
+      for (var i = 1; i < order.length; i++) {
+        add('OPS/$i.jpg', images[i]);
+      }
+      add('padding.bin', Uint8List(3 * block));
+      final fixture = _Fixture.forLegacyComparison(
+        content: ZipEncoder().encodeBytes(archive),
+        fileName: 'Cloud panels 05.EpUb',
+      );
+      addTearDown(fixture.close);
+      final doc = await EpubComicDocument.openSource(
+        CachedRandomAccessDataSource(
+          await fixture.source.openRandomAccess(QuarkLocator.file(_fid)),
+        ),
+        id: const DocumentId('remote-epub'),
+      );
+      addTearDown(doc.close);
+      List<String?> ranges() => fixture.requests
+          .where((request) => request.uri.host == _cdn)
+          .map((request) => request.headers['Range'])
+          .toList();
+
+      expect(doc.pageCount, 4);
+      expect(doc.rightToLeft, isTrue);
+      expect(ranges(), hasLength(3));
+      expect(ranges().last, 'bytes=${4 * block}-${6 * block - 1}');
+      expect(fixture.downloaded, lessThan(2 * 1024 * 1024));
+      for (final index in [0, 2, 3]) {
+        expect(await doc.readPage(index), images[order[index]]);
+      }
+      expect(fixture.downloaded, lessThan(fixture.content.length));
+      _expectLegacyComparisonRanges(fixture, opens: 1);
+    },
+  );
+}
+
+void _expectLegacyComparisonRanges(_Fixture fixture, {required int opens}) {
+  final linkRequests = fixture.requests.where(
+    (request) => request.uri.host == 'drive.quark.cn',
+  );
+  expect(fixture.linkRequests, opens * 2);
+  expect(linkRequests.map((request) => request.headers['User-Agent']), [
+    for (var open = 0; open < opens; open++) ...[
+      'Manjian/Quark-Experimental',
+      contains('quark-cloud-drive/2.5.20'),
+    ],
+  ]);
+  final contentRequests = fixture.requests.where(
+    (request) => request.uri.host == _cdn,
+  );
+  expect(contentRequests, isNotEmpty);
+  for (final request in contentRequests) {
+    expect(request.uri, Uri.parse(_url));
+    expect(request.method, 'GET');
+    expect(request.headers['User-Agent'], 'Manjian/Quark-Experimental');
+    expect(request.headers['Range'], matches(r'^bytes=\d+-\d+$'));
+  }
 }
 
 Matcher _sourceFailure(SourceErrorKind kind) =>
@@ -1169,6 +1482,25 @@ Uint8List _previewPdf() {
 }
 
 class _Fixture {
+  factory _Fixture.forLegacyComparison({
+    required Uint8List content,
+    required String fileName,
+  }) {
+    final fixture = _Fixture(
+      content: content,
+      cookies: [_cookie('auth', 'fixture', '.quark.cn', '/')],
+      compareOriginalLinkRoute: true,
+      allowLegacyDownloadIdentityForComparison: true,
+    );
+    fixture.row['file_name'] = fileName;
+    fixture.linkReply = () =>
+        fixture.requests.last.headers['User-Agent'] ==
+            'Manjian/Quark-Experimental'
+        ? _json({'code': 23018}, statusCode: 400)
+        : null;
+    return fixture;
+  }
+
   _Fixture({
     Uint8List? content,
     String cookie = 'auth=fixture',
@@ -1178,6 +1510,8 @@ class _Fixture {
     this.uid = 'uid-fixture',
     String? expectedAccountId,
     bool requireVerifiedSession = false,
+    bool compareOriginalLinkRoute = false,
+    bool allowLegacyDownloadIdentityForComparison = false,
     Future<void> Function(String)? onCookieChanged,
     Future<void> Function()? onUnauthorized,
     void Function(QuarkReadSample)? onReadSample,
@@ -1209,6 +1543,9 @@ class _Fixture {
       transport: transport,
       expectedAccountId: expectedAccountId,
       requireVerifiedSession: requireVerifiedSession,
+      compareOriginalLinkRoute: compareOriginalLinkRoute,
+      allowLegacyDownloadIdentityForComparison:
+          allowLegacyDownloadIdentityForComparison,
       onUnauthorized: onUnauthorized,
       onFileFailure: onFileFailure,
     );
@@ -1234,7 +1571,7 @@ class _Fixture {
   String? linkMd5;
   int downloaded = 0;
   FutureOr<QuarkResponse> Function(_Request)? downloadReply;
-  QuarkResponse Function()? linkReply;
+  QuarkResponse? Function()? linkReply;
   QuarkResponse Function()? previewReply;
   QuarkResponse Function()? statReply;
   QuarkResponse Function()? sortReply;
@@ -1271,7 +1608,10 @@ class _Fixture {
             'data': {'uid': uid, 'nickname': '测试账号'},
           }, headers: accountHeaders);
     }
-    if (request.uri.host != 'drive-pc.quark.cn') {
+    final comparison =
+        request.uri.host == 'drive.quark.cn' &&
+        request.uri.path == '/1/clouddrive/file/download';
+    if (request.uri.host != 'drive-pc.quark.cn' && !comparison) {
       return downloadReply?.call(request) ?? range(request);
     }
     final path = request.uri.path;

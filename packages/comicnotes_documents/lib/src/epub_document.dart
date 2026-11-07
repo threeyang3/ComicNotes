@@ -38,8 +38,9 @@ class EpubComicDocument extends ComicDocument implements ComicPresentation {
   }) async {
     final archive = await ZipResourceArchive.open(source);
     try {
+      const maxXmlBytes = 8 * 1024 * 1024;
       Future<XmlDocument> xml(String path) async => XmlDocument.parse(
-        utf8.decode(await archive.read(path, maxBytes: 8 * 1024 * 1024)),
+        utf8.decode(await archive.read(path, maxBytes: maxXmlBytes)),
       );
       final container = await xml('META-INF/container.xml');
       final rootfiles = _elements(container, 'rootfile').toList();
@@ -83,8 +84,7 @@ class EpubComicDocument extends ComicDocument implements ComicPresentation {
         }
       }
       final spine = _elements(package, 'spine').single;
-      final ordered = <String>[];
-      final logicalNames = <String>[];
+      final spineItems = <_Item>[];
       for (final ref in spine.childElements.where(
         (e) => e.name.local == 'itemref',
       )) {
@@ -92,11 +92,21 @@ class EpubComicDocument extends ComicDocument implements ComicPresentation {
         final item = manifest[ref.getAttribute('idref')];
         if (item == null)
           throw const ComicDocumentException('EPUB 阅读顺序引用了不存在的资源。');
+        spineItems.add(item);
+      }
+      await archive.warmAdjacentResources(
+        spineItems
+            .where((item) => _pageMarkupTypes.contains(item.type))
+            .map((item) => item.path),
+        maxEntryBytes: maxXmlBytes,
+      );
+      final ordered = <String>[];
+      final logicalNames = <String>[];
+      for (final item in spineItems) {
         final imagePaths = <String>[];
         if (_imageTypes.contains(item.type)) {
           imagePaths.add(item.path);
-        } else if (item.type == 'application/xhtml+xml' ||
-            item.type == 'image/svg+xml') {
+        } else if (_pageMarkupTypes.contains(item.type)) {
           final content = await xml(item.path);
           final body =
               _elements(content, 'body').firstOrNull ?? content.rootElement;
@@ -266,6 +276,7 @@ class EpubComicDocument extends ComicDocument implements ComicPresentation {
     'image/gif',
     'image/webp',
   };
+  static const _pageMarkupTypes = {'application/xhtml+xml', 'image/svg+xml'};
 }
 
 class _Item {

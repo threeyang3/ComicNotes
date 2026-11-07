@@ -39,8 +39,28 @@ enum SourceLifecycle {
   repairRequired,
 }
 
-/// Quark's device-local cookie sources have no portable account identity.
+/// Quark cookie sources for which the service did not supply an account UID.
 const quarkLocalAuthProfileId = 'quark-local-cookie-v1';
+const quarkVerifiedAuthProfileId = 'quark-web-cookie-v1';
+
+final _quarkLocalAccountId = RegExp(
+  r'^local:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+);
+
+bool isQuarkLocalAccountId(String value) =>
+    value.length == 42 && _quarkLocalAccountId.hasMatch(value);
+
+/// Local account whose portable PIN must be set up on the original device.
+const quarkLegacyPinVerifier = 'legacy';
+
+final _portableQuarkPinVerifier = RegExp(
+  r'^pbkdf2-sha256-v1:[0-9a-f]{32}:[0-9a-f]{64}$',
+);
+
+bool isPortableQuarkPinVerifier(String? value) =>
+    value != null &&
+    value.length == 114 &&
+    _portableQuarkPinVerifier.hasMatch(value);
 
 class SourceAccount {
   const SourceAccount({
@@ -52,12 +72,21 @@ class SourceAccount {
     required this.credentialRef,
     required this.createdAt,
     required this.updatedAt,
+    this.quarkLoginKey,
+    this.quarkPinVerifier,
     this.generation = 0,
     this.lifecycle = SourceLifecycle.pending,
     this.enabled = false,
   });
   final SourceId id;
   final String provider, accountId, authProfileId, displayName, credentialRef;
+
+  /// Device-local keyed digest of the Quark nickname and user-defined PIN.
+  final String? quarkLoginKey;
+
+  /// Portable salted PIN verifier, or [quarkLegacyPinVerifier] for older enrollments.
+  final String? quarkPinVerifier;
+
   final DateTime createdAt, updatedAt;
   final int generation;
   final SourceLifecycle lifecycle;
@@ -67,6 +96,8 @@ class SourceAccount {
     SourceLifecycle? lifecycle,
     bool? enabled,
     int? generation,
+    String? quarkLoginKey,
+    String? quarkPinVerifier,
   }) => SourceAccount(
     id: id,
     provider: provider,
@@ -74,6 +105,8 @@ class SourceAccount {
     authProfileId: authProfileId,
     displayName: displayName ?? this.displayName,
     credentialRef: credentialRef,
+    quarkLoginKey: quarkLoginKey ?? this.quarkLoginKey,
+    quarkPinVerifier: quarkPinVerifier ?? this.quarkPinVerifier,
     createdAt: createdAt,
     updatedAt: DateTime.now().toUtc(),
     generation: generation ?? this.generation,

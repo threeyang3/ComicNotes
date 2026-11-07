@@ -36,15 +36,15 @@ void main() {
     return _codec.decodeEnvelope((await response.future)!);
   }
 
-  late Completer<void> opened;
+  late Completer<MethodCall> opened;
   late Completer<bool> closed;
 
   setUp(() {
-    opened = Completer<void>();
+    opened = Completer<MethodCall>();
     closed = Completer<bool>();
     messenger.setMockMethodCallHandler(_platform, (call) async {
       if (call.method == 'openQuarkAuthorization') {
-        opened.complete();
+        opened.complete(call);
         return closed.future;
       }
       throw MissingPluginException();
@@ -59,6 +59,7 @@ void main() {
       var attempts = 0;
       final result = authorizeQuarkInWebView(
         cancellation: CancellationController().token,
+        confirmAccountManually: true,
         connect: (_, _) async {
           if (++attempts == 1) {
             throw const SourceException(
@@ -70,7 +71,7 @@ void main() {
           }
         },
       );
-      await opened.future;
+      expect((await opened.future).arguments, {'confirmAccount': 'true'});
       final failure = await confirmInWebView();
       expect(failure, contains('未返回可核验的账号标识'));
       expect(failure, isNot(contains('private provider payload')));
@@ -105,7 +106,7 @@ void main() {
         ),
       ),
     );
-    await opened.future;
+    expect((await opened.future).arguments, isNull);
     final reply = confirmInWebView();
     await verifying.future;
     closed.complete(false);

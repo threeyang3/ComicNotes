@@ -344,7 +344,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
         guard self.quarkAuthorization == nil else {
           result(FlutterError(code: "authorization_open", message: "夸克登录窗口已打开。", details: nil)); return
         }
-        let authorization = QuarkAuthorizationWindow(verify: { cookies, verified in
+        let authorization = QuarkAuthorizationWindow(confirmAccountManually: args["confirmAccount"] == "true", verify: { cookies, verified in
           quarkAuthorizationChannel.invokeMethod("verifyQuarkAuthorization", arguments: cookies) { response in
             if response == nil || response is NSNull {
               verified(nil)

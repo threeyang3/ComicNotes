@@ -78,11 +78,18 @@ final class QuarkApi {
     QuarkTransport? transport,
     this.expectedAccountId,
     bool requireVerifiedSession = false,
+    bool compareOriginalLinkRoute = false,
+    bool allowLegacyDownloadIdentityForComparison = false,
+    void Function(String)? onOriginalLinkComparison,
     Future<void> Function()? onUnauthorized,
     void Function(QuarkFileDiagnostic)? onFileFailure,
   }) : _cookies = session,
        _transport = transport ?? HttpQuarkTransport(),
        _requireVerifiedSession = requireVerifiedSession,
+       _compareOriginalLinkRoute = compareOriginalLinkRoute,
+       _allowLegacyDownloadIdentityForComparison =
+           allowLegacyDownloadIdentityForComparison,
+       _onOriginalLinkComparison = onOriginalLinkComparison,
        _onUnauthorized = onUnauthorized,
        _onFileFailure = onFileFailure;
 
@@ -90,6 +97,9 @@ final class QuarkApi {
   final QuarkSession _cookies;
   final QuarkTransport _transport;
   final bool _requireVerifiedSession;
+  final bool _compareOriginalLinkRoute;
+  final bool _allowLegacyDownloadIdentityForComparison;
+  final void Function(String)? _onOriginalLinkComparison;
   final Future<void> Function()? _onUnauthorized;
   final void Function(QuarkFileDiagnostic)? _onFileFailure;
   final _lifetime = CancellationController();
@@ -264,30 +274,45 @@ final class QuarkApi {
     CancellationToken cancellation, {
     Map<String, Object>? body,
     void Function(Map<String, dynamic>)? validateAccount,
+    String? userAgent,
   }) async {
     final account = validateAccount != null;
     final preview = uri.path == '/1/clouddrive/pdf/preview';
     final originalDownload = uri.path == '/1/clouddrive/file/download';
+    final comparison = originalDownload && uri.host == 'drive.quark.cn';
     cancellation.throwIfCancelled();
     final cookie = _cookies._header(uri);
+    if (comparison && cookie == null) {
+      throw const SourceException(
+        kind: SourceErrorKind.unavailable,
+        message: '当前夸克网页登录未授权此取链域名。',
+        retryable: false,
+      );
+    }
     if (cookie == null) await _unauthorized(cancellation);
     final response = await _send(
       body == null ? 'GET' : 'POST',
       uri,
       {
-        'Accept': 'application/json',
+        'Accept': comparison
+            ? 'application/json, text/plain, */*'
+            : 'application/json',
         'Accept-Encoding': 'identity',
-        'Referer': '$_origin/',
-        'Origin': _origin,
+        'Referer': comparison ? _origin : '$_origin/',
+        if (!comparison) 'Origin': _origin,
         'Cookie': cookie,
-        if (body != null) 'Content-Type': 'application/json; charset=utf-8',
+        if (body != null)
+          'Content-Type': comparison
+              ? 'application/json'
+              : 'application/json; charset=utf-8',
       },
       cancellation,
       body: body == null ? null : jsonEncode(body),
+      userAgent: userAgent,
     );
     try {
       final status = response.statusCode;
-      if (status == 401) {
+      if (status == 401 && !comparison) {
         await _unauthorized(cancellation, httpStatus: preview ? status : null);
       }
       if (status != 200) {
@@ -343,7 +368,7 @@ final class QuarkApi {
       } else {
         final status = decoded['status'];
         final code = decoded['code'];
-        if (status == 401 || code == 401) {
+        if ((status == 401 || code == 401) && !comparison) {
           await _unauthorized(
             cancellation,
             httpStatus: preview ? response.statusCode : null,
@@ -370,7 +395,9 @@ final class QuarkApi {
       }
       cancellation.throwIfCancelled();
       // Only the two API origins can rotate persisted account credentials.
-      await _cookies._receive(uri, response.values('set-cookie'));
+      if (!comparison) {
+        await _cookies._receive(uri, response.values('set-cookie'));
+      }
       cancellation.throwIfCancelled();
       return decoded;
     } finally {
@@ -424,6 +451,7 @@ final class QuarkApi {
     Map<String, String> headers,
     CancellationToken cancellation, {
     String? body,
+    String? userAgent,
   }) async {
     cancellation.throwIfCancelled();
     if (_expired) throw _reauth;
@@ -431,7 +459,7 @@ final class QuarkApi {
       final response = await _transport.send(
         method,
         uri,
-        headers: {...headers, 'User-Agent': _userAgent},
+        headers: {...headers, 'User-Agent': userAgent ?? _userAgent},
         body: body,
         cancellation: cancellation,
       );
@@ -540,17 +568,68 @@ final class QuarkApi {
     return _QuarkItem.parse(item);
   }
 
-  Future<_QuarkLink> _link(String fid, CancellationToken cancellation) async {
-    final response = await _json(
-      _drive('file/download'),
+  static const _legacyComparisonUserAgent =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 '
+      'Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch';
+  Future<_QuarkLink> _link(
+    _QuarkItem item,
+    CancellationToken cancellation, {
+    required bool ranged,
+  }) async {
+    final fid = item.fid;
+    final uri = _compareOriginalLinkRoute
+        ? Uri.https('drive.quark.cn', '/1/clouddrive/file/download', {
+            'pr': 'ucpro',
+            'fr': 'pc',
+          })
+        : _drive('file/download');
+    Future<Map<String, dynamic>> request({String? userAgent}) => _json(
+      uri,
       cancellation,
       body: {
         'fids': [fid],
       },
+      userAgent: userAgent,
     );
+    Map<String, dynamic> response;
+    var usedLegacy = false;
+    try {
+      response = await request();
+    } on SourceException catch (error) {
+      final name = item.name.toLowerCase();
+      if (!_compareOriginalLinkRoute ||
+          !_allowLegacyDownloadIdentityForComparison ||
+          !ranged ||
+          !identical(error, QuarkStorageSource.originalDownloadTooLarge) ||
+          !(name.endsWith('.epub') || name.endsWith('.cbz'))) {
+        rethrow;
+      }
+      _onOriginalLinkComparison?.call('identity=manjian http=400 code=23018');
+      usedLegacy = true;
+      response = await request(userAgent: _legacyComparisonUserAgent);
+    }
     final data = response['data'];
+    if (usedLegacy && data is List && data.length == 1) {
+      final row = data.single;
+      final raw = row is Map ? row['download_url'] : null;
+      final host = raw is String ? Uri.tryParse(raw)?.host : null;
+      if (host != null &&
+          RegExp(
+            r'^dl-[a-z0-9-]{1,30}\.(?:drive|pds)\.quark\.cn$',
+          ).hasMatch(host)) {
+        _onOriginalLinkComparison?.call('identity=legacy deliveryHost=$host');
+      }
+    }
     final direct = _directLink(data, fid);
-    if (direct != null) return direct;
+    if (direct != null) {
+      if (_compareOriginalLinkRoute) {
+        _onOriginalLinkComparison?.call(
+          'identity=${usedLegacy ? 'legacy' : 'manjian'} link=accepted',
+        );
+      }
+      return direct;
+    }
     if (data is! Map<String, dynamic>) {
       throw _linkProtocol(QuarkLinkIssue.invalidData);
     }
@@ -615,9 +694,10 @@ final class QuarkApi {
 
   static const _downloadUrlKeys = ['download_url', 'downloadUrl', 'url'];
   static const _originalDownloadHost = 'dl-pc-zb.drive.quark.cn';
+  static const _comparisonDownloadHost = 'dl-pc-sz.drive.quark.cn';
   static const _pdfPreviewHost = 'dl-c-zb-u.drive.quark.cn';
 
-  static _QuarkLink? _directLink(Object? data, String fid) {
+  _QuarkLink? _directLink(Object? data, String fid) {
     if (data is List) return _parseLink(data, fid);
     if (data is! Map<String, dynamic>) return null;
     if (data['list'] is List) return _parseLink(data['list'], fid);
@@ -629,11 +709,7 @@ final class QuarkApi {
     return null;
   }
 
-  static _QuarkLink _parseLink(
-    Object? value,
-    String fid, {
-    bool preview = false,
-  }) {
+  _QuarkLink _parseLink(Object? value, String fid, {bool preview = false}) {
     if (value is! List || value.length != 1) {
       throw _linkProtocol(QuarkLinkIssue.invalidData);
     }
@@ -679,7 +755,7 @@ final class QuarkApi {
     for (var redirects = 0; redirects <= 4; redirects++) {
       if (!_downloadTarget(target, preview: preview)) throw _badResponse;
       final previewHost = preview && target.host == _pdfPreviewHost;
-      final originalHost = !preview && target.host == _originalDownloadHost;
+      final originalHost = !preview && _originalContentHost(target.host);
       final cookie =
           _firstPartyDownloadHost(target.host) || previewHost || originalHost
           ? _cookies._header(target)
@@ -708,14 +784,20 @@ final class QuarkApi {
     throw _badResponse;
   }
 
-  static bool _downloadTarget(Uri uri, {required bool preview}) =>
+  bool _downloadTarget(Uri uri, {required bool preview}) =>
       uri.scheme == 'https' &&
       uri.userInfo.isEmpty &&
       !uri.hasFragment &&
       uri.port == 443 &&
       (_firstPartyDownloadHost(uri.host) ||
           uri.host.endsWith('.aliyuncs.com') ||
-          uri.host == (preview ? _pdfPreviewHost : _originalDownloadHost));
+          (preview
+              ? uri.host == _pdfPreviewHost
+              : _originalContentHost(uri.host)));
+
+  bool _originalContentHost(String host) =>
+      host == _originalDownloadHost ||
+      (_compareOriginalLinkRoute && host == _comparisonDownloadHost);
 
   static bool _firstPartyDownloadHost(String host) =>
       host == _driveHost ||

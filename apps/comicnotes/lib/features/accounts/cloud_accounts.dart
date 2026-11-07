@@ -1,18 +1,21 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
 
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../../platform/keychain_credential_store.dart';
+import 'quark_pin_verifier.dart';
 import 'quark_web_authorization.dart';
 
 const quarkExperimentEnabled =
     kDebugMode && bool.fromEnvironment('MANJIAN_QUARK_EXPERIMENT');
-
-const _quarkAuthProfile = 'quark-web-cookie-v1';
 
 bool isLocalQuarkSource(SourceAccount row) =>
     row.provider == CloudSourceKind.quark.id &&
@@ -40,11 +43,18 @@ enum CloudSourceKind {
 }
 
 class CloudAccounts extends ChangeNotifier {
-  CloudAccounts(this.accounts, {QuarkTransport Function()? quarkTransport})
-    : _quarkTransport = quarkTransport;
+  CloudAccounts(
+    this.accounts, {
+    QuarkTransport Function()? quarkTransport,
+    Future<String> Function(String nickname, String pin)? quarkLoginKey,
+  }) : _quarkTransport = quarkTransport,
+       _quarkLoginKey =
+           quarkLoginKey ??
+           ((nickname, pin) => _deviceQuarkLoginKey(accounts, nickname, pin));
 
   final SourceAccounts accounts;
   final QuarkTransport Function()? _quarkTransport;
+  final Future<String> Function(String nickname, String pin) _quarkLoginKey;
   CancellationController? _operation;
   bool _disconnecting = false;
   OneDriveDeviceChallenge? challenge;
@@ -63,18 +73,24 @@ class CloudAccounts extends ChangeNotifier {
   String rowStatus(SourceAccount row) {
     final problem = accounts.problems[row.id];
     if (isLocalQuarkSource(row) &&
+        row.quarkPinVerifier == quarkLegacyPinVerifier &&
+        row.quarkLoginKey == null) {
+      return '等待原设备更新连接密码并同步';
+    }
+    if (isLocalQuarkSource(row) &&
         (row.lifecycle == SourceLifecycle.repairRequired ||
             problem == AccountProblem.missing ||
             problem == AccountProblem.corrupt ||
             problem == AccountProblem.needsReauth)) {
-      return '登录已失效，请添加新来源';
+      return '登录已失效，请更新会话';
     }
     if (problem != null) return _accountMessage(problem);
     return switch (row.lifecycle) {
       SourceLifecycle.configured => '已连接',
       SourceLifecycle.pending => '连接待完成',
       SourceLifecycle.disconnecting => '已禁用，凭据清理待完成',
-      SourceLifecycle.disconnected => '已断开',
+      SourceLifecycle.disconnected =>
+        row.provider == CloudSourceKind.quark.id ? '未授权此设备' : '已断开',
       SourceLifecycle.repairRequired =>
         row.provider == CloudSourceKind.quark.id ? '登录已失效，请重新连接' : '需要重新连接',
     };
@@ -146,6 +162,8 @@ class CloudAccounts extends ChangeNotifier {
         SourceErrorKind.cancelled => '已取消。',
         _ => '网盘未返回有效的目录，请检查服务器地址或稍后重试。',
       };
+    } on _QuarkLocalLoginInput catch (error) {
+      status = error.message;
     } on _IncompleteWebDavCredentials {
       status = kind == CloudSourceKind.nutstore
           ? '请填写坚果云邮箱和应用密码。'
@@ -252,7 +270,12 @@ class CloudAccounts extends ChangeNotifier {
     }
   });
 
-  Future<bool> connectQuark({String? cookie, SourceId? reconnect}) async {
+  Future<bool> connectQuark({
+    String? cookie,
+    SourceId? reconnect,
+    String? pin,
+    bool confirmLocalAccount = false,
+  }) async {
     if (!quarkExperimentEnabled) return false;
     return _connect(CloudSourceKind.quark, (token) async {
       final existing = reconnect == null
@@ -260,9 +283,24 @@ class CloudAccounts extends ChangeNotifier {
           : rows(
               CloudSourceKind.quark,
             ).where((row) => row.id == reconnect).firstOrNull;
-      if (reconnect != null &&
-          (existing == null || isLocalQuarkSource(existing))) {
+      if (reconnect != null && existing == null) {
         throw const AccountException(AccountProblem.accountMismatch);
+      }
+      final localReconnect = existing != null && isLocalQuarkSource(existing);
+      if (localReconnect &&
+          existing.quarkPinVerifier == quarkLegacyPinVerifier &&
+          existing.quarkLoginKey == null) {
+        throw const _QuarkLocalLoginInput('请先在原设备设置连接密码，或用原密码更新会话，再同步到此设备。');
+      }
+      final enteredPin = pin?.trim() ?? '';
+      final usesLocalLogin =
+          (localReconnect || existing == null) &&
+          (localReconnect || enteredPin.isNotEmpty);
+      if (usesLocalLogin && !RegExp(r'^[0-9]{6}$').hasMatch(enteredPin)) {
+        throw const _QuarkLocalLoginInput('请输入 6 位数字连接密码。');
+      }
+      if (usesLocalLogin && !confirmLocalAccount) {
+        throw const _QuarkLocalLoginInput('请确认所登录的夸克账号。');
       }
       Future<void> connect(
         QuarkSession session,
@@ -270,7 +308,7 @@ class CloudAccounts extends ChangeNotifier {
       ) async {
         final api = QuarkApi(
           session: session,
-          expectedAccountId: existing?.accountId,
+          expectedAccountId: localReconnect ? null : existing?.accountId,
           transport: _quarkTransport?.call(),
         );
         var profileVerified = false;
@@ -279,21 +317,98 @@ class CloudAccounts extends ChangeNotifier {
             cancellation: token,
             onProfileVerified: () => profileVerified = true,
           );
+          var target = existing;
+          String? pinVerifier;
+          if (usesLocalLogin) {
+            if (localReconnect && existing.displayName != profile.displayName) {
+              throw const AccountException(AccountProblem.accountMismatch);
+            }
+            final quarkRows = rows(CloudSourceKind.quark);
+            final hasVerifiedSource =
+                profile.accountId != null &&
+                quarkRows.any(
+                  (row) =>
+                      row.authProfileId == quarkVerifiedAuthProfileId &&
+                      row.accountId == profile.accountId,
+                );
+            if (localReconnect || !hasVerifiedSource) {
+              final candidates = localReconnect
+                  ? [existing]
+                  : quarkRows.where(
+                      (row) =>
+                          isLocalQuarkSource(row) &&
+                          row.displayName == profile.displayName,
+                    );
+              final matches = <SourceAccount>[];
+              String? legacyKey;
+              var awaitsLegacyUpgrade = false;
+              for (final candidate in candidates) {
+                token.throwIfCancelled();
+                final verifier = candidate.quarkPinVerifier;
+                final legacy = candidate.quarkLoginKey;
+                if (isPortableQuarkPinVerifier(verifier)) {
+                  if (await matchesQuarkPinVerifier(
+                    verifier!,
+                    profile.displayName,
+                    enteredPin,
+                  )) {
+                    matches.add(candidate);
+                  }
+                } else if (legacy != null) {
+                  legacyKey ??= await _quarkLoginKey(
+                    profile.displayName,
+                    enteredPin,
+                  );
+                  if (legacy == legacyKey) matches.add(candidate);
+                } else if (verifier == quarkLegacyPinVerifier) {
+                  awaitsLegacyUpgrade = true;
+                } else if (localReconnect) {
+                  matches.add(candidate);
+                }
+              }
+              if (matches.length > 1 || localReconnect && matches.isEmpty) {
+                throw const AccountException(AccountProblem.accountMismatch);
+              }
+              target = matches.singleOrNull;
+              if (target == null &&
+                  profile.accountId == null &&
+                  awaitsLegacyUpgrade) {
+                throw const AccountException(AccountProblem.repairRequired);
+              }
+              if (target != null || profile.accountId == null) {
+                final verifier = target?.quarkPinVerifier;
+                token.throwIfCancelled();
+                pinVerifier = isPortableQuarkPinVerifier(verifier)
+                    ? verifier
+                    : await createQuarkPinVerifier(
+                        profile.displayName,
+                        enteredPin,
+                      );
+              }
+            }
+          }
+          final local = target != null
+              ? isLocalQuarkSource(target)
+              : profile.accountId == null;
           final now = DateTime.now().toUtc();
           await accounts.connect(
             provider: CloudSourceKind.quark.id,
             name: profile.displayName,
             bundle: _quarkBundle(
-              profile.accountId ?? 'local:${generateUuidV4()}',
+              local
+                  ? target?.accountId ?? 'local:${generateUuidV4()}'
+                  : profile.accountId!,
               session.snapshot,
               now,
               1,
-              authProfileId: profile.accountId == null
+              authProfileId: local
                   ? quarkLocalAuthProfileId
-                  : _quarkAuthProfile,
+                  : quarkVerifiedAuthProfileId,
             ),
             operation: token,
-            reconnect: reconnect,
+            reconnect: target?.id,
+            quarkLoginKey: local ? target?.quarkLoginKey : null,
+            quarkPinVerifier: local ? pinVerifier : null,
           );
         } on SourceException catch (error) {
           final cause = error.cause;
@@ -312,12 +427,48 @@ class CloudAccounts extends ChangeNotifier {
       }
 
       if (cookie == null) {
-        await authorizeQuarkInWebView(cancellation: token, connect: connect);
+        await authorizeQuarkInWebView(
+          cancellation: token,
+          connect: connect,
+          confirmAccountManually: usesLocalLogin,
+        );
       } else {
         await connect(QuarkSession.fromCookieHeader(cookie), token);
       }
     });
   }
+
+  static const _quarkLoginSecretRef = 'comicnotes/quark/local-login-key-v1';
+  static final _quarkLoginSecretQueue = CommitQueue();
+
+  static Future<String> _deviceQuarkLoginKey(
+    SourceAccounts accounts,
+    String nickname,
+    String pin,
+  ) => _quarkLoginSecretQueue.run(() async {
+    const keychain = KeychainCredentialStore();
+    final stored = await keychain.readSecret(_quarkLoginSecretRef);
+    final List<int> key;
+    if (stored == null) {
+      if (accounts.records.all().any((row) => row.quarkLoginKey != null)) {
+        throw const AccountException(AccountProblem.missing);
+      }
+      final random = Random.secure();
+      key = List.generate(32, (_) => random.nextInt(256));
+      await keychain.writeSecret(_quarkLoginSecretRef, base64Url.encode(key));
+    } else {
+      try {
+        key = base64Url.decode(stored);
+        if (key.length != 32) throw const FormatException();
+      } on FormatException {
+        throw const AccountException(AccountProblem.corrupt);
+      }
+    }
+    return Hmac(
+      sha256,
+      key,
+    ).convert(utf8.encode(jsonEncode([nickname, pin]))).toString();
+  });
 
   static CredentialBundle _quarkBundle(
     String accountId,
@@ -421,7 +572,7 @@ class CloudAccounts extends ChangeNotifier {
     if (kind == CloudSourceKind.quark) {
       final local = isLocalQuarkSource(record);
       if (!quarkExperimentEnabled ||
-          (!local && record.authProfileId != _quarkAuthProfile)) {
+          (!local && record.authProfileId != quarkVerifiedAuthProfileId)) {
         throw const AccountException(AccountProblem.unavailable);
       }
       var revision = bundle.revision;
@@ -441,6 +592,14 @@ class CloudAccounts extends ChangeNotifier {
         session: cookies,
         expectedAccountId: local ? null : record.accountId,
         requireVerifiedSession: local,
+        compareOriginalLinkRoute: const bool.fromEnvironment(
+          'MANJIAN_QUARK_LINK_COMPARISON',
+        ),
+        allowLegacyDownloadIdentityForComparison: const bool.fromEnvironment(
+          'MANJIAN_QUARK_LINK_COMPARISON_LEGACY',
+        ),
+        onOriginalLinkComparison: (event) =>
+            debugPrint('Quark link comparison $event'),
         onUnauthorized: () async {
           if (session.active) await markRepair();
         },
@@ -505,6 +664,11 @@ class CloudAccounts extends ChangeNotifier {
 
 class _IncompleteWebDavCredentials implements Exception {
   const _IncompleteWebDavCredentials();
+}
+
+class _QuarkLocalLoginInput implements Exception {
+  const _QuarkLocalLoginInput(this.message);
+  final String message;
 }
 
 class _OneDriveCredentials {

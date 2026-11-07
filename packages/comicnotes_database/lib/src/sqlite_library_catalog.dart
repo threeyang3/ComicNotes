@@ -4,7 +4,11 @@ import 'dart:convert';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart'
-    show SourceEntryKind, SourceStat, quarkLocalAuthProfileId;
+    show
+        SourceEntryKind,
+        SourceStat,
+        isPortableQuarkPinVerifier,
+        quarkLocalAuthProfileId;
 import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -1141,6 +1145,110 @@ class SqliteLibraryCatalog
         beforeCommit: beforeCommit,
       );
 
+  /// Returns other local Quark sources that can receive a verified replica.
+  /// The caller also checks the live source registry and session.
+  List<SourceId> localQuarkRecoverySources(SourceId previousSourceId) => [
+    for (final row in _database.select(
+      '''
+      SELECT target.id FROM source_accounts previous JOIN source_accounts target
+        ON target.provider=previous.provider AND target.auth_profile_id=previous.auth_profile_id
+        AND target.id<>previous.id AND target.account_id<>previous.account_id
+      WHERE previous.id=? AND previous.provider='quark' AND previous.auth_profile_id=?
+        AND previous.account_id GLOB 'local:?*' AND target.account_id GLOB 'local:?*'
+        AND target.lifecycle='configured' AND target.enabled=1
+      ORDER BY target.created_at,target.id
+      ''',
+      [previousSourceId.value, quarkLocalAuthProfileId],
+    ))
+      SourceId(row['id'] as String),
+  ];
+
+  /// Attach a verified file on a new local Quark source to the existing book.
+  /// Keep the original replica and its device-local account identity.
+  bool recoverLocalQuarkReplica({
+    required DocumentReplica previous,
+    required Document verified,
+    required SourceId destinationSourceId,
+    required SourceStat destination,
+    required void Function() beforeCommit,
+  }) {
+    if (previous.kind != DocumentReplicaKind.remote ||
+        previous.documentId != verified.id ||
+        destinationSourceId == previous.sourceId ||
+        destination.kind != SourceEntryKind.file ||
+        destination.locator != previous.locator ||
+        LibraryRemoteReference.fileIdForLocator('quark', previous.location) ==
+            null ||
+        !_canMatchDocument(verified)) {
+      return false;
+    }
+    var changed = false;
+    final recovered = commitOrganizationChanges(() {
+      if (!localQuarkRecoverySources(
+        previous.sourceId,
+      ).contains(destinationSourceId)) {
+        return false;
+      }
+      final current = _database.select(
+        '''
+        SELECT 1 FROM document_replicas r JOIN documents d ON d.id=r.document_id
+        WHERE r.id=? AND r.document_id=? AND r.source_id=? AND r.location=? AND r.kind='remote'
+          AND d.format=? AND d.fingerprint=? AND d.page_count=?
+          AND EXISTS (SELECT 1 FROM publication_documents WHERE document_id=d.id)
+          AND NOT EXISTS (SELECT 1 FROM library_deleted_documents WHERE document_id=d.id)
+        ''',
+        [
+          previous.id.value,
+          verified.id.value,
+          previous.sourceId.value,
+          previous.location,
+          verified.format.name,
+          verified.fingerprint,
+          verified.pageCount,
+        ],
+      );
+      if (current.isEmpty) return false;
+      final existing = _database.select(
+        'SELECT id,document_id,kind,availability FROM document_replicas WHERE source_id=? AND location=?',
+        [destinationSourceId.value, destination.locator.value],
+      ).firstOrNull;
+      if (existing != null &&
+          (existing['document_id'] != verified.id.value ||
+              existing['kind'] != 'remote')) {
+        return false;
+      }
+      final latest = _database.select(
+        'SELECT id,updated_at FROM document_replicas WHERE document_id=? ORDER BY updated_at DESC,id LIMIT 1',
+        [verified.id.value],
+      ).single;
+      if (existing?['id'] == latest['id'] &&
+          existing?['availability'] == DocumentAvailability.available.name) {
+        return true;
+      }
+      final latestUpdate = DateTime.parse(latest['updated_at'] as String);
+      final now = DateTime.now().toUtc();
+      // Both the SQL library sort and the reader compare the updated time.
+      final updatedAt = (latestUpdate.isAfter(now) ? latestUpdate : now).add(
+        const Duration(milliseconds: 1),
+      );
+      final replica = DocumentReplica(
+        id: DocumentReplicaId(existing?['id'] as String? ?? generateUuidV4()),
+        documentId: verified.id,
+        sourceId: destinationSourceId,
+        locator: destination.locator,
+        kind: DocumentReplicaKind.remote,
+        fingerprint: verified.fingerprint,
+        updatedAt: updatedAt,
+      );
+      beforeCommit();
+      _writeReplica(replica);
+      changed = true;
+      return true;
+    }, notify: false);
+    if (changed) organizationDidChange();
+    return recovered;
+  }
+
   bool _relocateRemoteReplica({
     required String provider,
     required DocumentReplica previous,
@@ -1211,9 +1319,14 @@ class SqliteLibraryCatalog
             previous.id.value,
           ]);
         }
+        // A repaired synced copy belongs to this device. Give it a local ID
+        // so reconciliation cannot replace it with the old cloud locator.
+        final repairedId = targetId.startsWith('sync-remote-')
+            ? 'quark-local-repair-${generateUuidV4()}'
+            : targetId;
         _database.execute(
-          "UPDATE document_replicas SET location=?,availability='available',updated_at=? WHERE id=?",
-          [location.value, now.toIso8601String(), targetId],
+          "UPDATE document_replicas SET id=?,location=?,availability='available',updated_at=? WHERE id=?",
+          [repairedId, location.value, now.toIso8601String(), targetId],
         );
         return true;
       }
@@ -1602,21 +1715,27 @@ class SqliteLibraryCatalog
 
   /// Export current verified registrations and references received before
   /// this device authorizes the account.
-  List<LibraryRemoteReference> exportRemoteReferences() {
+  List<LibraryRemoteReference> exportRemoteReferences({
+    bool allowQuarkLocal = false,
+  }) {
     for (final row in _database.select("""
-      SELECT a.provider,a.account_id,a.auth_profile_id,r.location,r.document_id,
-        d.expected_remote_size,d.expected_remote_revision
+      SELECT a.provider,a.account_id,a.auth_profile_id,a.quark_pin_verifier,
+        r.location,r.document_id,d.expected_remote_size,d.expected_remote_revision
       FROM document_replicas r JOIN source_accounts a ON r.source_id=a.id
       JOIN documents d ON d.id=r.document_id
       WHERE r.kind='remote' AND r.id NOT LIKE 'sync-remote-%'
+        AND r.id NOT LIKE 'quark-local-repair-%'
         AND r.id NOT LIKE 'baidu-upload-%'
         AND EXISTS (SELECT 1 FROM publication_documents WHERE document_id=d.id)
       """)) {
-      _recordRemoteReference(row);
+      _recordRemoteReference(row, allowQuarkLocal: allowQuarkLocal);
     }
     return [
-      for (final row in _database.select("""
-        SELECT r.* FROM library_remote_replicas r
+      for (final row in _database.select(
+        """
+        SELECT r.*, a.quark_pin_verifier FROM library_remote_replicas r
+        LEFT JOIN source_accounts a ON r.provider='quark' AND a.provider=r.provider
+          AND a.account_id=r.account_id AND a.auth_profile_id=?
         WHERE EXISTS (SELECT 1 FROM publication_documents WHERE document_id=r.document_id)
         AND (r.provider NOT IN ('baidu','quark') OR (
           SELECT m.previous_file_id=r.file_id FROM library_remote_relocations m JOIN documents d
@@ -1626,23 +1745,36 @@ class SqliteLibraryCatalog
           AND (m.previous_file_id=r.file_id OR m.file_id=r.file_id)
           ORDER BY m.updated_at_us DESC,m.id DESC LIMIT 1
         ) IS NOT 1)
-        ORDER BY document_id,provider,account_id,file_id
-        """))
-        LibraryRemoteReference(
-          documentId: row['document_id'] as String,
-          provider: row['provider'] as String,
-          accountId: row['account_id'] as String,
-          fileId: row['file_id'] as String,
-          size: row['size'] as int?,
-          revision: row['revision'] as String?,
-        ),
+        ORDER BY r.document_id,r.provider,r.account_id,r.file_id
+        """,
+        [quarkLocalAuthProfileId],
+      ))
+        if (LibraryRemoteReference.hasPortableAccount(
+          row['provider'] as String,
+          row['account_id'] as String,
+          allowQuarkLocal:
+              allowQuarkLocal &&
+              isPortableQuarkPinVerifier(row['quark_pin_verifier'] as String?),
+        ))
+          LibraryRemoteReference(
+            documentId: row['document_id'] as String,
+            provider: row['provider'] as String,
+            accountId: row['account_id'] as String,
+            fileId: row['file_id'] as String,
+            size: row['size'] as int?,
+            revision: row['revision'] as String?,
+          ),
     ];
   }
 
-  void _recordRemoteReference(Row row) {
+  void _recordRemoteReference(Row row, {bool allowQuarkLocal = false}) {
     final provider = row['provider'] as String;
-    if (provider == 'quark' &&
-        row['auth_profile_id'] == quarkLocalAuthProfileId) {
+    final local =
+        provider == 'quark' &&
+        row['auth_profile_id'] == quarkLocalAuthProfileId;
+    if (local &&
+        !(allowQuarkLocal &&
+            isPortableQuarkPinVerifier(row['quark_pin_verifier'] as String?))) {
       return;
     }
     final locator = row['location'] as String;
@@ -1657,11 +1789,14 @@ class SqliteLibraryCatalog
         file,
         row['expected_remote_size'],
         row['expected_remote_revision'],
-      ]);
+      ], allowQuarkLocal: local && allowQuarkLocal);
     } on FormatException {
       return;
     }
-    if (_referenceRelocation(reference, reference.documentId) != null) return;
+    if ((local && !reference.isQuarkLocal) ||
+        _referenceRelocation(reference, reference.documentId) != null) {
+      return;
+    }
     _saveRemoteReference(reference, reference.documentId);
   }
 
@@ -1685,14 +1820,16 @@ class SqliteLibraryCatalog
   }
 
   int mergeRemoteReferences(
-    Iterable<LibraryRemoteReference> references,
-  ) => commitOrganizationChanges(() {
+    Iterable<LibraryRemoteReference> references, {
+    bool allowQuarkLocal = false,
+  }) => commitOrganizationChanges(() {
     var changed = 0;
     final aliases = organizationDocumentAliases();
     for (final reference in references) {
       if (!LibraryRemoteReference.hasPortableAccount(
         reference.provider,
         reference.accountId,
+        allowQuarkLocal: allowQuarkLocal,
       )) {
         continue;
       }
@@ -1732,16 +1869,34 @@ class SqliteLibraryCatalog
   }, notify: false);
 
   int reconcileRemoteReferences(
-    Map<(String, String), SourceId> authorized,
-  ) => commitOrganizationChanges(() {
+    Map<(String, String), SourceId> authorized, {
+    bool allowQuarkLocal = false,
+  }) => commitOrganizationChanges(() {
     final wanted = <String, (DocumentReplica, LibraryRemoteReference)>{};
     final ambiguous = <(SourceId, String)>{};
     final seen = <(SourceId, String)>{};
-    for (final link in exportRemoteReferences()) {
+    for (final link in exportRemoteReferences(
+      allowQuarkLocal: allowQuarkLocal,
+    )) {
       final source = authorized[(link.provider, link.accountId)];
       if (source == null) continue;
       final object = (source, link.locator);
       if (!seen.add(object)) ambiguous.add(object);
+      if (link.isQuarkLocal &&
+          _database
+              .select(
+                """
+          SELECT 1 FROM document_replicas
+          WHERE document_id=? AND source_id=? AND kind='remote'
+            AND id NOT LIKE 'sync-remote-%' LIMIT 1
+          """,
+                [link.documentId, source.value],
+              )
+              .isNotEmpty) {
+        // A verified or explicitly registered device-local copy takes
+        // precedence over an older snapshot for this source and book.
+        continue;
+      }
       final row = _database.select(
         'SELECT fingerprint,page_count FROM documents WHERE id=?',
         [link.documentId],

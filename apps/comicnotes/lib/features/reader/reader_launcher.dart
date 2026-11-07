@@ -595,6 +595,7 @@ class ReaderLauncher {
     final openClock =
         quarkExperimentEnabled &&
             (entry.document.format == DocumentFormat.cbz ||
+                entry.document.format == DocumentFormat.epub ||
                 entry.document.format == DocumentFormat.mobi ||
                 entry.document.format == DocumentFormat.pdf)
         ? (Stopwatch()..start())
@@ -685,7 +686,8 @@ class ReaderLauncher {
           replicaLocator: final locator?,
         )
             when openClock != null &&
-                entry.document.format == DocumentFormat.cbz &&
+                (entry.document.format == DocumentFormat.cbz ||
+                    entry.document.format == DocumentFormat.epub) &&
                 QuarkLocator.fileId(locator) != null =>
           openClock,
         _ => null,
@@ -934,8 +936,10 @@ class ReaderLauncher {
                   'from=${from == null ? 0 : from + 1} page=${sample.page + 1}';
               final elapsed = sample.elapsed.inMilliseconds;
               if (preview == null) {
+                final format = entry.document.format.name.toUpperCase();
                 debugPrint(
-                  'Quark reader frame event=$event $position elapsed_ms=$elapsed',
+                  'Quark $format reader frame event=$event $position '
+                  'count=${opened.pageCount} elapsed_ms=$elapsed',
                 );
               } else {
                 final transfer = preview.transfer;

@@ -13,11 +13,165 @@ import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 
+import '../accounts/cloud_accounts.dart' show quarkExperimentEnabled;
 import '../settings/remote_folder_picker.dart';
 import '../sources/source_errors.dart';
 import '../sources/sources_controller.dart';
 
 typedef RemoteFileRelocationAction = ({String label, VoidCallback run});
+
+List<BrowseSourceInfo> localQuarkVolumeRecoveryChoices(
+  LibraryEntry entry,
+  SqliteLibraryCatalog catalog,
+  SourcesController sources, {
+  bool afterUnauthorized = false,
+}) {
+  final previous = entry.replica;
+  if (!quarkExperimentEnabled ||
+      previous == null ||
+      previous.kind != DocumentReplicaKind.remote ||
+      QuarkLocator.fileId(previous.locator) == null ||
+      !_canRecoverQuarkVolume(entry.document) ||
+      (!afterUnauthorized && sources.registry.contains(previous.sourceId))) {
+    return const [];
+  }
+  final eligible = catalog.localQuarkRecoverySources(previous.sourceId).toSet();
+  return [
+    for (final source in sources.sources)
+      if (eligible.contains(source.id) &&
+          sources.registry.contains(source.id) &&
+          sources.registry.require(source.id) is QuarkStorageSource)
+        source,
+  ];
+}
+
+Future<bool> offerLocalQuarkVolumeRecovery(
+  BuildContext context, {
+  required LibraryEntry entry,
+  required SqliteLibraryCatalog catalog,
+  required SourcesController sources,
+  required List<BrowseSourceInfo> choices,
+  required bool Function() isCurrent,
+}) async {
+  final selected = await showDialog<SourceId>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: const Text('从夸克恢复此卷'),
+      children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
+          child: Text('请选择重新登录的来源。核对原卷册后即可从原进度继续阅读。'),
+        ),
+        for (final (index, source) in choices.indexed)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, source.id),
+            child: Text(
+              choices.length == 1
+                  ? '核对 ${source.name}'
+                  : '核对 ${source.name} · 来源 ${index + 1}',
+            ),
+          ),
+        SimpleDialogOption(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+      ],
+    ),
+  );
+  if (selected == null || !context.mounted || !isCurrent()) return false;
+  final previous = entry.replica!;
+  if (!sources.registry.contains(selected)) return false;
+  final binding = SourceBinding(
+    sources.registry,
+    sources.registry.require(selected),
+  );
+  final result = await showDialog<_IndexedRelocationResult>(
+    context: context,
+    barrierDismissible: false,
+    builder: (dialogContext) => _IndexedRelocationDialog(
+      route: ModalRoute.of(dialogContext)!,
+      title: '正在恢复夸克卷册',
+      message: '正在核对原卷册的页数和文件版本…',
+      verify: (cancellation, dialogIsCurrent) async =>
+          await verifyLocalQuarkVolumeRecovery(
+            catalog: catalog,
+            inspector: sources.importer.inspector,
+            binding: binding,
+            document: entry.document,
+            previous: previous,
+            cancellation: cancellation,
+            isCurrent: () =>
+                context.mounted && dialogIsCurrent() && isCurrent(),
+          )
+          ? _IndexedRelocationResult.applied
+          : _IndexedRelocationResult.fallback,
+    ),
+  );
+  if (result == _IndexedRelocationResult.fallback &&
+      context.mounted &&
+      isCurrent()) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('未能核验到原卷册，请检查选中的夸克来源和原文件。')));
+  }
+  return result == _IndexedRelocationResult.applied;
+}
+
+bool _canRecoverQuarkVolume(Document document) =>
+    (document.format == DocumentFormat.cbz ||
+        document.format == DocumentFormat.epub) &&
+    _canVerify(document);
+
+Future<bool> verifyLocalQuarkVolumeRecovery({
+  required SqliteLibraryCatalog catalog,
+  required DocumentInspector inspector,
+  required SourceBinding binding,
+  required Document document,
+  required DocumentReplica previous,
+  required CancellationToken cancellation,
+  required bool Function() isCurrent,
+}) async {
+  if (!quarkExperimentEnabled ||
+      !isCurrent() ||
+      !_canRecoverQuarkVolume(document) ||
+      previous.kind != DocumentReplicaKind.remote ||
+      previous.documentId != document.id ||
+      QuarkLocator.fileId(previous.locator) == null ||
+      binding.source is! QuarkStorageSource ||
+      !catalog
+          .localQuarkRecoverySources(previous.sourceId)
+          .contains(binding.source.id)) {
+    return false;
+  }
+  final before = await _statOrMissing(binding, previous.locator, cancellation);
+  if (before == null ||
+      before.locator != previous.locator ||
+      before.kind != SourceEntryKind.file ||
+      remoteDocumentFormat(before.name ?? '') != document.format ||
+      !_hasVersionEvidence(before)) {
+    return false;
+  }
+  if (!await _matchesOriginal(
+    inspector: inspector,
+    binding: binding,
+    document: document,
+    before: before,
+    cancellation: cancellation,
+  )) {
+    return false;
+  }
+  final after = await _statOrMissing(binding, previous.locator, cancellation);
+  if (after == null || !_sameEvidence(before, after) || !isCurrent()) {
+    return false;
+  }
+  return catalog.recoverLocalQuarkReplica(
+    previous: previous,
+    verified: document,
+    destinationSourceId: binding.source.id,
+    destination: after,
+    beforeCommit: () => binding.check(cancellation),
+  );
+}
 
 bool canRelocateMissingRemote(
   LibraryEntry entry,
@@ -584,9 +738,15 @@ class _VerificationReadSource implements RandomAccessDataSource {
 }
 
 class _IndexedRelocationDialog extends StatefulWidget {
-  const _IndexedRelocationDialog({required this.route, required this.verify});
+  const _IndexedRelocationDialog({
+    required this.route,
+    required this.verify,
+    this.title = '正在查找原漫画文件',
+    this.message = '正在核对索引中的候选文件…',
+  });
 
   final ModalRoute<_IndexedRelocationResult> route;
+  final String title, message;
   final Future<_IndexedRelocationResult> Function(
     CancellationToken,
     bool Function(),
@@ -638,13 +798,13 @@ class _IndexedRelocationDialogState extends State<_IndexedRelocationDialog> {
       if (didPop) _lifetime.cancel();
     },
     child: CNDialog(
-      title: const Text('正在查找原漫画文件'),
-      content: const Column(
+      title: Text(widget.title),
+      content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          LinearProgressIndicator(),
-          SizedBox(height: 8),
-          Text('正在核对索引中的候选文件…'),
+          const LinearProgressIndicator(),
+          const SizedBox(height: 8),
+          Text(widget.message),
         ],
       ),
       actions: [

@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'package:comicnotes_sources/comicnotes_sources.dart'
+    show isQuarkLocalAccountId;
+
 /// Stable provider references. The provider session, local SourceId and
 /// credential are only used by the device which authorizes this reference.
 final class LibraryRemoteReference {
@@ -15,9 +18,15 @@ final class LibraryRemoteReference {
   final int? size;
   final String? revision;
 
+  bool get isQuarkLocal =>
+      provider == 'quark' && isQuarkLocalAccountId(accountId);
+
   Object toJson() => [documentId, provider, accountId, fileId, size, revision];
 
-  factory LibraryRemoteReference.fromJson(Object? value) {
+  factory LibraryRemoteReference.fromJson(
+    Object? value, {
+    bool allowQuarkLocal = false,
+  }) {
     if (value
         case [
           final String document,
@@ -32,7 +41,11 @@ final class LibraryRemoteReference {
             (size == null || size >= 0) &&
             (revision == null || _revision.hasMatch(revision)) &&
             isFile(provider, file) &&
-            hasPortableAccount(provider, account) &&
+            hasPortableAccount(
+              provider,
+              account,
+              allowQuarkLocal: allowQuarkLocal,
+            ) &&
             (provider != 'quark' ||
                 revision == null ||
                 _quarkRevision.hasMatch(revision))) {
@@ -60,8 +73,14 @@ final class LibraryRemoteReference {
     r"^onedrive:item:[A-Za-z0-9_.~%!'()*-]+:[A-Za-z0-9_.~%!'()*-]+$",
   );
 
-  static bool hasPortableAccount(String provider, String accountId) =>
-      provider != 'quark' || _quarkAccount.hasMatch(accountId);
+  static bool hasPortableAccount(
+    String provider,
+    String accountId, {
+    bool allowQuarkLocal = false,
+  }) =>
+      provider != 'quark' ||
+      _quarkAccount.hasMatch(accountId) ||
+      (allowQuarkLocal && isQuarkLocalAccountId(accountId));
 
   static bool isFile(String provider, String file) => switch (provider) {
     'baidu' => _baidu.hasMatch(file) && int.tryParse(file) != null,

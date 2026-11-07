@@ -36,6 +36,7 @@ class SourceAccounts {
   final Map<SourceId, SourceSession> _sessions = {};
   final Map<SourceId, AccountRuntime> _runtimes = {};
   final Map<SourceId, AccountProblem> problems = {};
+  static final _quarkLoginKeyPattern = RegExp(r'^[0-9a-f]{64}$');
 
   SourceAccount _record(SourceId id) =>
       records.all().firstWhere((r) => r.id == id);
@@ -51,16 +52,43 @@ class SourceAccounts {
     required CredentialBundle bundle,
     required CancellationToken operation,
     SourceId? reconnect,
+    String? quarkLoginKey,
+    String? quarkPinVerifier,
   }) => _commits.run(() async {
     operation.throwIfCancelled();
+    if ((quarkLoginKey != null || quarkPinVerifier != null) &&
+        (provider != 'quark' ||
+            bundle.authProfileId != quarkLocalAuthProfileId ||
+            !bundle.accountId.startsWith('local:') ||
+            bundle.accountId.length == 'local:'.length ||
+            (quarkLoginKey != null &&
+                (quarkLoginKey.length != 64 ||
+                    !_quarkLoginKeyPattern.hasMatch(quarkLoginKey))) ||
+            (quarkPinVerifier != null &&
+                !isPortableQuarkPinVerifier(quarkPinVerifier)))) {
+      throw const AccountException(AccountProblem.corrupt);
+    }
+    final rows = records.all();
     SourceAccount? existing;
-    for (final row in records.all()) {
+    for (final row in rows) {
       if (row.provider == provider &&
           row.accountId == bundle.accountId &&
           row.authProfileId == bundle.authProfileId)
         existing = row;
     }
-    if (reconnect != null && existing?.id != reconnect) {
+    final enrolledKey = existing?.quarkLoginKey;
+    final enrolledVerifier = existing?.quarkPinVerifier;
+    if ((reconnect != null && existing?.id != reconnect) ||
+        (enrolledKey != null && enrolledKey != quarkLoginKey) ||
+        (enrolledVerifier == quarkLegacyPinVerifier && enrolledKey == null) ||
+        (enrolledVerifier != null &&
+            enrolledVerifier != quarkLegacyPinVerifier &&
+            enrolledVerifier != quarkPinVerifier) ||
+        (quarkLoginKey != null &&
+            rows.any(
+              (row) =>
+                  row.id != existing?.id && row.quarkLoginKey == quarkLoginKey,
+            ))) {
       throw const AccountException(AccountProblem.accountMismatch);
     }
     final now = DateTime.now().toUtc();
@@ -106,6 +134,8 @@ class SourceAccounts {
       final configured = pending.change(
         lifecycle: SourceLifecycle.configured,
         enabled: true,
+        quarkLoginKey: quarkLoginKey,
+        quarkPinVerifier: quarkPinVerifier,
       );
       records.save(configured);
       _register(configured, bundle);
