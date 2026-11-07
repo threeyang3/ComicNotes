@@ -37,7 +37,7 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
       styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     super.init()
 
-    window.title = "夸克网盘登录（实验性）"
+    window.title = "夸克网盘登录 · 漫笺诊断版"
     window.minSize = NSSize(width: 620, height: 460)
     window.isReleasedWhenClosed = false
     window.delegate = self
@@ -51,6 +51,8 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
     cancel.keyEquivalent = "\u{1b}"
     status.textColor = .secondaryLabelColor
     status.maximumNumberOfLines = 2
+    consent.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+    cancel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
     let footer = NSStackView(views: [status, cancel, consent])
     footer.orientation = .horizontal
     footer.alignment = .centerY
@@ -138,12 +140,14 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
       NSLog("Quark authorization WebKit scoped=\(scoped.count) recognizedSession=\(sessionCount)")
       guard !scoped.isEmpty else {
         self.showConsentFailure("没有取得可供漫笺核验的网页会话，可在此窗口重试。")
+        self.compareWebKitAccount()
         return
       }
       self.verify(scoped) { [weak self] error in
         guard let self, let finish = self.completion else { return }
         if let error {
           self.showConsentFailure(error)
+          self.compareWebKitAccount()
           return
         }
         self.completion = nil
@@ -156,6 +160,48 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
   private func showConsentFailure(_ message: String) {
     consent.isEnabled = true
     status.stringValue = message
+  }
+
+  /// Compare the same read-only endpoint inside the signed-in WebKit session.
+  /// The page body and identity stay in WebKit; Swift receives only a category.
+  private func compareWebKitAccount() {
+    guard isOnDriveOrigin else { return }
+    webView.callAsyncJavaScript(
+      """
+      if (location.origin !== 'https://pan.quark.cn') return 'wrongOrigin';
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      try {
+        const response = await fetch('/account/info?fr=pc&platform=pc', {
+          credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+          headers: {Accept: 'application/json'}, signal: controller.signal,
+        });
+        if (!response.ok) return 'responseStatus';
+        const result = await response.json();
+        if (result?.success === false) return 'rejected';
+        if (result?.success !== true && result?.code !== 'OK') return 'invalidEnvelope';
+        const data = result?.data;
+        if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+          return 'invalidEnvelope';
+        }
+        if (Object.keys(data).length === 0) return 'emptyProfile';
+        const hasId = value => (typeof value === 'string' && value.trim().length > 0) ||
+          (Number.isSafeInteger(value) && value > 0);
+        return hasId(data.uid) || hasId(data.user_id) ? 'hasKnownId' : 'missingKnownId';
+      } catch (error) {
+        return error instanceof SyntaxError ? 'unreadableResponse' : 'requestFailed';
+      } finally {
+        clearTimeout(timeout);
+      }
+      """, arguments: [:], in: nil, in: .defaultClient) { result in
+        let categories: Set<String> = [
+          "wrongOrigin", "responseStatus", "rejected", "invalidEnvelope", "emptyProfile",
+          "hasKnownId", "missingKnownId", "unreadableResponse", "requestFailed",
+        ]
+        let value = (try? result.get()) as? String ?? ""
+        let category = categories.contains(value) ? value : "unavailable"
+        NSLog("Quark authorization WebKit account=\(category)")
+      }
   }
 
   private static func allowsNavigation(to url: URL?) -> Bool {
