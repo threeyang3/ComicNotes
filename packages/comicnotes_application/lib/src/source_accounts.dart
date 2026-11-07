@@ -24,11 +24,13 @@ class SourceAccounts {
     required this.credentials,
     required this.registry,
     required this.factory,
+    this.providerAvailable,
   });
   final SourceAccountStore records;
   final CredentialStore credentials;
   final SourceRegistry registry;
   final AccountRuntimeFactory factory;
+  final bool Function(String provider)? providerAvailable;
   final Map<SourceId, int> _epochs = {};
   final CommitQueue _commits = CommitQueue();
   final Map<SourceId, SourceSession> _sessions = {};
@@ -218,6 +220,7 @@ class SourceAccounts {
     return _commits.run(() async {
       final rows = records.all();
       for (final row in rows) {
+        if (providerAvailable?.call(row.provider) == false) continue;
         if (sourceId != null && row.id != sourceId) continue;
         final epoch = epochs[row.id] ?? 0;
         if ((_epochs[row.id] ?? 0) != epoch) continue;

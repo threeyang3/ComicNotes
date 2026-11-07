@@ -21,6 +21,7 @@
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
+		F3C000000000000000000007 /* QuarkAuthorizationWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C000000000000000000008; };
 		F3C000000000000000000005 /* ManjianReadingProgressSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C000000000000000000006; };
 		F3C000000000000000000003 /* ManjianSettingsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C000000000000000000004; };
 		F3C000000000000000000001 /* ComicNotesKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C000000000000000000002; };
@@ -65,6 +66,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F3C000000000000000000008 /* QuarkAuthorizationWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuarkAuthorizationWindow.swift; sourceTree = "<group>"; };
 		F3C000000000000000000006 /* ManjianReadingProgressSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManjianReadingProgressSync.swift; sourceTree = "<group>"; };
 		F3C000000000000000000004 /* ManjianSettingsWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManjianSettingsWindow.swift; sourceTree = "<group>"; };
 		F3C000000000000000000002 /* ComicNotesKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicNotesKeychain.swift; sourceTree = "<group>"; };
@@ -200,6 +202,7 @@
 				F3C000000000000000000006 /* ManjianReadingProgressSync.swift */,
 				F3C000000000000000000004 /* ManjianSettingsWindow.swift */,
 				F3C000000000000000000002 /* ComicNotesKeychain.swift */,
+				F3C000000000000000000008 /* QuarkAuthorizationWindow.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
 				33CC11242044D66E0003C045 /* Resources */,
@@ -450,6 +453,7 @@
 				F3C000000000000000000005 /* ManjianReadingProgressSync.swift in Sources */,
 				F3C000000000000000000003 /* ManjianSettingsWindow.swift in Sources */,
 				F3C000000000000000000001 /* ComicNotesKeychain.swift in Sources */,
+				F3C000000000000000000007 /* QuarkAuthorizationWindow.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 			);

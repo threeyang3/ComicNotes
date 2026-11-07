@@ -17,6 +17,9 @@ final class WebDavSyncStorage {
   static final _relocationManifestName = RegExp(
     r'^manjian-relocations-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
   );
+  static final _quarkManifestName = RegExp(
+    r'^manjian-quark-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
+  );
   static final _imageHash = RegExp(r'^[a-f0-9]{64}$');
 
   final WebDavStorageSource _source;
@@ -63,7 +66,12 @@ final class WebDavSyncStorage {
       (await listSyncManifests(cancellation: cancellation)).library;
 
   Future<
-    ({List<String> library, List<String> chapters, List<String> relocations})
+    ({
+      List<String> library,
+      List<String> chapters,
+      List<String> relocations,
+      List<String> quark,
+    })
   >
   listSyncManifests({CancellationToken? cancellation}) async {
     final files = await _source._list(
@@ -79,6 +87,7 @@ final class WebDavSyncStorage {
       library: names.where(_manifestName.hasMatch).toList(),
       chapters: names.where(_chapterManifestName.hasMatch).toList(),
       relocations: names.where(_relocationManifestName.hasMatch).toList(),
+      quark: names.where(_quarkManifestName.hasMatch).toList(),
     );
   }
 
@@ -143,6 +152,28 @@ final class WebDavSyncStorage {
     CancellationToken? cancellation,
   }) => _writeManifest(
     _checkManifest(name, _relocationManifestName),
+    bytes,
+    replaceExisting: replaceExisting,
+    cancellation: cancellation,
+  );
+
+  Future<Uint8List?> readQuarkManifest(
+    String name, {
+    CancellationToken? cancellation,
+  }) => _read(
+    _directory,
+    _checkManifest(name, _quarkManifestName),
+    maximumManifestBytes,
+    cancellation,
+  );
+
+  Future<void> writeQuarkManifest(
+    String name,
+    Uint8List bytes, {
+    bool replaceExisting = false,
+    CancellationToken? cancellation,
+  }) => _writeManifest(
+    _checkManifest(name, _quarkManifestName),
     bytes,
     replaceExisting: replaceExisting,
     cancellation: cancellation,

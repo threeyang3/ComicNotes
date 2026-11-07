@@ -76,6 +76,17 @@ private enum ManjianReaderShare {
 class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDelegate, ASWebAuthenticationPresentationContextProviding {
   private var authorizationSession: ASWebAuthenticationSession?
   private var authorizationGeneration = UUID()
+  #if DEBUG
+  private var quarkAuthorization: QuarkAuthorizationWindow?
+  #endif
+  private var quarkExperimentEnabled: Bool {
+    #if DEBUG
+    ComicNotesKeychain.usesQuarkExperimentBundle &&
+      ProcessInfo.processInfo.environment["MANJIAN_QUARK_EXPERIMENT"] == "1"
+    #else
+    false
+    #endif
+  }
   func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { self }
   private var livePanel: ManjianLivePanel?
   private var noteEditor: ManjianNoteEditor?
@@ -261,7 +272,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
 
     let channel = FlutterMethodChannel(name: "comicnotes/platform",
       binaryMessenger: flutterViewController.engine.binaryMessenger)
-    let keychainQueue = DispatchQueue(label: "comicnotes.keychain")
+    let keychainQueue = ComicNotesKeychain.queue
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(FlutterError(code: "unavailable", message: "Window unavailable", details: nil)); return }
       if call.method == "usesCompactWindowToolbar" {
@@ -310,6 +321,27 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
         self.authorizationSession = nil
         result(nil); return
       }
+      #if DEBUG
+      if call.method == "openQuarkAuthorization" || call.method == "closeQuarkAuthorization" {
+        guard self.quarkExperimentEnabled else {
+          result(FlutterError(code: "denied", message: "夸克网盘实验功能未启用。", details: nil)); return
+        }
+        if call.method == "closeQuarkAuthorization" {
+          self.quarkAuthorization?.close()
+          result(nil); return
+        }
+        guard self.quarkAuthorization == nil else {
+          result(FlutterError(code: "authorization_open", message: "夸克登录窗口已打开。", details: nil)); return
+        }
+        let authorization = QuarkAuthorizationWindow { [weak self] cookies in
+          self?.quarkAuthorization = nil
+          result(cookies)
+        }
+        self.quarkAuthorization = authorization
+        authorization.show()
+        return
+      }
+      #endif
       if call.method == "openAuthorization" || call.method == "openOneDriveAuthorization" {
         guard let raw = args["url"], let url = URL(string: raw),
           url.scheme == "https", let host = url.host,
@@ -340,7 +372,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       // Explicit user action only: allow the system to ask for access to this
       // Mac's personal app configuration. Normal startup reads stay silent.
       if call.method == "authorizeAccountCredentials" {
-        let prefixes = ["baidu", "nutstore", "webdav", "onedrive"].map { "comicnotes/\($0)/" }
+        var providers = ["baidu", "nutstore", "webdav", "onedrive"]
+        if self.quarkExperimentEnabled { providers.append("quark") }
+        let prefixes = providers.map { "comicnotes/\($0)/" }
         guard let values = call.arguments as? [String: Any], let keys = values["keys"] as? [String],
               keys.allSatisfy({ key in prefixes.contains { key.hasPrefix($0) } }) else {
           result(FlutterError(code: "denied", message: "Invalid credential reference", details: nil)); return
@@ -370,7 +404,8 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
         return
       }
       guard ["read", "write", "delete"].contains(call.method),
-        let key = args["key"], key.hasPrefix("comicnotes/") else {
+        let key = args["key"], key.hasPrefix("comicnotes/"),
+        !key.hasPrefix("comicnotes/quark/") || self.quarkExperimentEnabled else {
         result(FlutterError(code: "denied", message: "Invalid credential operation", details: nil)); return
       }
       keychainQueue.async {

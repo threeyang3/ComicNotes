@@ -1,0 +1,793 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
+import 'package:crypto/crypto.dart';
+import 'package:test/test.dart';
+
+const _fid = 'opaque/日本%+甲 书';
+const _mtime = 1748904000000;
+const _cdn = 'dl-pc-zb-cf.pds.quark.cn';
+const _url = 'https://$_cdn/object?signature=fixture';
+
+void main() {
+  test(
+    'preserves original FIDs, separates directories and validates locators',
+    () {
+      final file = QuarkLocator.file(_fid);
+      expect(QuarkLocator.fileId(file), _fid);
+      expect(QuarkLocator.directoryId(file), isNull);
+      expect(QuarkLocator.fileId(SourceLocator('quark:file/%oops')), isNull);
+      expect(QuarkLocator.fileId(SourceLocator('quark:file/%41')), isNull);
+      expect(QuarkLocator.directoryId(QuarkLocator.root), '0');
+      expect(() => QuarkLocator.file('bad\u0000id'), throwsArgumentError);
+    },
+  );
+
+  test(
+    'uses authoritative UID, checks drive and rejects account mismatch',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      final verified = await fixture.api.verifyAccount();
+      expect(verified.accountId, startsWith('uid-sha256:'));
+      expect(verified.displayName, '测试账号');
+      expect(fixture.requests.map((r) => r.uri.host), [
+        'pan.quark.cn',
+        'drive-pc.quark.cn',
+      ]);
+      expect(fixture.requests.last.uri.queryParameters['_size'], '1');
+
+      final other = _Fixture(
+        uid: 'other',
+        expectedAccountId: verified.accountId,
+      );
+      addTearDown(other.close);
+      await expectLater(
+        other.source.list(QuarkLocator.root),
+        throwsA(
+          isA<AccountException>().having(
+            (e) => e.problem,
+            'problem',
+            AccountProblem.accountMismatch,
+          ),
+        ),
+      );
+      expect(other.requests, hasLength(1));
+    },
+  );
+
+  test(
+    'two accounts with the same FID retain independent identities and sessions',
+    () async {
+      final a = _Fixture(cookie: 'auth=first', sourceId: 'first');
+      final b = _Fixture(cookie: 'auth=second', sourceId: 'second', uid: '2');
+      addTearDown(a.close);
+      addTearDown(b.close);
+      expect(
+        (await a.api.verifyAccount()).accountId,
+        isNot((await b.api.verifyAccount()).accountId),
+      );
+      final locator = QuarkLocator.file(_fid);
+      final inputA = await a.source.openRandomAccess(locator);
+      final inputB = await b.source.openRandomAccess(locator);
+      addTearDown(inputA.close);
+      addTearDown(inputB.close);
+      expect(inputA.identifier, isNot(inputB.identifier));
+      expect(a.requests.last.headers['Cookie'], 'auth=first');
+      expect(b.requests.last.headers['Cookie'], 'auth=second');
+      a.session.revoke();
+      expect(a.transport.closed, isTrue);
+      await expectLater(
+        inputA.read(0, 1),
+        _sourceFailure(SourceErrorKind.cancelled),
+      );
+      expect(await inputB.read(0, 1), [0]);
+    },
+  );
+
+  test(
+    'paginates a directory and stats a renamed or moved FID directly',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      final row = fixture.row;
+      fixture.pages = [
+        [
+          for (var index = 0; index < 100; index++)
+            _directory('folder-$index', '文件夹 $index'),
+        ],
+        [row],
+      ];
+      final files = await fixture.source.list(QuarkLocator.root);
+      expect(files, hasLength(101));
+      expect(files.first.kind, SourceEntryKind.directory);
+      expect(files.last.name, '漫画 日本 & #?.cbz');
+      expect(files.last.path, '/漫画 日本 & #?.cbz');
+      expect(files.last.size, fixture.content.length);
+      expect(files.last.revision, 'mtime:$_mtime');
+      expect(fixture.requests.map((r) => r.uri.queryParameters['_page']), [
+        '1',
+        '2',
+      ]);
+
+      fixture.row = {
+        ...row,
+        'file_name': '重命名.cbz',
+        'pdir_fid': 'folder-0',
+        'file_path': '/文件夹 0/重命名.cbz',
+      };
+      final stat = await fixture.source.stat(files.last.locator);
+      expect(stat.locator, files.last.locator);
+      expect(stat.name, '重命名.cbz');
+      expect(stat.path, '/文件夹 0/重命名.cbz');
+      expect(fixture.requests.last.uri.queryParameters['fids'], _fid);
+      expect(fixture.source.knownFiles.single.path, stat.path);
+    },
+  );
+
+  test(
+    'fallback metadata matches FID in a refreshed known directory',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      await fixture.source.list(QuarkLocator.root);
+      fixture.statReply = () => _json({
+        'code': 0,
+        'data': {'list': []},
+      });
+      fixture.pages = [
+        [
+          {...fixture.row, 'file_name': 'renamed.cbz'},
+        ],
+      ];
+      final locator = QuarkLocator.file(_fid);
+      expect((await fixture.source.stat(locator)).name, 'renamed.cbz');
+      fixture.pages = [
+        [
+          {...fixture.row, 'fid': 'other', 'file_name': 'renamed.cbz'},
+        ],
+      ];
+      await expectLater(
+        fixture.source.stat(locator),
+        _sourceFailure(SourceErrorKind.notFound),
+      );
+      // The metadata route may be unsupported. Retain the last verified
+      // parent across the first miss so recovery can confirm it again.
+      fixture.statReply = () => _json({'code': 0, 'data': {}});
+      await expectLater(
+        fixture.source.stat(locator),
+        _sourceFailure(SourceErrorKind.notFound),
+      );
+    },
+  );
+
+  test('search query is encoded and preserves returned FID', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.close);
+    final entries = await fixture.source.search(' 日本 & 漫画 ');
+    expect(fixture.requests.single.uri.queryParameters['q'], '日本 & 漫画');
+    expect(entries.single.locator, QuarkLocator.file(_fid));
+  });
+
+  test(
+    'streams validated noncontiguous ranges and refreshes an expired link',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      final source = await fixture.source.openRandomAccess(
+        QuarkLocator.file(_fid),
+      );
+      addTearDown(source.close);
+      expect(await source.length(), fixture.content.length);
+      expect(await source.read(0, 3), fixture.content.sublist(0, 3));
+      fixture.links.add('https://$_cdn/reissued?signature=fixture');
+      fixture.downloadReply = (request) {
+        if (request.uri.path == '/object') {
+          return QuarkResponse(statusCode: 403, body: const Stream.empty());
+        }
+        return fixture.range(request);
+      };
+      expect(await source.read(127, 4), fixture.content.sublist(127, 131));
+      expect(await source.read(255, 7), fixture.content.sublist(255));
+      expect(await source.read(256, 7), isEmpty);
+      expect(
+        fixture.requests
+            .where((r) => r.uri.host == _cdn)
+            .map((r) => r.headers['Range']),
+        ['bytes=0-2', 'bytes=127-130', 'bytes=127-130', 'bytes=255-255'],
+      );
+      expect(fixture.linkRequests, 2);
+      expect(
+        fixture.requests
+            .where((r) => r.uri.path.endsWith('/file/download'))
+            .map((r) => jsonDecode(r.body!)),
+        everyElement({
+          'fids': [_fid],
+        }),
+      );
+    },
+  );
+
+  test(
+    'rejects 200 without consuming the body, but explicit download streams it',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      var consumed = 0;
+      Stream<List<int>> body() async* {
+        consumed += fixture.content.length;
+        yield fixture.content;
+      }
+
+      fixture.downloadReply = (request) => QuarkResponse(
+        statusCode: 200,
+        headers: {
+          'Content-Length': ['${fixture.content.length}'],
+        },
+        body: body(),
+      );
+      final locator = QuarkLocator.file(_fid);
+      final source = await fixture.source.openRandomAccess(locator);
+      addTearDown(source.close);
+      await expectLater(
+        source.read(0, 2),
+        _sourceFailure(SourceErrorKind.rangeUnsupported),
+      );
+      expect(consumed, 0);
+      final downloaded = await fixture.source
+          .openDownload(locator)
+          .expand((bytes) => bytes)
+          .toList();
+      expect(downloaded, fixture.content);
+      expect(consumed, fixture.content.length);
+      expect(
+        fixture.requests.where((r) => r.uri.host == _cdn).last.headers['Range'],
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'rejects a complete body with the wrong MD5 and reports verified bytes',
+    () async {
+      final samples = <QuarkReadSample>[];
+      final fixture = _Fixture(onReadSample: samples.add);
+      addTearDown(fixture.close);
+      final locator = QuarkLocator.file(_fid);
+      fixture.linkMd5 = md5.convert(fixture.content).toString();
+      fixture.downloadReply = (request) => request.headers.containsKey('Range')
+          ? fixture.range(request)
+          : QuarkResponse(statusCode: 200, body: Stream.value(fixture.content));
+      final input = await fixture.source.openRandomAccess(locator);
+      addTearDown(input.close);
+      expect(await input.read(19, 4), [19, 20, 21, 22]);
+      expect(samples.single.offset, 19);
+      expect(samples.single.bytes, 4);
+      expect(samples.single.totalBytes, fixture.content.length);
+      expect(samples.single.contentRequests, 1);
+      expect(samples.single.fullDownload, isFalse);
+
+      expect(
+        await fixture.source
+            .openDownload(locator)
+            .expand((chunk) => chunk)
+            .toList(),
+        fixture.content,
+      );
+      expect(samples.last.fullDownload, isTrue);
+      expect(samples.last.bytes, fixture.content.length);
+      expect(samples.last.contentRequests, 1);
+      fixture.linkMd5 = '0' * 32;
+      await expectLater(
+        fixture.source.openDownload(locator).toList(),
+        _sourceFailure(SourceErrorKind.integrity),
+      );
+      expect(samples, hasLength(2));
+    },
+  );
+
+  for (final (description, headers, bytes, expected) in [
+    (
+      'wrong interval',
+      {
+        'content-range': ['bytes 6-7/256'],
+      },
+      [5, 6],
+      SourceErrorKind.protocol,
+    ),
+    (
+      'wrong file size',
+      {
+        'content-range': ['bytes 5-6/257'],
+      },
+      [5, 6],
+      SourceErrorKind.protocol,
+    ),
+    (
+      'compressed',
+      {
+        'content-range': ['bytes 5-6/256'],
+        'content-encoding': ['gzip'],
+      },
+      [5, 6],
+      SourceErrorKind.protocol,
+    ),
+    (
+      'truncated',
+      {
+        'content-range': ['bytes 5-6/256'],
+      },
+      [5],
+      SourceErrorKind.integrity,
+    ),
+    (
+      'oversized',
+      {
+        'content-range': ['bytes 5-6/256'],
+      },
+      [5, 6, 7],
+      SourceErrorKind.protocol,
+    ),
+  ]) {
+    test('rejects $description range responses', () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      fixture.downloadReply = (_) => QuarkResponse(
+        statusCode: 206,
+        headers: headers,
+        body: Stream.value(bytes),
+      );
+      final source = await fixture.source.openRandomAccess(
+        QuarkLocator.file(_fid),
+      );
+      addTearDown(source.close);
+      await expectLater(source.read(5, 2), _sourceFailure(expected));
+    });
+  }
+
+  test('old open handle rejects changed metadata and strong ETags', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.close);
+    fixture.downloadReply = (request) =>
+        fixture.range(request, etag: '"version1"');
+    final input = await fixture.source.openRandomAccess(
+      QuarkLocator.file(_fid),
+    );
+    addTearDown(input.close);
+    expect(await input.read(0, 1), [0]);
+    fixture.downloadReply = (request) =>
+        fixture.range(request, etag: '"version2"');
+    await expectLater(
+      input.read(1, 1),
+      _sourceFailure(SourceErrorKind.integrity),
+    );
+    expect(fixture.requests.last.headers['If-Match'], '"version1"');
+    fixture.row = {...fixture.row, 'updated_at': _mtime + 1};
+    await expectLater(
+      (input as VersionedRandomAccessDataSource).contentRevision(),
+      _sourceFailure(SourceErrorKind.integrity),
+    );
+  });
+
+  test(
+    'allows authorized first-party cookies, strips them on external CDN, rejects unknown redirect',
+    () async {
+      final fixture = _Fixture(
+        cookies: [
+          _cookie('domain', 'applies', '.quark.cn', '/'),
+          _cookie('drive', 'host-only', 'drive-pc.quark.cn', '/'),
+          _cookie('elsewhere', 'not-on-this-path', '.quark.cn', '/another'),
+          _cookie('expired', 'removed', '.quark.cn', '/', expiresAt: 1),
+        ],
+      );
+      addTearDown(fixture.close);
+      fixture.downloadReply = (request) {
+        if (request.uri.host == _cdn) {
+          expect(request.headers['Cookie'], 'domain=applies');
+          return QuarkResponse(
+            statusCode: 302,
+            headers: {
+              'location': [
+                'https://bucket.oss-cn-hangzhou.aliyuncs.com/object',
+              ],
+            },
+            body: const Stream.empty(),
+          );
+        }
+        expect(request.headers.containsKey('Cookie'), isFalse);
+        return fixture.range(request);
+      };
+      final input = await fixture.source.openRandomAccess(
+        QuarkLocator.file(_fid),
+      );
+      addTearDown(input.close);
+      expect(await input.read(15, 3), [15, 16, 17]);
+
+      fixture.downloadReply = (_) => QuarkResponse(
+        statusCode: 302,
+        headers: {
+          'location': ['https://drive-pc.quark.cn.example.org/object'],
+        },
+        body: const Stream.empty(),
+      );
+      final count = fixture.requests.length;
+      await expectLater(
+        input.read(0, 1),
+        _sourceFailure(SourceErrorKind.protocol),
+      );
+      expect(fixture.requests, hasLength(count + 1));
+    },
+  );
+
+  test(
+    'applies all scoped rotations, deletions and persists a restorable snapshot',
+    () async {
+      final updates = <String>[];
+      final fixture = _Fixture(
+        cookie: 'auth=old; remove=old',
+        onCookieChanged: (snapshot) async {
+          updates.add(snapshot);
+        },
+      );
+      addTearDown(fixture.close);
+      fixture.accountHeaders = {
+        'Set-Cookie': [
+          'auth=new; Domain=.quark.cn; Path=/; Secure; HttpOnly',
+          'newonly=ok; Path=/account; Secure',
+          'remove=; Path=/; Max-Age=0; Secure',
+          'foreign=ignore; Domain=example.org; Path=/',
+        ],
+      };
+      await fixture.api.verifyAccount();
+      expect(updates, hasLength(1));
+      final restored = QuarkSession.restore(updates.single);
+      final other = _Fixture(sessionCookies: restored);
+      addTearDown(other.close);
+      await other.api.verifyAccount();
+      expect(other.requests.first.headers['Cookie'], 'newonly=ok; auth=new');
+      expect(other.requests.last.headers['Cookie'], contains('auth=new'));
+      expect(other.requests.last.headers['Cookie'], isNot(contains('newonly')));
+      expect(restored.toString(), 'QuarkSession(redacted)');
+      expect(
+        () => QuarkSession.fromCookieHeader('auth=value\r\nx: y'),
+        throwsA(isA<AccountException>()),
+      );
+    },
+  );
+
+  test(
+    'cancels a caller request and revokes a live account transport',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      final input = await fixture.source.openRandomAccess(
+        QuarkLocator.file(_fid),
+      );
+      addTearDown(input.close);
+      var started = Completer<void>();
+      fixture.downloadReply = (request) {
+        started.complete();
+        return request.cancellation.wait(Completer<QuarkResponse>().future);
+      };
+      final cancel = CancellationController();
+      final first = input.readExact(2, 5, cancellation: cancel.token);
+      final firstCheck = expectLater(
+        first,
+        _sourceFailure(SourceErrorKind.cancelled),
+      );
+      await started.future;
+      cancel.cancel();
+      await firstCheck;
+      started = Completer<void>();
+      final second = input.read(2, 5);
+      final secondCheck = expectLater(
+        second,
+        _sourceFailure(SourceErrorKind.cancelled),
+      );
+      await started.future;
+      fixture.session.revoke();
+      await secondCheck;
+      expect(fixture.transport.closed, isTrue);
+    },
+  );
+
+  test(
+    'expires rejected sessions once without allowing more requests',
+    () async {
+      var unauthorized = 0;
+      final fixture = _Fixture(onUnauthorized: () async => unauthorized++);
+      addTearDown(fixture.close);
+      fixture.statReply = () =>
+          QuarkResponse(statusCode: 401, body: const Stream.empty());
+      await expectLater(
+        fixture.source.stat(QuarkLocator.file(_fid)),
+        _sourceFailure(SourceErrorKind.unauthorized),
+      );
+      await expectLater(
+        fixture.source.list(QuarkLocator.root),
+        _sourceFailure(SourceErrorKind.unauthorized),
+      );
+      expect(unauthorized, 1);
+      expect(fixture.requests, hasLength(1));
+    },
+  );
+
+  test(
+    'real CBZ parser reads first, middle and last pages without full download',
+    () async {
+      final pages = <Uint8List>[];
+      final archive = Archive();
+      final random = Random(901);
+      for (var index = 0; index < 9; index++) {
+        final bytes = Uint8List.fromList(
+          List.generate(90000, (_) => random.nextInt(256)),
+        );
+        pages.add(bytes);
+        archive.addFile(ArchiveFile('page-$index.png', bytes.length, bytes));
+      }
+      final fixture = _Fixture(
+        content: Uint8List.fromList(ZipEncoder().encode(archive)),
+      );
+      addTearDown(fixture.close);
+      final documentId = DocumentId('cbz-fixture');
+      Future<CbzDocument> open() async => CbzDocument.openSource(
+        CachedRandomAccessDataSource(
+          await fixture.source.openRandomAccess(QuarkLocator.file(_fid)),
+          blockSize: 4096,
+          maxCachedBytes: 65536,
+        ),
+        id: documentId,
+      );
+      final doc = await open();
+      try {
+        expect(doc.pageCount, 9);
+        for (final index in [0, 4, 8, 7, 6]) {
+          expect(await doc.readPage(index), pages[index]);
+        }
+        expect(fixture.downloaded, lessThan(fixture.content.length));
+      } finally {
+        await doc.close();
+      }
+      final reopened = await open();
+      addTearDown(reopened.close);
+      expect(reopened.fingerprint, doc.fingerprint);
+      expect(await reopened.readPage(4), pages[4]);
+      expect(
+        fixture.requests
+            .where((r) => r.uri.host == _cdn)
+            .map((r) => r.headers['Range']),
+        everyElement(isNotNull),
+      );
+    },
+  );
+}
+
+Matcher _sourceFailure(SourceErrorKind kind) =>
+    throwsA(isA<SourceException>().having((e) => e.kind, 'kind', kind));
+
+Map<String, Object?> _cookie(
+  String name,
+  String value,
+  String domain,
+  String path, {
+  int? expiresAt,
+}) => {
+  'name': name,
+  'value': value,
+  'domain': domain,
+  'path': path,
+  'secure': true,
+  'expiresAt': expiresAt,
+};
+
+Map<String, Object?> _directory(String fid, String name) => {
+  'fid': fid,
+  'dir': true,
+  'file': false,
+  'file_name': name,
+};
+
+QuarkResponse _json(
+  Object payload, {
+  Map<String, List<String>> headers = const {},
+}) => QuarkResponse(
+  statusCode: 200,
+  headers: headers,
+  body: Stream.value(utf8.encode(jsonEncode(payload))),
+);
+
+class _Fixture {
+  _Fixture({
+    Uint8List? content,
+    String cookie = 'auth=fixture',
+    List<Map<String, Object?>>? cookies,
+    QuarkSession? sessionCookies,
+    String sourceId = 'fixture',
+    this.uid = 'uid-fixture',
+    String? expectedAccountId,
+    Future<void> Function(String)? onCookieChanged,
+    Future<void> Function()? onUnauthorized,
+    void Function(QuarkReadSample)? onReadSample,
+  }) : content =
+           content ?? Uint8List.fromList(List.generate(256, (index) => index)) {
+    row = {
+      'fid': _fid,
+      'file': true,
+      'dir': false,
+      'file_name': '漫画 日本 &amp; #?.cbz',
+      'pdir_fid': '0',
+      'updated_at': _mtime,
+      'size': this.content.length,
+    };
+    transport = _Transport(_dispatch);
+    api = QuarkApi(
+      session:
+          sessionCookies ??
+          (cookies == null
+              ? QuarkSession.fromCookieHeader(
+                  cookie,
+                  onCookieChanged: onCookieChanged,
+                )
+              : QuarkSession.fromCookies(
+                  cookies,
+                  onCookieChanged: onCookieChanged,
+                )),
+      transport: transport,
+      expectedAccountId: expectedAccountId,
+      onUnauthorized: onUnauthorized,
+    );
+    source = QuarkStorageSource(
+      id: SourceId(sourceId),
+      displayName: 'fixture',
+      api: api,
+      session: session,
+      onReadSample: onReadSample,
+    );
+  }
+
+  final Uint8List content;
+  final String uid;
+  final SourceSession session = SourceSession();
+  late final _Transport transport;
+  late final QuarkApi api;
+  late final QuarkStorageSource source;
+  late Map<String, Object?> row;
+  List<List<Map<String, Object?>>>? pages;
+  final links = [_url];
+  int linkRequests = 0;
+  String? linkMd5;
+  int downloaded = 0;
+  FutureOr<QuarkResponse> Function(_Request)? downloadReply;
+  QuarkResponse Function()? statReply;
+  Map<String, List<String>> accountHeaders = {};
+  List<_Request> get requests => transport.requests;
+
+  QuarkResponse range(_Request request, {String? etag}) {
+    final header = request.headers['Range']!;
+    final bounds = RegExp(r'^bytes=(\d+)-(\d+)$').firstMatch(header)!;
+    final start = int.parse(bounds[1]!);
+    final end = int.parse(bounds[2]!);
+    Stream<List<int>> body() async* {
+      downloaded += end - start + 1;
+      yield content.sublist(start, end + 1);
+    }
+
+    return QuarkResponse(
+      statusCode: 206,
+      headers: {
+        'content-range': ['bytes $start-$end/${content.length}'],
+        if (etag != null) 'etag': [etag],
+      },
+      body: body(),
+    );
+  }
+
+  FutureOr<QuarkResponse> _dispatch(_Request request) {
+    if (request.uri.host == 'pan.quark.cn') {
+      return _json({
+        'success': true,
+        'data': {'uid': uid, 'nickname': '测试账号'},
+      }, headers: accountHeaders);
+    }
+    if (request.uri.host != 'drive-pc.quark.cn') {
+      return downloadReply?.call(request) ?? range(request);
+    }
+    final path = request.uri.path;
+    if (path.endsWith('/file/sort')) {
+      final index = int.parse(request.uri.queryParameters['_page']!) - 1;
+      final available =
+          pages ??
+          [
+            [row],
+          ];
+      return _json({
+        'status': 200,
+        'code': 0,
+        'data': {'list': index < available.length ? available[index] : []},
+        'metadata': {
+          '_total': available.fold(0, (sum, page) => sum + page.length),
+        },
+      });
+    }
+    if (path.endsWith('/file/search')) {
+      return _json({
+        'code': 0,
+        'data': {
+          'list': [row],
+        },
+      });
+    }
+    if (path.endsWith('/file')) {
+      return statReply?.call() ??
+          _json({
+            'code': 0,
+            'data': {
+              'list': [row],
+            },
+          });
+    }
+    if (path.endsWith('/file/download')) {
+      final url = links[min(linkRequests++, links.length - 1)];
+      return _json({
+        'code': 0,
+        'data': [
+          {
+            'fid': _fid,
+            'download_url': url,
+            if (linkMd5 != null) 'md5': linkMd5,
+            'size': content.length,
+            'updated_at': _mtime,
+          },
+        ],
+      });
+    }
+    throw StateError('Unexpected fixture request');
+  }
+
+  void close() => session.revoke();
+}
+
+typedef _Request = ({
+  String method,
+  Uri uri,
+  Map<String, String> headers,
+  String? body,
+  CancellationToken cancellation,
+});
+
+class _Transport implements QuarkTransport {
+  _Transport(this.handler);
+
+  final FutureOr<QuarkResponse> Function(_Request) handler;
+  final requests = <_Request>[];
+  bool closed = false;
+
+  @override
+  Future<QuarkResponse> send(
+    String method,
+    Uri uri, {
+    required Map<String, String> headers,
+    String? body,
+    required CancellationToken cancellation,
+  }) async {
+    cancellation.throwIfCancelled();
+    final request = (
+      method: method,
+      uri: uri,
+      headers: headers,
+      body: body,
+      cancellation: cancellation,
+    );
+    requests.add(request);
+    return handler(request);
+  }
+
+  @override
+  void close() => closed = true;
+}

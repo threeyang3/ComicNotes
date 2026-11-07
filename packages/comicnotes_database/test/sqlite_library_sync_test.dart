@@ -678,4 +678,62 @@ void main() {
       0,
     );
   });
+
+  test(
+    'Quark pending references require version evidence and exact account',
+    () {
+      final peer = SqliteLibraryCatalog(sqlite3.openInMemory());
+      addTearDown(peer.close);
+      const fid = 'book/巻:% #';
+      final accountA = 'uid-sha256:${'a' * 64}';
+      final accountB = 'uid-sha256:${'b' * 64}';
+      final references = [
+        LibraryRemoteReference(
+          documentId: 'quark-a',
+          provider: 'quark',
+          accountId: accountA,
+          fileId: fid,
+          size: 4096,
+        ),
+        LibraryRemoteReference(
+          documentId: 'quark-b',
+          provider: 'quark',
+          accountId: accountB,
+          fileId: fid,
+          size: 4096,
+          revision: 'mtime:1788659123000',
+        ),
+      ];
+      peer.mergeLibraryEntries(
+        [
+          for (final ref in references)
+            _remote(ref.documentId).entry(
+              Series(id: SeriesId('series-${ref.documentId}'), title: 'Series'),
+            ),
+        ],
+        portableReferences: {
+          for (final ref in references) DocumentId(ref.documentId): [ref],
+        },
+      );
+      expect(peer.entries, hasLength(2));
+      expect(peer.organizationDocumentAliases(), isEmpty);
+      expect(peer.mergeRemoteReferences(references), 2);
+      final authorized = {
+        ('quark', accountA): const SourceId('local-quark-a'),
+        ('quark', accountB): const SourceId('local-quark-b'),
+      };
+      expect(peer.reconcileRemoteReferences(authorized), 1);
+      expect(peer.browseDocument(const DocumentId('quark-a'))?.replica, isNull);
+      final bound = peer.browseDocument(const DocumentId('quark-b'))!;
+      expect(bound.replica?.sourceId, const SourceId('local-quark-b'));
+      expect(bound.replica?.location, references.last.locator);
+      expect(bound.document.expectedRemoteSize, 4096);
+      expect(bound.document.expectedRemoteRevision, 'mtime:1788659123000');
+      expect(peer.reconcileRemoteReferences({}), 1);
+      expect(peer.exportRemoteReferences().map((ref) => ref.fileId), [
+        fid,
+        fid,
+      ]);
+    },
+  );
 }

@@ -18,6 +18,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
+import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
@@ -70,6 +71,223 @@ const _oldFile =
     '${_directory}manjian-progress-00000000-0000-4000-8000-000000000001.json';
 
 void main() {
+  test(
+    'Quark sidecars bind the same account and retire verified moves independently of V2',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('nutstore-quark-');
+      addTearDown(() => temp.delete(recursive: true));
+      final dav = await _DavFixture.start();
+      final a = _device(temp, dav.endpoint, 'quark-a');
+      final b = _device(temp, dav.endpoint, 'quark-b');
+      final now = DateTime.utc(2026, 11, 6);
+      const rawFid = '四巻/原本:? %';
+      final original = QuarkLocator.file(rawFid);
+      final moved = QuarkLocator.file('fourth/移動');
+      final account = 'uid-sha256:${'a' * 64}';
+      final other = 'uid-sha256:${'b' * 64}';
+      const initialRevision = 'mtime:1788659123000';
+      const movedRevision = 'mtime:1788659124000';
+      const stablePage = PageId('quark-stable-page');
+      final document = Document(
+        id: _document,
+        format: DocumentFormat.cbz,
+        pageCount: 3,
+        fingerprint: 'd' * 64,
+        expectedRemoteSize: 1024,
+        expectedRemoteRevision: initialRevision,
+        pages: const [
+          DocumentPage(
+            id: stablePage,
+            pageIndex: 1,
+            sourceName: '002.jpg',
+            locator: SourcePageLocator(
+              entryName: '002.jpg',
+              entryOccurrence: 0,
+              archiveOrder: 1,
+              uncompressedSize: 10,
+              crc32: 20,
+            ),
+          ),
+        ],
+      );
+
+      void authorize(NutstoreSyncController device, String account, String id) {
+        final source = SourceId(id);
+        device.accounts.save(
+          SourceAccount(
+            id: source,
+            provider: 'quark',
+            accountId: account,
+            authProfileId: 'quark-cookie',
+            displayName: 'Fixture Quark',
+            credentialRef: 'fixture-local-quark-ref-$id',
+            createdAt: now,
+            updatedAt: now,
+            lifecycle: SourceLifecycle.configured,
+            enabled: true,
+          ),
+        );
+        // Sync consults the registry but never opens the cloud file.
+        device.registry.register(LocalStorageSource(id: source));
+      }
+
+      String core(NutstoreSyncController device) =>
+          '${_directory}manjian-progress-${device.target!.deviceId}.json';
+      String sidecar(NutstoreSyncController device) =>
+          '${_directory}manjian-quark-${device.target!.deviceId}.json';
+      Iterable<String> fids(NutstoreSyncController device) =>
+          device.catalog.exportRemoteReferences().map((link) => link.fileId);
+
+      authorize(a, account, 'quark-origin');
+      final replica = DocumentReplica(
+        id: const DocumentReplicaId('quark-original'),
+        documentId: _document,
+        sourceId: const SourceId('quark-origin'),
+        locator: original,
+        kind: DocumentReplicaKind.remote,
+      );
+      a.catalog.add(
+        LibraryEntry(
+          series: Series(id: _series, title: 'Quark manga'),
+          publication: const Publication(
+            id: _publication,
+            seriesId: _series,
+            title: '第一卷',
+          ),
+          document: document,
+          replica: replica,
+        ),
+      );
+      a.catalog.updateProgress(
+        DocumentProgress(
+          documentId: _document,
+          pageId: stablePage,
+          pageIndex: 1,
+          updatedAt: now,
+        ),
+      );
+      final note = Annotation(
+        id: 'quark-bookmark',
+        documentId: _document.value,
+        publicationId: _publication.value,
+        pageId: stablePage.value,
+        pageIndex: 1,
+        kind: AnnotationKind.bookmark,
+        body: 'Keep the Quark book page ID',
+        createdAt: now,
+        updatedAt: now,
+      );
+      a.notes.store.save(note);
+
+      await a.chooseFolder(const SourceId('quark-a'), _target);
+      expect(a.message, isNull);
+      final v2Text = utf8.decode(dav.files[core(a)]!);
+      expect(v2Text, isNot(contains('quark-origin')));
+      expect(v2Text, isNot(contains('uid-sha256')));
+      final v2 = jsonDecode(v2Text) as Map<String, Object?>;
+      expect(v2['version'], 2);
+      expect(v2['remoteReferences'], isEmpty);
+      final accountRows = v2['accounts'] as List<Object?>;
+      expect(accountRows, hasLength(1));
+      expect((accountRows.single as Map)['provider'], 'nutstore');
+      final sidecarText = utf8.decode(dav.files[sidecar(a)]!);
+      expect(sidecarText, isNot(contains('fixture-local-quark-ref')));
+      expect(sidecarText, isNot(contains('quark-origin')));
+      expect(jsonDecode(sidecarText), {
+        'version': 1,
+        'remoteReferences': [
+          [_document.value, 'quark', account, rawFid, 1024, initialRevision],
+        ],
+        'relocations': [],
+      });
+      final legacyNames =
+          await (a.registry.require(const SourceId('quark-a'))
+                  as WebDavStorageSource)
+              .syncStorage(_target)
+              .listManifests();
+      expect(legacyNames, [core(a).substring(_directory.length)]);
+
+      await b.chooseFolder(const SourceId('quark-b'), _target);
+      expect(b.message, isNull);
+      expect(b.catalog.entries.single.document.id, _document);
+      expect(b.catalog.entries.single.replica, isNull);
+      expect(b.catalog.entries.single.isSyncedOnly, isTrue);
+      expect(b.catalog.entries.single.progress?.pageIndex, 1);
+      expect(b.notes.store.noteForSync(note.id)?.pageId, stablePage);
+      expect(fids(b), [rawFid]);
+
+      authorize(b, other, 'quark-other');
+      expect(b.catalog.entries.single.replica, isNull);
+      authorize(b, account, 'quark-same');
+      final firstBinding = b.catalog.entries.single.replica!;
+      expect(firstBinding.sourceId, const SourceId('quark-same'));
+      expect(firstBinding.locator, original);
+      b.registry.unregister(const SourceId('quark-same'));
+      expect(b.catalog.entries.single.replica, isNull);
+      expect(fids(b), [rawFid]);
+      b.registry.register(const LocalStorageSource(id: SourceId('quark-same')));
+
+      final destination = SourceStat(
+        locator: moved,
+        kind: SourceEntryKind.file,
+        size: 1024,
+        revision: movedRevision,
+      );
+      expect(
+        () => a.catalog.relocateQuarkReplica(
+          previous: replica,
+          verified: document,
+          destination: destination,
+          beforeCommit: () => throw StateError('revoked'),
+        ),
+        throwsStateError,
+      );
+      expect(fids(a), [rawFid]);
+      expect(a.catalog.entries.single.replica?.locator, original);
+      expect(
+        a.catalog.relocateQuarkReplica(
+          previous: replica,
+          verified: document,
+          destination: destination,
+          beforeCommit: () {},
+        ),
+        isTrue,
+      );
+      expect(a.catalog.entries.single.progress?.pageId, stablePage);
+      expect(a.catalog.pagesForDocument(_document).single.id, stablePage);
+      expect(a.catalog.exportRemoteRelocations(), isEmpty);
+
+      await a.syncNow();
+      expect(a.message, isNull);
+      final movedFid = QuarkLocator.fileId(moved)!;
+      expect(fids(a), [movedFid]);
+      // A stale positive reference from another device cannot restore the old FID.
+      expect(utf8.decode(dav.files[sidecar(b)]!), sidecarText);
+      await b.syncNow();
+      expect(b.message, isNull);
+      expect(fids(b), [movedFid]);
+      expect(b.catalog.entries.single.replica?.locator, moved);
+      expect(b.catalog.entries.single.progress?.pageIndex, 1);
+      expect(b.notes.store.noteForSync(note.id)?.pageId, stablePage);
+
+      const damaged = '{"version":99}';
+      dav.files[sidecar(b)] = utf8.encode(damaged);
+      a.catalog.updateProgress(
+        DocumentProgress(
+          documentId: _document,
+          pageIndex: 2,
+          updatedAt: now.add(const Duration(seconds: 1)),
+        ),
+      );
+      await a.syncNow();
+      await b.syncNow();
+      expect(b.message, contains('夸克网盘来源未能同步'));
+      expect(utf8.decode(dav.files[sidecar(b)]!), damaged);
+      expect(b.catalog.entries.single.progress?.pageIndex, 2);
+      expect(fids(b), [movedFid]);
+    },
+  );
+
   test(
     'verified source moves survive an older device snapshot and relay',
     () async {

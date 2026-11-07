@@ -532,13 +532,15 @@ class DownloadQueue extends ChangeNotifier {
         : null;
     try {
       binding.check(attempt.cancellation.token);
-      if (!provider.capabilities.randomAccess) {
+      final wholeFileDownload = provider is DownloadStorageSource;
+      if (!wholeFileDownload && !provider.capabilities.randomAccess) {
         throw const OfflineException('unsupported');
       }
       final document = offline.documents.documentById(id)!;
-      if (document.needsPreparation ||
-          document.fingerprint == null ||
-          document.pages.length != document.pageCount) {
+      if (!(wholeFileDownload && document.needsPreparation) &&
+          (document.needsPreparation ||
+              document.fingerprint == null ||
+              document.pages.length != document.pageCount)) {
         await inspect(id, source, attempt.cancellation.token);
       }
       binding.check(attempt.cancellation.token);

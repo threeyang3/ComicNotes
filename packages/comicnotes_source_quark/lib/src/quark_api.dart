@@ -1,0 +1,551 @@
+part of '../comicnotes_source_quark.dart';
+
+final class QuarkAccountIdentity {
+  const QuarkAccountIdentity(this.accountId, this.displayName);
+
+  final String accountId;
+  final String displayName;
+}
+
+final class QuarkApi {
+  QuarkApi({
+    required QuarkSession session,
+    QuarkTransport? transport,
+    this.expectedAccountId,
+    Future<void> Function()? onUnauthorized,
+  }) : _cookies = session,
+       _transport = transport ?? HttpQuarkTransport(),
+       _onUnauthorized = onUnauthorized;
+
+  final String? expectedAccountId;
+  final QuarkSession _cookies;
+  final QuarkTransport _transport;
+  final Future<void> Function()? _onUnauthorized;
+  final _lifetime = CancellationController();
+  bool _expired = false;
+  bool _bound = false;
+
+  Future<QuarkAccountIdentity> verifyAccount({
+    CancellationToken? cancellation,
+  }) => _run(cancellation, _verifyAccount);
+
+  Future<QuarkAccountIdentity> _verifyAccount(
+    CancellationToken cancellation,
+  ) async {
+    final info = await _json(
+      Uri.https(_panHost, '/account/info', {'fr': 'pc', 'platform': 'pc'}),
+      cancellation,
+      account: true,
+    );
+    final identity = _accountIdentity(info);
+    // Verify the same jar can access the web drive as well as the account site.
+    await _listPage('0', 1, 1, cancellation);
+    return identity;
+  }
+
+  QuarkAccountIdentity _accountIdentity(Map<String, dynamic> info) {
+    final data = _object(info['data']);
+    final uid = _providerUid(data['uid']) ?? _providerUid(data['user_id']);
+    if (uid == null) throw _badResponse;
+    final accountId = 'uid-sha256:${sha256.convert(utf8.encode(uid))}';
+    if (expectedAccountId != null && accountId != expectedAccountId) {
+      throw const AccountException(AccountProblem.accountMismatch);
+    }
+    final nickname = data['nickname'];
+    return QuarkAccountIdentity(
+      accountId,
+      nickname is String && nickname.trim().isNotEmpty
+          ? nickname.trim()
+          : '夸克网盘',
+    );
+  }
+
+  Future<void> _ensureBound(CancellationToken cancellation) async {
+    if (expectedAccountId == null || _bound) return;
+    await _verifyAccount(cancellation);
+    _bound = true;
+  }
+
+  void close() {
+    if (_lifetime.token.isCancelled) return;
+    _lifetime.cancel();
+    _cookies._close();
+    _transport.close();
+  }
+
+  Future<T> _run<T>(
+    CancellationToken? cancellation,
+    Future<T> Function(CancellationToken) operation,
+  ) async {
+    final (token, dispose) = _operation(cancellation);
+    try {
+      return await operation(token);
+    } finally {
+      dispose();
+    }
+  }
+
+  (CancellationToken, void Function()) _operation(
+    CancellationToken? cancellation, [
+    CancellationToken? owner,
+  ]) {
+    _lifetime.token.throwIfCancelled();
+    cancellation?.throwIfCancelled();
+    owner?.throwIfCancelled();
+    if (_expired) throw _reauth;
+    final controller = CancellationController();
+    final removeLifetime = _lifetime.token.onCancel(controller.cancel);
+    final removeCaller = cancellation?.onCancel(controller.cancel);
+    final removeOwner = owner?.onCancel(controller.cancel);
+    return (
+      controller.token,
+      () {
+        removeLifetime();
+        removeCaller?.call();
+        removeOwner?.call();
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> _json(
+    Uri uri,
+    CancellationToken cancellation, {
+    Map<String, Object>? body,
+    bool account = false,
+  }) async {
+    cancellation.throwIfCancelled();
+    final cookie = _cookies._header(uri);
+    if (cookie == null) await _unauthorized(cancellation);
+    final response = await _send(
+      body == null ? 'GET' : 'POST',
+      uri,
+      {
+        'Accept': 'application/json',
+        'Accept-Encoding': 'identity',
+        'Referer': '$_origin/',
+        'Origin': _origin,
+        'Cookie': cookie,
+        if (body != null) 'Content-Type': 'application/json; charset=utf-8',
+      },
+      cancellation,
+      body: body == null ? null : jsonEncode(body),
+    );
+    try {
+      final status = response.statusCode;
+      if (status == 401) await _unauthorized(cancellation);
+      if (status != 200) throw _statusError(status);
+      final bytes = await _readBounded(response, 4 * 1024 * 1024, cancellation);
+      Object? value;
+      try {
+        value = jsonDecode(utf8.decode(bytes));
+      } on FormatException {
+        throw _badResponse;
+      }
+      final decoded = _object(value);
+      if (account) {
+        if (decoded['success'] == false) await _unauthorized(cancellation);
+        if (decoded['success'] != true) throw _badResponse;
+        // Do not persist cookies from an identity mismatch.
+        _accountIdentity(decoded);
+      } else {
+        final status = decoded['status'];
+        final code = decoded['code'];
+        if (status == 401 || code == 401) await _unauthorized(cancellation);
+        if (status is int && status >= 400) throw _statusError(status);
+        if (code is int && code >= 400 && code <= 599) {
+          throw _statusError(code);
+        }
+        if (code != 0 && code != 200) throw _badResponse;
+      }
+      cancellation.throwIfCancelled();
+      // Only the two API origins can rotate persisted account credentials.
+      await _cookies._receive(uri, response.values('set-cookie'));
+      cancellation.throwIfCancelled();
+      return decoded;
+    } finally {
+      await response.close();
+    }
+  }
+
+  Future<Never> _unauthorized(CancellationToken cancellation) async {
+    cancellation.throwIfCancelled();
+    if (!_expired) {
+      _expired = true;
+      await _onUnauthorized?.call();
+    }
+    throw _reauth;
+  }
+
+  Future<QuarkResponse> _send(
+    String method,
+    Uri uri,
+    Map<String, String> headers,
+    CancellationToken cancellation, {
+    String? body,
+  }) async {
+    cancellation.throwIfCancelled();
+    if (_expired) throw _reauth;
+    try {
+      final response = await _transport.send(
+        method,
+        uri,
+        headers: {...headers, 'User-Agent': _userAgent},
+        body: body,
+        cancellation: cancellation,
+      );
+      if (cancellation.isCancelled) await response.close();
+      cancellation.throwIfCancelled();
+      return response;
+    } catch (error) {
+      cancellation.throwIfCancelled();
+      throw _networkError(error);
+    }
+  }
+
+  static Uri _drive(String path, [Map<String, String> query = const {}]) =>
+      Uri.https(_driveHost, '/1/clouddrive/$path', {
+        'pr': 'ucpro',
+        'fr': 'pc',
+        'uc_param_str': '',
+        ...query,
+      });
+
+  Future<({List<dynamic> rows, int? total, int? pageSize})> _listPage(
+    String parent,
+    int page,
+    int size,
+    CancellationToken cancellation,
+  ) async {
+    final response = await _json(
+      _drive('file/sort', {
+        'pdir_fid': parent,
+        '_page': '$page',
+        '_size': '$size',
+        '_fetch_total': '1',
+        '_fetch_sub_dirs': '0',
+        'fetch_all_file': '1',
+      }),
+      cancellation,
+    );
+    final meta = response['metadata'];
+    final total = meta is Map ? _nonnegativeInt(meta['_total']) : null;
+    final pageSize = meta is Map ? _nonnegativeInt(meta['_size']) : null;
+    final actualPage = meta is Map ? _nonnegativeInt(meta['_page']) : null;
+    if (actualPage != null && actualPage != page) throw _badResponse;
+    return (
+      rows: _array(_object(response['data'])['list']),
+      total: total,
+      pageSize: pageSize == 0 ? null : pageSize,
+    );
+  }
+
+  Future<List<_QuarkItem>> _list(
+    String parent,
+    CancellationToken cancellation,
+  ) async {
+    const requestedSize = 100;
+    final items = <String, _QuarkItem>{};
+    var seen = 0;
+    for (var page = 1; ; page++) {
+      final result = await _listPage(parent, page, requestedSize, cancellation);
+      if (result.rows.isEmpty) {
+        if (result.total != null && seen < result.total!) throw _badResponse;
+        break;
+      }
+      final countBefore = items.length;
+      for (final row in result.rows) {
+        final item = _QuarkItem.parse(row, parent: parent);
+        if (item.fid == parent) throw _badResponse;
+        items[item.fid] = item;
+      }
+      seen += result.rows.length;
+      if (items.length == countBefore) throw _badResponse;
+      if (result.total != null
+          ? seen >= result.total!
+          : result.rows.length < (result.pageSize ?? requestedSize)) {
+        break;
+      }
+    }
+    return items.values.toList();
+  }
+
+  Future<List<_QuarkItem>> _search(
+    String query,
+    CancellationToken cancellation,
+  ) async {
+    final response = await _json(
+      _drive('file/search', {'q': query, '_page': '1', '_size': '50'}),
+      cancellation,
+    );
+    return [
+      for (final item in _array(_object(response['data'])['list']))
+        _QuarkItem.parse(item),
+    ];
+  }
+
+  Future<_QuarkItem> _stat(String fid, CancellationToken cancellation) async {
+    final response = await _json(_drive('file', {'fids': fid}), cancellation);
+    final rows = _array(_object(response['data'])['list']);
+    final matches = rows.where((row) => row is Map && row['fid'] == fid);
+    if (matches.isEmpty) {
+      if (rows.isEmpty) throw _missing;
+      throw _badResponse;
+    }
+    if (matches.length != 1) throw _badResponse;
+    return _QuarkItem.parse(matches.single);
+  }
+
+  Future<_QuarkLink> _link(String fid, CancellationToken cancellation) async {
+    final response = await _json(
+      _drive('file/download'),
+      cancellation,
+      body: {
+        'fids': [fid],
+      },
+    );
+    final data = response['data'];
+    if (data is List) return _parseLink(data, fid);
+    final task = _object(data);
+    final immediate = task['task_resp'];
+    if (immediate is Map && immediate['data'] is List) {
+      return _parseLink(immediate['data'], fid);
+    }
+    final taskId = task['task_id'];
+    if (taskId is! String || !QuarkLocator._valid(taskId)) throw _badResponse;
+    for (var attempt = 0; attempt < 15; attempt++) {
+      final response = await _json(
+        _drive('task', {'task_id': taskId, 'retry_index': '0'}),
+        cancellation,
+      );
+      final payload = _object(response['data']);
+      if (payload['task_id'] != null && payload['task_id'] != taskId) {
+        throw _badResponse;
+      }
+      if (payload['download_url'] is String) return _parseLink([payload], fid);
+      if (payload['data'] is List && (payload['data'] as List).isNotEmpty) {
+        return _parseLink(payload['data'], fid);
+      }
+      if (payload['status'] != 0 && payload['status'] != 1) {
+        throw _badResponse;
+      }
+      await cancellation.wait(Future<void>.delayed(const Duration(seconds: 1)));
+    }
+    throw const SourceException(
+      kind: SourceErrorKind.timeout,
+      message: '夸克网盘暂未生成下载地址，请重试。',
+      retryable: true,
+    );
+  }
+
+  static _QuarkLink _parseLink(Object? value, String fid) {
+    final rows = _array(value);
+    if (rows.length != 1) throw _badResponse;
+    final item = _object(rows.single);
+    if (item['fid'] != null && item['fid'] != fid) throw _badResponse;
+    final raw = item['download_url'];
+    final uri = raw is String ? Uri.tryParse(raw) : null;
+    if (uri == null || !_downloadTarget(uri)) throw _badResponse;
+    return _QuarkLink(
+      uri,
+      _nonnegativeInt(item['size']),
+      _modifiedTime(item)?.millisecondsSinceEpoch,
+      _digest(item['md5']),
+    );
+  }
+
+  Future<QuarkResponse> _download(
+    _QuarkLink link,
+    CancellationToken cancellation, {
+    String? range,
+    String? ifMatch,
+    void Function()? onRequest,
+  }) async {
+    var target = link.uri;
+    for (var redirects = 0; redirects <= 4; redirects++) {
+      if (!_downloadTarget(target)) throw _badResponse;
+      final cookie = _firstPartyDownloadHost(target.host)
+          ? _cookies._header(target)
+          : null;
+      onRequest?.call();
+      final response = await _send('GET', target, {
+        'Accept-Encoding': 'identity',
+        'Referer': '$_origin/',
+        if (cookie != null) 'Cookie': cookie,
+        if (range != null) 'Range': range,
+        if (ifMatch != null) 'If-Match': ifMatch,
+      }, cancellation);
+      if (!const {301, 302, 303, 307, 308}.contains(response.statusCode)) {
+        return response;
+      }
+      final location = response.header('location');
+      await response.close();
+      if (location == null || location.isEmpty) throw _badResponse;
+      try {
+        target = target.resolve(location);
+      } on FormatException {
+        throw _badResponse;
+      }
+    }
+    throw _badResponse;
+  }
+
+  static bool _downloadTarget(Uri uri) =>
+      uri.scheme == 'https' &&
+      uri.userInfo.isEmpty &&
+      !uri.hasFragment &&
+      uri.port == 443 &&
+      (_firstPartyDownloadHost(uri.host) || uri.host.endsWith('.aliyuncs.com'));
+
+  static bool _firstPartyDownloadHost(String host) =>
+      host == _driveHost ||
+      host == 'drive.quark.cn' ||
+      (host.startsWith('dl-') && host.endsWith('.pds.quark.cn'));
+}
+
+final class _QuarkItem {
+  const _QuarkItem({
+    required this.fid,
+    required this.name,
+    required this.isFile,
+    this.parent,
+    this.path,
+    this.size,
+    this.modifiedAt,
+  });
+
+  factory _QuarkItem.parse(Object? value, {String? parent}) {
+    final item = _object(value);
+    final fid = item['fid'];
+    final name = item['file_name'];
+    final file = item['file'];
+    final directory = item['dir'];
+    final parentFid = item['pdir_fid'];
+    final rawPath = item['file_path'];
+    if (fid is! String ||
+        !QuarkLocator._valid(fid) ||
+        name is! String ||
+        name.isEmpty ||
+        (file is! bool && directory is! bool) ||
+        (file is bool && directory is bool && file == directory) ||
+        (parent != null && parentFid != null && parentFid != parent)) {
+      throw _badResponse;
+    }
+    final isFile = file is bool ? file : directory == false;
+    final size = _nonnegativeInt(item['size']);
+    if (isFile && size == null) throw _badResponse;
+    return _QuarkItem(
+      fid: fid,
+      name: _decodeFileName(name),
+      isFile: isFile,
+      parent: parentFid is String ? parentFid : parent,
+      path: rawPath is String && rawPath.startsWith('/')
+          ? _decodeFileName(rawPath)
+          : null,
+      size: isFile ? size : null,
+      modifiedAt: _modifiedTime(item),
+    );
+  }
+
+  final String fid;
+  final String name;
+  final String? parent;
+  final String? path;
+  final bool isFile;
+  final int? size;
+  final DateTime? modifiedAt;
+
+  String? get revision =>
+      modifiedAt == null ? null : 'mtime:${modifiedAt!.millisecondsSinceEpoch}';
+}
+
+final class _QuarkLink {
+  const _QuarkLink(this.uri, this.size, this.mtime, this.md5);
+
+  final Uri uri;
+  final int? size;
+  final int? mtime;
+  final String? md5;
+}
+
+Map<String, dynamic> _object(Object? value) {
+  if (value is Map<String, dynamic>) return value;
+  throw _badResponse;
+}
+
+List<dynamic> _array(Object? value) {
+  if (value is List) return value;
+  throw _badResponse;
+}
+
+String? _providerUid(Object? value) => switch (value) {
+  String() when QuarkLocator._valid(value) => value,
+  int() when value > 0 => '$value',
+  _ => null,
+};
+
+int? _nonnegativeInt(Object? value) =>
+    value is int && value >= 0 ? value : null;
+
+DateTime? _modifiedTime(Map<String, dynamic> item) {
+  final value = _nonnegativeInt(item['updated_at']);
+  if (value == null || value == 0 || value > 8640000000000000) return null;
+  return DateTime.fromMillisecondsSinceEpoch(value, isUtc: true);
+}
+
+// The web directory API escapes display names; decode once without treating
+// names as HTML markup or changing unescaped Unicode.
+final _nameEntity = RegExp(r'&(amp|lt|gt|quot|apos|#\d+|#[xX][0-9a-fA-F]+);');
+
+String _decodeFileName(String name) =>
+    name.replaceAllMapped(_nameEntity, (match) {
+      final entity = match[1]!;
+      return switch (entity) {
+        'amp' => '&',
+        'lt' => '<',
+        'gt' => '>',
+        'quot' => '"',
+        'apos' => "'",
+        _ => _decodeNumericEntity(entity, match[0]!),
+      };
+    });
+
+String _decodeNumericEntity(String entity, String original) {
+  final hex = entity.startsWith('#x') || entity.startsWith('#X');
+  final value = int.tryParse(
+    entity.substring(hex ? 2 : 1),
+    radix: hex ? 16 : 10,
+  );
+  if (value == null ||
+      value < 32 ||
+      value > 0x10ffff ||
+      (value >= 0xd800 && value <= 0xdfff)) {
+    return original;
+  }
+  return String.fromCharCode(value);
+}
+
+final _md5Pattern = RegExp(r'^[a-fA-F0-9]{32}$');
+String? _digest(Object? value) =>
+    value is String && _md5Pattern.hasMatch(value) ? value.toLowerCase() : null;
+
+SourceException _statusError(int status) => switch (status) {
+  401 => _reauth,
+  403 => const SourceException(
+    kind: SourceErrorKind.forbidden,
+    message: '当前账号没有读取此夸克网盘文件的权限。',
+    retryable: false,
+  ),
+  404 || 410 => _missing,
+  412 => _changed,
+  408 || 504 => const SourceException(
+    kind: SourceErrorKind.timeout,
+    message: '夸克网盘响应超时，请重试。',
+    retryable: true,
+  ),
+  429 || >= 500 => const SourceException(
+    kind: SourceErrorKind.unavailable,
+    message: '夸克网盘暂时不可用，请稍后重试。',
+    retryable: true,
+  ),
+  _ => _badResponse,
+};

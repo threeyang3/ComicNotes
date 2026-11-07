@@ -34,6 +34,7 @@ class OfflineCoordinator {
     required this.validateImage,
     this.blockSize = 1024 * 1024,
     this.inspector = const DefaultDocumentFactory(),
+    this.catalog,
   }) {
     if (blockSize <= 0) throw ArgumentError.value(blockSize);
   }
@@ -46,6 +47,7 @@ class OfflineCoordinator {
   final Future<void> Function(Uint8List) validateImage;
   final int blockSize;
   final DocumentInspector inspector;
+  final LibraryCatalog? catalog;
   final _changes = StreamController<void>.broadcast(sync: true);
   Stream<void> get changes => _changes.stream;
   Future<OfflineOperation>? _running;
@@ -116,11 +118,9 @@ class OfflineCoordinator {
           DocumentFormat.epub,
           DocumentFormat.mobi,
           DocumentFormat.pdf,
-        }.contains(document.format) ||
-        document.fingerprint == null ||
-        document.fingerprint!.isEmpty ||
-        document.pages.length != document.pageCount)
+        }.contains(document.format)) {
       throw const OfflineException('needsInspection');
+    }
     if (replicas
         .replicasForDocument(id)
         .any(
@@ -138,8 +138,21 @@ class OfflineCoordinator {
         .firstOrNull;
     if (replica == null) throw const OfflineException('sourceUnavailable');
     final binding = SourceBinding(registry, registry.require(replica.sourceId));
-    if (!binding.source.capabilities.randomAccess)
+    final runtime = binding.source;
+    final streamSource = runtime is DownloadStorageSource
+        ? runtime as DownloadStorageSource
+        : null;
+    if (streamSource == null && !runtime.capabilities.randomAccess) {
       throw const OfflineException('unsupported');
+    }
+    final needsPreparation = document.needsPreparation;
+    if (needsPreparation
+        ? streamSource == null || catalog == null
+        : document.fingerprint == null ||
+              document.fingerprint!.isEmpty ||
+              document.pages.length != document.pageCount) {
+      throw const OfflineException('needsInspection');
+    }
     void check() => binding.check(cancel.token);
     final subscription = registry.changes.listen((_) {
       try {
@@ -148,7 +161,6 @@ class OfflineCoordinator {
         cancel.cancel();
       }
     });
-    final runtime = binding.source;
     final remove = runtime is SessionBoundSource
         ? (runtime as SessionBoundSource).session.cancellation.onCancel(
             cancel.cancel,
@@ -158,6 +170,7 @@ class OfflineCoordinator {
     RandomAccessDataSource? raw;
     OfflineWriter? writer;
     var committed = false;
+    Document? prepared;
     void update(OfflineOperation next) {
       store.save(next);
       operation = next;
@@ -170,7 +183,7 @@ class OfflineCoordinator {
         documentId: id,
         sourceReplicaId: replica.id,
         sourceId: replica.sourceId,
-        fingerprint: document.fingerprint!,
+        fingerprint: document.fingerprint ?? '',
         pageMap: pageMapSignature(document.pages),
         size: 0,
       );
@@ -185,14 +198,31 @@ class OfflineCoordinator {
           before.size == null ||
           before.size! <= 0)
         throw const OfflineException('invalidLength');
-      update(operation!.change(size: before.size!, revision: before.revision));
-      raw = await binding.source.openRandomAccess(
-        replica.locator,
-        cancellation: cancel.token,
-      );
-      check();
-      if (await raw.length() != operation!.size)
+      if (needsPreparation &&
+          ((document.expectedRemoteSize != null &&
+                  document.expectedRemoteSize != before.size) ||
+              (document.expectedRemoteRevision != null &&
+                  document.expectedRemoteRevision != before.revision))) {
         throw const OfflineException('versionChanged');
+      }
+      update(operation!.change(size: before.size!, revision: before.revision));
+      final Stream<List<int>> chunks;
+      if (streamSource != null) {
+        chunks = streamSource.openDownload(
+          replica.locator,
+          cancellation: cancel.token,
+        );
+      } else {
+        final input = raw = await runtime.openRandomAccess(
+          replica.locator,
+          cancellation: cancel.token,
+        );
+        check();
+        if (await input.length() != before.size) {
+          throw const OfflineException('versionChanged');
+        }
+        chunks = _readBlocks(input, before.size!, cancel.token);
+      }
       check();
       writer = await files.create(operation!.staging);
       // Remember ownership in memory before a possibly failing DB write.
@@ -201,24 +231,21 @@ class OfflineCoordinator {
       check();
       final digestResult = _DigestSink();
       final hash = sha256.startChunkedConversion(digestResult);
-      while (operation!.written < operation!.size) {
+      await for (final chunk in chunks) {
         check();
-        final length = min(blockSize, operation!.size - operation!.written);
-        final input = raw;
-        final chunk = input is CancellableRandomAccessDataSource
-            ? await input.readCancellable(
-                operation!.written,
-                length,
-                cancellation: cancel.token,
-              )
-            : await input.read(operation!.written, length);
-        check();
-        if (chunk.isEmpty || chunk.length > length)
-          throw const OfflineException('invalidRead');
-        await writer.write(chunk);
+        if (chunk.isEmpty) continue;
+        if (operation!.written + chunk.length > operation!.size) {
+          throw const OfflineException('invalidLength');
+        }
+        await writer.write(
+          chunk is Uint8List ? chunk : Uint8List.fromList(chunk),
+        );
         check();
         hash.add(chunk);
         update(operation!.change(written: operation!.written + chunk.length));
+      }
+      if (operation!.written != operation!.size) {
+        throw const OfflineException('invalidLength');
       }
       hash.close();
       await writer.flush();
@@ -229,7 +256,7 @@ class OfflineCoordinator {
       check();
       final closingRaw = raw;
       raw = null;
-      await closingRaw.close();
+      await closingRaw?.close();
       check();
       update(
         operation!.change(
@@ -266,8 +293,29 @@ class OfflineCoordinator {
       );
       try {
         check();
-        if (pageMapSignature(checked.documentPages) != operation!.pageMap)
+        if (needsPreparation) {
+          if (checked.pageCount < 1 ||
+              checked.fingerprint.isEmpty ||
+              checked.documentPages.length != checked.pageCount) {
+            throw const OfflineException('pageMapMismatch');
+          }
+          prepared = Document(
+            id: id,
+            format: document.format,
+            pageCount: checked.pageCount,
+            fingerprint: checked.fingerprint,
+            pages: checked.documentPages,
+          );
+          update(
+            operation!.change(
+              fingerprint: checked.fingerprint,
+              pageMap: pageMapSignature(checked.documentPages),
+            ),
+          );
+        } else if (pageMapSignature(checked.documentPages) !=
+            operation!.pageMap) {
           throw const OfflineException('pageMapMismatch');
+        }
         for (var i = 0; i < checked.pageCount; i++) {
           check();
           final bytes = await checked.readPage(i);
@@ -306,6 +354,17 @@ class OfflineCoordinator {
       check();
       final path = await files.path(operation!.target);
       check();
+      if (prepared case final verified?) {
+        final library = catalog!;
+        if (library
+                .findRemote(replica.sourceId, replica.locator)
+                ?.document
+                .id !=
+            id) {
+          throw const OfflineException('sourceUnavailable');
+        }
+        library.completePreparation(verified, verified.pages);
+      }
       store.publish(operation!, path, check);
       committed = true;
       operation = operation!.change(phase: OfflinePhase.completed);
@@ -359,6 +418,26 @@ class OfflineCoordinator {
     } finally {
       remove();
       await subscription.cancel();
+    }
+  }
+
+  Stream<List<int>> _readBlocks(
+    RandomAccessDataSource input,
+    int size,
+    CancellationToken token,
+  ) async* {
+    var offset = 0;
+    while (offset < size) {
+      token.throwIfCancelled();
+      final length = min(blockSize, size - offset);
+      final chunk = input is CancellableRandomAccessDataSource
+          ? await input.readCancellable(offset, length, cancellation: token)
+          : await input.read(offset, length);
+      if (chunk.isEmpty || chunk.length > length) {
+        throw const OfflineException('invalidRead');
+      }
+      offset += chunk.length;
+      yield chunk;
     }
   }
 

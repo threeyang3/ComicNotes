@@ -20,9 +20,17 @@ class CloudAccountDraft {
   String username = '';
   String clientId = _builtInClientId;
   bool _editing = false;
+  bool useQuarkCookie = false;
 
   bool get microsoft => kind == CloudSourceKind.oneDrive;
   bool get custom => kind == CloudSourceKind.webDav;
+  bool get quark => kind == CloudSourceKind.quark;
+  bool get webDav => !microsoft && !quark;
+
+  void toggleQuarkCookie() {
+    if (quark) useQuarkCookie = !useQuarkCookie;
+  }
+
   String get title =>
       reconnect != null ? '重新连接 ${kind.label}' : '连接 ${kind.label}';
   String get userLabel => custom ? '用户名' : '坚果云邮箱';
@@ -30,6 +38,10 @@ class CloudAccountDraft {
   String get help => switch (kind) {
     CloudSourceKind.nutstore => '在坚果云网页「账户信息 → 安全选项 → 第三方应用管理」生成应用密码。使用注册邮箱登录。',
     CloudSourceKind.webDav => '填写服务提供的 HTTPS 目录地址。漫笺只读取此目录及其子目录。',
+    CloudSourceKind.quark =>
+      useQuarkCookie
+          ? '高级调试入口。仅在此处粘贴你自己的夸克网页 Cookie。登录信息只保存在本机钥匙串。'
+          : '在夸克官方页面自行登录，然后确认允许漫笺使用此次登录会话读取文件。',
     CloudSourceKind.oneDrive =>
       _builtInClientId.isEmpty
           ? '使用在 Microsoft Entra 注册的应用 Client ID。应用需支持个人 Microsoft 账号，并启用公共客户端流；授权只读取 OneDrive 文件。'
@@ -41,7 +53,8 @@ class CloudAccountDraft {
     reconnect = row?.id;
     name = row?.displayName ?? '';
     address = custom ? row?.authProfileId ?? '' : '';
-    username = microsoft ? '' : row?.accountId ?? '';
+    username = webDav ? row?.accountId ?? '' : '';
+    useQuarkCookie = false;
     clientId = microsoft ? row?.authProfileId ?? _builtInClientId : '';
   }
 
@@ -63,20 +76,25 @@ class CloudAccountDraft {
     address = fields['address'] as String? ?? address;
     username = fields['username'] as String? ?? username;
     clientId = fields['clientId'] as String? ?? clientId;
-    final connected = microsoft
-        ? await accounts.connectOneDrive(
-            clientId: clientId,
-            name: name,
-            reconnect: reconnect,
-          )
-        : await accounts.connectWebDav(
-            kind: kind,
-            address: address,
-            username: username,
-            password: fields['password'] as String? ?? '',
-            name: name,
-            reconnect: reconnect,
-          );
+    final connected = switch (kind) {
+      CloudSourceKind.oneDrive => await accounts.connectOneDrive(
+        clientId: clientId,
+        name: name,
+        reconnect: reconnect,
+      ),
+      CloudSourceKind.quark => await accounts.connectQuark(
+        cookie: useQuarkCookie ? fields['password'] as String? ?? '' : null,
+        reconnect: reconnect,
+      ),
+      _ => await accounts.connectWebDav(
+        kind: kind,
+        address: address,
+        username: username,
+        password: fields['password'] as String? ?? '',
+        name: name,
+        reconnect: reconnect,
+      ),
+    };
     if (connected) dismiss();
   }
 
@@ -84,6 +102,8 @@ class CloudAccountDraft {
       ? '${row.accountId} · ${row.authProfileId}'
       : microsoft
       ? 'Microsoft 账号'
+      : quark
+      ? '夸克网盘'
       : row.accountId;
 
   bool canDisconnect(SourceAccount row) =>
@@ -171,7 +191,7 @@ class CloudAccountDraft {
         {'label': help},
         if (kind == CloudSourceKind.nutstore)
           {'label': WebDavStorageSource.nutstoreEndpoint.toString()},
-        field('name', '连接名称', name, placeholder: kind.label),
+        if (!quark) field('name', '连接名称', name, placeholder: kind.label),
         if (custom)
           field(
             'address',
@@ -188,12 +208,20 @@ class CloudAccountDraft {
             clientId,
             enabled: reconnect == null,
           ),
-        if (!microsoft) ...[
+        if (webDav) ...[
           field('username', userLabel, username, enabled: reconnect == null),
           field('password', passwordLabel, '', secure: true),
         ],
+        if (quark && useQuarkCookie)
+          field('password', 'Cookie', '', secure: true),
         actions([
-          button('submit', title, submitFields: true),
+          button(
+            'submit',
+            quark && !useQuarkCookie ? '打开夸克官方登录页' : title,
+            submitFields: true,
+          ),
+          if (quark)
+            button('quarkCookie', useQuarkCookie ? '返回网页登录' : '高级：输入 Cookie'),
           if (rows.isNotEmpty) button('cancel', '取消'),
         ]),
       ],
@@ -440,12 +468,13 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                       style: theme.textTheme.bodySmall,
                     ),
                   const SizedBox(height: 14),
-                  _field(
-                    'name',
-                    '连接名称（选填）',
-                    hint: widget.kind.label,
-                    required: false,
-                  ),
+                  if (!_draft.quark)
+                    _field(
+                      'name',
+                      '连接名称（选填）',
+                      hint: widget.kind.label,
+                      required: false,
+                    ),
                   if (_draft.custom)
                     _field(
                       'address',
@@ -461,7 +490,7 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                       '应用 Client ID',
                       readOnly: _draft.reconnect != null,
                     ),
-                  if (!_draft.microsoft) ...[
+                  if (_draft.webDav) ...[
                     _field(
                       'username',
                       _draft.userLabel,
@@ -469,13 +498,29 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                     ),
                     _field('password', _draft.passwordLabel, secret: true),
                   ],
+                  if (_draft.quark && _draft.useQuarkCookie)
+                    _field('password', 'Cookie', secret: true),
                   Wrap(
                     spacing: 8,
                     children: [
                       FilledButton(
                         onPressed: _submit,
-                        child: Text(_draft.title),
+                        child: Text(
+                          _draft.quark && !_draft.useQuarkCookie
+                              ? '打开夸克官方登录页'
+                              : _draft.title,
+                        ),
                       ),
+                      if (_draft.quark)
+                        TextButton(
+                          onPressed: () => setState(() {
+                            _fields['password']!.clear();
+                            _draft.toggleQuarkCookie();
+                          }),
+                          child: Text(
+                            _draft.useQuarkCookie ? '返回网页登录' : '高级：输入 Cookie',
+                          ),
+                        ),
                       if (rows.isNotEmpty)
                         TextButton(onPressed: _cancel, child: const Text('取消')),
                     ],

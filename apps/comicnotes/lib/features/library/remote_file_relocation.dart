@@ -9,6 +9,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
+import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 
@@ -16,13 +17,15 @@ import '../settings/remote_folder_picker.dart';
 import '../sources/source_errors.dart';
 import '../sources/sources_controller.dart';
 
-bool canRelocateMissingBaidu(
+typedef RemoteFileRelocationAction = ({String label, VoidCallback run});
+
+bool canRelocateMissingRemote(
   LibraryEntry entry,
   LibraryCatalog catalog,
   SourcesController? sources,
 ) => _canRelocateReplica(entry.replica, catalog, sources);
 
-bool canManuallyRelocateBaidu(
+bool canManuallyRelocateRemote(
   LibraryEntry entry,
   LibraryCatalog catalog,
   SourcesController? sources, {
@@ -47,12 +50,12 @@ bool _canRelocateReplica(
     return false;
   }
   final source = sources.registry.require(replica.sourceId);
-  return (source is SessionStorageSource ? source.inner : source)
-      is BaiduNetdiskStorageSource;
+  final inner = source is SessionStorageSource ? source.inner : source;
+  return inner is BaiduNetdiskStorageSource || inner is QuarkStorageSource;
 }
 
-/// Returns null if this failure is unrelated to a missing Baidu file.
-Future<bool?> offerBaiduFileRelocation(
+/// Returns null if the failure is unrelated to a missing supported cloud file.
+Future<bool?> offerRemoteFileRelocation(
   BuildContext context, {
   required LibraryEntry entry,
   required SqliteLibraryCatalog catalog,
@@ -63,7 +66,7 @@ Future<bool?> offerBaiduFileRelocation(
 }) async {
   if (error is! SourceException ||
       error.kind != SourceErrorKind.notFound ||
-      !canRelocateMissingBaidu(entry, catalog, sources)) {
+      !_canRelocateReplica(entry.replica, catalog, sources)) {
     return null;
   }
   final previous = entry.replica!;
@@ -71,6 +74,7 @@ Future<bool?> offerBaiduFileRelocation(
     sources.registry,
     sources.registry.require(previous.sourceId),
   );
+  final provider = binding.source is QuarkStorageSource ? '夸克网盘' : '百度网盘';
   // Even a replica saved as missing may have since been restored.
   try {
     if (await _statOrMissing(binding, previous.locator) != null) return null;
@@ -83,7 +87,7 @@ Future<bool?> offerBaiduFileRelocation(
     await showDialog<void>(
       context: context,
       builder: (context) => CNDialog(
-        title: const Text('找不到百度网盘原文件'),
+        title: Text('找不到$provider原文件'),
         content: const Text('这条书库记录缺少可核对的原文件版本，暂时无法恢复阅读。原有阅读记录和笔记仍保留。'),
         actions: [
           TextButton(
@@ -134,7 +138,7 @@ Future<bool?> offerBaiduFileRelocation(
   final choose = await showDialog<bool>(
     context: context,
     builder: (context) => CNDialog(
-      title: const Text('找不到百度网盘原文件'),
+      title: Text('找不到$provider原文件'),
       content: const Text('如果漫画移到了别处，请选择它现在所在的文件夹。核对原文件后即可继续阅读。'),
       actions: [
         TextButton(
@@ -149,7 +153,7 @@ Future<bool?> offerBaiduFileRelocation(
     ),
   );
   if (choose != true || !context.mounted || !isCurrent()) return false;
-  return _chooseBaiduFileRelocation(
+  return _chooseRemoteFileRelocation(
     context,
     catalog: catalog,
     sources: sources,
@@ -161,7 +165,7 @@ Future<bool?> offerBaiduFileRelocation(
 }
 
 /// Lets the user select a replacement even when the original still opens.
-Future<bool> chooseBaiduFileRelocation(
+Future<bool> chooseRemoteFileRelocation(
   BuildContext context, {
   required LibraryEntry entry,
   required SqliteLibraryCatalog catalog,
@@ -171,11 +175,11 @@ Future<bool> chooseBaiduFileRelocation(
 }) async {
   if (!context.mounted ||
       !isCurrent() ||
-      !canManuallyRelocateBaidu(entry, catalog, sources, replica: replica)) {
+      !canManuallyRelocateRemote(entry, catalog, sources, replica: replica)) {
     return false;
   }
   final previous = (replica ?? entry.replica)!;
-  return _chooseBaiduFileRelocation(
+  return _chooseRemoteFileRelocation(
     context,
     catalog: catalog,
     sources: sources,
@@ -189,7 +193,7 @@ Future<bool> chooseBaiduFileRelocation(
   );
 }
 
-Future<bool> _chooseBaiduFileRelocation(
+Future<bool> _chooseRemoteFileRelocation(
   BuildContext context, {
   required SqliteLibraryCatalog catalog,
   required SourcesController sources,
@@ -198,24 +202,25 @@ Future<bool> _chooseBaiduFileRelocation(
   required SourceBinding binding,
   required bool Function() isCurrent,
 }) async {
+  final provider = binding.source is QuarkStorageSource ? '夸克网盘' : '百度网盘';
   final folder = await chooseRemoteFolder(
     context,
     sources: sources,
     title: '选择漫画所在文件夹',
-    provider: '百度网盘',
+    provider: provider,
     accepts: (sourceId) => sourceId == previous.sourceId,
   );
   if (folder == null || !context.mounted || !isCurrent()) return false;
   if (!identical(folder.binding.source, binding.source)) {
     ScaffoldMessenger.of(
       context,
-    ).showSnackBar(const SnackBar(content: Text('百度网盘连接已更新，请重试。')));
+    ).showSnackBar(SnackBar(content: Text('$provider连接已更新，请重试。')));
     return false;
   }
   return await showDialog<bool>(
         context: context,
         barrierDismissible: false,
-        builder: (dialogContext) => _BaiduRelocationDialog(
+        builder: (dialogContext) => _RemoteRelocationDialog(
           folder: folder,
           document: document,
           originalLocator: previous.locator,
@@ -260,7 +265,9 @@ Future<_IndexedRelocationResult> _relocateFromIndex({
 }) async {
   final files = <SourceLocator, SourceEntry>{};
   for (final file in indexedFiles) {
-    if (!_isReplacement(file, document, previous.locator)) continue;
+    if (!_isReplacement(file, document, previous.locator, binding.source)) {
+      continue;
+    }
     files.putIfAbsent(file.locator, () => file);
     if (files.length > _maxIndexedCandidates) {
       return _IndexedRelocationResult.fallback;
@@ -276,7 +283,7 @@ Future<_IndexedRelocationResult> _relocateFromIndex({
     if (!_hasVersionEvidence(before)) return _IndexedRelocationResult.fallback;
     final ({bool matches, SourceStat stat}) proof;
     try {
-      proof = await _proveBaiduFile(
+      proof = await _proveRemoteFile(
         inspector: inspector,
         binding: binding,
         document: document,
@@ -312,7 +319,7 @@ Future<_IndexedRelocationResult> _relocateFromIndex({
   if (await _statOrMissing(binding, previous.locator, cancellation) != null) {
     return _IndexedRelocationResult.restored;
   }
-  return _commitBaiduRelocation(
+  return _commitRemoteRelocation(
         catalog: catalog,
         binding: binding,
         document: document,
@@ -345,15 +352,18 @@ bool _isReplacement(
   SourceEntry file,
   Document document,
   SourceLocator originalLocator,
+  StorageSource source,
 ) =>
     file.locator != originalLocator &&
     file.kind == SourceEntryKind.file &&
-    BaiduLocator.isFile(file.locator) &&
-    LibraryRemoteReference.isFile(
-      'baidu',
-      file.locator.value.substring('file:'.length),
-    ) &&
-    remoteDocumentFormat(file.name) == document.format;
+    remoteDocumentFormat(file.name) == document.format &&
+    (source is QuarkStorageSource
+        ? QuarkLocator.fileId(file.locator) != null
+        : BaiduLocator.isFile(file.locator) &&
+              LibraryRemoteReference.isFile(
+                'baidu',
+                file.locator.value.substring('file:'.length),
+              ));
 
 bool _hasVersionEvidence(SourceStat stat) =>
     stat.revision?.isNotEmpty == true ||
@@ -382,13 +392,16 @@ Future<bool> _verifyAndRelocate({
       !_canVerify(document) ||
       previous.kind != DocumentReplicaKind.remote ||
       previous.sourceId != binding.source.id ||
-      !_isReplacement(file, document, previous.locator)) {
+      !_isReplacement(file, document, previous.locator, binding.source)) {
     return false;
   }
   final before = await _statOrMissing(binding, file.locator, cancellation);
-  if (before == null) return false;
+  if (before == null ||
+      (binding.source is QuarkStorageSource && !_hasVersionEvidence(before))) {
+    return false;
+  }
   try {
-    final proof = await _proveBaiduFile(
+    final proof = await _proveRemoteFile(
       inspector: inspector,
       binding: binding,
       document: document,
@@ -397,7 +410,7 @@ Future<bool> _verifyAndRelocate({
       cancellation: cancellation,
     );
     return proof.matches &&
-        _commitBaiduRelocation(
+        _commitRemoteRelocation(
           catalog: catalog,
           binding: binding,
           document: document,
@@ -415,7 +428,7 @@ class _CandidateChanged implements Exception {
   const _CandidateChanged();
 }
 
-Future<({bool matches, SourceStat stat})> _proveBaiduFile({
+Future<({bool matches, SourceStat stat})> _proveRemoteFile({
   required DocumentInspector inspector,
   required SourceBinding binding,
   required Document document,
@@ -446,6 +459,34 @@ Future<({bool matches, SourceStat stat})> _proveBaiduFile({
   }
   if (!_sameEvidence(before, after)) throw const _CandidateChanged();
   return (matches: matches, stat: after);
+}
+
+bool _commitRemoteRelocation({
+  required SqliteLibraryCatalog catalog,
+  required SourceBinding binding,
+  required Document document,
+  required DocumentReplica previous,
+  required SourceStat proof,
+  required CancellationToken cancellation,
+  required bool Function() isCurrent,
+}) {
+  binding.check(cancellation);
+  if (!isCurrent()) return false;
+  if (binding.source is QuarkStorageSource) {
+    return catalog.relocateQuarkReplica(
+      previous: previous,
+      verified: document,
+      destination: proof,
+      beforeCommit: () => binding.check(cancellation),
+    );
+  }
+  return catalog.relocateBaiduReplica(
+    previous: previous,
+    verified: document,
+    location: proof.locator,
+    size: proof.size,
+    revision: proof.revision,
+  );
 }
 
 Future<bool> _matchesOriginal({
@@ -490,26 +531,6 @@ Future<bool> _matchesOriginal({
   } finally {
     await candidate.close();
   }
-}
-
-bool _commitBaiduRelocation({
-  required SqliteLibraryCatalog catalog,
-  required SourceBinding binding,
-  required Document document,
-  required DocumentReplica previous,
-  required SourceStat proof,
-  required CancellationToken cancellation,
-  required bool Function() isCurrent,
-}) {
-  binding.check(cancellation);
-  return isCurrent() &&
-      catalog.relocateBaiduReplica(
-        previous: previous,
-        verified: document,
-        location: proof.locator,
-        size: proof.size,
-        revision: proof.revision,
-      );
 }
 
 Stream<List<int>> _fileChunks(
@@ -639,8 +660,8 @@ class _IndexedRelocationDialogState extends State<_IndexedRelocationDialog> {
   );
 }
 
-class _BaiduRelocationDialog extends StatefulWidget {
-  const _BaiduRelocationDialog({
+class _RemoteRelocationDialog extends StatefulWidget {
+  const _RemoteRelocationDialog({
     required this.folder,
     required this.document,
     required this.originalLocator,
@@ -653,10 +674,11 @@ class _BaiduRelocationDialog extends StatefulWidget {
   final Future<bool> Function(SourceEntry, CancellationToken) onSelect;
 
   @override
-  State<_BaiduRelocationDialog> createState() => _BaiduRelocationDialogState();
+  State<_RemoteRelocationDialog> createState() =>
+      _RemoteRelocationDialogState();
 }
 
-class _BaiduRelocationDialogState extends State<_BaiduRelocationDialog> {
+class _RemoteRelocationDialogState extends State<_RemoteRelocationDialog> {
   final _lifetime = CancellationController();
   List<SourceEntry>? _files;
   String? _error;
@@ -678,7 +700,12 @@ class _BaiduRelocationDialogState extends State<_BaiduRelocationDialog> {
       if (!mounted) return;
       final compatible = [
         for (final file in files)
-          if (_isReplacement(file, widget.document, widget.originalLocator))
+          if (_isReplacement(
+            file,
+            widget.document,
+            widget.originalLocator,
+            widget.folder.binding.source,
+          ))
             file,
       ];
       setState(() => _files = compatible);

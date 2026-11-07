@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'app/app_dependencies.dart';
 import 'app/comicnotes_app.dart';
 import 'features/library/series_related_links_bar.dart';
+import 'features/accounts/cloud_accounts.dart';
 
 export 'app/comicnotes_app.dart';
 
@@ -22,7 +23,9 @@ Future<void> main() async {
             child: Padding(
               padding: EdgeInsets.all(32),
               child: SelectableText(
-                '资料库未能打开。若刚准备了恢复，原资料仍保留在应用支持目录旁的 Manjian-before-restore 文件夹中。请保留这些文件并检查恢复状态。',
+                quarkExperimentEnabled
+                    ? '夸克实验工作区未能打开。请使用 quark-preview 启动。'
+                    : '资料库未能打开。若刚准备了恢复，原资料仍保留在应用支持目录旁的 Manjian-before-restore 文件夹中。请保留这些文件并检查恢复状态。',
               ),
             ),
           ),

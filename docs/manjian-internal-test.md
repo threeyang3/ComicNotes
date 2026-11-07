@@ -74,6 +74,8 @@ flutter build macos --debug --dart-define=COMICNOTES_ONEDRIVE_CLIENT_ID=YOUR_CLI
 
 密码和令牌保存在本机 Keychain。遇到授权失效时，可对原连接点「重新连接」，继续使用原账号和来源目录。「断开此连接」会清除本机登录信息，已登记的漫画、阅读进度、笔记和完整下载的本机副本会保留。坚果云、通用 WebDAV 和 OneDrive 的真实账号流程仍待联调。
 
+夸克网盘使用独立 Debug 实验版。启动、网页登录、浏览和阅读验证见[夸克网盘实验验收](validation/quark-cookie-source.md)。
+
 ## 同步 iCloud 书库与进度
 
 在「设置 → 数据与账号」的「跨设备同步」分组点「查看 iCloud 旧记录…」。坚果云同步启用后，选择原来的 iCloud Drive 同步文件夹，点「从 iCloud 读取旧记录」，再在坚果云同步面板点「立即同步」，即可把读到的书库和进度写入坚果云。旧 iCloud 同步只保存阅读进度和可选的书库记录。

@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart'
+    show SourceEntryKind, SourceStat;
 import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -1112,12 +1114,56 @@ class SqliteLibraryCatalog
     required SourceLocator location,
     int? size,
     String? revision,
+  }) => _relocateRemoteReplica(
+    provider: 'baidu',
+    previous: previous,
+    verified: verified,
+    location: location,
+    size: size,
+    revision: revision,
+  );
+
+  /// Replace a verified Quark replica without changing the book or page IDs.
+  bool relocateQuarkReplica({
+    required DocumentReplica previous,
+    required Document verified,
+    required SourceStat destination,
+    required void Function() beforeCommit,
+  }) =>
+      destination.kind == SourceEntryKind.file &&
+      _relocateRemoteReplica(
+        provider: 'quark',
+        previous: previous,
+        verified: verified,
+        location: destination.locator,
+        size: destination.size,
+        revision: destination.revision,
+        beforeCommit: beforeCommit,
+      );
+
+  bool _relocateRemoteReplica({
+    required String provider,
+    required DocumentReplica previous,
+    required Document verified,
+    required SourceLocator location,
+    required int? size,
+    required String? revision,
+    void Function()? beforeCommit,
   }) {
+    final oldFile = LibraryRemoteReference.fileIdForLocator(
+      provider,
+      previous.location,
+    );
+    final newFile = LibraryRemoteReference.fileIdForLocator(
+      provider,
+      location.value,
+    );
     if (previous.kind != DocumentReplicaKind.remote ||
         previous.documentId != verified.id ||
         !_canMatchDocument(verified) ||
-        !previous.locator.value.startsWith('file:') ||
-        !location.value.startsWith('file:')) {
+        oldFile == null ||
+        newFile == null ||
+        oldFile == newFile) {
       return false;
     }
     final changed = commitOrganizationChanges(() {
@@ -1125,48 +1171,44 @@ class SqliteLibraryCatalog
           .select(
             '''
         SELECT a.account_id FROM document_replicas r JOIN source_accounts a
-        ON a.id=r.source_id AND a.provider='baidu'
+        ON a.id=r.source_id AND a.provider=?
         WHERE r.id=? AND r.document_id=? AND r.source_id=? AND r.location=? AND r.kind='remote'
-      ''',
+        ''',
             [
+              provider,
               previous.id.value,
               verified.id.value,
               previous.sourceId.value,
-              previous.locator.value,
+              previous.location,
             ],
           )
           .firstOrNull;
       if (previousRow == null) return false;
       final accountId = previousRow['account_id'] as String;
-      final destination = _database
-          .select(
-            '''
-        SELECT id,document_id,kind FROM document_replicas WHERE source_id=? AND location=?
-      ''',
-            [previous.sourceId.value, location.value],
-          )
-          .firstOrNull;
+      final destination = _database.select(
+        'SELECT id,document_id,kind FROM document_replicas WHERE source_id=? AND location=?',
+        [previous.sourceId.value, location.value],
+      ).firstOrNull;
       if (destination != null &&
           (destination['document_id'] != verified.id.value ||
-              destination['kind'] != 'remote'))
+              destination['kind'] != 'remote')) {
         return false;
+      }
+      final accountKey = _remoteAccountKey(provider, accountId);
       final lastUpdate =
-          _database
-                  .select(
-                    '''
-        SELECT MAX(updated_at_us) AS newest FROM library_remote_relocations WHERE document_id=? AND account_id=?
-      ''',
-                    [verified.id.value, accountId],
-                  )
-                  .single['newest']
+          _database.select(
+                'SELECT MAX(updated_at_us) AS newest FROM library_remote_relocations WHERE document_id=? AND account_key=?',
+                [verified.id.value, accountKey],
+              ).single['newest']
               as int?;
       final now = DateTime.now().toUtc();
       final relocation = LibraryRemoteRelocation(
         id: generateUuidV4(),
+        provider: provider,
         documentId: verified.id,
         accountId: accountId,
-        previousFileId: previous.locator.value.substring(5),
-        fileId: location.value.substring(5),
+        previousFileId: oldFile,
+        fileId: newFile,
         format: verified.format,
         fingerprint: verified.fingerprint!,
         pageCount: verified.pageCount,
@@ -1178,61 +1220,73 @@ class SqliteLibraryCatalog
         revision: revision,
       );
       if (!relocation.valid ||
-          !_acceptsRemoteRelocation(relocation, verified.id.value))
+          !_acceptsRemoteRelocation(relocation, verified.id.value)) {
         return false;
+      }
+      beforeCommit?.call();
+      final targetId = destination?['id'] as String? ?? previous.id.value;
+      final boundId = provider == 'quark' && targetId.startsWith('sync-remote-')
+          ? relocation.destination.boundId
+          : targetId;
       _database.execute(
-        "UPDATE document_replicas SET location=?, availability='available', updated_at=? WHERE id=?",
-        [
-          location.value,
-          now.toIso8601String(),
-          destination?['id'] ?? previous.id.value,
-        ],
+        "UPDATE document_replicas SET id=?,location=?,availability='available',updated_at=? WHERE id=?",
+        [boundId, location.value, now.toIso8601String(), targetId],
       );
       _writeRemoteRelocation(relocation, verified.id.value);
       _applyRemoteRelocations(verified.id.value, accountId, [
-        relocation.previousFileId,
-        relocation.fileId,
-      ]);
+        oldFile,
+        newFile,
+      ], provider: provider);
       return true;
     }, notify: false);
     if (changed) organizationDidChange();
     return changed;
   }
 
-  List<LibraryRemoteRelocation> exportRemoteRelocations() => _database
-      .select('''
+  List<LibraryRemoteRelocation> exportRemoteRelocations({
+    String provider = 'baidu',
+  }) => _database
+      .select(
+        '''
     SELECT r.* FROM library_remote_relocations r JOIN documents d ON d.id=r.document_id
     AND d.format=r.format AND d.fingerprint=r.fingerprint AND d.page_count=r.page_count
     WHERE EXISTS (SELECT 1 FROM publication_documents WHERE document_id=d.id)
+    AND (r.account_key GLOB 'quark:*') = ?
     ORDER BY r.updated_at_us,r.id
-  ''')
+  ''',
+        [provider == 'quark' ? 1 : 0],
+      )
       .map(_readRemoteRelocation)
       .toList();
 
-  int mergeRemoteRelocations(
-    Iterable<LibraryRemoteRelocation> relocations,
-  ) => commitOrganizationChanges(() {
-    final aliases = organizationDocumentAliases();
-    final affected = <(String, String), Set<String>>{};
-    var added = 0;
-    for (final relocation in relocations) {
-      final id =
-          aliases[relocation.documentId.value] ?? relocation.documentId.value;
-      if (!relocation.valid ||
-          !_acceptsRemoteRelocation(relocation, id) ||
-          !_writeRemoteRelocation(relocation, id))
-        continue;
-      affected.putIfAbsent((id, relocation.accountId), () => {}).addAll([
-        relocation.previousFileId,
-        relocation.fileId,
-      ]);
-      added++;
-    }
-    for (final MapEntry(key: (id, account), value: files) in affected.entries) {
-      _applyRemoteRelocations(id, account, files);
-    }
-    return added;
-  }, notify: false);
+  int mergeRemoteRelocations(Iterable<LibraryRemoteRelocation> relocations) =>
+      commitOrganizationChanges(() {
+        final aliases = organizationDocumentAliases();
+        final affected = <(String, String, String), Set<String>>{};
+        var added = 0;
+        for (final relocation in relocations) {
+          final id =
+              aliases[relocation.documentId.value] ??
+              relocation.documentId.value;
+          if (!relocation.valid ||
+              !_acceptsRemoteRelocation(relocation, id) ||
+              !_writeRemoteRelocation(relocation, id))
+            continue;
+          affected
+              .putIfAbsent((
+                id,
+                relocation.provider,
+                relocation.accountId,
+              ), () => {})
+              .addAll([relocation.previousFileId, relocation.fileId]);
+          added++;
+        }
+        for (final MapEntry(key: (id, provider, account), value: files)
+            in affected.entries) {
+          _applyRemoteRelocations(id, account, files, provider: provider);
+        }
+        return added;
+      }, notify: false);
 
   bool _acceptsRemoteRelocation(
     LibraryRemoteRelocation relocation,
@@ -1261,10 +1315,12 @@ class SqliteLibraryCatalog
       INSERT OR IGNORE INTO library_remote_relocations VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
     ''',
       [
-        relocation.id,
+        relocation.provider == 'quark'
+            ? 'quark:${relocation.id}'
+            : relocation.id,
         documentId,
         relocation.accountId,
-        _baiduAccountKey(relocation.accountId),
+        _remoteAccountKey(relocation.provider, relocation.accountId),
         relocation.previousFileId,
         relocation.fileId,
         relocation.format.name,
@@ -1281,23 +1337,32 @@ class SqliteLibraryCatalog
   static String _baiduAccountKey(String accountId) =>
       sha256.convert(utf8.encode('baidu:$accountId')).toString();
 
-  LibraryRemoteRelocation _readRemoteRelocation(Row row) =>
-      LibraryRemoteRelocation(
-        id: row['id'] as String,
-        documentId: DocumentId(row['document_id'] as String),
-        accountId: row['account_id'] as String,
-        previousFileId: row['previous_file_id'] as String,
-        fileId: row['file_id'] as String,
-        format: DocumentFormat.values.byName(row['format'] as String),
-        fingerprint: row['fingerprint'] as String,
-        pageCount: row['page_count'] as int,
-        updatedAt: DateTime.fromMicrosecondsSinceEpoch(
-          row['updated_at_us'] as int,
-          isUtc: true,
-        ),
-        size: row['size'] as int?,
-        revision: row['revision'] as String?,
-      );
+  // The existing account_key is a Baidu digest. Its disjoint Quark namespace
+  // lets both providers use the relocation table without a schema migration.
+  static String _remoteAccountKey(String provider, String accountId) =>
+      provider == 'quark' ? 'quark:$accountId' : _baiduAccountKey(accountId);
+
+  LibraryRemoteRelocation _readRemoteRelocation(Row row) {
+    final id = row['id'] as String;
+    final quark = (row['account_key'] as String).startsWith('quark:');
+    return LibraryRemoteRelocation(
+      id: quark ? id.substring('quark:'.length) : id,
+      provider: quark ? 'quark' : 'baidu',
+      documentId: DocumentId(row['document_id'] as String),
+      accountId: row['account_id'] as String,
+      previousFileId: row['previous_file_id'] as String,
+      fileId: row['file_id'] as String,
+      format: DocumentFormat.values.byName(row['format'] as String),
+      fingerprint: row['fingerprint'] as String,
+      pageCount: row['page_count'] as int,
+      updatedAt: DateTime.fromMicrosecondsSinceEpoch(
+        row['updated_at_us'] as int,
+        isUtc: true,
+      ),
+      size: row['size'] as int?,
+      revision: row['revision'] as String?,
+    );
+  }
 
   static const _latestRemoteRelocation = '''
     SELECT r.* FROM library_remote_relocations r JOIN documents d ON d.id=r.document_id
@@ -1305,27 +1370,38 @@ class SqliteLibraryCatalog
     WHERE r.document_id=? AND (previous_file_id=? OR file_id=?)
   ''';
 
-  Row? _remoteRelocationAtFile(String document, String account, String file) =>
-      _database
-          .select(
-            '''
-        $_latestRemoteRelocation AND account_id=? ORDER BY updated_at_us DESC,r.id DESC LIMIT 1
+  Row? _remoteRelocationAtFile(
+    String document,
+    String provider,
+    String account,
+    String file,
+  ) => _database
+      .select(
+        '''
+        $_latestRemoteRelocation AND account_key=? ORDER BY updated_at_us DESC,r.id DESC LIMIT 1
       ''',
-            [document, file, file, account],
-          )
-          .firstOrNull;
+        [document, file, file, _remoteAccountKey(provider, account)],
+      )
+      .firstOrNull;
+
+  Row? _referenceRelocation(
+    LibraryRemoteReference reference,
+    String document,
+  ) => reference.provider == 'baidu' || reference.provider == 'quark'
+      ? _remoteRelocationAtFile(
+          document,
+          reference.provider,
+          reference.accountId,
+          reference.fileId,
+        )
+      : null;
 
   bool _isRetiredRemoteReference(
     LibraryRemoteReference reference,
     String document,
   ) =>
-      reference.provider == 'baidu' &&
-      _remoteRelocationAtFile(
-            document,
-            reference.accountId,
-            reference.fileId,
-          )?['previous_file_id'] ==
-          reference.fileId;
+      _referenceRelocation(reference, document)?['previous_file_id'] ==
+      reference.fileId;
 
   String? _currentBaiduUploadFile(String document, BaiduUploadedReplica link) {
     var file = link.fsid;
@@ -1348,35 +1424,43 @@ class SqliteLibraryCatalog
   void _applyRemoteRelocations(
     String document,
     String account,
-    Iterable<String> files,
-  ) {
-    final accountKey = _baiduAccountKey(account);
+    Iterable<String> files, {
+    String provider = 'baidu',
+  }) {
+    final accountKey = _remoteAccountKey(provider, account);
     for (final file in files) {
-      final latest = _remoteRelocationAtFile(document, account, file)!;
+      final latest = _remoteRelocationAtFile(
+        document,
+        provider,
+        account,
+        file,
+      )!;
       if (latest['previous_file_id'] == file) {
-        final boundId = LibraryRemoteReference(
+        final retired = LibraryRemoteReference(
           documentId: document,
-          provider: 'baidu',
+          provider: provider,
           accountId: account,
           fileId: file,
-        ).boundId;
+        );
         _database.execute(
           '''
-          DELETE FROM library_remote_replicas WHERE document_id=? AND provider='baidu' AND account_id=? AND file_id=?
+          DELETE FROM library_remote_replicas WHERE document_id=? AND provider=? AND account_id=? AND file_id=?
         ''',
-          [document, account, file],
+          [document, provider, account, file],
         );
         _database.execute(
           '''
           DELETE FROM document_replicas WHERE document_id=? AND location=? AND kind='remote'
-          AND (id=? OR source_id IN (SELECT id FROM source_accounts WHERE provider='baidu' AND account_id=?)
-            OR (id=? AND EXISTS (SELECT 1 FROM library_baidu_uploads WHERE document_id=? AND account_key=? AND fsid=?)))
+          AND (id=? OR source_id IN (SELECT id FROM source_accounts WHERE provider=? AND account_id=?)
+            OR (?='baidu' AND id=? AND EXISTS (SELECT 1 FROM library_baidu_uploads WHERE document_id=? AND account_key=? AND fsid=?)))
         ''',
           [
             document,
-            'file:$file',
-            boundId,
+            retired.locator,
+            retired.boundId,
+            provider,
             account,
+            provider,
             '$_baiduUploadReplicaPrefix$document',
             document,
             accountKey,
@@ -1386,13 +1470,21 @@ class SqliteLibraryCatalog
       } else {
         _database.execute(
           '''
-          INSERT INTO library_remote_replicas VALUES (?,'baidu',?,?,?,?)
+          INSERT INTO library_remote_replicas VALUES (?,?,?,?,?,?)
           ON CONFLICT(document_id,provider,account_id,file_id) DO UPDATE SET size=excluded.size,revision=excluded.revision
         ''',
-          [document, account, file, latest['size'], latest['revision']],
+          [
+            document,
+            provider,
+            account,
+            file,
+            latest['size'],
+            latest['revision'],
+          ],
         );
       }
     }
+    if (provider != 'baidu') return;
     final upload = _database
         .select(
           '''
@@ -1485,6 +1577,11 @@ class SqliteLibraryCatalog
     }
   }
 
+  bool hasRemoteReferences(String provider) => _database.select(
+    'SELECT 1 FROM library_remote_replicas WHERE provider=? LIMIT 1',
+    [provider],
+  ).isNotEmpty;
+
   /// Export current verified registrations and references received before
   /// this device authorizes the account.
   List<LibraryRemoteReference> exportRemoteReferences() {
@@ -1503,10 +1600,11 @@ class SqliteLibraryCatalog
       for (final row in _database.select("""
         SELECT r.* FROM library_remote_replicas r
         WHERE EXISTS (SELECT 1 FROM publication_documents WHERE document_id=r.document_id)
-        AND (r.provider!='baidu' OR (
+        AND (r.provider NOT IN ('baidu','quark') OR (
           SELECT m.previous_file_id=r.file_id FROM library_remote_relocations m JOIN documents d
             ON d.id=m.document_id AND d.format=m.format AND d.fingerprint=m.fingerprint AND d.page_count=m.page_count
           WHERE m.document_id=r.document_id AND m.account_id=r.account_id
+          AND (m.account_key GLOB 'quark:*')=(r.provider='quark')
           AND (m.previous_file_id=r.file_id OR m.file_id=r.file_id)
           ORDER BY m.updated_at_us DESC,m.id DESC LIMIT 1
         ) IS NOT 1)
@@ -1526,10 +1624,8 @@ class SqliteLibraryCatalog
   void _recordRemoteReference(Row row) {
     final provider = row['provider'] as String;
     final locator = row['location'] as String;
-    final file = provider == 'baidu'
-        ? (locator.startsWith('file:') ? locator.substring(5) : '')
-        : locator;
-    if (!LibraryRemoteReference.isFile(provider, file)) return;
+    final file = LibraryRemoteReference.fileIdForLocator(provider, locator);
+    if (file == null) return;
     LibraryRemoteReference reference;
     try {
       reference = LibraryRemoteReference.fromJson([
@@ -1543,14 +1639,7 @@ class SqliteLibraryCatalog
     } on FormatException {
       return;
     }
-    if (reference.provider == 'baidu' &&
-        _remoteRelocationAtFile(
-              reference.documentId,
-              reference.accountId,
-              reference.fileId,
-            ) !=
-            null)
-      return;
+    if (_referenceRelocation(reference, reference.documentId) != null) return;
     _saveRemoteReference(reference, reference.documentId);
   }
 
@@ -1582,14 +1671,7 @@ class SqliteLibraryCatalog
       final document = aliases[reference.documentId] ?? reference.documentId;
       // A verified move supersedes stale size/revision evidence as well as
       // old positive references from snapshots that predate the move.
-      if (reference.provider == 'baidu' &&
-          _remoteRelocationAtFile(
-                document,
-                reference.accountId,
-                reference.fileId,
-              ) !=
-              null)
-        continue;
+      if (_referenceRelocation(reference, document) != null) continue;
       if (_database.select(
         'SELECT 1 FROM publication_documents WHERE document_id=?',
         [document],
@@ -1637,9 +1719,11 @@ class SqliteLibraryCatalog
         [link.documentId],
       ).single;
       if (row['page_count'] == 0 &&
-          link.revision == null &&
-          link.size == null) {
-        // Nothing identifies the pending version on the receiving device.
+          (link.provider == 'quark'
+              ? link.revision == null || link.size == null
+              : link.revision == null && link.size == null)) {
+        // A pending Quark document has no fingerprint. Require both pieces
+        // of version evidence before granting its receiving device access.
         continue;
       }
       if (row['page_count'] != 0 && row['fingerprint'] == null) continue;

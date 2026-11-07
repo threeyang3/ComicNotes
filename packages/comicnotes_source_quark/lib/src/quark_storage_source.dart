@@ -1,0 +1,501 @@
+part of '../comicnotes_source_quark.dart';
+
+/// Transfer observations contain byte counts and timing only.
+final class QuarkReadSample {
+  const QuarkReadSample({
+    required this.fullDownload,
+    required this.totalBytes,
+    required this.offset,
+    required this.bytes,
+    required this.contentRequests,
+    required this.elapsed,
+  });
+
+  final bool fullDownload;
+  final int totalBytes;
+  final int offset;
+  final int bytes;
+
+  /// Content GETs, including redirects and the expiry retry.
+  final int contentRequests;
+
+  final Duration elapsed;
+}
+
+final class QuarkStorageSource
+    implements
+        StorageSource,
+        SessionBoundSource,
+        SiblingStorageSource,
+        DownloadStorageSource {
+  QuarkStorageSource({
+    required this.id,
+    required this.displayName,
+    required QuarkApi api,
+    required this.session,
+    this.onReadSample,
+  }) : _api = api {
+    session.cancellation.onCancel(() {
+      _index.clear();
+      _lastParents.clear();
+      _api.close();
+    });
+  }
+
+  @override
+  final SourceId id;
+  @override
+  final String displayName;
+  @override
+  final SourceSession session;
+  final QuarkApi _api;
+
+  static const rangeUnsupported = SourceException(
+    kind: SourceErrorKind.rangeUnsupported,
+    message: '此文件暂时无法在线读取，可以下载后阅读。',
+    retryable: false,
+  );
+  final void Function(QuarkReadSample)? onReadSample;
+  final _index = <String, _QuarkItem>{};
+  final _lastParents = <String, String>{};
+
+  /// Candidates from this account's successful directory listings. Callers
+  /// must re-stat and prove content identity before changing a stored source.
+  List<SourceEntry> get knownFiles {
+    session.check();
+    return [
+      for (final item in _index.values)
+        if (item.isFile) _entry(item),
+    ];
+  }
+
+  @override
+  SourceCapabilities get capabilities => const SourceCapabilities(
+    browse: true,
+    stat: true,
+    randomAccess: true,
+    download: true,
+  );
+
+  @override
+  Future<List<SourceEntry>> list(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) => _api._run(cancellation, (token) async {
+    final parent = QuarkLocator.directoryId(locator);
+    if (parent == null) throw _badResponse;
+    await _api._ensureBound(token);
+    final items = await _list(parent, token);
+    return items.map(_entry).toList();
+  });
+
+  Future<List<_QuarkItem>> _list(
+    String parent,
+    CancellationToken cancellation,
+  ) async {
+    final items = await _api._list(parent, cancellation);
+    cancellation.throwIfCancelled();
+    _index.removeWhere((_, item) => item.parent == parent);
+    for (final item in items) {
+      _index[item.fid] = item;
+      _lastParents[item.fid] = parent;
+    }
+    return items;
+  }
+
+  /// First page of Quark's server search results.
+  Future<List<SourceEntry>> search(
+    String query, {
+    CancellationToken? cancellation,
+  }) => _api._run(cancellation, (token) async {
+    final text = query.trim();
+    if (text.isEmpty) return [];
+    await _api._ensureBound(token);
+    final items = await _api._search(text, token);
+    token.throwIfCancelled();
+    for (final item in items) {
+      if (item.parent case final parent?) _lastParents[item.fid] = parent;
+    }
+    return items.map(_entry).toList();
+  });
+
+  @override
+  Future<SourceStat> stat(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) => _api._run(cancellation, (token) async {
+    await _api._ensureBound(token);
+    if (locator == QuarkLocator.root) {
+      await _api._listPage('0', 1, 1, token);
+      return SourceStat(
+        locator: locator,
+        kind: SourceEntryKind.directory,
+        path: '/',
+      );
+    }
+    final file = QuarkLocator.fileId(locator);
+    final directory = QuarkLocator.directoryId(locator);
+    final fid = file ?? directory;
+    if (fid == null) throw _badResponse;
+    final item = await _stat(fid, token);
+    if (item.isFile != (file != null)) throw _badResponse;
+    final entry = _entry(item);
+    return SourceStat(
+      locator: locator,
+      kind: entry.kind,
+      name: entry.name,
+      size: entry.size,
+      modifiedAt: entry.modifiedAt,
+      revision: entry.revision,
+      path: entry.path,
+    );
+  });
+
+  Future<_QuarkItem> _stat(String fid, CancellationToken cancellation) async {
+    try {
+      final item = await _api._stat(fid, cancellation);
+      cancellation.throwIfCancelled();
+      if (_index.containsKey(fid)) _index[fid] = item;
+      if (item.parent case final parent?) _lastParents[fid] = parent;
+      return item;
+    } on SourceException catch (error) {
+      // Some deployments may not expose the direct metadata route. In a
+      // known parent, refresh its actual contents and match by FID only.
+      final parent = _lastParents[fid];
+      if (parent == null ||
+          (error.kind != SourceErrorKind.protocol &&
+              error.kind != SourceErrorKind.notFound)) {
+        rethrow;
+      }
+      final items = await _list(parent, cancellation);
+      return items.where((item) => item.fid == fid).firstOrNull ??
+          (throw _missing);
+    }
+  }
+
+  @override
+  Future<SourceLocator?> siblingWithSuffix(
+    SourceLocator file,
+    String suffix, {
+    CancellationToken? cancellation,
+  }) => _api._run(cancellation, (token) async {
+    await _api._ensureBound(token);
+    final original = await _file(file, token);
+    final parent = original.parent;
+    if (parent == null) return null;
+    final items = await _list(parent, token);
+    final name = '${original.name}$suffix';
+    final matches = items.where((item) => item.isFile && item.name == name);
+    return matches.length == 1 ? QuarkLocator.file(matches.single.fid) : null;
+  });
+
+  SourceEntry _entry(_QuarkItem item) => SourceEntry(
+    locator: item.isFile
+        ? QuarkLocator.file(item.fid)
+        : QuarkLocator.directory(item.fid),
+    name: item.name,
+    kind: item.isFile ? SourceEntryKind.file : SourceEntryKind.directory,
+    size: item.size,
+    modifiedAt: item.modifiedAt,
+    revision: item.revision,
+    path: item.path ?? _indexedPath(item),
+  );
+
+  String? _indexedPath(_QuarkItem item) {
+    final parts = [item.name];
+    final visited = {item.fid};
+    var parent = item.parent;
+    while (parent != '0') {
+      if (parent == null || !visited.add(parent)) return null;
+      final ancestor = _index[parent];
+      if (ancestor == null || ancestor.isFile) return null;
+      parts.add(ancestor.name);
+      parent = ancestor.parent;
+    }
+    return '/${parts.reversed.join('/')}';
+  }
+
+  Future<_QuarkItem> _file(
+    SourceLocator locator,
+    CancellationToken cancellation,
+  ) async {
+    final fid = QuarkLocator.fileId(locator);
+    if (fid == null) throw _badResponse;
+    final item = await _stat(fid, cancellation);
+    if (!item.isFile || item.size == null) throw _badResponse;
+    return item;
+  }
+
+  @override
+  Future<RandomAccessDataSource> openRandomAccess(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) => _api._run(cancellation, (token) async {
+    await _api._ensureBound(token);
+    final item = await _file(locator, token);
+    return _QuarkRandomAccess(this, item);
+  });
+
+  @override
+  Stream<List<int>> openDownload(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) async* {
+    final (token, dispose) = _api._operation(cancellation);
+    try {
+      await _api._ensureBound(token);
+      final item = await _file(locator, token);
+      final size = item.size!;
+      if (size == 0) return;
+      final file = _QuarkRandomAccess(this, item);
+      final clock = onReadSample == null ? null : (Stopwatch()..start());
+      var requests = 0;
+      final (link, response) = await file._openResponse(
+        token,
+        onRequest: clock == null ? null : () => requests++,
+      );
+      try {
+        if (response.statusCode != 200) {
+          throw _statusError(response.statusCode);
+        }
+        _checkPayload(response, size);
+        final iterator = StreamIterator(response.body);
+        final digests = <Digest>[];
+        final hash = link.md5 == null
+            ? null
+            : md5.startChunkedConversion(
+                ChunkedConversionSink<Digest>.withCallback(digests.addAll),
+              );
+        var received = 0;
+        try {
+          while (await token.wait(iterator.moveNext())) {
+            token.throwIfCancelled();
+            final bytes = iterator.current;
+            if (bytes.length > size - received) throw _badResponse;
+            received += bytes.length;
+            hash?.add(bytes);
+            yield bytes;
+          }
+          token.throwIfCancelled();
+        } catch (error) {
+          token.throwIfCancelled();
+          throw _networkError(error);
+        } finally {
+          hash?.close();
+          await HttpQuarkTransport._cancelBody(iterator);
+        }
+        if (received != size ||
+            (hash != null && digests.single.toString() != link.md5)) {
+          throw _changed;
+        }
+        await file._checkCurrentVersion(token);
+        if (clock != null) {
+          onReadSample!(
+            QuarkReadSample(
+              fullDownload: true,
+              totalBytes: size,
+              offset: 0,
+              bytes: received,
+              contentRequests: requests,
+              elapsed: clock.elapsed,
+            ),
+          );
+        }
+      } finally {
+        await response.close();
+        await file.close();
+      }
+    } finally {
+      dispose();
+    }
+  }
+}
+
+final class _QuarkRandomAccess
+    implements
+        CancellableRandomAccessDataSource,
+        VersionedRandomAccessDataSource {
+  _QuarkRandomAccess(this._source, this._item);
+
+  final QuarkStorageSource _source;
+  final _QuarkItem _item;
+  final _lifetime = CancellationController();
+  _QuarkLink? _cachedLink;
+  String? _etag;
+  String? _md5;
+
+  QuarkApi get _api => _source._api;
+  int get _size => _item.size!;
+
+  @override
+  String get identifier =>
+      'quark:${_source.id.value}:${QuarkLocator.file(_item.fid).value}';
+
+  @override
+  bool get supportsRandomAccess => true;
+
+  @override
+  Future<int> length() async {
+    _source.session.check();
+    _api._lifetime.token.throwIfCancelled();
+    _lifetime.token.throwIfCancelled();
+    return _size;
+  }
+
+  @override
+  Future<String?> contentRevision() =>
+      _api._run(_lifetime.token, (token) async {
+        await _checkCurrentVersion(token);
+        return _item.revision;
+      });
+
+  Future<void> _checkCurrentVersion(CancellationToken cancellation) async {
+    final current = await _source._stat(_item.fid, cancellation);
+    if (!current.isFile ||
+        current.size != _size ||
+        current.revision != _item.revision) {
+      throw _changed;
+    }
+  }
+
+  @override
+  Future<Uint8List> read(int offset, int maxLength) =>
+      readCancellable(offset, maxLength);
+
+  @override
+  Future<Uint8List> readCancellable(
+    int offset,
+    int maxLength, {
+    CancellationToken? cancellation,
+  }) async {
+    final (token, dispose) = _api._operation(cancellation, _lifetime.token);
+    try {
+      RangeError.checkValueInInterval(offset, 0, _size, 'offset');
+      if (maxLength < 0) throw RangeError.value(maxLength, 'maxLength');
+      if (maxLength == 0 || offset == _size) return Uint8List(0);
+      final requested = maxLength < _size - offset ? maxLength : _size - offset;
+      final end = offset + requested - 1;
+      final observe = _source.onReadSample;
+      final clock = observe == null ? null : (Stopwatch()..start());
+      var requests = 0;
+      final (_, response) = await _openResponse(
+        token,
+        range: 'bytes=$offset-$end',
+        onRequest: clock == null ? null : () => requests++,
+      );
+      try {
+        if (response.statusCode == 200) {
+          throw QuarkStorageSource.rangeUnsupported;
+        }
+        if (response.statusCode != 206) {
+          throw _statusError(response.statusCode);
+        }
+        final bounds = _rangePattern.firstMatch(
+          response.header('content-range') ?? '',
+        );
+        if (bounds == null ||
+            int.tryParse(bounds[1]!) != offset ||
+            int.tryParse(bounds[2]!) != end ||
+            int.tryParse(bounds[3]!) != _size) {
+          throw _badResponse;
+        }
+        _checkPayload(response, requested);
+        final etag = response.header('etag');
+        if (etag != null && etag.startsWith('"') && etag.endsWith('"')) {
+          if (_etag != null && etag != _etag) throw _changed;
+          _etag = etag;
+        }
+        final bytes = await _readBounded(response, requested, token);
+        if (bytes.length != requested) throw _changed;
+        if (clock != null) {
+          observe!(
+            QuarkReadSample(
+              fullDownload: false,
+              totalBytes: _size,
+              offset: offset,
+              bytes: bytes.length,
+              contentRequests: requests,
+              elapsed: clock.elapsed,
+            ),
+          );
+        }
+        return bytes;
+      } finally {
+        await response.close();
+      }
+    } finally {
+      dispose();
+    }
+  }
+
+  Future<(_QuarkLink, QuarkResponse)> _openResponse(
+    CancellationToken cancellation, {
+    String? range,
+    void Function()? onRequest,
+  }) async {
+    var link = await _getLink(cancellation);
+    var response = await _api._download(
+      link,
+      cancellation,
+      range: range,
+      ifMatch: _etag,
+      onRequest: onRequest,
+    );
+    if (const {401, 403, 404, 410}.contains(response.statusCode)) {
+      await response.close();
+      if (identical(link, _cachedLink)) _cachedLink = null;
+      await _checkCurrentVersion(cancellation);
+      link = await _getLink(cancellation);
+      response = await _api._download(
+        link,
+        cancellation,
+        range: range,
+        ifMatch: _etag,
+        onRequest: onRequest,
+      );
+    }
+    return (link, response);
+  }
+
+  Future<_QuarkLink> _getLink(CancellationToken cancellation) async {
+    final cached = _cachedLink;
+    if (cached != null) return cached;
+    final next = await _api._link(_item.fid, cancellation);
+    if ((next.size != null && next.size != _size) ||
+        (next.mtime != null &&
+            _item.modifiedAt != null &&
+            next.mtime != _item.modifiedAt!.millisecondsSinceEpoch) ||
+        (_md5 != null && next.md5 != null && next.md5 != _md5)) {
+      throw _changed;
+    }
+    _md5 ??= next.md5;
+    return _cachedLink ??= next;
+  }
+
+  @override
+  Future<void> close() async {
+    _lifetime.cancel();
+    _cachedLink = null;
+    _etag = null;
+    _md5 = null;
+  }
+}
+
+final _rangePattern = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$');
+
+void _checkPayload(QuarkResponse response, int expectedLength) {
+  final encoding = response.values('content-encoding');
+  final length = response.values('content-length');
+  final contentType = response.header('content-type')?.toLowerCase();
+  if ((encoding.isNotEmpty &&
+          (encoding.length != 1 ||
+              encoding.single.toLowerCase() != 'identity')) ||
+      (length.isNotEmpty &&
+          (length.length != 1 ||
+              int.tryParse(length.single) != expectedLength)) ||
+      (contentType != null &&
+          (contentType.startsWith('text/html') ||
+              contentType.startsWith('application/json')))) {
+    throw _badResponse;
+  }
+}

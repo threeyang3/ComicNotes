@@ -31,7 +31,10 @@ final class LibraryRemoteReference {
             _identifier(account) &&
             (size == null || size >= 0) &&
             (revision == null || _revision.hasMatch(revision)) &&
-            isFile(provider, file)) {
+            isFile(provider, file) &&
+            (provider != 'quark' ||
+                (_quarkAccount.hasMatch(account) &&
+                    (revision == null || _quarkRevision.hasMatch(revision))))) {
       return LibraryRemoteReference(
         documentId: document,
         provider: provider,
@@ -47,6 +50,10 @@ final class LibraryRemoteReference {
   static bool _identifier(String value) =>
       value.isNotEmpty && value.length <= 512 && !value.contains('\u0000');
   static final _revision = RegExp(r'^[A-Za-z0-9._,;: +\-{}"=]{1,256}$');
+  static final _quarkAccount = RegExp(r'^uid-sha256:[a-f0-9]{64}$');
+  static final _quarkRevision = RegExp(r'^mtime:[1-9][0-9]*$');
+  static final _control = RegExp(r'[\x00-\x1f\x7f]');
+  static const _quarkFilePrefix = 'quark:file/';
   static final _baidu = RegExp(r'^[1-9][0-9]{0,18}$');
   static final _oneDrive = RegExp(
     r"^onedrive:item:[A-Za-z0-9_.~%!'()*-]+:[A-Za-z0-9_.~%!'()*-]+$",
@@ -55,10 +62,38 @@ final class LibraryRemoteReference {
   static bool isFile(String provider, String file) => switch (provider) {
     'baidu' => _baidu.hasMatch(file) && int.tryParse(file) != null,
     'onedrive' => file.length <= 1024 && _oneDrive.hasMatch(file),
+    'quark' => file.trim().isNotEmpty && !_control.hasMatch(file),
     _ => false,
   };
 
-  String get locator => provider == 'baidu' ? 'file:$fileId' : fileId;
+  static String? fileIdForLocator(String provider, String locator) {
+    final String file;
+    switch (provider) {
+      case 'baidu':
+        if (!locator.startsWith('file:')) return null;
+        file = locator.substring(5);
+      case 'quark':
+        if (!locator.startsWith(_quarkFilePrefix)) return null;
+        final encoded = locator.substring(_quarkFilePrefix.length);
+        try {
+          file = Uri.decodeComponent(encoded);
+          if (Uri.encodeComponent(file) != encoded) return null;
+        } on FormatException {
+          return null;
+        } on ArgumentError {
+          return null;
+        }
+      default:
+        file = locator;
+    }
+    return isFile(provider, file) ? file : null;
+  }
+
+  String get locator => switch (provider) {
+    'baidu' => 'file:$fileId',
+    'quark' => '$_quarkFilePrefix${Uri.encodeComponent(fileId)}',
+    _ => fileId,
+  };
 
   String get boundId =>
       'sync-remote-${base64Url.encode(utf8.encode(jsonEncode([documentId, provider, accountId, fileId])))}';

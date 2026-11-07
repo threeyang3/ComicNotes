@@ -3,13 +3,20 @@ import 'dart:async';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+
+const quarkExperimentEnabled =
+    kDebugMode && bool.fromEnvironment('MANJIAN_QUARK_EXPERIMENT');
+
+const _quarkAuthProfile = 'quark-web-cookie-v1';
 
 enum CloudSourceKind {
   nutstore('nutstore', '坚果云'),
   oneDrive('onedrive', 'OneDrive'),
-  webDav('webdav', 'WebDAV');
+  webDav('webdav', 'WebDAV'),
+  quark('quark', '夸克网盘（实验性）');
 
   const CloudSourceKind(this.id, this.label);
   final String id, label;
@@ -17,8 +24,13 @@ enum CloudSourceKind {
   static CloudSourceKind? of(String id) =>
       values.where((kind) => kind.id == id).firstOrNull;
 
-  SourceLocator get root =>
-      this == oneDrive ? OneDriveLocator.root : WebDavStorageSource.root;
+  bool get available => this != quark || quarkExperimentEnabled;
+
+  SourceLocator get root => switch (this) {
+    oneDrive => OneDriveLocator.root,
+    quark => QuarkLocator.root,
+    _ => WebDavStorageSource.root,
+  };
 }
 
 class CloudAccounts extends ChangeNotifier {
@@ -48,7 +60,8 @@ class CloudAccounts extends ChangeNotifier {
       SourceLifecycle.pending => '连接待完成',
       SourceLifecycle.disconnecting => '已禁用，凭据清理待完成',
       SourceLifecycle.disconnected => '已断开',
-      SourceLifecycle.repairRequired => '需要重新连接',
+      SourceLifecycle.repairRequired =>
+        row.provider == CloudSourceKind.quark.id ? '登录已失效，请重新连接' : '需要重新连接',
     };
   }
 
@@ -86,9 +99,11 @@ class CloudAccounts extends ChangeNotifier {
     if (busy || _disposed) return false;
     final operation = _operation = CancellationController();
     var connected = false;
-    status = kind == CloudSourceKind.oneDrive
-        ? '正在请求 Microsoft 授权…'
-        : '正在验证网盘目录…';
+    status = switch (kind) {
+      CloudSourceKind.oneDrive => '正在请求 Microsoft 授权…',
+      CloudSourceKind.quark => '正在连接夸克网盘…',
+      _ => '正在验证网盘目录…',
+    };
     _notify();
     try {
       await action(operation.token);
@@ -101,9 +116,14 @@ class CloudAccounts extends ChangeNotifier {
         SourceErrorKind.unauthorized =>
           kind == CloudSourceKind.nutstore
               ? '验证失败，请检查坚果云邮箱和应用密码。'
+              : kind == CloudSourceKind.quark
+              ? '夸克网盘登录未生效或已失效，请重新连接。'
               : '验证失败，请检查登录信息。',
         SourceErrorKind.forbidden => '没有访问此目录的权限。',
-        SourceErrorKind.notFound => '找不到 WebDAV 目录，请检查服务器地址。',
+        SourceErrorKind.notFound =>
+          kind == CloudSourceKind.quark
+              ? '夸克网盘未返回可用的目录。'
+              : '找不到 WebDAV 目录，请检查服务器地址。',
         SourceErrorKind.offline => '无法连接网盘，请检查网络和服务器地址。',
         SourceErrorKind.timeout => '连接超时，请重试。',
         SourceErrorKind.cancelled => '已取消。',
@@ -114,7 +134,9 @@ class CloudAccounts extends ChangeNotifier {
           ? '请填写坚果云邮箱和应用密码。'
           : '请填写用户名和密码。';
     } on FormatException {
-      status = '请输入完整的 HTTPS WebDAV 目录地址。';
+      status = kind == CloudSourceKind.quark
+          ? '无法使用此登录会话，请重试网页登录或检查输入。'
+          : '请输入完整的 HTTPS WebDAV 目录地址。';
     } catch (_) {
       status = '连接未完成，请检查填写的信息后重试。';
     } finally {
@@ -136,7 +158,9 @@ class CloudAccounts extends ChangeNotifier {
     String? name,
     SourceId? reconnect,
   }) => _connect(kind, (token) async {
-    if (kind == CloudSourceKind.oneDrive) throw StateError('Invalid provider');
+    if (kind != CloudSourceKind.webDav && kind != CloudSourceKind.nutstore) {
+      throw StateError('Invalid WebDAV provider');
+    }
     final account = username.trim();
     if (account.isEmpty || account.contains(':') || password.isEmpty) {
       throw const _IncompleteWebDavCredentials();
@@ -211,7 +235,75 @@ class CloudAccounts extends ChangeNotifier {
     }
   });
 
+  Future<bool> connectQuark({String? cookie, SourceId? reconnect}) async {
+    if (!quarkExperimentEnabled) return false;
+    return _connect(CloudSourceKind.quark, (token) async {
+      final QuarkSession session;
+      if (cookie != null) {
+        session = QuarkSession.fromCookieHeader(cookie);
+      } else {
+        final close = token.onCancel(() => unawaited(_closeQuarkBrowser()));
+        try {
+          final values = await _platform.invokeListMethod<Object?>(
+            'openQuarkAuthorization',
+          );
+          token.throwIfCancelled();
+          if (values == null) {
+            throw const AccountException(AccountProblem.cancelled);
+          }
+          session = QuarkSession.fromCookies([
+            for (final value in values)
+              Map<String, Object?>.from(value! as Map),
+          ]);
+        } finally {
+          close();
+        }
+      }
+      final api = QuarkApi(session: session);
+      try {
+        final identity = await api.verifyAccount(cancellation: token);
+        final now = DateTime.now().toUtc();
+        await accounts.connect(
+          provider: CloudSourceKind.quark.id,
+          name: identity.displayName,
+          bundle: _quarkBundle(identity.accountId, session.snapshot, now, 1),
+          operation: token,
+          reconnect: reconnect,
+        );
+      } finally {
+        api.close();
+      }
+    });
+  }
+
+  static CredentialBundle _quarkBundle(
+    String accountId,
+    String snapshot,
+    DateTime now,
+    int revision,
+  ) => CredentialBundle(
+    accessToken: snapshot,
+    refreshToken: 'quark-cookie-session',
+    receivedAt: now,
+    // The cookie jar applies provider expiry; this is the Keychain envelope.
+    expiresAt: now.add(const Duration(days: 1)),
+    scope: 'quark.read',
+    accountId: accountId,
+    authProfileId: _quarkAuthProfile,
+    revision: revision,
+  );
+
   static const _platform = MethodChannel('comicnotes/platform');
+
+  static Future<void> _closeQuarkBrowser() async {
+    try {
+      await _platform.invokeMethod<void>('closeQuarkAuthorization');
+    } on PlatformException {
+      // Cancellation still prevents credential persistence.
+    } on MissingPluginException {
+      // There is no native window on this platform.
+    }
+  }
 
   Future<void> openBrowser() async {
     final current = challenge;
@@ -292,6 +384,44 @@ class CloudAccounts extends ChangeNotifier {
   ) {
     final kind = CloudSourceKind.of(record.provider);
     if (kind == null) throw const AccountException(AccountProblem.corrupt);
+    if (kind == CloudSourceKind.quark) {
+      if (!quarkExperimentEnabled ||
+          record.authProfileId != _quarkAuthProfile) {
+        throw const AccountException(AccountProblem.unavailable);
+      }
+      var revision = bundle.revision;
+      final cookies = QuarkSession.restore(
+        bundle.accessToken,
+        onCookieChanged: (snapshot) => save(
+          _quarkBundle(
+            record.accountId,
+            snapshot,
+            DateTime.now().toUtc(),
+            ++revision,
+          ),
+        ),
+      );
+      final api = QuarkApi(
+        session: cookies,
+        expectedAccountId: record.accountId,
+        onUnauthorized: () async {
+          if (session.active) await markRepair();
+        },
+      );
+      final source = QuarkStorageSource(
+        id: record.id,
+        displayName: record.displayName,
+        api: api,
+        session: session,
+        onReadSample: (sample) => debugPrint(
+          'Quark ${sample.fullDownload ? 'download' : 'range'} '
+          'size=${sample.totalBytes} offset=${sample.offset} '
+          'bytes=${sample.bytes} requests=${sample.contentRequests} '
+          'ms=${sample.elapsed.inMilliseconds}',
+        ),
+      );
+      return AccountRuntime(source, api.close);
+    }
     if (kind == CloudSourceKind.oneDrive) {
       final auth = OneDriveAuth(clientId: record.authProfileId);
       final credentials = _OneDriveCredentials(

@@ -4,6 +4,7 @@ import 'dart:collection';
 import 'package:flutter/foundation.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'source_errors.dart';
@@ -72,6 +73,8 @@ class SourcesController extends ChangeNotifier {
   List<SourceEntry> entries = const [];
   DirectoryState state = DirectoryState.idle;
   String? error;
+  String? quarkSearchQuery;
+  bool get canSearchQuark => _binding?.source is QuarkStorageSource;
   int _generation = 0;
   bool _alive = true;
   CancellationController? _listing;
@@ -82,7 +85,8 @@ class SourcesController extends ChangeNotifier {
   int batchCompleted = 0, batchTotal = 0;
   String? importingName;
 
-  ImportTitle importTitle(SourceEntry file) => path.length > 1
+  ImportTitle importTitle(SourceEntry file) =>
+      path.length > 1 && quarkSearchQuery == null
       ? ImportTitle.forScan(file.name, path.last.name)
       : ImportTitle.parse(file.name);
 
@@ -249,12 +253,22 @@ class SourcesController extends ChangeNotifier {
 
   Future<void> enter(SourceEntry entry) async {
     if (entry.kind != SourceEntryKind.directory) return;
+    quarkSearchQuery = null;
     path = [...path, DirectoryCrumb(entry.name, entry.locator)];
     await refresh();
   }
 
   Future<void> goTo(int index) async {
+    quarkSearchQuery = null;
     path = path.take(index + 1).toList();
+    await refresh();
+  }
+
+  Future<void> searchQuark(String query) async {
+    if (!canSearchQuark || adding) return;
+    final value = query.trim();
+    if (value.isEmpty && quarkSearchQuery == null) return;
+    quarkSearchQuery = value.isEmpty ? null : value;
     await refresh();
   }
 
@@ -270,11 +284,18 @@ class SourcesController extends ChangeNotifier {
     error = null;
     _notify();
     try {
-      final result = await const BrowseDirectory().execute(
-        binding,
-        path.last.locator,
-        cancellation: operation.token,
-      );
+      final source = binding.source;
+      final query = quarkSearchQuery;
+      final result = query != null && source is QuarkStorageSource
+          ? (await source.search(
+              query,
+              cancellation: operation.token,
+            )).where((file) => file.kind == SourceEntryKind.file).toList()
+          : await const BrowseDirectory().execute(
+              binding,
+              path.last.locator,
+              cancellation: operation.token,
+            );
       if (!_alive || request != _generation) return;
       entries = result;
       state = result.isEmpty ? DirectoryState.empty : DirectoryState.ready;
@@ -344,6 +365,7 @@ class SourcesController extends ChangeNotifier {
     _removeSessionListener = null;
     _binding = null;
     path = const [];
+    quarkSearchQuery = null;
     entries = const [];
     state = DirectoryState.idle;
     error = null;

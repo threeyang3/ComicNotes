@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../discovery/discovery_screen.dart';
 import '../library/document_edition_editor.dart' show fileEdition;
 import '../library/import_title.dart';
@@ -45,7 +47,8 @@ class _SourcesScreenState extends State<SourcesScreen> {
       .where(
         (entry) =>
             (entry.kind == SourceEntryKind.directory || _selectable(entry)) &&
-            entry.name.toLowerCase().contains(_query.toLowerCase()),
+            (model.quarkSearchQuery == _query.trim() ||
+                entry.name.toLowerCase().contains(_query.toLowerCase())),
       )
       .toList();
   bool _selectable(SourceEntry entry) =>
@@ -408,7 +411,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
                     controller: _search,
                     style: const TextStyle(fontSize: 13),
                     decoration: InputDecoration(
-                      hintText: '搜索当前目录',
+                      hintText: model.canSearchQuark ? '筛选目录，回车搜索全盘' : '搜索当前目录',
                       hintStyle: TextStyle(
                         fontSize: 13,
                         color: palette.textTertiary,
@@ -428,10 +431,16 @@ class _SourcesScreenState extends State<SourcesScreen> {
                                 CupertinoIcons.xmark_circle_fill,
                                 size: 15,
                               ),
-                              onPressed: () => setState(() {
-                                _query = '';
-                                _search.clear();
-                              }),
+                              onPressed: () {
+                                setState(() {
+                                  _query = '';
+                                  _search.clear();
+                                  _selected.clear();
+                                });
+                                if (model.quarkSearchQuery != null) {
+                                  unawaited(model.searchQuark(''));
+                                }
+                              },
                             ),
                       filled: true,
                       fillColor: palette.hover,
@@ -453,6 +462,12 @@ class _SourcesScreenState extends State<SourcesScreen> {
                       ),
                     ),
                     onChanged: (value) => setState(() => _query = value),
+                    onSubmitted: model.canSearchQuark && !model.adding
+                        ? (value) {
+                            setState(_selected.clear);
+                            unawaited(model.searchQuark(value));
+                          }
+                        : null,
                   ),
                 );
                 if (model.selected == null) return accounts;
@@ -479,6 +494,11 @@ class _SourcesScreenState extends State<SourcesScreen> {
                 ),
               ),
             const SizedBox(height: 12),
+            if (model.quarkSearchQuery case final query?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text('夸克网盘搜索「$query」 · 显示首批结果'),
+              ),
             if (model.path.isNotEmpty)
               SizedBox(
                 height: 36,
@@ -763,6 +783,10 @@ class _SourcesScreenState extends State<SourcesScreen> {
 
   Widget _fileRow(SourceEntry entry, int index, CNPalette palette) {
     final directory = entry.kind == SourceEntryKind.directory;
+    final modified = entry.modifiedAt?.toLocal();
+    final date = modified == null || !model.canSearchQuark
+        ? null
+        : MaterialLocalizations.of(context).formatShortDate(modified);
     final supported = _selectable(entry);
     LibraryEntry? existing;
     String? issue;
@@ -834,15 +858,31 @@ class _SourcesScreenState extends State<SourcesScreen> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Tooltip(
-                    message: issue ?? entry.name,
-                    child: Text(
-                      entry.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: palette.textPrimary,
-                      ),
+                    message: issue ?? entry.path ?? entry.name,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          entry.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: palette.textPrimary,
+                          ),
+                        ),
+                        if (date != null)
+                          Text(
+                            '修改于 $date',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: palette.textTertiary,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
