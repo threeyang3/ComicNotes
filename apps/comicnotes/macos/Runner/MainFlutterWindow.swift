@@ -87,6 +87,16 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     false
     #endif
   }
+  private var quarkEnabled: Bool {
+    #if DEBUG
+    quarkExperimentEnabled || (
+      Bundle.main.bundleIdentifier == "com.example.comicnotes" &&
+      Bundle.main.object(forInfoDictionaryKey: "ManjianQuarkLocalInstall") as? String == "YES"
+    )
+    #else
+    false
+    #endif
+  }
   func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { self }
   private var livePanel: ManjianLivePanel?
   private var noteEditor: ManjianNoteEditor?
@@ -391,7 +401,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       }
       #if DEBUG
       if call.method == "openQuarkAuthorization" || call.method == "closeQuarkAuthorization" {
-        guard self.quarkExperimentEnabled else {
+        guard self.quarkEnabled else {
           result(FlutterError(code: "denied", message: "夸克网盘实验功能未启用。", details: nil)); return
         }
         if call.method == "closeQuarkAuthorization" {
@@ -451,7 +461,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       // Mac's personal app configuration. Normal startup reads stay silent.
       if call.method == "authorizeAccountCredentials" {
         var providers = ["baidu", "nutstore", "webdav", "onedrive"]
-        if self.quarkExperimentEnabled { providers.append("quark") }
+        if self.quarkEnabled { providers.append("quark") }
         if self.cloudWebAuthorizationEnabled { providers.append("115") }
         let prefixes = providers.map { "comicnotes/\($0)/" }
         guard let values = call.arguments as? [String: Any], let keys = values["keys"] as? [String],
@@ -484,7 +494,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       }
       guard ["read", "write", "delete"].contains(call.method),
         let key = args["key"], key.hasPrefix("comicnotes/"),
-        !key.hasPrefix("comicnotes/quark/") || self.quarkExperimentEnabled else {
+        !key.hasPrefix("comicnotes/quark/") || self.quarkEnabled else {
         result(FlutterError(code: "denied", message: "Invalid credential operation", details: nil)); return
       }
       keychainQueue.async {

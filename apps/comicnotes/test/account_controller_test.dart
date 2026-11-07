@@ -294,7 +294,7 @@ void main() {
       );
       expect(records.all(), hasLength(3));
     },
-    skip: !quarkExperimentEnabled ? 'Requires MANJIAN_QUARK_EXPERIMENT' : false,
+    skip: !quarkEnabled ? 'Requires Quark Debug opt-in' : false,
   );
 
   test(
@@ -504,7 +504,7 @@ void main() {
       expect(catalog.entries, hasLength(1));
     },
     timeout: const Timeout(Duration(minutes: 2)),
-    skip: !quarkExperimentEnabled ? 'Requires MANJIAN_QUARK_EXPERIMENT' : false,
+    skip: !quarkEnabled ? 'Requires Quark Debug opt-in' : false,
   );
 
   test(
@@ -666,7 +666,7 @@ void main() {
       );
     },
     timeout: const Timeout(Duration(minutes: 2)),
-    skip: !quarkExperimentEnabled ? 'Requires MANJIAN_QUARK_EXPERIMENT' : false,
+    skip: !quarkEnabled ? 'Requires Quark Debug opt-in' : false,
   );
 
   test(
@@ -834,7 +834,7 @@ void main() {
       expect(retained.progress!.pageIndex, 1);
       expect(catalog.entries, hasLength(2));
     },
-    skip: !quarkExperimentEnabled ? 'Requires MANJIAN_QUARK_EXPERIMENT' : false,
+    skip: !quarkEnabled ? 'Requires Quark Debug opt-in' : false,
   );
 
   test(

@@ -18,6 +18,9 @@ import 'quark_web_authorization.dart';
 
 const quarkExperimentEnabled =
     kDebugMode && bool.fromEnvironment('MANJIAN_QUARK_EXPERIMENT');
+const quarkEnabled =
+    quarkExperimentEnabled ||
+    (kDebugMode && bool.fromEnvironment('MANJIAN_QUARK_LOCAL_INSTALL'));
 
 bool isLocalQuarkSource(SourceAccount row) =>
     row.provider == CloudSourceKind.quark.id &&
@@ -36,7 +39,7 @@ enum CloudSourceKind {
   static CloudSourceKind? of(String id) =>
       values.where((kind) => kind.id == id).firstOrNull;
 
-  bool get available => this != quark || quarkExperimentEnabled;
+  bool get available => this != quark || quarkEnabled;
 
   SourceLocator get root => switch (this) {
     oneDrive => OneDriveLocator.root,
@@ -428,7 +431,7 @@ class CloudAccounts extends ChangeNotifier {
     String? pin,
     bool confirmLocalAccount = false,
   }) async {
-    if (!quarkExperimentEnabled) return false;
+    if (!quarkEnabled) return false;
     return _connect(CloudSourceKind.quark, (token) async {
       final existing = reconnect == null
           ? null
@@ -757,7 +760,7 @@ class CloudAccounts extends ChangeNotifier {
     }
     if (kind == CloudSourceKind.quark) {
       final local = isLocalQuarkSource(record);
-      if (!quarkExperimentEnabled ||
+      if (!quarkEnabled ||
           (!local && record.authProfileId != quarkVerifiedAuthProfileId)) {
         throw const AccountException(AccountProblem.unavailable);
       }

@@ -722,7 +722,7 @@ void main() {
       await expectLater(opener.execute(id), throwsA(isA<SourceException>()));
     },
     timeout: const Timeout(Duration(minutes: 3)),
-    skip: !quarkExperimentEnabled ? 'Requires MANJIAN_QUARK_EXPERIMENT' : false,
+    skip: !quarkEnabled ? 'Requires Quark Debug opt-in' : false,
   );
 
   test(

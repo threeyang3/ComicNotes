@@ -19,6 +19,8 @@ flutter build macos --debug --target lib/main.dart
 bash tools/install_manjian_local.sh
 ```
 
+需要在同一个本机漫笺启用夸克时，退出漫笺并运行 `bash tools/install_manjian_local.sh --with-quark`。脚本会构建并安装启用夸克的本机 Debug 版本，沿用日常资料库、钥匙串和其他来源。打开「设置 → 数据与账号 → 管理网盘账号」添加夸克后，即可浏览、导入和阅读。需要跨设备恢复时，为夸克来源设置 6 位连接密码，并在另一设备同步后授权已有来源。公开构建默认关闭此入口。隔离验收仍可按[夸克实验验收](validation/quark-cookie-source.md)单独运行。
+
 脚本读取本机 `~/Library/Application Support/ManjianSigning/` 中的公开证书和已签名 `ManjianCredentials`，签名私钥在登录 Keychain 内。不要再用 `codesign --sign -` 覆盖这个安装版，也不要在每次应用构建时重新生成凭据组件；否则会再次改变 Keychain 访问身份。脚本先验证组件签名，完成临时副本签名与完整性检查后再安装。此签名仅用于本机，并非 Developer ID 或公证；不改变系统证书信任。组件建立和验收见 `tools/keychain_helper/README.md`。
 
 ## 第一轮体验

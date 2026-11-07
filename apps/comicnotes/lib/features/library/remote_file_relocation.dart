@@ -13,7 +13,7 @@ import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 
-import '../accounts/cloud_accounts.dart' show quarkExperimentEnabled;
+import '../accounts/cloud_accounts.dart' show quarkEnabled;
 import '../settings/remote_folder_picker.dart';
 import '../sources/source_errors.dart';
 import '../sources/sources_controller.dart';
@@ -27,7 +27,7 @@ List<BrowseSourceInfo> localQuarkVolumeRecoveryChoices(
   bool afterUnauthorized = false,
 }) {
   final previous = entry.replica;
-  if (!quarkExperimentEnabled ||
+  if (!quarkEnabled ||
       previous == null ||
       previous.kind != DocumentReplicaKind.remote ||
       QuarkLocator.fileId(previous.locator) == null ||
@@ -131,7 +131,7 @@ Future<bool> verifyLocalQuarkVolumeRecovery({
   required CancellationToken cancellation,
   required bool Function() isCurrent,
 }) async {
-  if (!quarkExperimentEnabled ||
+  if (!quarkEnabled ||
       !isCurrent() ||
       !_canRecoverQuarkVolume(document) ||
       previous.kind != DocumentReplicaKind.remote ||

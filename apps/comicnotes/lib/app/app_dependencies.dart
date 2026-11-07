@@ -170,7 +170,7 @@ Future<AppDependencies> openAppDependencies({
     registry: sources,
     onLibraryMerged: baiduImportUpload.reconcile,
     onAccountsMerged: accounts.cloud.runtimeChanged,
-    quarkAccountSyncEnabled: quarkExperimentEnabled,
+    quarkAccountSyncEnabled: quarkEnabled,
   );
   final progressChanged = catalog.onLocalProgressChanged;
   final libraryChanged = catalog.onLocalLibraryChanged;
@@ -246,7 +246,7 @@ Future<AppDependencies> openAppDependencies({
     importer: importer,
     openRaw: opener.execute,
     openRawCancellable: opener.execute,
-    openPreview: quarkExperimentEnabled
+    openPreview: quarkEnabled
         ? (id, {cancellation, required readMobiByPage}) =>
               openLibraryQuarkPreview(
                 opener,
