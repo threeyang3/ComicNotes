@@ -379,7 +379,7 @@ void main() {
   });
 
   test(
-    'diagnoses a rejected download link before any content request',
+    'reports the web original size limit before any content request',
     () async {
       final failures = <QuarkFileDiagnostic>[];
       final fixture = _Fixture(onFileFailure: failures.add);
@@ -391,7 +391,7 @@ void main() {
 
       await expectLater(
         fixture.source.openDownload(QuarkLocator.file(_fid)).drain<void>(),
-        _sourceFailure(SourceErrorKind.protocol),
+        throwsA(same(QuarkStorageSource.originalDownloadTooLarge)),
       );
       expect(failures, [
         (
@@ -403,6 +403,21 @@ void main() {
         ),
       ]);
       expect(fixture.requests.where((r) => r.uri.host == _cdn), isEmpty);
+
+      final withoutDiagnostics = _Fixture()..linkReply = fixture.linkReply;
+      addTearDown(withoutDiagnostics.close);
+      final reader = await withoutDiagnostics.source.openRandomAccess(
+        QuarkLocator.file(_fid),
+      );
+      addTearDown(reader.close);
+      await expectLater(
+        reader.read(0, 8),
+        throwsA(same(QuarkStorageSource.originalDownloadTooLarge)),
+      );
+      expect(
+        withoutDiagnostics.requests.where((r) => r.uri.host == _cdn),
+        isEmpty,
+      );
     },
   );
 

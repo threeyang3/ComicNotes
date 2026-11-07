@@ -46,6 +46,8 @@ typedef QuarkFileDiagnostic = ({
 
 typedef _QuarkResponseStatus = ({int httpStatus, int? providerCode});
 
+const _originalDownloadSizeCode = 23018;
+
 SourceException _withResponseStatus(
   SourceException error,
   int httpStatus,
@@ -265,6 +267,7 @@ final class QuarkApi {
   }) async {
     final account = validateAccount != null;
     final preview = uri.path == '/1/clouddrive/pdf/preview';
+    final originalDownload = uri.path == '/1/clouddrive/file/download';
     cancellation.throwIfCancelled();
     final cookie = _cookies._header(uri);
     if (cookie == null) await _unauthorized(cancellation);
@@ -295,12 +298,13 @@ final class QuarkApi {
               : failure;
         }
         final code =
-            _onFileFailure != null &&
-                (preview ||
-                    (status == 400 &&
-                        uri.path == '/1/clouddrive/file/download'))
+            (originalDownload && status == 400) ||
+                (preview && _onFileFailure != null)
             ? await _downloadErrorCode(response, cancellation)
             : null;
+        if (originalDownload && code == _originalDownloadSizeCode) {
+          throw QuarkStorageSource.originalDownloadTooLarge;
+        }
         throw _withResponseStatus(failure, status, code);
       }
       final bytes = await _readBounded(response, 4 * 1024 * 1024, cancellation);

@@ -55,6 +55,12 @@ final class QuarkStorageSource
     message: '此文件暂时无法在线读取，可以下载后阅读。',
     retryable: false,
   );
+  static const originalDownloadTooLarge = SourceException(
+    kind: SourceErrorKind.protocol,
+    message: '夸克网页版因文件过大拒绝提供原件。请用夸克客户端下载后，在漫笺本地导入。',
+    retryable: false,
+    cause: (httpStatus: 400, providerCode: _originalDownloadSizeCode),
+  );
   final void Function(QuarkReadSample)? onReadSample;
   final _index = <String, _QuarkItem>{};
   final _lastParents = <String, String>{};
