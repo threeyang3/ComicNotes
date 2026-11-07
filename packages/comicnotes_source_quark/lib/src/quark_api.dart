@@ -25,6 +25,32 @@ typedef QuarkAccountDiagnostic = ({
   String? profileShape,
 });
 
+enum QuarkFileStage { metadata, downloadLink, contentRequest, contentResponse }
+
+/// A file request diagnostic contains no paths, identifiers, or credentials.
+typedef QuarkFileDiagnostic = ({
+  QuarkFileStage stage,
+  SourceErrorKind kind,
+  int? httpStatus,
+  int? providerCode,
+});
+
+typedef _QuarkResponseStatus = ({int httpStatus, int? providerCode});
+
+SourceException _withResponseStatus(
+  SourceException error,
+  int httpStatus,
+  Object? providerCode,
+) => SourceException(
+  kind: error.kind,
+  message: error.message,
+  retryable: error.retryable,
+  cause: (
+    httpStatus: httpStatus,
+    providerCode: providerCode is int ? providerCode : null,
+  ),
+);
+
 SourceException _accountProtocol(
   QuarkAccountIssue issue, {
   String? profileShape,
@@ -42,19 +68,66 @@ final class QuarkApi {
     this.expectedAccountId,
     bool requireVerifiedSession = false,
     Future<void> Function()? onUnauthorized,
+    void Function(QuarkFileDiagnostic)? onFileFailure,
   }) : _cookies = session,
        _transport = transport ?? HttpQuarkTransport(),
        _requireVerifiedSession = requireVerifiedSession,
-       _onUnauthorized = onUnauthorized;
+       _onUnauthorized = onUnauthorized,
+       _onFileFailure = onFileFailure;
 
   final String? expectedAccountId;
   final QuarkSession _cookies;
   final QuarkTransport _transport;
   final bool _requireVerifiedSession;
   final Future<void> Function()? _onUnauthorized;
+  final void Function(QuarkFileDiagnostic)? _onFileFailure;
   final _lifetime = CancellationController();
   bool _expired = false;
   bool _bound = false;
+
+  Future<T> _inFileStage<T>(
+    QuarkFileStage stage,
+    Future<T> Function() request,
+  ) async {
+    try {
+      return await request();
+    } on SourceException catch (error) {
+      _reportFileFailure(stage, error);
+      rethrow;
+    }
+  }
+
+  void _reportFileFailure(
+    QuarkFileStage stage,
+    SourceException error, {
+    int? httpStatus,
+  }) {
+    if (error.kind == SourceErrorKind.cancelled) return;
+    final cause = error.cause;
+    final status = cause is _QuarkResponseStatus ? cause : null;
+    _onFileFailure?.call((
+      stage: stage,
+      kind: error.kind,
+      httpStatus: httpStatus ?? status?.httpStatus,
+      providerCode: status?.providerCode,
+    ));
+  }
+
+  void _validateContentResponse(
+    QuarkResponse response,
+    void Function() validate,
+  ) {
+    try {
+      validate();
+    } on SourceException catch (error) {
+      _reportFileFailure(
+        QuarkFileStage.contentResponse,
+        error,
+        httpStatus: response.statusCode,
+      );
+      rethrow;
+    }
+  }
 
   Future<QuarkAccountIdentity> verifyAccount({
     CancellationToken? cancellation,
@@ -203,9 +276,18 @@ final class QuarkApi {
       if (status == 401) await _unauthorized(cancellation);
       if (status != 200) {
         final failure = _statusError(status);
-        throw account && failure.kind == SourceErrorKind.protocol
-            ? _accountProtocol(QuarkAccountIssue.responseStatus)
-            : failure;
+        if (account) {
+          throw failure.kind == SourceErrorKind.protocol
+              ? _accountProtocol(QuarkAccountIssue.responseStatus)
+              : failure;
+        }
+        final code =
+            _onFileFailure != null &&
+                status == 400 &&
+                uri.path == '/1/clouddrive/file/download'
+            ? await _downloadErrorCode(response, cancellation)
+            : null;
+        throw _withResponseStatus(failure, status, code);
       }
       final bytes = await _readBounded(response, 4 * 1024 * 1024, cancellation);
       Object? value;
@@ -244,11 +326,23 @@ final class QuarkApi {
         final status = decoded['status'];
         final code = decoded['code'];
         if (status == 401 || code == 401) await _unauthorized(cancellation);
-        if (status is int && status >= 400) throw _statusError(status);
-        if (code is int && code >= 400 && code <= 599) {
-          throw _statusError(code);
+        if (status is int && status >= 400) {
+          throw _withResponseStatus(
+            _statusError(status),
+            response.statusCode,
+            code,
+          );
         }
-        if (code != 0 && code != 200) throw _badResponse;
+        if (code is int && code >= 400 && code <= 599) {
+          throw _withResponseStatus(
+            _statusError(code),
+            response.statusCode,
+            code,
+          );
+        }
+        if (code != 0 && code != 200) {
+          throw _withResponseStatus(_badResponse, response.statusCode, code);
+        }
       }
       cancellation.throwIfCancelled();
       // Only the two API origins can rotate persisted account credentials.
@@ -257,6 +351,23 @@ final class QuarkApi {
       return decoded;
     } finally {
       await response.close();
+    }
+  }
+
+  static Future<int?> _downloadErrorCode(
+    QuarkResponse response,
+    CancellationToken cancellation,
+  ) async {
+    try {
+      final bytes = await _readBounded(response, 16 * 1024, cancellation);
+      final body = jsonDecode(utf8.decode(bytes));
+      final code = body is Map<String, dynamic> ? body['code'] : null;
+      return code is int ? code : null;
+    } on FormatException {
+      return null;
+    } on SourceException {
+      cancellation.throwIfCancelled();
+      return null;
     }
   }
 
@@ -387,15 +498,18 @@ final class QuarkApi {
   }
 
   Future<_QuarkItem> _stat(String fid, CancellationToken cancellation) async {
-    final response = await _json(_drive('file', {'fids': fid}), cancellation);
-    final rows = _array(_object(response['data'])['list']);
-    final matches = rows.where((row) => row is Map && row['fid'] == fid);
-    if (matches.isEmpty) {
-      if (rows.isEmpty) throw _missing;
-      throw _badResponse;
-    }
-    if (matches.length != 1) throw _badResponse;
-    return _QuarkItem.parse(matches.single);
+    final response = await _json(
+      _drive('file/info', {
+        'fid': fid,
+        '_fetch_full_path': '0',
+        'need_profile_tags': '1',
+      }),
+      cancellation,
+    );
+    final item = _object(response['data']);
+    if (item['status'] == 0) throw _missing;
+    if (item['fid'] != fid) throw _badResponse;
+    return _QuarkItem.parse(item);
   }
 
   Future<_QuarkLink> _link(String fid, CancellationToken cancellation) async {

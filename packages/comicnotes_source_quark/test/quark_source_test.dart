@@ -315,8 +315,18 @@ void main() {
       expect(stat.locator, files.last.locator);
       expect(stat.name, '重命名.cbz');
       expect(stat.path, '/文件夹 0/重命名.cbz');
-      expect(fixture.requests.last.uri.queryParameters['fids'], _fid);
+      final request = fixture.requests.last;
+      expect(request.method, 'GET');
+      expect(request.uri.path, '/1/clouddrive/file/info');
+      expect(request.uri.queryParameters['fid'], _fid);
+      expect(request.uri.queryParameters['_fetch_full_path'], '0');
+      expect(request.uri.queryParameters['need_profile_tags'], '1');
       expect(fixture.source.knownFiles.single.path, stat.path);
+
+      await expectLater(
+        fixture.source.stat(QuarkLocator.file('unlisted-fid')),
+        _sourceFailure(SourceErrorKind.protocol),
+      );
     },
   );
 
@@ -328,7 +338,7 @@ void main() {
       await fixture.source.list(QuarkLocator.root);
       fixture.statReply = () => _json({
         'code': 0,
-        'data': {'list': []},
+        'data': {'status': 0},
       });
       fixture.pages = [
         [
@@ -363,6 +373,33 @@ void main() {
     expect(fixture.requests.single.uri.queryParameters['q'], '日本 & 漫画');
     expect(entries.single.locator, QuarkLocator.file(_fid));
   });
+
+  test(
+    'diagnoses a rejected download link before any content request',
+    () async {
+      final failures = <QuarkFileDiagnostic>[];
+      final fixture = _Fixture(onFileFailure: failures.add);
+      addTearDown(fixture.close);
+      fixture.linkReply = () => _json({
+        'code': 23018,
+        'message': 'private response text',
+      }, statusCode: 400);
+
+      await expectLater(
+        fixture.source.openDownload(QuarkLocator.file(_fid)).drain<void>(),
+        _sourceFailure(SourceErrorKind.protocol),
+      );
+      expect(failures, [
+        (
+          stage: QuarkFileStage.downloadLink,
+          kind: SourceErrorKind.protocol,
+          httpStatus: 400,
+          providerCode: 23018,
+        ),
+      ]);
+      expect(fixture.requests.where((r) => r.uri.host == _cdn), isEmpty);
+    },
+  );
 
   test(
     'streams validated noncontiguous ranges and refreshes an expired link',
@@ -784,9 +821,10 @@ Map<String, Object?> _directory(String fid, String name) => {
 
 QuarkResponse _json(
   Object payload, {
+  int statusCode = 200,
   Map<String, List<String>> headers = const {},
 }) => QuarkResponse(
-  statusCode: 200,
+  statusCode: statusCode,
   headers: headers,
   body: Stream.value(utf8.encode(jsonEncode(payload))),
 );
@@ -804,6 +842,7 @@ class _Fixture {
     Future<void> Function(String)? onCookieChanged,
     Future<void> Function()? onUnauthorized,
     void Function(QuarkReadSample)? onReadSample,
+    void Function(QuarkFileDiagnostic)? onFileFailure,
   }) : content =
            content ?? Uint8List.fromList(List.generate(256, (index) => index)) {
     row = {
@@ -832,6 +871,7 @@ class _Fixture {
       expectedAccountId: expectedAccountId,
       requireVerifiedSession: requireVerifiedSession,
       onUnauthorized: onUnauthorized,
+      onFileFailure: onFileFailure,
     );
     source = QuarkStorageSource(
       id: SourceId(sourceId),
@@ -855,6 +895,7 @@ class _Fixture {
   String? linkMd5;
   int downloaded = 0;
   FutureOr<QuarkResponse> Function(_Request)? downloadReply;
+  QuarkResponse Function()? linkReply;
   QuarkResponse Function()? statReply;
   QuarkResponse Function()? sortReply;
   Map<String, List<String>> accountHeaders = {};
@@ -918,29 +959,24 @@ class _Fixture {
         },
       });
     }
-    if (path.endsWith('/file')) {
-      return statReply?.call() ??
-          _json({
-            'code': 0,
-            'data': {
-              'list': [row],
-            },
-          });
+    if (path.endsWith('/file/info')) {
+      return statReply?.call() ?? _json({'code': 0, 'data': row});
     }
     if (path.endsWith('/file/download')) {
       final url = links[min(linkRequests++, links.length - 1)];
-      return _json({
-        'code': 0,
-        'data': [
-          {
-            'fid': _fid,
-            'download_url': url,
-            if (linkMd5 != null) 'md5': linkMd5,
-            'size': content.length,
-            'updated_at': _mtime,
-          },
-        ],
-      });
+      return linkReply?.call() ??
+          _json({
+            'code': 0,
+            'data': [
+              {
+                'fid': _fid,
+                'download_url': url,
+                if (linkMd5 != null) 'md5': linkMd5,
+                'size': content.length,
+                'updated_at': _mtime,
+              },
+            ],
+          });
     }
     throw StateError('Unexpected fixture request');
   }

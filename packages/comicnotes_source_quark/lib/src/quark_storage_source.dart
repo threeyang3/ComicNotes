@@ -151,27 +151,28 @@ final class QuarkStorageSource
     );
   });
 
-  Future<_QuarkItem> _stat(String fid, CancellationToken cancellation) async {
-    try {
-      final item = await _api._stat(fid, cancellation);
-      cancellation.throwIfCancelled();
-      if (_index.containsKey(fid)) _index[fid] = item;
-      if (item.parent case final parent?) _lastParents[fid] = parent;
-      return item;
-    } on SourceException catch (error) {
-      // Some deployments may not expose the direct metadata route. In a
-      // known parent, refresh its actual contents and match by FID only.
-      final parent = _lastParents[fid];
-      if (parent == null ||
-          (error.kind != SourceErrorKind.protocol &&
-              error.kind != SourceErrorKind.notFound)) {
-        rethrow;
-      }
-      final items = await _list(parent, cancellation);
-      return items.where((item) => item.fid == fid).firstOrNull ??
-          (throw _missing);
-    }
-  }
+  Future<_QuarkItem> _stat(String fid, CancellationToken cancellation) =>
+      _api._inFileStage(QuarkFileStage.metadata, () async {
+        try {
+          final item = await _api._stat(fid, cancellation);
+          cancellation.throwIfCancelled();
+          if (_index.containsKey(fid)) _index[fid] = item;
+          if (item.parent case final parent?) _lastParents[fid] = parent;
+          return item;
+        } on SourceException catch (error) {
+          // Some deployments may not expose the direct metadata route. In a
+          // known parent, refresh its actual contents and match by FID only.
+          final parent = _lastParents[fid];
+          if (parent == null ||
+              (error.kind != SourceErrorKind.protocol &&
+                  error.kind != SourceErrorKind.notFound)) {
+            rethrow;
+          }
+          final items = await _list(parent, cancellation);
+          return items.where((item) => item.fid == fid).firstOrNull ??
+              (throw _missing);
+        }
+      });
 
   @override
   Future<SourceLocator?> siblingWithSuffix(
@@ -255,10 +256,12 @@ final class QuarkStorageSource
         onRequest: clock == null ? null : () => requests++,
       );
       try {
-        if (response.statusCode != 200) {
-          throw _statusError(response.statusCode);
-        }
-        _checkPayload(response, size);
+        _api._validateContentResponse(response, () {
+          if (response.statusCode != 200) {
+            throw _statusError(response.statusCode);
+          }
+          _checkPayload(response, size);
+        });
         final iterator = StreamIterator(response.body);
         final digests = <Digest>[];
         final hash = link.md5 == null
@@ -384,22 +387,24 @@ final class _QuarkRandomAccess
         onRequest: clock == null ? null : () => requests++,
       );
       try {
-        if (response.statusCode == 200) {
-          throw QuarkStorageSource.rangeUnsupported;
-        }
-        if (response.statusCode != 206) {
-          throw _statusError(response.statusCode);
-        }
-        final bounds = _rangePattern.firstMatch(
-          response.header('content-range') ?? '',
-        );
-        if (bounds == null ||
-            int.tryParse(bounds[1]!) != offset ||
-            int.tryParse(bounds[2]!) != end ||
-            int.tryParse(bounds[3]!) != _size) {
-          throw _badResponse;
-        }
-        _checkPayload(response, requested);
+        _api._validateContentResponse(response, () {
+          if (response.statusCode == 200) {
+            throw QuarkStorageSource.rangeUnsupported;
+          }
+          if (response.statusCode != 206) {
+            throw _statusError(response.statusCode);
+          }
+          final bounds = _rangePattern.firstMatch(
+            response.header('content-range') ?? '',
+          );
+          if (bounds == null ||
+              int.tryParse(bounds[1]!) != offset ||
+              int.tryParse(bounds[2]!) != end ||
+              int.tryParse(bounds[3]!) != _size) {
+            throw _badResponse;
+          }
+          _checkPayload(response, requested);
+        });
         final etag = response.header('etag');
         if (etag != null && etag.startsWith('"') && etag.endsWith('"')) {
           if (_etag != null && etag != _etag) throw _changed;
@@ -433,26 +438,24 @@ final class _QuarkRandomAccess
     String? range,
     void Function()? onRequest,
   }) async {
-    var link = await _getLink(cancellation);
-    var response = await _api._download(
-      link,
-      cancellation,
-      range: range,
-      ifMatch: _etag,
-      onRequest: onRequest,
-    );
-    if (const {401, 403, 404, 410}.contains(response.statusCode)) {
-      await response.close();
-      if (identical(link, _cachedLink)) _cachedLink = null;
-      await _checkCurrentVersion(cancellation);
-      link = await _getLink(cancellation);
-      response = await _api._download(
+    Future<QuarkResponse> request(_QuarkLink link) => _api._inFileStage(
+      QuarkFileStage.contentRequest,
+      () => _api._download(
         link,
         cancellation,
         range: range,
         ifMatch: _etag,
         onRequest: onRequest,
-      );
+      ),
+    );
+    var link = await _getLink(cancellation);
+    var response = await request(link);
+    if (const {401, 403, 404, 410}.contains(response.statusCode)) {
+      await response.close();
+      if (identical(link, _cachedLink)) _cachedLink = null;
+      await _checkCurrentVersion(cancellation);
+      link = await _getLink(cancellation);
+      response = await request(link);
     }
     return (link, response);
   }
@@ -460,7 +463,10 @@ final class _QuarkRandomAccess
   Future<_QuarkLink> _getLink(CancellationToken cancellation) async {
     final cached = _cachedLink;
     if (cached != null) return cached;
-    final next = await _api._link(_item.fid, cancellation);
+    final next = await _api._inFileStage(
+      QuarkFileStage.downloadLink,
+      () => _api._link(_item.fid, cancellation),
+    );
     if ((next.size != null && next.size != _size) ||
         (next.mtime != null &&
             _item.modifiedAt != null &&

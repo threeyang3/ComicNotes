@@ -12,7 +12,7 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
     ("pan.quark.cn", "/account/info"),
     ("drive-pc.quark.cn", "/1/clouddrive/file/sort"),
     ("drive-pc.quark.cn", "/1/clouddrive/file/search"),
-    ("drive-pc.quark.cn", "/1/clouddrive/file"),
+    ("drive-pc.quark.cn", "/1/clouddrive/file/info"),
     ("drive-pc.quark.cn", "/1/clouddrive/file/download"),
     ("drive-pc.quark.cn", "/1/clouddrive/task"),
   ]

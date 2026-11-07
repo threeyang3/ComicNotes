@@ -240,11 +240,9 @@ final class _FixtureTransport implements QuarkTransport {
         data = {
           'list': [_item],
         };
-      case '/1/clouddrive/file':
-        expect(uri.queryParameters['fids'], _fid);
-        data = {
-          'list': [_item],
-        };
+      case '/1/clouddrive/file/info':
+        expect(uri.queryParameters['fid'], _fid);
+        data = _item;
       case '/1/clouddrive/file/download':
         expect(method, 'POST');
         expect(jsonDecode(body!), {

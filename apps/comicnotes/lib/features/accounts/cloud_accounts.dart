@@ -444,6 +444,10 @@ class CloudAccounts extends ChangeNotifier {
         onUnauthorized: () async {
           if (session.active) await markRepair();
         },
+        onFileFailure: (failure) => debugPrint(
+          'Quark file stage=${failure.stage.name} kind=${failure.kind.name} '
+          'http=${failure.httpStatus ?? '-'} code=${failure.providerCode ?? '-'}',
+        ),
       );
       final source = QuarkStorageSource(
         id: record.id,
