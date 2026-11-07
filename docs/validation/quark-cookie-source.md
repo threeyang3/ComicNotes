@@ -103,6 +103,10 @@ PDF 预览验收使用已登录、已登记目标 PDF 的隔离进程。Flutter 
 
 ### 独立授权的合作路径
 
+夸克官方 CLI 1.0.25 调用 `/open/v1/file/get_download_url` 获取原件地址，再对下载地址发送 `Range` 请求。取链请求使用应用签名，原件请求使用对应的应用身份和 OAuth 令牌。官方 `read-file` 命令把整文件保存到本机。公开资料尚未给出漫笺自助注册网盘应用或申请只读权限的入口。[官方发布清单](https://open-api-drive.quark.cn/agent/v1/skill_config) · [官方授权文档](https://github.com/quark-clouddrive/quarkclouddrive_offical/blob/main/skills/quarkclouddrive/references/auth.md) · [官方读取文档](https://github.com/quark-clouddrive/quarkclouddrive_offical/blob/main/skills/quarkclouddrive/references/file-read.md)
+
+夸克网页包 4.5.90 的 `/download/list` 用于展开选中目录，`/download/list/export` 提供路径和 FID 清单。网页随后仍逐文件调用 `/file/download`。隔离版复测《胆大党》第 14 卷与《薰香花朵凛然綻放》第 17 卷时，计划先读原件头尾各 1 KiB。两个请求均在取链阶段收到 HTTP 400 和 `23018`，未向 CDN 发送正文请求。应用授权路径的 HTTP 206 和中、末页读取仍待实测。[夸克网页包](https://g.alicdn.com/uc-cloud-drive-web-system/cloud-drive-web/4.5.90/index.js)
+
 绿联 NAS 的网盘工具会跳转至夸克页面，由用户登录并授权，再通过夸克 API 访问文件。这是独立于 Skill 的接入先例。其公开资料未披露账号标识和权限范围，也未确认漫笺能自助注册同类应用。OpenList 的 QuarkOpen 驱动会读取 `/open/v1/user/info` 的服务端用户 ID，但需要独立的应用凭据和令牌。两项证据分别确认了合作接入的可行性和用户信息接口的存在，不能据此认定绿联使用相同接口。[绿联授权流程](https://support.ugnas.com/detail/article/zh-CN/705) · [绿联 API 清单](https://support.ugnas.com/detail/article/zh-CN/189) · [QuarkOpen 用户信息源码](https://github.com/OpenListTeam/OpenList/blob/main/drivers/quark_open/driver.go#L36-L49)
 
 如向夸克咨询独立接入，可请官方说明是否接受漫笺这样的 macOS 原生阅读器申请、应用专属授权与回调如何注册、是否提供目录和原文件的只读权限及 HTTP Range，以及账号标识在重登、令牌刷新和跨设备时的稳定范围。账号核验和文件访问应基于同一次授权。夸克公开的商务合作邮箱为 `Quark-VIP@service.alibaba.com`。[夸克官方多端生态与联系方式](https://www.quark.cn/documents/help/multi-device)
