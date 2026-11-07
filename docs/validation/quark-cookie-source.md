@@ -68,7 +68,17 @@ bash tools/check_comicnotes.sh
 
 真实复测中两次请求均识别了网页会话，账号资料中的昵称和配置可见，但没有可靠的 UID。此结果不需要重复扫码或改用手动 Cookie 输入。建立来源前仍需找到由夸克服务端提供的稳定账号身份，并验证重新登录后的同账号和换账号行为。
 
+对网盘页、分享页及其延迟加载模块的静态检查，没有发现普通网页登录可调用的替代身份接口。网页读取 Cookie、夸克原生容器读取 `uidWsg`，均未提供普通网页会话可用的服务端账号验证依据。[网盘页脚本](https://g.alicdn.com/uc-cloud-drive-web-system/cloud-drive-web/4.5.90/index.js) · [分享页脚本](https://g.alicdn.com/uc-cloud-drive-web-system/cloud-drive-web/4.5.90/share.js)
+
 [夸克官方网盘 Skill](https://www.quark.cn/documents/help/quark-drive-skill) 使用独立授权，官方包的用户信息接口读取服务端 `user_id`。普通网页登录 Cookie 不适用于这条授权路径。尚未确认独立原生应用的注册方式、只读权限及账号 ID 稳定性，实验版不依赖该 Skill。
+
+### 独立授权的合作路径
+
+绿联 NAS 的网盘工具会跳转至夸克页面，由用户登录并授权，再通过夸克 API 访问文件。这是独立于 Skill 的接入先例。其公开资料未披露账号标识和权限范围，也未确认漫笺能自助注册同类应用。OpenList 的 QuarkOpen 驱动会读取 `/open/v1/user/info` 的服务端用户 ID，但需要独立的应用凭据和令牌。两项证据分别确认了合作接入的可行性和用户信息接口的存在，不能据此认定绿联使用相同接口。[绿联授权流程](https://support.ugnas.com/detail/article/zh-CN/705) · [绿联 API 清单](https://support.ugnas.com/detail/article/zh-CN/189) · [QuarkOpen 用户信息源码](https://github.com/OpenListTeam/OpenList/blob/main/drivers/quark_open/driver.go#L36-L49)
+
+如向夸克咨询独立接入，可请官方说明是否接受漫笺这样的 macOS 原生阅读器申请、应用专属授权与回调如何注册、是否提供目录和原文件的只读权限及 HTTP Range，以及账号标识在重登、令牌刷新和跨设备时的稳定范围。账号核验和文件访问应基于同一次授权。夸克公开的商务合作邮箱为 `Quark-VIP@service.alibaba.com`。[夸克官方多端生态与联系方式](https://www.quark.cn/documents/help/multi-device)
+
+取得受支持的授权后，在隔离书库用两个账号验证。账号 A 在全新会话重新授权后应恢复原来源和阅读进度。用账号 B 重新连接 A 的来源应在保存凭据前被拒绝，A 的来源和书库记录继续保留。B 作为独立来源接入时，缓存与书库引用必须保持隔离。确认真实 CBZ 区间读取后再结束验收。
 
 ### 本地大文件 Range fixture
 
