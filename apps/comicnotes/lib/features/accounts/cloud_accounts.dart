@@ -114,7 +114,9 @@ class CloudAccounts extends ChangeNotifier {
     } on AccountException catch (error) {
       status = _accountMessage(error.problem);
     } on SourceException catch (error) {
+      final diagnostic = quarkAccountDiagnosticMessage(error);
       status = switch (error.kind) {
+        _ when diagnostic != null => diagnostic,
         SourceErrorKind.unauthorized =>
           kind == CloudSourceKind.nutstore
               ? '验证失败，请检查坚果云邮箱和应用密码。'

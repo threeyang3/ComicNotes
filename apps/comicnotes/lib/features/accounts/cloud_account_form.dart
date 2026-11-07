@@ -40,7 +40,7 @@ class CloudAccountDraft {
     CloudSourceKind.webDav => '填写服务提供的 HTTPS 目录地址。漫笺只读取此目录及其子目录。',
     CloudSourceKind.quark =>
       useQuarkCookie
-          ? '高级调试入口。仅在此处粘贴你自己的夸克网页 Cookie。登录信息只保存在本机钥匙串。'
+          ? '登录夸克网页后，从开发者工具的「网络 → 请求标头」复制 Cookie，只粘贴到此处。漫笺核验账号后才会连接，登录信息保存在本机钥匙串。'
           : '在夸克官方页面自行登录，然后确认允许漫笺使用此次登录会话读取文件。',
     CloudSourceKind.oneDrive =>
       _builtInClientId.isEmpty

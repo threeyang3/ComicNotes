@@ -16,7 +16,7 @@ bash tools/run_manjian_acceptance.sh quark-preview --restart
 
 1. 打开「设置 → 数据与账号 → 管理网盘账号…」，选择「夸克网盘（实验性）」。
 2. 点击「打开夸克官方登录页」，在 WebKit 窗口按网页提示自行登录，完成后点击「登录后允许连接」。漫笺核验服务端账号和根目录权限后将会话写入本机钥匙串。核验失败时，登录窗口保留网页会话，可在同一窗口重试。可在来源账号页面断开或重新连接原账号。
-3. 网页会话无法使用时，可以点「高级：输入 Cookie」，在本地粘贴自己的夸克网页请求 Cookie。此入口把输入限定给账号和网盘的两个 API 主机。凭据请只输入在应用中。
+3. 应用内登录页无法使用时，可以点「高级：输入 Cookie」，在应用中粘贴自己夸克网页请求标头的 Cookie。两种入口都核验账号标识和网盘目录权限。手动输入的 Cookie 仅用于夸克账号和网盘的两个 API 主机。
 4. 进入侧栏「网盘来源」，选择该连接并打开测试目录。输入内容可筛选当前目录，回车发起网盘搜索并显示首批结果。点击漫画单本登记，或勾选漫画、选择文件夹后按既有流程批量登记。
 5. 到书库打开漫画。如果提示无法在线读取，选择卷册的下载操作，在下载队列开始任务。成功后可断开来源，重新打开已下载副本。
 6. 使用测试副本核对移动或重命名。仍可按原 FID 找到时直接打开。原 FID 失效时，应用核对同账号索引中的候选。无法确认唯一结果时，可以选择新目录和文件，应用核对版本与内容后才接回原记录。
@@ -38,7 +38,7 @@ bash tools/run_manjian_acceptance.sh quark-preview --restart
 ## 协议来源
 
 - OpenList 的公开驱动佐证目录、下载、Cookie 更新与 Web 代理需求。仓库采用 AGPL-3.0。[OpenList 驱动](https://github.com/OpenListTeam/OpenList/tree/main/drivers/quark_uc) · [许可证](https://github.com/OpenListTeam/OpenList/blob/main/LICENSE)
-- Sync Vault Agent 公共仓库佐证账号和目录接口。独立的 Sync Vault CE 仓库采用专有许可证，移动端产品说明不能确认专业版驱动实现。[公开 Agent 驱动](https://github.com/abcamus/sync-vault-agent/blob/main/src/drives/quark.ts) · [CE 许可证](https://github.com/abcamus/obsidian-sync-vault-ce/blob/main/LICENSE) · [产品功能](https://sync-vault.com/zh/)
+- Sync Vault 的公开指南展示了手动输入网页 Cookie 的流程。公开 Agent 驱动在账号资料缺少 UID 时会返回空值，专业版的账号绑定方式未公开。独立的 Sync Vault CE 仓库采用专有许可证。漫笺参考 Cookie 接入流程，使用服务端核验的稳定账号标识绑定来源。[夸克配置指南](https://sync-vault.com/zh/cloud-setup/quark/) · [公开 Agent 驱动](https://github.com/abcamus/sync-vault-agent/blob/main/src/drives/quark.ts) · [CE 许可证](https://github.com/abcamus/obsidian-sync-vault-ce/blob/main/LICENSE)
 - rclone 提案描述了按 FID 获取原文件、异步下载链接和提案作者的 Range 验证。[rclone 夸克提案](https://github.com/rclone/rclone/issues/9661)
 
 ## 验收记录

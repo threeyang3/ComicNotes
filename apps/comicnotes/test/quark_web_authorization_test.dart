@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:comicnotes/features/accounts/quark_web_authorization.dart';
+import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -64,13 +65,14 @@ void main() {
               kind: SourceErrorKind.protocol,
               message: 'private provider payload',
               retryable: true,
+              cause: (issue: QuarkAccountIssue.missingUid, profileShape: null),
             );
           }
         },
       );
       await opened.future;
       final failure = await confirmInWebView();
-      expect(failure, contains('可核验'));
+      expect(failure, contains('未返回可核验的账号标识'));
       expect(failure, isNot(contains('private provider payload')));
       expect(closed.isCompleted, isFalse);
       expect(await confirmInWebView(), isNull);
