@@ -27,17 +27,23 @@ final class QuarkApi {
 
   Future<QuarkAccountIdentity> verifyAccount({
     CancellationToken? cancellation,
-  }) => _run(cancellation, _verifyAccount);
+    void Function()? onIdentityVerified,
+  }) => _run(
+    cancellation,
+    (token) => _verifyAccount(token, onIdentityVerified: onIdentityVerified),
+  );
 
   Future<QuarkAccountIdentity> _verifyAccount(
-    CancellationToken cancellation,
-  ) async {
+    CancellationToken cancellation, {
+    void Function()? onIdentityVerified,
+  }) async {
     final info = await _json(
       Uri.https(_panHost, '/account/info', {'fr': 'pc', 'platform': 'pc'}),
       cancellation,
       account: true,
     );
     final identity = _accountIdentity(info);
+    onIdentityVerified?.call();
     // Verify the same jar can access the web drive as well as the account site.
     await _listPage('0', 1, 1, cancellation);
     return identity;
@@ -143,8 +149,12 @@ final class QuarkApi {
       }
       final decoded = _object(value);
       if (account) {
-        if (decoded['success'] == false) await _unauthorized(cancellation);
-        if (decoded['success'] != true) throw _badResponse;
+        final success = decoded['success'];
+        if (success == false) await _unauthorized(cancellation);
+        if (success != true &&
+            (decoded.containsKey('success') || decoded['code'] != 'OK')) {
+          throw _badResponse;
+        }
         // Do not persist cookies from an identity mismatch.
         _accountIdentity(decoded);
       } else {

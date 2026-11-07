@@ -7,6 +7,8 @@ import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'quark_web_authorization.dart';
+
 const quarkExperimentEnabled =
     kDebugMode && bool.fromEnvironment('MANJIAN_QUARK_EXPERIMENT');
 
@@ -238,40 +240,40 @@ class CloudAccounts extends ChangeNotifier {
   Future<bool> connectQuark({String? cookie, SourceId? reconnect}) async {
     if (!quarkExperimentEnabled) return false;
     return _connect(CloudSourceKind.quark, (token) async {
-      final QuarkSession session;
-      if (cookie != null) {
-        session = QuarkSession.fromCookieHeader(cookie);
-      } else {
-        final close = token.onCancel(() => unawaited(_closeQuarkBrowser()));
+      Future<void> connect(
+        QuarkSession session,
+        CancellationToken token,
+      ) async {
+        final api = QuarkApi(session: session);
+        var identityVerified = false;
         try {
-          final values = await _platform.invokeListMethod<Object?>(
-            'openQuarkAuthorization',
+          final identity = await api.verifyAccount(
+            cancellation: token,
+            onIdentityVerified: () => identityVerified = true,
           );
-          token.throwIfCancelled();
-          if (values == null) {
-            throw const AccountException(AccountProblem.cancelled);
-          }
-          session = QuarkSession.fromCookies([
-            for (final value in values)
-              Map<String, Object?>.from(value! as Map),
-          ]);
+          final now = DateTime.now().toUtc();
+          await accounts.connect(
+            provider: CloudSourceKind.quark.id,
+            name: identity.displayName,
+            bundle: _quarkBundle(identity.accountId, session.snapshot, now, 1),
+            operation: token,
+            reconnect: reconnect,
+          );
+        } on SourceException catch (error) {
+          debugPrint(
+            'Quark authorization stage=${identityVerified ? 'directory' : 'account'} '
+            'kind=${error.kind.name}',
+          );
+          rethrow;
         } finally {
-          close();
+          api.close();
         }
       }
-      final api = QuarkApi(session: session);
-      try {
-        final identity = await api.verifyAccount(cancellation: token);
-        final now = DateTime.now().toUtc();
-        await accounts.connect(
-          provider: CloudSourceKind.quark.id,
-          name: identity.displayName,
-          bundle: _quarkBundle(identity.accountId, session.snapshot, now, 1),
-          operation: token,
-          reconnect: reconnect,
-        );
-      } finally {
-        api.close();
+
+      if (cookie == null) {
+        await authorizeQuarkInWebView(cancellation: token, connect: connect);
+      } else {
+        await connect(QuarkSession.fromCookieHeader(cookie), token);
       }
     });
   }
@@ -294,16 +296,6 @@ class CloudAccounts extends ChangeNotifier {
   );
 
   static const _platform = MethodChannel('comicnotes/platform');
-
-  static Future<void> _closeQuarkBrowser() async {
-    try {
-      await _platform.invokeMethod<void>('closeQuarkAuthorization');
-    } on PlatformException {
-      // Cancellation still prevents credential persistence.
-    } on MissingPluginException {
-      // There is no native window on this platform.
-    }
-  }
 
   Future<void> openBrowser() async {
     final current = challenge;

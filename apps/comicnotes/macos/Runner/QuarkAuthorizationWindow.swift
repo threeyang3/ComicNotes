@@ -22,9 +22,12 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
   private let webView: WKWebView
   private let status = NSTextField(wrappingLabelWithString: consentText)
   private let consent = NSButton()
-  private var completion: (([[String: Any]]?) -> Void)?
+  private let verify: ([[String: Any]], @escaping (String?) -> Void) -> Void
+  private var completion: ((Bool) -> Void)?
 
-  init(completion: @escaping ([[String: Any]]?) -> Void) {
+  init(verify: @escaping ([[String: Any]], @escaping (String?) -> Void) -> Void,
+       completion: @escaping (Bool) -> Void) {
+    self.verify = verify
     self.completion = completion
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
@@ -86,52 +89,27 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
     webView.stopLoading()
     let finish = completion
     completion = nil
-    finish?(nil)
+    finish?(false)
+  }
+
+  private var isOnDriveOrigin: Bool {
+    Self.allowsNavigation(to: webView.url) && webView.url?.host == "pan.quark.cn"
   }
 
   @objc private func authorize() {
-    guard webView.url?.host == "pan.quark.cn" else {
-      status.stringValue = "请在夸克网盘页面完成登录后重试。"
+    guard completion != nil, consent.isEnabled else { return }
+    guard isOnDriveOrigin else {
+      showConsentFailure("请在夸克网盘页面完成登录后重试。")
       return
     }
     consent.isEnabled = false
     status.stringValue = "正在核验夸克登录状态…"
-    // Check only a boolean in the web view. Dart independently verifies the
-    // stable account identity using the exported cookies before storing them.
-    webView.callAsyncJavaScript(
-      """
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 12000);
-      try {
-        const response = await fetch('/account/info?fr=pc&platform=pc', {
-          credentials: 'same-origin', redirect: 'error', cache: 'no-store',
-          signal: controller.signal,
-        });
-        if (!response.ok) return false;
-        const account = await response.json();
-        return account.success === true && Boolean(account.data?.uid ?? account.data?.user_id);
-      } finally {
-        clearTimeout(timeout);
-      }
-      """, arguments: [:], in: nil, in: .defaultClient
-    ) { [weak self] result in
-      guard let self, self.completion != nil else { return }
-      switch result {
-      case .success(let value):
-        guard value as? Bool == true, self.webView.url?.host == "pan.quark.cn" else {
-          self.showConsentFailure("暂未检测到夸克登录。请先在网页内完成登录。")
-          return
-        }
-        self.exportCookies()
-      case .failure:
-        self.showConsentFailure("暂时无法核验夸克登录，请检查网络后重试。")
-      }
-    }
-  }
-
-  private func exportCookies() {
     webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
-      guard let self, let finish = self.completion else { return }
+      guard let self, self.completion != nil else { return }
+      guard self.isOnDriveOrigin else {
+        self.showConsentFailure("请在夸克网盘页面完成登录后重试。")
+        return
+      }
       let now = Date()
       let scoped = cookies.compactMap { cookie -> [String: Any]? in
         let domain = cookie.domain.lowercased()
@@ -156,9 +134,16 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
         self.showConsentFailure("没有取得可用的夸克登录会话，请重新登录后重试。")
         return
       }
-      self.completion = nil
-      self.close()
-      finish(scoped)
+      self.verify(scoped) { [weak self] error in
+        guard let self, let finish = self.completion else { return }
+        if let error {
+          self.showConsentFailure(error)
+          return
+        }
+        self.completion = nil
+        self.close()
+        finish(true)
+      }
     }
   }
 

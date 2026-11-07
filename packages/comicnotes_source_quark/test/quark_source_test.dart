@@ -63,6 +63,45 @@ void main() {
   );
 
   test(
+    'an OK account envelope still requires a UID and directory access',
+    () async {
+      final fixture = _Fixture()
+        ..accountReply = () => _json({
+          'code': 'OK',
+          'data': {'uid': 'account-fixture', 'nickname': '测试账号'},
+        });
+      addTearDown(fixture.close);
+      expect((await fixture.api.verifyAccount()).displayName, '测试账号');
+      expect(fixture.requests.last.uri.host, 'drive-pc.quark.cn');
+
+      final missingUid = _Fixture()
+        ..accountReply = () => _json({
+          'code': 'OK',
+          'data': {'nickname': '测试账号'},
+        });
+      addTearDown(missingUid.close);
+      await expectLater(
+        missingUid.api.verifyAccount(),
+        _sourceFailure(SourceErrorKind.protocol),
+      );
+      expect(missingUid.requests, hasLength(1));
+
+      final rejected = _Fixture()
+        ..accountReply = () => _json({
+          'code': 'OK',
+          'success': false,
+          'data': {'uid': 'account-fixture'},
+        });
+      addTearDown(rejected.close);
+      await expectLater(
+        rejected.api.verifyAccount(),
+        _sourceFailure(SourceErrorKind.unauthorized),
+      );
+      expect(rejected.requests, hasLength(1));
+    },
+  );
+
+  test(
     'two accounts with the same FID retain independent identities and sessions',
     () async {
       final a = _Fixture(cookie: 'auth=first', sourceId: 'first');
@@ -666,6 +705,7 @@ class _Fixture {
   FutureOr<QuarkResponse> Function(_Request)? downloadReply;
   QuarkResponse Function()? statReply;
   Map<String, List<String>> accountHeaders = {};
+  QuarkResponse Function()? accountReply;
   List<_Request> get requests => transport.requests;
 
   QuarkResponse range(_Request request, {String? etag}) {
@@ -690,10 +730,11 @@ class _Fixture {
 
   FutureOr<QuarkResponse> _dispatch(_Request request) {
     if (request.uri.host == 'pan.quark.cn') {
-      return _json({
-        'success': true,
-        'data': {'uid': uid, 'nickname': '测试账号'},
-      }, headers: accountHeaders);
+      return accountReply?.call() ??
+          _json({
+            'success': true,
+            'data': {'uid': uid, 'nickname': '测试账号'},
+          }, headers: accountHeaders);
     }
     if (request.uri.host != 'drive-pc.quark.cn') {
       return downloadReply?.call(request) ?? range(request);

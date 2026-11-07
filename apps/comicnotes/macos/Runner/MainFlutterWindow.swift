@@ -279,6 +279,10 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
 
     let channel = FlutterMethodChannel(name: "comicnotes/platform",
       binaryMessenger: flutterViewController.engine.binaryMessenger)
+    #if DEBUG
+    let quarkAuthorizationChannel = FlutterMethodChannel(name: "comicnotes/quark-authorization",
+      binaryMessenger: flutterViewController.engine.binaryMessenger)
+    #endif
     let keychainQueue = ComicNotesKeychain.queue
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(FlutterError(code: "unavailable", message: "Window unavailable", details: nil)); return }
@@ -340,10 +344,20 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
         guard self.quarkAuthorization == nil else {
           result(FlutterError(code: "authorization_open", message: "夸克登录窗口已打开。", details: nil)); return
         }
-        let authorization = QuarkAuthorizationWindow { [weak self] cookies in
+        let authorization = QuarkAuthorizationWindow(verify: { cookies, verified in
+          quarkAuthorizationChannel.invokeMethod("verifyQuarkAuthorization", arguments: cookies) { response in
+            if response == nil || response is NSNull {
+              verified(nil)
+            } else if let message = response as? String, !message.isEmpty {
+              verified(message)
+            } else {
+              verified("暂时无法核验夸克登录，请重试。")
+            }
+          }
+        }, completion: { [weak self] verified in
           self?.quarkAuthorization = nil
-          result(cookies)
-        }
+          result(verified)
+        })
         self.quarkAuthorization = authorization
         authorization.show()
         return
