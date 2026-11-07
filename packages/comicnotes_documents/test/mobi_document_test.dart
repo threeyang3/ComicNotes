@@ -68,6 +68,55 @@ void main() {
       await reopened.close();
     },
   );
+  test(
+    'sparse MOBI opens and seeks to a selected image record by range',
+    () async {
+      const id = DocumentId('mobi-sparse');
+      final gif = base64Decode(
+        'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
+      );
+      final skippedImage = Uint8List(512 * 1024)
+        ..setRange(0, 3, [255, 216, 255]);
+      final bytes = _fixture(
+        images: [
+          skippedImage,
+          gif,
+          [255, 216, 255, 3],
+        ],
+      );
+      final source = _RangeFixture(bytes);
+      final book = await MobiComicDocument.openSparseSource(source, id: id);
+      addTearDown(book.close);
+
+      expect(book.pageCount, 2);
+      expect(book.fingerprint, matches(r'^mobi-index-v1:[0-9a-f]{64}$'));
+      final imageOffset = bytes.length - gif.length - 4;
+      expect(
+        source.ranges.every(
+          (range) => range.$1 + range.$2 <= imageOffset - skippedImage.length,
+        ),
+        isTrue,
+      );
+      expect(await book.readPage(0), gif);
+      expect(source.ranges.last, (imageOffset, gif.length));
+      expect(
+        source.ranges.fold<int>(0, (sum, range) => sum + range.$2),
+        lessThan(1024),
+      );
+
+      final verified = await MobiComicDocument.openSource(
+        _RangeFixture(bytes),
+        id: id,
+      );
+      addTearDown(verified.close);
+      expect(verified.fingerprint, matches(r'^mobi-sha256:[0-9a-f]{64}$'));
+      expect(
+        book.pages.map((page) => page.id),
+        verified.pages.map((page) => page.id),
+      );
+    },
+  );
+
   test('encrypted and text MOBI are rejected with sources closed', () async {
     for (final text in [false, true]) {
       final input = await source(encrypted: !text, text: text);
@@ -95,7 +144,15 @@ void main() {
   });
 }
 
-Uint8List _fixture({bool encrypted = false, bool text = false}) {
+Uint8List _fixture({
+  bool encrypted = false,
+  bool text = false,
+  List<List<int>> images = const [
+    [255, 216, 255, 1],
+    [255, 216, 255, 2],
+    [255, 216, 255, 3],
+  ],
+}) {
   final body = ascii.encode(
     '<html><body>${text ? 'text must not disappear' : ''}<img recindex="2"/><img recindex="1"/></body></html>',
   );
@@ -117,13 +174,7 @@ Uint8List _fixture({bool encrypted = false, bool text = false}) {
   view.setUint32(144, 201);
   view.setUint32(148, 12);
   view.setUint32(152, 2);
-  final records = <List<int>>[
-    first,
-    body,
-    [255, 216, 255, 1],
-    [255, 216, 255, 2],
-    [255, 216, 255, 3],
-  ];
+  final records = <List<int>>[first, body, ...images];
   final header = Uint8List(78 + records.length * 8);
   header.setRange(60, 68, ascii.encode('BOOKMOBI'));
   final h = ByteData.sublistView(header);
@@ -137,4 +188,29 @@ Uint8List _fixture({bool encrypted = false, bool text = false}) {
     ...header,
     for (final record in records) ...record,
   ]);
+}
+
+class _RangeFixture implements RandomAccessDataSource {
+  _RangeFixture(this.bytes);
+
+  final Uint8List bytes;
+  final ranges = <(int, int)>[];
+
+  @override
+  String get identifier => 'mobi-range-fixture';
+
+  @override
+  bool get supportsRandomAccess => true;
+
+  @override
+  Future<int> length() async => bytes.length;
+
+  @override
+  Future<Uint8List> read(int offset, int maxLength) async {
+    ranges.add((offset, maxLength));
+    return Uint8List.sublistView(bytes, offset, offset + maxLength);
+  }
+
+  @override
+  Future<void> close() async {}
 }

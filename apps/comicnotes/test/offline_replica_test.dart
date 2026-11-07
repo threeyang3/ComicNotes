@@ -56,6 +56,49 @@ class ControlledRemote extends RemoteFixture {
   );
 }
 
+class StreamedRemote extends RemoteFixture implements DownloadStorageSource {
+  StreamedRemote(super.bytes, {this.truncated = false})
+    : super(id: const SourceId('streamed'));
+
+  final bool truncated;
+  int downloadOpens = 0;
+
+  @override
+  SourceCapabilities get capabilities => const SourceCapabilities(
+    browse: true,
+    stat: true,
+    randomAccess: true,
+    download: true,
+  );
+
+  @override
+  Future<RandomAccessDataSource> openRandomAccess(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) async {
+    opens++;
+    throw const SourceException(
+      kind: SourceErrorKind.rangeUnsupported,
+      message: 'This fixture only serves whole-file requests',
+      retryable: false,
+    );
+  }
+
+  @override
+  Stream<List<int>> openDownload(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) async* {
+    downloadOpens++;
+    const chunkSize = 8192;
+    final end = truncated ? bytes.length - 1 : bytes.length;
+    for (var start = 0; start < end; start += chunkSize) {
+      cancellation?.throwIfCancelled();
+      yield Uint8List.sublistView(bytes, start, min(start + chunkSize, end));
+    }
+  }
+}
+
 class _ControlledData implements RandomAccessDataSource {
   _ControlledData(this.inner, this.owner);
   final RandomAccessDataSource inner;
@@ -263,20 +306,43 @@ class OfflineFixture {
       files: files,
       usage: usage,
       validateImage: checkImage,
+      catalog: catalog,
       blockSize: 65536,
     );
   }
 
+  Future<LibraryEntry> registerStreamed(StreamedRemote source) async {
+    registry.register(source);
+    final registered =
+        await AddRemotePublication(
+          catalog: catalog,
+          validateFirstPage: checkImage,
+        ).register(
+          binding: SourceBinding(registry, source),
+          entry: SourceEntry(
+            locator: candidate.locator,
+            name: 'Streamed.cbz',
+            kind: SourceEntryKind.file,
+            size: source.bytes.length,
+            revision: source.revision,
+          ),
+          title: 'Streamed',
+          newSeriesTitle: 'Streamed series',
+          cancellation: CancellationController().token,
+        );
+    return registered.entry;
+  }
+
   Future<OfflineOperation> download() =>
       coordinator.download(entry.document.id);
-  Future<ComicDocument> open() => OpenDocumentUseCase(
+  Future<ComicDocument> open([DocumentId? id]) => OpenDocumentUseCase(
     documents: documents,
     replicas: documents,
     pageMaps: catalog,
     sources: registry,
     usage: usage,
     offline: store,
-  ).execute(entry.document.id);
+  ).execute(id ?? entry.document.id);
   List<Object?> identity() => [
     for (final t in [
       'series',
@@ -308,6 +374,69 @@ void main() {
     await f.init();
   });
   tearDown(() => f.close());
+  test(
+    'whole-file stream prepares a Range-less CBZ under the registered ID',
+    () async {
+      final source = StreamedRemote(remoteArchive(count: 2));
+      final registered = await f.registerStreamed(source);
+      final id = registered.document.id;
+      expect(registered.document.needsPreparation, isTrue);
+      expect(source.stats, 0);
+
+      final result = await f.coordinator.download(id);
+
+      expect(result.phase, OfflinePhase.completed);
+      expect(result.documentId, id);
+      expect(result.written, source.bytes.length);
+      expect(source.downloadOpens, 1);
+      expect(source.opens, 0);
+      f.registry.unregister(source.id);
+      f.db.dispose();
+      f.openDb();
+      await f.coordinator.recover();
+
+      final prepared = f.catalog.browseDocument(id)!;
+      final pages = f.catalog.pagesForDocument(id);
+      expect(prepared.publication.id, registered.publication.id);
+      expect(prepared.document.needsPreparation, isFalse);
+      expect(prepared.document.fingerprint, isNotEmpty);
+      expect(pages, hasLength(2));
+      final opened = await f.open(id);
+      try {
+        expect(opened.fingerprint, prepared.document.fingerprint);
+        expect(opened.documentPages.last.id, pages.last.id);
+        await checkImage(await opened.readPage(1));
+      } finally {
+        await opened.close();
+      }
+    },
+  );
+  test(
+    'truncated whole-file stream keeps the registered CBZ pending',
+    () async {
+      final source = StreamedRemote(remoteArchive(count: 2), truncated: true);
+      final registered = await f.registerStreamed(source);
+      final id = registered.document.id;
+
+      final result = await f.coordinator.download(id);
+
+      expect(result.phase, OfflinePhase.failed);
+      expect(result.error, 'invalidLength');
+      expect(source.downloadOpens, 1);
+      expect(source.opens, 0);
+      expect(await f.files.length(result.staging), isNull);
+      expect(await f.files.length(result.target), isNull);
+      final pending = f.catalog.browseDocument(id)!;
+      expect(pending.publication.id, registered.publication.id);
+      expect(pending.document.needsPreparation, isTrue);
+      expect(pending.document.fingerprint, isNull);
+      expect(f.catalog.pagesForDocument(id), isEmpty);
+      expect(
+        f.documents.replicasForDocument(id).single.id,
+        registered.replica!.id,
+      );
+    },
+  );
   testWidgets('compact offline actions download and keep cancellation safe', (
     tester,
   ) async {

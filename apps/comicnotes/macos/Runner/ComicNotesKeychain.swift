@@ -5,7 +5,36 @@ import LocalAuthentication
 // macOS login Keychain, generic password; no access group or iCloud sync.
 // No authentication prompts during startup. Locked/denied are recoverable states.
 enum ComicNotesKeychain {
-  static let service = "com.example.comicnotes.credentials.v1"
+  static let queue = DispatchQueue(label: "comicnotes.keychain")
+
+  static var usesQuarkExperimentBundle: Bool {
+    Bundle.main.bundleIdentifier == "com.example.comicnotes.quark-experiment"
+  }
+
+  private static let quarkRunScope = ProcessInfo.processInfo.environment["MANJIAN_QUARK_KEYCHAIN_SCOPE"]
+    .flatMap { UUID(uuidString: $0) }
+
+  static var service: String {
+    guard usesQuarkExperimentBundle else { return "com.example.comicnotes.credentials.v1" }
+    let experimentService = "com.example.comicnotes.quark-experiment.credentials.v1"
+    return quarkRunScope.map { "\(experimentService).\($0.uuidString)" } ?? experimentService
+  }
+
+  #if DEBUG
+  static func clearQuarkRun() -> OSStatus {
+    guard usesQuarkExperimentBundle, quarkRunScope != nil,
+      ProcessInfo.processInfo.environment["MANJIAN_QUARK_EXPERIMENT"] == "1" else {
+      return errSecParam
+    }
+    return queue.sync {
+      var scope = query("")
+      scope.removeValue(forKey: kSecAttrAccount as String)
+      let status = SecItemDelete(scope as CFDictionary)
+      return status == errSecItemNotFound ? errSecSuccess : status
+    }
+  }
+  #endif
+
   static func query(_ key: String, allowInteraction: Bool = false) -> [String: Any] {
     // The legacy login Keychain may ignore LAContext's interaction flag.
     // Explicitly disallow its process-wide UI so a read cannot wait for an
@@ -30,6 +59,7 @@ enum ComicNotesKeychain {
   }
   #if !MANJIAN_CREDENTIAL_HELPER
   private static func helper(_ method: String, key: String, value: String? = nil, interactive: Bool = false) -> (OSStatus, String?)? {
+    guard !usesQuarkExperimentBundle else { return nil }
     let url = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/ManjianCredentials")
     guard FileManager.default.isExecutableFile(atPath: url.path) else { return nil }
     let process = Process()

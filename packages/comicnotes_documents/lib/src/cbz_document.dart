@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -826,6 +827,68 @@ class ZipResourceArchive {
   }
 
   bool contains(String path) => _entries.containsKey(path);
+
+  /// Warms the existing remote block cache with runs of adjacent markup.
+  /// The reader still verifies and decodes each entry in reading order.
+  Future<void> warmAdjacentResources(
+    Iterable<String> paths, {
+    required int maxEntryBytes,
+  }) async {
+    final source = _source;
+    if (source is! CachedRandomAccessDataSource) return;
+    final wanted = paths.toSet();
+    if (wanted.length < 2) return;
+
+    final physical = _entries.values.toList()
+      ..sort((a, b) => a.localHeaderOffset.compareTo(b.localHeaderOffset));
+    final fileEnd = await source.length();
+    final block = source.blockSize;
+    var remaining = math.min(8 * 1024 * 1024, source.maxCachedBytes ~/ 2);
+    int start = 0, end = 0, count = 0;
+
+    int cacheBytes(int from, int to) =>
+        ((to - 1) ~/ block - from ~/ block + 1) * block;
+
+    Future<void> warmRun() async {
+      if (count < 2) return;
+      final bytes = cacheBytes(start, end);
+      if (bytes <= block || bytes > remaining) return;
+      await source.read(start, end - start);
+      remaining -= bytes;
+    }
+
+    for (var index = 0; index < physical.length; index++) {
+      final entry = physical[index];
+      final offset = entry.localHeaderOffset;
+      final estimatedEnd =
+          offset + 30 + entry.nameByteLength + entry.compressedSize;
+      final nextOffset = index + 1 < physical.length
+          ? physical[index + 1].localHeaderOffset
+          : fileEnd;
+      // A local extra field may extend the entry beyond this estimate. The
+      // ordinary entry read will use its actual length from the local header.
+      if (!wanted.contains(entry.name) ||
+          entry.uncompressedSize > maxEntryBytes ||
+          offset < 0 ||
+          estimatedEnd > math.min(nextOffset, fileEnd)) {
+        await warmRun();
+        count = 0;
+        continue;
+      }
+      if (count > 0 &&
+          (offset - end > 4096 ||
+              cacheBytes(start, estimatedEnd) >
+                  math.min(4 * block, 1024 * 1024))) {
+        await warmRun();
+        count = 0;
+      }
+      if (count == 0) start = offset;
+      end = estimatedEnd;
+      count++;
+    }
+    await warmRun();
+  }
+
   Future<Uint8List> read(String path, {int maxBytes = 256 * 1024 * 1024}) {
     if (_closed) throw StateError('Archive is closed');
     final entry = _entries[path];
@@ -834,9 +897,14 @@ class ZipResourceArchive {
     }
     return _pending.putIfAbsent(
       path,
-      () => CbzDocument._readZipEntry(_source, entry).whenComplete(() {
-        _pending.remove(path);
-      }),
+      () =>
+          CbzDocument._readZipEntry(
+            _source,
+            entry,
+            combineRanges: _source is CachedRandomAccessDataSource,
+          ).whenComplete(() {
+            _pending.remove(path);
+          }),
     );
   }
 

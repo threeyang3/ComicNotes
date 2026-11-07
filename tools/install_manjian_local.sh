@@ -11,6 +11,12 @@ source_app="$repo_dir/apps/comicnotes/build/macos/Build/Products/Debug/comicnote
 target_app="$HOME/Applications/Manjian-Test.app"
 require_production_entrypoint() {
   local entrypoint="$1/Contents/Resources/ManjianEntrypoint"
+  local bundle_id
+  bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null)" || bundle_id=''
+  if [[ "$bundle_id" == 'com.example.comicnotes.quark-experiment' ]]; then
+    echo 'Use quark-preview to run the isolated Quark experiment.' >&2
+    exit 1
+  fi
   if [[ ! -f "$entrypoint" || "$(<"$entrypoint")" != 'lib/main.dart' ]]; then
     echo 'Build Manjian from its production entrypoint before installing:' >&2
     echo '  (cd apps/comicnotes && flutter build macos --debug --target lib/main.dart)' >&2

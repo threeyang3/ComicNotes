@@ -2,7 +2,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 
 import 'library_remote_reference.dart';
 
-/// A user-confirmed replacement for one Baidu file of a verified document.
+/// A user-confirmed replacement for one remote file of a verified document.
 /// Device SourceIds and physical file deletion are outside this operation.
 final class LibraryRemoteRelocation {
   const LibraryRemoteRelocation({
@@ -17,9 +17,10 @@ final class LibraryRemoteRelocation {
     required this.updatedAt,
     this.size,
     this.revision,
+    this.provider = 'baidu',
   });
 
-  final String id, accountId, previousFileId, fileId, fingerprint;
+  final String id, provider, accountId, previousFileId, fileId, fingerprint;
   final DocumentId documentId;
   final DocumentFormat format;
   final int pageCount;
@@ -29,7 +30,7 @@ final class LibraryRemoteRelocation {
 
   LibraryRemoteReference get destination => LibraryRemoteReference(
     documentId: documentId.value,
-    provider: 'baidu',
+    provider: provider,
     accountId: accountId,
     fileId: fileId,
     size: size,
@@ -54,7 +55,9 @@ final class LibraryRemoteRelocation {
         !fingerprint.startsWith(prefix) ||
         !_hash.hasMatch(fingerprint.substring(prefix.length)) ||
         previousFileId == fileId ||
-        !LibraryRemoteReference.isFile('baidu', previousFileId)) {
+        (provider != 'baidu' && provider != 'quark') ||
+        (provider == 'quark' && (size == null || revision == null)) ||
+        !LibraryRemoteReference.isFile(provider, previousFileId)) {
       return false;
     }
     try {
@@ -79,7 +82,10 @@ final class LibraryRemoteRelocation {
     revision,
   ];
 
-  factory LibraryRemoteRelocation.fromJson(Object? value) {
+  factory LibraryRemoteRelocation.fromJson(
+    Object? value, {
+    String provider = 'baidu',
+  }) {
     if (value case [
       final String id,
       final String documentId,
@@ -110,10 +116,11 @@ final class LibraryRemoteRelocation {
           updatedAt: updatedAt,
           size: size,
           revision: revision,
+          provider: provider,
         );
         if (operation.valid) return operation;
       }
     }
-    throw const FormatException('Invalid Baidu relocation');
+    throw const FormatException('Invalid remote relocation');
   }
 }

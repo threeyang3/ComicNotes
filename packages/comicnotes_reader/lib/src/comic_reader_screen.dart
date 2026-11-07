@@ -68,6 +68,8 @@ class ComicReaderScreen extends StatefulWidget {
     this.title,
     this.subtitle,
     this.onPageChanged,
+    this.onPageFrameReady,
+    this.openPageClock,
     this.onProgressChanged,
     this.annotations = const [],
     this.navigatorAnnotations,
@@ -115,6 +117,14 @@ class ComicReaderScreen extends StatefulWidget {
   final VoidCallback? onLookupPageChanged;
   final ValueChanged<int>? onPageChanged;
 
+  /// Observes the completed Flutter frame for the active, decoded page.
+  /// This excludes lookahead and does not measure raster presentation.
+  final ValueChanged<({int? fromPage, int page, Duration elapsed})>?
+  onPageFrameReady;
+
+  /// A running clock from before the reader was built, if measuring opening.
+  final Stopwatch? openPageClock;
+
   /// Reports the current page anchor and whether its visible group contains
   /// the last page, including the first frame of normal reading.
   final void Function(int pageIndex, bool completed)? onProgressChanged;
@@ -160,6 +170,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     0,
     widget.document.pages.length - 1,
   );
+  ({int? fromPage, int page, Stopwatch clock})? _pageTiming;
   late final ReaderPageCache _pageCache = ReaderPageCache(
     readPage: widget.document.readPage,
     pageCount: widget.document.pageCount,
@@ -169,6 +180,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   void initState() {
     super.initState();
     _applyPreferences(widget.preferences);
+    if (widget.onPageFrameReady != null) {
+      _pageTiming = (
+        fromPage: null,
+        page: _page,
+        clock: widget.openPageClock ?? (Stopwatch()..start()),
+      );
+    }
     if (_volumeBusy) _pageCache.setReadAheadPaused(true);
     _pageCache.focus(_pagesFor(_page));
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1290,6 +1308,13 @@ F  沉浸阅读    Esc  恢复工具栏
     if (page < 0 || page >= widget.document.pages.length || page == _page)
       return;
     final previousPage = _page;
+    if (widget.onPageFrameReady != null) {
+      _pageTiming = (
+        fromPage: previousPage,
+        page: page,
+        clock: Stopwatch()..start(),
+      );
+    }
     final returningToOrigin =
         _layout == ReaderLayout.continuous && page == _continuousOrigin;
     _forgetAnchor();
@@ -2318,6 +2343,7 @@ F  沉浸阅读    Esc  恢复工具栏
     _lastAnchor = _capturePosition();
     if (closestPage == _page) return;
     final backwards = closestPage < _page;
+    _pageTiming = null;
     setState(() {
       _page = closestPage;
     });
@@ -2434,7 +2460,7 @@ F  沉浸阅读    Esc  恢复工具栏
         swapHalves: _swapSplitHalves,
         half: _splitHalf,
         onWideChanged: (isWide) => _onPageWidthDetected(pageIndex, isWide),
-        onPaintReady: _scheduleRestore,
+        onPaintReady: () => _onPagePaintReady(pageIndex),
       );
     }
     return Image.memory(
@@ -2444,13 +2470,30 @@ F  沉浸阅读    Esc  恢复工具栏
       excludeFromSemantics: true,
       cacheWidth: cacheWidth,
       filterQuality: FilterQuality.medium,
-      frameBuilder: _onImageFrame,
+      frameBuilder: (_, child, frame, _) {
+        if (frame != null) _onPagePaintReady(pageIndex);
+        return child;
+      },
     );
   }
 
-  Widget _onImageFrame(BuildContext _, Widget child, int? frame, bool __) {
-    if (frame != null) _scheduleRestore();
-    return child;
+  void _onPagePaintReady(int page) {
+    _scheduleRestore();
+    final timing = _pageTiming;
+    if (timing == null || timing.page != page || _page != page) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _page != page ||
+          !identical(_pageTiming?.clock, timing.clock)) {
+        return;
+      }
+      _pageTiming = null;
+      widget.onPageFrameReady?.call((
+        fromPage: timing.fromPage,
+        page: page,
+        elapsed: timing.clock.elapsed,
+      ));
+    });
   }
 
   Widget _continuousPages(Map<int, List<NormalizedRect>> pageRegions) {
@@ -2558,7 +2601,8 @@ F  沉浸阅读    Esc  恢复工具栏
                     }
                   });
                 }
-                return _onImageFrame(context, child, frame, synchronous);
+                if (ready) _onPagePaintReady(page);
+                return child;
               },
             ),
             Positioned.fill(

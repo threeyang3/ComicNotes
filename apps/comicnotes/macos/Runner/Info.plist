@@ -27,7 +27,7 @@
 			<string>Manjian note source</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>manjian</string>
+				<string>$(MANJIAN_URL_SCHEME)</string>
 			</array>
 		</dict>
 	</array>

@@ -2,10 +2,145 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test(
+    'v26 preserves old accounts and binds unique local Quark login keys',
+    () {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      migrateComicNotesDatabase(db);
+      db.execute('DROP INDEX source_accounts_quark_login_key');
+      db.execute('ALTER TABLE source_accounts DROP COLUMN quark_pin_verifier');
+      db.execute('ALTER TABLE source_accounts DROP COLUMN quark_login_key');
+      db.userVersion = 25;
+      final now = DateTime.utc(2026).toIso8601String();
+      for (final id in ['first', 'second']) {
+        db.execute(
+          'INSERT INTO source_accounts VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+          [
+            id,
+            'quark',
+            'local:$id',
+            quarkLocalAuthProfileId,
+            'Nickname',
+            'credential-$id',
+            'configured',
+            1,
+            4,
+            now,
+            now,
+          ],
+        );
+      }
+
+      final store = SqliteSourceAccountStore(db);
+      expect(db.userVersion, comicNotesSchemaVersion);
+      final [first, second] = store.all();
+      expect(first.credentialRef, 'credential-first');
+      expect(first.generation, 4);
+      expect(first.lifecycle, SourceLifecycle.configured);
+      expect(first.quarkLoginKey, isNull);
+      expect(second.quarkLoginKey, isNull);
+
+      final key = 'a' * 64;
+      store.save(first.change(quarkLoginKey: key));
+      store.save(
+        first.change(lifecycle: SourceLifecycle.disconnected, enabled: false),
+      );
+      final enrolled = store.all().first;
+      expect(enrolled.quarkLoginKey, key);
+      expect(enrolled.lifecycle, SourceLifecycle.disconnected);
+      expect(
+        () => store.save(enrolled.change(quarkLoginKey: 'b' * 64)),
+        throwsA(
+          isA<AccountException>().having(
+            (error) => error.problem,
+            'problem',
+            AccountProblem.accountMismatch,
+          ),
+        ),
+      );
+      expect(
+        () => store.save(second.change(quarkLoginKey: key)),
+        throwsA(isA<SqliteException>()),
+      );
+      expect(
+        () => store.save(second.change(quarkLoginKey: '123456')),
+        throwsA(isA<SqliteException>()),
+      );
+      expect(store.all().map((row) => row.quarkLoginKey), [key, null]);
+    },
+  );
+
+  test('v27 keeps existing Quark enrollment and upgrades its PIN verifier', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    final initial = SqliteSourceAccountStore(db);
+    final now = DateTime.utc(2026);
+    SourceAccount account(String id, {String? key, bool portableUid = false}) =>
+        SourceAccount(
+          id: SourceId(id),
+          provider: 'quark',
+          accountId: portableUid ? 'uid-sha256:${'a' * 64}' : 'local:$id',
+          authProfileId: portableUid
+              ? quarkVerifiedAuthProfileId
+              : quarkLocalAuthProfileId,
+          displayName: 'Nickname',
+          credentialRef: 'credential-$id',
+          quarkLoginKey: key,
+          createdAt: now,
+          updatedAt: now,
+        );
+    final old = account('legacy', key: 'a' * 64);
+    initial.save(old);
+    initial.save(account('unbound'));
+    initial.save(account('verified', portableUid: true));
+    db.execute('ALTER TABLE source_accounts DROP COLUMN quark_pin_verifier');
+    db.userVersion = 26;
+
+    final store = SqliteSourceAccountStore(db);
+    expect(db.userVersion, comicNotesSchemaVersion);
+    final [legacy, unbound, verified] = store.all();
+    expect(legacy.quarkLoginKey, old.quarkLoginKey);
+    expect(legacy.quarkPinVerifier, quarkLegacyPinVerifier);
+    expect(unbound.quarkPinVerifier, isNull);
+    expect(verified.quarkPinVerifier, isNull);
+    final verifier = 'pbkdf2-sha256-v1:${'a' * 32}:${'b' * 64}';
+    expect(isPortableQuarkPinVerifier(verifier), isTrue);
+    expect(isPortableQuarkPinVerifier(quarkLegacyPinVerifier), isFalse);
+    expect(isPortableQuarkPinVerifier('$verifier\n'), isFalse);
+    expect(
+      () => store.save(verified.change(quarkPinVerifier: verifier)),
+      throwsA(isA<SqliteException>()),
+    );
+    expect(
+      () =>
+          store.save(unbound.change(quarkPinVerifier: verifier.toUpperCase())),
+      throwsA(isA<SqliteException>()),
+    );
+    store.save(unbound.change(quarkPinVerifier: quarkLegacyPinVerifier));
+    expect(store.all()[1].quarkPinVerifier, quarkLegacyPinVerifier);
+    store.save(legacy.change(quarkPinVerifier: verifier));
+    store.save(old.change(lifecycle: SourceLifecycle.disconnected));
+    final enrolled = store.all().first;
+    expect(enrolled.lifecycle, SourceLifecycle.disconnected);
+    expect(enrolled.quarkPinVerifier, verifier);
+    for (final replacement in [
+      quarkLegacyPinVerifier,
+      'pbkdf2-sha256-v1:${'c' * 32}:${'d' * 64}',
+    ]) {
+      expect(
+        () => store.save(enrolled.change(quarkPinVerifier: replacement)),
+        throwsA(isA<AccountException>()),
+      );
+    }
+    expect(store.all().first.quarkPinVerifier, verifier);
+  });
+
   test('v18 adds an empty Wikipedia reference table for existing works', () {
     final db = sqlite3.openInMemory();
     addTearDown(db.dispose);

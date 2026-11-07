@@ -1,3 +1,4 @@
+import 'remote_file_relocation.dart' show RemoteFileRelocationAction;
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -36,7 +37,7 @@ class SingleBookView extends StatelessWidget {
     this.onRemoveDownload,
     this.onRemoveLocal,
     this.onPermanentlyDelete,
-    this.baiduRelocationAction,
+    this.remoteRelocationAction,
     this.wantToRead = const {},
     this.onToggleWantToRead,
     this.onToggleRead,
@@ -54,7 +55,8 @@ class SingleBookView extends StatelessWidget {
   final Set<DocumentId> downloaded, imported;
   final ValueChanged<LibraryEntry>? onRemoveDownload, onRemoveLocal;
   final ValueChanged<LibraryEntry>? onPermanentlyDelete;
-  final VoidCallback? Function(LibraryEntry)? baiduRelocationAction;
+  final RemoteFileRelocationAction? Function(LibraryEntry)?
+  remoteRelocationAction;
   final Set<SeriesId> wantToRead;
   final ValueChanged<LibraryEntry>? onToggleWantToRead;
   final ValueChanged<LibraryEntry>? onToggleRead;
@@ -270,8 +272,8 @@ class SingleBookView extends StatelessWidget {
     const PopupMenuItem(value: 'details', child: Text('查看所属系列')),
     if (openMetadataDocument != null && canShowBookMetadata(entry))
       const PopupMenuItem(value: 'bookMetadata', child: Text('查看书目信息…')),
-    if (baiduRelocationAction?.call(entry) != null)
-      const PopupMenuItem(value: 'relocateBaidu', child: Text('更换百度网盘来源…')),
+    if (remoteRelocationAction?.call(entry) case final relocation?)
+      PopupMenuItem(value: 'relocateRemote', child: Text(relocation.label)),
     const PopupMenuDivider(),
     ...resourceLinkMenuItems(
       uriAction: copyResourceUri,
@@ -303,7 +305,7 @@ class SingleBookView extends StatelessWidget {
     if (value == 'wantToRead') onToggleWantToRead?.call(entry);
     if (value == 'shelves') onShelves(entry);
     if (value == 'details') onDetails(entry);
-    if (value == 'relocateBaidu') baiduRelocationAction?.call(entry)?.call();
+    if (value == 'relocateRemote') remoteRelocationAction?.call(entry)?.run();
     if (value == 'bookMetadata' && openMetadataDocument != null) {
       showBookMetadata(
         context,

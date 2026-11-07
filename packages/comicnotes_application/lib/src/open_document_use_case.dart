@@ -262,7 +262,12 @@ final class OpenDocumentUseCase {
           origins: origins,
         );
         return (
-          LeasedDocument(opened, release, replicaKind: replica.kind),
+          LeasedDocument(
+            opened,
+            release,
+            replicaKind: replica.kind,
+            replicaLocator: replica.locator,
+          ),
           before,
         );
       } catch (_) {

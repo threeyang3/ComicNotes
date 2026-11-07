@@ -18,6 +18,7 @@ import '../features/offline/download_queue_store.dart';
 import '../features/backup/library_backup.dart';
 import '../features/covers/cover_cache.dart';
 import '../features/documents/local_document_factory.dart';
+import '../features/documents/quark_reader_preview.dart';
 import '../features/library/series_link_icons.dart';
 import '../features/library/series_related_links_store.dart';
 import '../features/settings/local_storage_service.dart';
@@ -86,7 +87,9 @@ class AppDependencies {
 }
 
 Future<AppDependencies> openAppDependencies() async {
-  final directory = await getApplicationSupportDirectory();
+  final directory = quarkExperimentEnabled
+      ? await _quarkExperimentDirectory()
+      : await getApplicationSupportDirectory();
   final cacheActivities = {
     for (final kind in StorageCacheKind.values) kind: DiskCacheActivity(),
   };
@@ -97,7 +100,9 @@ Future<AppDependencies> openAppDependencies() async {
     applicationBundle: _applicationBundle(),
     activities: cacheActivities,
   );
-  await LibraryBackup(directory.path).applyPendingRestore();
+  if (!quarkExperimentEnabled) {
+    await LibraryBackup(directory.path).applyPendingRestore();
+  }
   final database = sqlite3.open(p.join(directory.path, 'comicnotes.sqlite'));
   final catalog = SqliteLibraryCatalog(database);
   final annotationStore = SqliteAnnotationStore(database);
@@ -107,7 +112,9 @@ Future<AppDependencies> openAppDependencies() async {
   PersonalBaiduConfiguration? personalConfiguration;
   AccountProblem? configurationProblem;
   try {
-    personalConfiguration = await PersonalBaiduConfiguration.load();
+    if (!quarkExperimentEnabled) {
+      personalConfiguration = await PersonalBaiduConfiguration.load();
+    }
   } on AccountException catch (e) {
     configurationProblem = e.problem;
   }
@@ -128,6 +135,7 @@ Future<AppDependencies> openAppDependencies() async {
   );
   final readingProgressSync = ReadingProgressSyncController(
     catalog: catalog,
+    enabled: !quarkExperimentEnabled,
     onLibraryMerged: baiduImportUpload.reconcile,
   );
   final nutstoreSync = NutstoreSyncController(
@@ -140,6 +148,8 @@ Future<AppDependencies> openAppDependencies() async {
     accounts: accounts.accounts.records,
     registry: sources,
     onLibraryMerged: baiduImportUpload.reconcile,
+    onAccountsMerged: accounts.cloud.runtimeChanged,
+    quarkAccountSyncEnabled: quarkExperimentEnabled,
   );
   final progressChanged = catalog.onLocalProgressChanged;
   final libraryChanged = catalog.onLocalLibraryChanged;
@@ -170,6 +180,7 @@ Future<AppDependencies> openAppDependencies() async {
   final usage = ReplicaUsage();
   final offline = OfflineCoordinator(
     store: SqliteOfflineStore(database),
+    catalog: catalog,
     documents: documents,
     replicas: documents,
     registry: sources,
@@ -204,6 +215,15 @@ Future<AppDependencies> openAppDependencies() async {
     importer: importer,
     openRaw: opener.execute,
     openRawCancellable: opener.execute,
+    openPreview: quarkExperimentEnabled
+        ? (id, {cancellation, required readMobiByPage}) =>
+              openLibraryQuarkPreview(
+                opener,
+                id,
+                cancellation: cancellation,
+                readMobiByPage: readMobiByPage,
+              )
+        : null,
     covers: covers,
   );
   final downloadQueue = DownloadQueue(
@@ -239,9 +259,11 @@ Future<AppDependencies> openAppDependencies() async {
     onRegistered: preparations.schedule,
     isReading: () => preparations.isReading,
   );
-  catalog.onNewSeriesImported = (series) {
-    unawaited(discovery.matchOnFirstImport(series));
-  };
+  if (!quarkExperimentEnabled) {
+    catalog.onNewSeriesImported = (series) {
+      unawaited(discovery.matchOnFirstImport(series));
+    };
+  }
   final browsing = SourcesController(
     discovery: discovery,
     registry: sources,
@@ -262,18 +284,19 @@ Future<AppDependencies> openAppDependencies() async {
                 ? '正在恢复来源'
                 : accounts.rows.firstWhere((r) => r.id == row.id.value).status,
           )
-        else if (CloudSourceKind.of(row.provider) case final kind?)
+        else if (CloudSourceKind.of(row.provider) case final kind?
+            when kind.available)
           BrowseSourceInfo(
             row.id,
             row.displayName.trim().isEmpty ? kind.label : row.displayName,
             kind.root,
             accounts.restoring ? '正在恢复来源' : accounts.cloud.rowStatus(row),
-            providerLabel: kind.label,
+            providerLabel: isLocalQuarkSource(row) ? '夸克网盘 · 本机来源' : kind.label,
           ),
     ],
   );
   unawaited(accounts.restore());
-  unawaited(bangumiAccount.restore());
+  if (!quarkExperimentEnabled) unawaited(bangumiAccount.restore());
   unawaited(readingProgressSync.restore());
   final seriesRelatedLinks = SeriesRelatedLinksStore(
     database,
@@ -341,6 +364,32 @@ Future<AppDependencies> openAppDependencies() async {
     agentResourceLinks: agentLinks.stream,
     localStorage: localStorage,
   );
+}
+
+Future<Directory> _quarkExperimentDirectory() async {
+  final workspace = Platform.environment['MANJIAN_QUARK_WORKSPACE'];
+  if (!Platform.isMacOS ||
+      Platform.environment['MANJIAN_QUARK_EXPERIMENT'] != '1' ||
+      workspace == null ||
+      !p.isAbsolute(workspace) ||
+      !p.basename(workspace).startsWith('manjian-quark.') ||
+      await FileSystemEntity.type(workspace, followLinks: false) !=
+          FileSystemEntityType.directory) {
+    throw StateError('Start the Quark experiment with quark-preview.');
+  }
+  final directory = Directory(
+    await Directory(workspace).resolveSymbolicLinks(),
+  );
+  final sandbox = directory.parent;
+  if (directory.path != workspace ||
+      p.basename(sandbox.path) != 'tmp' ||
+      p.basename(sandbox.parent.path) != 'Data' ||
+      p.basename(sandbox.parent.parent.path) !=
+          'com.example.comicnotes.quark-experiment' ||
+      p.basename(sandbox.parent.parent.parent.path) != 'Containers') {
+    throw StateError('Invalid Quark experiment workspace.');
+  }
+  return directory;
 }
 
 Directory? _applicationBundle() {

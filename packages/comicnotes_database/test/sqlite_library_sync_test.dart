@@ -14,6 +14,8 @@ const _fingerprint =
     'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const _differentFingerprint =
     'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+const _quarkLocalAccount = 'local:00000000-0000-4000-8000-000000000001';
+final _quarkPinVerifier = 'pbkdf2-sha256-v1:${'a' * 32}:${'b' * 64}';
 
 LibraryEntry _local(
   String id, {
@@ -98,6 +100,23 @@ void _saveBaiduAccount(Database db, SourceId id, String accountId) {
       lifecycle: SourceLifecycle.configured,
       enabled: true,
       generation: 0,
+      createdAt: now,
+      updatedAt: now,
+    ),
+  );
+}
+
+void _saveLocalQuarkAccount(Database db, SourceId id, {String? pinVerifier}) {
+  final now = DateTime.utc(2026);
+  SqliteSourceAccountStore(db).save(
+    SourceAccount(
+      id: id,
+      provider: 'quark',
+      accountId: _quarkLocalAccount,
+      authProfileId: quarkLocalAuthProfileId,
+      displayName: 'Quark fixture',
+      credentialRef: 'credential-${id.value}',
+      quarkPinVerifier: pinVerifier,
       createdAt: now,
       updatedAt: now,
     ),
@@ -678,4 +697,543 @@ void main() {
       0,
     );
   });
+
+  test(
+    'Quark local references require opt-in and never alias by FID alone',
+    () {
+      final db = sqlite3.openInMemory();
+      final peer = SqliteLibraryCatalog(db);
+      addTearDown(peer.close);
+      const sourceId = SourceId('local-quark');
+      _saveLocalQuarkAccount(db, sourceId, pinVerifier: _quarkPinVerifier);
+      final references = [
+        for (final id in ['quark-one', 'quark-two'])
+          LibraryRemoteReference(
+            documentId: id,
+            provider: 'quark',
+            accountId: _quarkLocalAccount,
+            fileId: 'same-file',
+            size: 4096,
+            revision: 'mtime:1788659123000',
+          ),
+      ];
+      peer.mergeLibraryEntries(
+        [
+          for (final reference in references)
+            _remote(reference.documentId).entry(
+              Series(
+                id: SeriesId('series-${reference.documentId}'),
+                title: 'Series',
+              ),
+            ),
+        ],
+        portableReferences: {
+          for (final reference in references)
+            DocumentId(reference.documentId): [reference],
+        },
+      );
+      expect(peer.entries, hasLength(2));
+      expect(peer.organizationDocumentAliases(), isEmpty);
+      expect(peer.mergeRemoteReferences(references), 0);
+      final authorized = {('quark', _quarkLocalAccount): sourceId};
+      expect(peer.reconcileRemoteReferences(authorized), 0);
+      expect(peer.exportRemoteReferences(), isEmpty);
+
+      expect(peer.mergeRemoteReferences(references, allowQuarkLocal: true), 2);
+      expect(peer.exportRemoteReferences(), isEmpty);
+      expect(peer.exportRemoteReferences(allowQuarkLocal: true), hasLength(2));
+      expect(
+        peer.reconcileRemoteReferences(authorized, allowQuarkLocal: true),
+        0,
+      );
+      expect(peer.entries.every((entry) => entry.replica == null), isTrue);
+    },
+  );
+
+  test(
+    'PIN-enrolled Quark local book retains its document and version across sync',
+    () {
+      final originDb = sqlite3.openInMemory();
+      final origin = SqliteLibraryCatalog(originDb);
+      addTearDown(origin.close);
+      const originId = SourceId('local-quark-origin');
+      _saveLocalQuarkAccount(
+        originDb,
+        originId,
+        pinVerifier: quarkLegacyPinVerifier,
+      );
+      final locator = SourceLocator('quark:file/fid%2F%E5%8D%B7');
+      const documentId = DocumentId('quark-pin-book');
+      const revision = 'mtime:1788659123000';
+      final imported = RemoteImport(
+        title: 'Cloud volume',
+        newSeriesTitle: 'Cloud series',
+        document: Document(
+          id: documentId,
+          format: DocumentFormat.cbz,
+          pageCount: 0,
+          expectedRemoteSize: 4096,
+          expectedRemoteRevision: revision,
+        ),
+        replica: DocumentReplica(
+          id: const DocumentReplicaId('origin-quark-book'),
+          documentId: documentId,
+          sourceId: originId,
+          locator: locator,
+          kind: DocumentReplicaKind.remote,
+        ),
+        pages: const [],
+        deferred: true,
+      );
+      origin.importRemote(imported, beforeCommit: () {});
+      expect(origin.exportRemoteReferences(allowQuarkLocal: true), isEmpty);
+      _saveLocalQuarkAccount(
+        originDb,
+        originId,
+        pinVerifier: _quarkPinVerifier,
+      );
+      expect(origin.exportRemoteReferences(), isEmpty);
+      final exported = origin
+          .exportRemoteReferences(allowQuarkLocal: true)
+          .single;
+      expect(exported.isQuarkLocal, isTrue);
+      expect(exported.fileId, 'fid/卷');
+      expect(exported.locator, locator.value);
+      expect(
+        () => LibraryRemoteReference.fromJson(exported.toJson()),
+        throwsFormatException,
+      );
+      final received = LibraryRemoteReference.fromJson(
+        exported.toJson(),
+        allowQuarkLocal: true,
+      );
+      for (final account in [
+        '$_quarkLocalAccount\n',
+        'local:00000000-0000-3000-8000-000000000001',
+        'local:00000000-0000-4000-7000-000000000001',
+        'local:00000000-0000-4000-8000-00000000000A',
+      ]) {
+        expect(
+          LibraryRemoteReference.hasPortableAccount(
+            'quark',
+            account,
+            allowQuarkLocal: true,
+          ),
+          isFalse,
+        );
+      }
+
+      final peerDb = sqlite3.openInMemory();
+      final peer = SqliteLibraryCatalog(peerDb);
+      addTearDown(peer.close);
+      const peerId = SourceId('local-quark-peer');
+      final authorized = {('quark', _quarkLocalAccount): peerId};
+      expect(peer.mergeLibraryEntries(origin.exportLibraryEntries()), 1);
+      expect(peer.mergeRemoteReferences([received], allowQuarkLocal: true), 1);
+      expect(peer.exportRemoteReferences(allowQuarkLocal: true), isEmpty);
+      expect(
+        peer.reconcileRemoteReferences(authorized, allowQuarkLocal: true),
+        0,
+      );
+      _saveLocalQuarkAccount(peerDb, peerId, pinVerifier: _quarkPinVerifier);
+      expect(peer.reconcileRemoteReferences({}, allowQuarkLocal: true), 0);
+      expect(peer.entries.single.replica, isNull);
+      expect(peer.exportRemoteReferences(allowQuarkLocal: true), hasLength(1));
+      expect(
+        peer.reconcileRemoteReferences(authorized, allowQuarkLocal: true),
+        1,
+      );
+      final restored = peer.entries.single;
+      expect(restored.document.id, documentId);
+      expect(restored.document.expectedRemoteSize, 4096);
+      expect(restored.document.expectedRemoteRevision, revision);
+      expect(restored.replica?.sourceId, peerId);
+      expect(restored.replica?.locator, locator);
+
+      final changedVersion = LibraryRemoteReference(
+        documentId: documentId.value,
+        provider: 'quark',
+        accountId: _quarkLocalAccount,
+        fileId: exported.fileId,
+        size: 1024,
+        revision: 'mtime:1788659124000',
+      );
+      expect(
+        peer.mergeRemoteReferences([changedVersion], allowQuarkLocal: true),
+        0,
+      );
+      expect(
+        peer.exportRemoteReferences(allowQuarkLocal: true).single.revision,
+        revision,
+      );
+      expect(peer.reconcileRemoteReferences(authorized), 1);
+      expect(peer.entries.single.document.id, documentId);
+      expect(peer.entries.single.replica, isNull);
+      expect(peer.exportRemoteReferences(), isEmpty);
+
+      expect(
+        peer.reconcileRemoteReferences(authorized, allowQuarkLocal: true),
+        1,
+      );
+      final prepared = _local(
+        documentId.value,
+        original: locator.value,
+      ).document;
+      peer.completePreparation(prepared, prepared.pages);
+      peer.updateProgress(
+        DocumentProgress(
+          documentId: documentId,
+          pageId: prepared.pages.last.id,
+          pageIndex: 1,
+          updatedAt: DateTime.utc(2026),
+          completed: false,
+        ),
+      );
+      final moved = SourceLocator('quark:file/moved');
+      expect(
+        peer.relocateQuarkReplica(
+          previous: peer.entries.single.replica!,
+          verified: prepared,
+          destination: SourceStat(
+            locator: moved,
+            kind: SourceEntryKind.file,
+            size: 4096,
+            revision: revision,
+          ),
+          beforeCommit: () {},
+        ),
+        isTrue,
+      );
+      expect(
+        peer.reconcileRemoteReferences(authorized, allowQuarkLocal: true),
+        0,
+      );
+      final repaired = peer.entries.single;
+      expect(repaired.document.id, documentId);
+      expect(
+        repaired.documentPages.map((page) => page.id),
+        prepared.pages.map((page) => page.id),
+      );
+      expect(repaired.progress?.pageId, prepared.pages.last.id);
+      expect(repaired.replica?.locator, moved);
+      expect(
+        SqliteDocumentStore(peerDb).replicasForDocument(documentId),
+        hasLength(1),
+      );
+      expect(
+        peer.exportRemoteReferences(allowQuarkLocal: true).single.locator,
+        locator.value,
+      );
+      expect(peer.exportRemoteRelocations(provider: 'quark'), isEmpty);
+    },
+  );
+
+  test('Verified Quark moves on a local source stay on that source', () {
+    final db = sqlite3.openInMemory();
+    final catalog = SqliteLibraryCatalog(db);
+    addTearDown(catalog.close);
+    final now = DateTime.utc(2026);
+    final original = SourceLocator('quark:file/old');
+    final moved = SourceLocator('quark:file/new');
+    const origin = SourceId('local-quark-origin');
+    const other = SourceId('local-quark-other');
+    for (final (id, suffix) in [(origin, '1'), (other, '2')]) {
+      SqliteSourceAccountStore(db).save(
+        SourceAccount(
+          id: id,
+          provider: 'quark',
+          accountId: 'local:00000000-0000-4000-8000-00000000000$suffix',
+          authProfileId: quarkLocalAuthProfileId,
+          displayName: 'Quark local',
+          credentialRef: 'fixture-quark-$suffix',
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+    }
+    final entry = _local('quark-local', original: original.value);
+    DocumentReplica replica(SourceId source) => DocumentReplica(
+      id: const DocumentReplicaId('quark-local-replica'),
+      documentId: entry.document.id,
+      sourceId: source,
+      locator: original,
+      kind: DocumentReplicaKind.remote,
+    );
+    catalog.add(
+      LibraryEntry(
+        series: entry.series,
+        publication: entry.publication,
+        document: entry.document,
+        replica: replica(origin),
+      ),
+    );
+    bool relocate(
+      SourceId source,
+      void Function() beforeCommit, {
+      Document? verified,
+    }) => catalog.relocateQuarkReplica(
+      previous: replica(source),
+      verified: verified ?? entry.document,
+      destination: SourceStat(
+        locator: moved,
+        kind: SourceEntryKind.file,
+        size: 4096,
+        revision: 'mtime:1788659123000',
+      ),
+      beforeCommit: beforeCommit,
+    );
+    expect(relocate(other, () => fail('wrong source reached commit')), isFalse);
+    expect(
+      relocate(
+        origin,
+        () => fail('different fingerprint reached commit'),
+        verified: _local(
+          'quark-local',
+          original: original.value,
+          fingerprint: _differentFingerprint,
+        ).document,
+      ),
+      isFalse,
+    );
+    expect(
+      () => relocate(origin, () => throw StateError('revoked')),
+      throwsStateError,
+    );
+    expect(catalog.entries.single.replica?.locator, original);
+    expect(relocate(origin, () {}), isTrue);
+    final result = catalog.entries.single.replica;
+    expect(result?.sourceId, origin);
+    expect(result?.locator, moved);
+    expect(catalog.exportRemoteReferences(), isEmpty);
+    expect(catalog.exportRemoteRelocations(provider: 'quark'), isEmpty);
+  });
+
+  test(
+    'Local Quark recovery adds a verified replica without rebinding the book',
+    () {
+      final db = sqlite3.openInMemory();
+      final catalog = SqliteLibraryCatalog(db);
+      addTearDown(catalog.close);
+      final accounts = SqliteSourceAccountStore(db);
+      final replicas = SqliteDocumentStore(db);
+      final notes = SqliteAnnotationStore(db);
+      const origin = SourceId('quark-origin');
+      const target = SourceId('quark-target');
+      const occupied = SourceId('quark-occupied');
+      const disabled = SourceId('quark-disabled');
+      const stable = SourceId('quark-stable');
+      final now = DateTime.utc(2026);
+      final locator = SourceLocator('quark:file/book%2F%E5%8D%B7');
+      for (final id in [origin, target, occupied, disabled, stable]) {
+        accounts.save(
+          SourceAccount(
+            id: id,
+            provider: 'quark',
+            accountId: id == stable
+                ? 'uid-sha256:${'a' * 64}'
+                : 'local:${id.value}',
+            authProfileId: id == stable
+                ? 'quark-web-cookie-v1'
+                : quarkLocalAuthProfileId,
+            displayName: 'Quark',
+            credentialRef: 'fixture-${id.value}',
+            lifecycle: SourceLifecycle.configured,
+            enabled: id != disabled,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+      }
+      expect(
+        catalog.localQuarkRecoverySources(origin),
+        unorderedEquals([target, occupied]),
+      );
+      expect(catalog.localQuarkRecoverySources(stable), isEmpty);
+
+      final original = _local('recover-quark', original: locator.value);
+      final document = original.document;
+      final old = DocumentReplica(
+        id: const DocumentReplicaId('previous-quark-replica'),
+        documentId: document.id,
+        sourceId: origin,
+        locator: locator,
+        kind: DocumentReplicaKind.remote,
+        updatedAt: DateTime.utc(2099),
+      );
+      final pageId = document.pages.last.id;
+      catalog.add(
+        LibraryEntry(
+          series: original.series,
+          publication: original.publication,
+          document: document,
+          replica: old,
+          progress: DocumentProgress(
+            documentId: document.id,
+            pageIndex: 1,
+            pageId: pageId,
+            updatedAt: now,
+          ),
+        ),
+      );
+      notes.save(
+        Annotation(
+          id: 'quark-note',
+          documentId: document.id,
+          pageId: pageId,
+          kind: AnnotationKind.pageNote,
+          body: 'A saved note',
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      final other = _local('occupied-quark', original: locator.value);
+      catalog.add(
+        LibraryEntry(
+          series: other.series,
+          publication: other.publication,
+          document: other.document,
+          replica: DocumentReplica(
+            id: const DocumentReplicaId('occupied-quark-replica'),
+            documentId: other.document.id,
+            sourceId: occupied,
+            locator: locator,
+            kind: DocumentReplicaKind.remote,
+          ),
+        ),
+      );
+
+      bool recover({
+        SourceId source = target,
+        SourceLocator? file,
+        Document? verified,
+        void Function()? beforeCommit,
+      }) => catalog.recoverLocalQuarkReplica(
+        previous: old,
+        verified: verified ?? document,
+        destinationSourceId: source,
+        destination: SourceStat(
+          locator: file ?? locator,
+          kind: SourceEntryKind.file,
+          size: 4096,
+        ),
+        beforeCommit: beforeCommit ?? () => fail('Unexpected recovery write'),
+      );
+      expect(recover(source: origin), isFalse);
+      expect(recover(source: disabled), isFalse);
+      expect(recover(source: stable), isFalse);
+      expect(recover(source: occupied), isFalse);
+      expect(recover(file: SourceLocator('quark:file/other')), isFalse);
+      expect(
+        recover(
+          verified: Document(
+            id: document.id,
+            format: document.format,
+            pageCount: document.pageCount,
+            fingerprint: _differentFingerprint,
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        () => recover(beforeCommit: () => throw StateError('revoked')),
+        throwsStateError,
+      );
+      expect(replicas.replicasForDocument(document.id).single.id, old.id);
+
+      expect(recover(beforeCommit: () {}), isTrue);
+      final result = replicas.replicasForDocument(document.id);
+      expect(result, hasLength(2));
+      expect(result.first.sourceId, target);
+      expect(result.first.locator, locator);
+      expect(result.first.fingerprint, document.fingerprint);
+      expect(result.first.updatedAt.isAfter(old.updatedAt), isTrue);
+      expect(result.last.id, old.id);
+      expect(result.last.sourceId, origin);
+      expect(result.last.updatedAt, old.updatedAt);
+      expect(recover(), isTrue);
+      expect(
+        replicas.replicasForDocument(document.id).map((r) => r.id),
+        result.map((r) => r.id),
+      );
+      db.execute('UPDATE document_replicas SET availability=? WHERE id=?', [
+        DocumentAvailability.missing.name,
+        result.first.id.value,
+      ]);
+      expect(recover(beforeCommit: () {}), isTrue);
+      final restored = replicas.replicasForDocument(document.id).first;
+      expect(restored.id, result.first.id);
+      expect(restored.availability, DocumentAvailability.available);
+      final recovered = catalog.browseDocument(document.id)!;
+      expect(recovered.replica!.id, result.first.id);
+      expect(
+        catalog.pagesForDocument(document.id).map((page) => page.id),
+        document.pages.map((page) => page.id),
+      );
+      expect(recovered.progress?.pageId, pageId);
+      expect(notes.forDocument(document.id).single.pageId, pageId);
+      expect(catalog.exportRemoteReferences(), isEmpty);
+      expect(catalog.exportRemoteRelocations(provider: 'quark'), isEmpty);
+
+      catalog.permanentlyDeleteLibraryDocument(document.id);
+      expect(recover(), isFalse);
+    },
+  );
+
+  test(
+    'Quark pending references require version evidence and exact account',
+    () {
+      final peer = SqliteLibraryCatalog(sqlite3.openInMemory());
+      addTearDown(peer.close);
+      const fid = 'book/巻:% #';
+      final accountA = 'uid-sha256:${'a' * 64}';
+      final accountB = 'uid-sha256:${'b' * 64}';
+      final references = [
+        LibraryRemoteReference(
+          documentId: 'quark-a',
+          provider: 'quark',
+          accountId: accountA,
+          fileId: fid,
+          size: 4096,
+        ),
+        LibraryRemoteReference(
+          documentId: 'quark-b',
+          provider: 'quark',
+          accountId: accountB,
+          fileId: fid,
+          size: 4096,
+          revision: 'mtime:1788659123000',
+        ),
+      ];
+      peer.mergeLibraryEntries(
+        [
+          for (final ref in references)
+            _remote(ref.documentId).entry(
+              Series(id: SeriesId('series-${ref.documentId}'), title: 'Series'),
+            ),
+        ],
+        portableReferences: {
+          for (final ref in references) DocumentId(ref.documentId): [ref],
+        },
+      );
+      expect(peer.entries, hasLength(2));
+      expect(peer.organizationDocumentAliases(), isEmpty);
+      expect(peer.mergeRemoteReferences(references), 2);
+      final authorized = {
+        ('quark', accountA): const SourceId('local-quark-a'),
+        ('quark', accountB): const SourceId('local-quark-b'),
+      };
+      expect(peer.reconcileRemoteReferences(authorized), 1);
+      expect(peer.browseDocument(const DocumentId('quark-a'))?.replica, isNull);
+      final bound = peer.browseDocument(const DocumentId('quark-b'))!;
+      expect(bound.replica?.sourceId, const SourceId('local-quark-b'));
+      expect(bound.replica?.location, references.last.locator);
+      expect(bound.document.expectedRemoteSize, 4096);
+      expect(bound.document.expectedRemoteRevision, 'mtime:1788659123000');
+      expect(peer.reconcileRemoteReferences({}), 1);
+      expect(peer.exportRemoteReferences().map((ref) => ref.fileId), [
+        fid,
+        fid,
+      ]);
+    },
+  );
 }

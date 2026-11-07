@@ -89,3 +89,12 @@ abstract interface class SiblingStorageSource {
     CancellationToken? cancellation,
   });
 }
+
+/// Optional whole-file transfer for an explicit download. A reader must still
+/// use openRandomAccess and may surface a Range failure.
+abstract interface class DownloadStorageSource {
+  Stream<List<int>> openDownload(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  });
+}

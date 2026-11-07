@@ -5,7 +5,8 @@ import 'library_context_menu.dart';
 import 'library_resource_link.dart';
 import 'library_resource_link_menu.dart';
 import 'library_file_locations.dart';
-import 'baidu_file_relocation.dart';
+import 'remote_file_relocation.dart';
+import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'document_edition_editor.dart';
 import 'batch_document_edition_editor.dart';
 import '../discovery/comic_discovery.dart';
@@ -916,8 +917,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                           _catalog is SqliteLibraryCatalog
                                           ? _permanentlyDelete
                                           : null,
-                                      baiduRelocationAction:
-                                          _baiduRelocationAction,
+                                      remoteRelocationAction:
+                                          _remoteRelocationAction,
                                       entries: entries,
                                       listView: _listView,
                                       visibleColumns: _appPreferences
@@ -1256,7 +1257,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onPermanentlyDelete: _catalog is SqliteLibraryCatalog
                   ? _permanentlyDelete
                   : null,
-              baiduRelocationAction: _baiduRelocationAction,
+              remoteRelocationAction: _remoteRelocationAction,
               discovery: widget.sources?.discovery,
               relatedLinks: widget.buildSeriesRelatedLinks?.call(
                 summary.series.id,
@@ -1777,15 +1778,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   bool _shouldShowFileLocations(LibraryEntry entry) =>
       _fileAvailability(entry) != LibraryFileAvailability.readable &&
-      !_canRelocateMissingBaidu(entry);
+      !_canRelocateMissingRemote(entry);
 
   Future<void> _showFileLocations(LibraryEntry entry) async {
+    final catalog = _catalog;
+    final sources = widget.sources;
+    final navigation = _navigation;
+    bool isCurrent() => mounted && navigation == _navigation;
+    final recoveryChoices = catalog is SqliteLibraryCatalog && sources != null
+        ? localQuarkVolumeRecoveryChoices(entry, catalog, sources)
+        : const <BrowseSourceInfo>[];
     final selected = await showLibraryFileLocations(
       context,
       entry,
       availability: _fileAvailability(entry),
+      canRecoverQuark: recoveryChoices.isNotEmpty,
       canSelectFile:
-          _catalog is SqliteLibraryCatalog &&
+          catalog is SqliteLibraryCatalog &&
           widget.documentsDirectory != null &&
           canSyncReadingProgress((
             format: entry.document.format.name,
@@ -1793,13 +1802,28 @@ class _LibraryScreenState extends State<LibraryScreen> {
             pageCount: entry.document.pageCount,
           )),
     );
-    if (selected && mounted) await _importCbz(reattachTo: entry.document.id);
+    if (!mounted || !isCurrent()) return;
+    if (selected == LibraryFileLocationAction.selectLocal) {
+      await _importCbz(reattachTo: entry.document.id);
+    } else if (selected == LibraryFileLocationAction.recoverQuark &&
+        catalog is SqliteLibraryCatalog &&
+        sources != null) {
+      final recovered = await offerLocalQuarkVolumeRecovery(
+        context,
+        entry: entry,
+        catalog: catalog,
+        sources: sources,
+        choices: recoveryChoices,
+        isCurrent: isCurrent,
+      );
+      if (recovered && isCurrent()) _showMessage('已恢复此卷，可以继续阅读。');
+    }
   }
 
-  bool _canRelocateMissingBaidu(LibraryEntry entry) =>
-      canRelocateMissingBaidu(entry, _catalog, widget.sources);
+  bool _canRelocateMissingRemote(LibraryEntry entry) =>
+      canRelocateMissingRemote(entry, _catalog, widget.sources);
 
-  List<DocumentReplica> _baiduRelocationReplicas(LibraryEntry entry) {
+  List<DocumentReplica> _remoteRelocationReplicas(LibraryEntry entry) {
     final catalog = _catalog;
     final sources = widget.sources;
     if (catalog is! SqliteLibraryCatalog || sources == null) return const [];
@@ -1808,23 +1832,40 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
     return [
       for (final replica in replicas ?? [?entry.replica])
-        if (canManuallyRelocateBaidu(entry, catalog, sources, replica: replica))
+        if (canManuallyRelocateRemote(
+          entry,
+          catalog,
+          sources,
+          replica: replica,
+        ))
           replica,
     ];
   }
 
-  VoidCallback? _baiduRelocationAction(LibraryEntry entry) =>
-      _baiduRelocationReplicas(entry).isEmpty
-      ? null
-      : () => unawaited(_relocateBaidu(entry.document.id));
+  RemoteFileRelocationAction? _remoteRelocationAction(LibraryEntry entry) {
+    final replicas = _remoteRelocationReplicas(entry);
+    if (replicas.isEmpty) return null;
+    final registry = widget.sources!.registry;
+    final providers = {
+      for (final replica in replicas)
+        registry.require(replica.sourceId) is QuarkStorageSource
+            ? '夸克网盘'
+            : '百度网盘',
+    };
+    final label = providers.length == 1 ? providers.single : '网盘';
+    return (
+      label: '更换$label来源…',
+      run: () => unawaited(_relocateRemote(entry.document.id)),
+    );
+  }
 
-  Future<void> _relocateBaidu(DocumentId id) async {
+  Future<void> _relocateRemote(DocumentId id) async {
     final catalog = _catalog;
     final sources = widget.sources;
     if (catalog is! SqliteLibraryCatalog || sources == null) return;
     final entry = catalog.browseDocument(id);
     if (entry == null) return;
-    final replicas = _baiduRelocationReplicas(entry);
+    final replicas = _remoteRelocationReplicas(entry);
     if (replicas.isEmpty) return;
     final navigation = _navigation;
     bool isCurrent() => mounted && navigation == _navigation;
@@ -1833,7 +1874,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         : await showDialog<DocumentReplica>(
             context: context,
             builder: (context) => CNDialog(
-              title: const Text('选择要更换的百度网盘来源'),
+              title: const Text('选择要更换的网盘来源'),
               content: SizedBox(
                 width: 420,
                 height: (replicas.length * 72.0).clamp(0.0, 320.0),
@@ -1849,7 +1890,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   )
                                   .firstOrNull
                                   ?.name ??
-                              '百度网盘',
+                              '网盘来源',
                         ),
                         subtitle: Text(replica.location),
                         onTap: () => Navigator.pop(context, replica),
@@ -1866,7 +1907,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
           );
     if (replica == null || !mounted || navigation != _navigation) return;
-    final changed = await chooseBaiduFileRelocation(
+    final changed = await chooseRemoteFileRelocation(
       context,
       entry: entry,
       catalog: catalog,
@@ -1874,7 +1915,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       replica: replica,
       isCurrent: isCurrent,
     );
-    if (changed && isCurrent()) _showMessage('已更换百度网盘来源。');
+    if (changed && isCurrent()) _showMessage('已更换网盘来源。');
   }
 
   Future<void> _openEntry(
@@ -1890,6 +1931,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     final navigation = ++_navigation;
     Future<bool> Function()? closeForSource;
+    final preparations = widget.preparations;
     await ReaderLauncher(
       preferences: _readerPreferences,
       catalog: _catalog,
@@ -1897,6 +1939,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
       attachments: _noteAttachments,
       openDocument: widget.openDocument,
       openVolumeDocument: widget.openVolumeDocument,
+      openMobiByPage: preparations?.openPreview == null
+          ? null
+          : (id, {cancellation}) => preparations!.open(
+              id,
+              cancellation: cancellation,
+              readMobiByPage: true,
+            ),
     ).open(
       context,
       entry.document.id,
@@ -1909,16 +1958,54 @@ class _LibraryScreenState extends State<LibraryScreen> {
         final catalog = _catalog;
         final sources = widget.sources;
         if (catalog is! SqliteLibraryCatalog || sources == null) return null;
+        if (error is SourceException &&
+            error.kind == SourceErrorKind.unauthorized) {
+          final choices = localQuarkVolumeRecoveryChoices(
+            entry,
+            catalog,
+            sources,
+            afterUnauthorized: true,
+          );
+          if (choices.isNotEmpty) {
+            return offerLocalQuarkVolumeRecovery(
+              context,
+              entry: entry,
+              catalog: catalog,
+              sources: sources,
+              choices: choices,
+              isCurrent: () => mounted && navigation == _navigation,
+            );
+          }
+        }
         final store = sources.discovery?.store;
         final replica = entry.replica;
-        return offerBaiduFileRelocation(
+        final runtime =
+            replica != null && sources.registry.contains(replica.sourceId)
+            ? sources.registry.require(replica.sourceId)
+            : null;
+        return offerRemoteFileRelocation(
           context,
           entry: entry,
           catalog: catalog,
           sources: sources,
           error: error,
           isCurrent: () => mounted && navigation == _navigation,
-          indexedCandidates: store == null || replica == null
+          indexedCandidates: replica == null
+              ? null
+              : runtime is QuarkStorageSource
+              ? () => [
+                  ...?store?.quarkRelocationCandidates(
+                    replica.sourceId,
+                    replica.locator,
+                    entry.document,
+                  ),
+                  for (final file in runtime.knownFiles)
+                    if (file.size == entry.document.expectedRemoteSize ||
+                        ImportTitle.fileStem(file.name).toLowerCase() ==
+                            (entry.document.title ?? '').toLowerCase())
+                      file,
+                ]
+              : store == null
               ? null
               : () => store.baiduRelocationCandidates(
                   replica.sourceId,
@@ -2901,7 +2988,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     this.onRemoveLocal,
     this.onRemoveDownload,
     this.onPermanentlyDelete,
-    this.baiduRelocationAction,
+    this.remoteRelocationAction,
   });
 
   final bool wantToRead;
@@ -2931,7 +3018,8 @@ class _SeriesDetailScreen extends StatelessWidget {
   final Set<DocumentId> imported, downloaded;
   final ValueChanged<LibraryEntry>? onRemoveLocal, onRemoveDownload;
   final ValueChanged<LibraryEntry>? onPermanentlyDelete;
-  final VoidCallback? Function(LibraryEntry)? baiduRelocationAction;
+  final RemoteFileRelocationAction? Function(LibraryEntry)?
+  remoteRelocationAction;
 
   @override
   Widget build(BuildContext context) {
@@ -3287,7 +3375,7 @@ class _SeriesDetailScreen extends StatelessWidget {
           onPermanentlyDelete: onPermanentlyDelete == null
               ? null
               : () => onPermanentlyDelete!(entry),
-          baiduRelocationAction: baiduRelocationAction,
+          remoteRelocationAction: remoteRelocationAction,
         ),
       ],
     );
@@ -3600,7 +3688,7 @@ class _SeriesVolumeRow extends StatelessWidget {
     this.onRemoveLocal,
     this.onRemoveDownload,
     this.onPermanentlyDelete,
-    this.baiduRelocationAction,
+    this.remoteRelocationAction,
   });
 
   final LibraryEntry entry;
@@ -3619,7 +3707,8 @@ class _SeriesVolumeRow extends StatelessWidget {
   final bool imported;
   final VoidCallback? onRemoveLocal, onRemoveDownload;
   final VoidCallback? onPermanentlyDelete;
-  final VoidCallback? Function(LibraryEntry)? baiduRelocationAction;
+  final RemoteFileRelocationAction? Function(LibraryEntry)?
+  remoteRelocationAction;
 
   @override
   Widget build(BuildContext context) {
@@ -3893,8 +3982,8 @@ class _SeriesVolumeRow extends StatelessWidget {
         );
       case 'volumeChapters':
         onShowChapters?.call();
-      case 'relocateBaidu':
-        baiduRelocationAction?.call(entry)?.call();
+      case 'relocateRemote':
+        remoteRelocationAction?.call(entry)?.run();
       case copyResourceUri:
       case copyResourceMarkdown:
         copyDocumentResourceLink(
@@ -3927,8 +4016,8 @@ class _SeriesVolumeRow extends StatelessWidget {
         ('series', '更改所属系列', CupertinoIcons.square_stack_3d_up),
         if (canShowBookMetadata(entry))
           ('bookMetadata', '查看书目信息…', CupertinoIcons.info_circle),
-        if (baiduRelocationAction?.call(entry) != null)
-          ('relocateBaidu', '更换百度网盘来源…', CupertinoIcons.link),
+        if (remoteRelocationAction?.call(entry) case final relocation?)
+          ('relocateRemote', relocation.label, CupertinoIcons.link),
       ])
         PopupMenuItem(
           value: item.$1,

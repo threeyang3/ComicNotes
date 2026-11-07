@@ -16,6 +16,7 @@ class RemotePreparationController extends ChangeNotifier {
     required this.importer,
     required this.openRaw,
     this.openRawCancellable,
+    this.openPreview,
     this.covers,
   }) {
     _subscription = registry.changes.listen((_) => schedule());
@@ -30,6 +31,12 @@ class RemotePreparationController extends ChangeNotifier {
     CancellationToken? cancellation,
   })?
   openRawCancellable;
+  final Future<ComicDocument?> Function(
+    DocumentId, {
+    CancellationToken? cancellation,
+    required bool readMobiByPage,
+  })?
+  openPreview;
   final CoverCache? covers;
   late final StreamSubscription<void> _subscription;
   final Map<DocumentId, ({DocumentReplicaId source, Future<void> done})>
@@ -207,6 +214,7 @@ class RemotePreparationController extends ChangeNotifier {
   Future<ComicDocument> open(
     DocumentId id, {
     CancellationToken? cancellation,
+    bool readMobiByPage = false,
   }) async {
     cancellation?.throwIfCancelled();
     _foreground++;
@@ -221,12 +229,19 @@ class RemotePreparationController extends ChangeNotifier {
 
     ComicDocument? document;
     try {
-      await _prepare(id, cancellation: cancellation);
-      cancellation?.throwIfCancelled();
-      final cancellable = openRawCancellable;
-      document = cancellation != null && cancellable != null
-          ? await cancellable(id, cancellation: cancellation)
-          : await openRaw(id);
+      document = await openPreview?.call(
+        id,
+        cancellation: cancellation,
+        readMobiByPage: readMobiByPage,
+      );
+      if (document == null) {
+        await _prepare(id, cancellation: cancellation);
+        cancellation?.throwIfCancelled();
+        final cancellable = openRawCancellable;
+        document = cancellation != null && cancellable != null
+            ? await cancellable(id, cancellation: cancellation)
+            : await openRaw(id);
+      }
       cancellation?.throwIfCancelled();
       return LeasedDocument(document, release);
     } catch (_) {

@@ -16,7 +16,9 @@ class ReadingProgressSyncController extends ChangeNotifier {
     required this.catalog,
     ReadingProgressSyncTransport? transport,
     this.onLibraryMerged,
-  }) : _transport = transport ?? const MacReadingProgressSyncTransport() {
+    bool enabled = true,
+  }) : _transport = transport ?? const MacReadingProgressSyncTransport(),
+       _enabled = enabled {
     if (supported) {
       catalog.onLocalProgressChanged = _scheduleSync;
       catalog.onLocalLibraryChanged = _libraryChanged;
@@ -25,12 +27,13 @@ class ReadingProgressSyncController extends ChangeNotifier {
 
   final SqliteLibraryCatalog catalog;
   final ReadingProgressSyncTransport _transport;
+  final bool _enabled;
   final VoidCallback? onLibraryMerged;
   Timer? _poll, _outbound;
   bool _pollingPaused = false;
   bool _disposed = false;
 
-  bool get supported => _transport.supported;
+  bool get supported => _enabled && _transport.supported;
   String? folderName;
   String? error;
   DateTime? lastSyncedAt;

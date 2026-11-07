@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart';
 import 'library_sync_codec.dart';
 import 'notes_sync_data.dart';
 import 'organization_cover_assets.dart';
+import 'quark_source_sync_configs.dart';
 import 'reading_progress_sync.dart';
 import 'source_sync_configs.dart';
 
@@ -38,6 +39,8 @@ class NutstoreSyncController extends ChangeNotifier {
     required this.accounts,
     required this.registry,
     this.onLibraryMerged,
+    this.onAccountsMerged,
+    this.quarkAccountSyncEnabled = false,
   }) {
     notes.store.onChanged = schedule;
     _chapterChanges = catalog.chapterDirectoryChanges.listen((_) => schedule());
@@ -114,7 +117,22 @@ class NutstoreSyncController extends ChangeNotifier {
   int reconcileRemoteReferences() {
     final connected = <(String, String), List<SourceId>>{};
     for (final account in accounts.all()) {
-      if (account.provider != 'baidu' && account.provider != 'onedrive') {
+      final localQuark = account.authProfileId == quarkLocalAuthProfileId;
+      final allowLocal =
+          quarkAccountSyncEnabled &&
+          localQuark &&
+          account.provider == 'quark' &&
+          account.enabled &&
+          account.lifecycle == SourceLifecycle.configured &&
+          isPortableQuarkPinVerifier(account.quarkPinVerifier);
+      if ((!_v2RemoteProvider(account.provider) &&
+              account.provider != 'quark') ||
+          (localQuark && !allowLocal) ||
+          !LibraryRemoteReference.hasPortableAccount(
+            account.provider,
+            account.accountId,
+            allowQuarkLocal: allowLocal,
+          )) {
         continue;
       }
       if (!registry.contains(account.id)) continue;
@@ -125,7 +143,7 @@ class NutstoreSyncController extends ChangeNotifier {
     return catalog.reconcileRemoteReferences({
       for (final entry in connected.entries)
         if (entry.value.length == 1) entry.key: entry.value.single,
-    });
+    }, allowQuarkLocal: quarkAccountSyncEnabled);
   }
 
   final NotesSyncData notes;
@@ -133,6 +151,8 @@ class NutstoreSyncController extends ChangeNotifier {
   final SourceAccountStore accounts;
   final SourceRegistry registry;
   final VoidCallback? onLibraryMerged;
+  final VoidCallback? onAccountsMerged;
+  final bool quarkAccountSyncEnabled;
   late final StreamSubscription<void> _changes;
   late final StreamSubscription<void> _chapterChanges;
   Timer? _outbound, _poll;
@@ -347,16 +367,43 @@ class NutstoreSyncController extends ChangeNotifier {
     CancellationToken token,
   ) async {
     final names = await store.listSyncManifests(cancellation: token);
-    final snapshots = <_NutstoreSnapshot>[];
+    final snapshotsByName = <String, _NutstoreSnapshot>{};
     String? ownText;
     // Validate the complete input before applying any record or publishing.
     for (final name in {...names.library, ownName}) {
       final bytes = await store.readManifest(name, cancellation: token);
       if (bytes == null) continue;
       final text = utf8.decode(bytes);
-      snapshots.add(_NutstoreSnapshot.decode(text));
+      snapshotsByName[name] = _NutstoreSnapshot.decode(text);
       if (name == ownName) ownText = text;
     }
+    final snapshots = snapshotsByName.values;
+    final quarkName = 'manjian-quark-$device.json';
+    final quark = await _readQuarkReferences(
+      store,
+      names.quark,
+      quarkName,
+      snapshotsByName,
+      token,
+    );
+    final quarkLocalName = 'manjian-quark-local-$device.json';
+    final quarkLocal = quarkAccountSyncEnabled
+        ? await _readQuarkReferences(
+            store,
+            names.quarkLocal,
+            quarkLocalName,
+            snapshotsByName,
+            token,
+            local: true,
+          )
+        : const _QuarkReferenceExchange();
+    Iterable<LibraryRemoteReference> referencesFor(
+      _NutstoreSnapshot snapshot,
+    ) => [
+      ...snapshot.remoteReferences,
+      ...?quark.incoming[snapshot]?.references,
+      ...?quarkLocal.incoming[snapshot]?.references,
+    ];
     final relocationName = 'manjian-relocations-$device.json';
     final relocations = await _readRemoteRelocations(
       store,
@@ -404,7 +451,7 @@ class NutstoreSyncController extends ChangeNotifier {
     ];
     final remoteReferences = <DocumentId, List<LibraryRemoteReference>>{};
     for (final snapshot in snapshots) {
-      for (final reference in snapshot.remoteReferences) {
+      for (final reference in referencesFor(snapshot)) {
         remoteReferences
             .putIfAbsent(DocumentId(reference.documentId), () => [])
             .add(reference);
@@ -455,13 +502,21 @@ class NutstoreSyncController extends ChangeNotifier {
       );
       // Apply verified source moves first. An old V2 snapshot can still list
       // the retired source as a normal reference.
-      final relocated = catalog.mergeRemoteRelocations(relocations.incoming);
+      final relocated = catalog.mergeRemoteRelocations([
+        ...relocations.incoming,
+        for (final snapshot in snapshots)
+          for (final relocation
+              in quark.incoming[snapshot]?.relocations ??
+                  const <LibraryRemoteRelocation>[])
+            if (!exclusions[snapshot]!.contains(relocation.documentId.value))
+              relocation,
+      ]);
       final references = catalog.mergeRemoteReferences([
         for (final snapshot in snapshots)
-          for (final reference in snapshot.remoteReferences)
+          for (final reference in referencesFor(snapshot))
             if (!exclusions[snapshot]!.contains(reference.documentId))
               reference,
-      ]);
+      ], allowQuarkLocal: quarkAccountSyncEnabled);
       final bindings = reconcileRemoteReferences();
       final progress = catalog.mergeReadingProgress(incomingProgress);
       final outgoing = catalog.organization.capture(
@@ -491,7 +546,9 @@ class NutstoreSyncController extends ChangeNotifier {
             bindings,
         progress: progress,
         outgoing: outgoing,
-        remoteReferences: catalog.exportRemoteReferences(),
+        remoteReferences: catalog.exportRemoteReferences(
+          allowQuarkLocal: quarkAccountSyncEnabled,
+        ),
       );
     }, notify: false);
     if (result.library + result.progress + configChanges + restoredCovers > 0) {
@@ -499,6 +556,7 @@ class NutstoreSyncController extends ChangeNotifier {
       catalog.organizationDidMerge();
     }
     if (result.library > 0) onLibraryMerged?.call();
+    if (configChanges > 0) onAccountsMerged?.call();
     for (final digest in result.outgoing.coverDigests.toSet()) {
       final bytes = _covers.read(digest);
       if (bytes == null) continue;
@@ -520,6 +578,7 @@ class NutstoreSyncController extends ChangeNotifier {
       'version': 2,
       'organization': result.outgoing.toJson(),
       'remoteReferences': result.remoteReferences
+          .where((link) => _v2RemoteProvider(link.provider))
           .map((link) => link.toJson())
           .toList(),
       'notes': outgoingNotes.toJson(),
@@ -545,6 +604,68 @@ class NutstoreSyncController extends ChangeNotifier {
             missingCovers >
         0) {
       message = '部分笔记图片或封面暂不可用，稍后会再次检查。';
+    }
+    var quarkSyncComplete = false;
+    try {
+      await _publishQuarkReferences(
+        store,
+        quarkName,
+        (
+          references: result.remoteReferences
+              .where((link) => link.provider == 'quark' && !link.isQuarkLocal)
+              .toList(),
+          relocations: catalog.exportRemoteRelocations(provider: 'quark'),
+        ),
+        quark,
+        token,
+      );
+      quarkSyncComplete = !quark.incomplete;
+    } catch (_) {
+      token.throwIfCancelled();
+    }
+    if (!quarkSyncComplete) {
+      const warning = '部分夸克网盘来源未能同步。可稍后点「立即同步」重试。';
+      message = message == null ? warning : '$message\n$warning';
+    }
+    if (quarkAccountSyncEnabled) {
+      var accountSyncComplete = false;
+      try {
+        accountSyncComplete = await _exchangeQuarkAccountConfigs(
+          store,
+          names.quarkAccounts,
+          'manjian-quark-accounts-$device.json',
+          token,
+        );
+      } catch (_) {
+        token.throwIfCancelled();
+      }
+      if (!accountSyncComplete) {
+        const warning = '部分夸克账号配置未能同步。可稍后点「立即同步」重试。';
+        message = message == null ? warning : '$message\n$warning';
+      }
+      var localSyncComplete = false;
+      try {
+        await _publishQuarkReferences(
+          store,
+          quarkLocalName,
+          (
+            references: result.remoteReferences
+                .where((link) => link.isQuarkLocal)
+                .toList(),
+            relocations: const <LibraryRemoteRelocation>[],
+          ),
+          quarkLocal,
+          token,
+          local: true,
+        );
+        localSyncComplete = !quarkLocal.incomplete;
+      } catch (_) {
+        token.throwIfCancelled();
+      }
+      if (!localSyncComplete) {
+        const warning = '部分通过连接密码绑定的夸克卷册未能同步。可稍后点「立即同步」重试。';
+        message = message == null ? warning : '$message\n$warning';
+      }
     }
     var relocationSyncComplete = false;
     try {
@@ -577,6 +698,178 @@ class NutstoreSyncController extends ChangeNotifier {
       const warning = '部分章节目录未能同步，已保留原有目录。可稍后点「立即同步」重试。';
       message = message == null ? warning : '$message\n$warning';
     }
+  }
+
+  Future<bool> _exchangeQuarkAccountConfigs(
+    WebDavSyncStorage store,
+    List<String> names,
+    String ownName,
+    CancellationToken token,
+  ) async {
+    if (names.isEmpty && exportQuarkSourceSyncConfigs(accounts).isEmpty) {
+      return true;
+    }
+
+    final incoming = <List<Object?>>[];
+    String? ownText;
+    var canPublish = true;
+    var complete = true;
+    for (final name in {...names, ownName}) {
+      try {
+        final bytes = await store.readQuarkAccountManifest(
+          name,
+          cancellation: token,
+        );
+        if (bytes == null) {
+          if (names.contains(name)) {
+            complete = false;
+            if (name == ownName) canPublish = false;
+          }
+          continue;
+        }
+        final text = utf8.decode(bytes);
+        final payload = jsonDecode(text);
+        if (payload
+            case final Map<String, Object?> object &&
+                {'version': 1, 'accounts': final List<Object?> rows}
+            when object.length == 2) {
+          validateQuarkSourceSyncConfigs(rows);
+          incoming.add(rows);
+          if (name == ownName) ownText = text;
+        } else {
+          throw const FormatException('Invalid Quark account manifest');
+        }
+      } on FormatException {
+        complete = false;
+        if (name == ownName) canPublish = false;
+      } on SourceException {
+        token.throwIfCancelled();
+        complete = false;
+        if (name == ownName) canPublish = false;
+      }
+    }
+
+    token.throwIfCancelled();
+    var merged = 0;
+    for (final rows in incoming) {
+      merged += mergeQuarkSourceSyncConfigs(accounts, rows);
+    }
+    if (merged > 0) onAccountsMerged?.call();
+    final outgoing = exportQuarkSourceSyncConfigs(accounts);
+    if (!canPublish || (outgoing.isEmpty && ownText == null)) return complete;
+    final text = jsonEncode({'version': 1, 'accounts': outgoing});
+    if (text != ownText) {
+      validateQuarkSourceSyncConfigs(outgoing);
+      await store.writeQuarkAccountManifest(
+        ownName,
+        utf8.encode(text),
+        replaceExisting: ownText != null,
+        cancellation: token,
+      );
+    }
+    return complete;
+  }
+
+  Future<_QuarkReferenceExchange> _readQuarkReferences(
+    WebDavSyncStorage store,
+    List<String> names,
+    String ownName,
+    Map<String, _NutstoreSnapshot> snapshots,
+    CancellationToken token, {
+    bool local = false,
+  }) async {
+    if (names.isEmpty && !catalog.hasRemoteReferences('quark')) {
+      return const _QuarkReferenceExchange();
+    }
+    final incoming = <_NutstoreSnapshot, _QuarkSnapshot>{};
+    String? ownText;
+    var canPublish = true;
+    var incomplete = false;
+    for (final name in {...names, ownName}) {
+      try {
+        final bytes = await store.readQuarkManifest(
+          name,
+          local: local,
+          cancellation: token,
+        );
+        if (bytes == null) {
+          if (names.contains(name)) {
+            incomplete = true;
+            if (name == ownName) canPublish = false;
+          }
+          continue;
+        }
+        final text = utf8.decode(bytes);
+        final snapshot = _decodeQuarkReferenceManifest(text, local: local);
+        if (name == ownName) ownText = text;
+        // The sidecar can lag its device's V2 snapshot after a deletion or
+        // interrupted sync. Only use references for that snapshot's books.
+        final prefix = local ? 'manjian-quark-local-' : 'manjian-quark-';
+        final owner = snapshots[name.replaceFirst(prefix, 'manjian-progress-')];
+        if (owner == null) continue;
+        final documents = {
+          for (final entry in owner.library) entry.document.id.value,
+        };
+        incoming[owner] = (
+          references: [
+            for (final link in snapshot.references)
+              if (documents.contains(link.documentId)) link,
+          ],
+          relocations: [
+            for (final relocation in snapshot.relocations)
+              if (documents.contains(relocation.documentId.value)) relocation,
+          ],
+        );
+      } on FormatException {
+        incomplete = true;
+        if (name == ownName) canPublish = false;
+      } on SourceException {
+        token.throwIfCancelled();
+        incomplete = true;
+        if (name == ownName) canPublish = false;
+      }
+    }
+    return _QuarkReferenceExchange(
+      incoming: incoming,
+      ownText: ownText,
+      canPublish: canPublish,
+      incomplete: incomplete,
+    );
+  }
+
+  Future<void> _publishQuarkReferences(
+    WebDavSyncStorage store,
+    String ownName,
+    _QuarkSnapshot snapshot,
+    _QuarkReferenceExchange exchange,
+    CancellationToken token, {
+    bool local = false,
+  }) async {
+    if (!exchange.canPublish ||
+        (snapshot.references.isEmpty &&
+            snapshot.relocations.isEmpty &&
+            exchange.ownText == null)) {
+      return;
+    }
+    final text = jsonEncode({
+      'version': 1,
+      'remoteReferences': snapshot.references
+          .map((link) => link.toJson())
+          .toList(),
+      if (!local)
+        'relocations': snapshot.relocations
+            .map((relocation) => relocation.toJson())
+            .toList(),
+    });
+    if (text == exchange.ownText) return;
+    _decodeQuarkReferenceManifest(text, local: local);
+    await store.writeQuarkManifest(
+      ownName,
+      utf8.encode(text),
+      local: local,
+      replaceExisting: exchange.ownText != null,
+      cancellation: token,
+    );
   }
 
   Future<_RelocationExchange> _readRemoteRelocations(
@@ -728,6 +1021,59 @@ class NutstoreSyncController extends ChangeNotifier {
   }
 }
 
+bool _v2RemoteProvider(String provider) =>
+    provider == 'baidu' || provider == 'onedrive';
+
+typedef _QuarkSnapshot = ({
+  List<LibraryRemoteReference> references,
+  List<LibraryRemoteRelocation> relocations,
+});
+
+class _QuarkReferenceExchange {
+  const _QuarkReferenceExchange({
+    this.incoming = const {},
+    this.ownText,
+    this.canPublish = true,
+    this.incomplete = false,
+  });
+
+  final Map<_NutstoreSnapshot, _QuarkSnapshot> incoming;
+  final String? ownText;
+  final bool canPublish, incomplete;
+}
+
+_QuarkSnapshot _decodeQuarkReferenceManifest(
+  String text, {
+  bool local = false,
+}) {
+  final payload = jsonDecode(text);
+  if (payload
+      case final Map<String, Object?> object &&
+          {'version': 1, 'remoteReferences': final List<Object?> references}
+      when object.length == (local ? 2 : 3)) {
+    final relocations = local ? const <Object?>[] : object['relocations'];
+    if (relocations is! List<Object?>) {
+      throw const FormatException('Invalid Quark remote reference manifest');
+    }
+    final links = [
+      for (final row in references)
+        LibraryRemoteReference.fromJson(row, allowQuarkLocal: local),
+    ];
+    final moves = [
+      for (final row in relocations)
+        LibraryRemoteRelocation.fromJson(row, provider: 'quark'),
+    ];
+    if (links.every(
+          (link) => link.provider == 'quark' && link.isQuarkLocal == local,
+        ) &&
+        links.map((link) => link.boundId).toSet().length == links.length &&
+        moves.map((move) => move.id).toSet().length == moves.length) {
+      return (references: links, relocations: moves);
+    }
+  }
+  throw const FormatException('Invalid Quark remote reference manifest');
+}
+
 class _RelocationExchange {
   const _RelocationExchange({
     this.incoming = const [],
@@ -818,6 +1164,11 @@ class _NutstoreSnapshot {
       final ids = library.library
           .map((entry) => entry.document.id.value)
           .toSet();
+      if (references.any(
+        (reference) => !_v2RemoteProvider(reference.provider),
+      )) {
+        throw const FormatException('Unknown V2 remote reference provider');
+      }
       if (references.any((reference) => !ids.contains(reference.documentId))) {
         throw const FormatException(
           'Remote reference without a library document',

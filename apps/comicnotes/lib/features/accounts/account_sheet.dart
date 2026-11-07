@@ -11,11 +11,16 @@ enum _AccountProvider {
   nutstore('nutstore', '坚果云'),
   oneDrive('onedrive', 'OneDrive'),
   webDav('webdav', 'WebDAV'),
+  quark('quark', '夸克网盘（实验性）'),
   p115('115', '115网盘');
 
   const _AccountProvider(this.id, this.label);
   final String id, label;
   CloudSourceKind? get cloudKind => CloudSourceKind.of(id);
+  bool available(CloudAccounts? cloud) {
+    final kind = cloudKind;
+    return kind == null || (kind.available && cloud != null);
+  }
 }
 
 const _p115Status = '接入准备中';
@@ -103,7 +108,7 @@ class _AccountSheetState extends State<AccountSheet> {
                 decoration: const InputDecoration(labelText: '网盘'),
                 items: [
                   for (final provider in _AccountProvider.values.where(
-                    (p) => p.cloudKind == null || widget.cloud != null,
+                    (p) => p.available(widget.cloud),
                   ))
                     DropdownMenuItem(
                       value: provider,
@@ -419,7 +424,7 @@ Future<void> showAccountPanel(
       'enabled': cloud?.busy != true,
       'options': [
         for (final item in _AccountProvider.values.where(
-          (p) => p.cloudKind == null || cloud != null,
+          (p) => p.available(cloud),
         ))
           {'value': item.id, 'label': item.label},
       ],
@@ -536,7 +541,7 @@ Future<void> showAccountPanel(
           final selected = _AccountProvider.values.firstWhere(
             (p) => p.id == value,
           );
-          if (selected == provider) return;
+          if (selected == provider || !selected.available(cloud)) return;
           if (model.authorizing) model.cancel();
           provider = selected;
           final kind = selected.cloudKind;
@@ -557,6 +562,8 @@ Future<void> showAccountPanel(
             } else {
               cloud.clearStatus();
             }
+          } else if (id == 'cloud:quarkCookie') {
+            form.toggleQuarkCookie();
           } else if (id == 'cloud:browser') {
             await cloud!.openBrowser();
           } else if (id == 'cloud:copy' && cloud!.challenge != null) {

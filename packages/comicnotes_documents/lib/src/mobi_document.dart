@@ -56,14 +56,41 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
     required DocumentId id,
     List<DocumentPage> pageMap = const [],
     String? expectedFingerprint,
+  }) => _open(
+    source,
+    id: id,
+    pageMap: pageMap,
+    expectedFingerprint: expectedFingerprint,
+  );
+
+  /// Indexes a supported image MOBI and fetches image records on demand.
+  ///
+  /// Its index fingerprint is only for a transient reading session. Use
+  /// [openSource] for the full-file fingerprint required by library entries.
+  static Future<MobiComicDocument> openSparseSource(
+    RandomAccessDataSource source, {
+    required DocumentId id,
+    CancellationToken? cancellation,
+  }) => _open(source, id: id, sparse: true, cancellation: cancellation);
+
+  static Future<MobiComicDocument> _open(
+    RandomAccessDataSource source, {
+    required DocumentId id,
+    List<DocumentPage> pageMap = const [],
+    String? expectedFingerprint,
+    bool sparse = false,
+    CancellationToken? cancellation,
   }) async {
     try {
+      cancellation?.throwIfCancelled();
       final length = await source.length();
-      final header = await _read(source, 0, 78);
+      Future<Uint8List> read(int offset, int count) =>
+          _read(source, offset, count, cancellation: cancellation);
+      final header = await read(0, 78);
       if (ascii.decode(header.sublist(60, 68)) != 'BOOKMOBI') throw _invalid();
       final count = _u16(header, 76);
       if (count < 2 || 78 + count * 8 > length) throw _invalid();
-      final table = await _read(source, 78, count * 8);
+      final table = await read(78, count * 8);
       final offsets = [
         for (var i = 0; i < count; i++) _u32(table, i * 8),
         length,
@@ -74,7 +101,7 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
       }
       Future<Uint8List> record(int i) {
         if (i < 0 || i >= count) throw _invalid();
-        return _read(source, offsets[i], offsets[i + 1] - offsets[i]);
+        return read(offsets[i], offsets[i + 1] - offsets[i]);
       }
 
       final first = await record(0);
@@ -156,8 +183,21 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
           position += size;
         }
       }
-      final fingerprint =
-          'mobi-sha256:${await sha256.bind(_chunks(source, length)).first}';
+      final String fingerprint;
+      if (sparse) {
+        final index = Stream<List<int>>.fromIterable([
+          utf8.encode('$length:'),
+          header,
+          table,
+          first,
+          bytes,
+        ]);
+        fingerprint = 'mobi-index-v1:${await sha256.bind(index).first}';
+      } else {
+        fingerprint =
+            'mobi-sha256:${await sha256.bind(_chunks(source, length)).first}';
+      }
+      cancellation?.throwIfCancelled();
       if (expectedFingerprint != null && expectedFingerprint != fingerprint)
         throw const ComicDocumentException('MOBI 内容已改变，请重新导入以保留原笔记的位置。');
       final book = MobiComicDocument._(
@@ -242,10 +282,11 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
   static Future<Uint8List> _read(
     RandomAccessDataSource s,
     int offset,
-    int length,
-  ) async {
+    int length, {
+    CancellationToken? cancellation,
+  }) async {
     if (length < 0 || length > 256 * 1024 * 1024) throw _invalid();
-    final bytes = await s.readExact(offset, length);
+    final bytes = await s.readExact(offset, length, cancellation: cancellation);
     if (bytes.length != length) throw _invalid();
     return bytes;
   }

@@ -91,8 +91,16 @@ void main() {
       const parent = '/dav/漫画/';
       const directory = '${parent}Manjian Sync/';
       const imageDirectory = '${directory}images/';
-      const manifest =
-          'manjian-progress-aabbccdd-1234-4321-aabb-112233445566.json';
+      const device = 'aabbccdd-1234-4321-aabb-112233445566';
+      const manifest = 'manjian-progress-$device.json';
+      const quark = 'manjian-quark-$device.json';
+      const quarkLocal = 'manjian-quark-local-$device.json';
+      const quarkAccounts = 'manjian-quark-accounts-$device.json';
+      const invalidLocal = 'manjian-quark-local-not-a-device.json';
+      const writableManifests = {
+        '$directory$manifest',
+        '$directory$quarkLocal',
+      };
       final directories = {parent};
       final files = <String, List<int>>{};
       final staged = <String>[];
@@ -129,7 +137,7 @@ void main() {
                 ? HttpStatus.created
                 : HttpStatus.methodNotAllowed;
           case 'PUT':
-            if (path == '$directory$manifest') {
+            if (writableManifests.contains(path)) {
               expect(files, contains(path));
               expect(request.headers.contentType?.mimeType, 'application/json');
               updatedInPlace.add(path);
@@ -162,7 +170,7 @@ void main() {
               response.statusCode = HttpStatus.preconditionFailed;
             } else {
               expect(overwrite, 'T');
-              expect(target, '$directory$manifest');
+              expect(writableManifests, contains(target));
               response.statusCode = files.containsKey(target)
                   ? HttpStatus.conflict
                   : HttpStatus.created;
@@ -223,6 +231,35 @@ void main() {
         sync.readImage(digest),
         _failsWith(SourceErrorKind.integrity),
       );
+
+      files['$directory$quark'] = [4];
+      files['$directory$quarkAccounts'] = [5];
+      files['$directory$invalidLocal'] = [6];
+      expect(await sync.readQuarkManifest(quarkLocal, local: true), isNull);
+      await sync.writeQuarkManifest(quarkLocal, bytes, local: true);
+      await sync.writeQuarkManifest(
+        quarkLocal,
+        updated,
+        local: true,
+        replaceExisting: true,
+      );
+      final names = await sync.listSyncManifests();
+      expect(names.library, [manifest]);
+      expect(names.quark, [quark]);
+      expect(names.quarkLocal, [quarkLocal]);
+      expect(names.quarkAccounts, [quarkAccounts]);
+      expect(await sync.readQuarkManifest(quarkLocal, local: true), updated);
+      expect(await sync.readQuarkManifest(quark), [4]);
+      expect(await sync.readQuarkAccountManifest(quarkAccounts), [5]);
+      expect(() => sync.readQuarkManifest(quarkLocal), throwsArgumentError);
+      for (final name in [quark, quarkAccounts, invalidLocal]) {
+        expect(
+          () => sync.writeQuarkManifest(name, updated, local: true),
+          throwsArgumentError,
+        );
+      }
+      expect(updatedInPlace.last, '$directory$quarkLocal');
+      expect(files['$directory$invalidLocal'], [6]);
     },
   );
 

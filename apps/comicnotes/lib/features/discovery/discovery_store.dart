@@ -135,17 +135,37 @@ class DiscoveryStore {
     SourceId sourceId,
     SourceLocator original,
     Document document,
+  ) => _relocationCandidates('baidu', 'file:', sourceId, original, document);
+
+  List<SourceEntry> quarkRelocationCandidates(
+    SourceId sourceId,
+    SourceLocator original,
+    Document document,
+  ) => _relocationCandidates(
+    'quark',
+    'quark:file/',
+    sourceId,
+    original,
+    document,
+  );
+
+  List<SourceEntry> _relocationCandidates(
+    String provider,
+    String locatorPrefix,
+    SourceId sourceId,
+    SourceLocator original,
+    Document document,
   ) {
     final rows = db.select(
       r'''
       SELECT item.locator, item.data
       FROM comic_roots root
       JOIN comic_scan_items item ON item.root_id = root.id
-      WHERE root.source_id = ? AND item.locator GLOB 'file:*'
+      WHERE root.source_id = ? AND item.locator GLOB ?
       ORDER BY COALESCE(julianday(json_extract(item.data, '$.lastSeenAt')),
                         julianday(root.updated_at)) DESC, root.id, item.locator
       ''',
-      [sourceId.value],
+      [sourceId.value, '$locatorPrefix*'],
     );
     Map<String, dynamic>? previous;
     final available = <String, Map<String, dynamic>>{};
@@ -159,7 +179,7 @@ class DiscoveryStore {
       if (item['state'] == 'excluded' ||
           item['state'] == 'missing' ||
           item['missingAt'] != null ||
-          !LibraryRemoteReference.isFile('baidu', locator.substring(5))) {
+          LibraryRemoteReference.fileIdForLocator(provider, locator) == null) {
         continue;
       }
       available.putIfAbsent(locator, () => item);

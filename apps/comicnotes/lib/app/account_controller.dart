@@ -92,6 +92,8 @@ class AccountController extends AccountModel {
       records: records,
       credentials: credentials,
       registry: registry,
+      providerAvailable: (provider) =>
+          provider != CloudSourceKind.quark.id || quarkExperimentEnabled,
       factory: (record, bundle, session, save, repair) {
         if (record.provider != 'baidu') {
           return CloudAccounts.runtime(record, bundle, session, save, () async {

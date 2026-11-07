@@ -1,6 +1,6 @@
 import 'package:sqlite3/sqlite3.dart';
 
-const comicNotesSchemaVersion = 25;
+const comicNotesSchemaVersion = 27;
 
 void migrateComicNotesDatabase(Database database) {
   final current =
@@ -342,6 +342,55 @@ void migrateComicNotesDatabase(Database database) {
             )
           ''');
           version = 25;
+        case 25:
+          final accountColumns = database.select(
+            'PRAGMA table_info(source_accounts)',
+          );
+          if (!accountColumns.any((row) => row['name'] == 'quark_login_key')) {
+            database.execute('''
+              ALTER TABLE source_accounts ADD COLUMN quark_login_key TEXT
+                CHECK (quark_login_key IS NULL OR (
+                  provider='quark' AND auth_profile_id='quark-local-cookie-v1'
+                  AND account_id GLOB 'local:?*'
+                  AND length(quark_login_key)=64
+                  AND length(CAST(quark_login_key AS BLOB))=64
+                  AND quark_login_key NOT GLOB '*[^0-9a-f]*'
+                ))
+            ''');
+          }
+          database.execute('''
+            CREATE UNIQUE INDEX IF NOT EXISTS source_accounts_quark_login_key
+              ON source_accounts(quark_login_key) WHERE quark_login_key IS NOT NULL
+          ''');
+          version = 26;
+        case 26:
+          final accountColumns = database.select(
+            'PRAGMA table_info(source_accounts)',
+          );
+          if (!accountColumns.any(
+            (row) => row['name'] == 'quark_pin_verifier',
+          )) {
+            database.execute('''
+              ALTER TABLE source_accounts ADD COLUMN quark_pin_verifier TEXT
+                CHECK (quark_pin_verifier IS NULL OR (
+                  provider='quark' AND auth_profile_id='quark-local-cookie-v1'
+                  AND account_id GLOB 'local:?*'
+                  AND (quark_pin_verifier='legacy' OR (
+                    length(quark_pin_verifier)=114
+                    AND length(CAST(quark_pin_verifier AS BLOB))=114
+                    AND substr(quark_pin_verifier,1,17)='pbkdf2-sha256-v1:'
+                    AND substr(quark_pin_verifier,18,32) NOT GLOB '*[^0-9a-f]*'
+                    AND substr(quark_pin_verifier,50,1)=':'
+                    AND substr(quark_pin_verifier,51,64) NOT GLOB '*[^0-9a-f]*'
+                  ))
+                ))
+            ''');
+          }
+          database.execute('''
+            UPDATE source_accounts SET quark_pin_verifier='legacy'
+              WHERE quark_login_key IS NOT NULL AND quark_pin_verifier IS NULL
+          ''');
+          version = 27;
         default:
           throw StateError('No migration registered for schema $version');
       }

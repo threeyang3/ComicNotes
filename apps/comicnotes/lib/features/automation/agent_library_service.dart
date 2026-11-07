@@ -111,23 +111,25 @@ class AgentLibraryService {
   _Json _listSources() => {
     'sources': [
       for (final row in accounts.all())
-        {
-          'sourceId': row.id.value,
-          'provider': row.provider,
-          'accountId': row.accountId,
-          'displayName': row.displayName,
-          'connected': _isConnected(row),
-          'capabilities': [
-            if (_isConnected(row) &&
-                registry.require(row.id).capabilities.browse)
-              'browse',
-            if (_isConnected(row) && registry.require(row.id).capabilities.stat)
-              'stat',
-            if (_isConnected(row) && row.provider == 'baidu') 'agentImport',
-            if (_isConnected(row) && row.provider == 'baidu')
-              'queueOfflineDownload',
-          ],
-        },
+        if (row.provider != 'quark')
+          {
+            'sourceId': row.id.value,
+            'provider': row.provider,
+            'accountId': row.accountId,
+            'displayName': row.displayName,
+            'connected': _isConnected(row),
+            'capabilities': [
+              if (_isConnected(row) &&
+                  registry.require(row.id).capabilities.browse)
+                'browse',
+              if (_isConnected(row) &&
+                  registry.require(row.id).capabilities.stat)
+                'stat',
+              if (_isConnected(row) && row.provider == 'baidu') 'agentImport',
+              if (_isConnected(row) && row.provider == 'baidu')
+                'queueOfflineDownload',
+            ],
+          },
     ],
   };
 

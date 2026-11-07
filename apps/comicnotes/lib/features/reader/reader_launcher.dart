@@ -8,9 +8,14 @@ import 'package:flutter/material.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_design/comicnotes_design.dart'
+    show CNCompactWindowToolbar;
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
+import '../accounts/cloud_accounts.dart' show quarkExperimentEnabled;
+import '../documents/quark_reader_preview.dart';
 import '../sources/source_errors.dart';
 import 'reader_preferences_store.dart';
 import 'reader_volume_picker.dart';
@@ -26,6 +31,7 @@ class ReaderLauncher {
     required this.annotationStore,
     required this.openDocument,
     this.openVolumeDocument,
+    this.openMobiByPage,
     this.preferences,
     this.attachments,
   });
@@ -36,6 +42,11 @@ class ReaderLauncher {
   final Future<ComicDocument> Function(DocumentId) openDocument;
   final Future<ComicDocument> Function(DocumentId, CancellationToken)?
   openVolumeDocument;
+  final Future<ComicDocument> Function(
+    DocumentId, {
+    CancellationToken? cancellation,
+  })?
+  openMobiByPage;
   Future<void> open(
     BuildContext context,
     DocumentId id, {
@@ -581,6 +592,14 @@ class ReaderLauncher {
     CancellationToken? cancellation,
   }) async {
     final id = entry.document.id;
+    final openClock =
+        quarkExperimentEnabled &&
+            (entry.document.format == DocumentFormat.cbz ||
+                entry.document.format == DocumentFormat.epub ||
+                entry.document.format == DocumentFormat.mobi ||
+                entry.document.format == DocumentFormat.pdf)
+        ? (Stopwatch()..start())
+        : null;
     ComicDocument? document;
     void ensureActive() {
       cancellation?.throwIfCancelled();
@@ -605,17 +624,33 @@ class ReaderLauncher {
                   targetAnnotation.pageId != targetPageId))) {
         throw const ReaderSourceUnavailable('摘录的文档或页面标识不匹配，未打开其他页面。');
       }
-      document = cancellation != null && openVolumeDocument != null
-          ? await openVolumeDocument!(id, cancellation)
-          : await openDocument(id);
+      final openMobi = openMobiByPage;
+      if (openMobi != null &&
+          entry.document.format == DocumentFormat.mobi &&
+          recordProgress &&
+          targetAnnotation == null &&
+          targetPageId == null) {
+        document = await openMobi(id, cancellation: cancellation);
+      } else {
+        document = cancellation != null && openVolumeDocument != null
+            ? await openVolumeDocument!(id, cancellation)
+            : await openDocument(id);
+      }
       onOpened?.call();
       ensureActive();
       if (document.id != id || document.pageCount == 0) {
         throw const ReaderSourceUnavailable('打开的文件与书库记录不一致，或文件没有可阅读页面。');
       }
-      final stableIndex = document.documentPages.indexWhere(
-        (p) => p.id == entry.progress?.pageId,
-      );
+      final preview = _quarkReaderPreview(document);
+      if (preview != null &&
+          (targetAnnotation != null || targetPageId != null)) {
+        throw const ReaderSourceUnavailable('请使用原件打开这则摘录或指定页面。');
+      }
+      final stableIndex = preview == null
+          ? document.documentPages.indexWhere(
+              (p) => p.id == entry.progress?.pageId,
+            )
+          : -1;
       final int? targetIndex;
       if (targetAnnotation != null) {
         targetIndex = await _annotationPage(
@@ -636,7 +671,7 @@ class ReaderLauncher {
       } else {
         targetIndex = null;
       }
-      final page = restart
+      final page = preview != null || restart
           ? 0
           : (targetIndex ??
                     (stableIndex >= 0
@@ -644,6 +679,19 @@ class ReaderLauncher {
                         : entry.progress?.pageIndex ?? 0))
                 .clamp(0, document.pageCount - 1)
                 .toInt();
+      final quarkClock = switch (document) {
+        _ when preview != null => openClock,
+        LeasedDocument(
+          replicaKind: DocumentReplicaKind.remote,
+          replicaLocator: final locator?,
+        )
+            when openClock != null &&
+                (entry.document.format == DocumentFormat.cbz ||
+                    entry.document.format == DocumentFormat.epub) &&
+                QuarkLocator.fileId(locator) != null =>
+          openClock,
+        _ => null,
+      };
       final readerPreferences = _preferencesFor(entry, document, viewport);
       if (cancellation != null) {
         final bytes = await prepareVolumeFirstScreen(
@@ -663,11 +711,13 @@ class ReaderLauncher {
           preferences: readerPreferences,
         );
       }
-      catalog.saveDocumentPages(id, document.documentPages);
+      if (preview == null) {
+        catalog.saveDocumentPages(id, document.documentPages);
+      }
       final opened = document;
-      final storedAnnotations = annotationStore.forDocument(
-        entry.document.id.value,
-      );
+      final storedAnnotations = preview == null
+          ? annotationStore.forDocument(entry.document.id.value)
+          : const <Annotation>[];
       final annotations = <Annotation>[];
       final attachmentStore = attachments;
       for (final annotation in storedAnnotations) {
@@ -713,6 +763,8 @@ class ReaderLauncher {
         recordProgress: recordProgress,
         annotations: annotations,
         sourceAnnotation: sourceAnnotation,
+        quarkClock: quarkClock,
+        preview: preview,
       );
       document = null;
       return result;
@@ -806,6 +858,10 @@ class ReaderLauncher {
     final entry = volume.entry;
     final opened = volume.document;
     final seriesId = entry.series.id.value;
+    final preview = volume.preview;
+    final previewLabel = preview?.format == DocumentFormat.mobi
+        ? '夸克 MOBI 按页读取'
+        : '夸克 PDF 预览';
     void updatePreferences(VoidCallback save) {
       try {
         save();
@@ -817,7 +873,8 @@ class ReaderLauncher {
     Future<void> saveAnnotation(Annotation note) =>
         _saveAnnotation(entry, note, opened);
     void saveProgress(int page, {bool? completed}) {
-      if (!volume.recordProgress ||
+      if (preview != null ||
+          !volume.recordProgress ||
           !context.mounted ||
           ModalRoute.of(context)?.isActive != true) {
         return;
@@ -860,48 +917,87 @@ class ReaderLauncher {
       showVolumeEnd: true,
       volumeLoadingLabel: loadingLabel,
       onCancelVolume: onCancel,
-      title: entry.series.title,
-      subtitle: readerVolumeSuggestedNumber(entry) == null
+      title: preview != null && CNCompactWindowToolbar.available
+          ? '$previewLabel · ${entry.series.title}'
+          : entry.series.title,
+      subtitle: preview != null
+          ? previewLabel
+          : readerVolumeSuggestedNumber(entry) == null
           ? entry.publication.title
           : readerVolumeTitle(entry),
       initialPage: volume.page,
+      openPageClock: volume.quarkClock,
+      onPageFrameReady: volume.quarkClock == null
+          ? null
+          : (sample) {
+              final from = sample.fromPage;
+              final event = from == null ? 'open' : 'navigate';
+              final position =
+                  'from=${from == null ? 0 : from + 1} page=${sample.page + 1}';
+              final elapsed = sample.elapsed.inMilliseconds;
+              if (preview == null) {
+                final format = entry.document.format.name.toUpperCase();
+                debugPrint(
+                  'Quark $format reader frame event=$event $position '
+                  'count=${opened.pageCount} elapsed_ms=$elapsed',
+                );
+              } else {
+                final transfer = preview.transfer;
+                final format = preview.format.name.toUpperCase();
+                debugPrint(
+                  'Quark $format reader frame event=$event $position '
+                  'count=${opened.pageCount} size=${transfer.size} '
+                  'bytes=${transfer.bytes} requests=${transfer.requests} '
+                  'elapsed_ms=$elapsed',
+                );
+              }
+            },
       sourceAnnotation: volume.sourceAnnotation,
-      lookupOnly: !volume.recordProgress,
-      onLookupPageChanged: onSourceLocationChanged,
-      onContinueReading: (page) {
-        onSourceLocationChanged?.call();
-        volume.recordProgress = true;
-        saveProgress(page);
-      },
+      lookupOnly: preview == null && !volume.recordProgress,
+      onLookupPageChanged: preview == null ? onSourceLocationChanged : null,
+      onContinueReading: preview == null
+          ? (page) {
+              onSourceLocationChanged?.call();
+              volume.recordProgress = true;
+              saveProgress(page);
+            }
+          : null,
       annotations: volume.annotations,
-      navigatorAnnotations: navigatorAnnotations,
-      onNavigateToAnnotation: onNavigateToAnnotation,
-      createAnnotation: (page, pageId, region, kind) => _createAnnotation(
-        entry,
-        page,
-        pageId,
-        region,
-        kind,
-        opened.fingerprint,
-      ),
-      onSaveAnnotation: saveAnnotation,
-      confirmDiscardAnnotation: () async =>
-          await volume.editorKey.currentState?.confirmDiscard() ?? true,
-      annotationEditorBuilder: (context, note, onCancel, onSaved) => NoteComposer(
-        key: volume.editorKey,
-        note: note,
-        onSave: saveAnnotation,
-        onCancel: onCancel,
-        onSaved: onSaved,
-        recentTags: annotationStore.recentTags(),
-        source:
-            '${entry.series.title} · ${entry.publication.title} · 第 ${note.pageIndex! + 1} 页',
-        preview: note.kind == AnnotationKind.bookmark
-            ? null
-            : _AnnotationPreview(note: note, document: opened),
-      ),
-      onProgressChanged: (page, completed) =>
-          saveProgress(page, completed: completed),
+      navigatorAnnotations: preview == null ? navigatorAnnotations : null,
+      onNavigateToAnnotation: preview == null ? onNavigateToAnnotation : null,
+      createAnnotation: preview == null
+          ? (page, pageId, region, kind) => _createAnnotation(
+              entry,
+              page,
+              pageId,
+              region,
+              kind,
+              opened.fingerprint,
+            )
+          : null,
+      onSaveAnnotation: preview == null ? saveAnnotation : null,
+      confirmDiscardAnnotation: preview == null
+          ? () async =>
+                await volume.editorKey.currentState?.confirmDiscard() ?? true
+          : null,
+      annotationEditorBuilder: preview == null
+          ? (context, note, onCancel, onSaved) => NoteComposer(
+              key: volume.editorKey,
+              note: note,
+              onSave: saveAnnotation,
+              onCancel: onCancel,
+              onSaved: onSaved,
+              recentTags: annotationStore.recentTags(),
+              source:
+                  '${entry.series.title} · ${entry.publication.title} · 第 ${note.pageIndex! + 1} 页',
+              preview: note.kind == AnnotationKind.bookmark
+                  ? null
+                  : _AnnotationPreview(note: note, document: opened),
+            )
+          : null,
+      onProgressChanged: preview == null
+          ? (page, completed) => saveProgress(page, completed: completed)
+          : null,
     );
   }
 
@@ -1077,6 +1173,8 @@ class _ReaderVolume {
     required this.recordProgress,
     required this.annotations,
     required this.sourceAnnotation,
+    required this.quarkClock,
+    required this.preview,
   });
 
   final LibraryEntry entry;
@@ -1085,6 +1183,8 @@ class _ReaderVolume {
   final ReaderPreferences preferences;
   final List<Annotation> annotations;
   final Annotation? sourceAnnotation;
+  final Stopwatch? quarkClock;
+  final QuarkReaderPreviewDocument? preview;
   final editorKey = GlobalKey<NoteComposerState>();
   bool recordProgress;
   bool handedToReader = false;
@@ -1092,6 +1192,14 @@ class _ReaderVolume {
   Future<void> closeIfUnhanded() async {
     if (!handedToReader) await _closeDocument(document);
   }
+}
+
+QuarkReaderPreviewDocument? _quarkReaderPreview(ComicDocument document) {
+  while (document is LeasedDocument) {
+    if (document is QuarkReaderPreviewDocument) return document;
+    document = document.inner;
+  }
+  return null;
 }
 
 Future<void> _closeDocument(ComicDocument document) async {

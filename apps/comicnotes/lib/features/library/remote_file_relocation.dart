@@ -9,20 +9,177 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
+import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 
+import '../accounts/cloud_accounts.dart' show quarkExperimentEnabled;
 import '../settings/remote_folder_picker.dart';
 import '../sources/source_errors.dart';
 import '../sources/sources_controller.dart';
 
-bool canRelocateMissingBaidu(
+typedef RemoteFileRelocationAction = ({String label, VoidCallback run});
+
+List<BrowseSourceInfo> localQuarkVolumeRecoveryChoices(
+  LibraryEntry entry,
+  SqliteLibraryCatalog catalog,
+  SourcesController sources, {
+  bool afterUnauthorized = false,
+}) {
+  final previous = entry.replica;
+  if (!quarkExperimentEnabled ||
+      previous == null ||
+      previous.kind != DocumentReplicaKind.remote ||
+      QuarkLocator.fileId(previous.locator) == null ||
+      !_canRecoverQuarkVolume(entry.document) ||
+      (!afterUnauthorized && sources.registry.contains(previous.sourceId))) {
+    return const [];
+  }
+  final eligible = catalog.localQuarkRecoverySources(previous.sourceId).toSet();
+  return [
+    for (final source in sources.sources)
+      if (eligible.contains(source.id) &&
+          sources.registry.contains(source.id) &&
+          sources.registry.require(source.id) is QuarkStorageSource)
+        source,
+  ];
+}
+
+Future<bool> offerLocalQuarkVolumeRecovery(
+  BuildContext context, {
+  required LibraryEntry entry,
+  required SqliteLibraryCatalog catalog,
+  required SourcesController sources,
+  required List<BrowseSourceInfo> choices,
+  required bool Function() isCurrent,
+}) async {
+  final selected = await showDialog<SourceId>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: const Text('从夸克恢复此卷'),
+      children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
+          child: Text('请选择重新登录的来源。核对原卷册后即可从原进度继续阅读。'),
+        ),
+        for (final (index, source) in choices.indexed)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, source.id),
+            child: Text(
+              choices.length == 1
+                  ? '核对 ${source.name}'
+                  : '核对 ${source.name} · 来源 ${index + 1}',
+            ),
+          ),
+        SimpleDialogOption(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+      ],
+    ),
+  );
+  if (selected == null || !context.mounted || !isCurrent()) return false;
+  final previous = entry.replica!;
+  if (!sources.registry.contains(selected)) return false;
+  final binding = SourceBinding(
+    sources.registry,
+    sources.registry.require(selected),
+  );
+  final result = await showDialog<_IndexedRelocationResult>(
+    context: context,
+    barrierDismissible: false,
+    builder: (dialogContext) => _IndexedRelocationDialog(
+      route: ModalRoute.of(dialogContext)!,
+      title: '正在恢复夸克卷册',
+      message: '正在核对原卷册的页数和文件版本…',
+      verify: (cancellation, dialogIsCurrent) async =>
+          await verifyLocalQuarkVolumeRecovery(
+            catalog: catalog,
+            inspector: sources.importer.inspector,
+            binding: binding,
+            document: entry.document,
+            previous: previous,
+            cancellation: cancellation,
+            isCurrent: () =>
+                context.mounted && dialogIsCurrent() && isCurrent(),
+          )
+          ? _IndexedRelocationResult.applied
+          : _IndexedRelocationResult.fallback,
+    ),
+  );
+  if (result == _IndexedRelocationResult.fallback &&
+      context.mounted &&
+      isCurrent()) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('未能核验到原卷册，请检查选中的夸克来源和原文件。')));
+  }
+  return result == _IndexedRelocationResult.applied;
+}
+
+bool _canRecoverQuarkVolume(Document document) =>
+    (document.format == DocumentFormat.cbz ||
+        document.format == DocumentFormat.epub) &&
+    _canVerify(document);
+
+Future<bool> verifyLocalQuarkVolumeRecovery({
+  required SqliteLibraryCatalog catalog,
+  required DocumentInspector inspector,
+  required SourceBinding binding,
+  required Document document,
+  required DocumentReplica previous,
+  required CancellationToken cancellation,
+  required bool Function() isCurrent,
+}) async {
+  if (!quarkExperimentEnabled ||
+      !isCurrent() ||
+      !_canRecoverQuarkVolume(document) ||
+      previous.kind != DocumentReplicaKind.remote ||
+      previous.documentId != document.id ||
+      QuarkLocator.fileId(previous.locator) == null ||
+      binding.source is! QuarkStorageSource ||
+      !catalog
+          .localQuarkRecoverySources(previous.sourceId)
+          .contains(binding.source.id)) {
+    return false;
+  }
+  final before = await _statOrMissing(binding, previous.locator, cancellation);
+  if (before == null ||
+      before.locator != previous.locator ||
+      before.kind != SourceEntryKind.file ||
+      remoteDocumentFormat(before.name ?? '') != document.format ||
+      !_hasVersionEvidence(before)) {
+    return false;
+  }
+  if (!await _matchesOriginal(
+    inspector: inspector,
+    binding: binding,
+    document: document,
+    before: before,
+    cancellation: cancellation,
+  )) {
+    return false;
+  }
+  final after = await _statOrMissing(binding, previous.locator, cancellation);
+  if (after == null || !_sameEvidence(before, after) || !isCurrent()) {
+    return false;
+  }
+  return catalog.recoverLocalQuarkReplica(
+    previous: previous,
+    verified: document,
+    destinationSourceId: binding.source.id,
+    destination: after,
+    beforeCommit: () => binding.check(cancellation),
+  );
+}
+
+bool canRelocateMissingRemote(
   LibraryEntry entry,
   LibraryCatalog catalog,
   SourcesController? sources,
 ) => _canRelocateReplica(entry.replica, catalog, sources);
 
-bool canManuallyRelocateBaidu(
+bool canManuallyRelocateRemote(
   LibraryEntry entry,
   LibraryCatalog catalog,
   SourcesController? sources, {
@@ -47,12 +204,12 @@ bool _canRelocateReplica(
     return false;
   }
   final source = sources.registry.require(replica.sourceId);
-  return (source is SessionStorageSource ? source.inner : source)
-      is BaiduNetdiskStorageSource;
+  final inner = source is SessionStorageSource ? source.inner : source;
+  return inner is BaiduNetdiskStorageSource || inner is QuarkStorageSource;
 }
 
-/// Returns null if this failure is unrelated to a missing Baidu file.
-Future<bool?> offerBaiduFileRelocation(
+/// Returns null if the failure is unrelated to a missing supported cloud file.
+Future<bool?> offerRemoteFileRelocation(
   BuildContext context, {
   required LibraryEntry entry,
   required SqliteLibraryCatalog catalog,
@@ -63,7 +220,7 @@ Future<bool?> offerBaiduFileRelocation(
 }) async {
   if (error is! SourceException ||
       error.kind != SourceErrorKind.notFound ||
-      !canRelocateMissingBaidu(entry, catalog, sources)) {
+      !_canRelocateReplica(entry.replica, catalog, sources)) {
     return null;
   }
   final previous = entry.replica!;
@@ -71,6 +228,7 @@ Future<bool?> offerBaiduFileRelocation(
     sources.registry,
     sources.registry.require(previous.sourceId),
   );
+  final provider = binding.source is QuarkStorageSource ? '夸克网盘' : '百度网盘';
   // Even a replica saved as missing may have since been restored.
   try {
     if (await _statOrMissing(binding, previous.locator) != null) return null;
@@ -83,7 +241,7 @@ Future<bool?> offerBaiduFileRelocation(
     await showDialog<void>(
       context: context,
       builder: (context) => CNDialog(
-        title: const Text('找不到百度网盘原文件'),
+        title: Text('找不到$provider原文件'),
         content: const Text('这条书库记录缺少可核对的原文件版本，暂时无法恢复阅读。原有阅读记录和笔记仍保留。'),
         actions: [
           TextButton(
@@ -134,7 +292,7 @@ Future<bool?> offerBaiduFileRelocation(
   final choose = await showDialog<bool>(
     context: context,
     builder: (context) => CNDialog(
-      title: const Text('找不到百度网盘原文件'),
+      title: Text('找不到$provider原文件'),
       content: const Text('如果漫画移到了别处，请选择它现在所在的文件夹。核对原文件后即可继续阅读。'),
       actions: [
         TextButton(
@@ -149,7 +307,7 @@ Future<bool?> offerBaiduFileRelocation(
     ),
   );
   if (choose != true || !context.mounted || !isCurrent()) return false;
-  return _chooseBaiduFileRelocation(
+  return _chooseRemoteFileRelocation(
     context,
     catalog: catalog,
     sources: sources,
@@ -161,7 +319,7 @@ Future<bool?> offerBaiduFileRelocation(
 }
 
 /// Lets the user select a replacement even when the original still opens.
-Future<bool> chooseBaiduFileRelocation(
+Future<bool> chooseRemoteFileRelocation(
   BuildContext context, {
   required LibraryEntry entry,
   required SqliteLibraryCatalog catalog,
@@ -171,11 +329,11 @@ Future<bool> chooseBaiduFileRelocation(
 }) async {
   if (!context.mounted ||
       !isCurrent() ||
-      !canManuallyRelocateBaidu(entry, catalog, sources, replica: replica)) {
+      !canManuallyRelocateRemote(entry, catalog, sources, replica: replica)) {
     return false;
   }
   final previous = (replica ?? entry.replica)!;
-  return _chooseBaiduFileRelocation(
+  return _chooseRemoteFileRelocation(
     context,
     catalog: catalog,
     sources: sources,
@@ -189,7 +347,7 @@ Future<bool> chooseBaiduFileRelocation(
   );
 }
 
-Future<bool> _chooseBaiduFileRelocation(
+Future<bool> _chooseRemoteFileRelocation(
   BuildContext context, {
   required SqliteLibraryCatalog catalog,
   required SourcesController sources,
@@ -198,24 +356,25 @@ Future<bool> _chooseBaiduFileRelocation(
   required SourceBinding binding,
   required bool Function() isCurrent,
 }) async {
+  final provider = binding.source is QuarkStorageSource ? '夸克网盘' : '百度网盘';
   final folder = await chooseRemoteFolder(
     context,
     sources: sources,
     title: '选择漫画所在文件夹',
-    provider: '百度网盘',
+    provider: provider,
     accepts: (sourceId) => sourceId == previous.sourceId,
   );
   if (folder == null || !context.mounted || !isCurrent()) return false;
   if (!identical(folder.binding.source, binding.source)) {
     ScaffoldMessenger.of(
       context,
-    ).showSnackBar(const SnackBar(content: Text('百度网盘连接已更新，请重试。')));
+    ).showSnackBar(SnackBar(content: Text('$provider连接已更新，请重试。')));
     return false;
   }
   return await showDialog<bool>(
         context: context,
         barrierDismissible: false,
-        builder: (dialogContext) => _BaiduRelocationDialog(
+        builder: (dialogContext) => _RemoteRelocationDialog(
           folder: folder,
           document: document,
           originalLocator: previous.locator,
@@ -260,7 +419,9 @@ Future<_IndexedRelocationResult> _relocateFromIndex({
 }) async {
   final files = <SourceLocator, SourceEntry>{};
   for (final file in indexedFiles) {
-    if (!_isReplacement(file, document, previous.locator)) continue;
+    if (!_isReplacement(file, document, previous.locator, binding.source)) {
+      continue;
+    }
     files.putIfAbsent(file.locator, () => file);
     if (files.length > _maxIndexedCandidates) {
       return _IndexedRelocationResult.fallback;
@@ -276,7 +437,7 @@ Future<_IndexedRelocationResult> _relocateFromIndex({
     if (!_hasVersionEvidence(before)) return _IndexedRelocationResult.fallback;
     final ({bool matches, SourceStat stat}) proof;
     try {
-      proof = await _proveBaiduFile(
+      proof = await _proveRemoteFile(
         inspector: inspector,
         binding: binding,
         document: document,
@@ -312,7 +473,7 @@ Future<_IndexedRelocationResult> _relocateFromIndex({
   if (await _statOrMissing(binding, previous.locator, cancellation) != null) {
     return _IndexedRelocationResult.restored;
   }
-  return _commitBaiduRelocation(
+  return _commitRemoteRelocation(
         catalog: catalog,
         binding: binding,
         document: document,
@@ -345,15 +506,18 @@ bool _isReplacement(
   SourceEntry file,
   Document document,
   SourceLocator originalLocator,
+  StorageSource source,
 ) =>
     file.locator != originalLocator &&
     file.kind == SourceEntryKind.file &&
-    BaiduLocator.isFile(file.locator) &&
-    LibraryRemoteReference.isFile(
-      'baidu',
-      file.locator.value.substring('file:'.length),
-    ) &&
-    remoteDocumentFormat(file.name) == document.format;
+    remoteDocumentFormat(file.name) == document.format &&
+    (source is QuarkStorageSource
+        ? QuarkLocator.fileId(file.locator) != null
+        : BaiduLocator.isFile(file.locator) &&
+              LibraryRemoteReference.isFile(
+                'baidu',
+                file.locator.value.substring('file:'.length),
+              ));
 
 bool _hasVersionEvidence(SourceStat stat) =>
     stat.revision?.isNotEmpty == true ||
@@ -382,13 +546,16 @@ Future<bool> _verifyAndRelocate({
       !_canVerify(document) ||
       previous.kind != DocumentReplicaKind.remote ||
       previous.sourceId != binding.source.id ||
-      !_isReplacement(file, document, previous.locator)) {
+      !_isReplacement(file, document, previous.locator, binding.source)) {
     return false;
   }
   final before = await _statOrMissing(binding, file.locator, cancellation);
-  if (before == null) return false;
+  if (before == null ||
+      (binding.source is QuarkStorageSource && !_hasVersionEvidence(before))) {
+    return false;
+  }
   try {
-    final proof = await _proveBaiduFile(
+    final proof = await _proveRemoteFile(
       inspector: inspector,
       binding: binding,
       document: document,
@@ -397,7 +564,7 @@ Future<bool> _verifyAndRelocate({
       cancellation: cancellation,
     );
     return proof.matches &&
-        _commitBaiduRelocation(
+        _commitRemoteRelocation(
           catalog: catalog,
           binding: binding,
           document: document,
@@ -415,7 +582,7 @@ class _CandidateChanged implements Exception {
   const _CandidateChanged();
 }
 
-Future<({bool matches, SourceStat stat})> _proveBaiduFile({
+Future<({bool matches, SourceStat stat})> _proveRemoteFile({
   required DocumentInspector inspector,
   required SourceBinding binding,
   required Document document,
@@ -446,6 +613,34 @@ Future<({bool matches, SourceStat stat})> _proveBaiduFile({
   }
   if (!_sameEvidence(before, after)) throw const _CandidateChanged();
   return (matches: matches, stat: after);
+}
+
+bool _commitRemoteRelocation({
+  required SqliteLibraryCatalog catalog,
+  required SourceBinding binding,
+  required Document document,
+  required DocumentReplica previous,
+  required SourceStat proof,
+  required CancellationToken cancellation,
+  required bool Function() isCurrent,
+}) {
+  binding.check(cancellation);
+  if (!isCurrent()) return false;
+  if (binding.source is QuarkStorageSource) {
+    return catalog.relocateQuarkReplica(
+      previous: previous,
+      verified: document,
+      destination: proof,
+      beforeCommit: () => binding.check(cancellation),
+    );
+  }
+  return catalog.relocateBaiduReplica(
+    previous: previous,
+    verified: document,
+    location: proof.locator,
+    size: proof.size,
+    revision: proof.revision,
+  );
 }
 
 Future<bool> _matchesOriginal({
@@ -490,26 +685,6 @@ Future<bool> _matchesOriginal({
   } finally {
     await candidate.close();
   }
-}
-
-bool _commitBaiduRelocation({
-  required SqliteLibraryCatalog catalog,
-  required SourceBinding binding,
-  required Document document,
-  required DocumentReplica previous,
-  required SourceStat proof,
-  required CancellationToken cancellation,
-  required bool Function() isCurrent,
-}) {
-  binding.check(cancellation);
-  return isCurrent() &&
-      catalog.relocateBaiduReplica(
-        previous: previous,
-        verified: document,
-        location: proof.locator,
-        size: proof.size,
-        revision: proof.revision,
-      );
 }
 
 Stream<List<int>> _fileChunks(
@@ -563,9 +738,15 @@ class _VerificationReadSource implements RandomAccessDataSource {
 }
 
 class _IndexedRelocationDialog extends StatefulWidget {
-  const _IndexedRelocationDialog({required this.route, required this.verify});
+  const _IndexedRelocationDialog({
+    required this.route,
+    required this.verify,
+    this.title = '正在查找原漫画文件',
+    this.message = '正在核对索引中的候选文件…',
+  });
 
   final ModalRoute<_IndexedRelocationResult> route;
+  final String title, message;
   final Future<_IndexedRelocationResult> Function(
     CancellationToken,
     bool Function(),
@@ -617,13 +798,13 @@ class _IndexedRelocationDialogState extends State<_IndexedRelocationDialog> {
       if (didPop) _lifetime.cancel();
     },
     child: CNDialog(
-      title: const Text('正在查找原漫画文件'),
-      content: const Column(
+      title: Text(widget.title),
+      content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          LinearProgressIndicator(),
-          SizedBox(height: 8),
-          Text('正在核对索引中的候选文件…'),
+          const LinearProgressIndicator(),
+          const SizedBox(height: 8),
+          Text(widget.message),
         ],
       ),
       actions: [
@@ -639,8 +820,8 @@ class _IndexedRelocationDialogState extends State<_IndexedRelocationDialog> {
   );
 }
 
-class _BaiduRelocationDialog extends StatefulWidget {
-  const _BaiduRelocationDialog({
+class _RemoteRelocationDialog extends StatefulWidget {
+  const _RemoteRelocationDialog({
     required this.folder,
     required this.document,
     required this.originalLocator,
@@ -653,10 +834,11 @@ class _BaiduRelocationDialog extends StatefulWidget {
   final Future<bool> Function(SourceEntry, CancellationToken) onSelect;
 
   @override
-  State<_BaiduRelocationDialog> createState() => _BaiduRelocationDialogState();
+  State<_RemoteRelocationDialog> createState() =>
+      _RemoteRelocationDialogState();
 }
 
-class _BaiduRelocationDialogState extends State<_BaiduRelocationDialog> {
+class _RemoteRelocationDialogState extends State<_RemoteRelocationDialog> {
   final _lifetime = CancellationController();
   List<SourceEntry>? _files;
   String? _error;
@@ -678,7 +860,12 @@ class _BaiduRelocationDialogState extends State<_BaiduRelocationDialog> {
       if (!mounted) return;
       final compatible = [
         for (final file in files)
-          if (_isReplacement(file, widget.document, widget.originalLocator))
+          if (_isReplacement(
+            file,
+            widget.document,
+            widget.originalLocator,
+            widget.folder.binding.source,
+          ))
             file,
       ];
       setState(() => _files = compatible);

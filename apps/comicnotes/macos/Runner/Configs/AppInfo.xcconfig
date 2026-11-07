@@ -8,7 +8,9 @@
 PRODUCT_NAME = comicnotes
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.example.comicnotes
+MANJIAN_BUNDLE_IDENTIFIER = com.example.comicnotes
+PRODUCT_BUNDLE_IDENTIFIER = $(MANJIAN_BUNDLE_IDENTIFIER)
+MANJIAN_URL_SCHEME = manjian
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 com.example. All rights reserved.
