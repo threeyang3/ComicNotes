@@ -260,9 +260,14 @@ class CloudAccounts extends ChangeNotifier {
             reconnect: reconnect,
           );
         } on SourceException catch (error) {
+          final cause = error.cause;
+          final diagnostic = cause is QuarkAccountDiagnostic ? cause : null;
+          final profile = diagnostic?.profileShape;
           debugPrint(
             'Quark authorization stage=${identityVerified ? 'directory' : 'account'} '
-            'kind=${error.kind.name}',
+            'kind=${error.kind.name}'
+            '${diagnostic == null ? '' : ' detail=${diagnostic.issue.name}'}'
+            '${profile == null ? '' : ' profile=$profile'}',
           );
           rethrow;
         } finally {

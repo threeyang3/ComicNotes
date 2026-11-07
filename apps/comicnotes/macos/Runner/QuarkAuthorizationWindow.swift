@@ -130,8 +130,14 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
           "path": cookie.path, "secure": cookie.isSecure, "expiresAt": expiresAt,
         ]
       }
+      let knownSessionNames: Set<String> = ["__pus", "__puus", "__uid", "__kps"]
+      let sessionCount = scoped.filter { cookie in
+        guard let name = cookie["name"] as? String else { return false }
+        return knownSessionNames.contains(name)
+      }.count
+      NSLog("Quark authorization WebKit scoped=\(scoped.count) recognizedSession=\(sessionCount)")
       guard !scoped.isEmpty else {
-        self.showConsentFailure("没有取得可用的夸克登录会话，请重新登录后重试。")
+        self.showConsentFailure("没有取得可供漫笺核验的网页会话，可在此窗口重试。")
         return
       }
       self.verify(scoped) { [weak self] error in

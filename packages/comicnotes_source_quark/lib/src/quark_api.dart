@@ -7,6 +7,30 @@ final class QuarkAccountIdentity {
   final String displayName;
 }
 
+/// Non-sensitive reasons why the account response could not verify identity.
+enum QuarkAccountIssue {
+  responseStatus,
+  unreadableResponse,
+  invalidEnvelope,
+  emptyProfile,
+  missingUid,
+}
+
+typedef QuarkAccountDiagnostic = ({
+  QuarkAccountIssue issue,
+  String? profileShape,
+});
+
+SourceException _accountProtocol(
+  QuarkAccountIssue issue, {
+  String? profileShape,
+}) => SourceException(
+  kind: SourceErrorKind.protocol,
+  message: '夸克账号接口未返回可核验的账号信息。',
+  retryable: false,
+  cause: (issue: issue, profileShape: profileShape),
+);
+
 final class QuarkApi {
   QuarkApi({
     required QuarkSession session,
@@ -50,9 +74,17 @@ final class QuarkApi {
   }
 
   QuarkAccountIdentity _accountIdentity(Map<String, dynamic> info) {
-    final data = _object(info['data']);
+    final data = info['data'];
+    if (data is! Map<String, dynamic>) {
+      throw _accountProtocol(QuarkAccountIssue.invalidEnvelope);
+    }
     final uid = _providerUid(data['uid']) ?? _providerUid(data['user_id']);
-    if (uid == null) throw _badResponse;
+    if (uid == null) {
+      throw _accountProtocol(
+        QuarkAccountIssue.missingUid,
+        profileShape: _accountProfileShape(data),
+      );
+    }
     final accountId = 'uid-sha256:${sha256.convert(utf8.encode(uid))}';
     if (expectedAccountId != null && accountId != expectedAccountId) {
       throw const AccountException(AccountProblem.accountMismatch);
@@ -139,13 +171,23 @@ final class QuarkApi {
     try {
       final status = response.statusCode;
       if (status == 401) await _unauthorized(cancellation);
-      if (status != 200) throw _statusError(status);
+      if (status != 200) {
+        final failure = _statusError(status);
+        throw account && failure.kind == SourceErrorKind.protocol
+            ? _accountProtocol(QuarkAccountIssue.responseStatus)
+            : failure;
+      }
       final bytes = await _readBounded(response, 4 * 1024 * 1024, cancellation);
       Object? value;
       try {
         value = jsonDecode(utf8.decode(bytes));
       } on FormatException {
-        throw _badResponse;
+        throw account
+            ? _accountProtocol(QuarkAccountIssue.unreadableResponse)
+            : _badResponse;
+      }
+      if (account && value is! Map<String, dynamic>) {
+        throw _accountProtocol(QuarkAccountIssue.invalidEnvelope);
       }
       final decoded = _object(value);
       if (account) {
@@ -153,7 +195,15 @@ final class QuarkApi {
         if (success == false) await _unauthorized(cancellation);
         if (success != true &&
             (decoded.containsKey('success') || decoded['code'] != 'OK')) {
-          throw _badResponse;
+          throw _accountProtocol(QuarkAccountIssue.invalidEnvelope);
+        }
+        final data = decoded['data'];
+        // Logged-out requests can return success=true and data={}.
+        if (data is Map<String, dynamic> && data.isEmpty) {
+          await _unauthorized(
+            cancellation,
+            issue: QuarkAccountIssue.emptyProfile,
+          );
         }
         // Do not persist cookies from an identity mismatch.
         _accountIdentity(decoded);
@@ -177,13 +227,23 @@ final class QuarkApi {
     }
   }
 
-  Future<Never> _unauthorized(CancellationToken cancellation) async {
+  Future<Never> _unauthorized(
+    CancellationToken cancellation, {
+    QuarkAccountIssue? issue,
+  }) async {
     cancellation.throwIfCancelled();
     if (!_expired) {
       _expired = true;
       await _onUnauthorized?.call();
     }
-    throw _reauth;
+    throw issue == null
+        ? _reauth
+        : SourceException(
+            kind: _reauth.kind,
+            message: _reauth.message,
+            retryable: _reauth.retryable,
+            cause: (issue: issue, profileShape: null as String?),
+          );
   }
 
   Future<QuarkResponse> _send(
@@ -492,6 +552,40 @@ String? _providerUid(Object? value) => switch (value) {
   int() when value > 0 => '$value',
   _ => null,
 };
+
+// Only fixed protocol field names and value types may enter diagnostics.
+String _accountProfileShape(Map<String, dynamic> data) {
+  const identityFields = [
+    'uid',
+    'user_id',
+    'userId',
+    'userID',
+    'account_id',
+    'accountId',
+    'id',
+    'uid_str',
+    'uidStr',
+    'quark_id',
+    'quarkId',
+    'quark_uid',
+    'uuid',
+    'nickname',
+    'config',
+  ];
+  return [
+    'fields:${data.length}',
+    for (final field in identityFields)
+      if (data.containsKey(field))
+        '$field:${switch (data[field]) {
+          String() => 'string',
+          int() => 'int',
+          num() => 'number',
+          Map() => 'object',
+          null => 'null',
+          _ => 'other',
+        }}',
+  ].join(',');
+}
 
 int? _nonnegativeInt(Object? value) =>
     value is int && value >= 0 ? value : null;

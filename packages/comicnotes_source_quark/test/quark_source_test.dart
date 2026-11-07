@@ -82,7 +82,20 @@ void main() {
       addTearDown(missingUid.close);
       await expectLater(
         missingUid.api.verifyAccount(),
-        _sourceFailure(SourceErrorKind.protocol),
+        throwsA(
+          isA<SourceException>()
+              .having((error) => error.kind, 'kind', SourceErrorKind.protocol)
+              .having(
+                (error) => (error.cause as QuarkAccountDiagnostic).issue,
+                'issue',
+                QuarkAccountIssue.missingUid,
+              )
+              .having(
+                (error) => (error.cause as QuarkAccountDiagnostic).profileShape,
+                'redacted shape',
+                'fields:1,nickname:string',
+              ),
+        ),
       );
       expect(missingUid.requests, hasLength(1));
 
@@ -100,6 +113,25 @@ void main() {
       expect(rejected.requests, hasLength(1));
     },
   );
+
+  test('a successful envelope with an empty profile is logged out', () async {
+    final fixture = _Fixture()
+      ..accountReply = () => _json({'success': true, 'code': 'OK', 'data': {}});
+    addTearDown(fixture.close);
+    await expectLater(
+      fixture.api.verifyAccount(),
+      throwsA(
+        isA<SourceException>()
+            .having((error) => error.kind, 'kind', SourceErrorKind.unauthorized)
+            .having(
+              (error) => (error.cause as QuarkAccountDiagnostic).issue,
+              'issue',
+              QuarkAccountIssue.emptyProfile,
+            ),
+      ),
+    );
+    expect(fixture.requests, hasLength(1));
+  });
 
   test(
     'two accounts with the same FID retain independent identities and sessions',

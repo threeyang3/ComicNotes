@@ -32,6 +32,14 @@ Future<void> authorizeQuarkInWebView({
       attempt.token.throwIfCancelled();
       return null;
     } on SourceException catch (error) {
+      final cause = error.cause;
+      final issue = cause is QuarkAccountDiagnostic ? cause.issue : null;
+      if (issue == QuarkAccountIssue.emptyProfile) {
+        return '夸克账号接口返回了空资料，未识别当前网页会话。';
+      }
+      if (issue == QuarkAccountIssue.missingUid) {
+        return '夸克返回了账号资料，但缺少可核验的账号标识。';
+      }
       return switch (error.kind) {
         SourceErrorKind.unauthorized => '夸克接口未接受当前网页会话。可以在此窗口重试。',
         SourceErrorKind.forbidden => '夸克接口拒绝连接，请核对网盘权限。',
