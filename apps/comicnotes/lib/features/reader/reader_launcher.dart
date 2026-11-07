@@ -11,6 +11,8 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
+import '../accounts/cloud_accounts.dart' show quarkExperimentEnabled;
 import '../sources/source_errors.dart';
 import 'reader_preferences_store.dart';
 import 'reader_volume_picker.dart';
@@ -581,6 +583,10 @@ class ReaderLauncher {
     CancellationToken? cancellation,
   }) async {
     final id = entry.document.id;
+    final openClock =
+        quarkExperimentEnabled && entry.document.format == DocumentFormat.cbz
+        ? (Stopwatch()..start())
+        : null;
     ComicDocument? document;
     void ensureActive() {
       cancellation?.throwIfCancelled();
@@ -644,6 +650,15 @@ class ReaderLauncher {
                         : entry.progress?.pageIndex ?? 0))
                 .clamp(0, document.pageCount - 1)
                 .toInt();
+      final quarkClock = switch (document) {
+        LeasedDocument(
+          replicaKind: DocumentReplicaKind.remote,
+          replicaLocator: final locator?,
+        )
+            when openClock != null && QuarkLocator.fileId(locator) != null =>
+          openClock,
+        _ => null,
+      };
       final readerPreferences = _preferencesFor(entry, document, viewport);
       if (cancellation != null) {
         final bytes = await prepareVolumeFirstScreen(
@@ -713,6 +728,7 @@ class ReaderLauncher {
         recordProgress: recordProgress,
         annotations: annotations,
         sourceAnnotation: sourceAnnotation,
+        quarkClock: quarkClock,
       );
       document = null;
       return result;
@@ -865,6 +881,17 @@ class ReaderLauncher {
           ? entry.publication.title
           : readerVolumeTitle(entry),
       initialPage: volume.page,
+      openPageClock: volume.quarkClock,
+      onPageFrameReady: volume.quarkClock == null
+          ? null
+          : (sample) {
+              final from = sample.fromPage;
+              debugPrint(
+                'Quark reader frame event=${from == null ? 'open' : 'navigate'} '
+                'from=${from == null ? 0 : from + 1} page=${sample.page + 1} '
+                'elapsed_ms=${sample.elapsed.inMilliseconds}',
+              );
+            },
       sourceAnnotation: volume.sourceAnnotation,
       lookupOnly: !volume.recordProgress,
       onLookupPageChanged: onSourceLocationChanged,
@@ -1077,6 +1104,7 @@ class _ReaderVolume {
     required this.recordProgress,
     required this.annotations,
     required this.sourceAnnotation,
+    required this.quarkClock,
   });
 
   final LibraryEntry entry;
@@ -1085,6 +1113,7 @@ class _ReaderVolume {
   final ReaderPreferences preferences;
   final List<Annotation> annotations;
   final Annotation? sourceAnnotation;
+  final Stopwatch? quarkClock;
   final editorKey = GlobalKey<NoteComposerState>();
   bool recordProgress;
   bool handedToReader = false;

@@ -10,7 +10,7 @@ Usage: bash tools/run_manjian_acceptance.sh <mode> [input]
   format-library <sample-directory>
   format-samples <sample-directory>
   light-preview
-  quark-preview
+  quark-preview [--restart]
 EOF
   exit 2
 }
@@ -20,7 +20,8 @@ input="${2:-}"
 case "$mode" in
   baidu-readonly|baidu-offline) [[ $# == 2 && -f "$input" ]] || usage ;;
   format-library|format-samples) [[ $# == 2 && -d "$input" ]] || usage ;;
-  light-preview|quark-preview) [[ $# == 1 ]] || usage ;;
+  light-preview) [[ $# == 1 ]] || usage ;;
+  quark-preview) [[ $# == 1 || ( $# == 2 && "$input" == --restart ) ]] || usage ;;
   *) usage ;;
 esac
 
@@ -33,12 +34,23 @@ if [[ "$mode" == quark-preview ]]; then
   mkdir -p "$container_tmp"
   container_tmp="$(cd "$container_tmp" && pwd -P)"
   [[ "$container_tmp" == */Containers/"$bundle_id"/Data/tmp ]]
-  workspace="$(mktemp -d "$container_tmp/manjian-quark.XXXXXXXX")"
   scope="$(uuidgen)"
+  workspace="$(mktemp -d "$container_tmp/manjian-quark.XXXXXXXX")"
+  quark_app=''
+  quark_pid=''
   cleanup_quark() {
     local status=$?
     trap - EXIT
     trap '' HUP INT TERM
+    if [[ -n "$quark_pid" ]]; then
+      kill -TERM "$quark_pid" 2>/dev/null || :
+      wait "$quark_pid" || :
+    fi
+    if [[ -n "$quark_app" ]] && ! MANJIAN_QUARK_EXPERIMENT=1 \
+      MANJIAN_QUARK_KEYCHAIN_SCOPE="$scope" MANJIAN_QUARK_CLEANUP_ONLY=1 "$quark_app"; then
+      printf '%s\n' 'Could not clear this Quark run’s scoped Keychain items.' >&2
+      status=1
+    fi
     if ! rm -rf -- "$workspace"; then
       printf '%s\n' 'Could not remove the Quark acceptance workspace.' >&2
       status=1
@@ -57,11 +69,26 @@ if [[ "$mode" == quark-preview ]]; then
       --dart-define=MANJIAN_QUARK_EXPERIMENT=true
   bundle=build/macos/Build/Products/Debug/comicnotes.app
   [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Contents/Info.plist")" == "$bundle_id" ]]
-  MANJIAN_QUARK_EXPERIMENT=1 \
-    MANJIAN_QUARK_WORKSPACE="$workspace" \
-    MANJIAN_QUARK_KEYCHAIN_SCOPE="$scope" \
-    MANJIAN_QUARK_CLEAN_KEYCHAIN_ON_EXIT=1 \
-    "$bundle/Contents/MacOS/comicnotes"
+  quark_app="$PWD/$bundle/Contents/MacOS/comicnotes"
+  run_quark() {
+    local result=0
+    MANJIAN_QUARK_EXPERIMENT=1 \
+      MANJIAN_QUARK_WORKSPACE="$workspace" \
+      MANJIAN_QUARK_KEYCHAIN_SCOPE="$scope" \
+      MANJIAN_QUARK_CLEANUP_ONLY=0 "$quark_app" &
+    quark_pid=$!
+    wait "$quark_pid" || result=$?
+    quark_pid=''
+    return "$result"
+  }
+  if [[ "$input" == --restart ]]; then
+    printf '%s\n' 'Phase 1/2: sign in, import the test book, save a note and reading position, then quit with Command-Q.'
+  fi
+  run_quark
+  if [[ "$input" == --restart ]]; then
+    printf '%s\n' 'Phase 2/2: reopen the same test book and verify the restored session, progress, note and downloaded copy.'
+    run_quark
+  fi
   exit
 fi
 container_tmp="$HOME/Library/Containers/com.example.comicnotes/Data/tmp"

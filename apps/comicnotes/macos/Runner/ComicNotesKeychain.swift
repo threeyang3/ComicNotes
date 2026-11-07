@@ -20,17 +20,21 @@ enum ComicNotesKeychain {
     return quarkRunScope.map { "\(experimentService).\($0.uuidString)" } ?? experimentService
   }
 
-  static func clearQuarkRunIfRequested() {
-    #if DEBUG
+  #if DEBUG
+  static func clearQuarkRun() -> OSStatus {
     guard usesQuarkExperimentBundle, quarkRunScope != nil,
-      ProcessInfo.processInfo.environment["MANJIAN_QUARK_CLEAN_KEYCHAIN_ON_EXIT"] == "1" else { return }
-    queue.sync {
+      ProcessInfo.processInfo.environment["MANJIAN_QUARK_EXPERIMENT"] == "1" else {
+      return errSecParam
+    }
+    return queue.sync {
       var scope = query("")
       scope.removeValue(forKey: kSecAttrAccount as String)
-      SecItemDelete(scope as CFDictionary)
+      let status = SecItemDelete(scope as CFDictionary)
+      return status == errSecItemNotFound ? errSecSuccess : status
     }
-    #endif
   }
+  #endif
+
   static func query(_ key: String, allowInteraction: Bool = false) -> [String: Any] {
     // The legacy login Keychain may ignore LAContext's interaction flag.
     // Explicitly disallow its process-wide UI so a read cannot wait for an

@@ -89,11 +89,6 @@ class AppDelegate: FlutterAppDelegate {
     return false
   }
 
-  override func applicationWillTerminate(_ notification: Notification) {
-    ComicNotesKeychain.clearQuarkRunIfRequested()
-    super.applicationWillTerminate(notification)
-  }
-
   override func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     guard let window = libraryWindow, !window.isVisible || window.isMiniaturized else { return true }
     window.showLibrary()

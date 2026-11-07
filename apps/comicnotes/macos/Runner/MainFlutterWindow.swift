@@ -96,6 +96,13 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   private var fullscreenTransitionTarget: Bool?
   private var pendingReaderFullscreen: Bool?
   override func awakeFromNib() {
+    #if DEBUG
+    if quarkExperimentEnabled,
+      ProcessInfo.processInfo.environment["MANJIAN_QUARK_CLEANUP_ONLY"] == "1" {
+      let status = ComicNotesKeychain.clearQuarkRun()
+      exit(status == 0 ? 0 : 1)
+    }
+    #endif
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
     self.contentViewController = flutterViewController

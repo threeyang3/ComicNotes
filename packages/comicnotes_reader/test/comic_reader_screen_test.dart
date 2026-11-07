@@ -44,6 +44,42 @@ void main() {
     expect(document.readPages, [0, 1, 2, 3, 4, 5, 6]);
   });
 
+  testWidgets('reports decoded frames for opening and a distant page jump', (
+    tester,
+  ) async {
+    await _setViewport(tester);
+    final document = _DelayedDocument();
+    final observed = <(int?, int)>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: document,
+          onPageFrameReady: (sample) =>
+              observed.add((sample.fromPage, sample.page)),
+        ),
+      ),
+    );
+    await tester.pump();
+    await _decodeVisibleImages(tester);
+    expect(observed, [(null, 0)]);
+    expect(document.readPages, contains(1));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.pump();
+    expect(document.readPages, contains(19));
+    expect(observed, [(null, 0)]);
+
+    document.complete();
+    await tester.pump();
+    await _decodeVisibleImages(tester);
+    await tester.pumpAndSettle();
+    expect(observed, [(null, 0), (0, 19)]);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.home);
+    await tester.pumpAndSettle();
+    expect(observed, [(null, 0), (0, 19), (19, 0)]);
+  });
+
   for (final byButton in [false, true]) {
     testWidgets('leaving the reader stops read-ahead before its exit animation '
         '(back button: $byButton)', (tester) async {
@@ -1538,7 +1574,7 @@ void main() {
   });
 }
 
-Future<void> _choose(WidgetTester tester, String label) async {
+Future<void> _decodeVisibleImages(WidgetTester tester) async {
   // Image decoding runs in the engine, outside the fake test clock. In
   // particular Image.memory -> split-page rendering reuses a resized provider;
   // settling an indeterminate loading spinner does not await its decoded frame.
@@ -1557,6 +1593,10 @@ Future<void> _choose(WidgetTester tester, String label) async {
     }
   });
   await tester.pump();
+}
+
+Future<void> _choose(WidgetTester tester, String label) async {
+  await _decodeVisibleImages(tester);
   await tester.tap(find.byTooltip('阅读布局'));
   await tester.pumpAndSettle();
   await tester.ensureVisible(find.text(label));
