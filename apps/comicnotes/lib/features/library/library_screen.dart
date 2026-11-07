@@ -1908,6 +1908,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     final navigation = ++_navigation;
     Future<bool> Function()? closeForSource;
+    final preparations = widget.preparations;
     await ReaderLauncher(
       preferences: _readerPreferences,
       catalog: _catalog,
@@ -1915,6 +1916,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
       attachments: _noteAttachments,
       openDocument: widget.openDocument,
       openVolumeDocument: widget.openVolumeDocument,
+      openMobiByPage: preparations?.openPreview == null
+          ? null
+          : (id, {cancellation}) => preparations!.open(
+              id,
+              cancellation: cancellation,
+              readMobiByPage: true,
+            ),
     ).open(
       context,
       entry.document.id,

@@ -34,6 +34,7 @@ class RemotePreparationController extends ChangeNotifier {
   final Future<ComicDocument?> Function(
     DocumentId, {
     CancellationToken? cancellation,
+    required bool readMobiByPage,
   })?
   openPreview;
   final CoverCache? covers;
@@ -213,6 +214,7 @@ class RemotePreparationController extends ChangeNotifier {
   Future<ComicDocument> open(
     DocumentId id, {
     CancellationToken? cancellation,
+    bool readMobiByPage = false,
   }) async {
     cancellation?.throwIfCancelled();
     _foreground++;
@@ -227,7 +229,11 @@ class RemotePreparationController extends ChangeNotifier {
 
     ComicDocument? document;
     try {
-      document = await openPreview?.call(id, cancellation: cancellation);
+      document = await openPreview?.call(
+        id,
+        cancellation: cancellation,
+        readMobiByPage: readMobiByPage,
+      );
       if (document == null) {
         await _prepare(id, cancellation: cancellation);
         cancellation?.throwIfCancelled();

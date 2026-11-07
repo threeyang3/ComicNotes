@@ -231,10 +231,11 @@ final class QuarkStorageSource
   Future<RandomAccessDataSource> openRandomAccess(
     SourceLocator locator, {
     CancellationToken? cancellation,
+    void Function(QuarkReadSample)? onReadSample,
   }) => _api._run(cancellation, (token) async {
     await _api._ensureBound(token);
     final item = await _file(locator, token);
-    return _QuarkRandomAccess(this, item);
+    return _QuarkRandomAccess(this, item, onReadSample: onReadSample);
   });
 
   /// Opens the provider's PDF preview as a distinct byte representation.
@@ -339,9 +340,12 @@ final class _QuarkRandomAccess
     implements
         CancellableRandomAccessDataSource,
         VersionedRandomAccessDataSource {
-  _QuarkRandomAccess(this._source, this._item)
-    : _preview = null,
-      _observe = _source.onReadSample;
+  _QuarkRandomAccess(
+    this._source,
+    this._item, {
+    void Function(QuarkReadSample)? onReadSample,
+  }) : _preview = null,
+       _observe = onReadSample ?? _source.onReadSample;
 
   _QuarkRandomAccess.preview(
     this._source,

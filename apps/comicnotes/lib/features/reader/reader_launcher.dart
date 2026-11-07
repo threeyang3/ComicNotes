@@ -15,7 +15,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import '../accounts/cloud_accounts.dart' show quarkExperimentEnabled;
-import '../documents/quark_pdf_preview.dart';
+import '../documents/quark_reader_preview.dart';
 import '../sources/source_errors.dart';
 import 'reader_preferences_store.dart';
 import 'reader_volume_picker.dart';
@@ -31,6 +31,7 @@ class ReaderLauncher {
     required this.annotationStore,
     required this.openDocument,
     this.openVolumeDocument,
+    this.openMobiByPage,
     this.preferences,
     this.attachments,
   });
@@ -41,6 +42,11 @@ class ReaderLauncher {
   final Future<ComicDocument> Function(DocumentId) openDocument;
   final Future<ComicDocument> Function(DocumentId, CancellationToken)?
   openVolumeDocument;
+  final Future<ComicDocument> Function(
+    DocumentId, {
+    CancellationToken? cancellation,
+  })?
+  openMobiByPage;
   Future<void> open(
     BuildContext context,
     DocumentId id, {
@@ -589,6 +595,7 @@ class ReaderLauncher {
     final openClock =
         quarkExperimentEnabled &&
             (entry.document.format == DocumentFormat.cbz ||
+                entry.document.format == DocumentFormat.mobi ||
                 entry.document.format == DocumentFormat.pdf)
         ? (Stopwatch()..start())
         : null;
@@ -616,15 +623,24 @@ class ReaderLauncher {
                   targetAnnotation.pageId != targetPageId))) {
         throw const ReaderSourceUnavailable('摘录的文档或页面标识不匹配，未打开其他页面。');
       }
-      document = cancellation != null && openVolumeDocument != null
-          ? await openVolumeDocument!(id, cancellation)
-          : await openDocument(id);
+      final openMobi = openMobiByPage;
+      if (openMobi != null &&
+          entry.document.format == DocumentFormat.mobi &&
+          recordProgress &&
+          targetAnnotation == null &&
+          targetPageId == null) {
+        document = await openMobi(id, cancellation: cancellation);
+      } else {
+        document = cancellation != null && openVolumeDocument != null
+            ? await openVolumeDocument!(id, cancellation)
+            : await openDocument(id);
+      }
       onOpened?.call();
       ensureActive();
       if (document.id != id || document.pageCount == 0) {
         throw const ReaderSourceUnavailable('打开的文件与书库记录不一致，或文件没有可阅读页面。');
       }
-      final preview = _quarkPdfPreview(document);
+      final preview = _quarkReaderPreview(document);
       if (preview != null &&
           (targetAnnotation != null || targetPageId != null)) {
         throw const ReaderSourceUnavailable('请使用原件打开这则摘录或指定页面。');
@@ -841,7 +857,9 @@ class ReaderLauncher {
     final opened = volume.document;
     final seriesId = entry.series.id.value;
     final preview = volume.preview;
-    const previewLabel = '夸克 PDF 预览';
+    final previewLabel = preview?.format == DocumentFormat.mobi
+        ? '夸克 MOBI 按页读取'
+        : '夸克 PDF 预览';
     void updatePreferences(VoidCallback save) {
       try {
         save();
@@ -921,8 +939,9 @@ class ReaderLauncher {
                 );
               } else {
                 final transfer = preview.transfer;
+                final format = preview.format.name.toUpperCase();
                 debugPrint(
-                  'Quark PDF reader frame event=$event $position '
+                  'Quark $format reader frame event=$event $position '
                   'count=${opened.pageCount} size=${transfer.size} '
                   'bytes=${transfer.bytes} requests=${transfer.requests} '
                   'elapsed_ms=$elapsed',
@@ -1161,7 +1180,7 @@ class _ReaderVolume {
   final List<Annotation> annotations;
   final Annotation? sourceAnnotation;
   final Stopwatch? quarkClock;
-  final QuarkPdfPreviewDocument? preview;
+  final QuarkReaderPreviewDocument? preview;
   final editorKey = GlobalKey<NoteComposerState>();
   bool recordProgress;
   bool handedToReader = false;
@@ -1171,9 +1190,9 @@ class _ReaderVolume {
   }
 }
 
-QuarkPdfPreviewDocument? _quarkPdfPreview(ComicDocument document) {
+QuarkReaderPreviewDocument? _quarkReaderPreview(ComicDocument document) {
   while (document is LeasedDocument) {
-    if (document is QuarkPdfPreviewDocument) return document;
+    if (document is QuarkReaderPreviewDocument) return document;
     document = document.inner;
   }
   return null;

@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:archive/archive.dart';
 import 'package:comicnotes/features/documents/local_document_factory.dart';
-import 'package:comicnotes/features/documents/quark_pdf_preview.dart';
+import 'package:comicnotes/features/documents/quark_reader_preview.dart';
 import 'package:comicnotes/features/sources/remote_preparation_controller.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -18,6 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'remote_fixture.dart';
+import 'remote_format_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -221,8 +222,13 @@ void main() {
         registry: registry,
         importer: importer,
         openRaw: opener.execute,
-        openPreview: (id, {cancellation}) =>
-            openLibraryQuarkPdfPreview(opener, id, cancellation: cancellation),
+        openPreview: (id, {cancellation, required readMobiByPage}) =>
+            openLibraryQuarkPreview(
+              opener,
+              id,
+              cancellation: cancellation,
+              readMobiByPage: readMobiByPage,
+            ),
       )..setWindowHidden(true);
       addTearDown(preparation.dispose);
       final file = (await source.list(QuarkLocator.root)).single;
@@ -326,8 +332,133 @@ void main() {
           ),
         ],
       );
-      expect(await openLibraryQuarkPdfPreview(opener, original.id), isNull);
+      expect(await openLibraryQuarkPreview(opener, original.id), isNull);
       expect(transport.previewLinks, 1);
+    },
+  );
+
+  test(
+    'a prepared Quark MOBI reads selected ranges without replacing its page map',
+    () async {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final catalog = SqliteLibraryCatalog(db);
+      final store = SqliteDocumentStore(db);
+      final fixture = mobiFixture();
+      final fixtureTable = ByteData.sublistView(fixture);
+      const padding = 256 * 1024;
+      // The first reading page is record 3. Place it outside the header block.
+      final selectedOffset = fixtureTable.getUint32(78 + 3 * 8);
+      final bytes = Uint8List(fixture.length + padding)
+        ..setRange(0, selectedOffset, fixture)
+        ..setRange(
+          selectedOffset + padding,
+          fixture.length + padding,
+          fixture,
+          selectedOffset,
+        );
+      final table = ByteData.sublistView(bytes);
+      for (var index = 3; index < fixtureTable.getUint16(76); index++) {
+        final field = 78 + index * 8;
+        table.setUint32(field, fixtureTable.getUint32(field) + padding);
+      }
+      final transport = _FixtureTransport(bytes, fileName: 'Fixture.mobi');
+      final session = SourceSession();
+      addTearDown(session.revoke);
+      final source = QuarkStorageSource(
+        id: const SourceId('quark-mobi-fixture'),
+        displayName: 'Quark MOBI fixture',
+        api: QuarkApi(
+          session: QuarkSession.fromCookieHeader('session=fixture'),
+          transport: transport,
+        ),
+        session: session,
+      );
+      final registry = SourceRegistry([source]);
+      final importer = AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      );
+      final opener = OpenDocumentUseCase(
+        documents: store,
+        replicas: store,
+        pageMaps: catalog,
+        sources: registry,
+      );
+      final preparation = RemotePreparationController(
+        catalog: catalog,
+        registry: registry,
+        importer: importer,
+        openRaw: (_) async => fail('Sparse MOBI used the normal opener'),
+        openPreview: (id, {cancellation, required readMobiByPage}) =>
+            openLibraryQuarkPreview(
+              opener,
+              id,
+              cancellation: cancellation,
+              readMobiByPage: readMobiByPage,
+            ),
+      )..setWindowHidden(true);
+      addTearDown(preparation.dispose);
+      final file = (await source.list(QuarkLocator.root)).single;
+      final registered = await importer.register(
+        binding: SourceBinding(registry, source),
+        entry: file,
+        title: 'Fixture MOBI',
+        newSeriesTitle: 'Quark MOBI fixture',
+        cancellation: CancellationController().token,
+      );
+      final id = registered.entry.document.id;
+      final original = await MobiComicDocument.openSource(
+        await RemoteFixture(bytes).openRandomAccess(file.locator),
+        id: id,
+      );
+      final fingerprint = original.fingerprint;
+      final pageMap = original.documentPages;
+      await original.close();
+      catalog.completePreparation(
+        Document(
+          id: id,
+          format: DocumentFormat.mobi,
+          pageCount: pageMap.length,
+          fingerprint: fingerprint,
+        ),
+        pageMap,
+      );
+      expect(fingerprint, startsWith('mobi-sha256:'));
+      expect(await openLibraryQuarkPreview(opener, id), isNull);
+      expect(transport.contentBytes, 0);
+
+      final opened = await preparation.open(id, readMobiByPage: true);
+      try {
+        expect(opened.id, id);
+        expect(opened.fingerprint, isNot(fingerprint));
+        expect(opened.pageCount, pageMap.length);
+        final indexBytes = transport.contentBytes;
+        expect(indexBytes, greaterThan(0));
+        expect(await opened.readPage(0), [255, 216, 255, 2]);
+        expect(
+          transport.contentBytes,
+          inInclusiveRange(indexBytes + 1, bytes.length - 1),
+        );
+      } finally {
+        await opened.close();
+      }
+      expect(preparation.isReading, isFalse);
+      expect(transport.originalLinks, 1);
+      expect(transport.previewLinks, 0);
+      final retained = catalog.browseDocument(id)!;
+      expect(retained.document.fingerprint, fingerprint);
+      expect(retained.replica?.id, registered.entry.replica?.id);
+      final savedPages = catalog.pagesForDocument(id);
+      expect(savedPages.map((page) => page.id), pageMap.map((page) => page.id));
+      expect(
+        savedPages.map((page) => page.locator.archiveOrder),
+        pageMap.map((page) => page.locator.archiveOrder),
+      );
+      expect(
+        savedPages.map((page) => page.fingerprint),
+        everyElement(fingerprint),
+      );
     },
   );
 }
@@ -337,10 +468,15 @@ const _contentHost = 'dl-pc-zb-cf.pds.quark.cn';
 const _previewHost = 'dl-c-zb-u.drive.quark.cn';
 
 final class _FixtureTransport implements QuarkTransport {
-  _FixtureTransport(this.bytes, {this.pdfPreview = false});
+  _FixtureTransport(
+    this.bytes, {
+    this.pdfPreview = false,
+    this.fileName = '测试系列 Vol.01.cbz',
+  });
 
   final Uint8List bytes;
   final bool pdfPreview;
+  final String fileName;
   final ranges = <(int, int)>[];
   int contentBytes = 0;
   int originalLinks = 0;
@@ -351,7 +487,7 @@ final class _FixtureTransport implements QuarkTransport {
     'fid': _fid,
     'file': true,
     'dir': false,
-    'file_name': pdfPreview ? '测试系列.pdf' : '测试系列 Vol.01.cbz',
+    'file_name': pdfPreview ? '测试系列.pdf' : fileName,
     'pdir_fid': '0',
     'size': pdfPreview ? bytes.length + 1 : bytes.length,
     'updated_at': 1794009600000,
