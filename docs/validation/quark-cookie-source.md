@@ -55,6 +55,7 @@ bash tools/run_manjian_acceptance.sh quark-preview --restart
 
 - 《胆大党》第 14 卷的元数据返回 `application/epub+zip`、`obj_category=default`，无 `preview_way`。`/doc/previewnew` 返回了数据对象，缺少网页阅读器需要的 `preview_info` 和预览地址。`/pdf/preview` 返回 HTTP 400、错误码 `26001`，网页将其标为格式不支持。
 - 《薰香花朵凛然綻放》第 17 卷的元数据返回 `application/zip`、`obj_category=archive`，无 `preview_way`。确认基础权益可用后调用 `/archive/preview_tree`，有界轮询及之后复查均返回 `finish=false`，没有目录条目、原件地址或单页图像地址。该样本的包内图片读取尚未验证。
+- 后续对《胆大党》第 14 卷的 EPUB 原件实测 `/archive/preview_tree`。确认基础权益可用后，服务端返回 HTTP 400、错误码 `26103`，夸克网页包将该码标为文件格式不支持。用同一账号搜索书名并按第 14 卷筛选，返回结果中没有另一份 PDF、EPUB、CBZ 或 MOBI。网页的云解压入口按服务端格式字段判断，未查到可先在同一网盘复制再改名的受支持入口。此次没有改名、解压或读取原件正文。[夸克网页包](https://g.alicdn.com/uc-cloud-drive-web-system/cloud-drive-web/4.5.90/index.js) · [夸克格式转换说明](https://www.quark.cn/documents/help/drive-format-conversion)
 
 本轮实测仅访问已登记的两个样本，漫画正文传输 0 字节。尚无能用于隔离版首、中、末页验证的预览或原件地址。
 
