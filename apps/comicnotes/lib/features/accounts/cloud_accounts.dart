@@ -446,7 +446,8 @@ class CloudAccounts extends ChangeNotifier {
         },
         onFileFailure: (failure) => debugPrint(
           'Quark file stage=${failure.stage.name} kind=${failure.kind.name} '
-          'http=${failure.httpStatus ?? '-'} code=${failure.providerCode ?? '-'}',
+          'http=${failure.httpStatus ?? '-'} code=${failure.providerCode ?? '-'} '
+          'linkIssue=${failure.linkIssue?.name ?? '-'}',
         ),
       );
       final source = QuarkStorageSource(

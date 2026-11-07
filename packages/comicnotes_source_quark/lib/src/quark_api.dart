@@ -27,12 +27,15 @@ typedef QuarkAccountDiagnostic = ({
 
 enum QuarkFileStage { metadata, downloadLink, contentRequest, contentResponse }
 
+enum QuarkLinkIssue { invalidData, invalidUrl, rejectedTarget }
+
 /// A file request diagnostic contains no paths, identifiers, or credentials.
 typedef QuarkFileDiagnostic = ({
   QuarkFileStage stage,
   SourceErrorKind kind,
   int? httpStatus,
   int? providerCode,
+  QuarkLinkIssue? linkIssue,
 });
 
 typedef _QuarkResponseStatus = ({int httpStatus, int? providerCode});
@@ -110,6 +113,7 @@ final class QuarkApi {
       kind: error.kind,
       httpStatus: httpStatus ?? status?.httpStatus,
       providerCode: status?.providerCode,
+      linkIssue: cause is QuarkLinkIssue ? cause : null,
     ));
   }
 
@@ -521,14 +525,19 @@ final class QuarkApi {
       },
     );
     final data = response['data'];
-    if (data is List) return _parseLink(data, fid);
-    final task = _object(data);
-    final immediate = task['task_resp'];
+    final direct = _directLink(data, fid);
+    if (direct != null) return direct;
+    if (data is! Map<String, dynamic>) {
+      throw _linkProtocol(QuarkLinkIssue.invalidData);
+    }
+    final immediate = data['task_resp'];
     if (immediate is Map && immediate['data'] is List) {
       return _parseLink(immediate['data'], fid);
     }
-    final taskId = task['task_id'];
-    if (taskId is! String || !QuarkLocator._valid(taskId)) throw _badResponse;
+    final taskId = data['task_id'];
+    if (taskId is! String || !QuarkLocator._valid(taskId)) {
+      throw _linkProtocol(QuarkLinkIssue.invalidData);
+    }
     for (var attempt = 0; attempt < 15; attempt++) {
       final response = await _json(
         _drive('task', {'task_id': taskId, 'retry_index': '0'}),
@@ -538,7 +547,9 @@ final class QuarkApi {
       if (payload['task_id'] != null && payload['task_id'] != taskId) {
         throw _badResponse;
       }
-      if (payload['download_url'] is String) return _parseLink([payload], fid);
+      if (_downloadUrlKeys.any((key) => payload[key] is String)) {
+        return _parseLink([payload], fid);
+      }
       if (payload['data'] is List && (payload['data'] as List).isNotEmpty) {
         return _parseLink(payload['data'], fid);
       }
@@ -554,14 +565,39 @@ final class QuarkApi {
     );
   }
 
+  static const _downloadUrlKeys = ['download_url', 'downloadUrl', 'url'];
+
+  static _QuarkLink? _directLink(Object? data, String fid) {
+    if (data is List) return _parseLink(data, fid);
+    if (data is! Map<String, dynamic>) return null;
+    if (data['list'] is List) return _parseLink(data['list'], fid);
+    if (data.containsKey(fid)) {
+      if (data.length != 1) throw _linkProtocol(QuarkLinkIssue.invalidData);
+      return _parseLink([data[fid]], fid);
+    }
+    if (_downloadUrlKeys.any(data.containsKey)) return _parseLink([data], fid);
+    return null;
+  }
+
   static _QuarkLink _parseLink(Object? value, String fid) {
-    final rows = _array(value);
-    if (rows.length != 1) throw _badResponse;
-    final item = _object(rows.single);
-    if (item['fid'] != null && item['fid'] != fid) throw _badResponse;
-    final raw = item['download_url'];
-    final uri = raw is String ? Uri.tryParse(raw) : null;
-    if (uri == null || !_downloadTarget(uri)) throw _badResponse;
+    if (value is! List || value.length != 1) {
+      throw _linkProtocol(QuarkLinkIssue.invalidData);
+    }
+    final item = value.single;
+    if (item is! Map<String, dynamic> ||
+        (item['fid'] != null && item['fid'] != fid)) {
+      throw _linkProtocol(QuarkLinkIssue.invalidData);
+    }
+    final raw = _downloadUrlKeys
+        .map((key) => item[key])
+        .whereType<String>()
+        .where((url) => url.trim().isNotEmpty)
+        .firstOrNull;
+    final uri = raw == null ? null : Uri.tryParse(raw);
+    if (uri == null) throw _linkProtocol(QuarkLinkIssue.invalidUrl);
+    if (!_downloadTarget(uri)) {
+      throw _linkProtocol(QuarkLinkIssue.rejectedTarget);
+    }
     return _QuarkLink(
       uri,
       _nonnegativeInt(item['size']),
@@ -569,6 +605,13 @@ final class QuarkApi {
       _digest(item['md5']),
     );
   }
+
+  static SourceException _linkProtocol(QuarkLinkIssue issue) => SourceException(
+    kind: _badResponse.kind,
+    message: _badResponse.message,
+    retryable: _badResponse.retryable,
+    cause: issue,
+  );
 
   Future<QuarkResponse> _download(
     _QuarkLink link,

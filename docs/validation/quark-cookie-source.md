@@ -40,7 +40,9 @@ bash tools/run_manjian_acceptance.sh quark-preview --restart
 ## 协议来源
 
 - OpenList 的公开驱动佐证目录、下载、Cookie 更新与 Web 代理需求。仓库采用 AGPL-3.0。[OpenList 驱动](https://github.com/OpenListTeam/OpenList/tree/main/drivers/quark_uc) · [许可证](https://github.com/OpenListTeam/OpenList/blob/main/LICENSE)
-- Sync Vault 的公开指南展示了手动输入网页 Cookie 的流程。公开 Agent 驱动在账号资料缺少 UID 时会返回空值，专业版的账号绑定方式未公开。独立的 Sync Vault CE 仓库采用专有许可证。漫笺参考 Cookie 接入流程，使用服务端核验的稳定账号标识绑定来源。[夸克配置指南](https://sync-vault.com/zh/cloud-setup/quark/) · [公开 Agent 驱动](https://github.com/abcamus/sync-vault-agent/blob/main/src/drives/quark.ts) · [CE 许可证](https://github.com/abcamus/obsidian-sync-vault-ce/blob/main/LICENSE)
+- Sync Vault 的公开指南使用网页登录 Cookie。其 [Agent 取址代码](https://github.com/abcamus/sync-vault-agent/blob/02b426fb2364bd25d2a1c3ef7061eb6465ce3792/src/drives/quark.ts#L175-L230) 调用同一个 `/file/download`，兼容下载项数组、`data.list`、按 FID 索引的对象和单个对象。漫笺参考这些响应格式，仍按所请求的 FID 核对单个下载项，并校验目标和 Cookie 作用域。没有 UID 时，Agent 的账号 ID 为空，不能据此恢复旧来源。[夸克配置指南](https://sync-vault.com/zh/cloud-setup/quark/) · [账号读取代码](https://github.com/abcamus/sync-vault-agent/blob/02b426fb2364bd25d2a1c3ef7061eb6465ce3792/src/drives/quark.ts#L233-L287)
+- Agent 的 [`readFile`](https://github.com/abcamus/sync-vault-agent/blob/02b426fb2364bd25d2a1c3ef7061eb6465ce3792/src/drives/quark.ts#L142-L172) 请求文件头部，按文本解码，且拒绝超过 10 MiB 的文件。Sync Vault 的[产品文档](https://sync-vault.com/zh/data-and-media/cloud-hyperlinks/)描述了夸克在线 PDF 预览，但 [CE 公开驱动目录](https://github.com/abcamus/obsidian-sync-vault-ce/tree/6c3fafecae0586901ac8d9e9b882587f8bc56cfa/src/service/vendor)不含夸克驱动。公开代码没有证明夸克 Cookie 路径能读取触发 `23018` 的大文件原件。
+- [Sync Vault 播放指南](https://sync-vault.com/zh/data-and-media/video-playback/)确认桌面可按需播放夸克视频和切换清晰度，未公开请求接口或原文件读取方式。[夸克网页代码](https://g.alicdn.com/uc-cloud-drive-web-system/cloud-drive-web/4.5.90/index.js)分别通过 `/file/v2/play` 取视频播放流、通过 `/pdf/preview` 取在线 PDF 预览地址。后者可独立验证同一 156.3 MiB PDF 是否允许预览和首中末区间读取；不作为原件下载途径，也不能用于 CBZ 或 MOBI。
 - rclone 提案描述了按 FID 获取原文件、异步下载链接和提案作者的 Range 验证。[rclone 夸克提案](https://github.com/rclone/rclone/issues/9661)
 
 ## 验收记录
@@ -62,6 +64,7 @@ bash tools/check_comicnotes.sh
 | 重启验收流程 | 替身进程验证两轮使用同一临时库和钥匙串范围，并覆盖失败和中断清理。真实账号的第二轮待测 |
 | 真实账号与目录 | 本机来源实验版扫码后自动读取 Cookie，核验了服务端登录会话及根目录访问。隔离库确认新增一个已启用的本机夸克来源，并可浏览指定子目录 |
 | 真实 MOBI 与 PDF | 同一次隔离运行分别从「漫画」和「来自：分享」登记单本 MOBI（33.9 MiB）和 PDF（156.3 MiB）。两本均无法直接打开，整本下载均以 `protocol` 失败，隔离库中两笔任务均有已知文件大小、落盘 0 字节。此次未定位到具体失败的请求。后续将文件详情改为网页使用的接口，并在实验版增加按阶段记录错误类型、HTTP 状态和数字服务错误码的诊断，待真实复测。真实 CBZ 留待后续验收 |
+| 真实 MOBI 与 PDF 诊断复测 | 新隔离版扫码后连接并重新登记同样的两本书。33.9 MiB MOBI 的后台准备和直接打开均在 `downloadLink` 阶段以 `protocol` 失败，无 HTTP 状态或数字服务错误码，尚不能确定是响应解析还是地址校验失败。156.3 MiB PDF 打开时同一阶段返回 HTTP 400、夸克错误码 `23018`；[夸克网页代码](https://g.alicdn.com/uc-cloud-drive-web-system/cloud-drive-web/4.5.90/index.js) 将该码归为文件过大并引导使用客户端。两本均无成功内容读取、已准备页数或阅读进度；本轮未执行显式整本下载 |
 | 登录核验修复 | 夸克适配器及账号界面共 38 项相关测试通过，覆盖重试、关闭取消和账号响应识别。无凭据对照确认成功响应外壳也可能包含空账号资料 |
 | 自动读取网页会话 | macOS WebKit 模拟页验证触发次数、作用域、关窗取消和登录前手动核验。早期仅接受稳定 ID 的版本实测了自动与手动核验，夸克均返回已登录资料但缺少稳定 ID |
 | 本机来源隔离 | 适配器和账号测试验证缺少 ID 时创建独立来源、同昵称不会合并、重连不能替换本机来源。数据库及坚果云同步测试验证本机来源不导出或绑定远程引用 |

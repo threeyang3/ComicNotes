@@ -395,11 +395,91 @@ void main() {
           kind: SourceErrorKind.protocol,
           httpStatus: 400,
           providerCode: 23018,
+          linkIssue: null,
         ),
       ]);
       expect(fixture.requests.where((r) => r.uri.host == _cdn), isEmpty);
     },
   );
+
+  for (final (shape, data) in <(String, Object)>[
+    (
+      'list',
+      {
+        'list': [
+          {'fid': _fid, 'download_url': '', 'downloadUrl': _url},
+        ],
+      },
+    ),
+    (
+      'FID-keyed',
+      {
+        _fid: {'url': _url},
+      },
+    ),
+    ('singleton', {'fid': _fid, 'download_url': _url}),
+  ]) {
+    test('reads a signed link from the $shape response', () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      fixture.linkReply = () => _json({'code': 0, 'data': data});
+      final source = await fixture.source.openRandomAccess(
+        QuarkLocator.file(_fid),
+      );
+      addTearDown(source.close);
+
+      expect(await source.read(11, 3), [11, 12, 13]);
+      expect(fixture.requests.last.uri, Uri.parse(_url));
+    });
+  }
+
+  for (final (shape, data, issue) in <(String, Object, QuarkLinkIssue)>[
+    (
+      'mismatched FID',
+      {
+        _fid: {'fid': 'other', 'download_url': _url},
+      },
+      QuarkLinkIssue.invalidData,
+    ),
+    (
+      'multiple rows',
+      {
+        'list': [
+          {'fid': _fid, 'download_url': _url},
+          {'fid': 'other', 'download_url': _url},
+        ],
+      },
+      QuarkLinkIssue.invalidData,
+    ),
+    ('empty URL', {'downloadUrl': ''}, QuarkLinkIssue.invalidUrl),
+    (
+      'unsafe target',
+      {'url': 'https://example.org/signed'},
+      QuarkLinkIssue.rejectedTarget,
+    ),
+  ]) {
+    test(
+      'rejects a signed link with $shape without making a content request',
+      () async {
+        final failures = <QuarkFileDiagnostic>[];
+        final fixture = _Fixture(onFileFailure: failures.add);
+        addTearDown(fixture.close);
+        fixture.linkReply = () => _json({'code': 0, 'data': data});
+        final source = await fixture.source.openRandomAccess(
+          QuarkLocator.file(_fid),
+        );
+        addTearDown(source.close);
+
+        await expectLater(
+          source.read(11, 3),
+          _sourceFailure(SourceErrorKind.protocol),
+        );
+        expect(failures.single.stage, QuarkFileStage.downloadLink);
+        expect(failures.single.linkIssue, issue);
+        expect(fixture.requests.last.uri.path, '/1/clouddrive/file/download');
+      },
+    );
+  }
 
   test(
     'streams validated noncontiguous ranges and refreshes an expired link',
