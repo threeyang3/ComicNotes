@@ -137,6 +137,15 @@ export const tools = {
     inputSchema: z.strictObject({ seriesId: id }),
     annotations: { readOnlyHint: true },
   },
+  list_annotations: {
+    description: 'Read active annotations on one registered document, with stable page identities and original Manjian note links. Use nextOffset for the next page.',
+    inputSchema: z.strictObject({
+      documentId: id,
+      libraryId: id.optional().describe('Expected libraryId from get_library_info.'),
+      ...page,
+    }),
+    annotations: { readOnlyHint: true },
+  },
   preview_imports: {
     description: 'Verify selected Baidu account files or one explicitly scoped directory. Returns a frozen plan with file/version evidence and duplicate candidates. Does not register or download comics.',
     inputSchema: importInput,

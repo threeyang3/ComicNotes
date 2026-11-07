@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -14,6 +15,7 @@ import '../library/library_resource_link.dart';
 import '../library/library_storage.dart';
 import '../library/series_related_links_store.dart';
 import '../library/series_resource_overview.dart';
+import '../notes/note_source_link.dart';
 import '../offline/download_queue.dart';
 import '../sources/remote_preparation_controller.dart';
 import 'agent_server.dart';
@@ -26,6 +28,7 @@ typedef _Json = Map<String, Object?>;
 class AgentLibraryService {
   AgentLibraryService({
     required this.catalog,
+    required this.annotations,
     required this.database,
     required this.registry,
     required this.accounts,
@@ -47,6 +50,7 @@ class AgentLibraryService {
   }
 
   final SqliteLibraryCatalog catalog;
+  final AnnotationStore annotations;
   final Database database;
   final SourceRegistry registry;
   final SourceAccountStore accounts;
@@ -79,7 +83,7 @@ class AgentLibraryService {
   ) async => switch (tool) {
     'get_library_info' => {
       'apiVersion': 1,
-      'capabilityVersion': 1,
+      'capabilityVersion': 2,
       'libraryId': _libraryId,
       'connected': true,
       'syncConfigured': syncConfigured(),
@@ -87,6 +91,7 @@ class AgentLibraryService {
     'list_sources' => _listSources(),
     'search_library' => _search(args),
     'get_series' => _getSeries(args),
+    'list_annotations' => _listAnnotations(args),
     'open_resource' => await _open(args),
     'preview_imports' => await _previewImports(args),
     'commit_imports' => _commitImports(args),
@@ -200,6 +205,57 @@ class AgentLibraryService {
         ],
       },
     };
+  }
+
+  _Json _listAnnotations(_Json args) {
+    final documentId = DocumentId(_requiredText(args, 'documentId', max: 256));
+    final libraryId = _text(args, 'libraryId', max: 256);
+    final limit = _integer(args, 'limit', min: 1, max: 100) ?? 30;
+    final offset = _integer(args, 'offset', min: 0, max: 1000000) ?? 0;
+    if (libraryId != null && libraryId != _libraryId) {
+      throw const AgentToolException(
+        'library_mismatch',
+        'The current Manjian library differs from the requested library.',
+        statusCode: 409,
+      );
+    }
+    if (catalog.browseDocument(documentId) == null) throw _missing('document');
+    final notes = annotations.query(
+      AnnotationQuery(
+        documentIds: [documentId],
+        limit: limit + 1,
+        offset: offset,
+      ),
+    );
+    return {
+      'libraryId': _libraryId,
+      'documentId': documentId.value,
+      'items': notes.take(limit).map(_describeAnnotation).toList(),
+      'nextOffset': notes.length > limit ? offset + limit : null,
+    };
+  }
+
+  _Json _describeAnnotation(Annotation note) {
+    final title = _annotationExcerpt(note.title);
+    final summary = title.isEmpty ? _annotationExcerpt(note.body) : '';
+    return {
+      'documentId': note.documentId.value,
+      'annotationId': note.id.value,
+      'pageId': note.pageId.value,
+      'kind': note.kind.name,
+      if (note.pageIndex case final index? when index >= 0) 'pageIndex': index,
+      if (title.isNotEmpty) 'title': title,
+      if (summary.isNotEmpty) 'summary': summary,
+      'link': NoteSourceLink.fromAnnotation(note).uri.toString(),
+    };
+  }
+
+  String _annotationExcerpt(String text) {
+    const maxLength = 160;
+    final excerpt = text.trim().runes.take(maxLength + 1).toList();
+    return excerpt.length > maxLength
+        ? '${String.fromCharCodes(excerpt.take(maxLength - 1))}…'
+        : String.fromCharCodes(excerpt);
   }
 
   _Json _describe(LibraryEntry entry, {LibraryStorage? storage}) {

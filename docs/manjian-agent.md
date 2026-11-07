@@ -72,6 +72,7 @@ HTTP 成功响应为 `{"result":{...}}`，失败响应为 `{"error":{"code":"...
 | `get_library_info`、`list_sources` | 空对象。查询资料库标识、版本、来源状态及非秘密账号标识。 |
 | `search_library` | `query` 最长 300 字符，可省略。默认 `limit: 30`，范围 1–100。`offset` 默认 0，续页使用 `nextOffset`，空值表示到达末页。返回卷册／文件和所属作品。 |
 | `get_series` | `seriesId`。返回作品资料、卷册与版别、书架、书签、副本和资源缺口概览。 |
+| `list_annotations` | `documentId` 必填，可传 `get_library_info` 返回的 `libraryId` 核对当前库。分页参数同 `search_library`。按更新时间倒序返回单本的有效笔记，时间相同时按笔记 ID 排序。 |
 | `preview_imports` | `sourceId`、`accountId` 必填，`provider` 可声明 `baidu`。传 1–500 个 `files`，或一个 `directory` 加显式 `recursive`。目录扫描最多处理 500 个文件、500 个目录，超出或枚举失败会标记不完整。支持 CBZ、PDF、图像 EPUB 和经典图像 MOBI，实际内容由应用的生产阅读链路校验。 |
 | `commit_imports` | `planId`、`requestId` 必填。`allowPartial` 用于确认不完整目录的子集。返回带 `jobId` 的任务。 |
 | `get_job`、`cancel_job`、`retry_job` | `jobId`。查询、取消剩余项，或恢复重启中断的待处理项／重试可重试失败项。已提交项保留。 |
@@ -79,6 +80,8 @@ HTTP 成功响应为 `{"result":{...}}`，失败响应为 `{"error":{"code":"...
 | `apply_library_changes` | `planId`、`requestId`。应用计划并返回 `operationId`。已被编辑的目标会要求重新预览。 |
 | `undo_operation` | `operationId`。入库任务使用其 `jobId`。有后续编辑、阅读或笔记依赖时会保留对应数据并报告冲突。 |
 | `open_resource` | `seriesId` 或 `documentId` 二选一。返回派发状态，界面按现有深链流程处理并保护未保存工作。 |
+
+`list_annotations` 自 `capabilityVersion: 2` 可用。结果含 `libraryId`、`documentId`、`items` 和 `nextOffset`。每项含 `documentId`、`annotationId`、`pageId`、`kind`（`region`、`pageNote` 或 `bookmark`）及漫笺原生笔记 `link`。若已有页序，`pageIndex` 从 0 起算。标题或无标题时的正文摘要最多 160 个字符，截图、附件和完整正文留在漫笺。可使用原样 `link` 回到笔记。书库切换时若提供旧 `libraryId`，返回 `library_mismatch`。当前库找不到指定单本时，返回 `document_not_found`。
 
 每个百度文件至少传 `fsid`（正十进制字符串，须在有符号 64 位范围内）或 `path`（网盘账号内绝对路径）。可提供 `name`、`size`（正整数字节）、`revision`、`modifiedAt`（ISO 8601）辅助核验。实际采用的 `source` 证据包含核实后的 ID、路径、文件名、大小、格式、版本和修改时间。版本使用百度提供的摘要，或退回到明确的修改时间证据。文件建议与可选的 `defaults` 可提供 `title`、`seriesId` 或 `newSeriesTitle`、`volumeNumber`（0–1,000,000 的整数）、`edition`、`shelfIds`（最多 50 项）。预览会把核实的来源和拟应用的整理结果分开返回。
 
@@ -111,4 +114,4 @@ HTTP 成功响应为 `{"result":{...}}`，失败响应为 `{"error":{"code":"...
 
 旧登记缺少可核对的版本证据时返回 `existing_version_unverified`，保留原有条目供核对。撤销入库会先检查整批新增条目的后续依赖，有任一冲突时可从 `details.documentId` 找到该条目。
 
-凭据授权覆盖当前资料库的查询、导入、有限整理、撤销和深链打开。Agent 凭据保存在本机 Keychain。应用设置可暂停监听，轮换凭据可撤销客户端后续访问。网页书签会按用户保存的原网址返回。来源密码、网盘令牌、临时下载地址及任意本机文件均在授权范围之外。
+凭据授权覆盖当前资料库的书目与笔记摘要查询、导入、有限整理、撤销和深链打开。Agent 凭据保存在本机 Keychain。应用设置可暂停监听，轮换凭据可撤销客户端后续访问。网页书签会按用户保存的原网址返回。来源密码、网盘令牌、临时下载地址及任意本机文件均在授权范围之外。

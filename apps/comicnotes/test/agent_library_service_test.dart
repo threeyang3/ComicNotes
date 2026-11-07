@@ -7,9 +7,11 @@ import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/automation/agent_library_service.dart';
 import 'package:comicnotes/features/automation/agent_server.dart';
 import 'package:comicnotes/features/library/series_related_links_store.dart';
+import 'package:comicnotes/features/notes/note_source_link.dart';
 import 'package:comicnotes/features/offline/download_queue.dart';
 import 'package:comicnotes/features/offline/download_queue_store.dart';
 import 'package:comicnotes/features/sources/remote_preparation_controller.dart';
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -31,6 +33,124 @@ void main() {
   final bytes = remoteArchive(count: 2);
   setUp(() async => library = await _Library.create(bytes));
   tearDown(() async => library.close());
+
+  test('annotation pages use stable source identities and only read', () async {
+    const seriesId = SeriesId('noted-series');
+    const publicationId = PublicationId('noted-volume');
+    for (final id in ['notes target', 'other-document', 'empty-document']) {
+      library.catalog.add(
+        LibraryEntry(
+          series: Series(id: seriesId, title: 'Series'),
+          publication: const Publication(
+            id: publicationId,
+            seriesId: seriesId,
+            title: 'Volume',
+          ),
+          document: Document(
+            id: DocumentId(id),
+            format: DocumentFormat.cbz,
+            pageCount: 2,
+          ),
+        ),
+      );
+    }
+    final stamp = DateTime.utc(2026, 11, 6);
+    Annotation note(
+      String id, {
+      String documentId = 'notes target',
+      AnnotationKind kind = AnnotationKind.pageNote,
+      String title = '',
+      String body = '',
+      int? pageIndex,
+      DateTime? updatedAt,
+      DateTime? deletedAt,
+    }) => Annotation(
+      id: id,
+      documentId: documentId,
+      pageId: 'page + 2',
+      pageIndex: pageIndex,
+      kind: kind,
+      title: title,
+      body: body,
+      createdAt: stamp,
+      updatedAt: updatedAt ?? stamp,
+      deletedAt: deletedAt,
+    );
+
+    final previewText = List.filled(200, '📖').join();
+    final titled = note(
+      'note-b',
+      title: 'My title',
+      body: 'Full text stays in Manjian.',
+      pageIndex: 1,
+      updatedAt: stamp.add(const Duration(seconds: 1)),
+    );
+    library.annotations.saveAll([
+      note('note-c', kind: AnnotationKind.bookmark),
+      titled,
+      note('note-a', body: previewText),
+      note('trashed', deletedAt: stamp),
+      note('different-document', documentId: 'other-document'),
+    ]);
+
+    final service = library.service;
+    library.db.execute('PRAGMA query_only=ON');
+    final info = await service.call('get_library_info', {});
+    final args = {
+      'libraryId': info['libraryId'],
+      'documentId': 'notes target',
+      'limit': 2,
+    };
+    final first = await service.call('list_annotations', args);
+    expect(first['libraryId'], info['libraryId']);
+    expect(first['documentId'], 'notes target');
+    expect(first['nextOffset'], 2);
+    final rows = first['items'] as List<Map<String, Object?>>;
+    expect(rows.map((item) => item['annotationId']), ['note-b', 'note-a']);
+    expect(rows.first, {
+      'documentId': 'notes target',
+      'annotationId': 'note-b',
+      'pageId': 'page + 2',
+      'kind': 'pageNote',
+      'pageIndex': 1,
+      'title': 'My title',
+      'link': NoteSourceLink.fromAnnotation(titled).uri.toString(),
+    });
+    final parsed = NoteSourceLink.parse(rows.first['link'] as String);
+    expect(parsed.documentId, titled.documentId);
+    expect(parsed.annotationId, titled.id);
+    expect(parsed.pageId, titled.pageId);
+    expect(rows.last['summary'], '${List.filled(159, '📖').join()}…');
+    expect(rows.last.containsKey('pageIndex'), isFalse);
+    final last = await service.call('list_annotations', {
+      ...args,
+      'offset': first['nextOffset'],
+    });
+    expect(last['nextOffset'], isNull);
+    expect((last['items'] as List).single['annotationId'], 'note-c');
+    expect((last['items'] as List).single['kind'], 'bookmark');
+
+    expect(
+      (await service.call('list_annotations', {
+        'documentId': 'empty-document',
+      }))['items'],
+      isEmpty,
+    );
+    await expectLater(
+      service.call('list_annotations', {...args, 'documentId': 'missing'}),
+      throwsA(_error('document_not_found')),
+    );
+    await expectLater(
+      service.call('list_annotations', {...args, 'libraryId': 'wrong-library'}),
+      throwsA(_error('library_mismatch')),
+    );
+    await expectLater(
+      service.call('list_annotations', {...args, 'limit': 101}),
+      throwsA(_error('invalid_arguments')),
+    );
+    expect(library.remote.opens, 0);
+    expect(library.opened, isEmpty);
+  });
 
   testWidgets(
     'Agent edits refresh the visible list and an open series detail',
@@ -176,6 +296,33 @@ void main() {
       );
       await checkImage(await document.readPage(0));
       await document.close();
+      final documentId = DocumentId(item['documentId'] as String);
+      final page = library.catalog.pagesForDocument(documentId).first;
+      final stamp = DateTime.utc(2026, 11, 6);
+      library.annotations.save(
+        Annotation(
+          id: 'sdk-note',
+          documentId: documentId,
+          pageId: page.id,
+          pageIndex: page.pageIndex,
+          kind: AnnotationKind.pageNote,
+          body: '',
+          title: 'SDK note',
+          createdAt: stamp,
+          updatedAt: stamp,
+        ),
+      );
+      final info = await call('get_library_info', {});
+      final annotations = await call('list_annotations', {
+        'libraryId': info['libraryId'],
+        'documentId': documentId.value,
+      });
+      expect(annotations['libraryId'], info['libraryId']);
+      final annotation = (annotations['items'] as List).single as Map;
+      final sourceLink = NoteSourceLink.parse(annotation['link'] as String);
+      expect(sourceLink.documentId, documentId);
+      expect(sourceLink.annotationId, const AnnotationId('sdk-note'));
+      expect(sourceLink.pageId, page.id);
     });
   }
 
@@ -432,6 +579,7 @@ class _Library {
   final _Baidu remote;
   late Database db;
   late SqliteLibraryCatalog catalog;
+  late SqliteAnnotationStore annotations;
   late SqliteSourceAccountStore accounts;
   late SourceRegistry registry;
   late RemotePreparationController preparations;
@@ -453,6 +601,7 @@ class _Library {
   void initialize() {
     db = sqlite3.open('${directory.path}/library.sqlite');
     catalog = SqliteLibraryCatalog(db);
+    annotations = SqliteAnnotationStore(db);
     accounts = SqliteSourceAccountStore(db);
     saveAccount(_accountId);
     registry = SourceRegistry([SessionStorageSource(remote, SourceSession())]);
@@ -492,6 +641,7 @@ class _Library {
     links = SeriesRelatedLinksStore(db);
     service = AgentLibraryService(
       catalog: catalog,
+      annotations: annotations,
       database: db,
       registry: registry,
       accounts: accounts,
