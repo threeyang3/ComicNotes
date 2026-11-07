@@ -134,6 +134,124 @@ void main() {
   });
 
   test(
+    'session verification accepts a signed-in profile without a UID',
+    () async {
+      final fixture = _Fixture()..pages = [];
+      fixture.accountReply = () => _json({
+        'success': true,
+        'code': 'OK',
+        'data': {'nickname': ' 测试账号 ', 'config': <String, Object?>{}},
+      });
+      addTearDown(fixture.close);
+      var profileVerified = false;
+      final profile = await fixture.api.verifySession(
+        onProfileVerified: () => profileVerified = true,
+      );
+      expect(profile, (accountId: null, displayName: '测试账号'));
+      expect(profileVerified, isTrue);
+      expect(fixture.requests.map((request) => request.uri.path), [
+        '/account/info',
+        '/1/clouddrive/file/sort',
+      ]);
+      expect(fixture.requests.last.uri.queryParameters['pdir_fid'], '0');
+      expect(fixture.requests.last.uri.queryParameters['_size'], '1');
+
+      fixture.sortReply = () => _json({'code': 0, 'data': {}});
+      await expectLater(
+        fixture.api.verifySession(),
+        _sourceFailure(SourceErrorKind.protocol),
+      );
+
+      final requestCount = fixture.requests.length;
+      fixture.accountReply = () => _json({
+        'success': true,
+        'data': {'config': <String, Object?>{}},
+      });
+      await expectLater(
+        fixture.api.verifySession(),
+        _sourceFailure(SourceErrorKind.protocol),
+      );
+      expect(fixture.requests.length, requestCount + 1);
+    },
+  );
+
+  test(
+    'local session restore checks the profile before drive operations',
+    () async {
+      final fixture = _Fixture(requireVerifiedSession: true)
+        ..accountReply = () => _json({
+          'success': true,
+          'data': {'nickname': '测试账号'},
+        });
+      addTearDown(fixture.close);
+      expect(await fixture.source.list(QuarkLocator.root), hasLength(1));
+      expect(await fixture.source.list(QuarkLocator.root), hasLength(1));
+      expect(fixture.requests.map((request) => request.uri.path), [
+        '/account/info',
+        '/1/clouddrive/file/sort',
+        '/1/clouddrive/file/sort',
+        '/1/clouddrive/file/sort',
+      ]);
+
+      final loggedOut = _Fixture(requireVerifiedSession: true)
+        ..accountReply = () => _json({'success': true, 'data': {}});
+      addTearDown(loggedOut.close);
+      await expectLater(
+        loggedOut.source.list(QuarkLocator.root),
+        _sourceFailure(SourceErrorKind.unauthorized),
+      );
+      expect(loggedOut.requests, hasLength(1));
+    },
+  );
+
+  test('session verification cannot bypass trusted account binding', () async {
+    final first = _Fixture();
+    first.accountReply = () => _json({
+      'success': true,
+      'data': {'uid': first.uid},
+    });
+    addTearDown(first.close);
+    final trusted = await first.api.verifyAccount();
+    expect(trusted.displayName, '夸克网盘');
+    expect((await first.api.verifySession()).accountId, trusted.accountId);
+
+    final updates = <String>[];
+    final other =
+        _Fixture(
+            uid: 'other',
+            expectedAccountId: trusted.accountId,
+            onCookieChanged: (snapshot) async => updates.add(snapshot),
+          )
+          ..accountHeaders = {
+            'Set-Cookie': ['auth=other; Path=/; Secure'],
+          };
+    addTearDown(other.close);
+    await expectLater(
+      other.api.verifySession(),
+      throwsA(
+        isA<AccountException>().having(
+          (error) => error.problem,
+          'problem',
+          AccountProblem.accountMismatch,
+        ),
+      ),
+    );
+    expect(other.requests, hasLength(1));
+    expect(updates, isEmpty);
+
+    other.accountReply = () => _json({
+      'success': true,
+      'data': {'nickname': '测试账号'},
+    }, headers: other.accountHeaders);
+    await expectLater(
+      other.api.verifySession(),
+      _sourceFailure(SourceErrorKind.protocol),
+    );
+    expect(other.requests, hasLength(2));
+    expect(updates, isEmpty);
+  });
+
+  test(
     'two accounts with the same FID retain independent identities and sessions',
     () async {
       final a = _Fixture(cookie: 'auth=first', sourceId: 'first');
@@ -682,6 +800,7 @@ class _Fixture {
     String sourceId = 'fixture',
     this.uid = 'uid-fixture',
     String? expectedAccountId,
+    bool requireVerifiedSession = false,
     Future<void> Function(String)? onCookieChanged,
     Future<void> Function()? onUnauthorized,
     void Function(QuarkReadSample)? onReadSample,
@@ -711,6 +830,7 @@ class _Fixture {
                 )),
       transport: transport,
       expectedAccountId: expectedAccountId,
+      requireVerifiedSession: requireVerifiedSession,
       onUnauthorized: onUnauthorized,
     );
     source = QuarkStorageSource(
@@ -736,6 +856,7 @@ class _Fixture {
   int downloaded = 0;
   FutureOr<QuarkResponse> Function(_Request)? downloadReply;
   QuarkResponse Function()? statReply;
+  QuarkResponse Function()? sortReply;
   Map<String, List<String>> accountHeaders = {};
   QuarkResponse Function()? accountReply;
   List<_Request> get requests => transport.requests;
@@ -773,6 +894,7 @@ class _Fixture {
     }
     final path = request.uri.path;
     if (path.endsWith('/file/sort')) {
+      if (sortReply case final reply?) return reply();
       final index = int.parse(request.uri.queryParameters['_page']!) - 1;
       final available =
           pages ??

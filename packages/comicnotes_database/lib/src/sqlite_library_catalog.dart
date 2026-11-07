@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart'
-    show SourceEntryKind, SourceStat;
+    show SourceEntryKind, SourceStat, quarkLocalAuthProfileId;
 import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -1170,9 +1170,12 @@ class SqliteLibraryCatalog
       final previousRow = _database
           .select(
             '''
-        SELECT a.account_id FROM document_replicas r JOIN source_accounts a
+        SELECT a.account_id,a.auth_profile_id FROM document_replicas r JOIN source_accounts a
         ON a.id=r.source_id AND a.provider=?
+        JOIN documents d ON d.id=r.document_id
         WHERE r.id=? AND r.document_id=? AND r.source_id=? AND r.location=? AND r.kind='remote'
+        AND d.format=? AND d.fingerprint=? AND d.page_count=?
+        AND EXISTS (SELECT 1 FROM publication_documents WHERE document_id=d.id)
         ''',
             [
               provider,
@@ -1180,6 +1183,9 @@ class SqliteLibraryCatalog
               verified.id.value,
               previous.sourceId.value,
               previous.location,
+              verified.format.name,
+              verified.fingerprint,
+              verified.pageCount,
             ],
           )
           .firstOrNull;
@@ -1194,6 +1200,23 @@ class SqliteLibraryCatalog
               destination['kind'] != 'remote')) {
         return false;
       }
+      final now = DateTime.now().toUtc();
+      final targetId = destination?['id'] as String? ?? previous.id.value;
+      if (provider == 'quark' &&
+          previousRow['auth_profile_id'] == quarkLocalAuthProfileId) {
+        if (!accountId.startsWith('local:')) return false;
+        beforeCommit?.call();
+        if (destination != null) {
+          _database.execute('DELETE FROM document_replicas WHERE id=?', [
+            previous.id.value,
+          ]);
+        }
+        _database.execute(
+          "UPDATE document_replicas SET location=?,availability='available',updated_at=? WHERE id=?",
+          [location.value, now.toIso8601String(), targetId],
+        );
+        return true;
+      }
       final accountKey = _remoteAccountKey(provider, accountId);
       final lastUpdate =
           _database.select(
@@ -1201,7 +1224,6 @@ class SqliteLibraryCatalog
                 [verified.id.value, accountKey],
               ).single['newest']
               as int?;
-      final now = DateTime.now().toUtc();
       final relocation = LibraryRemoteRelocation(
         id: generateUuidV4(),
         provider: provider,
@@ -1219,12 +1241,8 @@ class SqliteLibraryCatalog
         size: size,
         revision: revision,
       );
-      if (!relocation.valid ||
-          !_acceptsRemoteRelocation(relocation, verified.id.value)) {
-        return false;
-      }
+      if (!relocation.valid) return false;
       beforeCommit?.call();
-      final targetId = destination?['id'] as String? ?? previous.id.value;
       final boundId = provider == 'quark' && targetId.startsWith('sync-remote-')
           ? relocation.destination.boundId
           : targetId;
@@ -1586,7 +1604,7 @@ class SqliteLibraryCatalog
   /// this device authorizes the account.
   List<LibraryRemoteReference> exportRemoteReferences() {
     for (final row in _database.select("""
-      SELECT a.provider,a.account_id,r.location,r.document_id,
+      SELECT a.provider,a.account_id,a.auth_profile_id,r.location,r.document_id,
         d.expected_remote_size,d.expected_remote_revision
       FROM document_replicas r JOIN source_accounts a ON r.source_id=a.id
       JOIN documents d ON d.id=r.document_id
@@ -1623,6 +1641,10 @@ class SqliteLibraryCatalog
 
   void _recordRemoteReference(Row row) {
     final provider = row['provider'] as String;
+    if (provider == 'quark' &&
+        row['auth_profile_id'] == quarkLocalAuthProfileId) {
+      return;
+    }
     final locator = row['location'] as String;
     final file = LibraryRemoteReference.fileIdForLocator(provider, locator);
     if (file == null) return;
@@ -1668,6 +1690,12 @@ class SqliteLibraryCatalog
     var changed = 0;
     final aliases = organizationDocumentAliases();
     for (final reference in references) {
+      if (!LibraryRemoteReference.hasPortableAccount(
+        reference.provider,
+        reference.accountId,
+      )) {
+        continue;
+      }
       final document = aliases[reference.documentId] ?? reference.documentId;
       // A verified move supersedes stale size/revision evidence as well as
       // old positive references from snapshots that predate the move.
@@ -1994,7 +2022,14 @@ class SqliteLibraryCatalog
   ) {
     final size = reference.size;
     final revision = reference.revision;
-    if (size == null || revision == null) return null;
+    if (size == null ||
+        revision == null ||
+        !LibraryRemoteReference.hasPortableAccount(
+          reference.provider,
+          reference.accountId,
+        )) {
+      return null;
+    }
     return (
       provider: reference.provider,
       accountId: reference.accountId,
@@ -2400,7 +2435,7 @@ class SqliteLibraryCatalog
         final reference = _database
             .select(
               """
-          SELECT a.provider,a.account_id,r.location,r.document_id,
+          SELECT a.provider,a.account_id,a.auth_profile_id,r.location,r.document_id,
             d.expected_remote_size,d.expected_remote_revision
           FROM document_replicas r JOIN source_accounts a ON r.source_id=a.id
           JOIN documents d ON d.id=r.document_id WHERE r.id=?

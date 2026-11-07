@@ -39,6 +39,9 @@ enum SourceLifecycle {
   repairRequired,
 }
 
+/// Quark's device-local cookie sources have no portable account identity.
+const quarkLocalAuthProfileId = 'quark-local-cookie-v1';
+
 class SourceAccount {
   const SourceAccount({
     required this.id,

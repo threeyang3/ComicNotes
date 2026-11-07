@@ -114,7 +114,13 @@ class NutstoreSyncController extends ChangeNotifier {
   int reconcileRemoteReferences() {
     final connected = <(String, String), List<SourceId>>{};
     for (final account in accounts.all()) {
-      if (!_v2RemoteProvider(account.provider) && account.provider != 'quark') {
+      if ((!_v2RemoteProvider(account.provider) &&
+              account.provider != 'quark') ||
+          account.authProfileId == quarkLocalAuthProfileId ||
+          !LibraryRemoteReference.hasPortableAccount(
+            account.provider,
+            account.accountId,
+          )) {
         continue;
       }
       if (!registry.contains(account.id)) continue;

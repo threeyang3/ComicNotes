@@ -32,9 +32,10 @@ final class LibraryRemoteReference {
             (size == null || size >= 0) &&
             (revision == null || _revision.hasMatch(revision)) &&
             isFile(provider, file) &&
+            hasPortableAccount(provider, account) &&
             (provider != 'quark' ||
-                (_quarkAccount.hasMatch(account) &&
-                    (revision == null || _quarkRevision.hasMatch(revision))))) {
+                revision == null ||
+                _quarkRevision.hasMatch(revision))) {
       return LibraryRemoteReference(
         documentId: document,
         provider: provider,
@@ -58,6 +59,9 @@ final class LibraryRemoteReference {
   static final _oneDrive = RegExp(
     r"^onedrive:item:[A-Za-z0-9_.~%!'()*-]+:[A-Za-z0-9_.~%!'()*-]+$",
   );
+
+  static bool hasPortableAccount(String provider, String accountId) =>
+      provider != 'quark' || _quarkAccount.hasMatch(accountId);
 
   static bool isFile(String provider, String file) => switch (provider) {
     'baidu' => _baidu.hasMatch(file) && int.tryParse(file) != null,

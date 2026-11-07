@@ -680,6 +680,131 @@ void main() {
   });
 
   test(
+    'Quark local references cannot merge, alias or authorize a peer book',
+    () {
+      final peer = SqliteLibraryCatalog(sqlite3.openInMemory());
+      addTearDown(peer.close);
+      const account = 'local:00000000-0000-4000-8000-000000000001';
+      final references = [
+        for (final id in ['quark-one', 'quark-two'])
+          LibraryRemoteReference(
+            documentId: id,
+            provider: 'quark',
+            accountId: account,
+            fileId: 'same-file',
+            size: 4096,
+            revision: 'mtime:1788659123000',
+          ),
+      ];
+      peer.mergeLibraryEntries(
+        [
+          for (final reference in references)
+            _remote(reference.documentId).entry(
+              Series(
+                id: SeriesId('series-${reference.documentId}'),
+                title: 'Series',
+              ),
+            ),
+        ],
+        portableReferences: {
+          for (final reference in references)
+            DocumentId(reference.documentId): [reference],
+        },
+      );
+      expect(peer.entries, hasLength(2));
+      expect(peer.organizationDocumentAliases(), isEmpty);
+      expect(peer.mergeRemoteReferences(references), 0);
+      expect(
+        peer.reconcileRemoteReferences({
+          ('quark', account): const SourceId('local-quark'),
+        }),
+        0,
+      );
+      expect(peer.exportRemoteReferences(), isEmpty);
+    },
+  );
+
+  test('Verified Quark moves on a local source stay on that source', () {
+    final db = sqlite3.openInMemory();
+    final catalog = SqliteLibraryCatalog(db);
+    addTearDown(catalog.close);
+    final now = DateTime.utc(2026);
+    final original = SourceLocator('quark:file/old');
+    final moved = SourceLocator('quark:file/new');
+    const origin = SourceId('local-quark-origin');
+    const other = SourceId('local-quark-other');
+    for (final (id, suffix) in [(origin, '1'), (other, '2')]) {
+      SqliteSourceAccountStore(db).save(
+        SourceAccount(
+          id: id,
+          provider: 'quark',
+          accountId: 'local:00000000-0000-4000-8000-00000000000$suffix',
+          authProfileId: quarkLocalAuthProfileId,
+          displayName: 'Quark local',
+          credentialRef: 'fixture-quark-$suffix',
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+    }
+    final entry = _local('quark-local', original: original.value);
+    DocumentReplica replica(SourceId source) => DocumentReplica(
+      id: const DocumentReplicaId('quark-local-replica'),
+      documentId: entry.document.id,
+      sourceId: source,
+      locator: original,
+      kind: DocumentReplicaKind.remote,
+    );
+    catalog.add(
+      LibraryEntry(
+        series: entry.series,
+        publication: entry.publication,
+        document: entry.document,
+        replica: replica(origin),
+      ),
+    );
+    bool relocate(
+      SourceId source,
+      void Function() beforeCommit, {
+      Document? verified,
+    }) => catalog.relocateQuarkReplica(
+      previous: replica(source),
+      verified: verified ?? entry.document,
+      destination: SourceStat(
+        locator: moved,
+        kind: SourceEntryKind.file,
+        size: 4096,
+        revision: 'mtime:1788659123000',
+      ),
+      beforeCommit: beforeCommit,
+    );
+    expect(relocate(other, () => fail('wrong source reached commit')), isFalse);
+    expect(
+      relocate(
+        origin,
+        () => fail('different fingerprint reached commit'),
+        verified: _local(
+          'quark-local',
+          original: original.value,
+          fingerprint: _differentFingerprint,
+        ).document,
+      ),
+      isFalse,
+    );
+    expect(
+      () => relocate(origin, () => throw StateError('revoked')),
+      throwsStateError,
+    );
+    expect(catalog.entries.single.replica?.locator, original);
+    expect(relocate(origin, () {}), isTrue);
+    final result = catalog.entries.single.replica;
+    expect(result?.sourceId, origin);
+    expect(result?.locator, moved);
+    expect(catalog.exportRemoteReferences(), isEmpty);
+    expect(catalog.exportRemoteRelocations(provider: 'quark'), isEmpty);
+  });
+
+  test(
     'Quark pending references require version evidence and exact account',
     () {
       final peer = SqliteLibraryCatalog(sqlite3.openInMemory());

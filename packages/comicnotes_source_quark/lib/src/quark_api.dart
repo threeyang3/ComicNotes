@@ -7,6 +7,10 @@ final class QuarkAccountIdentity {
   final String displayName;
 }
 
+/// A signed-in profile with drive access. The account ID is absent when the
+/// provider does not return a trusted identifier.
+typedef QuarkSessionProfile = ({String? accountId, String displayName});
+
 /// Non-sensitive reasons why the account response could not verify identity.
 enum QuarkAccountIssue {
   responseStatus,
@@ -36,14 +40,17 @@ final class QuarkApi {
     required QuarkSession session,
     QuarkTransport? transport,
     this.expectedAccountId,
+    bool requireVerifiedSession = false,
     Future<void> Function()? onUnauthorized,
   }) : _cookies = session,
        _transport = transport ?? HttpQuarkTransport(),
+       _requireVerifiedSession = requireVerifiedSession,
        _onUnauthorized = onUnauthorized;
 
   final String? expectedAccountId;
   final QuarkSession _cookies;
   final QuarkTransport _transport;
+  final bool _requireVerifiedSession;
   final Future<void> Function()? _onUnauthorized;
   final _lifetime = CancellationController();
   bool _expired = false;
@@ -52,55 +59,77 @@ final class QuarkApi {
   Future<QuarkAccountIdentity> verifyAccount({
     CancellationToken? cancellation,
     void Function()? onIdentityVerified,
+  }) => _run(cancellation, (token) async {
+    final profile = await _verifySession(
+      token,
+      requireAccountId: true,
+      onProfileVerified: onIdentityVerified,
+    );
+    return QuarkAccountIdentity(profile.accountId!, profile.displayName);
+  });
+
+  /// Checks a signed-in profile and root access. A configured
+  /// [expectedAccountId] always requires an exact provider ID match.
+  Future<QuarkSessionProfile> verifySession({
+    CancellationToken? cancellation,
+    void Function()? onProfileVerified,
   }) => _run(
     cancellation,
-    (token) => _verifyAccount(token, onIdentityVerified: onIdentityVerified),
+    (token) => _verifySession(token, onProfileVerified: onProfileVerified),
   );
 
-  Future<QuarkAccountIdentity> _verifyAccount(
+  Future<QuarkSessionProfile> _verifySession(
     CancellationToken cancellation, {
-    void Function()? onIdentityVerified,
+    bool requireAccountId = false,
+    void Function()? onProfileVerified,
   }) async {
-    final info = await _json(
+    late final QuarkSessionProfile profile;
+    await _json(
       Uri.https(_panHost, '/account/info', {'fr': 'pc', 'platform': 'pc'}),
       cancellation,
-      account: true,
+      validateAccount: (data) {
+        profile = _accountProfile(data, requireAccountId: requireAccountId);
+      },
     );
-    final identity = _accountIdentity(info);
-    onIdentityVerified?.call();
+    onProfileVerified?.call();
     // Verify the same jar can access the web drive as well as the account site.
     await _listPage('0', 1, 1, cancellation);
-    return identity;
+    return profile;
   }
 
-  QuarkAccountIdentity _accountIdentity(Map<String, dynamic> info) {
-    final data = info['data'];
-    if (data is! Map<String, dynamic>) {
-      throw _accountProtocol(QuarkAccountIssue.invalidEnvelope);
-    }
+  QuarkSessionProfile _accountProfile(
+    Map<String, dynamic> data, {
+    required bool requireAccountId,
+  }) {
     final uid = _providerUid(data['uid']) ?? _providerUid(data['user_id']);
-    if (uid == null) {
+    if (uid == null && (requireAccountId || expectedAccountId != null)) {
       throw _accountProtocol(
         QuarkAccountIssue.missingUid,
         profileShape: _accountProfileShape(data),
       );
     }
-    final accountId = 'uid-sha256:${sha256.convert(utf8.encode(uid))}';
+    final accountId = uid == null
+        ? null
+        : 'uid-sha256:${sha256.convert(utf8.encode(uid))}';
     if (expectedAccountId != null && accountId != expectedAccountId) {
       throw const AccountException(AccountProblem.accountMismatch);
     }
     final nickname = data['nickname'];
-    return QuarkAccountIdentity(
-      accountId,
-      nickname is String && nickname.trim().isNotEmpty
-          ? nickname.trim()
-          : '夸克网盘',
+    final displayName = nickname is String ? nickname.trim() : '';
+    if (uid == null && displayName.isEmpty) {
+      throw _accountProtocol(QuarkAccountIssue.invalidEnvelope);
+    }
+    return (
+      accountId: accountId,
+      displayName: displayName.isNotEmpty ? displayName : '夸克网盘',
     );
   }
 
   Future<void> _ensureBound(CancellationToken cancellation) async {
-    if (expectedAccountId == null || _bound) return;
-    await _verifyAccount(cancellation);
+    if (_bound || (expectedAccountId == null && !_requireVerifiedSession)) {
+      return;
+    }
+    await _verifySession(cancellation);
     _bound = true;
   }
 
@@ -149,8 +178,9 @@ final class QuarkApi {
     Uri uri,
     CancellationToken cancellation, {
     Map<String, Object>? body,
-    bool account = false,
+    void Function(Map<String, dynamic>)? validateAccount,
   }) async {
+    final account = validateAccount != null;
     cancellation.throwIfCancelled();
     final cookie = _cookies._header(uri);
     if (cookie == null) await _unauthorized(cancellation);
@@ -190,7 +220,7 @@ final class QuarkApi {
         throw _accountProtocol(QuarkAccountIssue.invalidEnvelope);
       }
       final decoded = _object(value);
-      if (account) {
+      if (validateAccount != null) {
         final success = decoded['success'];
         if (success == false) await _unauthorized(cancellation);
         if (success != true &&
@@ -198,15 +228,18 @@ final class QuarkApi {
           throw _accountProtocol(QuarkAccountIssue.invalidEnvelope);
         }
         final data = decoded['data'];
+        if (data is! Map<String, dynamic>) {
+          throw _accountProtocol(QuarkAccountIssue.invalidEnvelope);
+        }
         // Logged-out requests can return success=true and data={}.
-        if (data is Map<String, dynamic> && data.isEmpty) {
+        if (data.isEmpty) {
           await _unauthorized(
             cancellation,
             issue: QuarkAccountIssue.emptyProfile,
           );
         }
         // Do not persist cookies from an identity mismatch.
-        _accountIdentity(decoded);
+        validateAccount(data);
       } else {
         final status = decoded['status'];
         final code = decoded['code'];

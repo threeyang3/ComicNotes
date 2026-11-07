@@ -14,6 +14,10 @@ const quarkExperimentEnabled =
 
 const _quarkAuthProfile = 'quark-web-cookie-v1';
 
+bool isLocalQuarkSource(SourceAccount row) =>
+    row.provider == CloudSourceKind.quark.id &&
+    row.authProfileId == quarkLocalAuthProfileId;
+
 enum CloudSourceKind {
   nutstore('nutstore', '坚果云'),
   oneDrive('onedrive', 'OneDrive'),
@@ -36,9 +40,11 @@ enum CloudSourceKind {
 }
 
 class CloudAccounts extends ChangeNotifier {
-  CloudAccounts(this.accounts);
+  CloudAccounts(this.accounts, {QuarkTransport Function()? quarkTransport})
+    : _quarkTransport = quarkTransport;
 
   final SourceAccounts accounts;
+  final QuarkTransport Function()? _quarkTransport;
   CancellationController? _operation;
   bool _disconnecting = false;
   OneDriveDeviceChallenge? challenge;
@@ -56,6 +62,13 @@ class CloudAccounts extends ChangeNotifier {
 
   String rowStatus(SourceAccount row) {
     final problem = accounts.problems[row.id];
+    if (isLocalQuarkSource(row) &&
+        (row.lifecycle == SourceLifecycle.repairRequired ||
+            problem == AccountProblem.missing ||
+            problem == AccountProblem.corrupt ||
+            problem == AccountProblem.needsReauth)) {
+      return '登录已失效，请添加新来源';
+    }
     if (problem != null) return _accountMessage(problem);
     return switch (row.lifecycle) {
       SourceLifecycle.configured => '已连接',
@@ -242,22 +255,43 @@ class CloudAccounts extends ChangeNotifier {
   Future<bool> connectQuark({String? cookie, SourceId? reconnect}) async {
     if (!quarkExperimentEnabled) return false;
     return _connect(CloudSourceKind.quark, (token) async {
+      final existing = reconnect == null
+          ? null
+          : rows(
+              CloudSourceKind.quark,
+            ).where((row) => row.id == reconnect).firstOrNull;
+      if (reconnect != null &&
+          (existing == null || isLocalQuarkSource(existing))) {
+        throw const AccountException(AccountProblem.accountMismatch);
+      }
       Future<void> connect(
         QuarkSession session,
         CancellationToken token,
       ) async {
-        final api = QuarkApi(session: session);
-        var identityVerified = false;
+        final api = QuarkApi(
+          session: session,
+          expectedAccountId: existing?.accountId,
+          transport: _quarkTransport?.call(),
+        );
+        var profileVerified = false;
         try {
-          final identity = await api.verifyAccount(
+          final profile = await api.verifySession(
             cancellation: token,
-            onIdentityVerified: () => identityVerified = true,
+            onProfileVerified: () => profileVerified = true,
           );
           final now = DateTime.now().toUtc();
           await accounts.connect(
             provider: CloudSourceKind.quark.id,
-            name: identity.displayName,
-            bundle: _quarkBundle(identity.accountId, session.snapshot, now, 1),
+            name: profile.displayName,
+            bundle: _quarkBundle(
+              profile.accountId ?? 'local:${generateUuidV4()}',
+              session.snapshot,
+              now,
+              1,
+              authProfileId: profile.accountId == null
+                  ? quarkLocalAuthProfileId
+                  : _quarkAuthProfile,
+            ),
             operation: token,
             reconnect: reconnect,
           );
@@ -266,7 +300,7 @@ class CloudAccounts extends ChangeNotifier {
           final diagnostic = cause is QuarkAccountDiagnostic ? cause : null;
           final profile = diagnostic?.profileShape;
           debugPrint(
-            'Quark authorization stage=${identityVerified ? 'directory' : 'account'} '
+            'Quark authorization stage=${profileVerified ? 'directory' : 'account'} '
             'kind=${error.kind.name}'
             '${diagnostic == null ? '' : ' detail=${diagnostic.issue.name}'}'
             '${profile == null ? '' : ' profile=$profile'}',
@@ -289,8 +323,9 @@ class CloudAccounts extends ChangeNotifier {
     String accountId,
     String snapshot,
     DateTime now,
-    int revision,
-  ) => CredentialBundle(
+    int revision, {
+    required String authProfileId,
+  }) => CredentialBundle(
     accessToken: snapshot,
     refreshToken: 'quark-cookie-session',
     receivedAt: now,
@@ -298,7 +333,7 @@ class CloudAccounts extends ChangeNotifier {
     expiresAt: now.add(const Duration(days: 1)),
     scope: 'quark.read',
     accountId: accountId,
-    authProfileId: _quarkAuthProfile,
+    authProfileId: authProfileId,
     revision: revision,
   );
 
@@ -384,8 +419,9 @@ class CloudAccounts extends ChangeNotifier {
     final kind = CloudSourceKind.of(record.provider);
     if (kind == null) throw const AccountException(AccountProblem.corrupt);
     if (kind == CloudSourceKind.quark) {
+      final local = isLocalQuarkSource(record);
       if (!quarkExperimentEnabled ||
-          record.authProfileId != _quarkAuthProfile) {
+          (!local && record.authProfileId != _quarkAuthProfile)) {
         throw const AccountException(AccountProblem.unavailable);
       }
       var revision = bundle.revision;
@@ -397,12 +433,14 @@ class CloudAccounts extends ChangeNotifier {
             snapshot,
             DateTime.now().toUtc(),
             ++revision,
+            authProfileId: record.authProfileId,
           ),
         ),
       );
       final api = QuarkApi(
         session: cookies,
-        expectedAccountId: record.accountId,
+        expectedAccountId: local ? null : record.accountId,
+        requireVerifiedSession: local,
         onUnauthorized: () async {
           if (session.active) await markRepair();
         },

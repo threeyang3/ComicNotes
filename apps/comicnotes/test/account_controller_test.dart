@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:comicnotes/app/account_controller.dart';
 import 'package:comicnotes/features/accounts/cloud_accounts.dart';
@@ -6,6 +7,7 @@ import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
+import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class Records implements SourceAccountStore {
@@ -104,8 +106,108 @@ class QrExchange extends Exchange {
   ) => token.wait(Completer<TokenResult>().future);
 }
 
+class _QuarkLoginTransport implements QuarkTransport {
+  @override
+  Future<QuarkResponse> send(
+    String method,
+    Uri uri, {
+    required Map<String, String> headers,
+    String? body,
+    required CancellationToken cancellation,
+  }) async {
+    final cookie = headers['Cookie'];
+    final Object data = switch (uri.path) {
+      '/account/info' => {
+        'success': true,
+        'data': {
+          'nickname': '同名读者',
+          if (cookie == 'session=verified') 'uid': 'verified-fixture-account',
+        },
+      },
+      '/1/clouddrive/file/sort' => {
+        'code': 0,
+        'data': {'list': []},
+      },
+      _ => throw StateError('Unexpected Quark request'),
+    };
+    return QuarkResponse(
+      statusCode: 200,
+      body: Stream.value(utf8.encode(jsonEncode(data))),
+    );
+  }
+
+  @override
+  void close() {}
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'Quark without a UID creates separate local sources and cannot replace one',
+    () async {
+      final records = Records();
+      final credentials = Credentials();
+      final registry = SourceRegistry();
+      final accounts = SourceAccounts(
+        records: records,
+        credentials: credentials,
+        registry: registry,
+        factory: CloudAccounts.runtime,
+      );
+      final cloud = CloudAccounts(
+        accounts,
+        quarkTransport: _QuarkLoginTransport.new,
+      );
+      addTearDown(cloud.dispose);
+      addTearDown(() async {
+        for (final row in records.all()) {
+          await accounts.disconnect(row.id);
+        }
+      });
+
+      expect(await cloud.connectQuark(cookie: 'session=first'), isTrue);
+      final first = records.all().single;
+      final firstCredential = credentials.data[first.credentialRef];
+      expect(isLocalQuarkSource(first), isTrue);
+      expect(registry.contains(first.id), isTrue);
+      expect(first.displayName, '同名读者');
+      expect(
+        await cloud.connectQuark(cookie: 'session=second', reconnect: first.id),
+        isFalse,
+      );
+      expect(records.all(), [first]);
+      expect(credentials.data[first.credentialRef], same(firstCredential));
+
+      expect(await cloud.connectQuark(cookie: 'session=second'), isTrue);
+      final second = records.all().singleWhere((row) => row.id != first.id);
+      expect(second.displayName, first.displayName);
+      expect(second.accountId, isNot(first.accountId));
+      expect(second.credentialRef, isNot(first.credentialRef));
+      expect(credentials.data[first.credentialRef], same(firstCredential));
+
+      expect(await cloud.connectQuark(cookie: 'session=verified'), isTrue);
+      final verified = records.all().singleWhere(
+        (row) => !isLocalQuarkSource(row),
+      );
+      expect(
+        await cloud.connectQuark(
+          cookie: 'session=second',
+          reconnect: verified.id,
+        ),
+        isFalse,
+      );
+      expect(
+        await cloud.connectQuark(
+          cookie: 'session=verified',
+          reconnect: verified.id,
+        ),
+        isTrue,
+      );
+      expect(records.all(), hasLength(3));
+    },
+    skip: !quarkExperimentEnabled ? 'Requires MANJIAN_QUARK_EXPERIMENT' : false,
+  );
+
   test(
     'restores WebDAV and OneDrive separately from Baidu and revokes a disconnected source',
     () async {

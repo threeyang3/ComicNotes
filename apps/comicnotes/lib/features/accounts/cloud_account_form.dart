@@ -36,13 +36,15 @@ class CloudAccountDraft {
   String get submitLabel => quark && !useQuarkCookie ? '同意并打开夸克登录页' : title;
   String get userLabel => custom ? '用户名' : '坚果云邮箱';
   String get passwordLabel => custom ? '密码' : '应用密码';
+  String get _quarkBindingHelp =>
+      reconnect == null ? '缺少账号标识时会添加为本机来源，会话失效后需添加新来源。' : '只有核验为原账号才能恢复连接。';
   String get help => switch (kind) {
     CloudSourceKind.nutstore => '在坚果云网页「账户信息 → 安全选项 → 第三方应用管理」生成应用密码。使用注册邮箱登录。',
     CloudSourceKind.webDav => '填写服务提供的 HTTPS 目录地址。漫笺只读取此目录及其子目录。',
     CloudSourceKind.quark =>
       useQuarkCookie
-          ? '登录夸克网页后，从开发者工具的「网络 → 请求标头」复制 Cookie，只粘贴到此处。漫笺核验账号后才会连接，登录信息保存在本机钥匙串。'
-          : '同意后，在漫笺内打开夸克官网。网页登录完成后，漫笺会读取这次会话以核验并只读连接网盘。核验通过后，登录信息保存在本机钥匙串。',
+          ? '从夸克网页的请求标头复制 Cookie，只粘贴到此处。核验通过后，登录信息保存在本机钥匙串。$_quarkBindingHelp'
+          : '同意后，在漫笺内登录夸克。漫笺会核验登录会话，只读访问网盘，登录信息保存在本机钥匙串。$_quarkBindingHelp',
     CloudSourceKind.oneDrive =>
       _builtInClientId.isEmpty
           ? '使用在 Microsoft Entra 注册的应用 Client ID。应用需支持个人 Microsoft 账号，并启用公共客户端流；授权只读取 OneDrive 文件。'
@@ -50,6 +52,7 @@ class CloudAccountDraft {
   };
 
   void edit(SourceAccount? row) {
+    if (row != null && !canReconnect(row)) return;
     _editing = true;
     reconnect = row?.id;
     name = row?.displayName ?? '';
@@ -103,12 +106,15 @@ class CloudAccountDraft {
       ? '${row.accountId} · ${row.authProfileId}'
       : microsoft
       ? 'Microsoft 账号'
+      : isLocalQuarkSource(row)
+      ? '夸克网盘 · 本机来源'
       : quark
       ? '夸克网盘'
       : row.accountId;
 
   bool canDisconnect(SourceAccount row) =>
       row.lifecycle != SourceLifecycle.disconnected;
+  bool canReconnect(SourceAccount row) => !isLocalQuarkSource(row);
 
   List<Map<String, Object?>> nativeItems(CloudAccounts model) {
     final rows = model.rows(kind).toList();
@@ -159,7 +165,8 @@ class CloudAccountDraft {
             'status': model.rowStatus(row),
           },
           actions([
-            button('edit:${row.id.value}', '重新连接', enabled: !model.busy),
+            if (canReconnect(row))
+              button('edit:${row.id.value}', '重新连接', enabled: !model.busy),
             if (model.needsKeychainAccess(row))
               button(
                 'keychain:${row.id.value}',
@@ -359,10 +366,11 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                       Wrap(
                         spacing: 8,
                         children: [
-                          TextButton(
-                            onPressed: model.busy ? null : () => _edit(row),
-                            child: const Text('重新连接'),
-                          ),
+                          if (_draft.canReconnect(row))
+                            TextButton(
+                              onPressed: model.busy ? null : () => _edit(row),
+                              child: const Text('重新连接'),
+                            ),
                           if (model.needsKeychainAccess(row))
                             TextButton(
                               onPressed: model.busy

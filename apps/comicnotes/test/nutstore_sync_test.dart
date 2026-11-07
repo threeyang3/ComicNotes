@@ -118,7 +118,7 @@ void main() {
             id: source,
             provider: 'quark',
             accountId: account,
-            authProfileId: 'quark-cookie',
+            authProfileId: 'quark-web-cookie-v1',
             displayName: 'Fixture Quark',
             credentialRef: 'fixture-local-quark-ref-$id',
             createdAt: now,
@@ -285,6 +285,105 @@ void main() {
       expect(utf8.decode(dav.files[sidecar(b)]!), damaged);
       expect(b.catalog.entries.single.progress?.pageIndex, 2);
       expect(fids(b), [movedFid]);
+    },
+  );
+
+  test(
+    'Quark local accounts never publish or bind portable references',
+    () async {
+      final temp = await Directory.systemTemp.createTemp(
+        'nutstore-quark-local-',
+      );
+      addTearDown(() => temp.delete(recursive: true));
+      final dav = await _DavFixture.start();
+      final a = _device(temp, dav.endpoint, 'quark-local-a');
+      final b = _device(temp, dav.endpoint, 'quark-local-b');
+      final now = DateTime.utc(2026, 11, 6);
+      const origin = SourceId('quark-local-origin');
+      const receiving = SourceId('quark-local-receiving');
+      const account = 'local:00000000-0000-4000-8000-000000000001';
+      const rawFid = 'fixture-local-file-id';
+      const revision = 'mtime:1788659123000';
+      for (final (device, id, accountId) in [
+        (a, origin, account),
+        (b, receiving, 'local:00000000-0000-4000-8000-000000000002'),
+      ]) {
+        device.accounts.save(
+          SourceAccount(
+            id: id,
+            provider: 'quark',
+            accountId: accountId,
+            authProfileId: quarkLocalAuthProfileId,
+            displayName: 'Fixture Quark',
+            credentialRef: 'fixture-quark-credential-ref',
+            createdAt: now,
+            updatedAt: now,
+            lifecycle: SourceLifecycle.configured,
+            enabled: true,
+          ),
+        );
+        device.registry.register(LocalStorageSource(id: id));
+      }
+      a.catalog.add(
+        LibraryEntry(
+          series: Series(id: _series, title: 'Local Quark manga'),
+          publication: const Publication(
+            id: _publication,
+            seriesId: _series,
+            title: '第一卷',
+          ),
+          document: Document(
+            id: _document,
+            format: DocumentFormat.cbz,
+            pageCount: 0,
+            expectedRemoteSize: 1024,
+            expectedRemoteRevision: revision,
+          ),
+          replica: DocumentReplica(
+            id: const DocumentReplicaId('quark-local-book'),
+            documentId: _document,
+            sourceId: origin,
+            locator: QuarkLocator.file(rawFid),
+            kind: DocumentReplicaKind.remote,
+          ),
+        ),
+      );
+      await a.chooseFolder(const SourceId('quark-local-a'), _target);
+      expect(a.message, isNull);
+      expect(a.catalog.entries.single.replica?.sourceId, origin);
+      expect(a.catalog.exportRemoteReferences(), isEmpty);
+      final device = a.target!.deviceId;
+      final core = utf8.decode(
+        dav.files['${_directory}manjian-progress-$device.json']!,
+      );
+      expect(core, contains('Local Quark manga'));
+      for (final privateValue in [
+        account,
+        rawFid,
+        origin.value,
+        quarkLocalAuthProfileId,
+      ]) {
+        expect(core, isNot(contains(privateValue)));
+      }
+      expect(core, isNot(contains('fixture-quark-credential-ref')));
+      final sidecar = '${_directory}manjian-quark-$device.json';
+      expect(dav.files, isNot(contains(sidecar)));
+
+      // A forged sidecar cannot turn this local identity into a portable one.
+      dav.files[sidecar] = utf8.encode(
+        jsonEncode({
+          'version': 1,
+          'remoteReferences': [
+            [_document.value, 'quark', account, rawFid, 1024, revision],
+          ],
+          'relocations': [],
+        }),
+      );
+      await b.chooseFolder(const SourceId('quark-local-b'), _target);
+      expect(b.message, contains('夸克网盘来源未能同步'));
+      expect(b.catalog.entries.single.isSyncedOnly, isTrue);
+      expect(b.catalog.entries.single.replica, isNull);
+      expect(b.catalog.exportRemoteReferences(), isEmpty);
     },
   );
 

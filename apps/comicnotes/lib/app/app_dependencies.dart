@@ -279,7 +279,7 @@ Future<AppDependencies> openAppDependencies() async {
             row.displayName.trim().isEmpty ? kind.label : row.displayName,
             kind.root,
             accounts.restoring ? '正在恢复来源' : accounts.cloud.rowStatus(row),
-            providerLabel: kind.label,
+            providerLabel: isLocalQuarkSource(row) ? '夸克网盘 · 本机来源' : kind.label,
           ),
     ],
   );
