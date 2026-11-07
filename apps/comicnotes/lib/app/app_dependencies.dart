@@ -282,6 +282,7 @@ Future<AppDependencies> openAppDependencies() async {
   final agentLinks = StreamController<Uri>.broadcast();
   final agent = AgentLibraryService(
     catalog: catalog,
+    annotations: annotationStore,
     database: database,
     registry: sources,
     accounts: accounts.accounts.records,
