@@ -610,6 +610,7 @@ final class QuarkApi {
   });
 
   static const _downloadUrlKeys = ['download_url', 'downloadUrl', 'url'];
+  static const _originalDownloadHost = 'dl-pc-zb.drive.quark.cn';
   static const _pdfPreviewHost = 'dl-c-zb-u.drive.quark.cn';
 
   static _QuarkLink? _directLink(Object? data, String fid) {
@@ -674,7 +675,9 @@ final class QuarkApi {
     for (var redirects = 0; redirects <= 4; redirects++) {
       if (!_downloadTarget(target, preview: preview)) throw _badResponse;
       final previewHost = preview && target.host == _pdfPreviewHost;
-      final cookie = _firstPartyDownloadHost(target.host) || previewHost
+      final originalHost = !preview && target.host == _originalDownloadHost;
+      final cookie =
+          _firstPartyDownloadHost(target.host) || previewHost || originalHost
           ? _cookies._header(target)
           : null;
       onRequest?.call();
@@ -708,7 +711,7 @@ final class QuarkApi {
       uri.port == 443 &&
       (_firstPartyDownloadHost(uri.host) ||
           uri.host.endsWith('.aliyuncs.com') ||
-          (preview && uri.host == _pdfPreviewHost));
+          uri.host == (preview ? _pdfPreviewHost : _originalDownloadHost));
 
   static bool _firstPartyDownloadHost(String host) =>
       host == _driveHost ||

@@ -14,6 +14,8 @@ const _fid = 'opaque/日本%+甲 书';
 const _mtime = 1748904000000;
 const _cdn = 'dl-pc-zb-cf.pds.quark.cn';
 const _url = 'https://$_cdn/object?signature=fixture';
+const _originalHost = 'dl-pc-zb.drive.quark.cn';
+const _originalUrl = 'https://$_originalHost/signed?signature=fixture';
 const _previewHost = 'dl-c-zb-u.drive.quark.cn';
 const _previewUrl = 'https://$_previewHost/object?signature=fixture';
 
@@ -653,14 +655,15 @@ void main() {
       expect(failures.single.stage, QuarkFileStage.pdfPreview);
       expect(failures.single.httpStatus, 400);
       expect(failures.single.providerCode, 23018);
-      fixture.previewReply = () =>
-          _pdfPreviewResponse(64, url: 'https://example.org/preview');
-      await expectLater(
-        fixture.source.openPdfPreview(locator),
-        _sourceFailure(SourceErrorKind.protocol),
-      );
-      expect(failures.last.stage, QuarkFileStage.pdfPreview);
-      expect(failures.last.linkIssue, QuarkLinkIssue.rejectedTarget);
+      for (final url in ['https://example.org/preview', _originalUrl]) {
+        fixture.previewReply = () => _pdfPreviewResponse(64, url: url);
+        await expectLater(
+          fixture.source.openPdfPreview(locator),
+          _sourceFailure(SourceErrorKind.protocol),
+        );
+        expect(failures.last.stage, QuarkFileStage.pdfPreview);
+        expect(failures.last.linkIssue, QuarkLinkIssue.rejectedTarget);
+      }
       expect(
         fixture.requests.map((r) => r.uri.host),
         everyElement('drive-pc.quark.cn'),
@@ -873,52 +876,76 @@ void main() {
   });
 
   test(
-    'allows authorized first-party cookies, strips them on external CDN, rejects unknown redirect',
+    'scopes original download cookies on both trusted hosts and strips them on external CDN',
     () async {
       final fixture = _Fixture(
         cookies: [
           _cookie('domain', 'applies', '.quark.cn', '/'),
           _cookie('drive', 'host-only', 'drive-pc.quark.cn', '/'),
-          _cookie('elsewhere', 'not-on-this-path', '.quark.cn', '/another'),
+          _cookie('cdn', 'path-only', _originalHost, '/signed'),
+          _cookie('elsewhere', 'not-on-this-path', _originalHost, '/another'),
           _cookie('expired', 'removed', '.quark.cn', '/', expiresAt: 1),
         ],
       );
       addTearDown(fixture.close);
+
+      QuarkResponse redirect(String location) => QuarkResponse(
+        statusCode: 302,
+        headers: {
+          'location': [location],
+        },
+        body: const Stream.empty(),
+      );
+
       fixture.downloadReply = (request) {
         if (request.uri.host == _cdn) {
           expect(request.headers['Cookie'], 'domain=applies');
-          return QuarkResponse(
-            statusCode: 302,
-            headers: {
-              'location': [
-                'https://bucket.oss-cn-hangzhou.aliyuncs.com/object',
-              ],
-            },
-            body: const Stream.empty(),
-          );
+          return redirect(_originalUrl);
+        }
+        if (request.uri.host == _originalHost) {
+          expect(request.headers['Cookie'], 'cdn=path-only; domain=applies');
+          return redirect('https://bucket.oss-cn-hangzhou.aliyuncs.com/object');
         }
         expect(request.headers.containsKey('Cookie'), isFalse);
         return fixture.range(request);
       };
-      final input = await fixture.source.openRandomAccess(
-        QuarkLocator.file(_fid),
-      );
-      addTearDown(input.close);
-      expect(await input.read(15, 3), [15, 16, 17]);
 
-      fixture.downloadReply = (_) => QuarkResponse(
-        statusCode: 302,
-        headers: {
-          'location': ['https://drive-pc.quark.cn.example.org/object'],
-        },
-        body: const Stream.empty(),
+      final locator = QuarkLocator.file(_fid);
+      final redirected = await fixture.source.openRandomAccess(locator);
+      addTearDown(redirected.close);
+      expect(await redirected.read(15, 3), [15, 16, 17]);
+      expect(
+        fixture.requests.map((request) => request.uri.host),
+        containsAllInOrder([
+          _cdn,
+          _originalHost,
+          'bucket.oss-cn-hangzhou.aliyuncs.com',
+        ]),
       );
-      final count = fixture.requests.length;
-      await expectLater(
-        input.read(0, 1),
-        _sourceFailure(SourceErrorKind.protocol),
+
+      fixture.links[0] = _originalUrl;
+      final direct = await fixture.source.openRandomAccess(locator);
+      addTearDown(direct.close);
+      expect(await direct.read(27, 3), [27, 28, 29]);
+      expect(
+        fixture.requests.where((r) => r.uri.host == _originalHost),
+        hasLength(2),
       );
-      expect(fixture.requests, hasLength(count + 1));
+
+      for (final blocked in [
+        'https://drive-pc.quark.cn.example.org/object',
+        'https://dl-pc-sz.drive.quark.cn/object',
+        'http://$_originalHost/signed',
+      ]) {
+        fixture.downloadReply = (_) => redirect(blocked);
+        final count = fixture.requests.length;
+        await expectLater(
+          direct.read(0, 1),
+          _sourceFailure(SourceErrorKind.protocol),
+        );
+        expect(fixture.requests, hasLength(count + 1));
+        expect(fixture.requests.last.uri.host, _originalHost);
+      }
     },
   );
 
