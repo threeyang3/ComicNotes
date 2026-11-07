@@ -1,8 +1,8 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:comicnotes/features/documents/local_document_factory.dart';
+import 'package:comicnotes/features/documents/quark_pdf_preview.dart';
 import 'package:comicnotes/features/sources/remote_preparation_controller.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -13,6 +13,7 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -176,26 +177,183 @@ void main() {
       );
     },
   );
+
+  test(
+    'a pending Quark PDF opens its preview without preparing the original',
+    () async {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final catalog = SqliteLibraryCatalog(db);
+      final store = SqliteDocumentStore(db);
+      final previewBytes = Uint8List(256 * 1024);
+      previewBytes.setAll(0, ascii.encode('%PDF-1.4\n'));
+      final transport = _FixtureTransport(previewBytes, pdfPreview: true);
+      final session = SourceSession();
+      addTearDown(session.revoke);
+      final source = QuarkStorageSource(
+        id: const SourceId('quark-pdf-fixture'),
+        displayName: 'Quark PDF fixture',
+        api: QuarkApi(
+          session: QuarkSession.fromCookieHeader('session=fixture'),
+          transport: transport,
+        ),
+        session: session,
+      );
+      final registry = SourceRegistry([source]);
+      final usage = ReplicaUsage();
+      final cancellation = CancellationController().token;
+      const factory = LocalDocumentFactory();
+      final importer = AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+        inspector: factory,
+      );
+      final opener = OpenDocumentUseCase(
+        documents: store,
+        replicas: store,
+        pageMaps: catalog,
+        sources: registry,
+        factory: factory,
+        usage: usage,
+      );
+      final preparation = RemotePreparationController(
+        catalog: catalog,
+        registry: registry,
+        importer: importer,
+        openRaw: opener.execute,
+        openPreview: (id, {cancellation}) =>
+            openLibraryQuarkPdfPreview(opener, id, cancellation: cancellation),
+      )..setWindowHidden(true);
+      addTearDown(preparation.dispose);
+      final file = (await source.list(QuarkLocator.root)).single;
+      final registered = await importer.register(
+        binding: SourceBinding(registry, source),
+        entry: file,
+        title: 'Pending PDF',
+        newSeriesTitle: 'Quark PDF fixture',
+        cancellation: cancellation,
+      );
+      final original = registered.entry.document;
+      final replica = registered.entry.replica!;
+      expect(original.needsPreparation, isTrue);
+      await expectLater(
+        preparation.prepareForDownload(original.id, replica, cancellation),
+        throwsA(
+          isA<SourceException>().having(
+            (error) => error.kind,
+            'kind',
+            SourceErrorKind.protocol,
+          ),
+        ),
+      );
+      final originalFailure = catalog
+          .browseDocument(original.id)!
+          .document
+          .preparationError;
+      expect(originalFailure, isNotNull);
+      expect(transport.originalLinks, 1);
+
+      const pdfChannel = MethodChannel('comicnotes/pdf');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final nativeCalls = <String>[];
+      messenger.setMockMethodCallHandler(pdfChannel, (call) async {
+        nativeCalls.add(call.method);
+        if (call.method == 'openRemote') {
+          expect(call.arguments['size'], previewBytes.length);
+          return {'handle': 'quark-preview-fixture', 'pageCount': 3};
+        }
+        return switch (call.method) {
+          'render' => Uint8List.fromList([call.arguments['index'] as int]),
+          'close' => true,
+          _ => throw StateError('Unexpected PDF method: ${call.method}'),
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(pdfChannel, null));
+
+      final opened = await preparation.open(
+        original.id,
+        cancellation: cancellation,
+      );
+      try {
+        expect(opened.id, original.id);
+        expect(opened.pageCount, 3);
+        expect(await opened.readPage(1), [1]);
+        expect(preparation.isReading, isTrue);
+        expect(
+          () => usage.deleting(replica.id),
+          throwsA(isA<OfflineException>()),
+        );
+      } finally {
+        await opened.close();
+      }
+      expect(preparation.isReading, isFalse);
+      usage.deleting(replica.id)();
+      expect(nativeCalls, ['openRemote', 'render', 'close']);
+      expect(transport.originalLinks, 1);
+      expect(transport.previewLinks, 1);
+      expect(
+        transport.contentBytes,
+        inInclusiveRange(1, previewBytes.length - 1),
+      );
+      final retained = catalog.browseDocument(original.id)!;
+      expect(retained.replica!.id, replica.id);
+      expect(retained.document.needsPreparation, isTrue);
+      expect(retained.document.preparationError, originalFailure);
+      expect(retained.document.expectedRemoteSize, original.expectedRemoteSize);
+      expect(retained.document.fingerprint, original.fingerprint);
+      expect(catalog.pagesForDocument(original.id), isEmpty);
+
+      catalog.completePreparation(
+        Document(
+          id: original.id,
+          format: DocumentFormat.pdf,
+          pageCount: 1,
+          fingerprint: 'pdf-range-v1:fixture-original',
+        ),
+        const [
+          DocumentPage(
+            id: PageId('original-page'),
+            pageIndex: 0,
+            sourceName: '第 1 页',
+            locator: SourcePageLocator(
+              entryName: 'pdf-page-0',
+              entryOccurrence: 0,
+              archiveOrder: 0,
+              uncompressedSize: 0,
+              crc32: 0,
+            ),
+          ),
+        ],
+      );
+      expect(await openLibraryQuarkPdfPreview(opener, original.id), isNull);
+      expect(transport.previewLinks, 1);
+    },
+  );
 }
 
 const _fid = 'quark/import+原始';
 const _contentHost = 'dl-pc-zb-cf.pds.quark.cn';
+const _previewHost = 'dl-c-zb-u.drive.quark.cn';
 
 final class _FixtureTransport implements QuarkTransport {
-  _FixtureTransport(this.bytes);
+  _FixtureTransport(this.bytes, {this.pdfPreview = false});
 
   final Uint8List bytes;
+  final bool pdfPreview;
   final ranges = <(int, int)>[];
   int contentBytes = 0;
+  int originalLinks = 0;
+  int previewLinks = 0;
   bool _closed = false;
 
   Map<String, Object> get _item => {
     'fid': _fid,
     'file': true,
     'dir': false,
-    'file_name': '测试系列 Vol.01.cbz',
+    'file_name': pdfPreview ? '测试系列.pdf' : '测试系列 Vol.01.cbz',
     'pdir_fid': '0',
-    'size': bytes.length,
+    'size': pdfPreview ? bytes.length + 1 : bytes.length,
     'updated_at': 1794009600000,
   };
 
@@ -209,7 +367,7 @@ final class _FixtureTransport implements QuarkTransport {
   }) async {
     expect(_closed, isFalse);
     cancellation.throwIfCancelled();
-    if (uri.host == _contentHost) {
+    if (uri.host == (pdfPreview ? _previewHost : _contentHost)) {
       expect(method, 'GET');
       final range = RegExp(
         r'^bytes=(\d+)-(\d+)$',
@@ -244,6 +402,13 @@ final class _FixtureTransport implements QuarkTransport {
         expect(uri.queryParameters['fid'], _fid);
         data = _item;
       case '/1/clouddrive/file/download':
+        originalLinks++;
+        if (pdfPreview) {
+          return QuarkResponse(
+            statusCode: 400,
+            body: Stream.value(utf8.encode('{"code":23018}')),
+          );
+        }
         expect(method, 'POST');
         expect(jsonDecode(body!), {
           'fids': [_fid],
@@ -251,6 +416,17 @@ final class _FixtureTransport implements QuarkTransport {
         data = [
           {..._item, 'download_url': 'https://$_contentHost/signed-fixture'},
         ];
+      case '/1/clouddrive/pdf/preview':
+        expect(pdfPreview, isTrue);
+        expect(method, 'POST');
+        expect(jsonDecode(body!), {'fid': _fid});
+        previewLinks++;
+        data = {
+          'fid': _fid,
+          'size': bytes.length,
+          'page_number': 3,
+          'download_url': 'https://$_previewHost/signed-fixture',
+        };
       default:
         throw StateError('Unexpected Quark fixture request');
     }

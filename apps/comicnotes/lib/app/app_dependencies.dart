@@ -18,6 +18,7 @@ import '../features/offline/download_queue_store.dart';
 import '../features/backup/library_backup.dart';
 import '../features/covers/cover_cache.dart';
 import '../features/documents/local_document_factory.dart';
+import '../features/documents/quark_pdf_preview.dart';
 import '../features/library/series_link_icons.dart';
 import '../features/library/series_related_links_store.dart';
 import '../features/settings/local_storage_service.dart';
@@ -212,6 +213,10 @@ Future<AppDependencies> openAppDependencies() async {
     importer: importer,
     openRaw: opener.execute,
     openRawCancellable: opener.execute,
+    openPreview: quarkExperimentEnabled
+        ? (id, {cancellation}) =>
+              openLibraryQuarkPdfPreview(opener, id, cancellation: cancellation)
+        : null,
     covers: covers,
   );
   final downloadQueue = DownloadQueue(

@@ -10,5 +10,6 @@ export 'src/source_accounts.dart';
 export 'src/remote_library.dart';
 
 export 'src/replica_usage.dart';
+export 'src/session_document.dart';
 export 'src/offline_coordinator.dart';
 export 'src/note_service.dart';
