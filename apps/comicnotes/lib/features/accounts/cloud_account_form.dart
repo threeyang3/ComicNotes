@@ -33,6 +33,7 @@ class CloudAccountDraft {
 
   String get title =>
       reconnect != null ? '重新连接 ${kind.label}' : '连接 ${kind.label}';
+  String get submitLabel => quark && !useQuarkCookie ? '同意并打开夸克登录页' : title;
   String get userLabel => custom ? '用户名' : '坚果云邮箱';
   String get passwordLabel => custom ? '密码' : '应用密码';
   String get help => switch (kind) {
@@ -41,7 +42,7 @@ class CloudAccountDraft {
     CloudSourceKind.quark =>
       useQuarkCookie
           ? '登录夸克网页后，从开发者工具的「网络 → 请求标头」复制 Cookie，只粘贴到此处。漫笺核验账号后才会连接，登录信息保存在本机钥匙串。'
-          : '在夸克官方页面自行登录，然后确认允许漫笺使用此次登录会话读取文件。',
+          : '同意后，在漫笺内打开夸克官网。网页登录完成后，漫笺会读取这次会话以核验并只读连接网盘。核验通过后，登录信息保存在本机钥匙串。',
     CloudSourceKind.oneDrive =>
       _builtInClientId.isEmpty
           ? '使用在 Microsoft Entra 注册的应用 Client ID。应用需支持个人 Microsoft 账号，并启用公共客户端流；授权只读取 OneDrive 文件。'
@@ -215,11 +216,7 @@ class CloudAccountDraft {
         if (quark && useQuarkCookie)
           field('password', 'Cookie', '', secure: true),
         actions([
-          button(
-            'submit',
-            quark && !useQuarkCookie ? '打开夸克官方登录页' : title,
-            submitFields: true,
-          ),
+          button('submit', submitLabel, submitFields: true),
           if (quark)
             button('quarkCookie', useQuarkCookie ? '返回网页登录' : '高级：输入 Cookie'),
           if (rows.isNotEmpty) button('cancel', '取消'),
@@ -505,11 +502,7 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                     children: [
                       FilledButton(
                         onPressed: _submit,
-                        child: Text(
-                          _draft.quark && !_draft.useQuarkCookie
-                              ? '打开夸克官方登录页'
-                              : _draft.title,
-                        ),
+                        child: Text(_draft.submitLabel),
                       ),
                       if (_draft.quark)
                         TextButton(

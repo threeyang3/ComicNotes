@@ -2,8 +2,7 @@
 import Cocoa
 import WebKit
 
-/// A temporary, app-owned WebKit login session. Export is initiated by a
-/// native consent control that the webpage cannot activate.
+/// A temporary, app-owned WebKit session opened after the user consents in the account form.
 final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
   private static let driveURL = URL(string: "https://pan.quark.cn/list#/list/all")!
   private static let navigationHosts: Set<String> = [
@@ -17,13 +16,16 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
     ("drive-pc.quark.cn", "/1/clouddrive/file/download"),
     ("drive-pc.quark.cn", "/1/clouddrive/task"),
   ]
-  private static let consentText = "请在夸克网页内完成登录，再允许漫笺将所需会话保存到本机钥匙串。"
+  private static let sessionSignals: Set<String> = ["__pus", "__puus"]
+  private static let waitingText = "请在夸克网页内完成登录，漫笺会自动尝试核验。"
   private let window: NSWindow
   private let webView: WKWebView
-  private let status = NSTextField(wrappingLabelWithString: consentText)
-  private let consent = NSButton()
+  private let status = NSTextField(wrappingLabelWithString: waitingText)
+  private let verifyButton = NSButton()
   private let verify: ([[String: Any]], @escaping (String?) -> Void) -> Void
   private var completion: ((Bool) -> Void)?
+  private var automaticCheck: Task<Void, Never>?
+  private var cookieStore: WKHTTPCookieStore { webView.configuration.websiteDataStore.httpCookieStore }
 
   init(verify: @escaping ([[String: Any]], @escaping (String?) -> Void) -> Void,
        completion: @escaping (Bool) -> Void) {
@@ -43,17 +45,17 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
     window.delegate = self
     webView.navigationDelegate = self
 
-    consent.title = "登录后允许连接"
-    consent.bezelStyle = .rounded
-    consent.target = self
-    consent.action = #selector(authorize)
+    verifyButton.title = "已登录，立即核验"
+    verifyButton.bezelStyle = .rounded
+    verifyButton.target = self
+    verifyButton.action = #selector(verifyManually)
     let cancel = NSButton(title: "取消", target: self, action: #selector(close))
     cancel.keyEquivalent = "\u{1b}"
     status.textColor = .secondaryLabelColor
     status.maximumNumberOfLines = 2
-    consent.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+    verifyButton.setContentHuggingPriority(.defaultHigh, for: .horizontal)
     cancel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-    let footer = NSStackView(views: [status, cancel, consent])
+    let footer = NSStackView(views: [status, cancel, verifyButton])
     footer.orientation = .horizontal
     footer.alignment = .centerY
     footer.spacing = 12
@@ -81,6 +83,7 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
     window.center()
     window.makeKeyAndOrderFront(nil)
     webView.load(URLRequest(url: Self.driveURL))
+    watchForSession()
   }
 
   @objc func close() {
@@ -88,9 +91,11 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
   }
 
   func windowWillClose(_ notification: Notification) {
-    webView.stopLoading()
     let finish = completion
     completion = nil
+    automaticCheck?.cancel()
+    automaticCheck = nil
+    webView.stopLoading()
     finish?(false)
   }
 
@@ -98,67 +103,103 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
     Self.allowsNavigation(to: webView.url) && webView.url?.host == "pan.quark.cn"
   }
 
-  @objc private func authorize() {
-    guard completion != nil, consent.isEnabled else { return }
-    guard isOnDriveOrigin else {
-      showConsentFailure("请在夸克网盘页面完成登录后重试。")
-      return
-    }
-    consent.isEnabled = false
-    status.stringValue = "正在核验夸克登录状态…"
-    webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
-      guard let self, self.completion != nil else { return }
-      guard self.isOnDriveOrigin else {
-        self.showConsentFailure("请在夸克网盘页面完成登录后重试。")
+  private func watchForSession() {
+    automaticCheck = Task { @MainActor [weak self] in
+      // Login can finish within the same page. Only inspect the local store until
+      // a session cookie appears, then ask the provider to verify it once.
+      while !Task.isCancelled {
+        do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+        guard let self, self.completion != nil else { return }
+        guard self.verifyButton.isEnabled, self.isOnDriveOrigin else { continue }
+        let cookies = await self.cookieStore.allCookies()
+        guard !Task.isCancelled, self.completion != nil else { return }
+        guard self.verifyButton.isEnabled, self.isOnDriveOrigin else { continue }
+        let scoped = Self.scopedCookies(cookies)
+        guard Self.hasSessionSignal(scoped) else { continue }
+        self.verifySession(scoped)
         return
-      }
-      let now = Date()
-      let scoped = cookies.compactMap { cookie -> [String: Any]? in
-        let domain = cookie.domain.lowercased()
-        let path = cookie.path
-        let inScope = Self.sessionEndpoints.contains { host, endpoint in
-          let domainMatches = host == domain ||
-            (domain.hasPrefix(".") && ("." + host).hasSuffix(domain))
-          let pathMatches = endpoint == path || endpoint.hasPrefix(path.hasSuffix("/") ? path : path + "/")
-          return domainMatches && pathMatches
-        }
-        guard inScope, !cookie.value.isEmpty,
-          cookie.expiresDate.map({ $0 > now }) ?? true else { return nil }
-        let expiresAt: Any = cookie.expiresDate.map {
-          Int64($0.timeIntervalSince1970 * 1000)
-        }.map { $0 as Any } ?? NSNull()
-        return [
-          "name": cookie.name, "value": cookie.value, "domain": cookie.domain,
-          "path": cookie.path, "secure": cookie.isSecure, "expiresAt": expiresAt,
-        ]
-      }
-      let knownSessionNames: Set<String> = ["__pus", "__puus", "__uid", "__kps"]
-      let sessionCount = scoped.filter { cookie in
-        guard let name = cookie["name"] as? String else { return false }
-        return knownSessionNames.contains(name)
-      }.count
-      NSLog("Quark authorization WebKit scoped=\(scoped.count) recognizedSession=\(sessionCount)")
-      guard !scoped.isEmpty else {
-        self.showConsentFailure("没有取得可供漫笺核验的网页会话，可在此窗口重试。")
-        self.compareWebKitAccount()
-        return
-      }
-      self.verify(scoped) { [weak self] error in
-        guard let self, let finish = self.completion else { return }
-        if let error {
-          self.showConsentFailure(error)
-          self.compareWebKitAccount()
-          return
-        }
-        self.completion = nil
-        self.close()
-        finish(true)
       }
     }
   }
 
-  private func showConsentFailure(_ message: String) {
-    consent.isEnabled = true
+  @objc private func verifyManually() {
+    guard completion != nil, verifyButton.isEnabled else { return }
+    guard isOnDriveOrigin else {
+      showVerificationFailure("请在夸克网盘页面完成登录后重试。")
+      return
+    }
+    verifyButton.isEnabled = false
+    status.stringValue = "正在核验夸克登录状态…"
+    cookieStore.getAllCookies { [weak self] cookies in
+      guard let self, self.completion != nil else { return }
+      guard self.isOnDriveOrigin else {
+        self.showVerificationFailure("请在夸克网盘页面完成登录后重试。")
+        return
+      }
+      let scoped = Self.scopedCookies(cookies)
+      guard !scoped.isEmpty else {
+        self.showVerificationFailure("请先在网页内完成登录，再核验连接。")
+        return
+      }
+      self.verifySession(scoped)
+    }
+  }
+
+  private static func scopedCookies(_ cookies: [HTTPCookie]) -> [HTTPCookie] {
+    let now = Date()
+    return cookies.filter { cookie in
+      guard !cookie.value.isEmpty, cookie.expiresDate.map({ $0 > now }) ?? true else { return false }
+      let domain = cookie.domain.lowercased()
+      let path = cookie.path
+      return sessionEndpoints.contains { host, endpoint in
+        let domainMatches = host == domain ||
+          (domain.hasPrefix(".") && ("." + host).hasSuffix(domain))
+        let pathMatches = endpoint == path || endpoint.hasPrefix(path.hasSuffix("/") ? path : path + "/")
+        return domainMatches && pathMatches
+      }
+    }
+  }
+
+  private static func hasSessionSignal(_ cookies: [HTTPCookie]) -> Bool {
+    cookies.contains { sessionSignals.contains($0.name) }
+  }
+
+  private func verifySession(_ cookies: [HTTPCookie]) {
+    // A manual check before login must leave the automatic attempt available.
+    if Self.hasSessionSignal(cookies) {
+      automaticCheck?.cancel()
+      automaticCheck = nil
+    }
+    verifyButton.isEnabled = false
+    status.stringValue = "正在核验夸克登录状态…"
+    let scoped = cookies.map { cookie -> [String: Any] in
+      let expiresAt: Any = cookie.expiresDate.map {
+        Int64($0.timeIntervalSince1970 * 1000)
+      }.map { $0 as Any } ?? NSNull()
+      return [
+        "name": cookie.name, "value": cookie.value, "domain": cookie.domain,
+        "path": cookie.path, "secure": cookie.isSecure, "expiresAt": expiresAt,
+      ]
+    }
+    let knownSessionNames = Self.sessionSignals.union(["__uid", "__kps"])
+    let sessionCount = cookies.filter { knownSessionNames.contains($0.name) }.count
+    NSLog("Quark authorization WebKit scoped=\(scoped.count) recognizedSession=\(sessionCount)")
+    verify(scoped) { [weak self] error in
+      guard let self, let finish = self.completion else { return }
+      if let error {
+        self.showVerificationFailure(error)
+        self.compareWebKitAccount()
+        return
+      }
+      self.completion = nil
+      self.close()
+      finish(true)
+    }
+  }
+
+  private func showVerificationFailure(_ message: String) {
+    verifyButton.title = "重试核验"
+    verifyButton.isEnabled = true
     status.stringValue = message
   }
 
