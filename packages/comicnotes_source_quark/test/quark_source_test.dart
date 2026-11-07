@@ -14,6 +14,8 @@ const _fid = 'opaque/日本%+甲 书';
 const _mtime = 1748904000000;
 const _cdn = 'dl-pc-zb-cf.pds.quark.cn';
 const _url = 'https://$_cdn/object?signature=fixture';
+const _previewHost = 'dl-c-zb-u.drive.quark.cn';
+const _previewUrl = 'https://$_previewHost/object?signature=fixture';
 
 void main() {
   test(
@@ -482,6 +484,195 @@ void main() {
   }
 
   test(
+    'PDF preview reads a distinct representation and refreshes only its link',
+    () async {
+      final previewBytes = _previewPdf();
+      final samples = <QuarkReadSample>[];
+      final sourceSamples = <QuarkReadSample>[];
+      final fixture = _Fixture(
+        cookies: [
+          _cookie('account', 'fixture', '.quark.cn', '/'),
+          _cookie('preview', 'fixture', _previewHost, '/'),
+          _cookie('unrelatedHost', 'fixture', 'other.quark.cn', '/'),
+          _cookie('unrelatedPath', 'fixture', _previewHost, '/private'),
+        ],
+        onReadSample: sourceSamples.add,
+      );
+      addTearDown(fixture.close);
+      fixture.row = {...fixture.row, 'file_name': '漫画.pdf'};
+      var previewRequests = 0;
+      fixture.previewReply = () => _pdfPreviewResponse(
+        previewBytes.length,
+        url: previewRequests++ == 0
+            ? _previewUrl
+            : 'https://$_previewHost/renewed',
+      );
+      fixture.downloadReply = (request) =>
+          fixture.range(request, payload: previewBytes);
+      final locator = QuarkLocator.file(_fid);
+      final original = await fixture.source.openRandomAccess(locator);
+      addTearDown(original.close);
+
+      final preview = await fixture.source.openPdfPreview(
+        locator,
+        onReadSample: samples.add,
+      );
+      addTearDown(preview.source.close);
+      expect(preview.pageCount, 1);
+      expect(await original.length(), fixture.content.length);
+      expect(await preview.source.length(), previewBytes.length);
+      expect(preview.source.identifier, isNot(original.identifier));
+      expect(
+        await (preview.source as VersionedRandomAccessDataSource)
+            .contentRevision(),
+        startsWith('pdf-preview:mtime:$_mtime:'),
+      );
+      expect(await preview.source.read(0, 8), previewBytes.sublist(0, 8));
+
+      fixture.downloadReply = (request) => request.uri.path == '/object'
+          ? QuarkResponse(statusCode: 403, body: const Stream.empty())
+          : fixture.range(request, payload: previewBytes);
+      final middle = previewBytes.length ~/ 2;
+      expect(
+        await preview.source.read(middle, 6),
+        previewBytes.sublist(middle, middle + 6),
+      );
+      final end = previewBytes.length - 10;
+      expect(await preview.source.read(end, 20), previewBytes.sublist(end));
+      expect(previewRequests, 2);
+      final apiRequests = fixture.requests.where(
+        (r) => r.uri.path.endsWith('/pdf/preview'),
+      );
+      expect(apiRequests.map((r) => r.method), ['POST', 'POST']);
+      expect(
+        apiRequests.map((r) => r.headers['Cookie']),
+        everyElement('account=fixture'),
+      );
+      expect(
+        apiRequests.map((r) => jsonDecode(r.body!)),
+        everyElement({'fid': _fid}),
+      );
+      expect(
+        fixture.requests.where((r) => r.uri.path.endsWith('/file/download')),
+        isEmpty,
+      );
+      final previewGets = fixture.requests.where(
+        (r) => r.uri.host == _previewHost,
+      );
+      expect(
+        previewGets.map((r) => r.headers['Cookie']?.split('; ')),
+        everyElement(unorderedEquals(['account=fixture', 'preview=fixture'])),
+      );
+      expect(
+        previewGets.map((r) => r.headers['Origin']),
+        everyElement('https://pan.quark.cn'),
+      );
+      expect(previewGets.map((r) => r.headers['Range']), [
+        'bytes=0-7',
+        'bytes=$middle-${middle + 5}',
+        'bytes=$middle-${middle + 5}',
+        'bytes=$end-${previewBytes.length - 1}',
+      ]);
+      expect(
+        samples.map((r) => r.totalBytes),
+        everyElement(previewBytes.length),
+      );
+      expect(samples.map((r) => r.bytes), [8, 6, 10]);
+      expect(samples.map((r) => r.contentRequests), [1, 2, 1]);
+      expect(samples.map((r) => r.fullDownload), everyElement(isFalse));
+      expect(sourceSamples, isEmpty);
+
+      fixture.links[0] = _previewUrl;
+      await expectLater(
+        original.read(0, 1),
+        _sourceFailure(SourceErrorKind.protocol),
+      );
+      expect(previewGets, hasLength(4));
+
+      fixture.session.revoke();
+      await expectLater(
+        preview.source.read(0, 1),
+        _sourceFailure(SourceErrorKind.cancelled),
+      );
+    },
+  );
+
+  test(
+    'PDF preview closes an ignored Range without consuming or falling back',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      fixture.row = {...fixture.row, 'file_name': '漫画.pdf'};
+      fixture.previewReply = () => _pdfPreviewResponse(fixture.content.length);
+      var bodyOpened = false;
+      var closed = false;
+      Stream<List<int>> body() async* {
+        bodyOpened = true;
+        yield fixture.content;
+      }
+
+      fixture.downloadReply = (_) => QuarkResponse(
+        statusCode: 200,
+        body: body(),
+        onClose: () async => closed = true,
+      );
+      final preview = await fixture.source.openPdfPreview(
+        QuarkLocator.file(_fid),
+      );
+      addTearDown(preview.source.close);
+      await expectLater(
+        preview.source.read(10, 8),
+        _sourceFailure(SourceErrorKind.rangeUnsupported),
+      );
+      expect(bodyOpened, isFalse);
+      expect(closed, isTrue);
+      expect(fixture.requests.where((r) => r.uri.host == _cdn), hasLength(1));
+      expect(
+        fixture.requests.where((r) => r.uri.path.endsWith('/file/download')),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'PDF preview reports numeric API failure and rejects unsafe targets',
+    () async {
+      final failures = <QuarkFileDiagnostic>[];
+      final fixture = _Fixture(onFileFailure: failures.add);
+      addTearDown(fixture.close);
+      fixture.row = {...fixture.row, 'file_name': '漫画.pdf'};
+      fixture.previewReply = () => _json({
+        'code': 23018,
+        'message': 'redacted provider text',
+      }, statusCode: 400);
+      final locator = QuarkLocator.file(_fid);
+      await expectLater(
+        fixture.source.openPdfPreview(locator),
+        _sourceFailure(SourceErrorKind.protocol),
+      );
+      expect(failures.single.stage, QuarkFileStage.pdfPreview);
+      expect(failures.single.httpStatus, 400);
+      expect(failures.single.providerCode, 23018);
+      fixture.previewReply = () =>
+          _pdfPreviewResponse(64, url: 'https://example.org/preview');
+      await expectLater(
+        fixture.source.openPdfPreview(locator),
+        _sourceFailure(SourceErrorKind.protocol),
+      );
+      expect(failures.last.stage, QuarkFileStage.pdfPreview);
+      expect(failures.last.linkIssue, QuarkLinkIssue.rejectedTarget);
+      expect(
+        fixture.requests.map((r) => r.uri.host),
+        everyElement('drive-pc.quark.cn'),
+      );
+      expect(
+        fixture.requests.where((r) => r.uri.path.endsWith('/file/download')),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
     'streams validated noncontiguous ranges and refreshes an expired link',
     () async {
       final fixture = _Fixture();
@@ -909,6 +1100,32 @@ QuarkResponse _json(
   body: Stream.value(utf8.encode(jsonEncode(payload))),
 );
 
+QuarkResponse _pdfPreviewResponse(int size, {String url = _url}) => _json({
+  'code': 0,
+  'data': {'fid': _fid, 'download_url': url, 'size': size, 'page_number': 1},
+});
+
+Uint8List _previewPdf() {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>',
+  ];
+  final output = StringBuffer('%PDF-1.4\n');
+  final offsets = <int>[];
+  for (var index = 0; index < objects.length; index++) {
+    offsets.add(output.length);
+    output.write('${index + 1} 0 obj\n${objects[index]}\nendobj\n');
+  }
+  final xref = output.length;
+  output.write('xref\n0 4\n0000000000 65535 f \n');
+  for (final offset in offsets) {
+    output.write('${offset.toString().padLeft(10, '0')} 00000 n \n');
+  }
+  output.write('trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n');
+  return Uint8List.fromList(ascii.encode(output.toString()));
+}
+
 class _Fixture {
   _Fixture({
     Uint8List? content,
@@ -976,26 +1193,28 @@ class _Fixture {
   int downloaded = 0;
   FutureOr<QuarkResponse> Function(_Request)? downloadReply;
   QuarkResponse Function()? linkReply;
+  QuarkResponse Function()? previewReply;
   QuarkResponse Function()? statReply;
   QuarkResponse Function()? sortReply;
   Map<String, List<String>> accountHeaders = {};
   QuarkResponse Function()? accountReply;
   List<_Request> get requests => transport.requests;
 
-  QuarkResponse range(_Request request, {String? etag}) {
+  QuarkResponse range(_Request request, {String? etag, Uint8List? payload}) {
+    final bytes = payload ?? content;
     final header = request.headers['Range']!;
     final bounds = RegExp(r'^bytes=(\d+)-(\d+)$').firstMatch(header)!;
     final start = int.parse(bounds[1]!);
     final end = int.parse(bounds[2]!);
     Stream<List<int>> body() async* {
       downloaded += end - start + 1;
-      yield content.sublist(start, end + 1);
+      yield bytes.sublist(start, end + 1);
     }
 
     return QuarkResponse(
       statusCode: 206,
       headers: {
-        'content-range': ['bytes $start-$end/${content.length}'],
+        'content-range': ['bytes $start-$end/${bytes.length}'],
         if (etag != null) 'etag': [etag],
       },
       body: body(),
@@ -1041,6 +1260,9 @@ class _Fixture {
     }
     if (path.endsWith('/file/info')) {
       return statReply?.call() ?? _json({'code': 0, 'data': row});
+    }
+    if (path.endsWith('/pdf/preview') && previewReply != null) {
+      return previewReply!();
     }
     if (path.endsWith('/file/download')) {
       final url = links[min(linkRequests++, links.length - 1)];

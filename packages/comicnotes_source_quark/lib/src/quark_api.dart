@@ -25,7 +25,13 @@ typedef QuarkAccountDiagnostic = ({
   String? profileShape,
 });
 
-enum QuarkFileStage { metadata, downloadLink, contentRequest, contentResponse }
+enum QuarkFileStage {
+  metadata,
+  downloadLink,
+  pdfPreview,
+  contentRequest,
+  contentResponse,
+}
 
 enum QuarkLinkIssue { invalidData, invalidUrl, rejectedTarget }
 
@@ -258,6 +264,7 @@ final class QuarkApi {
     void Function(Map<String, dynamic>)? validateAccount,
   }) async {
     final account = validateAccount != null;
+    final preview = uri.path == '/1/clouddrive/pdf/preview';
     cancellation.throwIfCancelled();
     final cookie = _cookies._header(uri);
     if (cookie == null) await _unauthorized(cancellation);
@@ -277,7 +284,9 @@ final class QuarkApi {
     );
     try {
       final status = response.statusCode;
-      if (status == 401) await _unauthorized(cancellation);
+      if (status == 401) {
+        await _unauthorized(cancellation, httpStatus: preview ? status : null);
+      }
       if (status != 200) {
         final failure = _statusError(status);
         if (account) {
@@ -287,8 +296,9 @@ final class QuarkApi {
         }
         final code =
             _onFileFailure != null &&
-                status == 400 &&
-                uri.path == '/1/clouddrive/file/download'
+                (preview ||
+                    (status == 400 &&
+                        uri.path == '/1/clouddrive/file/download'))
             ? await _downloadErrorCode(response, cancellation)
             : null;
         throw _withResponseStatus(failure, status, code);
@@ -329,7 +339,13 @@ final class QuarkApi {
       } else {
         final status = decoded['status'];
         final code = decoded['code'];
-        if (status == 401 || code == 401) await _unauthorized(cancellation);
+        if (status == 401 || code == 401) {
+          await _unauthorized(
+            cancellation,
+            httpStatus: preview ? response.statusCode : null,
+            providerCode: code,
+          );
+        }
         if (status is int && status >= 400) {
           throw _withResponseStatus(
             _statusError(status),
@@ -378,6 +394,8 @@ final class QuarkApi {
   Future<Never> _unauthorized(
     CancellationToken cancellation, {
     QuarkAccountIssue? issue,
+    int? httpStatus,
+    Object? providerCode,
   }) async {
     cancellation.throwIfCancelled();
     if (!_expired) {
@@ -385,7 +403,9 @@ final class QuarkApi {
       await _onUnauthorized?.call();
     }
     throw issue == null
-        ? _reauth
+        ? (httpStatus == null
+              ? _reauth
+              : _withResponseStatus(_reauth, httpStatus, providerCode))
         : SourceException(
             kind: _reauth.kind,
             message: _reauth.message,
@@ -565,7 +585,32 @@ final class QuarkApi {
     );
   }
 
+  Future<_QuarkPdfPreview> _pdfPreview(
+    String fid,
+    CancellationToken cancellation,
+  ) => _inFileStage(QuarkFileStage.pdfPreview, () async {
+    final response = await _json(
+      _drive('pdf/preview'),
+      cancellation,
+      body: {'fid': fid},
+    );
+    final data = response['data'];
+    if (data is! Map<String, dynamic>) {
+      throw _linkProtocol(QuarkLinkIssue.invalidData);
+    }
+    final pageCount = _nonnegativeInt(data['page_number']);
+    if (data['page_number'] != null && (pageCount == null || pageCount == 0)) {
+      throw _linkProtocol(QuarkLinkIssue.invalidData);
+    }
+    final link = _parseLink([data], fid, preview: true);
+    if (link.size == null || link.size == 0) {
+      throw _linkProtocol(QuarkLinkIssue.invalidData);
+    }
+    return (link: link, pageCount: pageCount);
+  });
+
   static const _downloadUrlKeys = ['download_url', 'downloadUrl', 'url'];
+  static const _pdfPreviewHost = 'dl-c-zb-u.drive.quark.cn';
 
   static _QuarkLink? _directLink(Object? data, String fid) {
     if (data is List) return _parseLink(data, fid);
@@ -579,7 +624,11 @@ final class QuarkApi {
     return null;
   }
 
-  static _QuarkLink _parseLink(Object? value, String fid) {
+  static _QuarkLink _parseLink(
+    Object? value,
+    String fid, {
+    bool preview = false,
+  }) {
     if (value is! List || value.length != 1) {
       throw _linkProtocol(QuarkLinkIssue.invalidData);
     }
@@ -595,7 +644,7 @@ final class QuarkApi {
         .firstOrNull;
     final uri = raw == null ? null : Uri.tryParse(raw);
     if (uri == null) throw _linkProtocol(QuarkLinkIssue.invalidUrl);
-    if (!_downloadTarget(uri)) {
+    if (!_downloadTarget(uri, preview: preview)) {
       throw _linkProtocol(QuarkLinkIssue.rejectedTarget);
     }
     return _QuarkLink(
@@ -616,20 +665,23 @@ final class QuarkApi {
   Future<QuarkResponse> _download(
     _QuarkLink link,
     CancellationToken cancellation, {
+    required bool preview,
     String? range,
     String? ifMatch,
     void Function()? onRequest,
   }) async {
     var target = link.uri;
     for (var redirects = 0; redirects <= 4; redirects++) {
-      if (!_downloadTarget(target)) throw _badResponse;
-      final cookie = _firstPartyDownloadHost(target.host)
+      if (!_downloadTarget(target, preview: preview)) throw _badResponse;
+      final previewHost = preview && target.host == _pdfPreviewHost;
+      final cookie = _firstPartyDownloadHost(target.host) || previewHost
           ? _cookies._header(target)
           : null;
       onRequest?.call();
       final response = await _send('GET', target, {
         'Accept-Encoding': 'identity',
         'Referer': '$_origin/',
+        if (previewHost) 'Origin': _origin,
         if (cookie != null) 'Cookie': cookie,
         if (range != null) 'Range': range,
         if (ifMatch != null) 'If-Match': ifMatch,
@@ -649,12 +701,14 @@ final class QuarkApi {
     throw _badResponse;
   }
 
-  static bool _downloadTarget(Uri uri) =>
+  static bool _downloadTarget(Uri uri, {required bool preview}) =>
       uri.scheme == 'https' &&
       uri.userInfo.isEmpty &&
       !uri.hasFragment &&
       uri.port == 443 &&
-      (_firstPartyDownloadHost(uri.host) || uri.host.endsWith('.aliyuncs.com'));
+      (_firstPartyDownloadHost(uri.host) ||
+          uri.host.endsWith('.aliyuncs.com') ||
+          (preview && uri.host == _pdfPreviewHost));
 
   static bool _firstPartyDownloadHost(String host) =>
       host == _driveHost ||
@@ -717,6 +771,8 @@ final class _QuarkItem {
   String? get revision =>
       modifiedAt == null ? null : 'mtime:${modifiedAt!.millisecondsSinceEpoch}';
 }
+
+typedef _QuarkPdfPreview = ({_QuarkLink link, int? pageCount});
 
 final class _QuarkLink {
   const _QuarkLink(this.uri, this.size, this.mtime, this.md5);

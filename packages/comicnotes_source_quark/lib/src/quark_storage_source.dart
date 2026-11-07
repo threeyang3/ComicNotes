@@ -237,6 +237,27 @@ final class QuarkStorageSource
     return _QuarkRandomAccess(this, item);
   });
 
+  /// Opens the provider's PDF preview as a distinct byte representation.
+  Future<({RandomAccessDataSource source, int? pageCount})> openPdfPreview(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+    void Function(QuarkReadSample)? onReadSample,
+  }) => _api._run(cancellation, (token) async {
+    await _api._ensureBound(token);
+    final item = await _file(locator, token);
+    if (!item.name.toLowerCase().endsWith('.pdf')) throw _badResponse;
+    final preview = await _api._pdfPreview(item.fid, token);
+    return (
+      source: _QuarkRandomAccess.preview(
+        this,
+        item,
+        preview,
+        onReadSample ?? this.onReadSample,
+      ),
+      pageCount: preview.pageCount,
+    );
+  });
+
   @override
   Stream<List<int>> openDownload(
     SourceLocator locator, {
@@ -318,21 +339,39 @@ final class _QuarkRandomAccess
     implements
         CancellableRandomAccessDataSource,
         VersionedRandomAccessDataSource {
-  _QuarkRandomAccess(this._source, this._item);
+  _QuarkRandomAccess(this._source, this._item)
+    : _preview = null,
+      _observe = _source.onReadSample;
+
+  _QuarkRandomAccess.preview(
+    this._source,
+    this._item,
+    _QuarkPdfPreview preview,
+    this._observe,
+  ) : _preview = (
+        size: preview.link.size!,
+        pageCount: preview.pageCount,
+        mtime: preview.link.mtime,
+      ),
+      _cachedLink = preview.link,
+      _md5 = preview.link.md5;
 
   final QuarkStorageSource _source;
   final _QuarkItem _item;
+  final ({int size, int? pageCount, int? mtime})? _preview;
+  final void Function(QuarkReadSample)? _observe;
   final _lifetime = CancellationController();
   _QuarkLink? _cachedLink;
   String? _etag;
   String? _md5;
 
   QuarkApi get _api => _source._api;
-  int get _size => _item.size!;
+  int get _size => _preview?.size ?? _item.size!;
 
   @override
   String get identifier =>
-      'quark:${_source.id.value}:${QuarkLocator.file(_item.fid).value}';
+      'quark:${_source.id.value}:${QuarkLocator.file(_item.fid).value}'
+      '${_preview == null ? '' : ':pdf-preview'}';
 
   @override
   bool get supportsRandomAccess => true;
@@ -346,16 +385,21 @@ final class _QuarkRandomAccess
   }
 
   @override
-  Future<String?> contentRevision() =>
-      _api._run(_lifetime.token, (token) async {
-        await _checkCurrentVersion(token);
-        return _item.revision;
-      });
+  Future<String?> contentRevision() => _api._run(_lifetime.token, (
+    token,
+  ) async {
+    await _checkCurrentVersion(token);
+    final preview = _preview;
+    final revision = _item.revision;
+    if (preview == null || revision == null) return revision;
+    return 'pdf-preview:$revision:${preview.size}:${preview.pageCount ?? ''}'
+        ':${preview.mtime ?? ''}:${_md5 ?? ''}';
+  });
 
   Future<void> _checkCurrentVersion(CancellationToken cancellation) async {
     final current = await _source._stat(_item.fid, cancellation);
     if (!current.isFile ||
-        current.size != _size ||
+        current.size != _item.size ||
         current.revision != _item.revision) {
       throw _changed;
     }
@@ -378,7 +422,7 @@ final class _QuarkRandomAccess
       if (maxLength == 0 || offset == _size) return Uint8List(0);
       final requested = maxLength < _size - offset ? maxLength : _size - offset;
       final end = offset + requested - 1;
-      final observe = _source.onReadSample;
+      final observe = _observe;
       final clock = observe == null ? null : (Stopwatch()..start());
       var requests = 0;
       final (_, response) = await _openResponse(
@@ -389,7 +433,12 @@ final class _QuarkRandomAccess
       try {
         _api._validateContentResponse(response, () {
           if (response.statusCode == 200) {
-            throw QuarkStorageSource.rangeUnsupported;
+            if (_preview == null) throw QuarkStorageSource.rangeUnsupported;
+            throw const SourceException(
+              kind: SourceErrorKind.rangeUnsupported,
+              message: '夸克 PDF 预览暂时无法分段读取。',
+              retryable: false,
+            );
           }
           if (response.statusCode != 206) {
             throw _statusError(response.statusCode);
@@ -443,6 +492,7 @@ final class _QuarkRandomAccess
       () => _api._download(
         link,
         cancellation,
+        preview: _preview != null,
         range: range,
         ifMatch: _etag,
         onRequest: onRequest,
@@ -463,14 +513,27 @@ final class _QuarkRandomAccess
   Future<_QuarkLink> _getLink(CancellationToken cancellation) async {
     final cached = _cachedLink;
     if (cached != null) return cached;
-    final next = await _api._inFileStage(
-      QuarkFileStage.downloadLink,
-      () => _api._link(_item.fid, cancellation),
-    );
+    final preview = _preview;
+    final _QuarkLink next;
+    if (preview == null) {
+      next = await _api._inFileStage(
+        QuarkFileStage.downloadLink,
+        () => _api._link(_item.fid, cancellation),
+      );
+      if (next.mtime != null &&
+          _item.modifiedAt != null &&
+          next.mtime != _item.modifiedAt!.millisecondsSinceEpoch) {
+        throw _changed;
+      }
+    } else {
+      final refreshed = await _api._pdfPreview(_item.fid, cancellation);
+      next = refreshed.link;
+      if (refreshed.pageCount != preview.pageCount ||
+          next.mtime != preview.mtime) {
+        throw _changed;
+      }
+    }
     if ((next.size != null && next.size != _size) ||
-        (next.mtime != null &&
-            _item.modifiedAt != null &&
-            next.mtime != _item.modifiedAt!.millisecondsSinceEpoch) ||
         (_md5 != null && next.md5 != null && next.md5 != _md5)) {
       throw _changed;
     }

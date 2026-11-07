@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
@@ -5,6 +7,7 @@ import 'app/app_dependencies.dart';
 import 'app/comicnotes_app.dart';
 import 'features/library/series_related_links_bar.dart';
 import 'features/accounts/cloud_accounts.dart';
+import 'features/documents/quark_pdf_preview_probe.dart';
 
 export 'app/comicnotes_app.dart';
 
@@ -64,4 +67,8 @@ Future<void> main() async {
       downloadQueue: dependencies.downloadQueue,
     ),
   );
+  const previewBytes = int.fromEnvironment('MANJIAN_QUARK_PDF_PREVIEW_BYTES');
+  if (quarkExperimentEnabled && previewBytes > 0) {
+    unawaited(runQuarkPdfPreviewProbe(dependencies, previewBytes));
+  }
 }

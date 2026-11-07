@@ -14,6 +14,7 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
     ("drive-pc.quark.cn", "/1/clouddrive/file/search"),
     ("drive-pc.quark.cn", "/1/clouddrive/file/info"),
     ("drive-pc.quark.cn", "/1/clouddrive/file/download"),
+    ("drive-pc.quark.cn", "/1/clouddrive/pdf/preview"),
     ("drive-pc.quark.cn", "/1/clouddrive/task"),
   ]
   private static let sessionSignals: Set<String> = ["__pus", "__puus"]
