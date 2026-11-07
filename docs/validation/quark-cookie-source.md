@@ -47,6 +47,15 @@ bash tools/run_manjian_acceptance.sh quark-preview --restart
 - [Sync Vault 播放指南](https://sync-vault.com/zh/data-and-media/video-playback/)确认桌面可按需播放夸克视频和切换清晰度，未公开请求接口或原文件读取方式。[夸克网页代码](https://g.alicdn.com/uc-cloud-drive-web-system/cloud-drive-web/4.5.90/index.js)分别通过 `/file/v2/play` 取视频播放流、通过 `/pdf/preview` 取在线 PDF 预览地址。后者可独立验证同一 156.3 MiB PDF 是否允许预览和首中末区间读取；不作为原件下载途径，也不能用于 CBZ 或 MOBI。
 - rclone 提案描述了按 FID 获取原文件、异步下载链接和提案作者的 Range 验证。[rclone 夸克提案](https://github.com/rclone/rclone/issues/9661)
 
+## EPUB 与 CBZ 预览调查
+
+检查了夸克公开网页包 4.5.90 的预览分发和压缩包操作。网页根据文件元数据的 `preview_way` 和 `obj_category` 选择 PDF、文档、图片或富文本预览。压缩包的 `/archive/preview_tree` 用于列出名称、大小和路径编号，网页只允许进入子目录。普通图片的 `/file/advanced_preview` 使用网盘文件 FID 和父目录 FID。云解压 `/archive/unarchive` 会在网盘生成文件，返回新文件的 FID。[夸克网页包](https://g.alicdn.com/uc-cloud-drive-web-system/cloud-drive-web/4.5.90/index.js) · [夸克云解压说明](https://pan.quark.cn/articles/003)
+
+- 《胆大党》第 14 卷的元数据返回 `application/epub+zip`、`obj_category=default`，无 `preview_way`。`/doc/previewnew` 返回了数据对象，缺少网页阅读器需要的 `preview_info` 和预览地址。`/pdf/preview` 返回 HTTP 400、错误码 `26001`，网页将其标为格式不支持。
+- 《薰香花朵凛然綻放》第 17 卷的元数据返回 `application/zip`、`obj_category=archive`，无 `preview_way`。确认基础权益可用后调用 `/archive/preview_tree`，有界轮询及之后复查均返回 `finish=false`，没有目录条目、原件地址或单页图像地址。该样本的包内图片读取尚未验证。
+
+本轮实测仅访问已登记的两个样本，漫画正文传输 0 字节。尚无能用于隔离版首、中、末页验证的预览或原件地址。
+
 ## 验收记录
 
 ```sh
