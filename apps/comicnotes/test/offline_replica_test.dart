@@ -877,9 +877,14 @@ void main() {
       },
     );
   }
-  for (final altered in [false, true]) {
+  for (final (altered, observerThrows) in [
+    (false, false),
+    (true, false),
+    (false, true),
+  ]) {
     test(
-      'completed replica recovery in a new storage root (altered: $altered)',
+      'completed replica recovery in a new storage root '
+      '(altered: $altered, observerThrows: $observerThrows)',
       () async {
         final identity = f.identity();
         final downloaded = await f.download();
@@ -902,7 +907,23 @@ void main() {
         f.db.dispose();
         f.openDb(offlineRoot: newRoot);
 
-        await f.coordinator.recover();
+        final progress = <OfflineRecoveryProgress>[];
+        await f.coordinator.recover(
+          onProgress: (value) {
+            progress.add(value);
+            if (observerThrows && value.fileBytes > 0) {
+              throw StateError('Synthetic progress observer failure');
+            }
+          },
+        );
+        expect(progress.first.completed, 0);
+        expect(progress.first.total, 1);
+        final hashing = progress.where((p) => p.fileBytes > 0).toList();
+        expect(hashing.first.verifiedBytes, 0);
+        expect(hashing.last.verifiedBytes, downloaded.size);
+        expect(hashing.last.fileBytes, downloaded.size);
+        expect(progress.last.completed, 1);
+        expect(progress.last.fraction, 1);
 
         final restored = f.documents
             .replicasForDocument(id)
@@ -926,7 +947,10 @@ void main() {
           expect(restored.updatedAt, previous.updatedAt);
           // A second recovery with the current locator should only check length.
           f.files.fault = 'digest';
-          await f.coordinator.recover();
+          progress.clear();
+          await f.coordinator.recover(onProgress: progress.add);
+          expect(progress.every((p) => p.fileBytes == 0), isTrue);
+          expect(progress.last.completed, 1);
           expect(await target.length(), downloaded.size);
           final opened = await f.open(id);
           try {

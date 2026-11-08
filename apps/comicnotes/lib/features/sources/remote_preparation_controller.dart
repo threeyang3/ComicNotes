@@ -5,6 +5,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import '../covers/cover_cache.dart';
+import '../documents/document_capabilities.dart';
 import 'source_errors.dart';
 
 /// One background inspection at a time. Foreground opens bypass that queue;
@@ -18,6 +19,7 @@ class RemotePreparationController extends ChangeNotifier {
     this.openRawCancellable,
     this.openPreview,
     this.covers,
+    this.capabilities = DocumentCapabilities.all,
   }) {
     _subscription = registry.changes.listen((_) => schedule());
     schedule();
@@ -38,6 +40,7 @@ class RemotePreparationController extends ChangeNotifier {
   })?
   openPreview;
   final CoverCache? covers;
+  final DocumentCapabilities capabilities;
   late final StreamSubscription<void> _subscription;
   final Map<DocumentId, ({DocumentReplicaId source, Future<void> done})>
   _inFlight = {};
@@ -48,13 +51,17 @@ class RemotePreparationController extends ChangeNotifier {
   bool get isReading => _foreground > 0;
   Timer? _timer;
 
-  String status(Document document) => !document.needsPreparation
-      ? '${document.pageCount} 页'
-      : _inFlight.containsKey(document.id)
-      ? '正在解析页数与封面…'
-      : document.preparationError != null
-      ? '解析失败 · 点击重试'
-      : '等待后台解析 · 可直接打开';
+  String status(Document document) {
+    final unavailable = capabilities.unavailableReason(document.format);
+    if (unavailable != null) return unavailable;
+    return !document.needsPreparation
+        ? '${document.pageCount} 页'
+        : _inFlight.containsKey(document.id)
+        ? '正在解析页数与封面…'
+        : document.preparationError != null
+        ? '解析失败 · 点击重试'
+        : '等待后台解析 · 可直接打开';
+  }
 
   LibraryEntry? _entry(DocumentId id) => catalog.browseDocument(id);
   void _changed() {
@@ -91,6 +98,7 @@ class RemotePreparationController extends ChangeNotifier {
         final pending = catalog.browseEntries
             .where(
               (e) =>
+                  capabilities.supports(e.document.format) &&
                   e.document.needsPreparation &&
                   e.document.preparationError == null &&
                   e.replica != null &&
@@ -121,6 +129,8 @@ class RemotePreparationController extends ChangeNotifier {
     DocumentReplica? sourceReplica,
   }) async {
     cancellation?.throwIfCancelled();
+    final format = _entry(id)?.document.format;
+    if (format != null) capabilities.requireSupported(format);
     if (_inFlight[id] case final pending?) {
       // Only the initiating operation controls a shared inspection.
       try {
@@ -217,6 +227,8 @@ class RemotePreparationController extends ChangeNotifier {
     bool readMobiByPage = false,
   }) async {
     cancellation?.throwIfCancelled();
+    final entry = _entry(id);
+    if (entry != null) capabilities.requireSupported(entry.document.format);
     _foreground++;
     _changed();
     var released = false;

@@ -10,15 +10,18 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import '../settings/local_storage_service.dart';
+import 'document_capabilities.dart';
 
 /// Remote PDFs use native random access; legacy full hashes retain validation.
 class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
   const LocalDocumentFactory({
     this.pdfCacheDirectory,
     this.remoteCacheActivity,
+    this.capabilities = DocumentCapabilities.all,
   });
   final String? pdfCacheDirectory;
   final DiskCacheActivity? remoteCacheActivity;
+  final DocumentCapabilities capabilities;
 
   @override
   Future<ComicDocument> open({
@@ -26,6 +29,15 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
     required RandomAccessDataSource source,
     required List<DocumentPage> pageMap,
   }) async {
+    try {
+      capabilities.requireSupported(document.format);
+    } on DocumentCapabilityException {
+      // Factory ownership includes rejecting a format before parsing it.
+      try {
+        await source.close();
+      } catch (_) {}
+      rethrow;
+    }
     if (document.format != DocumentFormat.pdf &&
         document.format != DocumentFormat.epub &&
         document.format != DocumentFormat.mobi) {

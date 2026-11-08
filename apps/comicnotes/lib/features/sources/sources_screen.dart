@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../accounts/cloud_provider_mark.dart';
 import '../discovery/discovery_screen.dart';
+import '../documents/document_capabilities.dart';
 import '../library/document_edition_editor.dart' show fileEdition;
 import '../library/import_title.dart';
 import '../library/volume_display_name.dart';
@@ -22,11 +23,13 @@ class SourcesScreen extends StatefulWidget {
     this.onSettings,
     required this.onShow,
     this.onOpenSeries,
+    this.capabilities = DocumentCapabilities.all,
   });
   final SourcesController controller;
   final VoidCallback? onSettings;
   final ValueChanged<LibraryEntry> onShow;
   final ValueChanged<String>? onOpenSeries;
+  final DocumentCapabilities capabilities;
   @override
   State<SourcesScreen> createState() => _SourcesScreenState();
 }
@@ -48,14 +51,18 @@ class _SourcesScreenState extends State<SourcesScreen> {
   List<SourceEntry> get _visible => model.entries
       .where(
         (entry) =>
-            (entry.kind == SourceEntryKind.directory || _selectable(entry)) &&
+            (entry.kind == SourceEntryKind.directory ||
+                remoteDocumentFormat(entry.name) != null) &&
             (model.quarkSearchQuery == _query.trim() ||
                 entry.name.toLowerCase().contains(_query.toLowerCase())),
       )
       .toList();
-  bool _selectable(SourceEntry entry) =>
-      entry.kind == SourceEntryKind.file &&
-      remoteDocumentFormat(entry.name) != null;
+  bool _selectable(SourceEntry entry) {
+    final format = remoteDocumentFormat(entry.name);
+    return entry.kind == SourceEntryKind.file &&
+        format != null &&
+        widget.capabilities.supports(format);
+  }
 
   Future<_AddDraft?> _showRemoteDraft(_AddRemoteDialog dialog) async {
     if (!CNNativeForms.available) {
@@ -130,13 +137,14 @@ class _SourcesScreenState extends State<SourcesScreen> {
   Future<void> _addFolder(DirectoryCrumb folder) async {
     final navigation = _navigation;
     final binding = model.browsingBinding;
-    final books = await model.collectFolder(folder);
+    final collected = await model.collectFolder(folder);
     if (!mounted ||
         navigation != _navigation ||
         !identical(binding, model.browsingBinding) ||
-        books == null) {
+        collected == null) {
       return;
     }
+    final books = collected.where((book) => _selectable(book.$1)).toList();
     if (books.isEmpty) {
       ScaffoldMessenger.of(
         context,
@@ -254,6 +262,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
   }
 
   Future<void> _add(SourceEntry entry) async {
+    if (!_selectable(entry)) return;
     final navigation = _navigation;
     final binding = model.browsingBinding;
     final hint = model.importTitle(entry);
@@ -603,8 +612,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
                           ),
                         ],
                         Tooltip(
-                          message:
-                              'CBZ、图片 EPUB 按需读取；MOBI 打开需完整校验，PDF 首开需缓存整本。均可下载离线副本。',
+                          message: widget.capabilities.sourceDescription,
                           child: Icon(
                             CupertinoIcons.info_circle,
                             size: 16,
@@ -895,6 +903,10 @@ class _SourcesScreenState extends State<SourcesScreen> {
         ? null
         : MaterialLocalizations.of(context).formatShortDate(modified);
     final supported = _selectable(entry);
+    final format = remoteDocumentFormat(entry.name);
+    final unavailable = directory || format == null
+        ? null
+        : widget.capabilities.unavailableReason(format);
     LibraryEntry? existing;
     String? issue;
     try {
@@ -903,7 +915,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
       issue = sourceMessage(error);
     }
     final saved = existing;
-    final enabled = issue == null && !model.adding;
+    final enabled = issue == null && !model.adding && (directory || supported);
     final VoidCallback? action = !enabled
         ? null
         : directory
@@ -921,6 +933,8 @@ class _SourcesScreenState extends State<SourcesScreen> {
     final size = directory || bytes == null ? null : _fileSize(bytes);
     final status = directory
         ? null
+        : unavailable != null
+        ? '暂不支持'
         : issue != null
         ? '匹配冲突'
         : saved != null
@@ -985,7 +999,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
                 ],
               ),
               name: Tooltip(
-                message: issue ?? entry.path ?? entry.name,
+                message: unavailable ?? issue ?? entry.path ?? entry.name,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -999,6 +1013,8 @@ class _SourcesScreenState extends State<SourcesScreen> {
                         color: palette.textPrimary,
                       ),
                     ),
+                    if (unavailable != null)
+                      Text(unavailable, style: secondary),
                     if (metadata.isNotEmpty)
                       Text(
                         metadata,

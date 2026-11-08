@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
+import 'app/app_bootstrap.dart';
 import 'app/app_dependencies.dart';
 import 'app/comicnotes_app.dart';
 import 'app/ipad_comicnotes_app.dart';
@@ -14,66 +16,58 @@ import 'platform/openlist_web_authorization.dart';
 
 export 'app/comicnotes_app.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  runApp(
+    AppBootstrap(initialize: _initializeApp, errorMessage: _startupError()),
+  );
+}
+
+Future<Widget> _initializeApp(
+  ValueChanged<OfflineRecoveryProgress> onOfflineRecovery,
+) async {
   await CNNativeGlass.initialize();
   await CNCompactWindowToolbar.initialize();
-  late final AppDependencies dependencies;
-  try {
-    dependencies = await openAppDependencies();
-  } catch (_) {
-    runApp(
-      MaterialApp(
-        home: Scaffold(
-          body: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(32),
-              child: SelectableText(_startupError()),
-            ),
-          ),
-        ),
-      ),
-    );
-    return;
-  }
-  if (Platform.isIOS) {
-    runApp(IPadComicNotesApp(dependencies: dependencies));
-    return;
-  }
-  runApp(
-    ComicNotesApp(
-      catalog: dependencies.catalog,
-      accounts: dependencies.accounts,
-      cloudAccounts: dependencies.accounts.cloud,
-      readingProgressSync: dependencies.readingProgressSync,
-      baiduImportUpload: dependencies.baiduImportUpload,
-      nutstoreSync: dependencies.nutstoreSync,
-      agentSettings: dependencies.agentSettings,
-      agentResourceLinks: dependencies.agentResourceLinks,
-      annotationStore: dependencies.annotationStore,
-      documentsDirectory: dependencies.documentsDirectory,
-      localStorage: dependencies.localStorage,
-      buildSeriesRelatedLinks: (id) => SeriesRelatedLinksBar(
-        key: ValueKey(id),
-        seriesId: id,
-        store: dependencies.seriesRelatedLinks,
-        icons: dependencies.seriesLinkIcons,
-      ),
-      openDocument: (documentId) => dependencies.preparations.open(documentId),
-      openVolumeDocument: (documentId, cancellation) => dependencies
-          .preparations
-          .open(documentId, cancellation: cancellation),
-      chapterOpener: dependencies.openDocument,
-      sources: dependencies.sources,
-      preparations: dependencies.preparations,
-      offline: dependencies.offline,
-      downloadQueue: dependencies.downloadQueue,
-    ),
+  final dependencies = await openAppDependencies(
+    onOfflineRecovery: onOfflineRecovery,
   );
+  if (Platform.isIOS) {
+    return IPadComicNotesApp(dependencies: dependencies);
+  }
   const previewBytes = int.fromEnvironment('MANJIAN_QUARK_PDF_PREVIEW_BYTES');
   if (quarkExperimentEnabled && previewBytes > 0) {
-    unawaited(runQuarkPdfPreviewProbe(dependencies, previewBytes));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(runQuarkPdfPreviewProbe(dependencies, previewBytes));
+    });
   }
+  return ComicNotesApp(
+    catalog: dependencies.catalog,
+    accounts: dependencies.accounts,
+    cloudAccounts: dependencies.accounts.cloud,
+    readingProgressSync: dependencies.readingProgressSync,
+    baiduImportUpload: dependencies.baiduImportUpload,
+    nutstoreSync: dependencies.nutstoreSync,
+    agentSettings: dependencies.agentSettings,
+    agentResourceLinks: dependencies.agentResourceLinks,
+    annotationStore: dependencies.annotationStore,
+    documentsDirectory: dependencies.documentsDirectory,
+    localStorage: dependencies.localStorage,
+    buildSeriesRelatedLinks: (id) => SeriesRelatedLinksBar(
+      key: ValueKey(id),
+      seriesId: id,
+      store: dependencies.seriesRelatedLinks,
+      icons: dependencies.seriesLinkIcons,
+    ),
+    openDocument: (documentId) => dependencies.preparations.open(documentId),
+    openVolumeDocument: (documentId, cancellation) => dependencies
+        .preparations
+        .open(documentId, cancellation: cancellation),
+    chapterOpener: dependencies.openDocument,
+    sources: dependencies.sources,
+    preparations: dependencies.preparations,
+    offline: dependencies.offline,
+    downloadQueue: dependencies.downloadQueue,
+  );
 }
 
 String _startupError() {

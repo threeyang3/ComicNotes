@@ -43,6 +43,7 @@ jobs:
           git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA" -- \
             ':(glob)apps/comicnotes/**' ':(glob)packages/comicnotes_*/**' \
             ':(glob)pubspec.*' analysis_options.yaml tools/check_comicnotes.sh \
+            tools/check_cloud_auth_macos.sh \
             ':(glob)tools/keychain_smoke/**' ':(glob)tools/keychain_helper/**' \
             tools/install_manjian_local.sh .github/workflows/comicnotes-quality.yml \
             ':(exclude,glob)**/*.md' > "$changes"
@@ -53,8 +54,20 @@ jobs:
 
           git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA" -- \
             ':(glob)apps/comicnotes/macos/**' ':(glob)apps/comicnotes/integration_test/**' \
+            ':(glob)apps/comicnotes/apple/**' \
             ':(glob)apps/comicnotes/lib/platform/**' ':(glob)tools/keychain_smoke/**' \
             ':(glob)tools/keychain_helper/**' ':(glob)**/pubspec.*' \
+            apps/comicnotes/lib/app/account_controller.dart \
+            apps/comicnotes/lib/app/app_dependencies.dart \
+            apps/comicnotes/lib/features/accounts/cloud_accounts.dart \
+            apps/comicnotes/test/account_controller_test.dart \
+            apps/comicnotes/test/pan115_acceptance_test.dart \
+            apps/comicnotes/test/remote_fixture.dart \
+            ':(glob)packages/comicnotes_source_baidu/**' ':(glob)packages/comicnotes_source_115/**' \
+            packages/comicnotes_application/lib/src/source_accounts.dart \
+            packages/comicnotes_sources/lib/src/source_account.dart \
+            packages/comicnotes_sources/lib/src/session_storage_source.dart \
+            tools/check_cloud_auth_macos.sh \
             tools/install_manjian_local.sh .github/workflows/comicnotes-quality.yml \
             ':(exclude,glob)**/*.md' > "$changes"
           echo 'dart=true' >> "$GITHUB_OUTPUT"
@@ -95,6 +108,8 @@ jobs:
             tools/keychain_helper/main.swift -o "$RUNNER_TEMP/ManjianCredentials"
           bash -n tools/install_manjian_local.sh
       - run: flutter pub get
+      - name: Verify 115 restart and daily Baidu authorization regressions
+        run: bash tools/check_cloud_auth_macos.sh
       - run: flutter build macos --debug
         working-directory: apps/comicnotes
       - name: Build universal Profile

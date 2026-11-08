@@ -1,8 +1,10 @@
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
+import '../documents/document_capabilities.dart';
 
 String sourceMessage(Object error) {
+  if (error is DocumentCapabilityException) return error.message;
   if (error is AccountException) {
     return switch (error.problem) {
       AccountProblem.needsReauth => '需要重新授权，请打开账号管理。',

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:comicnotes/features/reader/reader_launcher.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
@@ -13,6 +14,52 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
 void main() {
+  testWidgets(
+    'saved layout and direction survive volume changes and reopening',
+    (tester) async {
+      final temporary = Directory.systemTemp.createTempSync(
+        'reader-preferences-',
+      );
+      addTearDown(() => temporary.deleteSync(recursive: true));
+      final file = File('${temporary.path}/reader-preferences.json');
+      final first = _VolumeDocument('first', 1);
+      final second = _VolumeDocument('second', 2);
+      final fixture = _Fixture([first, second]);
+      await fixture.mount(
+        tester,
+        preferences: ReaderPreferencesStore(file: file),
+      );
+      for (final label in ['连续滚动', '从右向左']) {
+        await tester.tap(find.byTooltip('阅读布局'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text(label));
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+      final saved = ReaderPreferencesStore(file: file).forSeries('series');
+      expect(saved.layout, 'continuous');
+      expect(saved.direction, 'rightToLeft');
+      await _nextVolume(tester);
+      await _waitForDocument(tester, second);
+      expect(_reader(tester).preferences.toJson(), saved.toJson());
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      final reopened = _Fixture([
+        _VolumeDocument('first', 1),
+        _VolumeDocument('second', 2),
+      ]);
+      await reopened.mount(
+        tester,
+        preferences: ReaderPreferencesStore(file: file),
+      );
+      expect(_reader(tester).preferences.toJson(), saved.toJson());
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   for (final (label, size, japanese, saved, spread) in const [
     (
       'wide Japanese CBZ defaults to RTL spreads',

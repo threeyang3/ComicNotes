@@ -18,6 +18,7 @@ import '../features/offline/download_queue_store.dart';
 import '../features/backup/library_backup.dart';
 import '../features/covers/cover_cache.dart';
 import '../features/documents/local_document_factory.dart';
+import '../features/documents/document_capabilities.dart';
 import '../features/documents/quark_reader_preview.dart';
 import '../features/library/series_link_icons.dart';
 import '../features/library/series_related_links_store.dart';
@@ -90,6 +91,7 @@ class AppDependencies {
 
 Future<AppDependencies> openAppDependencies({
   Directory? isolatedTestDirectory,
+  ValueChanged<OfflineRecoveryProgress>? onOfflineRecovery,
 }) async {
   final cloudPreview = OpenListWebAuthorization.enabled;
   if (cloudPreview && quarkExperimentEnabled) {
@@ -199,7 +201,11 @@ Future<AppDependencies> openAppDependencies({
       row.enabled &&
       row.lifecycle == SourceLifecycle.repairRequired &&
       !sources.contains(row.id);
+  final capabilities = Platform.isIOS
+      ? DocumentCapabilities.ipad
+      : DocumentCapabilities.all;
   final factory = LocalDocumentFactory(
+    capabilities: capabilities,
     pdfCacheDirectory: cachePath(StorageCacheKind.remoteDocuments),
     remoteCacheActivity: cacheActivities[StorageCacheKind.remoteDocuments],
   );
@@ -219,8 +225,9 @@ Future<AppDependencies> openAppDependencies({
     usage: usage,
     validateImage: validatePageImage,
     inspector: factory,
+    validateFormat: capabilities.requireSupported,
   );
-  await offline.recover();
+  await offline.recover(onProgress: onOfflineRecovery);
   final opener = OpenDocumentUseCase(
     factory: factory,
     documents: documents,
@@ -241,6 +248,7 @@ Future<AppDependencies> openAppDependencies({
     openDocument: (id) => opener.execute(id, includeSidecar: false),
   );
   final preparations = RemotePreparationController(
+    capabilities: capabilities,
     catalog: catalog,
     registry: sources,
     importer: importer,

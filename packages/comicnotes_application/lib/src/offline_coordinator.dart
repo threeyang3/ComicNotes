@@ -23,6 +23,24 @@ class _DigestSink implements Sink<Digest> {
   void close() {}
 }
 
+class OfflineRecoveryProgress {
+  const OfflineRecoveryProgress({
+    required this.completed,
+    required this.total,
+    this.verifiedBytes = 0,
+    this.fileBytes = 0,
+  });
+
+  final int completed;
+  final int total;
+  final int verifiedBytes;
+  final int fileBytes;
+
+  double get fraction => total == 0
+      ? 1
+      : (completed + (fileBytes == 0 ? 0 : verifiedBytes / fileBytes)) / total;
+}
+
 class OfflineCoordinator {
   OfflineCoordinator({
     required this.store,
@@ -35,6 +53,7 @@ class OfflineCoordinator {
     this.blockSize = 1024 * 1024,
     this.inspector = const DefaultDocumentFactory(),
     this.catalog,
+    this.validateFormat,
   }) {
     if (blockSize <= 0) throw ArgumentError.value(blockSize);
   }
@@ -48,6 +67,7 @@ class OfflineCoordinator {
   final int blockSize;
   final DocumentInspector inspector;
   final LibraryCatalog? catalog;
+  final void Function(DocumentFormat)? validateFormat;
   final _changes = StreamController<void>.broadcast(sync: true);
   Stream<void> get changes => _changes.stream;
   Future<OfflineOperation>? _running;
@@ -123,6 +143,7 @@ class OfflineCoordinator {
         }.contains(document.format)) {
       throw const OfflineException('needsInspection');
     }
+    validateFormat?.call(document.format);
     if (replicas
         .replicasForDocument(id)
         .any(
@@ -497,7 +518,10 @@ class OfflineCoordinator {
       throw const OfflineException('unknownArtifact');
   }
 
-  Future<void> _recoverCompleted(OfflineOperation o) async {
+  Future<void> _recoverCompleted(
+    OfflineOperation o, {
+    void Function(int)? onVerified,
+  }) async {
     usage.quarantine(o.replicaId);
     final length = await files.length(o.target);
     if (length == null) {
@@ -524,9 +548,7 @@ class OfflineCoordinator {
           replica.sourceId != const SourceId('local') ||
           replica.fingerprint != o.fingerprint ||
           expected == null ||
-          (await sha256.bind(files.read(o.target, chunkSize: blockSize)).first)
-                  .toString() !=
-              expected) {
+          await _recoveryDigest(o, onVerified) != expected) {
         store.quarantine(o);
         return;
       }
@@ -547,15 +569,59 @@ class OfflineCoordinator {
     usage.clearQuarantine(o.replicaId);
   }
 
-  Future<void> recover() async {
+  Future<String> _recoveryDigest(
+    OfflineOperation o,
+    void Function(int)? onVerified,
+  ) async {
+    var verified = 0;
+    final clock = Stopwatch()..start();
+    onVerified?.call(0);
+    final chunks = files.read(o.target, chunkSize: blockSize).map((chunk) {
+      verified += chunk.length;
+      // Coalesce updates while still showing progress within a large file.
+      if (verified >= o.size || clock.elapsedMilliseconds >= 250) {
+        onVerified?.call(verified);
+        clock.reset();
+      }
+      return chunk;
+    });
+    return (await sha256.bind(chunks).first).toString();
+  }
+
+  Future<void> recover({
+    void Function(OfflineRecoveryProgress)? onProgress,
+  }) async {
     if (_running != null || _deleting.isNotEmpty || _recovering)
       throw const OfflineException('busy');
     _recovering = true;
     try {
-      for (final o in store.all()) {
+      final operations = store.all();
+      var completed = 0;
+      void report({int verifiedBytes = 0, int fileBytes = 0}) {
+        try {
+          onProgress?.call(
+            OfflineRecoveryProgress(
+              completed: completed,
+              total: operations.length,
+              verifiedBytes: verifiedBytes,
+              fileBytes: fileBytes,
+            ),
+          );
+        } catch (_) {
+          // An observer failure must not quarantine an intact offline file.
+        }
+      }
+
+      report();
+      for (final o in operations) {
         try {
           if (o.phase == OfflinePhase.completed) {
-            await _recoverCompleted(o);
+            await _recoverCompleted(
+              o,
+              onVerified: onProgress == null
+                  ? null
+                  : (bytes) => report(verifiedBytes: bytes, fileBytes: o.size),
+            );
           } else if (o.phase == OfflinePhase.quarantined ||
               o.phase == OfflinePhase.missing) {
             // Published content is retained until the user explicitly deletes it.
@@ -604,6 +670,9 @@ class OfflineCoordinator {
               ),
             );
           } catch (_) {}
+        } finally {
+          completed++;
+          report();
         }
       }
     } finally {

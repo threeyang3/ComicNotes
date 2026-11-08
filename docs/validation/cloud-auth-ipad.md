@@ -111,7 +111,26 @@ APIPages 的公开接口和驱动文档描述了 OpenList 的内置授权用法�
 | 同步兼容 | 模拟 WebDAV 两设备：115 引用独立于主 V2；只绑定同一账号，未知版本原样保留 |
 | 本地回归 | Flutter 3.44.9 的 `bash tools/check_comicnotes.sh` 通过：格式、静态分析、核心包、阅读器、界面和原有夸克实验回归 |
 
-macOS 上可从 `apps/comicnotes` 运行快捷授权专用回归。测试使用模拟回调、内存数据库或独立临时资料库，并把测试 HTTP 请求限制在本机环回地址。
+### macOS 自动回归
+
+`ComicNotes quality` 的现有 macOS job 对百度/115 适配器、账号接入及相关测试或检查脚本的变更运行两条应用级回归。各自使用单独的构建开关，默认构建检查和夸克专项仍由原有检查流程执行，不重复整套应用测试。
+
+| 用例 | 测试文件 | 启用开关 |
+| --- | --- | --- |
+| `115 preserves an annotated CBZ through reauthorization and restart` | `pan115_acceptance_test.dart` | `MANJIAN_CLOUD_AUTH_PREVIEW=true` |
+| `daily quick auth restores a personal Baidu account before any login` | `account_controller_test.dart` | `MANJIAN_CLOUD_AUTH_LOCAL_INSTALL=true` |
+
+在装有 Flutter 与 Python 3 的 macOS 上，可从仓库根目录运行同一检查：
+
+```sh
+bash tools/check_cloud_auth_macos.sh
+```
+
+`bash tools/check_comicnotes.sh --macos` 也包含此检查。脚本核对 JSON 测试报告，目标用例缺失、被跳过或失败都会导致检查失败；报告放在本次临时目录，退出时删除。测试使用模拟授权、模拟凭据和隔离资料库，不需要真实网盘账号，也不证明真实令牌轮换或 iPad 原生授权已通过。
+
+### 扩展手动回归
+
+macOS 上还可从 `apps/comicnotes` 运行更多快捷授权回归。测试使用模拟回调、内存数据库或独立临时资料库，并把测试 HTTP 请求限制在本机环回地址。
 
 ```sh
 flutter test --dart-define=MANJIAN_CLOUD_AUTH_PREVIEW=true \

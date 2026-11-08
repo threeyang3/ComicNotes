@@ -1,13 +1,17 @@
+import 'dart:io';
+
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import '../features/accounts/account_sheet.dart';
+import '../features/documents/document_capabilities.dart';
 import '../features/notes/note_attachments.dart';
 import '../features/offline/download_queue_panel.dart';
 import '../features/offline/offline_actions.dart';
 import '../features/reader/reader_launcher.dart';
+import '../features/reader/reader_preferences_store.dart';
 import '../features/sources/sources_screen.dart';
 import '../features/sync/nutstore_sync_panel.dart';
 import 'app_dependencies.dart';
@@ -37,6 +41,12 @@ class _IPadLibrary extends StatefulWidget {
 class _IPadLibraryState extends State<_IPadLibrary>
     with WidgetsBindingObserver {
   AppDependencies get deps => widget.dependencies;
+  static const _capabilities = DocumentCapabilities.ipad;
+  late final _readerPreferences = ReaderPreferencesStore(
+    file: File(
+      p.join(p.dirname(deps.documentsDirectory), 'reader-preferences.json'),
+    ),
+  );
   int _tab = 0;
   bool _opening = false;
 
@@ -65,9 +75,11 @@ class _IPadLibraryState extends State<_IPadLibrary>
 
   Future<void> _read(LibraryEntry entry) async {
     if (_opening) return;
+    if (!_canUse(entry)) return;
     await ReaderLauncher(
       catalog: deps.catalog,
       annotationStore: deps.annotationStore,
+      preferences: _readerPreferences,
       attachments: NoteAttachments(
         p.join(p.dirname(deps.documentsDirectory), 'note-attachments'),
       ),
@@ -84,23 +96,35 @@ class _IPadLibraryState extends State<_IPadLibrary>
     if (mounted) setState(() {});
   }
 
-  Future<void> _downloads(LibraryEntry entry) => showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text(entry.publication.title),
-      content: OfflineActions(
-        coordinator: deps.offline,
-        queue: deps.downloadQueue,
-        documentId: entry.document.id,
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('完成'),
+  bool _canUse(LibraryEntry entry) {
+    final reason = _capabilities.unavailableReason(entry.document.format);
+    if (reason == null) return true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(reason)),
+    );
+    return false;
+  }
+
+  Future<void> _downloads(LibraryEntry entry) async {
+    if (!_canUse(entry)) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(entry.publication.title),
+        content: OfflineActions(
+          coordinator: deps.offline,
+          queue: deps.downloadQueue,
+          documentId: entry.document.id,
         ),
-      ],
-    ),
-  );
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('完成'),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -138,6 +162,7 @@ class _IPadLibraryState extends State<_IPadLibrary>
                 ),
                 SourcesScreen(
                   controller: deps.sources,
+                  capabilities: _capabilities,
                   onSettings: _accounts,
                   onShow: _read,
                 ),
@@ -190,19 +215,23 @@ class _IPadLibraryState extends State<_IPadLibrary>
       itemBuilder: (context, index) {
         final entry = entries[index];
         final progress = entry.progress;
+        final unavailable = _capabilities.unavailableReason(
+          entry.document.format,
+        );
         return ListTile(
           leading: const Icon(Icons.auto_stories_outlined),
           title: Text(entry.publication.title),
           subtitle: Text(
-            progress == null
-                ? entry.series.title
-                : '${entry.series.title} · 上次读到第 ${progress.pageIndex + 1} 页',
+            unavailable ??
+                (progress == null
+                    ? entry.series.title
+                    : '${entry.series.title} · 上次读到第 ${progress.pageIndex + 1} 页'),
           ),
-          onTap: _opening ? null : () => _read(entry),
+          onTap: _opening || unavailable != null ? null : () => _read(entry),
           trailing: IconButton(
-            tooltip: '管理本机下载',
+            tooltip: unavailable ?? '管理本机下载',
             icon: const Icon(Icons.download_for_offline_outlined),
-            onPressed: () => _downloads(entry),
+            onPressed: unavailable == null ? () => _downloads(entry) : null,
           ),
         );
       },

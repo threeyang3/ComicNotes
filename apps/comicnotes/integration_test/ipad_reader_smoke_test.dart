@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:comicnotes/app/app_dependencies.dart';
 import 'package:comicnotes/app/ipad_comicnotes_app.dart';
+import 'package:comicnotes/features/documents/document_capabilities.dart';
 import 'package:comicnotes/features/offline/download_queue.dart';
 import 'package:comicnotes/platform/keychain_credential_store.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -260,6 +261,22 @@ void main() {
         await tester.tap(find.byTooltip('下一页'));
         await tester.pumpAndSettle();
         expect(first.catalog.entries.single.progress?.pageIndex, 1);
+        await tester.tap(find.byTooltip('阅读布局'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('从右向左'));
+        await tester.tap(find.text('从右向左'));
+        await tester.pumpAndSettle();
+        final preferences =
+            jsonDecode(
+                  await File(
+                    p.join(root.path, 'reader-preferences.json'),
+                  ).readAsString(),
+                )
+                as Map<String, dynamic>;
+        expect(
+          preferences['series'][entry.series.id.value]['direction'],
+          'rightToLeft',
+        );
         for (final state in [
           AppLifecycleState.inactive,
           AppLifecycleState.hidden,
@@ -404,6 +421,7 @@ void main() {
         find.byType(ComicReaderScreen),
       );
       expect(reader.initialPage, 1);
+      expect(reader.preferences.direction, 'rightToLeft');
       expect(reader.document.id, entry.document.id);
       expect(reader.document.pageAt(1).id, entry.progress?.pageId);
       await checkImage(await reader.document.readPage(1));
@@ -415,6 +433,43 @@ void main() {
       ), requests);
       await tester.pageBack();
       await tester.pumpAndSettle();
+      const pdfId = DocumentId('synced-pdf');
+      restored.catalog.add(
+        LibraryEntry(
+          series: entry.series,
+          publication: Publication(
+            id: const PublicationId('synced-pdf-publication'),
+            seriesId: entry.series.id,
+            title: '从 Mac 同步的 PDF',
+          ),
+          document: Document(id: pdfId, format: DocumentFormat.pdf, pageCount: 3),
+          isSyncedOnly: true,
+          progress: DocumentProgress(
+            documentId: pdfId,
+            pageIndex: 1,
+            updatedAt: now,
+          ),
+        ),
+      );
+      await tester.tap(find.text('网盘'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('书库'));
+      await tester.pumpAndSettle();
+      final pdfRow = find.widgetWithText(ListTile, '从 Mac 同步的 PDF');
+      expect(pdfRow, findsOneWidget);
+      expect(find.text(DocumentCapabilities.ipadPdfUnavailable), findsOneWidget);
+      expect(tester.widget<ListTile>(pdfRow).onTap, isNull);
+      expect(
+        tester.widget<IconButton>(
+          find.descendant(of: pdfRow, matching: find.byType(IconButton)),
+        ).onPressed,
+        isNull,
+      );
+      await expectLater(
+        restored.preparations.open(pdfId),
+        throwsA(isA<DocumentCapabilityException>()),
+      );
+      expect(restored.catalog.browseDocument(pdfId)?.progress?.pageIndex, 1);
       await close();
     },
   );

@@ -21,19 +21,15 @@ class DownloadQueuePanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final entries = {
-      for (final entry in catalog.entries) entry.document.id: entry,
-    };
+    // iPad keeps this panel mounted while hidden. Resolve summaries in each row
+    // builder so an empty queue does not read the library.
     return ListenableBuilder(
       listenable: queue,
-      builder: (context, _) => _contents(context, entries),
+      builder: (context, _) => _contents(context),
     );
   }
 
-  Widget _contents(
-    BuildContext context,
-    Map<DocumentId, LibraryEntry> entries,
-  ) {
+  Widget _contents(BuildContext context) {
     final items = queue.items;
     final waiting = [
       for (final item in items)
@@ -124,7 +120,7 @@ class DownloadQueuePanel extends StatelessWidget {
                       key: ValueKey('download-item-${item.documentId.value}'),
                       queue: queue,
                       item: item,
-                      entry: entries[item.documentId],
+                      entry: catalog.browseDocument(item.documentId),
                       canMoveUp: waitingIndex > 0,
                       canMoveDown:
                           waitingIndex >= 0 &&

@@ -22,6 +22,7 @@ flutter test packages/comicnotes_design/test --reporter expanded
   test/quark_volume_recovery_test.dart \
   --name '[Qq]uark' --reporter expanded)
 if [[ "${1:-}" == "--macos" ]]; then
+  bash tools/check_cloud_auth_macos.sh
   (cd apps/comicnotes && flutter test integration_test/keychain_smoke_test.dart -d macos --reporter expanded)
   # The native test builds its own Dart entrypoint into the Debug bundle.
   # Leave the normal application in that location for local installation.
