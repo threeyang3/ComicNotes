@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:comicnotes/app/comicnotes_app.dart';
@@ -437,7 +438,7 @@ void main() {
         }
       };
       final id = f.entry.document.id;
-      await tester.tap(find.text('加入队列'));
+      await tester.tap(find.byTooltip('加入队列'));
       await tester.pumpAndSettle();
       expect(queue.itemFor(id)?.state, DownloadQueueState.waiting);
       expect(f.coordinator.active, isNull);
@@ -454,21 +455,21 @@ void main() {
       await tester.tap(find.text('Series'));
       await tester.pumpAndSettle();
       final pending = queuedState(queue, id, DownloadQueueState.cancelled);
-      await tester.tap(find.text('取消当前下载'));
+      await tester.tap(find.byTooltip('取消当前下载'));
       release.complete();
       await driveWork(tester, pending);
       await tester.pumpAndSettle();
       expect(find.text('已取消'), findsOneWidget);
       f.files.fault = 'write';
       final failed = queuedState(queue, id, DownloadQueueState.needsAttention);
-      await tester.tap(find.text('重试'));
+      await tester.tap(find.byTooltip('重试'));
       await driveWork(tester, failed);
       await tester.pumpAndSettle();
       expect(find.textContaining('待处理'), findsOneWidget);
       expect(queue.running, isFalse, reason: 'disk full stops dispatch');
       f.files.fault = '';
       final complete = queuedState(queue, id, DownloadQueueState.completed);
-      await tester.tap(find.text('重试'));
+      await tester.tap(find.byTooltip('重试'));
       await tester.pumpAndSettle();
       expect(queue.itemFor(id)?.state, DownloadQueueState.waiting);
       await tester.pageBack();
@@ -545,7 +546,14 @@ void main() {
       await driveWork(tester, opening!.then((doc) => doc.close()));
       await tester.tap(find.text('Series'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('移除下载'));
+      expect(find.byTooltip('移除下载'), findsNothing);
+      await tester.tap(
+        find.widgetWithText(ListTile, 'Volume'),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移除下载…'));
       await tester.pumpAndSettle();
       expect(find.textContaining('这是最后一个可用副本'), findsOneWidget);
       final deleted = f.coordinator.changes.firstWhere(

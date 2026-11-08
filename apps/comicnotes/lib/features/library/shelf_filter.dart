@@ -13,7 +13,7 @@ enum LibraryReadingFilter {
   bool includes(LibraryEntry entry) => switch (this) {
     all => true,
     unread => !entry.isRead && !entry.isReading,
-    reading => entry.isReading,
+    reading => entry.hasResumePosition,
     completed => entry.isRead,
   };
 }
@@ -32,7 +32,7 @@ List<LibraryEntry> filterLibraryEntries(
   if (!reading.includes(entry)) return false;
   return switch (filter) {
     '最近阅读' => entry.progress != null,
-    '正在阅读' => entry.isReading,
+    '正在阅读' => entry.hasResumePosition,
     '未读' => !entry.isRead && !entry.isReading,
     '已读完' => entry.isRead,
     '已下载' => downloaded.contains(entry.document.id),

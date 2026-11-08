@@ -221,7 +221,11 @@ class _VolumeRow extends StatelessWidget {
         filename.isNotEmpty &&
         (hasSimilarFile || filename != entry.publication.title.trim()) &&
         filename != title;
-    final details = readerVolumeDetails(entry, includeTitle: includeTitle);
+    final details = readerVolumeDetails(
+      entry,
+      includeTitle: includeTitle,
+      includeFormat: hasSimilarFile,
+    );
     final needsNumberConfirmation = readerVolumeSuggestedNumber(entry) != null;
     return ListTile(
       key: ValueKey(entry.document.id),

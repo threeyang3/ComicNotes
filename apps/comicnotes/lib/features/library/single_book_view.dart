@@ -27,6 +27,9 @@ class SingleBookView extends StatelessWidget {
     required this.coverWidth,
     this.visibleColumns,
     this.columnStyles = const {},
+    this.columnWidths = const {},
+    this.onColumnWidthsChanged,
+    this.sortResetKey,
     this.covers,
     required this.onRead,
     required this.onShelves,
@@ -51,6 +54,9 @@ class SingleBookView extends StatelessWidget {
   final double coverWidth;
   final Set<String>? visibleColumns;
   final Map<String, LibraryColumnStyle> columnStyles;
+  final Map<String, double> columnWidths;
+  final ValueChanged<Map<String, double>>? onColumnWidthsChanged;
+  final Object? sortResetKey;
   final CoverCache? covers;
   final ValueChanged<LibraryEntry> onRead, onShelves, onDetails;
   final LibraryFileAvailability Function(LibraryEntry) fileAvailability;
@@ -71,10 +77,11 @@ class SingleBookView extends StatelessWidget {
   bool _unavailable(LibraryEntry entry) =>
       fileAvailability(entry) != LibraryFileAvailability.readable;
 
-  String _progress(LibraryEntry entry) => entry.isRead
+  String _progress(LibraryEntry entry) =>
+      entry.progress != null && entry.document.pageCount > 0
+      ? '${(entry.progressFraction * 100).round()}%'
+      : entry.isRead
       ? '已读完'
-      : entry.isReading
-      ? '已读 ${(entry.progressFraction * 100).round()}%'
       : '未读';
 
   String _format(LibraryEntry entry) => switch (entry.document.format) {
@@ -109,7 +116,6 @@ class SingleBookView extends StatelessWidget {
         subtitle: entry.series.author,
         description: entry.series.description,
         facts: [
-          ('格式', _format(entry)),
           if (fileEdition(entry) case final edition?) ('版本', edition),
           if (entry.document.pageCount > 0)
             ('页数', '${entry.document.pageCount} 页'),
@@ -131,6 +137,7 @@ class SingleBookView extends StatelessWidget {
                 entry,
                 openDocument: openMetadataDocument!,
                 loadMetadata: loadMetadata,
+                covers: covers,
               ),
               child: const Text('查看书目信息'),
             ),
@@ -152,6 +159,9 @@ class SingleBookView extends StatelessWidget {
         title: _title,
         visibleColumns: visibleColumns,
         columnStyles: columnStyles,
+        columnWidths: columnWidths,
+        onColumnWidthsChanged: onColumnWidthsChanged,
+        sortResetKey: sortResetKey,
         columns: [
           LibraryTableColumn(
             column: LibraryListColumn.author,
@@ -168,13 +178,18 @@ class SingleBookView extends StatelessWidget {
           LibraryTableColumn(
             column: LibraryListColumn.format,
             width: 62,
-            minTableWidth: 285,
             value: _format,
           ),
           LibraryTableColumn(
             column: LibraryListColumn.progress,
             width: 70,
             value: _progress,
+            sortValue: (entry) =>
+                entry.progress != null && entry.document.pageCount > 0
+                ? entry.progressFraction
+                : entry.isRead
+                ? 1.0
+                : 0.0,
             fields: (entry) => {
               '百分比': '${(entry.progressFraction * 100).round()}',
             },
@@ -198,7 +213,6 @@ class SingleBookView extends StatelessWidget {
       final selected = batchSelection?.contains(entry.document.id);
       final subtitle = [
         ?fileEdition(entry),
-        entry.document.format.name.toUpperCase(),
         _progress(entry),
         if (downloaded.contains(entry.document.id)) '已下载',
         if (imported.contains(entry.document.id)) '本地导入',
@@ -273,26 +287,47 @@ class SingleBookView extends StatelessWidget {
     BuildContext context,
     LibraryEntry entry,
   ) => [
-    PopupMenuItem(
+    libraryContextMenuItem(
       value: 'read',
-      child: Text(_unavailable(entry) ? '查看文件状态' : '打开阅读'),
+      icon: _unavailable(entry)
+          ? CupertinoIcons.info_circle
+          : CupertinoIcons.book,
+      label: _unavailable(entry) ? '查看文件状态' : '打开阅读',
     ),
     if (onToggleRead != null)
-      PopupMenuItem(
+      libraryContextMenuItem(
         value: 'toggleRead',
-        child: Text(entry.isRead ? '标为未读' : '标为已读'),
+        icon: CupertinoIcons.check_mark_circled,
+        label: entry.isRead ? '标为未读' : '标为已读',
       ),
     if (onToggleWantToRead != null)
-      PopupMenuItem(
+      libraryContextMenuItem(
         value: 'wantToRead',
-        child: Text(wantToRead.contains(entry.series.id) ? '移出欲读清单' : '加入欲读清单'),
+        icon: CupertinoIcons.bookmark,
+        label: wantToRead.contains(entry.series.id) ? '移出欲读清单' : '加入欲读清单',
       ),
-    const PopupMenuItem(value: 'shelves', child: Text('加入书架…')),
-    const PopupMenuItem(value: 'details', child: Text('查看所属系列')),
+    libraryContextMenuItem(
+      value: 'shelves',
+      icon: CupertinoIcons.bookmark,
+      label: '加入书架…',
+    ),
+    libraryContextMenuItem(
+      value: 'details',
+      icon: CupertinoIcons.square_stack_3d_up,
+      label: '查看所属系列',
+    ),
     if (openMetadataDocument != null && canShowBookMetadata(entry))
-      const PopupMenuItem(value: 'bookMetadata', child: Text('查看书目信息…')),
+      libraryContextMenuItem(
+        value: 'bookMetadata',
+        icon: CupertinoIcons.info_circle,
+        label: '查看书目信息…',
+      ),
     if (remoteRelocationAction?.call(entry) case final relocation?)
-      PopupMenuItem(value: 'relocateRemote', child: Text(relocation.label)),
+      libraryContextMenuItem(
+        value: 'relocateRemote',
+        icon: CupertinoIcons.link,
+        label: relocation.label,
+      ),
     const PopupMenuDivider(),
     ...resourceLinkMenuItems(
       uriAction: copyResourceUri,
@@ -303,17 +338,24 @@ class SingleBookView extends StatelessWidget {
         (imported.contains(entry.document.id) && onRemoveLocal != null))
       const PopupMenuDivider(),
     if (downloaded.contains(entry.document.id) && onRemoveDownload != null)
-      const PopupMenuItem(value: 'removeDownload', child: Text('移除下载…')),
+      libraryContextMenuItem(
+        value: 'removeDownload',
+        icon: CupertinoIcons.minus_circle,
+        label: '移除下载…',
+      ),
     if (imported.contains(entry.document.id) && onRemoveLocal != null)
-      const PopupMenuItem(value: 'removeLocal', child: Text('删除本地文件…')),
+      libraryContextMenuItem(
+        value: 'removeLocal',
+        icon: CupertinoIcons.folder_badge_minus,
+        label: '删除本地文件…',
+      ),
     if (onPermanentlyDelete != null) ...[
       const PopupMenuDivider(),
-      PopupMenuItem(
+      libraryContextMenuItem(
         value: 'permanentlyDelete',
-        child: Text(
-          '永久删除书库记录…',
-          style: TextStyle(color: Theme.of(context).colorScheme.error),
-        ),
+        icon: CupertinoIcons.trash,
+        label: '永久删除书库记录…',
+        foregroundColor: Theme.of(context).colorScheme.error,
       ),
     ],
   ];
@@ -331,6 +373,7 @@ class SingleBookView extends StatelessWidget {
         entry,
         openDocument: openMetadataDocument!,
         loadMetadata: loadMetadata,
+        covers: covers,
       );
     }
     if (value == copyResourceUri || value == copyResourceMarkdown) {

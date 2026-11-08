@@ -174,6 +174,9 @@ class _DownloadQueueRow extends StatelessWidget {
     final status = item.state == DownloadQueueState.active
         ? activeDownloadStatus(queue, item)
         : null;
+    final speed = status?.phase == OfflinePhase.transferring
+        ? queue.offline.transferBytesPerSecond
+        : null;
     final label = switch (item.state) {
       DownloadQueueState.waiting =>
         item.reason == null ? '等待下载' : downloadQueueReason(item.reason),
@@ -208,6 +211,7 @@ class _DownloadQueueRow extends StatelessWidget {
               if (book != null) edition ?? '未指定版本',
               if (sourceId != null) downloadSourceLabel(queue, sourceId),
               label,
+              if (speed != null) downloadSpeedLabel(speed),
             ].join(' · '),
             style: TextStyle(color: CNPalette.of(context).textSecondary),
           ),

@@ -769,7 +769,8 @@ void main() {
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
       expect(find.text('One Series'), findsOneWidget);
-      expect(find.text('2 卷 · 未读'), findsOneWidget);
+      expect(find.text('共 2 卷'), findsOneWidget);
+      expect(find.text('系列未读'), findsOneWidget);
       await tester.tap(find.text('One Series'));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(ListTile, 'First'), findsOneWidget);

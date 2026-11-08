@@ -1713,6 +1713,18 @@ class SqliteLibraryCatalog
     [provider],
   ).isNotEmpty;
 
+  Set<DocumentId> documentsWithRemoteReferences(Iterable<DocumentId> ids) {
+    if (ids.isEmpty) return const {};
+    return {
+      for (final row in _database.select(
+        '''SELECT DISTINCT document_id FROM library_remote_replicas
+          WHERE document_id IN (SELECT value FROM json_each(?))''',
+        [jsonEncode(ids.map((id) => id.value).toList())],
+      ))
+        DocumentId(row['document_id'] as String),
+    };
+  }
+
   /// Export current verified registrations and references received before
   /// this device authorizes the account.
   List<LibraryRemoteReference> exportRemoteReferences({

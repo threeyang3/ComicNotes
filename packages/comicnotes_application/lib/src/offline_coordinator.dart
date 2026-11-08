@@ -53,9 +53,11 @@ class OfflineCoordinator {
   Future<OfflineOperation>? _running;
   DocumentId? _active;
   CancellationController? _cancellation;
+  double? _transferBytesPerSecond;
   bool _recovering = false;
   final Set<DocumentId> _deleting = {};
   DocumentId? get active => _active;
+  double? get transferBytesPerSecond => _transferBytesPerSecond;
   OfflineStatus? status(DocumentId id) => store.summary(id);
   List<DocumentReplica> remoteCandidates(DocumentId id) => replicas
       .replicasForDocument(id)
@@ -169,12 +171,18 @@ class OfflineCoordinator {
     OfflineOperation? operation;
     RandomAccessDataSource? raw;
     OfflineWriter? writer;
+    Timer? transferSampler;
     var committed = false;
     Document? prepared;
     void update(OfflineOperation next) {
       store.save(next);
       operation = next;
       _notify();
+    }
+
+    void stopTransferSampling() {
+      transferSampler?.cancel();
+      _transferBytesPerSecond = null;
     }
 
     try {
@@ -233,6 +241,25 @@ class OfflineCoordinator {
       final hash = sha256.startChunkedConversion(digestResult);
       final checkpointClock = Stopwatch()..start();
       var checkpointWritten = 0;
+      final transferClock = Stopwatch()..start();
+      var sampledWritten = 0;
+      var sampledMicros = 0;
+      transferSampler = Timer.periodic(const Duration(seconds: 1), (_) {
+        final written = operation!.written;
+        final micros = transferClock.elapsedMicroseconds;
+        if (micros <= sampledMicros) return;
+        final intervalRate =
+            (written - sampledWritten) *
+            Duration.microsecondsPerSecond /
+            (micros - sampledMicros);
+        sampledWritten = written;
+        sampledMicros = micros;
+        final previous = _transferBytesPerSecond;
+        _transferBytesPerSecond = previous == null
+            ? intervalRate
+            : (previous + intervalRate) / 2;
+        _notify();
+      });
       await for (final chunk in chunks) {
         check();
         if (chunk.isEmpty) continue;
@@ -270,6 +297,7 @@ class OfflineCoordinator {
       raw = null;
       await closingRaw?.close();
       check();
+      stopTransferSampling();
       update(
         operation!.change(
           phase: OfflinePhase.verifying,
@@ -383,6 +411,7 @@ class OfflineCoordinator {
       _notify();
       return operation!;
     } catch (error) {
+      stopTransferSampling();
       if (raw != null) {
         try {
           await raw.close();

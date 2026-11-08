@@ -154,9 +154,13 @@ String readerVolumeTitle(LibraryEntry entry) {
   return edition == null ? title : '$title · $edition';
 }
 
-String readerVolumeDetails(LibraryEntry entry, {bool includeTitle = true}) => [
+String readerVolumeDetails(
+  LibraryEntry entry, {
+  bool includeTitle = true,
+  bool includeFormat = true,
+}) => [
   if (includeTitle) entry.document.title ?? entry.publication.title,
-  entry.document.format.name.toUpperCase(),
+  if (includeFormat) entry.document.format.name.toUpperCase(),
   switch (entry.replica) {
     null => '读取位置待确认',
     final replica when replica.availability != DocumentAvailability.available =>

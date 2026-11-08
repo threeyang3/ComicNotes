@@ -5,6 +5,8 @@ import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes/features/library/series_resource_overview_panel.dart';
 import 'package:comicnotes/features/library/single_book_view.dart';
+import 'package:comicnotes/features/offline/download_queue.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -14,7 +16,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'offline_lifecycle_test.dart' show driveWork;
-import 'offline_replica_test.dart' show OfflineFixture;
+import 'offline_replica_test.dart'
+    show OfflineFixture, queueForFixture, queuedState;
+import 'remote_fixture.dart' show checkImage;
 
 void main() {
   late OfflineFixture fixture;
@@ -221,6 +225,91 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+
+  testWidgets('series multiselect queues volumes and removes only downloads', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final second = (await tester.runAsync(
+      () =>
+          AddRemotePublication(
+            catalog: fixture.catalog,
+            validateFirstPage: checkImage,
+          ).execute(
+            binding: SourceBinding(
+              fixture.registry,
+              fixture.registry.require(fixture.remote.id),
+            ),
+            entry: SourceEntry(
+              locator: SourceLocator('second-volume'),
+              name: 'Second.cbz',
+              kind: SourceEntryKind.file,
+            ),
+            title: 'Second',
+            volumeNumber: 2,
+            seriesId: fixture.entry.series.id,
+            cancellation: CancellationController().token,
+          ),
+    ))!.entry;
+    final ids = [fixture.entry.document.id, second.document.id];
+    final before = fixture.identity();
+    final queue = queueForFixture(fixture);
+    addTearDown(queue.dispose);
+    await _mount(tester, fixture, downloadQueue: queue);
+    await _goShelf(tester, '全部');
+    await tester.tap(find.byType(CNPosterCard));
+    await tester.pumpAndSettle();
+
+    Future<void> selectBoth() async {
+      await tester.tap(find.byTooltip('多选'));
+      await tester.pumpAndSettle();
+      for (final id in ids) {
+        await tester.tap(find.byKey(ValueKey(id)));
+        await tester.pumpAndSettle();
+      }
+    }
+
+    await selectBoth();
+    await tester.tap(find.text('下载所选'));
+    await tester.pumpAndSettle();
+    expect(queue.items.map((item) => item.documentId), ids.reversed);
+    expect(find.byTooltip('多选'), findsOneWidget);
+    final completed = Future.wait([
+      for (final id in ids)
+        queuedState(queue, id, DownloadQueueState.completed),
+    ]);
+    queue.start();
+    await driveWork(tester, completed);
+    await tester.pumpAndSettle();
+    expect(find.text('已下载 · 离线可读'), findsNWidgets(2));
+    expect(find.byTooltip('移除下载'), findsNothing);
+
+    await selectBoth();
+    await tester.tap(find.text('移除下载'));
+    await tester.pumpAndSettle();
+    expect(find.text('移除 2 个下载？'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('退出多选'), findsOneWidget);
+    expect(
+      ids.map((id) => fixture.store.latest(id)?.phase),
+      everyElement(OfflinePhase.completed),
+    );
+    await tester.tap(find.text('移除下载'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('仅移除下载'));
+    await _waitFor(
+      tester,
+      () => ids.every(
+        (id) => fixture.store.latest(id)?.phase == OfflinePhase.deleted,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(fixture.identity(), before);
+    expect(find.byTooltip('多选'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
 }
 
 void _viewport(WidgetTester tester) {
@@ -234,12 +323,14 @@ Future<void> _mount(
   WidgetTester tester,
   OfflineFixture fixture, {
   String? documentsDirectory,
+  DownloadQueue? downloadQueue,
 }) async {
   await tester.pumpWidget(
     ComicNotesApp(
       catalog: fixture.catalog,
       annotationStore: SqliteAnnotationStore(fixture.db),
       offline: fixture.coordinator,
+      downloadQueue: downloadQueue,
       documentsDirectory: documentsDirectory,
       openDocument: (_) => fixture.open(),
     ),

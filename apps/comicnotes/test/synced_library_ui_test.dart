@@ -166,7 +166,7 @@ void main() {
     registry.unregister(source.id);
     await tester.pumpAndSettle();
     expect(find.text('继续阅读'), findsNothing);
-    expect(find.textContaining('第 2 / 4 页'), findsOneWidget);
+    expect(find.text('第 2 / 4 页'), findsOneWidget);
     expect(find.text('暂不可读 · 来源账号未连接'), findsOneWidget);
     await tester.tap(find.widgetWithText(OutlinedButton, '暂不可读'));
     await tester.pumpAndSettle();

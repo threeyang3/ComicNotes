@@ -10,11 +10,13 @@ class ShelfGrid extends StatelessWidget {
     required this.itemCount,
     required this.itemBuilder,
     this.metadataMinHeight = 24,
+    this.reserveTitle = true,
   });
   final double coverWidth;
   final int itemCount;
   final IndexedWidgetBuilder itemBuilder;
   final double metadataMinHeight;
+  final bool reserveTitle;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -34,7 +36,9 @@ class ShelfGrid extends StatelessWidget {
         0.0,
         (constraints.maxWidth - (width * columns + gap * (columns - 1))) / 2,
       );
-      final titleHeight = MediaQuery.textScalerOf(context).scale(12) * 1.35 * 2;
+      final titleHeight = reserveTitle
+          ? 9 + MediaQuery.textScalerOf(context).scale(12) * 1.35 * 2 + 4
+          : CNSpace.xs;
       final subtitleHeight = math.max(
         metadataMinHeight,
         MediaQuery.textScalerOf(context).scale(12) * 1.5,
@@ -47,11 +51,7 @@ class ShelfGrid extends StatelessWidget {
           crossAxisSpacing: gap,
           mainAxisSpacing: 28,
           mainAxisExtent:
-              width / CNLayout.posterAspectRatio +
-              9 +
-              titleHeight +
-              4 +
-              subtitleHeight,
+              width / CNLayout.posterAspectRatio + titleHeight + subtitleHeight,
         ),
         itemCount: itemCount,
         itemBuilder: itemBuilder,

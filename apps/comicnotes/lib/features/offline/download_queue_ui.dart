@@ -174,6 +174,9 @@ String _formatBytes(int bytes) {
   return '$bytes B';
 }
 
+String downloadSpeedLabel(double bytesPerSecond) =>
+    '${_formatBytes(bytesPerSecond.round())}/s';
+
 double? downloadFraction(OfflineStatus? status) =>
     status?.phase == OfflinePhase.transferring && status!.size > 0
     ? (status.written / status.size).clamp(0.0, 1.0)

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/book_metadata.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
@@ -54,7 +55,8 @@ void main() {
     final headingPosition = tester.getTopLeft(heading);
     final donePosition = tester.getTopLeft(done);
     expect(find.text('正在读取书目信息…'), findsOneWidget);
-    expect(find.text('书库卷名'), findsNothing);
+    expect(find.byType(ComicCover), findsOneWidget);
+    expect(find.text('书库卷名'), findsOneWidget);
     expect(opens, 1);
 
     final file = _MetadataDocument();
@@ -66,10 +68,23 @@ void main() {
     expect(find.text('文件出版社'), findsOneWidget);
     expect(find.text('手工作者'), findsOneWidget);
     expect(find.text('文件作者'), findsNothing);
+    expect(find.text('台版'), findsOneWidget);
+    expect(find.text('出版与创作'), findsOneWidget);
+    expect(find.text('阅读与书库'), findsOneWidget);
+    expect(find.text('第 3 / 10 页'), findsOneWidget);
+    expect(find.text('已读'), findsOneWidget);
     expect(tester.getTopLeft(heading), headingPosition);
     expect(tester.getTopLeft(done), donePosition);
     expect(file.closed, isTrue);
     expect(opens, 1);
+
+    final details = find.text('文件详情');
+    expect(find.text('CBZ'), findsNothing);
+    await tester.ensureVisible(details);
+    await tester.tap(details);
+    await tester.pumpAndSettle();
+    expect(find.text('CBZ'), findsOneWidget);
+    expect(find.text('2.5 MiB'), findsOneWidget);
   });
 
   testWidgets('failed metadata load shows the catalog information', (
@@ -84,6 +99,7 @@ void main() {
     expect(find.text('书库卷名'), findsOneWidget);
     expect(find.text('书库原名'), findsOneWidget);
     expect(find.text('无法读取文件的书目信息。'), findsOneWidget);
+    expect(find.text('出版与创作'), findsNothing);
   });
 }
 
@@ -110,6 +126,14 @@ Future<void> _show(
       id: _documentId,
       format: DocumentFormat.cbz,
       pageCount: 10,
+      expectedRemoteSize: 2621440,
+    ),
+    edition: '台版',
+    progress: DocumentProgress(
+      documentId: _documentId,
+      pageIndex: 2,
+      updatedAt: DateTime(2025, 3, 1),
+      completed: true,
     ),
     replica: DocumentReplica(
       id: const DocumentReplicaId('remote-copy'),

@@ -25,7 +25,6 @@ class SeriesDetailHeader extends StatelessWidget {
     this.wantToRead = false,
     this.onToggleWantToRead,
     this.buildShelfMenu,
-    this.buildBatchDownloadAction,
   });
 
   static const actionHeight = 42.0;
@@ -38,8 +37,7 @@ class SeriesDetailHeader extends StatelessWidget {
   final ValueChanged<Offset>? onContextMenu;
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
-  final Widget? Function(bool compact)? buildShelfMenu,
-      buildBatchDownloadAction;
+  final Widget? Function(bool compact)? buildShelfMenu;
 
   Widget _wantToReadAction(CNPalette palette, {required bool compact}) {
     final tooltip = wantToRead ? '移出欲读清单' : '加入欲读清单';
@@ -129,7 +127,6 @@ class SeriesDetailHeader extends StatelessWidget {
           if (onToggleWantToRead != null)
             _wantToReadAction(palette, compact: compactActions),
           ?buildShelfMenu?.call(compactActions),
-          ?buildBatchDownloadAction?.call(compactActions),
         ];
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,

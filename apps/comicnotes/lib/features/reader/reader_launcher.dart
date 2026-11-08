@@ -54,6 +54,7 @@ class ReaderLauncher {
     ValueChanged<bool>? onLoading,
     Annotation? targetAnnotation,
     PageId? targetPageId,
+    int? targetPageIndex,
     bool lookupOnly = false,
     bool fromStart = false,
     Future<void> Function(LibraryEntry)? onUnavailableFile,
@@ -63,11 +64,17 @@ class ReaderLauncher {
     VoidCallback? onSourceLocationChanged,
   }) async {
     assert(!fromStart || (targetAnnotation == null && targetPageId == null));
+    assert(
+      targetPageIndex == null ||
+          (!fromStart && targetAnnotation == null && targetPageId == null),
+    );
     bool active() => context.mounted && (isCurrent?.call() ?? true);
     final entry = _entry(id);
     if (entry == null) {
       if (active() && (targetPageId != null || targetAnnotation != null)) {
         _message(context, '这则摘录对应的漫画不在当前资料库中。已保存的摘录仍可在 Eagle 查看。');
+      } else if (active() && targetPageIndex != null) {
+        _message(context, '这章所属的卷册已不在当前书库。');
       } else if (active() && fromStart) {
         _message(context, '当前漫笺资料库中找不到链接指定的单本文件。');
       }
@@ -338,6 +345,7 @@ class ReaderLauncher {
           recordProgress: !lookupOnly && !fromStart,
           targetAnnotation: targetAnnotation,
           targetPageId: targetPageId,
+          targetPageIndex: targetPageIndex,
           onOpened: finishLoading,
           restart: fromStart,
           viewport: viewport,
@@ -586,6 +594,7 @@ class ReaderLauncher {
     required Size viewport,
     Annotation? targetAnnotation,
     PageId? targetPageId,
+    int? targetPageIndex,
     VoidCallback? onOpened,
     bool allowAliasedAnnotation = false,
     bool restart = false,
@@ -629,7 +638,8 @@ class ReaderLauncher {
           entry.document.format == DocumentFormat.mobi &&
           recordProgress &&
           targetAnnotation == null &&
-          targetPageId == null) {
+          targetPageId == null &&
+          targetPageIndex == null) {
         document = await openMobi(id, cancellation: cancellation);
       } else {
         document = cancellation != null && openVolumeDocument != null
@@ -643,7 +653,9 @@ class ReaderLauncher {
       }
       final preview = _quarkReaderPreview(document);
       if (preview != null &&
-          (targetAnnotation != null || targetPageId != null)) {
+          (targetAnnotation != null ||
+              targetPageId != null ||
+              targetPageIndex != null)) {
         throw const ReaderSourceUnavailable('请使用原件打开这则摘录或指定页面。');
       }
       final stableIndex = preview == null
@@ -669,7 +681,11 @@ class ReaderLauncher {
           throw const ReaderSourceUnavailable('摘录对应的稳定页面已不可用，未跳到其他页。请检查原文件版本。');
         }
       } else {
-        targetIndex = null;
+        targetIndex = targetPageIndex;
+        if (targetIndex != null &&
+            (targetIndex < 0 || targetIndex >= document.pageCount)) {
+          throw const ReaderSourceUnavailable('目录中的页码已失效，请重新打开聚合目录。');
+        }
       }
       final page = preview != null || restart
           ? 0
@@ -879,15 +895,19 @@ class ReaderLauncher {
           ModalRoute.of(context)?.isActive != true) {
         return;
       }
+      final finished =
+          volume.completedReading ||
+          (completed ?? page == opened.pageCount - 1);
       catalog.updateProgress(
         DocumentProgress(
           documentId: entry.document.id,
           pageId: opened.pageAt(page).id,
           pageIndex: page,
           updatedAt: DateTime.now().toUtc(),
-          completed: completed ?? page == opened.pageCount - 1,
+          completed: finished,
         ),
       );
+      volume.completedReading = finished;
     }
 
     return ComicReaderScreen(
@@ -1175,7 +1195,7 @@ class _ReaderVolume {
     required this.sourceAnnotation,
     required this.quarkClock,
     required this.preview,
-  });
+  }) : completedReading = entry.progress?.completed == true;
 
   final LibraryEntry entry;
   final ComicDocument document;
@@ -1187,6 +1207,7 @@ class _ReaderVolume {
   final QuarkReaderPreviewDocument? preview;
   final editorKey = GlobalKey<NoteComposerState>();
   bool recordProgress;
+  bool completedReading;
   bool handedToReader = false;
 
   Future<void> closeIfUnhanded() async {

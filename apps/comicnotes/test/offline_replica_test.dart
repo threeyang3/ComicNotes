@@ -551,8 +551,8 @@ void main() {
         ),
       ),
     );
-    expect(find.text('加入队列'), findsOneWidget);
-    await tester.tap(find.text('加入队列'));
+    expect(find.byTooltip('加入队列'), findsOneWidget);
+    await tester.tap(find.byTooltip('加入队列'));
     await tester.pumpAndSettle();
     expect(f.coordinator.active, isNull);
     expect(
@@ -578,8 +578,8 @@ void main() {
       find.textContaining('已下载 · 离线可读', findRichText: true),
       findsOneWidget,
     );
-    expect(find.text('移除下载'), findsOneWidget);
-    await tester.tap(find.text('移除下载'));
+    expect(find.byTooltip('移除下载'), findsOneWidget);
+    await tester.tap(find.byTooltip('移除下载'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();

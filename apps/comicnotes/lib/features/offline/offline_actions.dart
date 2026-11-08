@@ -14,25 +14,41 @@ Future<bool> removeDownloadedCopy(
   OfflineCoordinator coordinator,
   DocumentId id,
 ) async {
-  final others = coordinator.replicas
-      .replicasForDocument(id)
-      .where(
-        (replica) =>
-            replica.id != coordinator.status(id)?.replicaId &&
-            replica.availability == DocumentAvailability.available &&
-            coordinator.registry.contains(replica.sourceId),
-      );
-  final yes = await cnConfirm(
+  if (!await confirmRemoveDownloadedCopies(context, coordinator, [id]) ||
+      !context.mounted) {
+    return false;
+  }
+  await coordinator.remove(id);
+  return true;
+}
+
+Future<bool> confirmRemoveDownloadedCopies(
+  BuildContext context,
+  OfflineCoordinator coordinator,
+  List<DocumentId> ids,
+) {
+  final hasLastCopy = ids.any((id) {
+    final download = coordinator.status(id)?.replicaId;
+    return !coordinator.replicas
+        .replicasForDocument(id)
+        .any(
+          (replica) =>
+              replica.id != download &&
+              replica.availability == DocumentAvailability.available &&
+              coordinator.registry.contains(replica.sourceId),
+        );
+  });
+  final single = ids.length == 1;
+  return cnConfirm(
     context,
-    title: '移除下载？',
-    message:
-        '仅移除此设备上的下载文件，保留漫画条目、阅读进度和笔记。之后阅读需要可用的其他副本或网络。${others.isEmpty ? '\n这是最后一个可用副本，移除后暂时无法阅读。' : ''}',
+    title: single ? '移除下载？' : '移除 ${ids.length} 个下载？',
+    message: [
+      '仅移除此设备上的下载文件，保留漫画条目、阅读进度和笔记。之后阅读需要可用的其他副本或网络。',
+      if (hasLastCopy) single ? '这是最后一个可用副本，移除后暂时无法阅读。' : '部分卷册将暂时没有可用副本。',
+    ].join('\n'),
     confirm: '仅移除下载',
     destructive: true,
   );
-  if (!yes || !context.mounted) return false;
-  await coordinator.remove(id);
-  return true;
 }
 
 class OfflineActions extends StatefulWidget {
@@ -42,11 +58,13 @@ class OfflineActions extends StatefulWidget {
     this.queue,
     required this.documentId,
     this.compact = false,
+    this.showRemoveAction = true,
   });
   final OfflineCoordinator coordinator;
   final DownloadQueue? queue;
   final DocumentId documentId;
   final bool compact;
+  final bool showRemoveAction;
   @override
   State<OfflineActions> createState() => _OfflineActionsState();
 }
@@ -101,49 +119,13 @@ class _OfflineActionsState extends State<OfflineActions> {
     await removeDownloadedCopy(context, model, widget.documentId);
   });
 
-  Widget compactLabel(String label, {required bool available}) {
-    final palette = CNPalette.of(context);
-    final color = available
-        ? (Theme.of(context).brightness == Brightness.dark
-              ? const Color(0xFF8AC7AC)
-              : const Color(0xFF347C68))
-        : palette.textTertiary;
-    return Wrap(
-      spacing: 4,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        if (available)
-          Icon(CupertinoIcons.checkmark_circle_fill, size: 12, color: color),
-        Text(label, style: TextStyle(fontSize: 11, color: color)),
-      ],
-    );
-  }
-
-  Widget compactAction(String label, IconData icon, VoidCallback action) =>
-      CNNativeGlass.surface(
-        context,
-        IconButton(
-          tooltip: label,
-          onPressed: action,
-          color: CNPalette.of(context).accent,
-          icon: Icon(icon),
-        ),
-        12,
-        background: false,
-      ) ??
-      TextButton.icon(
-        onPressed: action,
-        icon: Icon(icon, size: 13),
-        label: Text(label),
-        style: TextButton.styleFrom(
-          minimumSize: const Size(0, 24),
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-          textStyle: const TextStyle(
-            fontFamily: '.AppleSystemUIFont',
-            fontSize: 11,
-          ),
-        ),
-      );
+  Widget compactStatus(String label, IconData icon) => Tooltip(
+    message: label,
+    child: SizedBox.square(
+      dimension: 30,
+      child: Icon(icon, size: 16, color: CNPalette.of(context).textSecondary),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -179,7 +161,10 @@ class _OfflineActionsState extends State<OfflineActions> {
         );
     if (local && status == null) {
       if (widget.compact) {
-        return compactLabel('已在此设备 · 离线可读', available: true);
+        return Align(
+          alignment: Alignment.centerRight,
+          child: compactStatus('已在此设备 · 离线可读', CupertinoIcons.device_laptop),
+        );
       }
       return Padding(
         padding: widget.compact
@@ -225,7 +210,11 @@ class _OfflineActionsState extends State<OfflineActions> {
         CupertinoIcons.xmark_circle,
         queue!.cancelCurrent,
       ),
-      (_, true, _, _) => ('移除下载', CupertinoIcons.trash, remove),
+      (_, true, _, _) => (
+        '移除下载',
+        CupertinoIcons.trash,
+        widget.showRemoveAction ? remove : null,
+      ),
       (_, _, true, true) => (
         item!.reason == 'chooseSource' ? '选择下载来源' : '重试',
         CupertinoIcons.arrow_clockwise,
@@ -235,29 +224,43 @@ class _OfflineActionsState extends State<OfflineActions> {
       _ => ('', CupertinoIcons.cloud_download, null),
     };
     if (widget.compact) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      final showStatus =
+          message != null ||
+          item != null ||
+          (phase != null && phase != OfflinePhase.completed);
+      return Row(
+        mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          Wrap(
-            spacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              compactLabel(
+          if (showStatus)
+            Expanded(
+              child: Text(
                 message ?? label,
-                available: message == null && local,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: CNPalette.of(context).textTertiary,
+                ),
               ),
-              if (action != null)
-                compactAction(actionLabel, actionIcon, action),
-            ],
-          ),
-          if (transfer?.phase == OfflinePhase.transferring)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: LinearProgressIndicator(
-                value: fraction,
-                minHeight: 2,
-                borderRadius: BorderRadius.circular(2),
+            ),
+          if (action != null)
+            IconButton(
+              tooltip: actionLabel,
+              onPressed: action,
+              style: CNCompactWindowToolbar.buttonStyle(
+                context,
+                foregroundColor: CNPalette.of(context).accent,
               ),
+              icon: Icon(actionIcon, size: 16),
+            )
+          else
+            compactStatus(
+              message ?? label,
+              waiting
+                  ? CupertinoIcons.clock
+                  : local && (phase == OfflinePhase.completed || !showStatus)
+                  ? CupertinoIcons.device_laptop
+                  : showStatus
+                  ? CupertinoIcons.exclamationmark_circle
+                  : CupertinoIcons.cloud_download,
             ),
         ],
       );

@@ -416,7 +416,7 @@ void main() {
         findsOneWidget,
       );
     }
-    expect(find.text('日版 · CBZ · 2 页'), findsOneWidget);
+    expect(find.text('日版 · 2 页'), findsOneWidget);
     expect(
       find.descendant(
         of: find.byKey(ValueKey(alternateDocument.id)),
@@ -529,7 +529,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(catalog.entries.single.series.title, 'Blue Period');
-    expect(find.text('1 卷 · 未读'), findsOneWidget);
+    expect(find.text('共 1 卷'), findsOneWidget);
+    expect(find.text('系列未读'), findsOneWidget);
     await tester.tap(find.text('Blue Period').first);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, '第 1 卷'));
@@ -657,7 +658,8 @@ void main() {
     final entry = catalog.entries.single;
     expect(entry.document.pageCount, 2);
     expect(entry.replica?.location, isNot(cbzPath));
-    expect(find.text('1 卷 · 未读'), findsOneWidget);
+    expect(find.text('共 1 卷'), findsOneWidget);
+    expect(find.text('系列未读'), findsOneWidget);
 
     await tester.tap(find.text('sample').first);
     await tester.pumpAndSettle();
@@ -685,7 +687,8 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.byType(ComicReaderScreen), findsNothing);
-    expect(find.text('1 卷 · 已读 100%'), findsOneWidget);
+    expect(find.text('100%'), findsOneWidget);
+    expect(find.text('系列 · 1 卷'), findsOneWidget);
 
     await tester.tap(find.byTooltip('导入漫画'));
     await tester.pump();

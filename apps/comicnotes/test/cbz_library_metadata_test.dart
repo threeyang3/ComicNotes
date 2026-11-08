@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:archive/archive.dart';
 import 'package:comicnotes/features/library/volume_display_name.dart';
@@ -140,11 +141,19 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('内嵌漫画系列').first);
       await tester.pumpAndSettle();
-      expect(find.text('第 17 卷 · 内嵌卷册标题'), findsOneWidget);
+      final volumeTitle = find.text('第 17 卷 · 内嵌卷册标题');
+      expect(volumeTitle, findsOneWidget);
+      final metadata = find.byTooltip('查看书目信息');
+      expect(metadata, findsNothing);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: tester.getCenter(volumeTitle));
+      await tester.pump();
+      expect(metadata, findsOneWidget);
       await tester.runAsync(() async {
-        await tester.tap(find.byTooltip('查看书目信息'));
+        await tester.tap(metadata);
         await tester.pump();
       });
+      await mouse.removePointer();
       final dialog = find.byType(Dialog);
       Finder inDialog(String value) =>
           find.descendant(of: dialog, matching: find.text(value));

@@ -20,7 +20,7 @@ LibraryEntry _entry(
   String? volumeTitle,
   int addedDay = 1,
   int? readDay,
-  int pageIndex = 0,
+  int? pageIndex,
   bool completed = false,
 }) => LibraryEntry(
   series: Series(id: SeriesId(seriesId), title: seriesTitle ?? seriesId),
@@ -39,7 +39,7 @@ LibraryEntry _entry(
       ? null
       : DocumentProgress(
           documentId: DocumentId(documentId),
-          pageIndex: pageIndex,
+          pageIndex: pageIndex ?? (completed ? 39 : 0),
           updatedAt: DateTime.utc(2026, 2, readDay),
           completed: completed,
         ),
@@ -118,7 +118,7 @@ void main() {
       await cupertino.load();
     }
   });
-  testWidgets('continue resumes latest unfinished document per series', (
+  testWidgets('continue resumes the latest position even for a read volume', (
     tester,
   ) async {
     final resume = _entry(
@@ -127,6 +127,7 @@ void main() {
       publicationId: 'a-publication',
       readDay: 4,
       pageIndex: 6,
+      completed: true,
     );
     final data = summarizeSeries([
       _entry('A', 'a-unread'),
@@ -332,10 +333,39 @@ void main() {
     // The section's show-all action precedes the poster in reading order.
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
+    expect(find.byTooltip('查看作品详情'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
     expect(opened, 1);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('reading card reveals its details action on hover', (
+    tester,
+  ) async {
+    final opened = <SeriesId>[];
+    var reads = 0;
+    await tester.pumpWidget(
+      _app(
+        summarizeSeries([_entry('A', 'a', readDay: 1)]),
+        onDetails: (summary) => opened.add(summary.series.id),
+        onRead: (_) => reads++,
+      ),
+    );
+    final details = find.byTooltip('查看作品详情');
+    final card = _key('home-reading-open:A');
+    expect(details, findsNothing);
+    final mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(card));
+    await tester.pump();
+    expect(details, findsOneWidget);
+    await tester.tap(details);
+    expect(opened, [const SeriesId('A')]);
+    expect(reads, 0);
+    await mouse.moveTo(Offset.zero);
+    await tester.pump();
+    expect(details, findsNothing);
+    await mouse.removePointer();
   });
 
   testWidgets('opening disables duplicate reading actions', (tester) async {

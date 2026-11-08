@@ -1,6 +1,7 @@
 import 'shelf_management.dart';
 import 'shelf_filter.dart';
 import 'single_book_view.dart';
+import 'library_card_hover.dart';
 import 'library_context_menu.dart';
 import 'library_resource_link.dart';
 import 'library_resource_link_menu.dart';
@@ -62,7 +63,6 @@ import '../covers/cover_cache.dart';
 import '../covers/comic_cover.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import '../offline/offline_actions.dart';
-import '../offline/batch_download_picker.dart';
 import '../offline/download_queue.dart';
 import '../offline/download_queue_panel.dart';
 import '../offline/download_queue_ui.dart';
@@ -304,6 +304,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Set<Object>? _batchSelection;
   bool _showDownloadQueue = false;
   _LibrarySort _sort = _LibrarySort.recentRead;
+  int _listSortRevision = 0;
   _VolumeSort _volumeSort = _VolumeSort.numberAscending;
   final _volumeGroupAnchors =
       <(SeriesId, _VolumeSort, String?, LibraryReadingFilter?), DocumentId>{};
@@ -367,7 +368,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   ({Uri uri, int request, int navigation})? _activeSource;
   Future<bool>? _sourceDeparture;
   Future<bool> Function()? _closeReaderForSource;
-  Route<LibraryEntry>? _seriesRoute;
+  Route<({LibraryEntry entry, int? pageIndex})>? _seriesRoute;
   @override
   void initState() {
     super.initState();
@@ -523,7 +524,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _filter = value;
       _readingFilter = reading;
       _batchSelection = null;
-      if (sort != null) _sort = sort;
+      if (sort != null) {
+        _sort = sort;
+        _listSortRevision++;
+      }
       if (value == '欲读清单') _singleBooks = false;
       if (value == '已下载' || value == '本地导入') _singleBooks = true;
       _opening = false;
@@ -931,7 +935,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               onToggleView: () =>
                                   setState(() => _listView = !_listView),
                               onChooseColumns: _chooseListColumns,
-                              onSort: (value) => setState(() => _sort = value),
+                              onSort: (value) => setState(() {
+                                _sort = value;
+                                _listSortRevision++;
+                              }),
                               onCoverWidth: (value) =>
                                   setState(() => _coverWidth = value),
                               onAdd: _addPublication,
@@ -992,6 +999,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                       columnStyles: _appPreferences
                                           .value
                                           .singleBookColumnStyles,
+                                      columnWidths: _appPreferences
+                                          .value
+                                          .singleBookColumnWidths,
+                                      onColumnWidthsChanged: (widths) =>
+                                          _saveListColumnWidths(true, widths),
+                                      sortResetKey: _listSortRevision,
                                       coverWidth: _coverWidth,
                                       covers: _covers,
                                       fileAvailability: _fileAvailability,
@@ -1022,6 +1035,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                       columnStyles: _appPreferences
                                           .value
                                           .seriesColumnStyles,
+                                      columnWidths: _appPreferences
+                                          .value
+                                          .seriesColumnWidths,
+                                      onColumnWidthsChanged: (widths) =>
+                                          _saveListColumnWidths(false, widths),
+                                      sortResetKey: _listSortRevision,
                                       availableLocal: storage.availableLocal,
                                       tagsBySeries: tagsBySeries,
                                       covers: _covers,
@@ -1127,6 +1146,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  void _saveListColumnWidths(bool singleBooks, Map<String, double> widths) {
+    try {
+      _appPreferences.setLibraryColumnWidths(
+        singleBooks: singleBooks,
+        widths: widths,
+      );
+      setState(() {});
+    } catch (_) {
+      _showMessage('列宽未能保存，请重试。');
+    }
+  }
+
   Future<void> _chooseListColumns() async {
     final singleBooks = _singleBooks;
     final preferences = _appPreferences.value;
@@ -1172,6 +1203,70 @@ class _LibraryScreenState extends State<LibraryScreen> {
     } finally {
       _refreshStorage();
     }
+  }
+
+  Future<bool> _queueSelectedVolumes(
+    BuildContext context,
+    DownloadQueue queue,
+    List<LibraryEntry> selected,
+  ) async {
+    final entries = [
+      ...selected,
+    ]..sort((a, b) => _compareSeriesVolumes(_VolumeSort.numberAscending, a, b));
+    final sources = <DocumentId, DocumentReplicaId?>{};
+    for (final entry in entries) {
+      final id = entry.document.id;
+      final candidates = queue.offline.remoteCandidates(id);
+      final source = await chooseDownloadSource(context, queue, candidates);
+      if (!context.mounted || (candidates.length > 1 && source == null)) {
+        return false;
+      }
+      sources[id] = source;
+    }
+    final results = <DownloadEnqueueResult>[];
+    String? failure;
+    try {
+      for (final MapEntry(key: id, value: source) in sources.entries) {
+        results.add(queue.enqueue(id, sourceReplica: source));
+      }
+    } on OfflineException catch (error) {
+      failure = error.code;
+    }
+    showDownloadEnqueueSummary(context, queue, results, failure: failure);
+    return results.isNotEmpty && failure == null;
+  }
+
+  Future<bool> _removeSelectedDownloads(
+    BuildContext context,
+    OfflineCoordinator offline,
+    List<LibraryEntry> selected,
+  ) async {
+    final ids = [for (final entry in selected) entry.document.id];
+    if (ids.isEmpty ||
+        !await confirmRemoveDownloadedCopies(context, offline, ids) ||
+        !context.mounted) {
+      return false;
+    }
+    var removed = 0;
+    var inUse = false;
+    for (final id in ids) {
+      try {
+        await offline.remove(id);
+        removed++;
+      } catch (error) {
+        inUse |= error is OfflineException && error.code == 'inUse';
+      }
+    }
+    final remaining = ids.length - removed;
+    _showMessage(
+      [
+        if (removed > 0) '已移除 $removed 个下载。',
+        if (remaining > 0) '$remaining 个下载未移除。',
+        if (inUse) '请先关闭正在打开或阅读的卷册。',
+      ].join(''),
+    );
+    _refreshStorage();
+    return remaining == 0;
   }
 
   Future<void> _permanentlyDelete(LibraryEntry entry) async {
@@ -1291,6 +1386,70 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  Future<void> _uploadImportedVolume(
+    BuildContext context,
+    LibraryEntry entry,
+    DocumentReplica replica,
+  ) async {
+    final upload = widget.baiduImportUpload!;
+    final id = entry.document.id;
+    final destination = upload.target;
+    if (destination == null ||
+        !destination.enabled ||
+        upload.jobs.any((job) => job.documentId == id)) {
+      final sources = widget.sources;
+      if (sources == null) {
+        _showMessage('请先在设置中选择百度网盘上传目录。');
+      } else {
+        await showBaiduImportUploadPanel(context, upload, sources: sources);
+      }
+      return;
+    }
+    final confirmed = await cnConfirm(
+      context,
+      title: '上传到百度网盘？',
+      message:
+          '将「${volumeDisplayName(entry, includeSeries: true)}」上传到「${upload.accountLabel(destination.sourceId)} · ${destination.directory}」。',
+      confirm: '加入上传队列',
+    );
+    if (!confirmed || !context.mounted) return;
+    try {
+      final currentReplicas = upload.replicas.replicasForDocument(id);
+      final stillLocal = currentReplicas.any(
+        (copy) =>
+            copy.id == replica.id &&
+            copy.location == replica.location &&
+            copy.availability == DocumentAvailability.available,
+      );
+      final hasRemote =
+          currentReplicas.any(
+            (copy) => copy.kind == DocumentReplicaKind.remote,
+          ) ||
+          upload.catalog.documentsWithRemoteReferences([id]).isNotEmpty;
+      final extension = p.extension(replica.location).toLowerCase();
+      final originalName = entry.originLocations
+          .where((path) => p.extension(path).toLowerCase() == extension)
+          .firstOrNull;
+      if (stillLocal &&
+          !hasRemote &&
+          upload.enqueue(
+            id,
+            replica.location,
+            p.basename(
+              originalName ??
+                  '${entry.document.title ?? entry.publication.title}$extension',
+            ),
+            destination,
+          )) {
+        _showMessage('已加入百度网盘上传队列。');
+        return;
+      }
+    } catch (_) {
+      // The source or import can change while the confirmation is open.
+    }
+    _showMessage('未能加入上传队列，请检查当前文件与上传目录。');
+  }
+
   Future<void> _showSeries(
     SeriesSummary summary, {
     bool fullSeries = false,
@@ -1298,7 +1457,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final navigation = ++_navigation;
     final storageScope = !fullSeries && _storageShelf ? _filter : null;
     if (_opening) setState(() => _opening = false);
-    final route = PageRouteBuilder<LibraryEntry>(
+    final route = PageRouteBuilder<({LibraryEntry entry, int? pageIndex})>(
       transitionDuration: Duration.zero,
       reverseTransitionDuration: Duration.zero,
       pageBuilder: (context, animation, secondaryAnimation) => StatefulBuilder(
@@ -1326,6 +1485,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
               fullSummary.documents,
               offline: widget.offline,
             );
+            if (catalog is SqliteLibraryCatalog) {
+              storage.remote.addAll(
+                catalog.documentsWithRemoteReferences(
+                  storage.imported.difference(storage.remote),
+                ),
+              );
+            }
             final currentSummary = fullSeries
                 ? fullSummary
                 : _seriesForView(fullSummary, storage);
@@ -1335,37 +1501,41 @@ class _LibraryScreenState extends State<LibraryScreen> {
               storageScope,
               storageScope == null ? null : _readingFilter,
             );
-            Future<void> open(LibraryEntry entry) async {
-              if (_shouldShowFileLocations(entry)) {
-                if (!await _showFileLocations(entry) ||
-                    !context.mounted ||
-                    ModalRoute.of(context)?.isCurrent != true) {
-                  return;
-                }
+            Future<void> open(LibraryEntry entry, {int? pageIndex}) async {
+              if (_shouldShowFileLocations(entry) &&
+                  !await _showFileLocations(entry)) {
+                return;
               }
-              Navigator.of(context).pop(entry);
+              if (!context.mounted ||
+                  ModalRoute.of(context)?.isCurrent != true) {
+                return;
+              }
+              Navigator.of(context).pop((entry: entry, pageIndex: pageIndex));
             }
 
-            void openChapters(LibraryEntry? entry) {
+            Future<void> openChapters(LibraryEntry? entry) async {
               final preparations = widget.preparations;
               final cancellable = preparations?.openRawCancellable;
-              unawaited(
-                showSeriesChapters(
-                  context,
-                  summary: fullSummary,
-                  initialVolume: entry,
-                  loader: SeriesChapterLoader(
-                    catalog: catalog,
-                    opener: widget.chapterOpener?.call(),
-                    openDocument: preparations?.openRaw ?? widget.openDocument,
-                    openVolumeDocument: cancellable != null
-                        ? (id, token) => cancellable(id, cancellation: token)
-                        : preparations == null
-                        ? widget.openVolumeDocument
-                        : null,
-                  ),
+              final selected = await showSeriesChapters(
+                context,
+                summary: fullSummary,
+                initialVolume: entry,
+                loader: SeriesChapterLoader(
+                  catalog: catalog,
+                  opener: widget.chapterOpener?.call(),
+                  openDocument: preparations?.openRaw ?? widget.openDocument,
+                  openVolumeDocument: cancellable != null
+                      ? (id, token) => cancellable(id, cancellation: token)
+                      : preparations == null
+                      ? widget.openVolumeDocument
+                      : null,
                 ),
               );
+              if (selected != null &&
+                  context.mounted &&
+                  ModalRoute.of(context)?.isCurrent == true) {
+                await open(selected.entry, pageIndex: selected.pageIndex);
+              }
             }
 
             return _SeriesDetailScreen(
@@ -1382,8 +1552,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 refresh(() {});
               },
               storageScope: storageScope,
-              imported: storage.imported,
-              downloaded: storage.downloaded,
+              storage: storage,
+              onUpload: widget.baiduImportUpload == null
+                  ? null
+                  : (entry, replica) =>
+                        _uploadImportedVolume(context, entry, replica),
               onRemoveLocal: _localRemoval == null ? null : _removeLocal,
               onRemoveDownload: widget.offline == null ? null : _removeDownload,
               onPermanentlyDelete: _catalog is SqliteLibraryCatalog
@@ -1469,6 +1642,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
               fullSeries: fullSeries,
               offline: widget.offline,
               downloadQueue: widget.downloadQueue,
+              canQueueVolume: (entry) =>
+                  !entry.isSyncedOnly &&
+                  supportsQueuedDownload(entry.document.format) &&
+                  storage.remote.contains(entry.document.id) &&
+                  !storage.availableLocal.contains(entry.document.id),
+              canRemoveVolume: (entry) =>
+                  storage.downloaded.contains(entry.document.id),
+              onQueueVolumes: widget.downloadQueue == null
+                  ? null
+                  : (entries) => _queueSelectedVolumes(
+                      context,
+                      widget.downloadQueue!,
+                      entries,
+                    ),
+              onRemoveVolumes: widget.offline == null
+                  ? null
+                  : (entries) => _removeSelectedDownloads(
+                      context,
+                      widget.offline!,
+                      entries,
+                    ),
               onOpen: open,
               onContinue: currentSummary.lastRead == null
                   ? null
@@ -1515,7 +1709,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final selected = await Navigator.of(context).push(route);
     if (identical(_seriesRoute, route)) _seriesRoute = null;
     if (selected != null && mounted && navigation == _navigation) {
-      await _openEntry(selected);
+      await _openEntry(selected.entry, targetPageIndex: selected.pageIndex);
     }
     if (mounted) setState(() {});
   }
@@ -2145,6 +2339,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     LibraryEntry entry, {
     Annotation? targetAnnotation,
     PageId? targetPageId,
+    int? targetPageIndex,
     bool lookupOnly = false,
     bool fromStart = false,
   }) async {
@@ -2173,6 +2368,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       entry.document.id,
       targetAnnotation: targetAnnotation,
       targetPageId: targetPageId,
+      targetPageIndex: targetPageIndex,
       lookupOnly: lookupOnly,
       fromStart: fromStart,
       onUnavailableFile: (entry) async {
@@ -2540,18 +2736,28 @@ class _LibraryRail extends StatelessWidget {
     final section = 'shelf:${shelf.id.value}';
     final active = selected == section;
     List<PopupMenuEntry<_ShelfRailAction>> menuItems() => [
-      const PopupMenuItem(value: _ShelfRailAction.rename, child: Text('重命名书架')),
-      PopupMenuItem(
+      libraryContextMenuItem(
+        value: _ShelfRailAction.rename,
+        icon: CupertinoIcons.pencil,
+        label: '重命名书架',
+      ),
+      libraryContextMenuItem(
         value: _ShelfRailAction.moveUp,
         enabled: shelves.first.id != shelf.id,
-        child: const Text('上移'),
+        icon: CupertinoIcons.arrow_up,
+        label: '上移',
       ),
-      PopupMenuItem(
+      libraryContextMenuItem(
         value: _ShelfRailAction.moveDown,
         enabled: shelves.last.id != shelf.id,
-        child: const Text('下移'),
+        icon: CupertinoIcons.arrow_down,
+        label: '下移',
       ),
-      const PopupMenuItem(value: _ShelfRailAction.delete, child: Text('删除书架')),
+      libraryContextMenuItem(
+        value: _ShelfRailAction.delete,
+        icon: CupertinoIcons.trash,
+        label: '删除书架',
+      ),
     ];
     void run(_ShelfRailAction action) {
       switch (action) {
@@ -2915,6 +3121,31 @@ class _EmptyLibrary extends StatelessWidget {
   );
 }
 
+({String volume, String position, String? edition})? _latestSeriesReading(
+  SeriesSummary summary,
+) {
+  final entry = summary.lastRead;
+  final progress = entry?.progress;
+  if (entry == null || progress == null) return null;
+  final volume = volumeDisplayName(entry);
+  final hasOtherEdition = summary.documents.any(
+    (candidate) =>
+        candidate.publication.id == entry.publication.id &&
+        candidate.document.id != entry.document.id,
+  );
+  return (
+    volume: volume != summary.series.title
+        ? volume
+        : summary.publicationCount == 1
+        ? '单本'
+        : '未分卷',
+    position: entry.document.pageCount > 0
+        ? '${(entry.progressFraction * 100).round()}%'
+        : '第 ${progress.pageIndex + 1} 页',
+    edition: hasOtherEdition ? fileEdition(entry) : null,
+  );
+}
+
 class _PublicationGrid extends StatelessWidget {
   const _PublicationGrid({
     required this.wantToRead,
@@ -2939,21 +3170,36 @@ class _PublicationGrid extends StatelessWidget {
   final ValueChanged<Object>? onToggleBatchItem;
 
   @override
-  Widget build(BuildContext context) => ShelfGrid(
-    coverWidth: coverWidth,
-    itemCount: series.length,
-    itemBuilder: (context, index) => _PublicationTile(
-      key: ValueKey(series[index].series.id.value),
-      summary: series[index],
-      wantToRead: wantToRead.contains(series[index].series.id),
-      onToggleWantToRead: () => onToggleWantToRead(series[index]),
-      covers: covers,
-      onOpen: () => onOpen(series[index]),
-      onRead: () => onRead(series[index]),
-      batchSelected: batchSelection?.contains(series[index].series.id),
-      onToggleBatch: () => onToggleBatchItem?.call(series[index].series.id),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final revealTitleOnCover = switch (Theme.of(context).platform) {
+      TargetPlatform.linux ||
+      TargetPlatform.macOS ||
+      TargetPlatform.windows => true,
+      _ => false,
+    };
+    return ShelfGrid(
+      coverWidth: coverWidth,
+      reserveTitle: !revealTitleOnCover,
+      metadataMinHeight:
+          MediaQuery.textScalerOf(context).scale(12) * 3 +
+          CNSpace.xs +
+          CNSpace.xxs +
+          3,
+      itemCount: series.length,
+      itemBuilder: (context, index) => _PublicationTile(
+        key: ValueKey(series[index].series.id.value),
+        summary: series[index],
+        revealTitleOnCover: revealTitleOnCover,
+        wantToRead: wantToRead.contains(series[index].series.id),
+        onToggleWantToRead: () => onToggleWantToRead(series[index]),
+        covers: covers,
+        onOpen: () => onOpen(series[index]),
+        onRead: () => onRead(series[index]),
+        batchSelected: batchSelection?.contains(series[index].series.id),
+        onToggleBatch: () => onToggleBatchItem?.call(series[index].series.id),
+      ),
+    );
+  }
 }
 
 class _PublicationTile extends StatelessWidget {
@@ -2962,6 +3208,7 @@ class _PublicationTile extends StatelessWidget {
     required this.wantToRead,
     required this.onToggleWantToRead,
     required this.summary,
+    required this.revealTitleOnCover,
     required this.onOpen,
     required this.onRead,
     this.batchSelected,
@@ -2973,6 +3220,7 @@ class _PublicationTile extends StatelessWidget {
   final bool wantToRead;
   final VoidCallback onToggleWantToRead;
   final SeriesSummary summary;
+  final bool revealTitleOnCover;
   final VoidCallback onOpen;
   final VoidCallback onRead;
   final bool? batchSelected;
@@ -2981,7 +3229,15 @@ class _PublicationTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final primary = seriesCoverEntry(summary);
-    final progress = summary.lastRead?.progress;
+    final recent = _latestSeriesReading(summary);
+    final seriesProgress = summary.progress;
+    final seriesPercent = '${(seriesProgress * 100).round()}%';
+    final volumeCount = '共 ${summary.publicationCount} 卷';
+    final progressLabel = recent == null
+        ? (seriesProgress == 0 ? '系列未读' : '系列 $seriesPercent')
+        : summary.publicationCount == 1 && recent.position == seriesPercent
+        ? '系列 · 1 卷'
+        : '系列 $seriesPercent · ${summary.publicationCount} 卷';
     void showMenuAt(Offset point) => _showSeriesMenu(
       context,
       point,
@@ -3004,6 +3260,7 @@ class _PublicationTile extends StatelessWidget {
         checked: batchSelected,
         child: CNPosterCard(
           alignMetadata: true,
+          revealTitleOnCover: revealTitleOnCover,
           cover: shelfSelectionCover(
             ComicCover(
               document: primary.document,
@@ -3015,12 +3272,31 @@ class _PublicationTile extends StatelessWidget {
             batchSelected,
           ),
           title: summary.series.title,
-          subtitle: progress == null
-              ? '${summary.publicationCount} 卷 · 未读'
-              : '${summary.publicationCount} 卷 · 已读 ${(summary.progress * 100).round()}%',
+          subtitle: recent == null
+              ? volumeCount
+              : [recent.volume, ?recent.edition].join(' · '),
+          trailing: recent == null
+              ? null
+              : Padding(
+                  padding: const EdgeInsets.only(left: CNSpace.xxs),
+                  child: Text(
+                    recent.position,
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w500,
+                      color: CNPalette.of(context).textSecondary,
+                    ),
+                  ),
+                ),
+          progress: seriesProgress,
+          progressLabel: progressLabel,
+          progressSemanticLabel: '系列进度',
           placeholderSeed: summary.series.id.value,
-          semanticLabel:
-              '${summary.series.title}，${summary.publicationCount} 卷',
+          semanticLabel: [
+            summary.series.title,
+            volumeCount,
+            if (recent != null)
+              '最近读到 ${[recent.volume, recent.position, ?recent.edition].join('，')}',
+          ].join('，'),
           onTap: batchSelected == null ? onOpen : onToggleBatch,
         ),
       ),
@@ -3029,13 +3305,21 @@ class _PublicationTile extends StatelessWidget {
 }
 
 List<PopupMenuEntry<String>> _seriesMenuItems(bool wantToRead) => [
-  const PopupMenuItem(height: 32, value: 'read', child: Text('打开阅读')),
-  PopupMenuItem(
-    height: 32,
-    value: 'want',
-    child: Text(wantToRead ? '移出欲读清单' : '加入欲读清单'),
+  libraryContextMenuItem(
+    value: 'read',
+    icon: CupertinoIcons.book,
+    label: '打开阅读',
   ),
-  const PopupMenuItem(height: 32, value: 'details', child: Text('查看卷册与书架')),
+  libraryContextMenuItem(
+    value: 'want',
+    icon: wantToRead ? CupertinoIcons.bookmark_fill : CupertinoIcons.bookmark,
+    label: wantToRead ? '移出欲读清单' : '加入欲读清单',
+  ),
+  libraryContextMenuItem(
+    value: 'details',
+    icon: CupertinoIcons.collections,
+    label: '查看卷册与书架',
+  ),
   const PopupMenuDivider(),
   ..._seriesLinkMenuItems(),
 ];
@@ -3086,6 +3370,9 @@ class _PublicationList extends StatelessWidget {
     required this.tagsBySeries,
     required this.visibleColumns,
     required this.columnStyles,
+    required this.columnWidths,
+    required this.onColumnWidthsChanged,
+    required this.sortResetKey,
     required this.onOpen,
     required this.onRead,
     this.batchSelection,
@@ -3099,6 +3386,9 @@ class _PublicationList extends StatelessWidget {
   final Map<String, Set<String>> tagsBySeries;
   final Set<String>? visibleColumns;
   final Map<String, LibraryColumnStyle> columnStyles;
+  final Map<String, double> columnWidths;
+  final ValueChanged<Map<String, double>> onColumnWidthsChanged;
+  final Object sortResetKey;
   final CoverCache? covers;
   final ValueChanged<SeriesSummary> onOpen;
   final ValueChanged<SeriesSummary> onRead;
@@ -3113,6 +3403,13 @@ class _PublicationList extends StatelessWidget {
       return '已读完';
     }
     return '${(summary.progress * 100).round()}%';
+  }
+
+  String? _recentPosition(SeriesSummary summary) {
+    final recent = _latestSeriesReading(summary);
+    return recent == null
+        ? null
+        : [recent.volume, recent.position, ?recent.edition].join(' · ');
   }
 
   String _local(SeriesSummary summary) =>
@@ -3135,31 +3432,45 @@ class _PublicationList extends StatelessWidget {
     title: (summary) => summary.series.title,
     visibleColumns: visibleColumns,
     columnStyles: columnStyles,
+    columnWidths: columnWidths,
+    onColumnWidthsChanged: onColumnWidthsChanged,
+    sortResetKey: sortResetKey,
     columns: [
       LibraryTableColumn(
         column: LibraryListColumn.author,
         width: 108,
-        minTableWidth: 410,
+        minTableWidth: 530,
         value: (summary) => summary.series.author ?? '—',
       ),
       LibraryTableColumn(
         column: LibraryListColumn.volumes,
         width: 64,
-        minTableWidth: 190,
+        minTableWidth: 366,
         value: (summary) => '${summary.publicationCount}',
+        sortValue: (summary) => summary.publicationCount,
+      ),
+      LibraryTableColumn(
+        column: LibraryListColumn.recentPosition,
+        width: 108,
+        minTableWidth: 278,
+        value: (summary) => _recentPosition(summary) ?? '—',
+        sortValue: _recentPosition,
       ),
       LibraryTableColumn(
         column: LibraryListColumn.progress,
-        width: 62,
-        minTableWidth: 254,
+        label: LibraryListColumn.progress.seriesLabel,
+        width: 76,
+        minTableWidth: 346,
         value: _progress,
+        sortValue: (summary) => summary.progress,
         fields: (summary) => {'百分比': '${(summary.progress * 100).round()}'},
       ),
       LibraryTableColumn(
         column: LibraryListColumn.localFiles,
-        width: 74,
-        minTableWidth: 490,
+        width: 76,
+        minTableWidth: 604,
         value: _local,
+        sortValue: _localCount,
         fields: (summary) => {
           '本机数': '${_localCount(summary)}',
           '总数': '${summary.documentCount}',
@@ -3168,7 +3479,7 @@ class _PublicationList extends StatelessWidget {
       LibraryTableColumn(
         column: LibraryListColumn.tags,
         width: 120,
-        minTableWidth: 670,
+        minTableWidth: 724,
         value: (summary) => _tags(summary).isEmpty ? '—' : _tags(summary),
       ),
     ],
@@ -3214,7 +3525,8 @@ class _PublicationList extends StatelessWidget {
           if (info.author case final author? when author.isNotEmpty)
             ('作者', author),
           ('库内卷数', '${summary.publicationCount} 卷'),
-          ('进度', _progress(summary)),
+          if (_recentPosition(summary) case final recent?) ('最近读到', recent),
+          (LibraryListColumn.progress.seriesLabel, _progress(summary)),
           ('本机文件', _local(summary)),
           if (tags.isNotEmpty) ('题材', tags),
         ],
@@ -3319,10 +3631,14 @@ class _SeriesDetailScreen extends StatelessWidget {
     required this.onToggleRead,
     this.fullSeries = false,
     this.storageScope,
-    this.imported = const {},
-    this.downloaded = const {},
+    required this.storage,
+    this.onUpload,
     this.onRemoveLocal,
     this.onRemoveDownload,
+    this.onQueueVolumes,
+    this.onRemoveVolumes,
+    this.canQueueVolume,
+    this.canRemoveVolume,
     this.onPermanentlyDelete,
     this.remoteRelocationAction,
   });
@@ -3351,8 +3667,12 @@ class _SeriesDetailScreen extends StatelessWidget {
   final VoidCallback onCreateShelf;
   final bool fullSeries;
   final String? storageScope;
-  final Set<DocumentId> imported, downloaded;
+  final LibraryStorage storage;
+  final void Function(LibraryEntry, DocumentReplica)? onUpload;
   final ValueChanged<LibraryEntry>? onRemoveLocal, onRemoveDownload;
+  final Future<bool> Function(List<LibraryEntry>)? onQueueVolumes,
+      onRemoveVolumes;
+  final bool Function(LibraryEntry)? canQueueVolume, canRemoveVolume;
   final ValueChanged<LibraryEntry>? onPermanentlyDelete;
   final RemoteFileRelocationAction? Function(LibraryEntry)?
   remoteRelocationAction;
@@ -3379,16 +3699,16 @@ class _SeriesDetailScreen extends StatelessWidget {
     };
     List<PopupMenuEntry<Object>> menuItems(BuildContext _) => [
       if (onBatchEdition != null)
-        const PopupMenuItem(
-          height: 32,
+        libraryContextMenuItem(
           value: 'batch-edition',
-          child: Text('批量设置版本…'),
+          icon: CupertinoIcons.doc_on_doc,
+          label: '批量设置版本…',
         ),
       if (discovery != null)
-        const PopupMenuItem(
-          height: 32,
+        libraryContextMenuItem(
           value: 'publication-reference',
-          child: Text('出版参考…'),
+          icon: CupertinoIcons.book,
+          label: '出版参考…',
         ),
       if (onBatchEdition != null || discovery != null)
         const PopupMenuDivider(height: 8),
@@ -3397,11 +3717,18 @@ class _SeriesDetailScreen extends StatelessWidget {
           model,
           summary.series.id.value,
         ))
-          PopupMenuItem(
-            height: 32,
+          libraryContextMenuItem(
             value: action,
             enabled: !model.busy,
-            child: Text(action.label),
+            icon: switch (action) {
+              SeriesMetadataAction.match ||
+              SeriesMetadataAction.rematch => CupertinoIcons.search,
+              SeriesMetadataAction.refresh => CupertinoIcons.arrow_clockwise,
+              SeriesMetadataAction.restoreDescription =>
+                CupertinoIcons.doc_text,
+              SeriesMetadataAction.unlink => CupertinoIcons.xmark_circle,
+            },
+            label: action.label,
           ),
         const PopupMenuDivider(height: 8),
       ],
@@ -3531,11 +3858,6 @@ class _SeriesDetailScreen extends StatelessWidget {
                     onContextMenu: showContextMenu,
                     buildShelfMenu: (compact) =>
                         _shelfMenu(context, compact: compact),
-                    buildBatchDownloadAction: (compact) => _batchDownloadAction(
-                      context,
-                      documents,
-                      compact: compact,
-                    ),
                   ),
                 );
                 final resources = SliverToBoxAdapter(
@@ -3572,52 +3894,70 @@ class _SeriesDetailScreen extends StatelessWidget {
                           ),
                         ),
                 );
-                final volumeSlivers = [
-                  SliverToBoxAdapter(
-                    child: _volumeListHeading(context, groups, activeGroup),
-                  ),
-                  SliverLayoutBuilder(
-                    builder: (context, constraints) {
-                      // Leave room for the cover, status and menu in each cell.
-                      final columns = constraints.crossAxisExtent >= 510
-                          ? 2
-                          : 1;
-                      return SliverList.builder(
-                        itemCount:
-                            (visibleDocuments.length + columns - 1) ~/ columns,
-                        findChildIndexCallback: (key) {
-                          final index = key is ValueKey<DocumentId>
-                              ? documentOrder[key.value]
-                              : null;
-                          return index != null && index % columns == 0
-                              ? index ~/ columns
-                              : null;
-                        },
-                        itemBuilder: (context, row) {
-                          final first = row * columns;
-                          final entry = visibleDocuments[first];
-                          if (columns == 1) return _volumeTile(context, entry);
-                          return Row(
-                            key: _VolumePairKey(entry.document.id),
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(child: _volumeTile(context, entry)),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: first + 1 < visibleDocuments.length
-                                    ? _volumeTile(
-                                        context,
-                                        visibleDocuments[first + 1],
-                                      )
-                                    : const SizedBox.shrink(),
-                              ),
-                            ],
+                final volumes = _SeriesVolumeSelection(
+                  documents: documents,
+                  onQueue: onQueueVolumes,
+                  onRemove: onRemoveVolumes,
+                  canQueue: canQueueVolume,
+                  canRemove: canRemoveVolume,
+                  builder: (context, selection) => SliverMainAxisGroup(
+                    slivers: [
+                      SliverToBoxAdapter(
+                        child: _volumeListHeading(
+                          context,
+                          groups,
+                          activeGroup,
+                          selection,
+                        ),
+                      ),
+                      SliverLayoutBuilder(
+                        builder: (context, constraints) {
+                          // Leave room for the cover and status in each cell.
+                          final columns = constraints.crossAxisExtent >= 510
+                              ? 2
+                              : 1;
+                          Widget tile(int index) => _volumeTile(
+                            context,
+                            visibleDocuments[index],
+                            selection,
+                          );
+                          return SliverList.builder(
+                            itemCount:
+                                (visibleDocuments.length + columns - 1) ~/
+                                columns,
+                            findChildIndexCallback: (key) {
+                              final index = key is ValueKey<DocumentId>
+                                  ? documentOrder[key.value]
+                                  : null;
+                              return index != null && index % columns == 0
+                                  ? index ~/ columns
+                                  : null;
+                            },
+                            itemBuilder: (context, row) {
+                              final first = row * columns;
+                              if (columns == 1) return tile(first);
+                              return Row(
+                                key: _VolumePairKey(
+                                  visibleDocuments[first].document.id,
+                                ),
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(child: tile(first)),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: first + 1 < visibleDocuments.length
+                                        ? tile(first + 1)
+                                        : const SizedBox.shrink(),
+                                  ),
+                                ],
+                              );
+                            },
                           );
                         },
-                      );
-                    },
+                      ),
+                    ],
                   ),
-                ];
+                );
                 return Align(
                   alignment: Alignment.topCenter,
                   child: SizedBox(
@@ -3640,7 +3980,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                                       sliver: rail,
                                     ),
                                     resources,
-                                    ...volumeSlivers,
+                                    volumes,
                                   ],
                                 )
                               : SliverCrossAxisGroup(
@@ -3656,11 +3996,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                                           left: 20,
                                         ),
                                         sliver: SliverMainAxisGroup(
-                                          slivers: [
-                                            header,
-                                            resources,
-                                            ...volumeSlivers,
-                                          ],
+                                          slivers: [header, resources, volumes],
                                         ),
                                       ),
                                     ),
@@ -3676,8 +4012,22 @@ class _SeriesDetailScreen extends StatelessWidget {
     );
   }
 
-  Widget _volumeTile(BuildContext context, LibraryEntry entry) {
+  Widget _volumeTile(
+    BuildContext context,
+    LibraryEntry entry,
+    _SeriesVolumeSelectionState selection,
+  ) {
     final id = entry.document.id;
+    final imported = storage.imported.contains(id);
+    final downloaded = storage.downloaded.contains(id);
+    final importCopy = storage.managedImports[id];
+    final showUpload =
+        imported &&
+        storage.availableLocal.contains(id) &&
+        !downloaded &&
+        !entry.isSyncedOnly &&
+        entry.baiduUpload == null &&
+        !storage.remote.contains(id);
     return Column(
       key: ValueKey(id),
       children: [
@@ -3689,10 +4039,11 @@ class _SeriesDetailScreen extends StatelessWidget {
           availability: fileAvailability(entry),
           covers: covers,
           cachedCoversOnly: fullSeries,
-          showProgress: id != summary.lastRead?.document.id,
           offline: offline,
           downloadQueue: downloadQueue,
           onOpen: () => onOpen(entry),
+          selected: selection.isSelected(entry),
+          onToggleSelection: selection.toggleFor(entry),
           onShowChapters:
               onShowChapters == null || !supportsSeriesChapters(entry)
               ? null
@@ -3701,13 +4052,26 @@ class _SeriesDetailScreen extends StatelessWidget {
           onToggleRead: () => onToggleRead(entry),
           onEdition: () => onEdition(entry),
           onMove: () => onMove(entry),
-          imported: imported.contains(id),
-          onRemoveLocal: imported.contains(id) && onRemoveLocal != null
+          imported: imported,
+          downloaded: downloaded,
+          showUpload: showUpload,
+          onUpload:
+              showUpload &&
+                  importCopy != null &&
+                  onUpload != null &&
+                  canSyncReadingProgress((
+                    format: entry.document.format.name,
+                    fingerprint: entry.document.fingerprint ?? '',
+                    pageCount: entry.document.pageCount,
+                  ))
+              ? () => onUpload!(entry, importCopy)
+              : null,
+          onRemoveLocal: imported && onRemoveLocal != null
               ? () => onRemoveLocal!(entry)
               : null,
-          onRemoveDownload: downloaded.contains(id) && onRemoveDownload != null
-              ? () => onRemoveDownload!(entry)
-              : null,
+          onRemoveDownload: onRemoveDownload == null
+              ? null
+              : () => onRemoveDownload!(entry),
           onPermanentlyDelete: onPermanentlyDelete == null
               ? null
               : () => onPermanentlyDelete!(entry),
@@ -3721,11 +4085,13 @@ class _SeriesDetailScreen extends StatelessWidget {
     BuildContext context,
     List<SeriesVolumeGroup> groups,
     int activeGroup,
+    _SeriesVolumeSelectionState selection,
   ) {
     final palette = CNPalette.of(context);
     void selectGroup(int index) =>
         onVolumeGroupChanged(groups[index].entries.first.document.id);
     final showChapters = onShowChapters;
+    final selectionButton = selection.buildToggle(context);
     final heading = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -3733,6 +4099,10 @@ class _SeriesDetailScreen extends StatelessWidget {
           '卷册与版本',
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
+        if (selectionButton != null) ...[
+          const SizedBox(width: 4),
+          selectionButton,
+        ],
         if (showChapters != null) ...[
           const SizedBox(width: 8),
           TextButton.icon(
@@ -3751,7 +4121,9 @@ class _SeriesDetailScreen extends StatelessWidget {
       ],
     );
     final minInlineWidth =
-        (groups.length > 1 ? 345.0 : 195.0) + (showChapters == null ? 0 : 100);
+        (groups.length > 1 ? 345.0 : 195.0) +
+        (showChapters == null ? 0 : 100) +
+        (selectionButton == null ? 0 : 34);
     final controls = Wrap(
       alignment: WrapAlignment.end,
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -3875,6 +4247,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                     ],
                   ),
           ),
+          if (selection.active) selection.buildActions(context),
         ],
       ),
     );
@@ -3944,57 +4317,242 @@ class _SeriesDetailScreen extends StatelessWidget {
             ),
     );
   }
+}
 
-  Widget? _batchDownloadAction(
-    BuildContext context,
-    List<LibraryEntry> documents, {
-    required bool compact,
-  }) {
-    final queue = downloadQueue;
-    if (queue == null ||
-        !documents.any(
-          (entry) =>
-              !entry.isSyncedOnly &&
-              supportsQueuedDownload(entry.document.format),
-        )) {
+class _SeriesVolumeSelection extends StatefulWidget {
+  const _SeriesVolumeSelection({
+    required this.documents,
+    required this.onQueue,
+    required this.onRemove,
+    required this.canQueue,
+    required this.canRemove,
+    required this.builder,
+  });
+
+  final List<LibraryEntry> documents;
+  final Future<bool> Function(List<LibraryEntry>)? onQueue, onRemove;
+  final bool Function(LibraryEntry)? canQueue, canRemove;
+  final Widget Function(BuildContext, _SeriesVolumeSelectionState) builder;
+
+  @override
+  State<_SeriesVolumeSelection> createState() => _SeriesVolumeSelectionState();
+}
+
+class _SeriesVolumeSelectionState extends State<_SeriesVolumeSelection> {
+  final _ids = <DocumentId>{};
+  bool _active = false;
+  bool _busy = false;
+
+  bool get active => _active;
+
+  bool _canQueue(LibraryEntry entry) =>
+      widget.onQueue != null && widget.canQueue?.call(entry) == true;
+
+  bool _canRemove(LibraryEntry entry) =>
+      widget.onRemove != null && widget.canRemove?.call(entry) == true;
+
+  bool _canSelect(LibraryEntry entry) => _canQueue(entry) || _canRemove(entry);
+
+  @override
+  void didUpdateWidget(covariant _SeriesVolumeSelection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_ids.isEmpty) return;
+    final currentIds = widget.documents
+        .map((entry) => entry.document.id)
+        .toSet();
+    _ids.retainAll(currentIds);
+  }
+
+  bool? isSelected(LibraryEntry entry) =>
+      _active ? _ids.contains(entry.document.id) : null;
+
+  VoidCallback? toggleFor(LibraryEntry entry) {
+    final id = entry.document.id;
+    if (!_active || _busy || (!_ids.contains(id) && !_canSelect(entry))) {
       return null;
     }
-    final palette = CNPalette.of(context);
-    void openPicker() => showBatchDownloadPicker(
-      context,
-      queue: queue,
-      entries: documents.where((entry) => !entry.isSyncedOnly).toList()
-        ..sort(
-          (a, b) => _compareSeriesVolumes(_VolumeSort.numberAscending, a, b),
-        ),
-    );
-    const icon = Icon(CupertinoIcons.cloud_download, size: 17);
-    if (compact) {
-      return IconButton(
-        tooltip: '批量下载',
-        onPressed: openPicker,
-        style: CNCompactWindowToolbar.buttonStyle(
-          context,
-          foregroundColor: palette.accent,
-        ),
-        icon: icon,
-      );
+    return () => setState(() {
+      if (!_ids.remove(id)) _ids.add(id);
+    });
+  }
+
+  Future<void> _perform(
+    Future<bool> Function(List<LibraryEntry>) action,
+    List<LibraryEntry> entries,
+  ) async {
+    if (_busy || entries.isEmpty) return;
+    setState(() => _busy = true);
+    var completed = false;
+    try {
+      completed = await action(entries);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          if (completed) {
+            _active = false;
+            _ids.clear();
+          }
+        });
+      }
     }
-    return TextButton.icon(
-      onPressed: openPicker,
-      style: TextButton.styleFrom(
-        foregroundColor: palette.accent,
-        backgroundColor: palette.hover.withValues(alpha: .6),
-        minimumSize: const Size(0, SeriesDetailHeader.actionHeight),
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        shape: const StadiumBorder(),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        visualDensity: VisualDensity.standard,
+  }
+
+  Widget? buildToggle(BuildContext context) {
+    if (!_active && !widget.documents.any(_canSelect)) return null;
+    final palette = CNPalette.of(context);
+    final label = _active ? '退出多选' : '多选';
+    return IconButton(
+      tooltip: label,
+      isSelected: _active,
+      style: CNCompactWindowToolbar.buttonStyle(
+        context,
+        foregroundColor: _active ? palette.accent : palette.textSecondary,
       ),
-      icon: icon,
-      label: const Text('批量下载'),
+      onPressed: _busy
+          ? null
+          : () => setState(() {
+              _active = !_active;
+              _ids.clear();
+            }),
+      icon: Semantics(
+        label: label,
+        child: Builder(
+          builder: (context) => CustomPaint(
+            size: const Size.square(18),
+            painter: _VolumeSelectionIcon(
+              IconTheme.of(context).color ?? palette.textSecondary,
+            ),
+          ),
+        ),
+      ),
     );
   }
+
+  Widget buildActions(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final eligible = {
+      for (final entry in widget.documents)
+        if (_canSelect(entry)) entry.document.id,
+    };
+    final selectionStyle = TextButton.styleFrom(
+      foregroundColor: palette.textSecondary,
+      textStyle: const TextStyle(fontSize: 12),
+      minimumSize: const Size(0, 28),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+    final selected = widget.documents.where(
+      (entry) => _ids.contains(entry.document.id),
+    );
+    final queue = selected.where(_canQueue).toList();
+    final remove = selected.where(_canRemove).toList();
+    final onQueue = widget.onQueue;
+    final onRemove = widget.onRemove;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 4),
+      child: Material(
+        color: palette.hover.withValues(alpha: .45),
+        borderRadius: CNRadius.control,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+          child: Wrap(
+            spacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  '已选 ${_ids.length} 项',
+                  style: TextStyle(fontSize: 12, color: palette.textSecondary),
+                ),
+              ),
+              Wrap(
+                children: [
+                  TextButton(
+                    style: selectionStyle,
+                    onPressed: _busy || eligible.every(_ids.contains)
+                        ? null
+                        : () => setState(() => _ids.addAll(eligible)),
+                    child: const Text('全选'),
+                  ),
+                  TextButton(
+                    style: selectionStyle,
+                    onPressed: _busy || eligible.isEmpty
+                        ? null
+                        : () => setState(() {
+                            final unselected = eligible.difference(_ids);
+                            _ids.removeAll(eligible);
+                            _ids.addAll(unselected);
+                          }),
+                    child: const Text('反选'),
+                  ),
+                  TextButton(
+                    style: selectionStyle,
+                    onPressed: _busy || _ids.isEmpty
+                        ? null
+                        : () => setState(_ids.clear),
+                    child: const Text('清空选择'),
+                  ),
+                ],
+              ),
+              TextButton.icon(
+                onPressed: !_busy && onQueue != null && queue.isNotEmpty
+                    ? () => _perform(onQueue, queue)
+                    : null,
+                icon: const Icon(CupertinoIcons.cloud_download, size: 16),
+                label: const Text('下载所选'),
+              ),
+              TextButton.icon(
+                onPressed: !_busy && onRemove != null && remove.isNotEmpty
+                    ? () => _perform(onRemove, remove)
+                    : null,
+                icon: const Icon(CupertinoIcons.trash, size: 15),
+                label: const Text('移除下载'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, this);
+}
+
+class _VolumeSelectionIcon extends CustomPainter {
+  const _VolumeSelectionIcon(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final outer = (Offset.zero & size).deflate(1.5);
+    final dashedSquare = Path()
+      ..addRRect(RRect.fromRectAndRadius(outer, const Radius.circular(3)));
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2
+      ..strokeCap = StrokeCap.round;
+    final perimeter = dashedSquare.computeMetrics().single;
+    for (var dash = 0; dash < 12; dash++) {
+      final segment = perimeter.length / 12;
+      canvas.drawPath(
+        perimeter.extractPath(dash * segment, (dash + .53) * segment),
+        stroke,
+      );
+    }
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(outer.deflate(3.8), const Radius.circular(1.4)),
+      stroke,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_VolumeSelectionIcon oldDelegate) =>
+      oldDelegate.color != color;
 }
 
 class _VolumePairKey extends ValueKey<DocumentId> {
@@ -4009,18 +4567,22 @@ class _SeriesVolumeRow extends StatelessWidget {
     required this.loadMetadata,
     required this.entry,
     required this.availability,
-    required this.showProgress,
     this.covers,
     this.cachedCoversOnly = false,
     this.offline,
     this.downloadQueue,
     required this.onOpen,
+    this.selected,
+    this.onToggleSelection,
     this.onShowChapters,
     required this.onBookShelves,
     required this.onToggleRead,
     required this.onEdition,
     required this.onMove,
     this.imported = false,
+    this.downloaded = false,
+    this.showUpload = false,
+    this.onUpload,
     this.onRemoveLocal,
     this.onRemoveDownload,
     this.onPermanentlyDelete,
@@ -4029,56 +4591,47 @@ class _SeriesVolumeRow extends StatelessWidget {
 
   final LibraryEntry entry;
   final LibraryFileAvailability availability;
-  final bool showProgress;
   final CoverCache? covers;
   final bool cachedCoversOnly;
   final OfflineCoordinator? offline;
   final DownloadQueue? downloadQueue;
   final VoidCallback onOpen;
+  final bool? selected;
+  final VoidCallback? onToggleSelection;
   final VoidCallback? onShowChapters;
   final VoidCallback onBookShelves;
   final VoidCallback onToggleRead;
   final VoidCallback onEdition;
   final VoidCallback onMove;
   final bool imported;
+  final bool downloaded;
+  final bool showUpload;
+  final VoidCallback? onUpload;
   final VoidCallback? onRemoveLocal, onRemoveDownload;
   final VoidCallback? onPermanentlyDelete;
   final RemoteFileRelocationAction? Function(LibraryEntry)?
   remoteRelocationAction;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LibraryCardHover(builder: _buildCard);
+
+  Widget _buildCard(BuildContext context, bool showDetails) {
     final palette = CNPalette.of(context);
     final title = volumeDisplayName(entry, includeVolumeTitle: true);
     final originalTitle = entry.document.title ?? entry.publication.title;
     final edition = fileEdition(entry);
-    final format = switch (entry.document.format) {
-      DocumentFormat.folder => '图片目录',
-      DocumentFormat.imageSequence => '图片序列',
-      DocumentFormat.remotePages => '在线页面',
-      final format => format.name.toUpperCase(),
-    };
     final unavailable = availability != LibraryFileAvailability.readable;
     final preparing = entry.document.needsPreparation && !unavailable;
-    final progress =
-        showProgress &&
-            !preparing &&
-            entry.isReading &&
-            entry.document.pageCount > 0
-        ? ((entry.progress!.pageIndex + 1) / entry.document.pageCount).clamp(
-            0.0,
-            1.0,
-          )
+    final pageCount = entry.document.pageCount;
+    final details = [?edition, if (pageCount > 0) '$pageCount 页'].join(' · ');
+    final savedPage = entry.progress?.pageIndex;
+    final currentPage = !preparing && savedPage != null && pageCount > 0
+        ? (savedPage + 1).clamp(1, pageCount)
         : null;
-    final progressColor = Theme.of(context).brightness == Brightness.dark
+    final readColor = Theme.of(context).brightness == Brightness.dark
         ? const Color(0xFF8AC7AC)
         : const Color(0xFF347C68);
     final toggleReadLabel = entry.isRead ? '标为未读' : '标为已读';
-    final readingLabel = entry.isRead
-        ? '已读'
-        : entry.readOverride == false
-        ? '未读'
-        : null;
     const coverHeight = 84.0;
     const detailFontSize = 11.0;
     const detailLineHeight = 1.25;
@@ -4093,42 +4646,68 @@ class _SeriesVolumeRow extends StatelessWidget {
                     ? '正在缓存 PDF 并解析 · 点击打开'
                     : '准备页数与封面 · 点击优先打开')
               : '解析失败 · 点击重试')
-        : readingLabel;
+        : null;
     final progressSlotHeight =
         MediaQuery.textScalerOf(context).scale(detailFontSize) *
             detailLineHeight +
         2;
-    final actions = [
-      IconButton(
-        tooltip: toggleReadLabel,
-        isSelected: entry.isRead,
-        onPressed: onToggleRead,
-        style: CNCompactWindowToolbar.buttonStyle(
-          context,
-          foregroundColor: entry.isRead ? progressColor : null,
-        ),
-        icon: const Icon(CupertinoIcons.check_mark_circled, size: 16),
-        selectedIcon: const Icon(
-          CupertinoIcons.check_mark_circled_solid,
-          size: 16,
-        ),
-      ),
-      if (canShowBookMetadata(entry))
-        IconButton(
-          tooltip: '查看书目信息',
-          style: CNCompactWindowToolbar.buttonStyle(context),
-          onPressed: () => showBookMetadata(
-            context,
-            entry,
-            openDocument: openMetadataDocument,
-            loadMetadata: loadMetadata,
-          ),
-          icon: const Icon(CupertinoIcons.info_circle, size: 16),
-        ),
-    ];
+    final actions = selected != null
+        ? [
+            SizedBox.square(
+              dimension: 30,
+              child: Icon(
+                selected!
+                    ? CupertinoIcons.checkmark_square_fill
+                    : CupertinoIcons.square,
+                size: 17,
+                color: selected!
+                    ? palette.accent
+                    : onToggleSelection != null
+                    ? palette.textSecondary
+                    : palette.separator,
+              ),
+            ),
+          ]
+        : [
+            if (canShowBookMetadata(entry))
+              SizedBox.square(
+                dimension: 30,
+                child: showDetails
+                    ? IconButton(
+                        tooltip: '查看书目信息',
+                        style: CNCompactWindowToolbar.buttonStyle(context),
+                        onPressed: () => showBookMetadata(
+                          context,
+                          entry,
+                          openDocument: openMetadataDocument,
+                          loadMetadata: loadMetadata,
+                          covers: covers,
+                        ),
+                        icon: const Icon(CupertinoIcons.info_circle, size: 16),
+                      )
+                    : null,
+              ),
+            IconButton(
+              tooltip: toggleReadLabel,
+              isSelected: entry.isRead,
+              onPressed: onToggleRead,
+              style: CNCompactWindowToolbar.buttonStyle(
+                context,
+                foregroundColor: entry.isRead ? readColor : null,
+              ),
+              icon: const Icon(CupertinoIcons.circle, size: 16),
+              selectedIcon: const Icon(
+                CupertinoIcons.check_mark_circled_solid,
+                size: 16,
+              ),
+            ),
+          ];
     final card = ListTile(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      onTap: onOpen,
+      onTap: selected == null ? onOpen : onToggleSelection,
+      selected: selected ?? false,
+      selectedColor: palette.textPrimary,
+      selectedTileColor: palette.accent.withValues(alpha: .09),
       hoverColor: palette.hover.withValues(alpha: .5),
       contentPadding: const EdgeInsets.symmetric(horizontal: 8),
       minTileHeight: coverHeight + 12,
@@ -4177,20 +4756,16 @@ class _SeriesVolumeRow extends StatelessWidget {
                     ...actions,
                   ],
                 ),
-                Text(
-                  [
-                    ?edition,
-                    format,
-                    if (entry.document.pageCount > 0)
-                      '${entry.document.pageCount} 页',
-                  ].join(' · '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: detailStyle.copyWith(color: palette.textTertiary),
-                ),
+                if (details.isNotEmpty)
+                  Text(
+                    details,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: detailStyle.copyWith(color: palette.textTertiary),
+                  ),
                 SizedBox(
                   height: progressSlotHeight,
-                  child: progress != null
+                  child: currentPage != null
                       ? LayoutBuilder(
                           builder: (context, constraints) => Row(
                             children: [
@@ -4200,10 +4775,10 @@ class _SeriesVolumeRow extends StatelessWidget {
                                   child: SizedBox(
                                     width: 36,
                                     child: LinearProgressIndicator(
-                                      value: progress,
+                                      value: currentPage / pageCount,
                                       minHeight: 3,
                                       borderRadius: BorderRadius.circular(2),
-                                      color: progressColor,
+                                      color: palette.accent,
                                       backgroundColor: palette.progressTrack,
                                       semanticsLabel: '阅读进度',
                                     ),
@@ -4215,7 +4790,7 @@ class _SeriesVolumeRow extends StatelessWidget {
                                   maxWidth: constraints.maxWidth,
                                 ),
                                 child: Text(
-                                  '第 ${entry.progress!.pageIndex + 1} / ${entry.document.pageCount} 页',
+                                  '第 $currentPage / $pageCount 页',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: detailStyle,
@@ -4252,30 +4827,56 @@ class _SeriesVolumeRow extends StatelessWidget {
                       style: detailStyle,
                     ),
                   ),
-                if (imported)
+                if (showUpload && selected == null)
+                  Row(
+                    children: [
+                      Expanded(child: Text('本地导入', style: detailStyle)),
+                      if (onUpload != null)
+                        IconButton(
+                          tooltip: '上传到百度网盘',
+                          onPressed: onUpload,
+                          style: CNCompactWindowToolbar.buttonStyle(
+                            context,
+                            foregroundColor: palette.accent,
+                          ),
+                          icon: const Icon(
+                            CupertinoIcons.cloud_upload,
+                            size: 16,
+                          ),
+                        )
+                      else
+                        Tooltip(
+                          message: '尚未上传网盘',
+                          child: SizedBox.square(
+                            dimension: 30,
+                            child: Icon(
+                              CupertinoIcons.cloud_upload,
+                              size: 16,
+                              color: palette.textSecondary,
+                            ),
+                          ),
+                        ),
+                    ],
+                  )
+                else if (imported)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: Text('本地导入', style: detailStyle),
                   ),
                 if (entry.baiduUpload != null && !entry.isSyncedOnly)
                   Text('已关联百度网盘副本', style: detailStyle),
-                if (offline != null &&
+                if (selected == null &&
+                    offline != null &&
                     !entry.isSyncedOnly &&
-                    (!imported || onRemoveDownload != null))
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 30),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      heightFactor: 1,
-                      child: OfflineActions(
-                        coordinator: offline!,
-                        queue: supportsQueuedDownload(entry.document.format)
-                            ? downloadQueue
-                            : null,
-                        documentId: entry.document.id,
-                        compact: true,
-                      ),
-                    ),
+                    (!imported || downloaded))
+                  OfflineActions(
+                    coordinator: offline!,
+                    queue: supportsQueuedDownload(entry.document.format)
+                        ? downloadQueue
+                        : null,
+                    documentId: entry.document.id,
+                    compact: true,
+                    showRemoveAction: false,
                   ),
               ],
             ),
@@ -4283,6 +4884,8 @@ class _SeriesVolumeRow extends StatelessWidget {
         ],
       ),
     );
+    if (selected != null) return card;
+
     Future<void> openMenu(Offset position) async {
       final value = await showLibraryContextMenu(
         context,
@@ -4315,6 +4918,7 @@ class _SeriesVolumeRow extends StatelessWidget {
           entry,
           openDocument: openMetadataDocument,
           loadMetadata: loadMetadata,
+          covers: covers,
         );
       case 'volumeChapters':
         onShowChapters?.call();
@@ -4337,7 +4941,11 @@ class _SeriesVolumeRow extends StatelessWidget {
   }
 
   List<PopupMenuEntry<String>> _menuItems(BuildContext context) {
-    final palette = CNPalette.of(context);
+    final id = entry.document.id;
+    final canRemoveDownload =
+        onRemoveDownload != null &&
+        offline?.active != id &&
+        offline?.status(id)?.ownsFinal == true;
     return [
       for (final item in [
         (
@@ -4355,45 +4963,33 @@ class _SeriesVolumeRow extends StatelessWidget {
         if (remoteRelocationAction?.call(entry) case final relocation?)
           ('relocateRemote', relocation.label, CupertinoIcons.link),
       ])
-        PopupMenuItem(
-          value: item.$1,
-          height: 30,
-          child: Row(
-            children: [
-              Icon(item.$3, size: 14, color: palette.textSecondary),
-              const SizedBox(width: 10),
-              Text(item.$2),
-            ],
-          ),
-        ),
+        libraryContextMenuItem(value: item.$1, label: item.$2, icon: item.$3),
       const PopupMenuDivider(),
       ...resourceLinkMenuItems(
         uriAction: copyResourceUri,
         markdownAction: copyResourceMarkdown,
         uriLabel: '复制单本首页链接',
       ),
-      if (onRemoveLocal != null || onRemoveDownload != null)
-        const PopupMenuDivider(),
-      if (onRemoveDownload != null)
-        const PopupMenuItem(
+      if (onRemoveLocal != null || canRemoveDownload) const PopupMenuDivider(),
+      if (canRemoveDownload)
+        libraryContextMenuItem(
           value: 'removeDownload',
-          height: 30,
-          child: Text('移除下载…'),
+          icon: CupertinoIcons.minus_circle,
+          label: '移除下载…',
         ),
       if (onRemoveLocal != null)
-        const PopupMenuItem(
+        libraryContextMenuItem(
           value: 'removeLocal',
-          height: 30,
-          child: Text('删除本地文件…'),
+          icon: CupertinoIcons.folder_badge_minus,
+          label: '删除本地文件…',
         ),
       if (onPermanentlyDelete != null) ...[
         const PopupMenuDivider(),
-        PopupMenuItem(
+        libraryContextMenuItem(
           value: 'permanentlyDelete',
-          child: Text(
-            '永久删除书库记录…',
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
+          icon: CupertinoIcons.trash,
+          label: '永久删除书库记录…',
+          foregroundColor: Theme.of(context).colorScheme.error,
         ),
       ],
     ];

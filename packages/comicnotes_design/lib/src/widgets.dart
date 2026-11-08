@@ -247,35 +247,108 @@ class CNPosterPlaceholder extends StatelessWidget {
   }
 }
 
-class CNPosterCard extends StatelessWidget {
+class CNPosterCard extends StatefulWidget {
   const CNPosterCard({
     super.key,
     required this.title,
     this.subtitle,
     this.alignMetadata = false,
+    this.revealTitleOnCover = false,
     this.cover,
     this.trailing,
     this.progress,
     this.progressLabel,
+    this.progressSemanticLabel = 'Progress',
     this.status,
     this.onTap,
     this.semanticLabel,
     this.placeholderSeed,
   });
   final bool alignMetadata;
+  final bool revealTitleOnCover;
   final String title;
   final String? subtitle;
   final Widget? cover;
   final Widget? trailing;
   final double? progress;
   final String? progressLabel;
+  final String progressSemanticLabel;
   final String? status;
   final VoidCallback? onTap;
   final String? semanticLabel;
   final String? placeholderSeed;
 
   @override
+  State<CNPosterCard> createState() => _CNPosterCardState();
+}
+
+class _CNPosterCardState extends State<CNPosterCard> {
+  bool _coverHovered = false;
+  bool _focused = false;
+
+  Widget _coverWithTitle(Widget cover, TextStyle titleStyle) => MouseRegion(
+    onEnter: (_) => setState(() => _coverHovered = true),
+    onExit: (_) => setState(() => _coverHovered = false),
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        cover,
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: IgnorePointer(
+            child: ExcludeSemantics(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 120),
+                child: _coverHovered || _focused
+                    ? Container(
+                        alignment: Alignment.bottomLeft,
+                        padding: const EdgeInsets.fromLTRB(
+                          CNSpace.xs,
+                          CNSpace.lg,
+                          CNSpace.xs,
+                          CNSpace.xs,
+                        ),
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Colors.transparent, Color(0xEB000000)],
+                          ),
+                        ),
+                        child: Text(
+                          widget.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: titleStyle.copyWith(color: Colors.white),
+                        ),
+                      )
+                    : null,
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  @override
   Widget build(BuildContext context) {
+    final card = widget;
+    final cover =
+        card.cover ??
+        CNPosterPlaceholder(
+          title: card.title,
+          seed: card.placeholderSeed,
+          showTitle: false,
+        );
+    final titleStyle = Theme.of(context).textTheme.bodyMedium!.copyWith(
+      fontSize: 12,
+      height: 1.35,
+      fontWeight: FontWeight.w500,
+      color: CNPalette.of(context).textPrimary,
+    );
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -283,39 +356,32 @@ class CNPosterCard extends StatelessWidget {
           aspectRatio: CNLayout.posterAspectRatio,
           child: ClipRRect(
             borderRadius: BorderRadius.circular(3),
-            child:
-                cover ??
-                CNPosterPlaceholder(
-                  title: title,
-                  seed: placeholderSeed,
-                  showTitle: false,
-                ),
+            child: card.revealTitleOnCover
+                ? _coverWithTitle(cover, titleStyle)
+                : cover,
           ),
         ),
-        const SizedBox(height: 9),
-        SizedBox(
-          height: alignMetadata
-              ? MediaQuery.textScalerOf(context).scale(12) * 1.35 * 2
-              : null,
-          child: Text(
-            title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodyMedium!.copyWith(
-              fontSize: 12,
-              height: 1.35,
-              fontWeight: FontWeight.w500,
-              color: CNPalette.of(context).textPrimary,
+        if (!card.revealTitleOnCover) ...[
+          const SizedBox(height: 9),
+          SizedBox(
+            height: card.alignMetadata
+                ? MediaQuery.textScalerOf(context).scale(12) * 1.35 * 2
+                : null,
+            child: Text(
+              card.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: titleStyle,
             ),
           ),
-        ),
-        if (subtitle != null) ...[
-          const SizedBox(height: CNSpace.xxs),
+        ],
+        if (card.subtitle != null) ...[
+          SizedBox(height: card.revealTitleOnCover ? CNSpace.xs : CNSpace.xxs),
           Row(
             children: [
               Expanded(
                 child: Text(
-                  subtitle!,
+                  card.subtitle!,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.labelMedium!.copyWith(
@@ -323,33 +389,45 @@ class CNPosterCard extends StatelessWidget {
                   ),
                 ),
               ),
-              if (trailing != null) trailing!,
+              ?card.trailing,
             ],
           ),
         ],
-        if (progress != null) ...[
+        if (card.progress != null) ...[
           const SizedBox(height: CNSpace.xs),
-          CNProgressBar(value: progress!),
-          if (progressLabel != null) ...[
+          CNProgressBar(
+            value: card.progress!,
+            semanticLabel: card.progressSemanticLabel,
+          ),
+          if (card.progressLabel != null) ...[
             const SizedBox(height: CNSpace.xxs),
             Text(
-              progressLabel!,
+              card.progressLabel!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelSmall!,
             ),
           ],
         ],
-        if (status != null) ...[
+        if (card.status != null) ...[
           const SizedBox(height: CNSpace.xxs),
-          CNBadge(label: status!),
+          CNBadge(label: card.status!),
         ],
       ],
     );
     return Semantics(
-      button: onTap != null,
-      label: semanticLabel ?? title,
-      child: onTap == null
+      button: card.onTap != null,
+      label: card.semanticLabel ?? card.title,
+      child: card.onTap == null
           ? content
-          : InkWell(borderRadius: CNRadius.card, onTap: onTap, child: content),
+          : InkWell(
+              borderRadius: CNRadius.card,
+              onTap: card.onTap,
+              onFocusChange: card.revealTitleOnCover
+                  ? (value) => setState(() => _focused = value)
+                  : null,
+              child: content,
+            ),
     );
   }
 }

@@ -119,6 +119,31 @@ void main() {
   }
 
   test(
+    'live download speed decays during a stall and clears after transfer',
+    () async {
+      final id = f.entry.document.id;
+      final readsBeforeDownload = f.remote.reads;
+      final resume = Completer<void>();
+      f.remote.beforeRead = () async {
+        if (f.remote.reads > readsBeforeDownload) await resume.future;
+      };
+      queue.enqueue(id);
+      queue.start();
+      try {
+        await until(() => (f.coordinator.transferBytesPerSecond ?? 0) > 0);
+        final initialRate = f.coordinator.transferBytesPerSecond!;
+        await until(() => f.coordinator.transferBytesPerSecond! < initialRate);
+        expect(f.coordinator.transferBytesPerSecond, initialRate / 2);
+      } finally {
+        resume.complete();
+        await until(() => queue.active == null);
+      }
+      expect(queue.itemFor(id)?.state, DownloadQueueState.completed);
+      expect(f.coordinator.transferBytesPerSecond, isNull);
+    },
+  );
+
+  test(
     'ordered intent, stable source choice, and stop survive reopening',
     () async {
       final first = f.entry.document.id;

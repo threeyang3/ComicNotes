@@ -19,7 +19,9 @@ bool supportsSeriesChapters(LibraryEntry entry) =>
       _ => false,
     };
 
-Future<void> showSeriesChapters(
+typedef SeriesChapterSelection = ({LibraryEntry entry, int pageIndex});
+
+Future<SeriesChapterSelection?> showSeriesChapters(
   BuildContext context, {
   required SeriesSummary summary,
   required SeriesChapterLoader loader,
@@ -27,7 +29,7 @@ Future<void> showSeriesChapters(
 }) {
   final current =
       initialVolume ?? summary.lastRead ?? firstSeriesEntry(summary);
-  return showDialog<void>(
+  return showDialog<SeriesChapterSelection>(
     context: context,
     builder: (_) => _SeriesChapterPanel(
       title: summary.series.title,
@@ -354,7 +356,12 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                         value: variant,
                         checked: variant.document.id == id,
                         child: Flexible(
-                          child: Text(readerVolumeDetails(variant)),
+                          child: Text(
+                            [
+                              readerVolumeEdition(variant) ?? '未注明版本',
+                              readerVolumeDetails(variant),
+                            ].join(' · '),
+                          ),
                         ),
                       ),
                   ],
@@ -364,7 +371,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                       vertical: 8,
                     ),
                     child: Text(
-                      '${readerVolumeEdition(entry) ?? entry.document.format.name.toUpperCase()} ▾',
+                      '${readerVolumeEdition(entry) ?? '未注明版本'} ▾',
                       style: secondary,
                     ),
                   ),
@@ -374,14 +381,33 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
           Divider(height: 12, color: palette.separator),
           if (chapters != null && chapters.isNotEmpty)
             for (final chapter in chapters)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(
-                  children: [
-                    Expanded(child: Text(chapter.title)),
-                    const SizedBox(width: 12),
-                    Text('第 ${chapter.pageIndex + 1} 页', style: secondary),
-                  ],
+              InkWell(
+                borderRadius: CNRadius.control,
+                onTap: () {
+                  if (ModalRoute.of(context)?.isCurrent != true) return;
+                  _request?.cancel();
+                  Navigator.of(
+                    context,
+                  ).pop((entry: entry, pageIndex: chapter.pageIndex));
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(child: Text(chapter.title)),
+                      const SizedBox(width: 12),
+                      Text('第 ${chapter.pageIndex + 1} 页', style: secondary),
+                      const SizedBox(width: 8),
+                      Icon(
+                        CupertinoIcons.chevron_right,
+                        size: 12,
+                        color: palette.textSecondary,
+                      ),
+                    ],
+                  ),
                 ),
               )
           else if (_errors[id] case final error?)

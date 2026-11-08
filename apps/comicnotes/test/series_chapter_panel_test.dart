@@ -8,10 +8,12 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as image;
 
 void main() {
   testWidgets(
@@ -51,6 +53,7 @@ void main() {
       final requested = <DocumentId>[];
       final closed = <DocumentId>[];
       var volumeTwoMissing = true;
+      var openingReader = false;
       await tester.pumpWidget(
         ComicNotesApp(
           catalog: catalog,
@@ -64,6 +67,7 @@ void main() {
               id,
               ComicChapter(title: '第 $number 话开头', pageIndex: number * 4),
               () => closed.add(id),
+              readable: openingReader,
             );
           },
         ),
@@ -139,6 +143,24 @@ void main() {
         same(progress),
       );
       expect(catalog.entries.where((e) => e.progress != null), hasLength(1));
+
+      catalog.updateProgress(
+        DocumentProgress(
+          documentId: second,
+          pageIndex: 2,
+          updatedAt: DateTime.utc(2025),
+        ),
+      );
+      openingReader = true;
+      await tester.tap(inDialog('第 2 话开头'));
+      await tester.pumpAndSettle();
+      expect(dialog, findsNothing);
+      expect(requested, [first, second, third, second, second]);
+      final reader = tester.widget<ComicReaderScreen>(
+        find.byType(ComicReaderScreen),
+      );
+      expect(reader.document.id, second);
+      expect(reader.initialPage, 8);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -259,25 +281,54 @@ void main() {
 }
 
 class _DirectoryDocument extends ComicDocument implements ComicInfoDocument {
-  _DirectoryDocument(this.id, ComicChapter chapter, this.onClose)
-    : embeddedComicInfo = ComicInfo(chapters: [chapter]);
+  _DirectoryDocument(
+    this.id,
+    ComicChapter chapter,
+    this.onClose, {
+    this.readable = false,
+  }) : embeddedComicInfo = ComicInfo(chapters: [chapter]);
 
   @override
   final DocumentId id;
   @override
   final ComicInfo embeddedComicInfo;
   final VoidCallback onClose;
+  final bool readable;
 
   @override
   String get fingerprint => 'fixture-${id.value}';
   @override
-  List<ComicPage> get pages => throw StateError('Chapter view requested pages');
+  late final List<ComicPage> pages = readable
+      ? [
+          for (var index = 0; index < 20; index++)
+            ComicPage(
+              id: PageId('${id.value}-$index'),
+              index: index,
+              locator: SourcePageLocator(
+                entryName: '$index.png',
+                entryOccurrence: 0,
+                archiveOrder: index,
+                uncompressedSize: 4,
+                crc32: 0,
+              ),
+              size: 4,
+            ),
+        ]
+      : throw StateError('Chapter view requested pages');
   @override
-  List<DocumentPage> get documentPages =>
-      throw StateError('Chapter view requested page mappings');
+  List<DocumentPage> get documentPages => [
+    for (final page in pages)
+      DocumentPage(
+        id: page.id,
+        pageIndex: page.index,
+        sourceName: page.sourceName,
+        locator: page.locator,
+      ),
+  ];
   @override
-  Future<Uint8List> readPage(int index) async =>
-      throw StateError('Chapter view requested page $index');
+  Future<Uint8List> readPage(int index) async => readable
+      ? image.encodePng(image.Image(width: 2, height: 2))
+      : throw StateError('Chapter view requested page $index');
   @override
   void close() => onClose();
 }

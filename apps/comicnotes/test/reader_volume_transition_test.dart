@@ -233,7 +233,7 @@ void main() {
     expect(fixture.progress(second), isNull);
   });
 
-  testWidgets('restart keeps completed progress until the target opens', (
+  testWidgets('restart moves the cursor and preserves the read status', (
     tester,
   ) async {
     final first = _VolumeDocument('first', 1);
@@ -260,7 +260,8 @@ void main() {
     await _waitForDocument(tester, second);
     expect(find.text('1 / 3'), findsOneWidget);
     expect(fixture.progress(second)?.pageId, second.pageAt(0).id);
-    expect(fixture.progress(second)?.completed, isFalse);
+    expect(fixture.progress(second)?.pageIndex, 0);
+    expect(fixture.catalog.browseDocument(second.id)!.isRead, isTrue);
   });
 
   testWidgets('target decode failure leaves current state and zoom intact', (

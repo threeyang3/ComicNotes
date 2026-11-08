@@ -39,6 +39,15 @@ class LibraryEntry {
   double get progressFraction => progress?.fractionOf(document.pageCount) ?? 0;
   bool get isRead => readOverride ?? (progress?.completed == true);
   bool get isReading => readOverride == null && progress?.completed == false;
+
+  bool get hasResumePosition {
+    final position = progress;
+    if (position == null) return false;
+    final pageCount = document.pageCount;
+    if (pageCount <= 0) return !position.completed;
+    // The final two-page spread can store its first page as the cursor.
+    return position.pageIndex < pageCount - (position.completed ? 2 : 1);
+  }
 }
 
 /// Identifies an uploaded file without publishing an account ID or credentials.
