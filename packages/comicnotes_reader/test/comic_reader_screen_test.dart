@@ -12,6 +12,34 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final (kind, label) in [
+    (SourceErrorKind.rangeUnsupported, '此文件暂时无法在线读取。可从书库尝试下载整本后阅读。'),
+    (SourceErrorKind.originalUnavailable, '当前来源限制访问此文件的原件。'),
+    (SourceErrorKind.integrity, '文件内容已改变或校验失败，原阅读记录仍保留。'),
+  ]) {
+    testWidgets('reports $kind when a later page fails', (tester) async {
+      final document = _TestDocument(
+        20,
+        pageFailure: SourceException(
+          kind: kind,
+          message: 'upstream details',
+          retryable: false,
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(home: ComicReaderScreen(document: document)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(label), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.end);
+      await tester.pumpAndSettle();
+
+      expect(find.text(label), findsWidgets);
+      expect(find.textContaining('upstream details'), findsNothing);
+    });
+  }
+
   testWidgets('switch preparation pauses only speculative page reads', (
     tester,
   ) async {
@@ -1619,7 +1647,7 @@ Future<void> _setViewport(WidgetTester tester) async {
 }
 
 class _TestDocument implements ComicDocument {
-  _TestDocument(int count)
+  _TestDocument(int count, {this.pageFailure})
     : pages = List.generate(
         count,
         (index) => ComicPage(
@@ -1641,6 +1669,7 @@ class _TestDocument implements ComicDocument {
     img.encodePng(img.Image(width: 4, height: 2)),
   );
   final List<int> readPages = [];
+  final SourceException? pageFailure;
 
   @override
   DocumentId get id => const DocumentId('memory-document');
@@ -1671,6 +1700,7 @@ class _TestDocument implements ComicDocument {
   @override
   Future<Uint8List> readPage(int index) async {
     readPages.add(index);
+    if (pageFailure case final error? when index != 0) throw error;
     return _png;
   }
 

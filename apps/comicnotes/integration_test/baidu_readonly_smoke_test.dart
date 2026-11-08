@@ -248,7 +248,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           await tester.scrollUntilVisible(
-            find.text('已入库 · 在资料库显示'),
+            find.text('在书库显示'),
             250,
             scrollable: find.descendant(
               of: find.byType(ListView),

@@ -1,11 +1,11 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'cloud_accounts.dart';
+import 'cloud_provider_mark.dart';
 
 const _builtInClientId = String.fromEnvironment(
   'COMICNOTES_ONEDRIVE_CLIENT_ID',
@@ -13,8 +13,12 @@ const _builtInClientId = String.fromEnvironment(
 final _quarkPin = RegExp(r'^[0-9]{6}$');
 
 class CloudAccountDraft {
-  CloudAccountDraft(this.kind);
+  CloudAccountDraft(this.kind, {this.reconnectSource});
   final CloudSourceKind kind;
+  final SourceId? reconnectSource;
+  Iterable<SourceAccount> rows(CloudAccounts model) => model
+      .rows(kind)
+      .where((row) => reconnectSource == null || row.id == reconnectSource);
   SourceId? reconnect;
   String name = '';
   String address = '';
@@ -28,7 +32,16 @@ class CloudAccountDraft {
   bool get microsoft => kind == CloudSourceKind.oneDrive;
   bool get custom => kind == CloudSourceKind.webDav;
   bool get quark => kind == CloudSourceKind.quark;
-  bool get webDav => !microsoft && !quark;
+  bool get pan115 => kind == CloudSourceKind.pan115;
+  bool get webDav => !microsoft && !quark && !pan115;
+  bool canAuthorize(CloudAccounts model) => !pan115 || model.canAuthorize115;
+  bool canRetryVerification(CloudAccounts model) =>
+      pan115 &&
+      _matchesReconnectTarget(model) &&
+      model.canRetry115Verification(reconnect);
+  bool _matchesReconnectTarget(CloudAccounts model) =>
+      reconnectSource == null ||
+      (reconnect == reconnectSource && rows(model).isNotEmpty);
   bool get _showsQuarkPin =>
       quark && (reconnect == null || _updatingLocalQuark);
   String get _quarkPinLabel =>
@@ -45,7 +58,9 @@ class CloudAccountDraft {
       : reconnect != null
       ? '重新连接 ${kind.label}'
       : '连接 ${kind.label}';
-  String get submitLabel => !quark
+  String get submitLabel => pan115
+      ? '继续到115网盘'
+      : !quark
       ? title
       : useQuarkCookie
       ? '确认账号一致并连接'
@@ -62,6 +77,9 @@ class CloudAccountDraft {
   String get help => switch (kind) {
     CloudSourceKind.nutstore => '在坚果云网页「账户信息 → 安全选项 → 第三方应用管理」生成应用密码。使用注册邮箱登录。',
     CloudSourceKind.webDav => '填写服务提供的 HTTPS 目录地址。漫笺只读取此目录及其子目录。',
+    CloudSourceKind.pan115 =>
+      '在115官方页面登录并授权 OpenList。OpenList 会接收授权结果。漫笺把登录信息保存在本机，续期和文件访问直接连接115。115 会申请查看、增加、删除及修改云盘文件的权限，漫笺只使用读取能力。'
+          ' 同一账号在同一应用中最多保留两份续期凭据。第三次授权可能使最早的一份失效。',
     CloudSourceKind.quark =>
       useQuarkCookie
           ? '从夸克网页的请求标头复制 Cookie，只粘贴到此处。请确认 Cookie 来自你要连接的账号。核验通过后，登录信息保存在本机钥匙串。$_quarkBindingHelp'
@@ -89,14 +107,26 @@ class CloudAccountDraft {
     _editing = false;
   }
 
-  bool _showingForm(CloudAccounts model, List<SourceAccount> rows) =>
-      _editing || rows.isEmpty || model.authorizing;
+  Future<void> retry115Verification(CloudAccounts model) async {
+    if (!_matchesReconnectTarget(model)) return;
+    if (await model.retry115Verification(reconnect: reconnect)) dismiss();
+  }
+
+  bool _showingForm(CloudAccounts model) => _editing || model.authorizing;
+
+  String get emptyHelp => switch (kind) {
+    CloudSourceKind.nutstore => '使用坚果云邮箱和应用密码连接。',
+    CloudSourceKind.webDav => '使用服务器地址和登录信息连接。',
+    CloudSourceKind.quark => '登录夸克后浏览网盘文件。',
+    CloudSourceKind.oneDrive => '授权 Microsoft 账号后浏览 OneDrive 文件。',
+    CloudSourceKind.pan115 => '登录115网盘后，可以选择漫画文件夹或卷册。',
+  };
 
   Future<void> submit(
     CloudAccounts accounts,
     Map<Object?, Object?> fields,
   ) async {
-    if (accounts.busy) return;
+    if (accounts.busy || !_matchesReconnectTarget(accounts)) return;
     _editing = true;
     _inputError = null;
     final enteredPin = _showsQuarkPin
@@ -124,6 +154,7 @@ class CloudAccountDraft {
         pin: pin,
         confirmLocalAccount: pin != null,
       ),
+      CloudSourceKind.pan115 => await accounts.connect115(reconnect: reconnect),
       _ => await accounts.connectWebDav(
         kind: kind,
         address: address,
@@ -136,14 +167,12 @@ class CloudAccountDraft {
     if (connected) dismiss();
   }
 
-  String subtitle(SourceAccount row) => custom
+  String? subtitle(SourceAccount row) => custom
       ? '${row.accountId} · ${row.authProfileId}'
-      : microsoft
-      ? 'Microsoft 账号'
       : isLocalQuarkSource(row)
-      ? '夸克网盘 · 昵称匹配'
-      : quark
-      ? '夸克网盘'
+      ? '按昵称匹配'
+      : microsoft || quark
+      ? null
       : row.accountId;
 
   bool canDisconnect(SourceAccount row) =>
@@ -153,23 +182,33 @@ class CloudAccountDraft {
       ? '在此设备授权'
       : isLocalQuarkSource(row)
       ? '更新会话'
+      : pan115
+      ? '更新授权'
       : '重新连接';
 
   List<Map<String, Object?>> nativeItems(CloudAccounts model) {
-    final rows = model.rows(kind).toList();
+    final rows = this.rows(model).toList();
     final status = _inputError ?? model.status;
+    final retryVerification = canRetryVerification(model);
     final challenge = model.challenge;
     final active = challenge?.expiresAt.isAfter(DateTime.now()) ?? false;
+    final draftKey =
+        '${kind.id}:${reconnect?.value ?? 'new'}'
+        '${quark && useQuarkCookie ? ':cookie' : ''}';
     Map<String, Object?> button(
       String id,
       String label, {
       bool enabled = true,
       bool submitFields = false,
+      String? symbol,
+      bool destructive = false,
     }) => {
       'id': 'cloud:$id',
       'label': label,
       'enabled': enabled,
       if (submitFields) 'submitFields': true,
+      'symbol': ?symbol,
+      if (destructive) 'destructive': true,
     };
     Map<String, Object?> actions(List<Map<String, Object?>> buttons) => {
       'type': 'buttonRow',
@@ -189,48 +228,59 @@ class CloudAccountDraft {
       'value': value,
       'placeholder': placeholder,
       'enabled': enabled,
-      'draftKey':
-          '${kind.id}:${reconnect?.value ?? 'new'}'
-          '${quark && useQuarkCookie ? ':cookie' : ''}',
+      'draftKey': draftKey,
     };
-    if (!_showingForm(model, rows)) {
+    if (!_showingForm(model)) {
       return [
+        if (quark) {'label': '实验性服务'},
         if (status != null) {'label': status},
-        for (final row in rows) ...[
+        {'type': 'heading', 'label': rows.isEmpty ? '尚未连接' : '已保存账号'},
+        if (rows.isEmpty) {'label': emptyHelp},
+        for (final row in rows)
           {
             'type': 'account',
-            'symbol': microsoft
-                ? 'cloud'
-                : 'externaldrive.connected.to.line.below',
+            'provider': kind.id,
             'label': row.displayName,
             'subtitle': subtitle(row),
             'status': model.rowStatus(row),
+            'buttons': [
+              button(
+                'edit:${row.id.value}',
+                reconnectLabel(row),
+                enabled: !model.busy && canAuthorize(model),
+                symbol: 'arrow.clockwise',
+              ),
+              if (model.needsKeychainAccess(row))
+                button(
+                  'keychain:${row.id.value}',
+                  model.keychainRecoveryLabel,
+                  enabled: !model.busy,
+                  symbol: 'key',
+                ),
+              if (canDisconnect(row))
+                button(
+                  'disconnect:${row.id.value}',
+                  '断开连接',
+                  enabled: !model.busy,
+                  symbol: 'xmark',
+                  destructive: true,
+                ),
+            ],
           },
-          actions([
-            button(
-              'edit:${row.id.value}',
-              reconnectLabel(row),
-              enabled: !model.busy,
+        if (reconnectSource == null)
+          {
+            'type': 'button',
+            ...button(
+              'new',
+              '添加账号',
+              enabled: !model.busy && canAuthorize(model),
+              symbol: 'plus',
             ),
-            if (model.needsKeychainAccess(row))
-              button(
-                'keychain:${row.id.value}',
-                '允许读取本机登录信息',
-                enabled: !model.busy,
-              ),
-            if (canDisconnect(row))
-              button(
-                'disconnect:${row.id.value}',
-                '断开此连接',
-                enabled: !model.busy,
-              ),
-          ]),
-        ],
-        {'type': 'button', ...button('new', '添加账号', enabled: !model.busy)},
+          },
       ];
     }
     return [
-      {'type': 'heading', 'label': title},
+      {'type': 'heading', 'label': title, 'draftKey': draftKey},
       if (status != null) {'label': status},
       if (challenge != null) ...[
         {'type': 'heading', 'label': '授权码：${challenge.userCode}'},
@@ -241,10 +291,11 @@ class CloudAccountDraft {
           button('browser', '打开 Microsoft 登录页', enabled: active),
         ]),
       ] else if (!model.busy) ...[
-        {'label': help},
+        if (!retryVerification) {'label': help},
         if (kind == CloudSourceKind.nutstore)
           {'label': WebDavStorageSource.nutstoreEndpoint.toString()},
-        if (!quark) field('name', '连接名称', name, placeholder: kind.label),
+        if (!quark && !pan115)
+          field('name', '连接名称', name, placeholder: kind.label),
         if (custom)
           field(
             'address',
@@ -269,10 +320,13 @@ class CloudAccountDraft {
           field('password', 'Cookie', '', secure: true),
         if (_showsQuarkPin) field('pin', _quarkPinLabel, '', secure: true),
         actions([
-          button('submit', submitLabel, submitFields: true),
+          if (retryVerification)
+            button('retry115', '重试验证')
+          else
+            button('submit', submitLabel, submitFields: !pan115),
           if (quark)
             button('quarkCookie', useQuarkCookie ? '返回网页登录' : '高级：输入 Cookie'),
-          if (rows.isNotEmpty) button('cancel', '取消'),
+          button('cancel', '取消'),
         ]),
       ],
       if (model.authorizing) {'type': 'button', ...button('cancel', '取消连接')},
@@ -281,16 +335,107 @@ class CloudAccountDraft {
 }
 
 class CloudAccountForm extends StatefulWidget {
-  const CloudAccountForm({super.key, required this.kind, required this.model});
+  const CloudAccountForm({
+    super.key,
+    required this.kind,
+    required this.model,
+    this.reconnectSource,
+  });
   final CloudSourceKind kind;
   final CloudAccounts model;
+  final SourceId? reconnectSource;
 
   @override
   State<CloudAccountForm> createState() => _CloudAccountFormState();
 }
 
+class CloudAccountCard extends StatelessWidget {
+  const CloudAccountCard({
+    super.key,
+    required this.providerId,
+    required this.name,
+    this.subtitle,
+    required this.status,
+    this.avatar,
+    required this.actions,
+  });
+
+  final String providerId, name, status;
+  final String? subtitle;
+  final Uri? avatar;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final palette = CNPalette.of(context);
+    final detailStyle = theme.textTheme.bodySmall?.copyWith(
+      color: palette.textSecondary,
+    );
+    final mark = CloudProviderMark(providerId: providerId, size: 32);
+    final identity = Row(
+      children: [
+        if (avatar case final url?)
+          ClipOval(
+            child: Image.network(
+              url.toString(),
+              width: 36,
+              height: 36,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => mark,
+            ),
+          )
+        else
+          mark,
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(name, style: theme.textTheme.titleSmall),
+              if (subtitle case final subtitle?)
+                SelectableText(subtitle, style: detailStyle),
+              Text(status, style: detailStyle),
+            ],
+          ),
+        ),
+      ],
+    );
+    final controls = Wrap(spacing: 4, children: actions);
+    return Container(
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerLow,
+        borderRadius: CNRadius.control,
+        border: Border.all(color: palette.separator),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: LayoutBuilder(
+        builder: (context, constraints) =>
+            constraints.maxWidth >= 440 &&
+                actions.length <= 2 &&
+                MediaQuery.textScalerOf(context).scale(12) <= 16
+            ? Row(
+                children: [
+                  Expanded(child: identity),
+                  const SizedBox(width: 8),
+                  controls,
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [identity, const SizedBox(height: 4), controls],
+              ),
+      ),
+    );
+  }
+}
+
 class _CloudAccountFormState extends State<CloudAccountForm> {
-  late final _draft = CloudAccountDraft(widget.kind);
+  late final _draft = CloudAccountDraft(
+    widget.kind,
+    reconnectSource: widget.reconnectSource,
+  );
   final _formKey = GlobalKey<FormState>();
   final _fields = {
     for (final id in [
@@ -355,6 +500,11 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _retry115Verification() async {
+    await _draft.retry115Verification(widget.model);
+    if (mounted) setState(() {});
+  }
+
   Widget _field(
     String id,
     String label, {
@@ -385,13 +535,13 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
   @override
   Widget build(BuildContext context) {
     final model = widget.model;
-    final rows = model.rows(widget.kind).toList();
+    final rows = _draft.rows(model).toList();
     final status = _draft._inputError ?? model.status;
-    final showingForm = _draft._showingForm(model, rows);
+    final retryVerification = _draft.canRetryVerification(model);
+    final showingForm = _draft._showingForm(model);
     final challenge = model.challenge;
     final active = challenge?.expiresAt.isAfter(DateTime.now()) ?? false;
     final theme = Theme.of(context);
-    final palette = CNPalette.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -405,62 +555,69 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
             child: Semantics(liveRegion: true, child: Text(status)),
           ),
         if (!showingForm) ...[
-          for (final row in rows) ...[
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(CupertinoIcons.cloud, color: palette.accent, size: 21),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(row.displayName, style: theme.textTheme.titleSmall),
-                      Text(
-                        _draft.subtitle(row),
-                        style: theme.textTheme.bodySmall,
-                      ),
-                      Text(
-                        model.rowStatus(row),
-                        style: theme.textTheme.bodySmall,
-                      ),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          TextButton(
-                            onPressed: model.busy ? null : () => _edit(row),
-                            child: Text(_draft.reconnectLabel(row)),
-                          ),
-                          if (model.needsKeychainAccess(row))
-                            TextButton(
-                              onPressed: model.busy
-                                  ? null
-                                  : () => model.allowKeychainAccess(row),
-                              child: const Text('允许读取本机登录信息'),
-                            ),
-                          if (_draft.canDisconnect(row))
-                            TextButton(
-                              onPressed: model.busy
-                                  ? null
-                                  : () => model.disconnect(row.id),
-                              child: const Text('断开此连接'),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
+          Row(
+            children: [
+              Text(
+                rows.isEmpty ? '尚未连接' : '已保存账号',
+                style: theme.textTheme.titleSmall,
+              ),
+              if (_draft.quark) ...[
+                const SizedBox(width: 8),
+                Text('实验性服务', style: theme.textTheme.bodySmall),
               ],
-            ),
-            const Divider(height: 24),
-          ],
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton(
-              onPressed: model.busy ? null : () => _edit(null),
-              child: const Text('添加账号'),
-            ),
+            ],
           ),
+          const SizedBox(height: 8),
+          if (rows.isEmpty)
+            Text(_draft.emptyHelp, style: theme.textTheme.bodySmall),
+          for (final row in rows)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: CloudAccountCard(
+                providerId: widget.kind.id,
+                name: row.displayName,
+                subtitle: _draft.subtitle(row),
+                status: model.rowStatus(row),
+                actions: [
+                  TextButton.icon(
+                    onPressed: model.busy || !_draft.canAuthorize(model)
+                        ? null
+                        : () => _edit(row),
+                    icon: const Icon(Icons.refresh, size: 16),
+                    label: Text(_draft.reconnectLabel(row)),
+                  ),
+                  if (model.needsKeychainAccess(row))
+                    TextButton.icon(
+                      onPressed: model.busy
+                          ? null
+                          : () => model.allowKeychainAccess(row),
+                      icon: const Icon(Icons.key, size: 16),
+                      label: Text(model.keychainRecoveryLabel),
+                    ),
+                  if (_draft.canDisconnect(row))
+                    TextButton.icon(
+                      onPressed: model.busy
+                          ? null
+                          : () => model.disconnect(row.id),
+                      icon: const Icon(Icons.link_off, size: 16),
+                      label: const Text('断开连接'),
+                    ),
+                ],
+              ),
+            ),
+          if (widget.reconnectSource == null) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.icon(
+                onPressed: model.busy || !_draft.canAuthorize(model)
+                    ? null
+                    : () => _edit(null),
+                icon: const Icon(Icons.add, size: 16),
+                label: const Text('添加账号'),
+              ),
+            ),
+          ],
         ] else ...[
           if (challenge != null)
             DecoratedBox(
@@ -526,14 +683,15 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(_draft.help, style: theme.textTheme.bodySmall),
+                  if (!retryVerification)
+                    Text(_draft.help, style: theme.textTheme.bodySmall),
                   if (widget.kind == CloudSourceKind.nutstore)
                     SelectableText(
                       WebDavStorageSource.nutstoreEndpoint.toString(),
                       style: theme.textTheme.bodySmall,
                     ),
                   const SizedBox(height: 14),
-                  if (!_draft.quark)
+                  if (!_draft.quark && !_draft.pan115)
                     _field(
                       'name',
                       '连接名称（选填）',
@@ -577,8 +735,12 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                     spacing: 8,
                     children: [
                       FilledButton(
-                        onPressed: _submit,
-                        child: Text(_draft.submitLabel),
+                        onPressed: retryVerification
+                            ? _retry115Verification
+                            : _submit,
+                        child: Text(
+                          retryVerification ? '重试验证' : _draft.submitLabel,
+                        ),
                       ),
                       if (_draft.quark)
                         TextButton(
@@ -590,8 +752,7 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                             _draft.useQuarkCookie ? '返回网页登录' : '高级：输入 Cookie',
                           ),
                         ),
-                      if (rows.isNotEmpty)
-                        TextButton(onPressed: _cancel, child: const Text('取消')),
+                      TextButton(onPressed: _cancel, child: const Text('取消')),
                     ],
                   ),
                 ],

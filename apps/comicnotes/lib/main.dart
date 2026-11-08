@@ -1,13 +1,15 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
 import 'app/app_dependencies.dart';
 import 'app/comicnotes_app.dart';
-import 'features/library/series_related_links_bar.dart';
 import 'features/accounts/cloud_accounts.dart';
 import 'features/documents/quark_pdf_preview_probe.dart';
+import 'features/library/series_related_links_bar.dart';
+import 'platform/openlist_web_authorization.dart';
 
 export 'app/comicnotes_app.dart';
 
@@ -20,16 +22,12 @@ Future<void> main() async {
     dependencies = await openAppDependencies();
   } catch (_) {
     runApp(
-      const MaterialApp(
+      MaterialApp(
         home: Scaffold(
           body: Center(
             child: Padding(
-              padding: EdgeInsets.all(32),
-              child: SelectableText(
-                quarkExperimentEnabled
-                    ? '夸克实验工作区未能打开。请使用 quark-preview 启动。'
-                    : '资料库未能打开。若刚准备了恢复，原资料仍保留在应用支持目录旁的 Manjian-before-restore 文件夹中。请保留这些文件并检查恢复状态。',
-              ),
+              padding: const EdgeInsets.all(32),
+              child: SelectableText(_startupError()),
             ),
           ),
         ),
@@ -71,4 +69,12 @@ Future<void> main() async {
   if (quarkExperimentEnabled && previewBytes > 0) {
     unawaited(runQuarkPdfPreviewProbe(dependencies, previewBytes));
   }
+}
+
+String _startupError() {
+  if (quarkExperimentEnabled) return '夸克实验工作区未能打开。请使用 quark-preview 启动。';
+  if (Platform.isMacOS && OpenListWebAuthorization.enabled) {
+    return '网盘试用版无法打开独立资料库。请确认打开的是「漫笺网盘试用」应用，并检查本机存储后重试。';
+  }
+  return '资料库未能打开。若刚准备了恢复，原资料仍保留在应用支持目录旁的 Manjian-before-restore 文件夹中。请保留这些文件并检查恢复状态。';
 }

@@ -16,11 +16,17 @@ class BrowseSourceInfo {
     this.name,
     this.root,
     this.status, {
+    this.providerId,
     this.providerLabel,
+    this.accountName,
+    this.disconnected = false,
+    this.connectionNeedsAttention = false,
+    this.requiresReauthorization = false,
   });
   final SourceId id;
   final String name, status;
-  final String? providerLabel;
+  final String? providerId, providerLabel, accountName;
+  final bool disconnected, connectionNeedsAttention, requiresReauthorization;
   final SourceLocator root;
 }
 
@@ -68,11 +74,14 @@ class SourcesController extends ChangeNotifier {
   List<BrowseSourceInfo> get sources => describeSources();
   SourceBinding? _binding;
   SourceBinding? get browsingBinding => _binding;
-  SourceId? get selected => _binding?.source.id;
+  SourceId? _selected;
+  SourceId? get selected => _selected;
   List<DirectoryCrumb> path = const [];
   List<SourceEntry> entries = const [];
   DirectoryState state = DirectoryState.idle;
   String? error;
+  bool _directoryNeedsAuthorization = false;
+  bool get directoryNeedsAuthorization => _directoryNeedsAuthorization;
   String? quarkSearchQuery;
   bool get canSearchQuark => _binding?.source is QuarkStorageSource;
   int _generation = 0;
@@ -219,15 +228,54 @@ class SourcesController extends ChangeNotifier {
   }
 
   void _changed() {
-    if (_binding != null) {
+    final id = _selected;
+    final binding = _binding;
+    if (id == null) {
+      _notify();
+    } else {
+      // Account replacement can revoke and register within one synchronous
+      // turn. Reconcile once the registry has settled.
+      scheduleMicrotask(() => _recoverBrowsingBinding(id, binding));
+    }
+  }
+
+  void _recoverBrowsingBinding(SourceId id, SourceBinding? previous) {
+    if (_selected != id || !identical(_binding, previous)) return;
+    if (previous != null) {
       try {
-        _binding!.check();
-      } catch (_) {
-        leave();
-        error = '来源已断开或会话已更新，请重新进入。';
-        state = DirectoryState.error;
+        previous.check();
+        _notify();
+        return;
+      } on SourceException {
+        // Check whether the same source can be resumed with a new binding.
       }
     }
+    final source = sources.where((source) => source.id == id).firstOrNull;
+    if (source != null &&
+        (source.providerId == 'baidu' || source.providerId == '115') &&
+        !source.disconnected &&
+        path.isNotEmpty &&
+        path.first.locator == source.root) {
+      if (available(id)) {
+        final replacement = registry.require(id);
+        if (!identical(replacement, previous?.source)) {
+          _bind(replacement);
+          path = [DirectoryCrumb(source.name, source.root), ...path.skip(1)];
+          unawaited(refresh());
+          return;
+        }
+      } else if (source.requiresReauthorization) {
+        if (previous != null) _releaseDirectory();
+        error = '需要重新授权，请打开账号管理。';
+        _directoryNeedsAuthorization = true;
+        state = DirectoryState.error;
+        _notify();
+        return;
+      }
+    }
+    leave();
+    error = '来源已断开或会话已更新，请重新进入。';
+    state = DirectoryState.error;
     _notify();
   }
 
@@ -239,26 +287,33 @@ class SourcesController extends ChangeNotifier {
       _notify();
       return;
     }
-    _binding = SourceBinding(registry, registry.require(source.id));
-    final runtime = _binding!.source;
+    _selected = source.id;
+    _bind(registry.require(source.id));
+    path = [DirectoryCrumb(source.name, source.root)];
+    await refresh();
+  }
+
+  void _bind(StorageSource runtime) {
+    _removeSessionListener?.call();
+    _removeSessionListener = null;
+    _binding = SourceBinding(registry, runtime);
     if (runtime is SessionBoundSource) {
       _removeSessionListener = (runtime as SessionBoundSource)
           .session
           .cancellation
           .onCancel(_changed);
     }
-    path = [DirectoryCrumb(source.name, source.root)];
-    await refresh();
   }
 
   Future<void> enter(SourceEntry entry) async {
-    if (entry.kind != SourceEntryKind.directory) return;
+    if (_binding == null || entry.kind != SourceEntryKind.directory) return;
     quarkSearchQuery = null;
     path = [...path, DirectoryCrumb(entry.name, entry.locator)];
     await refresh();
   }
 
   Future<void> goTo(int index) async {
+    if (_binding == null) return;
     quarkSearchQuery = null;
     path = path.take(index + 1).toList();
     await refresh();
@@ -282,6 +337,7 @@ class SourcesController extends ChangeNotifier {
     entries = const [];
     state = DirectoryState.loading;
     error = null;
+    _directoryNeedsAuthorization = false;
     _notify();
     try {
       final source = binding.source;
@@ -302,6 +358,13 @@ class SourcesController extends ChangeNotifier {
     } catch (e) {
       if (!_alive || request != _generation) return;
       error = sourceMessage(e);
+      _directoryNeedsAuthorization = switch (e) {
+        SourceException(kind: SourceErrorKind.unauthorized) ||
+        AccountException(
+          problem: AccountProblem.needsReauth || AccountProblem.repairRequired,
+        ) => true,
+        _ => false,
+      };
       state = DirectoryState.error;
     }
     if (request == _generation) _listing = null;
@@ -352,7 +415,7 @@ class SourcesController extends ChangeNotifier {
     _adding?.cancel();
   }
 
-  void leave({bool notify = false}) {
+  void _releaseDirectory() {
     ++_generation;
     _listing?.cancel();
     _listing = null;
@@ -364,11 +427,17 @@ class SourcesController extends ChangeNotifier {
     _removeSessionListener?.call();
     _removeSessionListener = null;
     _binding = null;
+    entries = const [];
+  }
+
+  void leave({bool notify = false}) {
+    _releaseDirectory();
+    _selected = null;
     path = const [];
     quarkSearchQuery = null;
-    entries = const [];
     state = DirectoryState.idle;
     error = null;
+    _directoryNeedsAuthorization = false;
     if (notify) _notify();
   }
 

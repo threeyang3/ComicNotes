@@ -11,6 +11,7 @@ Usage: bash tools/run_manjian_acceptance.sh <mode> [input]
   format-samples <sample-directory>
   light-preview
   quark-preview [--restart]
+  cloud-auth-preview [--restart|--build-only] [--use-built]
 EOF
   exit 2
 }
@@ -22,11 +23,88 @@ case "$mode" in
   format-library|format-samples) [[ $# == 2 && -d "$input" ]] || usage ;;
   light-preview) [[ $# == 1 ]] || usage ;;
   quark-preview) [[ $# == 1 || ( $# == 2 && "$input" == --restart ) ]] || usage ;;
+  cloud-auth-preview) [[ $# == 1 || ( $# == 2 && ( "$input" == --restart || "$input" == --build-only ) ) || ( $# == 3 && "$input" == --restart && "$3" == --use-built ) ]] || usage ;;
   *) usage ;;
 esac
 
 repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
 app_dir="$repo_dir/apps/comicnotes"
+
+if [[ "$mode" == cloud-auth-preview ]]; then
+  bundle_id=com.example.comicnotes.cloud-auth-preview
+  container_tmp="$HOME/Library/Containers/$bundle_id/Data/tmp"
+  mkdir -p "$container_tmp"
+  container_tmp="$(cd "$container_tmp" && pwd -P)"
+  [[ "$container_tmp" == */Containers/"$bundle_id"/Data/tmp ]]
+  workspace="$(mktemp -d "$container_tmp/manjian-cloud.XXXXXXXX")"
+  scope="$(uuidgen)"
+  executable=''
+  preview_pid=''
+  cleanup_cloud_preview() {
+    local status=$?
+    trap - EXIT
+    trap '' HUP INT TERM
+    if [[ -n "$preview_pid" ]]; then
+      kill -TERM "$preview_pid" 2>/dev/null || :
+      wait "$preview_pid" || :
+    fi
+    if [[ -n "$executable" ]] && ! MANJIAN_CLOUD_AUTH_KEYCHAIN_SCOPE="$scope" \
+      MANJIAN_CLOUD_AUTH_CLEANUP_ONLY=1 "$executable"; then
+      printf '%s\n' 'Could not clear the preview run’s Keychain items.' >&2
+      status=1
+    fi
+    rm -rf -- "$workspace" || status=1
+    exit "$status"
+  }
+  trap cleanup_cloud_preview EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  printf 'MANJIAN_BUNDLE_IDENTIFIER = %s\nMANJIAN_URL_SCHEME = manjian-cloud-auth-preview\nMANJIAN_DISPLAY_NAME = 漫笺网盘试用\n' \
+    "$bundle_id" > "$workspace/CloudAuthPreview.xcconfig"
+  cd "$app_dir"
+  unset COMICNOTES_DEVELOPMENT_AUTH BAIDU_CLIENT_ID BAIDU_CLIENT_SECRET BAIDU_SCOPE
+  if [[ "${3:-}" != --use-built ]]; then
+    XCODE_XCCONFIG_FILE="$workspace/CloudAuthPreview.xcconfig" \
+      flutter build macos --release --target lib/main.dart \
+        --dart-define=MANJIAN_CLOUD_AUTH_PREVIEW=true
+  fi
+  bundle="$PWD/build/macos/Build/Products/Release/comicnotes.app"
+  [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Contents/Info.plist")" == "$bundle_id" ]]
+  if [[ "${3:-}" != --use-built ]]; then
+    # Flutter can replace a valid App.framework during an incremental build
+    # without updating the outer bundle's seal. Only reseal this preview app.
+    codesign --force --sign - --preserve-metadata=identifier,entitlements,flags "$bundle"
+  fi
+  codesign --verify --deep --strict "$bundle"
+  if [[ "$input" == --build-only ]]; then
+    exit
+  fi
+  # Use a unique bundle path for the run. LaunchServices can otherwise
+  # resolve the usual build output to an earlier daily-build identifier.
+  preview_bundle="$workspace/ManjianCloudPreview.app"
+  ditto "$bundle" "$preview_bundle"
+  executable="$preview_bundle/Contents/MacOS/comicnotes"
+  run_cloud_preview() {
+    local result=0
+    MANJIAN_CLOUD_AUTH_WORKSPACE="$workspace" \
+      MANJIAN_CLOUD_AUTH_KEYCHAIN_SCOPE="$scope" \
+      MANJIAN_CLOUD_AUTH_CLEANUP_ONLY=0 "$executable" &
+    preview_pid=$!
+    wait "$preview_pid" || result=$?
+    preview_pid=''
+    return "$result"
+  }
+  if [[ "$input" == --restart ]]; then
+    printf '%s\n' 'Phase 1/2: authorize from the app, choose your test book, and quit.'
+  fi
+  run_cloud_preview
+  if [[ "$input" == --restart ]]; then
+    printf '%s\n' 'Phase 2/2: verify the account, the same document, saved progress, and the downloaded copy.'
+    run_cloud_preview
+  fi
+  exit
+fi
 
 if [[ "$mode" == quark-preview ]]; then
   bundle_id=com.example.comicnotes.quark-experiment

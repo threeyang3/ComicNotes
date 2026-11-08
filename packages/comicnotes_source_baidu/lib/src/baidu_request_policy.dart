@@ -35,7 +35,13 @@ class BaiduRequestPolicy {
               host == 'pcs.baidu.com' ||
               host == 'baidupcs.com' ||
               host.endsWith('.baidupcs.com')
-        : host == 'openapi.baidu.com' || host == 'pan.baidu.com';
+        : host == 'openapi.baidu.com' ||
+              host == 'pan.baidu.com' ||
+              (host == 'api.oplist.org' &&
+                  uri.path == '/baiduyun/renewapi' &&
+                  uri.queryParameters['driver_txt'] == 'baiduyun_go' &&
+                  uri.queryParameters['server_use'] == 'true' &&
+                  uri.queryParameters['refresh_ui']?.isNotEmpty == true);
     if (!allowed) _reject();
   }
 

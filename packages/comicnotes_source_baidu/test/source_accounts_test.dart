@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
@@ -140,15 +141,117 @@ void main() {
     );
   });
   Future<SourceAccount> connect({
+    String provider = 'baidu',
     CredentialBundle? value,
     SourceId? reconnect,
     CancellationController? controller,
+    bool replaceVerifiedBaiduProfile = false,
   }) => accounts.connect(
-    provider: 'baidu',
+    provider: provider,
     name: 'Synthetic',
     bundle: value ?? bundle(DateTime.utc(2026)),
     operation: (controller ?? CancellationController()).token,
     reconnect: reconnect,
+    replaceVerifiedBaiduProfile: replaceVerifiedBaiduProfile,
+  );
+  test(
+    'verified profile switch keeps SQLite source id and rolls back failed storage',
+    () async {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final sqlite = SqliteSourceAccountStore(db);
+      accounts = SourceAccounts(
+        records: sqlite,
+        credentials: credentials,
+        registry: registry,
+        factory: factory,
+      );
+      final first = await connect();
+      final next = CredentialBundle(
+        accessToken: 'synthetic-web-access',
+        refreshToken: 'synthetic-web-refresh',
+        receivedAt: DateTime.utc(2026),
+        expiresAt: null,
+        scope: '',
+        accountId: first.accountId,
+        authProfileId: 'openlist:baiduyun_go',
+        revision: 1,
+      );
+      final firstSource = registry.require(first.id);
+      credentials.writeError = AccountProblem.writeFailed;
+      await expectLater(
+        connect(
+          value: next,
+          reconnect: first.id,
+          replaceVerifiedBaiduProfile: true,
+        ),
+        problem(AccountProblem.writeFailed),
+      );
+      expect(registry.require(first.id), same(firstSource));
+      expect(sqlite.all().single.authProfileId, first.authProfileId);
+      expect(credentials.values.keys, [first.credentialRef]);
+      credentials.writeError = null;
+      final upgraded = await connect(
+        value: next,
+        reconnect: first.id,
+        replaceVerifiedBaiduProfile: true,
+      );
+      expect(upgraded.id, first.id);
+      expect(upgraded.authProfileId, next.authProfileId);
+      expect(sqlite.all().single.credentialRef, upgraded.credentialRef);
+      expect(credentials.values.keys, [upgraded.credentialRef]);
+      await accounts.restore();
+      expect(registry.contains(first.id), isTrue);
+    },
+  );
+  test(
+    'failed reauthorization preserves the renewal intent and active session',
+    () async {
+      final first = await connect();
+      final firstSource = registry.require(first.id);
+      final firstSession = session;
+      final commitRenewal = save;
+      final original = credentials.values[first.credentialRef]!;
+      final renewed = CredentialBundle(
+        accessToken: 'synthetic-renewed-access',
+        refreshToken: 'synthetic-renewed-refresh',
+        receivedAt: original.receivedAt,
+        expiresAt: original.expiresAt,
+        scope: original.scope,
+        accountId: original.accountId,
+        authProfileId: original.authProfileId,
+        revision: original.revision + 1,
+      );
+      await repair();
+      credentials.writeError = AccountProblem.writeFailed;
+      await expectLater(
+        connect(reconnect: first.id),
+        problem(AccountProblem.writeFailed),
+      );
+      expect(records.all().single.lifecycle, SourceLifecycle.repairRequired);
+      expect(registry.require(first.id), same(firstSource));
+      expect(firstSession.check, returnsNormally);
+      expect(credentials.values, {first.credentialRef: original});
+
+      final restarted = SourceAccounts(
+        records: records,
+        credentials: credentials,
+        registry: SourceRegistry(),
+        factory: factory,
+      );
+      await restarted.restore();
+      expect(restarted.problems[first.id], AccountProblem.repairRequired);
+      expect(restarted.registry.contains(first.id), isFalse);
+
+      credentials.writeError = null;
+      await commitRenewal(renewed);
+      expect(records.all().single.lifecycle, SourceLifecycle.configured);
+      expect(credentials.values.keys, [first.credentialRef]);
+      expect(
+        credentials.values[first.credentialRef]!.revision,
+        renewed.revision,
+      );
+    },
   );
   test(
     'R2 disconnect of a later restore row never registers it again',
@@ -326,34 +429,230 @@ void main() {
     },
   );
   test(
-    'C02 cancel reauthorization during write restores previous usable binding',
+    'failed SQLite commit disposes the candidate before activation',
     () async {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final sqlite = SqliteSourceAccountStore(db);
+      final prepared = <SourceSession>[];
+      final activated = <SourceSession>[];
+      final disposed = <SourceSession>[];
+      accounts = SourceAccounts(
+        records: sqlite,
+        credentials: credentials,
+        registry: registry,
+        factory: (account, _, session, _, _) {
+          prepared.add(session);
+          return AccountRuntime(
+            SessionStorageSource(TestStorage(account.id, archive), session),
+            () => disposed.add(session),
+            onRegister: () => activated.add(session),
+          );
+        },
+      );
       final first = await connect();
-      final before = credentials.values[first.credentialRef]!;
-      final controller = CancellationController();
-      credentials.writing = Completer();
-      credentials.continueWrite = Completer();
-      final pending = connect(
-        reconnect: first.id,
-        controller: controller,
-        value: bundle(DateTime.utc(2026), revision: 2),
+      final original = prepared.single;
+      final originalSource = registry.require(first.id);
+      final originalPair = credentials.values[first.credentialRef]!;
+      db.execute('''
+      CREATE TRIGGER reject_reauthorization
+      BEFORE UPDATE OF credential_ref ON source_accounts
+      WHEN NEW.credential_ref != OLD.credential_ref
+      BEGIN SELECT RAISE(ABORT, 'synthetic final save failure'); END
+    ''');
+      final replacement = bundle(DateTime.utc(2026), revision: 2);
+      await expectLater(
+        connect(reconnect: first.id, value: replacement),
+        throwsA(isA<SqliteException>()),
       );
-      final assertion = expectLater(pending, throwsA(isA<SourceException>()));
-      await credentials.writing!.future;
-      controller.cancel();
-      final barrier = credentials.continueWrite!;
-      credentials.writing = null;
-      credentials.continueWrite = null;
-      barrier.complete();
-      await assertion;
-      expect(
-        credentials.values[first.credentialRef]!.revision,
-        before.revision,
-      );
-      expect(registry.contains(first.id), isTrue);
-      expect(records.all().single.lifecycle, SourceLifecycle.configured);
+      expect(prepared, hasLength(2));
+      final rejected = prepared.last;
+      expect(rejected.active, isFalse);
+      expect(disposed, [rejected]);
+      expect(activated, [original]);
+      expect(original.active, isTrue);
+      expect(registry.require(first.id), same(originalSource));
+      expect(sqlite.all().single.credentialRef, first.credentialRef);
+      expect(credentials.values, {first.credentialRef: originalPair});
+
+      db.execute('DROP TRIGGER reject_reauthorization');
+      final updated = await connect(reconnect: first.id, value: replacement);
+      expect(prepared, hasLength(3));
+      final committed = prepared.last;
+      expect(activated, [original, committed]);
+      expect(disposed, [rejected, original]);
+      expect(original.active, isFalse);
+      expect(committed.active, isTrue);
+      expect(registry.require(first.id), isNot(same(originalSource)));
+      expect(updated.id, first.id);
+      expect(credentials.values.keys, [updated.credentialRef]);
     },
   );
+  for (final (provider, profile) in [
+    ('baidu', 'development:fixture'),
+    ('115', 'openlist:115cloud_go'),
+  ]) {
+    test(
+      '$provider keeps the original source when its new runtime fails',
+      () async {
+        final db = sqlite3.openInMemory();
+        addTearDown(db.dispose);
+        final sqlite = SqliteSourceAccountStore(db);
+        SourceSession? rejectedSession;
+        accounts = SourceAccounts(
+          records: sqlite,
+          credentials: credentials,
+          registry: registry,
+          factory: (account, bundle, session, commit, mark) {
+            if (bundle.revision == 2) {
+              rejectedSession = session;
+              throw StateError('synthetic runtime initialization failure');
+            }
+            return factory(account, bundle, session, commit, mark);
+          },
+        );
+        final now = DateTime.utc(2026);
+        final first = await connect(
+          provider: provider,
+          value: bundle(now, authProfileId: profile),
+        );
+        final originalSource = registry.require(first.id);
+        final originalSession = session;
+        final originalPair = credentials.values[first.credentialRef]!;
+        final events = <bool>[];
+        final subscription = registry.changes.listen(
+          (_) => events.add(registry.contains(first.id)),
+        );
+        addTearDown(subscription.cancel);
+
+        await expectLater(
+          connect(
+            provider: provider,
+            reconnect: first.id,
+            value: bundle(now, revision: 2, authProfileId: profile),
+          ),
+          throwsStateError,
+        );
+        final stored = sqlite.all().single;
+        expect(stored.id, first.id);
+        expect(stored.lifecycle, SourceLifecycle.configured);
+        expect(stored.generation, first.generation);
+        expect(stored.credentialRef, first.credentialRef);
+        expect(credentials.values, {first.credentialRef: originalPair});
+        expect(events, isEmpty);
+        expect(registry.require(first.id), same(originalSource));
+        expect(originalSession.active, isTrue);
+        expect(rejectedSession!.active, isFalse);
+      },
+    );
+
+    test(
+      '$provider immediate disconnect prevents queued reauthorization',
+      () async {
+        final now = DateTime.utc(2026);
+        final first = await connect(
+          provider: provider,
+          value: bundle(now, authProfileId: profile),
+        );
+        final originalSession = session;
+        final initialWrites = credentials.writes;
+        final events = <bool>[];
+        final subscription = registry.changes.listen(
+          (_) => events.add(registry.contains(first.id)),
+        );
+        addTearDown(subscription.cancel);
+
+        final reconnecting = connect(
+          provider: provider,
+          reconnect: first.id,
+          value: bundle(now, revision: 2, authProfileId: profile),
+        ).then<Object>((row) => row, onError: (Object error) => error);
+        final disconnecting = accounts.disconnect(first.id);
+        expect(registry.contains(first.id), isFalse);
+        expect(originalSession.active, isFalse);
+        final reconnectResult = await reconnecting;
+        await disconnecting;
+
+        expect(records.all().single.lifecycle, SourceLifecycle.disconnected);
+        expect(registry.contains(first.id), isFalse);
+        expect(credentials.values, isEmpty);
+        expect(
+          [events, credentials.writes],
+          [
+            [false],
+            initialWrites,
+          ],
+        );
+        expect(
+          reconnectResult,
+          isA<AccountException>().having(
+            (error) => error.problem,
+            'problem',
+            AccountProblem.cancelled,
+          ),
+        );
+      },
+    );
+
+    test(
+      'C02 $provider keeps the active binding until reauthorization commits',
+      () async {
+        final db = sqlite3.openInMemory();
+        addTearDown(db.dispose);
+        final sqlite = SqliteSourceAccountStore(db);
+        accounts = SourceAccounts(
+          records: sqlite,
+          credentials: credentials,
+          registry: registry,
+          factory: factory,
+        );
+        final now = DateTime.utc(2026);
+        final first = await connect(
+          provider: provider,
+          value: bundle(now, authProfileId: profile),
+        );
+        final firstSource = registry.require(first.id);
+        final firstSession = session;
+        final before = credentials.values[first.credentialRef]!;
+        final controller = CancellationController();
+        credentials.writing = Completer();
+        credentials.continueWrite = Completer();
+        final replacement = bundle(now, revision: 2, authProfileId: profile);
+        final pending = connect(
+          provider: provider,
+          reconnect: first.id,
+          controller: controller,
+          value: replacement,
+        );
+        final assertion = expectLater(pending, throwsA(isA<SourceException>()));
+        await credentials.writing!.future;
+        final remainedAvailable = registry.contains(first.id);
+        controller.cancel();
+        final barrier = credentials.continueWrite!;
+        credentials.writing = null;
+        credentials.continueWrite = null;
+        barrier.complete();
+        await assertion;
+        expect(remainedAvailable, isTrue);
+        expect(credentials.values, {first.credentialRef: before});
+        expect(registry.require(first.id), same(firstSource));
+        expect(firstSession.check, returnsNormally);
+        expect(sqlite.all().single.lifecycle, SourceLifecycle.configured);
+
+        final committed = await connect(
+          provider: provider,
+          reconnect: first.id,
+          value: replacement,
+        );
+        expect(committed.id, first.id);
+        expect(committed.credentialRef, isNot(first.credentialRef));
+        expect(sqlite.all().single.credentialRef, committed.credentialRef);
+        expect(credentials.values.keys, [committed.credentialRef]);
+        expect(firstSession.active, isFalse);
+        expect(registry.require(first.id), isNot(same(firstSource)));
+      },
+    );
+  }
   test(
     'C09 disconnect serializes after in-progress refresh write and cannot resurrect',
     () async {
@@ -416,22 +715,52 @@ void main() {
       expect(registry.sources, hasLength(2));
     },
   );
-  test(
-    'C08 crash with repair intent never replays saved old credentials',
-    () async {
-      final first = await connect();
-      await repair();
+  for (final (provider, profile) in [
+    ('baidu', 'development:fixture'),
+    ('115', 'openlist:115cloud_go'),
+  ]) {
+    test('C08 $provider cold restore never reads an uncertain pair', () async {
+      final work = await Directory.systemTemp.createTemp('source-restore-');
+      addTearDown(() => work.delete(recursive: true));
+      final path = '${work.path}/accounts.sqlite';
+      final db = sqlite3.open(path);
+      late final SourceAccount first;
+      try {
+        accounts = SourceAccounts(
+          records: SqliteSourceAccountStore(db),
+          credentials: credentials,
+          registry: registry,
+          factory: factory,
+        );
+        first = await connect(
+          provider: provider,
+          value: bundle(DateTime.utc(2026), authProfileId: profile),
+        );
+        await repair();
+        session.revoke();
+      } finally {
+        db.dispose();
+      }
+
+      final reopened = sqlite3.open(path);
+      addTearDown(reopened.dispose);
+      final stored = SqliteSourceAccountStore(reopened);
+      var credentialReads = 0;
+      credentials.beforeRead = (_) async => credentialReads++;
       final restarted = SourceAccounts(
-        records: records,
+        records: stored,
         credentials: credentials,
         registry: SourceRegistry(),
         factory: factory,
       );
       await restarted.restore();
+      expect(stored.all().single.lifecycle, SourceLifecycle.repairRequired);
       expect(restarted.problems[first.id], AccountProblem.repairRequired);
       expect(restarted.registry.contains(first.id), isFalse);
-    },
-  );
+      expect(credentialReads, 0);
+      expect(credentials.values[first.credentialRef]!.revision, 1);
+    });
+  }
   test(
     'C14 delete failure stays disabled through restart then retries cleanup',
     () async {

@@ -133,14 +133,18 @@ class CredentialBundle {
     required this.revision,
   });
   final String accessToken, refreshToken, scope, accountId, authProfileId;
-  final DateTime receivedAt, expiresAt;
+  final DateTime receivedAt;
+
+  /// Null when the authorization service does not expose the lifetime. The
+  /// provider's explicit rejection, rather than a guessed deadline, drives refresh.
+  final DateTime? expiresAt;
   final int revision;
   String encode() => jsonEncode({
-    'version': 1,
+    'version': expiresAt == null ? 2 : 1,
     'accessToken': accessToken,
     'refreshToken': refreshToken,
     'receivedAt': receivedAt.toIso8601String(),
-    'expiresAt': expiresAt.toIso8601String(),
+    'expiresAt': expiresAt?.toIso8601String(),
     'scope': scope,
     'accountId': accountId,
     'authProfileId': authProfileId,
@@ -149,7 +153,13 @@ class CredentialBundle {
   factory CredentialBundle.decode(String value) {
     try {
       final j = jsonDecode(value) as Map<String, dynamic>;
-      if (j['version'] != 1) throw const FormatException();
+      final version = j['version'];
+      if (version != 1 && version != 2) throw const FormatException();
+      final expiry = j['expiresAt'];
+      if (version == 1 && expiry is! String ||
+          version == 2 && (!j.containsKey('expiresAt') || expiry != null)) {
+        throw const FormatException();
+      }
       final bundle = CredentialBundle(
         accessToken: j['accessToken'] as String,
         refreshToken: j['refreshToken'] as String,
@@ -158,14 +168,14 @@ class CredentialBundle {
         authProfileId: j['authProfileId'] as String,
         revision: j['revision'] as int,
         receivedAt: DateTime.parse(j['receivedAt'] as String),
-        expiresAt: DateTime.parse(j['expiresAt'] as String),
+        expiresAt: expiry is String ? DateTime.parse(expiry) : null,
       );
       if (bundle.accessToken.isEmpty ||
           bundle.refreshToken.isEmpty ||
           bundle.accountId.isEmpty ||
           bundle.authProfileId.isEmpty ||
           bundle.revision < 1 ||
-          !bundle.expiresAt.isAfter(bundle.receivedAt))
+          bundle.expiresAt?.isAfter(bundle.receivedAt) == false)
         throw const FormatException();
       return bundle;
     } catch (_) {

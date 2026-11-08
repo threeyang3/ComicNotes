@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'baidu_error_mapper.dart';
 import 'baidu_http_transport.dart';
 import 'baidu_request_policy.dart';
 
@@ -51,7 +52,8 @@ class TokenResult {
     this.expires,
   );
   final String access, refresh, scope;
-  final DateTime received, expires;
+  final DateTime received;
+  final DateTime? expires;
   CredentialBundle bind(String account, String profile, int revision) =>
       CredentialBundle(
         accessToken: access,
@@ -78,12 +80,15 @@ class PollAgain implements Exception {
   final bool slow;
 }
 
-abstract interface class BaiduTokenExchange {
+abstract interface class BaiduTokenRefresh {
   String get profileId;
   bool get configured;
+  Future<TokenResult> refresh(String refreshToken, CancellationToken token);
+}
+
+abstract interface class BaiduTokenExchange implements BaiduTokenRefresh {
   Future<DeviceChallenge> begin(CancellationToken token);
   Future<TokenResult> poll(DeviceChallenge challenge, CancellationToken token);
-  Future<TokenResult> refresh(String refreshToken, CancellationToken token);
   Future<ProviderIdentity> identity(
     String accessToken,
     CancellationToken token,
@@ -231,43 +236,55 @@ class DevelopmentDirectTokenExchange implements BaiduTokenExchange {
   Future<ProviderIdentity> identity(
     String accessToken,
     CancellationToken token,
-  ) async {
-    try {
-      final response = await transport.getJson(
-        Uri.parse('$apiOrigin/rest/2.0/xpan/nas').replace(
-          queryParameters: {'method': 'uinfo', 'access_token': accessToken},
-        ),
-        cancellation: token,
-      );
-      final j = _json(response.body);
-      if (response.statusCode != 200 || j['errno'] != 0)
-        throw const AccountException(AccountProblem.protocol);
-      final uk = j['uk'];
-      if (uk is! int && uk is! String)
-        throw const AccountException(AccountProblem.protocol);
-      final id = '$uk';
-      if (!RegExp(r'^[0-9]+$').hasMatch(id) || id == '0')
-        throw const AccountException(AccountProblem.protocol);
-      final names = [j['netdisk_name'], j['baidu_name']]
-          .whereType<String>()
-          .map((name) => name.trim())
-          .where((name) => name.isNotEmpty);
-      final avatar = j['avatar_url'] is String
-          ? Uri.tryParse(j['avatar_url'] as String)
-          : null;
-      return ProviderIdentity(
-        id,
-        names.isEmpty ? '百度账号 $id' : names.first,
-        avatarUrl:
-            avatar?.scheme == 'https' &&
-                avatar!.host.isNotEmpty &&
-                avatar.userInfo.isEmpty
-            ? avatar
-            : null,
-      );
-    } on SourceException catch (e) {
-      throw accountNetworkError(e);
+  ) => queryBaiduIdentity(transport, Uri.parse(apiOrigin), accessToken, token);
+}
+
+Future<ProviderIdentity> queryBaiduIdentity(
+  BaiduHttpTransport transport,
+  Uri apiBase,
+  String accessToken,
+  CancellationToken token,
+) async {
+  try {
+    final response = await transport.getJson(
+      apiBase.replace(
+        path: '/rest/2.0/xpan/nas',
+        queryParameters: {'method': 'uinfo', 'access_token': accessToken},
+      ),
+      cancellation: token,
+    );
+    if (response.statusCode != 200) {
+      throw BaiduErrorMapper.fromStatus(response.statusCode, 'account check');
     }
+    final j = _json(response.body);
+    if (j['errno'] != 0) {
+      throw BaiduErrorMapper.fromBaiduError(j['errno'], null, 'account check');
+    }
+    final uk = j['uk'];
+    if (uk is! int && uk is! String)
+      throw const AccountException(AccountProblem.protocol);
+    final id = '$uk';
+    if (!RegExp(r'^[1-9][0-9]*$').hasMatch(id))
+      throw const AccountException(AccountProblem.protocol);
+    final names = [j['netdisk_name'], j['baidu_name']]
+        .whereType<String>()
+        .map((name) => name.trim())
+        .where((name) => name.isNotEmpty);
+    final avatar = j['avatar_url'] is String
+        ? Uri.tryParse(j['avatar_url'] as String)
+        : null;
+    return ProviderIdentity(
+      id,
+      names.isEmpty ? '百度账号 $id' : names.first,
+      avatarUrl:
+          avatar?.scheme == 'https' &&
+              avatar!.host.isNotEmpty &&
+              avatar.userInfo.isEmpty
+          ? avatar
+          : null,
+    );
+  } on SourceException catch (e) {
+    throw accountNetworkError(e);
   }
 }
 
@@ -293,13 +310,24 @@ int _positive(Map<String, dynamic> j, String key) {
   return value;
 }
 
-AccountException accountNetworkError(SourceException e) =>
-    AccountException(switch (e.kind) {
-      SourceErrorKind.offline => AccountProblem.offline,
-      SourceErrorKind.timeout => AccountProblem.timeout,
-      SourceErrorKind.cancelled => AccountProblem.cancelled,
-      _ => AccountProblem.unavailable,
-    });
+final class BaiduRequestNotSent extends AccountException {
+  const BaiduRequestNotSent(super.problem);
+}
+
+AccountException accountNetworkError(SourceException e) {
+  final problem = switch (e.kind) {
+    SourceErrorKind.offline => AccountProblem.offline,
+    SourceErrorKind.timeout => AccountProblem.timeout,
+    SourceErrorKind.cancelled => AccountProblem.cancelled,
+    SourceErrorKind.unauthorized => AccountProblem.needsReauth,
+    SourceErrorKind.forbidden => AccountProblem.denied,
+    SourceErrorKind.protocol => AccountProblem.protocol,
+    _ => AccountProblem.unavailable,
+  };
+  return baiduRequestWasNotSent(e)
+      ? BaiduRequestNotSent(problem)
+      : AccountException(problem);
+}
 
 class BaiduAuthorization {
   BaiduAuthorization(this.exchange, {AuthClock? clock, this.delay = authDelay})

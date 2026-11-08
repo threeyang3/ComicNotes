@@ -19,10 +19,12 @@ class DiscoveryScreen extends StatefulWidget {
     required this.controller,
     this.initialRoot,
     this.onOpenSeries,
+    this.onManageAccounts,
   });
   final ComicDiscovery controller;
   final String? initialRoot;
   final ValueChanged<String>? onOpenSeries;
+  final VoidCallback? onManageAccounts;
   @override
   State<DiscoveryScreen> createState() => _DiscoveryScreenState();
 }
@@ -212,6 +214,12 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
       final roots = model.store.roots;
       final root = roots.where((r) => r.id == selected).firstOrNull;
       final actions = <Widget>[
+        if (widget.onManageAccounts != null)
+          IconButton(
+            tooltip: '管理网盘账号',
+            onPressed: model.busy ? null : widget.onManageAccounts,
+            icon: const Icon(Icons.manage_accounts_outlined),
+          ),
         if (model.busy)
           TextButton(onPressed: model.cancel, child: const Text('取消扫描')),
       ];

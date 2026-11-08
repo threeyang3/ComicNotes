@@ -40,6 +40,74 @@ Future<void> pumpReal(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('directory recovery distinguishes expired access from offline', (
+    tester,
+  ) async {
+    Object problem = const SourceException(
+      kind: SourceErrorKind.unauthorized,
+      message: 'Private provider response',
+      retryable: false,
+    );
+    final remote = RemoteFixture(remoteArchive(count: 1))
+      ..listOverride = (_) async => throw problem;
+    final registry = SourceRegistry([remote]);
+    final catalog = MemoryLibraryCatalog();
+    final sources = SourcesController(
+      registry: registry,
+      catalog: catalog,
+      importer: AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      ),
+      describeSources: () => [
+        BrowseSourceInfo(remote.id, '测试账号', SourceLocator('opaque-root'), ''),
+      ],
+    );
+    addTearDown(sources.dispose);
+    var accountOpens = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SourcesScreen(
+            controller: sources,
+            onSettings: () => accountOpens++,
+            onShow: (_) => fail('Directory recovery does not open a book'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.widgetWithText(TextButton, '测试账号'));
+    await tester.pumpAndSettle();
+    expect(find.text('需要重新授权，请打开账号管理。'), findsOneWidget);
+    expect(find.text('重试'), findsNothing);
+    await tester.tap(find.widgetWithText(TextButton, '管理网盘账号'));
+    expect(accountOpens, 1);
+    expect(remote.lists, 1);
+
+    problem = const AccountException(AccountProblem.repairRequired);
+    await tester.tap(find.byTooltip('刷新目录'));
+    await tester.pumpAndSettle();
+    expect(find.text('无法确认续期结果，请在账号管理更新授权。'), findsOneWidget);
+    expect(find.text('重试'), findsNothing);
+    expect(find.widgetWithText(TextButton, '管理网盘账号'), findsOneWidget);
+
+    problem = const SourceException(
+      kind: SourceErrorKind.offline,
+      message: 'Private network error',
+      retryable: true,
+    );
+    await tester.tap(find.byTooltip('刷新目录'));
+    await tester.pumpAndSettle();
+    expect(find.text('网络离线，目录和资料保留，请重试。'), findsOneWidget);
+    expect(find.widgetWithText(TextButton, '管理网盘账号'), findsNothing);
+    remote.listOverride = null;
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(find.text('Folder'), findsOneWidget);
+    expect(remote.lists, 4);
+    expect(accountOpens, 1);
+  });
+
   testWidgets(
     'D01 distinguishes restoring, no account and unavailable account without opening files',
     (tester) async {
@@ -69,18 +137,26 @@ void main() {
       restoring = false;
       status.value++;
       await tester.pump();
-      expect(find.text('在设置中连接网盘账号后即可浏览漫画。'), findsOneWidget);
+      expect(find.text('连接网盘账号后即可浏览漫画。'), findsOneWidget);
       descriptors.add(
         BrowseSourceInfo(
           remote.id,
           'Unavailable',
           SourceLocator('opaque-root'),
           '需要重新授权',
+          providerId: 'quark',
+          providerLabel: '夸克网盘',
         ),
       );
       status.value++;
       await tester.pump();
-      await tester.tap(find.text('Unavailable · 需要重新授权'));
+      final unavailable = find.widgetWithText(TextButton, 'Unavailable');
+      expect(
+        find.descendant(of: unavailable, matching: find.text('夸克网盘')),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('Unavailable：需要重新授权'), findsOneWidget);
+      await tester.tap(unavailable);
       await tester.pumpAndSettle();
       expect(find.text('需要重新授权'), findsOneWidget);
       expect(remote.opens, 0);
@@ -158,6 +234,165 @@ void main() {
     await tester.tap(find.text('完成'));
     await tester.pumpAndSettle();
     expect(find.text('导入所选 2 本'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    sources.dispose();
+  });
+
+  testWidgets('adding or updating a cloud account keeps valid folder choices', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1100, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final archive = remoteArchive(count: 1);
+    final removed = SourceEntry(
+      locator: SourceLocator('removed'),
+      name: 'Removed.cbz',
+      kind: SourceEntryKind.file,
+    );
+    final first = RemoteFixture(archive)
+      ..directories[childDirectory.locator] = [candidate, removed];
+    final firstSession = SourceSession();
+    final renewed = RemoteFixture(archive, id: first.id);
+    final recovered = RemoteFixture(archive, id: first.id);
+    final second = RemoteFixture(archive, id: const SourceId('account-B'));
+    var repairRequired = false;
+    var disconnected = false;
+    final accountActivity = ValueNotifier(0);
+    addTearDown(accountActivity.dispose);
+    final registry = SourceRegistry([
+      SessionStorageSource(first, firstSession),
+    ]);
+    final catalog = MemoryLibraryCatalog();
+    final sources = SourcesController(
+      registry: registry,
+      catalog: catalog,
+      importer: AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      ),
+      accountChanges: accountActivity,
+      describeSources: () => [
+        for (final source in [first, second])
+          if (registry.contains(source.id) ||
+              (source.id == first.id && (repairRequired || disconnected)))
+            BrowseSourceInfo(
+              source.id,
+              source.id.value,
+              SourceLocator('opaque-root'),
+              '',
+              providerId: '115',
+              requiresReauthorization: source.id == first.id && repairRequired,
+              disconnected: source.id == first.id && disconnected,
+            ),
+      ],
+    );
+    await sources.select(sources.sources.single);
+    await sources.enter(childDirectory);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: SourcesScreen(
+              controller: sources,
+              onShow: (_) => fail('adding an account does not import a book'),
+              onSettings: () => showDialog<void>(
+                context: context,
+                builder: (context) => AlertDialog(
+                  actions: [
+                    TextButton(
+                      onPressed: () {
+                        registry.register(second);
+                        Navigator.pop(context);
+                      },
+                      child: const Text('连接另一账号'),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        if (repairRequired) {
+                          repairRequired = false;
+                          registry.register(recovered);
+                        } else {
+                          firstSession.revoke();
+                          registry.unregister(first.id);
+                          registry.register(renewed);
+                        }
+                        Navigator.pop(context);
+                      },
+                      child: const Text('更新原账号授权'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('选择可导入漫画'));
+    await tester.pump();
+    expect(find.text('导入所选 2 本'), findsOneWidget);
+    await tester.tap(find.byTooltip('管理网盘账号'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('连接另一账号'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextButton, 'account-B'), findsOneWidget);
+    expect(sources.selected, first.id);
+    expect(sources.path.last.locator, childDirectory.locator);
+    expect(find.text('导入所选 2 本'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('管理网盘账号'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('更新原账号授权'));
+    await tester.pumpAndSettle();
+    expect(sources.selected, first.id);
+    expect(sources.path.last.locator, childDirectory.locator);
+    expect(renewed.listed, [childDirectory.locator]);
+    expect(find.text('导入所选 1 本'), findsOneWidget);
+    expect(find.text('Removed.cbz'), findsNothing);
+
+    repairRequired = true;
+    registry.unregister(first.id);
+    await tester.pumpAndSettle();
+    expect(sources.browsingBinding, isNull);
+    expect(sources.path.last.locator, childDirectory.locator);
+    expect(find.text('Folder'), findsOneWidget);
+    expect(find.text(candidate.name), findsNothing);
+    expect(find.text('导入所选 1 本'), findsNothing);
+    expect(
+      tester
+          .widget<IconButton>(
+            find.byWidgetPredicate(
+              (widget) => widget is IconButton && widget.tooltip == '刷新目录',
+            ),
+          )
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(find.widgetWithText(TextButton, '管理网盘账号'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('更新原账号授权'));
+    await tester.pumpAndSettle();
+    expect(recovered.listed, [childDirectory.locator]);
+    expect(find.text('导入所选 1 本'), findsOneWidget);
+
+    repairRequired = true;
+    registry.unregister(first.id);
+    await tester.pumpAndSettle();
+    expect(sources.selected, first.id);
+    repairRequired = false;
+    disconnected = true;
+    accountActivity.value++;
+    await tester.pumpAndSettle();
+    expect(sources.selected, isNull);
+    expect(sources.path, isEmpty);
+    expect(find.text('导入所选 1 本'), findsNothing);
+    disconnected = false;
+    registry.register(recovered);
+    await tester.pumpAndSettle();
+    expect(sources.selected, isNull);
+    expect(recovered.listed, [childDirectory.locator]);
     await tester.pumpWidget(const SizedBox());
     sources.dispose();
   });
@@ -315,7 +550,7 @@ void main() {
       );
       await tester.tap(find.text('网盘来源'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Synthetic · 可浏览'));
+      await tester.tap(find.widgetWithText(TextButton, 'Synthetic'));
       await tester.pumpAndSettle();
       tester.view.physicalSize = const Size(760, 700);
       await tester.pumpAndSettle();
@@ -386,7 +621,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('网盘来源'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Synthetic · 可浏览'));
+      await tester.tap(find.widgetWithText(TextButton, 'Synthetic'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Folder'));
       await tester.pumpAndSettle();

@@ -103,6 +103,7 @@ class LibraryScreen extends StatefulWidget {
     this.downloadQueue,
     this.preparations,
     this.onAccounts,
+    this.onReconnectSource,
     this.appPreferences,
     this.readerPreferences,
     this.readingProgressSync,
@@ -114,6 +115,7 @@ class LibraryScreen extends StatefulWidget {
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
   final VoidCallback? onAccounts;
+  final Future<void> Function(SourceId)? onReconnectSource;
   final AppPreferencesStore? appPreferences;
   final ReaderPreferencesStore? readerPreferences;
   final ReadingProgressSyncController? readingProgressSync;
@@ -776,7 +778,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     : _filter == '网盘来源' && widget.sources != null
                     ? SourcesScreen(
                         controller: widget.sources!,
-                        onSettings: () => _openSettings(showData: true),
+                        onSettings:
+                            widget.onAccounts ??
+                            () => _openSettings(showData: true),
                         onOpenSeries: (id) {
                           if (!mounted) return;
                           final summary = _catalog.seriesSummaries
@@ -1206,12 +1210,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
               storageScope,
               storageScope == null ? null : _readingFilter,
             );
-            void open(LibraryEntry entry) {
+            Future<void> open(LibraryEntry entry) async {
               if (_shouldShowFileLocations(entry)) {
-                unawaited(_showFileLocations(entry));
-              } else {
-                Navigator.of(context).pop(entry);
+                if (!await _showFileLocations(entry) ||
+                    !context.mounted ||
+                    ModalRoute.of(context)?.isCurrent != true) {
+                  return;
+                }
               }
+              Navigator.of(context).pop(entry);
             }
 
             void openChapters(LibraryEntry? entry) {
@@ -1780,7 +1787,43 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _fileAvailability(entry) != LibraryFileAvailability.readable &&
       !_canRelocateMissingRemote(entry);
 
-  Future<void> _showFileLocations(LibraryEntry entry) async {
+  BrowseSourceInfo? _reauthorizableSource(LibraryEntry entry) {
+    final sources = widget.sources;
+    if (widget.onReconnectSource == null || sources == null) return null;
+    final replicas = widget.offline?.replicas.replicasForDocument(
+      entry.document.id,
+    );
+    final available = (replicas ?? [?entry.replica]).where(
+      (replica) => replica.availability == DocumentAvailability.available,
+    );
+    if (available.any(
+      (replica) => replica.kind != DocumentReplicaKind.remote,
+    )) {
+      return null;
+    }
+    final accounts = available.map((replica) => replica.sourceId).toSet();
+    if (accounts.length != 1) return null;
+    return sources.sources.where((source) {
+      return source.id == accounts.single &&
+          (source.providerId == 'baidu' || source.providerId == '115');
+    }).firstOrNull;
+  }
+
+  Future<bool> _renewSource(
+    SourceId id, {
+    required bool Function() isCurrent,
+  }) async {
+    final registry = _librarySourceRegistry;
+    final reconnect = widget.onReconnectSource;
+    if (registry == null || reconnect == null || !isCurrent()) return false;
+    final previous = registry.contains(id) ? registry.require(id) : null;
+    await reconnect(id);
+    return isCurrent() &&
+        registry.contains(id) &&
+        !identical(previous, registry.require(id));
+  }
+
+  Future<bool> _showFileLocations(LibraryEntry entry) async {
     final catalog = _catalog;
     final sources = widget.sources;
     final navigation = _navigation;
@@ -1788,11 +1831,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final recoveryChoices = catalog is SqliteLibraryCatalog && sources != null
         ? localQuarkVolumeRecoveryChoices(entry, catalog, sources)
         : const <BrowseSourceInfo>[];
+    final availability = _fileAvailability(entry);
+    final reconnectSource = availability == LibraryFileAvailability.disconnected
+        ? _reauthorizableSource(entry)
+        : null;
     final selected = await showLibraryFileLocations(
       context,
       entry,
-      availability: _fileAvailability(entry),
+      availability: availability,
       canRecoverQuark: recoveryChoices.isNotEmpty,
+      reconnectAccount: reconnectSource?.name,
       canSelectFile:
           catalog is SqliteLibraryCatalog &&
           widget.documentsDirectory != null &&
@@ -1802,7 +1850,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             pageCount: entry.document.pageCount,
           )),
     );
-    if (!mounted || !isCurrent()) return;
+    if (!mounted || !isCurrent()) return false;
     if (selected == LibraryFileLocationAction.selectLocal) {
       await _importCbz(reattachTo: entry.document.id);
     } else if (selected == LibraryFileLocationAction.recoverQuark &&
@@ -1817,7 +1865,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         isCurrent: isCurrent,
       );
       if (recovered && isCurrent()) _showMessage('已恢复此卷，可以继续阅读。');
+    } else if (selected == LibraryFileLocationAction.renewAuthorization &&
+        reconnectSource != null) {
+      return _renewSource(reconnectSource.id, isCurrent: isCurrent);
     }
+    return false;
   }
 
   bool _canRelocateMissingRemote(LibraryEntry entry) =>
@@ -1918,6 +1970,52 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (changed && isCurrent()) _showMessage('已更换网盘来源。');
   }
 
+  Future<bool?> _offerDownloadAfterRangeFailure(
+    BuildContext context,
+    Document document, {
+    required bool Function() isCurrent,
+  }) async {
+    final queue = widget.downloadQueue;
+    if (queue == null ||
+        !const {
+          DocumentFormat.cbz,
+          DocumentFormat.epub,
+        }.contains(document.format)) {
+      return null;
+    }
+    final offline = queue.offline;
+    List<DocumentReplica> availableDownloads() => [
+      for (final replica in offline.remoteCandidates(document.id))
+        if (offline.registry.contains(replica.sourceId) &&
+            offline.registry.require(replica.sourceId) is DownloadStorageSource)
+          replica,
+    ];
+    if (availableDownloads().isEmpty) return null;
+    final confirmed = await cnConfirm(
+      context,
+      title: '此文件暂时无法在线读取',
+      message: '来源不支持分段读取。可以下载整册后在本机阅读。',
+      confirm: '加入下载队列',
+    );
+    if (!confirmed || !context.mounted || !isCurrent()) return false;
+    final candidates = availableDownloads();
+    final source = await chooseDownloadSource(context, queue, candidates);
+    if (!context.mounted || !isCurrent()) return false;
+    if (source == null && candidates.isNotEmpty) return false;
+    final results = <DownloadEnqueueResult>[];
+    String? failure;
+    try {
+      if (!availableDownloads().any((replica) => replica.id == source)) {
+        throw const OfflineException('sourceUnavailable');
+      }
+      results.add(queue.enqueue(document.id, sourceReplica: source));
+    } on OfflineException catch (error) {
+      failure = error.code;
+    }
+    showDownloadEnqueueSummary(context, queue, results, failure: failure);
+    return false;
+  }
+
   Future<void> _openEntry(
     LibraryEntry entry, {
     Annotation? targetAnnotation,
@@ -1926,8 +2024,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     bool fromStart = false,
   }) async {
     if (_shouldShowFileLocations(entry)) {
-      await _showFileLocations(entry);
-      return;
+      if (!await _showFileLocations(entry) || !mounted) return;
     }
     final navigation = ++_navigation;
     Future<bool> Function()? closeForSource;
@@ -1953,8 +2050,38 @@ class _LibraryScreenState extends State<LibraryScreen> {
       targetPageId: targetPageId,
       lookupOnly: lookupOnly,
       fromStart: fromStart,
-      onUnavailableFile: _showFileLocations,
+      onUnavailableFile: (entry) async {
+        await _showFileLocations(entry);
+      },
       onOpenFailure: (context, entry, error) async {
+        bool isCurrent() => mounted && navigation == _navigation;
+        if (error case SourceException(
+          kind: SourceErrorKind.rangeUnsupported,
+        )) {
+          return _offerDownloadAfterRangeFailure(
+            context,
+            entry.document,
+            isCurrent: isCurrent,
+          );
+        }
+        if (error
+            case SourceException(kind: SourceErrorKind.unauthorized) ||
+                AccountException(
+                  problem: AccountProblem.needsReauth ||
+                      AccountProblem.repairRequired,
+                )) {
+          final source = _reauthorizableSource(entry);
+          if (source != null) {
+            final confirmed = await cnConfirm(
+              context,
+              title: '网盘会话失效',
+              message: '更新「${source.name}」的授权后可继续阅读。',
+              confirm: '更新授权',
+            );
+            if (!confirmed || !context.mounted) return false;
+            return _renewSource(source.id, isCurrent: isCurrent);
+          }
+        }
         final catalog = _catalog;
         final sources = widget.sources;
         if (catalog is! SqliteLibraryCatalog || sources == null) return null;
@@ -1973,7 +2100,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               catalog: catalog,
               sources: sources,
               choices: choices,
-              isCurrent: () => mounted && navigation == _navigation,
+              isCurrent: isCurrent,
             );
           }
         }
@@ -1989,7 +2116,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           catalog: catalog,
           sources: sources,
           error: error,
-          isCurrent: () => mounted && navigation == _navigation,
+          isCurrent: isCurrent,
           indexedCandidates: replica == null
               ? null
               : runtime is QuarkStorageSource

@@ -231,6 +231,8 @@ class OfflineCoordinator {
       check();
       final digestResult = _DigestSink();
       final hash = sha256.startChunkedConversion(digestResult);
+      final checkpointClock = Stopwatch()..start();
+      var checkpointWritten = 0;
       await for (final chunk in chunks) {
         check();
         if (chunk.isEmpty) continue;
@@ -242,7 +244,17 @@ class OfflineCoordinator {
         );
         check();
         hash.add(chunk);
-        update(operation!.change(written: operation!.written + chunk.length));
+        final written = operation!.written + chunk.length;
+        operation = operation!.change(written: written);
+        // Recovery uses the durable phase and ownership, not a resume offset.
+        // Save the first bytes promptly and coalesce later progress updates.
+        if (checkpointWritten == 0 ||
+            written - checkpointWritten >= 1024 * 1024 ||
+            checkpointClock.elapsedMilliseconds >= 250) {
+          update(operation!);
+          checkpointWritten = written;
+          checkpointClock.reset();
+        }
       }
       if (operation!.written != operation!.size) {
         throw const OfflineException('invalidLength');
@@ -392,16 +404,22 @@ class OfflineCoordinator {
       } catch (_) {
         clean = false;
       }
-      final code = error is OfflineException
-          ? error.code
-          : error is SourceException
-          ? error.kind.name
-          : error is FileSystemException && error.osError?.errorCode == 28
-          ? 'diskFull'
-          : error is FileSystemException &&
-                [1, 13].contains(error.osError?.errorCode)
-          ? 'permissionDenied'
-          : 'ioOrValidation';
+      final code = switch (error) {
+        OfflineException(:final code) => code,
+        SourceException(:final kind) => kind.name,
+        AccountException(
+          problem: AccountProblem.needsReauth || AccountProblem.repairRequired,
+        ) =>
+          'authRequired',
+        AccountException(:final problem)
+            when problem == AccountProblem.offline ||
+                problem == AccountProblem.timeout =>
+          problem.name,
+        FileSystemException(osError: OSError(errorCode: 28)) => 'diskFull',
+        FileSystemException(osError: OSError(errorCode: 1 || 13)) =>
+          'permissionDenied',
+        _ => 'ioOrValidation',
+      };
       final ended = o.change(
         phase: !clean
             ? OfflinePhase.cleanupRequired

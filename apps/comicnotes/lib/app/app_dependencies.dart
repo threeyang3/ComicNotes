@@ -33,6 +33,7 @@ import 'dart:async';
 import 'account_controller.dart';
 import '../platform/personal_baidu_configuration.dart';
 import '../platform/keychain_credential_store.dart';
+import '../platform/openlist_web_authorization.dart';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
@@ -86,10 +87,22 @@ class AppDependencies {
   final LocalStorageService localStorage;
 }
 
-Future<AppDependencies> openAppDependencies() async {
-  final directory = quarkExperimentEnabled
-      ? await _quarkExperimentDirectory()
-      : await getApplicationSupportDirectory();
+Future<AppDependencies> openAppDependencies({
+  Directory? isolatedTestDirectory,
+}) async {
+  final cloudPreview = OpenListWebAuthorization.enabled;
+  if (cloudPreview && quarkExperimentEnabled) {
+    throw StateError('Choose one isolated preview.');
+  }
+  final directory =
+      isolatedTestDirectory ??
+      (quarkExperimentEnabled
+          ? await _quarkExperimentDirectory()
+          : cloudPreview && Platform.isMacOS
+          ? await _cloudPreviewDirectory()
+          : await getApplicationSupportDirectory());
+  final isolated =
+      cloudPreview || quarkExperimentEnabled || isolatedTestDirectory != null;
   final cacheActivities = {
     for (final kind in StorageCacheKind.values) kind: DiskCacheActivity(),
   };
@@ -100,7 +113,7 @@ Future<AppDependencies> openAppDependencies() async {
     applicationBundle: _applicationBundle(),
     activities: cacheActivities,
   );
-  if (!quarkExperimentEnabled) {
+  if (!isolated) {
     await LibraryBackup(directory.path).applyPendingRestore();
   }
   final database = sqlite3.open(p.join(directory.path, 'comicnotes.sqlite'));
@@ -112,7 +125,7 @@ Future<AppDependencies> openAppDependencies() async {
   PersonalBaiduConfiguration? personalConfiguration;
   AccountProblem? configurationProblem;
   try {
-    if (!quarkExperimentEnabled) {
+    if (!isolated && Platform.isMacOS) {
       personalConfiguration = await PersonalBaiduConfiguration.load();
     }
   } on AccountException catch (e) {
@@ -124,6 +137,8 @@ Future<AppDependencies> openAppDependencies() async {
     registry: sources,
     personalConfiguration: personalConfiguration,
     configurationProblem: configurationProblem,
+    webAuthorization: cloudPreview ? const OpenListWebAuthorization() : null,
+    allowDevelopmentAuthorization: !isolated && Platform.isMacOS,
   );
   final baiduImportUpload = BaiduImportUploadController(
     database: database,
@@ -135,7 +150,7 @@ Future<AppDependencies> openAppDependencies() async {
   );
   final readingProgressSync = ReadingProgressSyncController(
     catalog: catalog,
-    enabled: !quarkExperimentEnabled,
+    enabled: !isolated && Platform.isMacOS,
     onLibraryMerged: baiduImportUpload.reconcile,
   );
   final nutstoreSync = NutstoreSyncController(
@@ -173,6 +188,11 @@ Future<AppDependencies> openAppDependencies() async {
   accounts.addListener(nutstoreSync.schedule);
   await nutstoreSync.restore();
   final accountActivity = Listenable.merge([accounts, accounts.cloud]);
+  bool requiresReauthorization(SourceAccount row) =>
+      row.provider == '115' &&
+      row.enabled &&
+      row.lifecycle == SourceLifecycle.repairRequired &&
+      !sources.contains(row.id);
   final factory = LocalDocumentFactory(
     pdfCacheDirectory: cachePath(StorageCacheKind.remoteDocuments),
     remoteCacheActivity: cacheActivities[StorageCacheKind.remoteDocuments],
@@ -234,6 +254,9 @@ Future<AppDependencies> openAppDependencies() async {
     inspect: preparations.prepareForDownload,
     accountActivity: accountActivity,
     accountsRestoring: () => accounts.restoring,
+    sourceNeedsReauthorization: (id) => accounts.accounts.records.all().any(
+      (row) => row.id == id && requiresReauthorization(row),
+    ),
   )..recover();
   final discoveryStore = DiscoveryStore(
     database,
@@ -259,7 +282,7 @@ Future<AppDependencies> openAppDependencies() async {
     onRegistered: preparations.schedule,
     isReading: () => preparations.isReading,
   );
-  if (!quarkExperimentEnabled) {
+  if (!isolated) {
     catalog.onNewSeriesImported = (series) {
       unawaited(discovery.matchOnFirstImport(series));
     };
@@ -283,20 +306,37 @@ Future<AppDependencies> openAppDependencies() async {
             accounts.restoring
                 ? '正在恢复来源'
                 : accounts.rows.firstWhere((r) => r.id == row.id.value).status,
+            providerId: row.provider,
+            providerLabel: '百度网盘',
+            accountName: _savedCloudAccountName(row),
+            disconnected: row.lifecycle == SourceLifecycle.disconnected,
+            connectionNeedsAttention:
+                accounts.connectionProblemFor(row.id) != null,
           )
         else if (CloudSourceKind.of(row.provider) case final kind?
             when kind.available)
           BrowseSourceInfo(
             row.id,
-            row.displayName.trim().isEmpty ? kind.label : row.displayName,
+            row.displayName.trim().isEmpty
+                ? (kind == CloudSourceKind.quark ? '夸克网盘' : kind.label)
+                : row.displayName,
             kind.root,
             accounts.restoring ? '正在恢复来源' : accounts.cloud.rowStatus(row),
-            providerLabel: isLocalQuarkSource(row) ? '夸克网盘 · 本机来源' : kind.label,
+            providerId: row.provider,
+            providerLabel: kind == CloudSourceKind.quark ? '夸克网盘' : kind.label,
+            accountName: _savedCloudAccountName(row),
+            disconnected: row.lifecycle == SourceLifecycle.disconnected,
+            requiresReauthorization: requiresReauthorization(row),
+            connectionNeedsAttention:
+                accounts.connectionProblemFor(row.id) != null ||
+                (isLocalQuarkSource(row) &&
+                    row.quarkPinVerifier == quarkLegacyPinVerifier &&
+                    row.quarkLoginKey == null),
           ),
     ],
   );
   unawaited(accounts.restore());
-  if (!quarkExperimentEnabled) unawaited(bangumiAccount.restore());
+  if (!isolated) unawaited(bangumiAccount.restore());
   unawaited(readingProgressSync.restore());
   final seriesRelatedLinks = SeriesRelatedLinksStore(
     database,
@@ -390,6 +430,65 @@ Future<Directory> _quarkExperimentDirectory() async {
     throw StateError('Invalid Quark experiment workspace.');
   }
   return directory;
+}
+
+Future<Directory> _cloudPreviewDirectory() async {
+  final storage = await const MethodChannel(
+    'comicnotes/platform',
+  ).invokeMapMethod<String, String>('cloudAuthPreviewStorage');
+  const container =
+      '/Containers/com.example.comicnotes.cloud-auth-preview/Data';
+  if (storage?['acceptanceWorkspace'] case final workspace?) {
+    if (p.isAbsolute(workspace) &&
+        p.basename(workspace).startsWith('manjian-cloud.') &&
+        p.dirname(workspace).endsWith('$container/tmp') &&
+        await FileSystemEntity.type(workspace, followLinks: false) ==
+            FileSystemEntityType.directory &&
+        await Directory(workspace).resolveSymbolicLinks() == workspace) {
+      return Directory(workspace);
+    }
+  } else if (storage?['applicationSupport'] case final path?) {
+    if (p.isAbsolute(path) &&
+        path.endsWith('$container/Library/Application Support') &&
+        await Directory(path).resolveSymbolicLinks() == path) {
+      final library = Directory(p.join(path, 'ManjianCloudPreview'));
+      final type = await FileSystemEntity.type(
+        library.path,
+        followLinks: false,
+      );
+      if (type == FileSystemEntityType.notFound) return library.create();
+      if (type == FileSystemEntityType.directory) return library;
+    }
+  }
+  throw StateError('Invalid cloud authorization preview storage.');
+}
+
+const _cloudLabels = {
+  'baidu': '百度网盘',
+  '115': '115网盘',
+  'nutstore': '坚果云',
+  'onedrive': 'OneDrive',
+  'webdav': 'WebDAV',
+  'quark': '夸克网盘',
+};
+
+/// The username or display name already saved when the source was connected.
+String? _savedCloudAccountName(SourceAccount account) {
+  final id = account.accountId.trim();
+  if (account.provider == 'nutstore' || account.provider == 'webdav') {
+    return id.isEmpty ? null : id;
+  }
+  final label = _cloudLabels[account.provider];
+  final name = account.displayName.trim();
+  if (label == null ||
+      name.isEmpty ||
+      name == id ||
+      name == label ||
+      (account.provider == 'baidu' && name == '百度账号 $id') ||
+      (account.provider == 'quark' && name == '夸克网盘（实验性）')) {
+    return null;
+  }
+  return name;
 }
 
 Directory? _applicationBundle() {

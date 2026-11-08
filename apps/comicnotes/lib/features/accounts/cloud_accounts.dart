@@ -5,12 +5,14 @@ import 'dart:math';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'package:comicnotes_source_115/comicnotes_source_115.dart';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../platform/keychain_credential_store.dart';
+import '../../platform/openlist_web_authorization.dart';
 import 'quark_pin_verifier.dart';
 import 'quark_web_authorization.dart';
 
@@ -25,6 +27,7 @@ enum CloudSourceKind {
   nutstore('nutstore', '坚果云'),
   oneDrive('onedrive', 'OneDrive'),
   webDav('webdav', 'WebDAV'),
+  pan115('115', '115网盘'),
   quark('quark', '夸克网盘（实验性）');
 
   const CloudSourceKind(this.id, this.label);
@@ -37,6 +40,7 @@ enum CloudSourceKind {
 
   SourceLocator get root => switch (this) {
     oneDrive => OneDriveLocator.root,
+    pan115 => Pan115Locator.root,
     quark => QuarkLocator.root,
     _ => WebDavStorageSource.root,
   };
@@ -47,15 +51,21 @@ class CloudAccounts extends ChangeNotifier {
     this.accounts, {
     QuarkTransport Function()? quarkTransport,
     Future<String> Function(String nickname, String pin)? quarkLoginKey,
-  }) : _quarkTransport = quarkTransport,
+    OpenListWebAuthorization? webAuthorization,
+  }) : _webAuthorization = webAuthorization,
+       _quarkTransport = quarkTransport,
        _quarkLoginKey =
            quarkLoginKey ??
            ((nickname, pin) => _deviceQuarkLoginKey(accounts, nickname, pin));
 
   final SourceAccounts accounts;
+  final OpenListWebAuthorization? _webAuthorization;
+  bool get canAuthorize115 => _webAuthorization?.available == true;
   final QuarkTransport Function()? _quarkTransport;
   final Future<String> Function(String nickname, String pin) _quarkLoginKey;
   CancellationController? _operation;
+  ({OpenListAuthorizationResult result, SourceId? reconnect})? _pending115;
+  Timer? _pending115Expiry;
   bool _disconnecting = false;
   OneDriveDeviceChallenge? challenge;
   String? status;
@@ -69,6 +79,8 @@ class CloudAccounts extends ChangeNotifier {
   bool needsKeychainAccess(SourceAccount row) =>
       accounts.problems[row.id] == AccountProblem.locked ||
       accounts.problems[row.id] == AccountProblem.denied;
+
+  String get keychainRecoveryLabel => '允许读取本机登录信息';
 
   String rowStatus(SourceAccount row) {
     final problem = accounts.problems[row.id];
@@ -91,6 +103,10 @@ class CloudAccounts extends ChangeNotifier {
       SourceLifecycle.disconnecting => '已禁用，凭据清理待完成',
       SourceLifecycle.disconnected =>
         row.provider == CloudSourceKind.quark.id ? '未授权此设备' : '已断开',
+      SourceLifecycle.repairRequired
+          when row.provider == CloudSourceKind.pan115.id &&
+              accounts.registry.contains(row.id) =>
+        '已连接',
       SourceLifecycle.repairRequired =>
         row.provider == CloudSourceKind.quark.id ? '登录已失效，请重新连接' : '需要重新连接',
     };
@@ -100,9 +116,8 @@ class CloudAccounts extends ChangeNotifier {
     AccountProblem.configurationRequired => '请填写有效的应用 Client ID。',
     AccountProblem.needsReauth => '授权已失效，请重新连接。',
     AccountProblem.missing => '本机凭据不存在，请重新连接。',
-    AccountProblem.locked ||
-    AccountProblem.denied => '访问被拒绝。请检查网盘权限或 macOS 钥匙串授权。',
-    AccountProblem.writeFailed => '无法保存登录信息，请检查 macOS 钥匙串权限。',
+    AccountProblem.locked || AccountProblem.denied => '访问被拒绝。请检查网盘权限或本机钥匙串授权。',
+    AccountProblem.writeFailed => '无法保存登录信息，请检查本机钥匙串权限。',
     AccountProblem.deleteFailed => '连接已停用。清除凭据失败，请重试断开。',
     AccountProblem.corrupt => '本机凭据损坏，请重新连接。',
     AccountProblem.offline => '无法连接网盘，请检查网络。',
@@ -114,7 +129,9 @@ class CloudAccounts extends ChangeNotifier {
   };
 
   void clearStatus() {
-    if (!busy) status = null;
+    if (busy) return;
+    _discard115Verification();
+    status = null;
   }
 
   void _notify() {
@@ -132,6 +149,7 @@ class CloudAccounts extends ChangeNotifier {
     var connected = false;
     status = switch (kind) {
       CloudSourceKind.oneDrive => '正在请求 Microsoft 授权…',
+      CloudSourceKind.pan115 => '正在等待115网盘授权…',
       CloudSourceKind.quark => '正在连接夸克网盘…',
       _ => '正在验证网盘目录…',
     };
@@ -140,8 +158,39 @@ class CloudAccounts extends ChangeNotifier {
       await action(operation.token);
       connected = true;
       status = '已连接，可以浏览网盘目录。';
+    } on OpenListAuthorizationException catch (error) {
+      status = switch (error.stage) {
+        OpenListAuthorizationStage.start => '无法启动 115 授权，请稍后再试。',
+        OpenListAuthorizationStage.login => '115 官方登录页加载失败，请检查网络。',
+        OpenListAuthorizationStage.callback => '未能接收有效的 115 授权结果。',
+        OpenListAuthorizationStage.exchange => 'OpenList 未能交换 115 登录凭据，请稍后再试。',
+      };
     } on AccountException catch (error) {
-      status = _accountMessage(error.problem);
+      if (error case Pan115VerificationException(
+        problem: AccountProblem.protocol,
+        :final step,
+        :final detail,
+      )) {
+        final subject = switch (step) {
+          Pan115VerificationStep.identity => '账号信息',
+          Pan115VerificationStep.rootDirectory => '根目录',
+        };
+        status =
+            '已收到 115 授权，$subject验证失败（${detail ?? '返回结构不符合预期'}）。'
+            '${_pending115 == null ? '' : '可重试验证，无需重新登录。'}';
+      } else {
+        status = switch (error.problem) {
+          _ when kind == CloudSourceKind.pan115 && _pending115 != null =>
+            '115 网盘暂时无法验证。可重试验证，无需重新登录。',
+          AccountProblem.protocol when kind == CloudSourceKind.pan115 =>
+            '已收到 115 授权，但网盘账号或根目录验证失败。',
+          AccountProblem.unavailable when kind == CloudSourceKind.pan115 =>
+            '已收到 115 授权，网盘验证暂时不可用，请稍后再试。',
+          AccountProblem.denied when kind == CloudSourceKind.pan115 =>
+            '访问被拒绝，请检查 115 网盘权限或本机钥匙串授权。',
+          _ => _accountMessage(error.problem),
+        };
+      }
     } on SourceException catch (error) {
       final diagnostic = quarkAccountDiagnosticMessage(error);
       status = switch (error.kind) {
@@ -153,10 +202,11 @@ class CloudAccounts extends ChangeNotifier {
               ? '夸克网盘登录未生效或已失效，请重新连接。'
               : '验证失败，请检查登录信息。',
         SourceErrorKind.forbidden => '没有访问此目录的权限。',
-        SourceErrorKind.notFound =>
-          kind == CloudSourceKind.quark
-              ? '夸克网盘未返回可用的目录。'
-              : '找不到 WebDAV 目录，请检查服务器地址。',
+        SourceErrorKind.notFound => switch (kind) {
+          CloudSourceKind.pan115 => '115网盘未返回可用的目录。',
+          CloudSourceKind.quark => '夸克网盘未返回可用的目录。',
+          _ => '找不到 WebDAV 目录，请检查服务器地址。',
+        },
         SourceErrorKind.offline => '无法连接网盘，请检查网络和服务器地址。',
         SourceErrorKind.timeout => '连接超时，请重试。',
         SourceErrorKind.cancelled => '已取消。',
@@ -173,7 +223,9 @@ class CloudAccounts extends ChangeNotifier {
           ? '无法使用此登录会话，请重试网页登录或检查输入。'
           : '请输入完整的 HTTPS WebDAV 目录地址。';
     } catch (_) {
-      status = '连接未完成，请检查填写的信息后重试。';
+      status = kind == CloudSourceKind.pan115
+          ? '115授权未完成，请稍后重试。'
+          : '连接未完成，请检查填写的信息后重试。';
     } finally {
       final hadChallenge = challenge != null;
       challenge = null;
@@ -183,6 +235,105 @@ class CloudAccounts extends ChangeNotifier {
       _notify();
     }
     return connected && !operation.token.isCancelled;
+  }
+
+  Future<bool> connect115({SourceId? reconnect}) async {
+    final authorization = _webAuthorization;
+    if (authorization == null || !authorization.available) return false;
+    return _connect(CloudSourceKind.pan115, (token) async {
+      _discard115Verification();
+      final result = await authorization.authorize(
+        OpenListProvider.cloud115,
+        token,
+      );
+      token.throwIfCancelled();
+      _pending115 = (result: result, reconnect: reconnect);
+      const retryWindow = Duration(minutes: 5);
+      final lifetime = result.expiresAt?.difference(result.receivedAt);
+      _pending115Expiry = Timer(
+        lifetime != null && lifetime < retryWindow ? lifetime : retryWindow,
+        () {
+          _discard115Verification();
+          if (!busy) {
+            status = '这次 115 授权的验证已超时。';
+            _notify();
+          }
+        },
+      );
+      await _verify115(result, reconnect, token);
+    });
+  }
+
+  bool canRetry115Verification(SourceId? reconnect) {
+    final pending = _pending115;
+    return pending != null && pending.reconnect == reconnect;
+  }
+
+  Future<bool> retry115Verification({SourceId? reconnect}) async {
+    if (busy || _disposed) return false;
+    final pending = _pending115;
+    if (pending == null || pending.reconnect != reconnect) {
+      status = '这次 115 授权的验证已超时。';
+      _notify();
+      return false;
+    }
+    return _connect(
+      CloudSourceKind.pan115,
+      (token) => _verify115(pending.result, reconnect, token),
+    );
+  }
+
+  Future<void> _verify115(
+    OpenListAuthorizationResult result,
+    SourceId? reconnect,
+    CancellationToken token,
+  ) async {
+    status = '已收到 115 授权，正在验证网盘账号和根目录…';
+    _notify();
+    final api = Pan115Api();
+    var canRetry = false;
+    try {
+      final identity = await api.verifyAccessToken(
+        result.accessToken,
+        cancellation: token,
+      );
+      _discard115Verification();
+      await accounts.connect(
+        provider: CloudSourceKind.pan115.id,
+        name: identity.displayName,
+        bundle: CredentialBundle(
+          accessToken: result.accessToken,
+          refreshToken: result.refreshToken,
+          receivedAt: result.receivedAt,
+          expiresAt: result.expiresAt,
+          scope: '',
+          accountId: identity.accountId,
+          authProfileId: pan115OpenListAuthProfileId,
+          revision: 1,
+        ),
+        operation: token,
+        reconnect: reconnect,
+      );
+    } on AccountException catch (error) {
+      canRetry =
+          error is Pan115VerificationException &&
+          const {
+            AccountProblem.offline,
+            AccountProblem.timeout,
+            AccountProblem.unavailable,
+            AccountProblem.protocol,
+          }.contains(error.problem);
+      rethrow;
+    } finally {
+      if (!canRetry || token.isCancelled) _discard115Verification();
+      api.close();
+    }
+  }
+
+  void _discard115Verification() {
+    _pending115 = null;
+    _pending115Expiry?.cancel();
+    _pending115Expiry = null;
   }
 
   Future<bool> connectWebDav({
@@ -519,6 +670,7 @@ class CloudAccounts extends ChangeNotifier {
   }
 
   void cancel() {
+    _discard115Verification();
     _operation?.cancel();
   }
 
@@ -565,10 +717,40 @@ class CloudAccounts extends ChangeNotifier {
     CredentialBundle bundle,
     SourceSession session,
     Future<void> Function(CredentialBundle) save,
-    Future<void> Function() markRepair,
-  ) {
+    Future<void> Function() markRepair, {
+    void Function()? onRepairRequired,
+  }) {
     final kind = CloudSourceKind.of(record.provider);
     if (kind == null) throw const AccountException(AccountProblem.corrupt);
+    Future<void> requireRepair() async {
+      await markRepair();
+      onRepairRequired?.call();
+    }
+
+    if (kind == CloudSourceKind.pan115) {
+      if (record.authProfileId != pan115OpenListAuthProfileId) {
+        throw const AccountException(AccountProblem.configurationRequired);
+      }
+      final api = Pan115Api();
+      final credentials = Pan115Credentials(
+        initial: bundle,
+        api: api,
+        session: session,
+        persist: save,
+        markRepair: markRepair,
+        onRepairRequired: onRepairRequired,
+      );
+      return AccountRuntime(
+        Pan115StorageSource(
+          id: record.id,
+          displayName: record.displayName,
+          api: api,
+          credentials: credentials,
+          session: session,
+        ),
+        api.close,
+      );
+    }
     if (kind == CloudSourceKind.quark) {
       final local = isLocalQuarkSource(record);
       if (!quarkExperimentEnabled ||
@@ -601,7 +783,7 @@ class CloudAccounts extends ChangeNotifier {
         onOriginalLinkComparison: (event) =>
             debugPrint('Quark link comparison $event'),
         onUnauthorized: () async {
-          if (session.active) await markRepair();
+          if (session.active) await requireRepair();
         },
         onFileFailure: (failure) => debugPrint(
           'Quark file stage=${failure.stage.name} kind=${failure.kind.name} '
@@ -630,7 +812,7 @@ class CloudAccounts extends ChangeNotifier {
         bundle,
         session,
         save,
-        markRepair,
+        requireRepair,
       );
       final source = OneDriveStorageSource(
         id: record.id,
@@ -699,9 +881,10 @@ class _OneDriveCredentials {
     }
     if (_inFlight == null &&
         !forceRefresh &&
-        _bundle.expiresAt.isAfter(
-          DateTime.now().add(const Duration(minutes: 1)),
-        )) {
+        _bundle.expiresAt?.isAfter(
+              DateTime.now().add(const Duration(minutes: 1)),
+            ) ==
+            true) {
       return _bundle.accessToken;
     }
     final refresh = _inFlight ??= _refresh().whenComplete(() {

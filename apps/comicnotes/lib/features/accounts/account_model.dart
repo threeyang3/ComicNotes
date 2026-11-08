@@ -31,6 +31,10 @@ abstract class AccountModel extends ChangeNotifier {
   bool get needsRecovery => true;
   String get recoveryLabel => '重试恢复 / 保存';
   bool get canAuthorize;
+  bool get canQuickAuthorize => false;
+  bool get canUsePersonalAuthorization => false;
+  bool canReconnect(String sourceId) => canAuthorize;
+  bool canUpgradeAuthorization(String sourceId) => false;
   bool get busy;
   bool get authorizing => busy;
   String get mode;
@@ -41,6 +45,9 @@ abstract class AccountModel extends ChangeNotifier {
   String get qrStatus => '正在加载二维码…';
   Future<void> refreshProfiles() async {}
   Future<void> connect({String? sourceId});
+  Future<void> connectPersonal() => connect();
+  Future<void> upgradeAuthorization(String sourceId) =>
+      connect(sourceId: sourceId);
   void cancel();
   Future<void> disconnect(String sourceId);
   Future<void> retry();

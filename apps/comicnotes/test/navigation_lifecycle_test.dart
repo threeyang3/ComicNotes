@@ -65,7 +65,7 @@ SourcesController controller(
 Future<void> startAdd(WidgetTester tester) async {
   await tester.tap(find.text('网盘来源'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Synthetic · 可浏览'));
+  await tester.tap(find.widgetWithText(TextButton, 'Synthetic'));
   await tester.pumpAndSettle();
   await tester.tap(find.text('Folder'));
   await tester.pumpAndSettle();

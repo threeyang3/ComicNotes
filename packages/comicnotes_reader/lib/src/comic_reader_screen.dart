@@ -2627,7 +2627,10 @@ F  沉浸阅读    Esc  恢复工具栏
         SourceErrorKind.timeout => '页面加载超时，请重新打开漫画重试。',
         SourceErrorKind.unauthorized => '来源需要重新授权，请检查来源账户。',
         SourceErrorKind.forbidden => '无法访问该文件，书库数据已保留。',
+        SourceErrorKind.originalUnavailable => '当前来源限制访问此文件的原件。',
         SourceErrorKind.notFound => '该文件已不可用，书库数据已保留。',
+        SourceErrorKind.integrity => '文件内容已改变或校验失败，原阅读记录仍保留。',
+        SourceErrorKind.rangeUnsupported => '此文件暂时无法在线读取。可从书库尝试下载整本后阅读。',
         _ => '来源不可用，请检查来源账户后重试。',
       };
     }

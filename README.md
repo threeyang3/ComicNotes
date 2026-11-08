@@ -217,11 +217,12 @@ flutter build macos --debug
 | `packages/comicnotes_design` | 设计样式、通用控件与原生桥接 |
 | `packages/comicnotes_sources` | 通用来源接口、本地、WebDAV 与 OneDrive 适配 |
 | `packages/comicnotes_source_baidu` | 百度网盘来源适配 |
+| `packages/comicnotes_source_115` | 115 开放平台只读来源适配 |
 
 ## 当前限制
 
-- **115 网盘仅提供接入准备与申请入口**，尚不支持登录、浏览、导入、阅读或下载。
-- 百度授权目前面向已配置的个人测试环境，公开分发授权及真实令牌轮换仍需专门验收。下载队列一次处理一项，中断后可能从头下载。
+- 百度和 115 快捷授权可在 [Mac 隔离试用版](docs/validation/mac-cloud-auth.md) 使用。两者均已在本机验证授权、阅读、下载和重启恢复。常规 Mac 构建保留已有的百度个人配置入口。
+- 下载队列一次处理一项，中断后可能从头下载。
 - 坚果云、OneDrive 和通用 WebDAV 尚待真实账号联调，iCloud 书库与进度尚待两台 Mac 联调。WebDAV 远程阅读和应用内下载要求服务器支持 HTTP Range。
 - 统一搜索限书库元数据与笔记文字；尚未支持漫画页面全文／OCR 检索、未登记的在线来源搜索、文字书重排、Obsidian 自动发布及双向同步。
 - 笔记合集、独立 Work 身份与跨系统映射、发布条目更新与冲突合并、通用 Markdown 导入、内容版本历史、OCR 和 AI 辅助仍为后续规划；来源标题快照不会将重导入的文件自动认定为旧笔记的原作。

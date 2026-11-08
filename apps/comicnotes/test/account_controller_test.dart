@@ -46,6 +46,23 @@ class Credentials implements CredentialStore {
   }
 }
 
+Future<SourceAccount> _connectFixture115(AccountController controller) =>
+    controller.accounts.connect(
+      provider: CloudSourceKind.pan115.id,
+      name: '115 fixture',
+      bundle: CredentialBundle(
+        accessToken: 'fixture-115-access',
+        refreshToken: 'fixture-115-refresh',
+        receivedAt: DateTime.utc(2026, 1, 1),
+        expiresAt: null,
+        scope: '',
+        accountId: '200',
+        authProfileId: 'openlist:115cloud_go',
+        revision: 1,
+      ),
+      operation: CancellationController().token,
+    );
+
 class Exchange implements BaiduTokenExchange {
   @override
   bool get configured => true;
@@ -946,6 +963,54 @@ void main() {
       expect(records.all().single.displayName, '更新的昵称');
     },
   );
+  test('Baidu Keychain retry preserves an in-flight 115 renewal', () async {
+    final records = Records(), credentials = Credentials();
+    final registry = SourceRegistry();
+    final exchange = Exchange();
+    final controller = AccountController(
+      records: records,
+      credentials: credentials,
+      registry: registry,
+      exchange: exchange,
+      debug: true,
+    );
+    addTearDown(controller.dispose);
+    await controller.connect();
+    final baidu = records.all().single;
+    credentials.error = AccountProblem.denied;
+    await controller.restore();
+    expect(registry.contains(baidu.id), isFalse);
+    expect(controller.needsRecovery, isTrue);
+    expect(controller.recoveryLabel, '允许读取本机登录信息');
+    expect(controller.status, isNot(contains('恢复完成')));
+
+    final pan115 = await _connectFixture115(controller);
+    addTearDown(() => controller.accounts.disconnect(pan115.id));
+    final runtime = registry.require(pan115.id) as SessionBoundSource;
+    // A live 115 session can hold this durable marker until rotation commits.
+    records.save(pan115.change(lifecycle: SourceLifecycle.repairRequired));
+    const channel = MethodChannel('comicnotes/platform');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'closeAuthorization') return null;
+      expect(call.method, 'authorizeAccountCredentials');
+      expect(call.arguments['keys'], [baidu.credentialRef]);
+      credentials.error = null;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await controller.retry();
+    expect(registry.contains(baidu.id), isTrue);
+    expect(runtime.session.active, isTrue);
+    expect(registry.require(pan115.id), same(runtime));
+    expect(records.rows[pan115.id]?.lifecycle, SourceLifecycle.repairRequired);
+    expect(controller.accounts.problems[pan115.id], isNull);
+    expect(exchange.begins, 1);
+    expect(controller.needsRecovery, isFalse);
+    expect(controller.status, contains('已连接'));
+  });
+
   test(
     'explicit retry restores an account after Keychain access consent',
     () async {

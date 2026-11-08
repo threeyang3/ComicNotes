@@ -92,10 +92,15 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   private var noteEditor: ManjianNoteEditor?
   private var settingsWindow: ManjianSettingsWindow?
   private var readerWindowChannel: FlutterMethodChannel?
+  private var openListAuthorization: OpenListAuthorizationWindow?
   private var readerSharePicker: NSSharingServicePicker?
   private var fullscreenTransitionTarget: Bool?
   private var pendingReaderFullscreen: Bool?
   override func awakeFromNib() {
+    if ComicNotesKeychain.usesCloudAuthPreviewBundle,
+      ProcessInfo.processInfo.environment["MANJIAN_CLOUD_AUTH_CLEANUP_ONLY"] == "1" {
+      exit(ComicNotesKeychain.clearCloudAuthPreviewRun() == 0 ? 0 : 1)
+    }
     #if DEBUG
     if quarkExperimentEnabled,
       ProcessInfo.processInfo.environment["MANJIAN_QUARK_CLEANUP_ONLY"] == "1" {
@@ -216,8 +221,10 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
         }
         let items = args["items"] as? [[String: Any]] ?? []
         let navigator = items.first.flatMap { $0["type"] as? String == "navigator" ? $0 : nil }
+        let providerTabs = items.first { $0["type"] as? String == "providerTabs" }
         let panel = ManjianLivePanel(
-          title: args["title"] as? String ?? "", channel: panelChannel, navigator: navigator)
+          title: args["title"] as? String ?? "", channel: panelChannel,
+          navigator: navigator, providerTabs: providerTabs)
         self.livePanel = panel
         if navigator == nil { panel.render(items) }
         self.beginSheet(panel.window) { [weak self] _ in
@@ -279,6 +286,36 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
 
     let channel = FlutterMethodChannel(name: "comicnotes/platform",
       binaryMessenger: flutterViewController.engine.binaryMessenger)
+    let webAuthorization = FlutterMethodChannel(name: "comicnotes/web-authorization",
+      binaryMessenger: flutterViewController.engine.binaryMessenger)
+    webAuthorization.setMethodCallHandler { [weak self] call, result in
+      guard let self, let args = call.arguments as? [String: String],
+        let sessionId = args["sessionId"], UUID(uuidString: sessionId) != nil else {
+        result(FlutterError(code: "protocol", message: nil, details: nil)); return
+      }
+      switch call.method {
+      case "start":
+        guard self.openListAuthorization == nil else {
+          result(FlutterError(code: "unavailable", message: nil, details: nil)); return
+        }
+        guard let provider = args["provider"], let flow = OpenListWebFlow(provider: provider) else {
+          result(FlutterError(code: "protocol", message: nil, details: nil)); return
+        }
+        let authorization = OpenListAuthorizationWindow(sessionId: sessionId, flow: flow) { [weak self] response in
+          self?.openListAuthorization = nil
+          result(response)
+        }
+        self.openListAuthorization = authorization
+        authorization.show()
+      case "cancel":
+        if self.openListAuthorization?.sessionId == sessionId {
+          self.openListAuthorization?.cancel()
+        }
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
     #if DEBUG
     let quarkAuthorizationChannel = FlutterMethodChannel(name: "comicnotes/quark-authorization",
       binaryMessenger: flutterViewController.engine.binaryMessenger)
@@ -288,6 +325,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       guard let self else { result(FlutterError(code: "unavailable", message: "Window unavailable", details: nil)); return }
       if call.method == "usesCompactWindowToolbar" {
         result(self.styleMask.contains(.fullSizeContentView)); return
+      }
+      if call.method == "cloudAuthPreviewStorage" {
+        result(ComicNotesKeychain.cloudAuthPreviewStorage); return
       }
       if call.method == "showLibraryWindow" {
         self.showLibrary()
@@ -1435,8 +1475,10 @@ private final class ManjianLivePanel: NSObject {
   private let scroll = NSScrollView()
   private let channel: FlutterMethodChannel
   private let done = NSButton()
+  private var providerTabs: NSSegmentedControl?
+  private var providerValues: [String] = []
   var resultValue: String?
-  private var hasSized = false
+  private var fittedHeight: CGFloat?
   private var sizedProvider: String?
   private var sizedForDraft = false
   private var fields = [String: NSTextField]()
@@ -1444,7 +1486,8 @@ private final class ManjianLivePanel: NSObject {
   private let horizontalInset: CGFloat = 24
   private let documentBottomInset: CGFloat = 12
 
-  init(title: String, channel: FlutterMethodChannel, navigator: [String: Any]?) {
+  init(title: String, channel: FlutterMethodChannel, navigator: [String: Any]?,
+       providerTabs: [String: Any]?) {
     self.channel = channel
     super.init()
     window.title = title
@@ -1481,6 +1524,36 @@ private final class ManjianLivePanel: NSObject {
     }
     content.translatesAutoresizingMaskIntoConstraints = false
     root.addSubview(content)
+    let contentTop: NSLayoutConstraint
+    if let providerTabs,
+       let options = providerTabs["options"] as? [[String: String]], !options.isEmpty {
+      let tabs = NSSegmentedControl(labels: options.map { $0["label"] ?? "" },
+                                    trackingMode: .selectOne, target: self,
+                                    action: #selector(providerAction(_:)))
+      tabs.identifier = NSUserInterfaceItemIdentifier(providerTabs["id"] as? String ?? "")
+      tabs.setAccessibilityLabel(providerTabs["label"] as? String)
+      tabs.segmentStyle = .rounded
+      tabs.controlSize = .large
+      providerValues = options.map { $0["value"] ?? "" }
+      for (index, provider) in providerValues.enumerated() {
+        tabs.setImage(ManjianCloudProviderMark.image(for: provider, size: 18), forSegment: index)
+        tabs.setImageScaling(.scaleNone, forSegment: index)
+      }
+      tabs.translatesAutoresizingMaskIntoConstraints = false
+      root.addSubview(tabs)
+      NSLayoutConstraint.activate([
+        tabs.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: horizontalInset),
+        tabs.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -horizontalInset),
+        tabs.topAnchor.constraint(equalTo: root.topAnchor, constant: 18),
+      ])
+      self.providerTabs = tabs
+      contentTop = content.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 16)
+      let minimumWidth = max(420, ceil(tabs.fittingSize.width) + 2 * horizontalInset)
+      window.minSize = NSSize(width: minimumWidth, height: 260)
+      window.setContentSize(NSSize(width: max(568, minimumWidth), height: 560))
+    } else {
+      contentTop = content.topAnchor.constraint(equalTo: root.topAnchor, constant: 20)
+    }
     if let readerNavigator = content as? ManjianReaderNavigator {
       window.initialFirstResponder = readerNavigator.initialFocus
     }
@@ -1492,7 +1565,7 @@ private final class ManjianLivePanel: NSObject {
     done.translatesAutoresizingMaskIntoConstraints = false
     root.addSubview(done)
     NSLayoutConstraint.activate([
-      content.topAnchor.constraint(equalTo: root.topAnchor, constant: 20),
+      contentTop,
       content.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: horizontalInset),
       content.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -horizontalInset),
       content.bottomAnchor.constraint(equalTo: done.topAnchor, constant: -18),
@@ -1514,24 +1587,35 @@ private final class ManjianLivePanel: NSObject {
       let id = item["id"] as? String ?? ""
       let enabled = item["enabled"] as? Bool ?? true
       let view: NSView
-      if kind == "account" {
+      if kind == "providerTabs" {
+        providerTabs?.selectedSegment = providerValues.firstIndex(of: item["value"] as? String ?? "") ?? 0
+        providerTabs?.isEnabled = enabled
+        continue
+      } else if kind == "account" {
         let card = NSStackView()
-        card.orientation = .horizontal
-        card.alignment = .centerY
-        card.distribution = .fill
-        card.spacing = 16
-        card.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        card.orientation = .vertical
+        card.alignment = .leading
+        card.spacing = 8
+        card.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         card.translatesAutoresizingMaskIntoConstraints = false
+        let identity = NSStackView()
+        identity.orientation = .horizontal
+        identity.alignment = .centerY
+        identity.distribution = .fill
+        identity.spacing = 12
         let avatar = NSImageView()
-        let symbol = item["symbol"] as? String ?? "person.crop.circle.fill"
-        avatar.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        avatar.contentTintColor = .secondaryLabelColor
-        avatar.imageScaling = .scaleProportionallyUpOrDown
+        if let provider = item["provider"] as? String {
+          avatar.image = ManjianCloudProviderMark.image(for: provider, size: 32)
+        } else {
+          avatar.image = NSImage(systemSymbolName: "person.crop.circle.fill", accessibilityDescription: nil)
+          avatar.contentTintColor = .secondaryLabelColor
+        }
+        avatar.imageScaling = .scaleProportionallyDown
         avatar.wantsLayer = true
-        avatar.layer?.cornerRadius = 24
+        avatar.layer?.cornerRadius = 18
         avatar.layer?.masksToBounds = true
-        avatar.widthAnchor.constraint(equalToConstant: 48).isActive = true
-        avatar.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        avatar.widthAnchor.constraint(equalToConstant: 36).isActive = true
+        avatar.heightAnchor.constraint(equalToConstant: 36).isActive = true
         if let raw = item["avatar"] as? String, let url = URL(string: raw), url.scheme == "https" {
           URLSession.shared.dataTask(with: url) { [weak avatar] data, _, _ in
             guard let data, data.count < 4_000_000, let image = NSImage(data: data) else { return }
@@ -1541,9 +1625,9 @@ private final class ManjianLivePanel: NSObject {
         let details = NSStackView()
         details.orientation = .vertical
         details.alignment = .leading
-        details.spacing = 5
+        details.spacing = 3
         let name = NSTextField(wrappingLabelWithString: title)
-        name.font = .systemFont(ofSize: 18, weight: .semibold)
+        name.font = .systemFont(ofSize: 14, weight: .semibold)
         name.textColor = .labelColor
         name.isSelectable = true
         details.addArrangedSubview(name)
@@ -1554,8 +1638,20 @@ private final class ManjianLivePanel: NSObject {
           label.isSelectable = true
           details.addArrangedSubview(label)
         }
-        card.addArrangedSubview(avatar)
-        card.addArrangedSubview(details)
+        identity.addArrangedSubview(avatar)
+        identity.addArrangedSubview(details)
+        card.addArrangedSubview(identity)
+        identity.widthAnchor.constraint(equalTo: card.widthAnchor, constant: -24).isActive = true
+        if let buttons = item["buttons"] as? [[String: Any]], !buttons.isEmpty {
+          let controls = makeButtonRow(buttons, extraInset: 24)
+          if buttons.count <= 2 {
+            controls.setContentCompressionResistancePriority(.required, for: .horizontal)
+            identity.addArrangedSubview(NSView())
+            identity.addArrangedSubview(controls)
+          } else {
+            card.addArrangedSubview(controls)
+          }
+        }
         // Keep semantic NSColors on the drawing view so the sheet's
         // appearance resolves them even when the app's appearance differs.
         let surface = NSBox()
@@ -1664,14 +1760,24 @@ private final class ManjianLivePanel: NSObject {
     window.contentView?.layoutSubtreeIfNeeded()
     let provider = items.first(where: { $0["id"] as? String == "provider" })?["value"] as? String
     let hasDraft = nextDraftKey != nil
-    if !hasSized || provider != sizedProvider || hasDraft != sizedForDraft {
-      hasSized = true
+    let needsFit = fittedHeight == nil || provider != sizedProvider || hasDraft != sizedForDraft
+    let contentSize = window.contentView?.bounds.size ?? NSSize(width: 500, height: 0)
+    // Status text can push the draft buttons below the viewport. Grow a panel
+    // that is still at its fitted height without undoing a manual resize.
+    let canGrowDraft = hasDraft && fittedHeight.map { abs($0 - contentSize.height) < 1 } == true
+    if needsFit {
       sizedProvider = provider
       sizedForDraft = hasDraft
       offset = .zero
-      let width = window.contentView?.bounds.width ?? 500
-      window.setContentSize(NSSize(width: width, height: min(620, max(260, document.fittingSize.height + 80))))
-      window.contentView?.layoutSubtreeIfNeeded()
+    }
+    if needsFit || canGrowDraft {
+      let chrome = providerTabs.map { $0.fittingSize.height + 94 } ?? 80
+      let height = min(620, max(260, ceil(document.fittingSize.height + chrome)))
+      if needsFit || height > contentSize.height {
+        window.setContentSize(NSSize(width: contentSize.width, height: height))
+        window.contentView?.layoutSubtreeIfNeeded()
+        fittedHeight = window.contentView?.bounds.height ?? height
+      }
     }
     let clip = scroll.contentView
     let restored = clip.constrainBoundsRect(NSRect(origin: offset, size: clip.bounds.size))
@@ -1685,18 +1791,22 @@ private final class ManjianLivePanel: NSObject {
     button.identifier = NSUserInterfaceItemIdentifier(item["id"] as? String ?? "")
     button.isEnabled = item["enabled"] as? Bool ?? true
     button.tag = item["submitFields"] as? Bool == true ? 1 : 0
+    if let symbol = item["symbol"] as? String {
+      button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+      button.imagePosition = .imageLeading
+    }
     if #available(macOS 11.0, *), item["destructive"] as? Bool == true { button.hasDestructiveAction = true }
     return button
   }
 
-  private func makeButtonRow(_ items: [[String: Any]]) -> NSStackView {
+  private func makeButtonRow(_ items: [[String: Any]], extraInset: CGFloat = 0) -> NSStackView {
     let group = NSStackView()
     group.orientation = .vertical
     group.alignment = .leading
     group.spacing = 8
 
     // Keep rows valid at the sheet's minimum width, even with legacy scroll bars.
-    let availableWidth = window.minSize.width - 2 * horizontalInset -
+    let availableWidth = window.minSize.width - 2 * horizontalInset - extraInset -
       NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
     let gap: CGFloat = 8
     var row: NSStackView?
@@ -1738,6 +1848,10 @@ private final class ManjianLivePanel: NSObject {
     send(button.identifier?.rawValue, values)
   }
   @objc private func toggleAction(_ button: NSButton) { send(button.identifier?.rawValue, button.state == .on) }
+  @objc private func providerAction(_ tabs: NSSegmentedControl) {
+    guard providerValues.indices.contains(tabs.selectedSegment) else { return }
+    send(tabs.identifier?.rawValue, providerValues[tabs.selectedSegment])
+  }
   @objc private func choiceAction(_ popup: NSPopUpButton) { send(popup.identifier?.rawValue, popup.selectedItem?.representedObject ?? "") }
   @objc private func sliderAction(_ slider: NSSlider) { send(slider.identifier?.rawValue, slider.doubleValue) }
 }

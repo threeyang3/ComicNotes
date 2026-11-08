@@ -207,6 +207,14 @@ class _ComicNotesAppState extends State<ComicNotesApp>
                   widget.accounts!,
                   cloud: widget.cloudAccounts,
                 ),
+          onReconnectSource: widget.accounts == null
+              ? null
+              : (sourceId) => showAccountPanel(
+                  context,
+                  widget.accounts!,
+                  cloud: widget.cloudAccounts,
+                  reconnectSource: sourceId,
+                ),
           catalog: widget.catalog,
           annotationStore: widget.annotationStore,
           documentsDirectory: widget.documentsDirectory,

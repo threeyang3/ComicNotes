@@ -48,6 +48,11 @@ abstract interface class BaiduUploadHttpTransport {
 
 typedef _UploadBody = ({String contentType, List<List<int>> body, bool slice});
 
+enum _RequestFailure { notSent }
+
+bool baiduRequestWasNotSent(SourceException error) =>
+    error.cause == _RequestFailure.notSent;
+
 /// Owns only clients it creates. Dispose at adapter lifetime, never per document.
 final class HttpBaiduHttpTransport
     implements BaiduHttpTransport, BaiduUploadHttpTransport {
@@ -158,6 +163,7 @@ final class HttpBaiduHttpTransport
         ),
       ),
     );
+    var dispatched = false;
     try {
       var current = uri;
       for (var redirect = 0; ; redirect++) {
@@ -189,10 +195,14 @@ final class HttpBaiduHttpTransport
             0,
             (length, bytes) => length + bytes.length,
           );
+          dispatched = true;
           for (final bytes in upload.body) {
             request.add(bytes);
           }
         }
+        // Dart sends a GET when closing the request. Keep the flag set across
+        // redirects because a previous request may have reached a server.
+        dispatched = true;
         final response = await operation.wait(
           request.close().then((response) {
             if (operation.ended) _discard(response);
@@ -258,7 +268,18 @@ final class HttpBaiduHttpTransport
         );
       }
     } catch (error) {
-      throw BaiduErrorMapper.fromException(error, 'HTTP request');
+      final failure = BaiduErrorMapper.fromException(error, 'HTTP request');
+      if (!dispatched &&
+          (failure.kind == SourceErrorKind.offline ||
+              failure.kind == SourceErrorKind.timeout)) {
+        throw SourceException(
+          kind: failure.kind,
+          message: failure.message,
+          retryable: failure.retryable,
+          cause: _RequestFailure.notSent,
+        );
+      }
+      throw failure;
     } finally {
       timer.cancel();
       remove?.call();

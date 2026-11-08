@@ -29,7 +29,7 @@ class RefreshingBaiduCredentialProvider
     this.safetyWindow = const Duration(minutes: 2),
   }) : _current = initial,
        clock = clock ?? DateTime.now;
-  final BaiduTokenExchange exchange;
+  final BaiduTokenRefresh exchange;
   final SourceSession session;
   final Future<void> Function(CredentialBundle) save;
   final Future<void> Function() markRepair;
@@ -51,21 +51,27 @@ class RefreshingBaiduCredentialProvider
     cancellation?.throwIfCancelled();
     if (_uncertain)
       throw AccountException(problem ?? AccountProblem.repairRequired);
-    final ttl = _current.expiresAt.difference(_current.receivedAt);
+    if (_pendingSave != null ||
+        _rejected == _current.revision ||
+        _approachingExpiry()) {
+      await _shared(cancellation);
+    }
+    session.check();
+    cancellation?.throwIfCancelled();
+    return CredentialLease(_current.accessToken, _current.revision);
+  }
+
+  bool _approachingExpiry() {
+    final expiry = _current.expiresAt;
+    if (expiry == null) return false;
+    final ttl = expiry.difference(_current.receivedAt);
     final window = Duration(
       microseconds: safetyWindow.inMicroseconds.clamp(
         0,
         ttl.inMicroseconds ~/ 4,
       ),
     );
-    if (_pendingSave != null ||
-        _rejected == _current.revision ||
-        !clock().isBefore(_current.expiresAt.subtract(window))) {
-      await _shared(cancellation);
-    }
-    session.check();
-    cancellation?.throwIfCancelled();
-    return CredentialLease(_current.accessToken, _current.revision);
+    return !clock().isBefore(expiry.subtract(window));
   }
 
   Future<void> _shared(CancellationToken? cancellation) async {
@@ -105,19 +111,32 @@ class RefreshingBaiduCredentialProvider
           _current.authProfileId,
           _current.revision + 1,
         );
-      } on AccountException catch (e) {
-        problem = e.problem;
-        if (e.problem == AccountProblem.configurationRequired) {
-          // Explicit invalid_client means no rotation; preserve original bundle.
-          await save(_current);
-        } else {
-          _uncertain = true; // At most one attempt after an ambiguous exchange.
+      } catch (error) {
+        session.check();
+        if (error is AccountException &&
+            (error is BaiduRequestNotSent ||
+                error.problem == AccountProblem.configurationRequired)) {
+          problem = error.problem;
+          // The request never reached Baidu, or Baidu explicitly rejected the
+          // application configuration. Clear the repair intent with the old pair.
+          try {
+            await save(_current);
+          } on AccountException catch (writeError) {
+            problem = writeError.problem;
+            rethrow;
+          }
+          rethrow;
         }
-        rethrow;
-      } catch (_) {
+        // The old refresh token may have been consumed. Expose the required
+        // recovery to the caller as soon as the runtime stops accepting it.
         _uncertain = true;
-        problem = AccountProblem.repairRequired;
-        rethrow;
+        final renewalProblem =
+            error is AccountException &&
+                error.problem == AccountProblem.needsReauth
+            ? AccountProblem.needsReauth
+            : AccountProblem.repairRequired;
+        problem = renewalProblem;
+        throw AccountException(renewalProblem);
       }
     }
     session.check();

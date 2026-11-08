@@ -15,11 +15,10 @@ bool supportsQueuedDownload(DocumentFormat format) => switch (format) {
 
 String downloadQueueReason(String? reason) => switch (reason) {
   'chooseSource' => '请选择下载来源',
-  'sourceUnavailable' ||
-  'unauthorized' ||
-  'forbidden' ||
-  'sourceRevoked' ||
-  'authRequired' => '所选来源不可用，请检查来源账号',
+  'sourceUnavailable' || 'sourceRevoked' => '所选来源不可用，请检查来源账号',
+  'unauthorized' || 'authRequired' => '所选来源需要重新授权',
+  'forbidden' => '当前文件无访问权限',
+  'originalUnavailable' => '当前来源限制访问此文件的原件',
   'sourceRestoring' => '等待来源账号恢复',
   'missingDocument' => '书库已没有此文件',
   'notFound' => '所选来源找不到此文件',
@@ -34,6 +33,7 @@ String downloadQueueReason(String? reason) => switch (reason) {
   'cleanupRequired' || 'deleting' => '下载文件待清理，请重启后重试',
   'quarantined' => '下载文件待核实，请在卷册详情处理',
   'versionChanged' || 'pageMapMismatch' => '文件版本或页面映射已改变',
+  'integrity' => '文件内容已改变或校验失败，原阅读记录仍保留',
   'invalidRead' || 'invalidLength' => '来源返回的文件长度不正确',
   'queueStorage' => '队列保存失败，请检查本机资料库后继续',
   _ => '读取、写入或校验未完成，请重试',

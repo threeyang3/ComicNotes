@@ -15,6 +15,7 @@ final class BaiduNetdiskStorageSource
     required BaiduCredentialProvider credentials,
     this.id = const SourceId('baidu-netdisk'),
     this.displayName = 'Baidu Netdisk',
+    this.allowUpload = true,
     BaiduHttpTransport? transport,
     BaiduApiClient? api,
     BaiduDownloadLinkProvider? downloadLinks,
@@ -33,6 +34,7 @@ final class BaiduNetdiskStorageSource
 
   @override
   final String displayName;
+  final bool allowUpload;
 
   late final bool _ownsTransport;
   late final BaiduHttpTransport _transport;
@@ -52,12 +54,21 @@ final class BaiduNetdiskStorageSource
     required String remotePath,
     CancellationToken? cancellation,
     void Function(int sent, int total)? onProgress,
-  }) => _uploader.uploadFile(
-    localPath: localPath,
-    remotePath: remotePath,
-    cancellation: cancellation,
-    onProgress: onProgress,
-  );
+  }) {
+    if (!allowUpload) {
+      throw const SourceException(
+        kind: SourceErrorKind.forbidden,
+        message: 'This Baidu connection permits reading only in Manjian',
+        retryable: false,
+      );
+    }
+    return _uploader.uploadFile(
+      localPath: localPath,
+      remotePath: remotePath,
+      cancellation: cancellation,
+      onProgress: onProgress,
+    );
+  }
 
   @override
   SourceCapabilities get capabilities =>
