@@ -1043,6 +1043,40 @@ void main() {
     skip: !Platform.isMacOS || !OpenListWebAuthorization.localInstallEnabled,
   );
 
+  test('Baidu downloads use the registered account session', () async {
+    final records = Records();
+    final registry = SourceRegistry();
+    final controller = AccountController(
+      records: records,
+      credentials: Credentials(),
+      registry: registry,
+      exchange: Exchange(),
+      debug: true,
+    );
+    addTearDown(controller.dispose);
+    await controller.connect();
+    final id = records.all().single.id;
+    final source = registry.require(id);
+    expect(source.capabilities.randomAccess, isTrue);
+    expect(source.capabilities.download, isTrue);
+    final download = source as DownloadStorageSource;
+    final locator = BaiduLocator.file('1');
+    final cancellation = CancellationController()..cancel();
+    final cancelled = isA<SourceException>().having(
+      (error) => error.kind,
+      'kind',
+      SourceErrorKind.cancelled,
+    );
+    await expectLater(
+      download.openDownload(locator, cancellation: cancellation.token),
+      emitsError(cancelled),
+    );
+
+    await controller.accounts.disconnect(id);
+    expect(registry.contains(id), isFalse);
+    await expectLater(download.openDownload(locator), emitsError(cancelled));
+  });
+
   test('Baidu Keychain retry preserves an in-flight 115 renewal', () async {
     final records = Records(), credentials = Credentials();
     final registry = SourceRegistry();

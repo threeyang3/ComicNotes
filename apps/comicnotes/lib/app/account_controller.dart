@@ -55,6 +55,39 @@ class _UnavailableExchange implements BaiduTokenExchange {
   ) async => _fail();
 }
 
+class _BaiduSessionStorageSource extends SessionStorageSource
+    implements DownloadStorageSource {
+  _BaiduSessionStorageSource(this._source, SourceSession session)
+    : super(_source, session);
+
+  final BaiduNetdiskStorageSource _source;
+
+  @override
+  Stream<List<int>> openDownload(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) async* {
+    session.check();
+    final operation = CancellationController();
+    final stopSession = session.cancellation.onCancel(operation.cancel);
+    final stopCaller = cancellation?.onCancel(operation.cancel);
+    try {
+      operation.token.throwIfCancelled();
+      await for (final chunk in _source.openDownload(
+        locator,
+        cancellation: operation.token,
+      )) {
+        operation.token.throwIfCancelled();
+        yield chunk;
+      }
+      operation.token.throwIfCancelled();
+    } finally {
+      stopSession();
+      stopCaller?.call();
+    }
+  }
+}
+
 class AccountController extends AccountModel {
   AccountController({
     required SourceAccountStore records,
@@ -134,7 +167,7 @@ class AccountController extends AccountModel {
               record.authProfileId != BaiduOpenListTokenExchange.authProfileId,
         );
         return AccountRuntime(
-          SessionStorageSource(source, session),
+          _BaiduSessionStorageSource(source, session),
           () {
             source.dispose();
             provider.dispose();

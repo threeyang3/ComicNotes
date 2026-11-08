@@ -165,13 +165,16 @@ void main() {
           ),
         );
         final before = identity();
-        final beforeBytes = meter.bytes;
+        final beforeRanges = meter.ranges;
         final result = await coordinator.download(entry.document.id);
         expect(result.phase, OfflinePhase.completed);
         expect(identity(), before);
+        expect(meter.ranges, beforeRanges);
+        expect(meter.downloads, 1);
+        expect(meter.downloadBytes, size);
         report.addAll({
           'archive_bytes': size,
-          'download_range_bytes': meter.bytes - beforeBytes,
+          'download_bytes': meter.downloadBytes,
           'network': meter.snapshot(),
           'page_count': entry.document.pageCount,
           'keychain_read': true,

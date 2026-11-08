@@ -16,6 +16,22 @@ final class BaiduDownloadLink {
   final int size;
   final String? rawUrl;
   final String? revision;
+
+  Uri authorizedWith(String accessToken) {
+    final rawDlink = rawUrl ?? uri.toString();
+    if (uri.hasFragment || uri.queryParametersAll.containsKey('access_token')) {
+      throw const SourceException(
+        kind: SourceErrorKind.protocol,
+        message: 'Ambiguous download credentials',
+        retryable: false,
+      );
+    }
+    final separator = rawDlink.contains('?') ? '&' : '?';
+    return Uri.parse(
+      '$rawDlink$separator'
+      'access_token=${Uri.encodeQueryComponent(accessToken)}',
+    );
+  }
 }
 
 abstract interface class BaiduDownloadLinkProvider {

@@ -36,6 +36,14 @@ abstract interface class BaiduHttpTransport {
   });
 }
 
+abstract interface class BaiduDownloadHttpTransport {
+  Stream<List<int>> streamDownload(
+    Uri uri, {
+    required int expectedLength,
+    CancellationToken? cancellation,
+  });
+}
+
 abstract interface class BaiduUploadHttpTransport {
   Future<BaiduHttpResponse> postUploadJson(
     Uri uri, {
@@ -55,7 +63,10 @@ bool baiduRequestWasNotSent(SourceException error) =>
 
 /// Owns only clients it creates. Dispose at adapter lifetime, never per document.
 final class HttpBaiduHttpTransport
-    implements BaiduHttpTransport, BaiduUploadHttpTransport {
+    implements
+        BaiduHttpTransport,
+        BaiduDownloadHttpTransport,
+        BaiduUploadHttpTransport {
   HttpBaiduHttpTransport({
     HttpClient? client,
     this.policy = const BaiduRequestPolicy(),
@@ -83,7 +94,7 @@ final class HttpBaiduHttpTransport
   /// Maximum silence between body chunks (including the first).
   final Duration bodyIdleTimeout;
 
-  /// One deadline for the entire operation, including every redirect.
+  /// One deadline for buffered operations, or until a download's final header.
   final Duration totalTimeout;
   final int maxJsonBytes;
   final Set<_HttpOperation> _active = {};
@@ -123,6 +134,79 @@ final class HttpBaiduHttpTransport
   }
 
   @override
+  Stream<List<int>> streamDownload(
+    Uri uri, {
+    required int expectedLength,
+    CancellationToken? cancellation,
+  }) async* {
+    if (expectedLength < 0) {
+      throw ArgumentError.value(expectedLength, 'expectedLength');
+    }
+    final operation = _begin(cancellation);
+    final deadline = _deadline(operation);
+    final unregister = _registerCancellation(operation, cancellation);
+    try {
+      final response = await _openResponse(
+        uri,
+        const {'User-Agent': 'pan.baidu.com', 'Accept-Encoding': 'identity'},
+        operation,
+        cdn: true,
+      );
+      deadline.cancel();
+      if (response.statusCode != HttpStatus.ok) {
+        _discard(response);
+        if (response.statusCode == HttpStatus.partialContent) {
+          throw const SourceException(
+            kind: SourceErrorKind.protocol,
+            message: 'Baidu returned partial content for a whole-file request',
+            retryable: false,
+          );
+        }
+        throw BaiduErrorMapper.fromStatus(response.statusCode, 'download');
+      }
+      final encoding = response.headers.value(
+        HttpHeaders.contentEncodingHeader,
+      );
+      if (response.headers.value(HttpHeaders.contentRangeHeader) != null ||
+          encoding != null && encoding.toLowerCase() != 'identity') {
+        _discard(response);
+        throw const SourceException(
+          kind: SourceErrorKind.protocol,
+          message: 'Baidu returned an unexpected download representation',
+          retryable: false,
+        );
+      }
+      if (response.contentLength >= 0 &&
+          response.contentLength != expectedLength) {
+        _discard(response);
+        throw _downloadLengthMismatch;
+      }
+      final iterator = operation.iterator = StreamIterator<List<int>>(response);
+      var remaining = expectedLength;
+      try {
+        while (await operation.wait(iterator.moveNext(), bodyIdleTimeout)) {
+          final chunk = iterator.current;
+          if (chunk.length > remaining) throw _downloadLengthMismatch;
+          remaining -= chunk.length;
+          yield chunk;
+          operation.check();
+        }
+      } on HttpException {
+        operation.check();
+        throw _downloadLengthMismatch;
+      }
+      if (remaining != 0) throw _downloadLengthMismatch;
+    } catch (error) {
+      throw BaiduErrorMapper.fromException(error, 'download');
+    } finally {
+      deadline.cancel();
+      unregister?.call();
+      operation.cleanup();
+      _active.remove(operation);
+    }
+  }
+
+  @override
   Future<BaiduHttpResponse> postUploadJson(
     Uri uri, {
     required String contentType,
@@ -146,130 +230,57 @@ final class HttpBaiduHttpTransport
     CancellationToken? cancellation, {
     _UploadBody? upload,
   }) async {
-    cancellation?.throwIfCancelled();
-    if (_disposed) throw StateError('HTTP transport is disposed');
-    final operation = _HttpOperation();
-    _active.add(operation);
-    final timer = Timer(
-      totalTimeout,
-      () => operation.stop(TimeoutException('HTTP total deadline')),
-    );
-    final remove = cancellation?.onCancel(
-      () => operation.stop(
-        const SourceException(
-          kind: SourceErrorKind.cancelled,
-          message: 'Operation cancelled',
-          retryable: false,
-        ),
-      ),
-    );
-    var dispatched = false;
+    final operation = _begin(cancellation);
+    final deadline = _deadline(operation);
+    final unregister = _registerCancellation(operation, cancellation);
     try {
-      var current = uri;
-      for (var redirect = 0; ; redirect++) {
-        if (upload == null) {
-          policy.check(current, cdn: range);
-        } else {
-          policy.checkUpload(current, slice: upload.slice);
-        }
-        final method = upload == null ? 'GET' : 'POST';
-        final pending = _client.openUrl(method, current).then((request) {
-          if (operation.ended) request.abort();
-          return request;
-        });
-        final request = await operation.wait(pending, timeout);
-        operation.request = request;
-        request.followRedirects = false;
-        headers.forEach((name, value) {
-          if (name.toLowerCase() != 'authorization' &&
-              name.toLowerCase() != 'cookie') {
-            request.headers.set(name, value);
-          }
-        });
-        if (upload != null) {
-          request.headers.set(
-            HttpHeaders.contentTypeHeader,
-            upload.contentType,
+      final response = await _openResponse(
+        uri,
+        headers,
+        operation,
+        cdn: range,
+        upload: upload,
+      );
+      final responseHeaders = <String, String>{};
+      response.headers.forEach((name, values) {
+        responseHeaders[name.toLowerCase()] = values.join(', ');
+      });
+      if (range && response.statusCode != HttpStatus.partialContent) {
+        _discard(response);
+        if (response.statusCode == HttpStatus.ok) {
+          throw const SourceException(
+            kind: SourceErrorKind.rangeUnsupported,
+            message: 'Baidu CDN ignored the Range request',
+            retryable: false,
           );
-          request.contentLength = upload.body.fold(
-            0,
-            (length, bytes) => length + bytes.length,
-          );
-          dispatched = true;
-          for (final bytes in upload.body) {
-            request.add(bytes);
-          }
-        }
-        // Dart sends a GET when closing the request. Keep the flag set across
-        // redirects because a previous request may have reached a server.
-        dispatched = true;
-        final response = await operation.wait(
-          request.close().then((response) {
-            if (operation.ended) _discard(response);
-            return response;
-          }),
-          timeout,
-        );
-        if (response.statusCode >= 300 && response.statusCode < 400) {
-          final location = response.headers.value(HttpHeaders.locationHeader);
-          // Redirect bodies are never consumed: cancel the subscription and
-          // abort this request, so even an endless body has a zero-byte budget.
-          _discard(response);
-          request.abort();
-          operation.request = null;
-          if (!range || location == null || redirect == 5) {
-            throw const SourceException(
-              kind: SourceErrorKind.protocol,
-              message: 'Invalid or excessive HTTP redirects',
-              retryable: false,
-            );
-          }
-          current = current.resolve(location);
-          continue;
-        }
-        final responseHeaders = <String, String>{};
-        response.headers.forEach((name, values) {
-          responseHeaders[name.toLowerCase()] = values.join(', ');
-        });
-        if (range && response.statusCode != 206) {
-          _discard(response);
-          request.abort();
-          if (response.statusCode == 200) {
-            throw const SourceException(
-              kind: SourceErrorKind.rangeUnsupported,
-              message: 'Baidu CDN ignored the Range request',
-              retryable: false,
-            );
-          }
-          return BaiduHttpResponse(
-            statusCode: response.statusCode,
-            headers: responseHeaders,
-            body: Uint8List(0),
-          );
-        }
-        final iterator = StreamIterator<List<int>>(response);
-        operation.iterator = iterator;
-        final builder = BytesBuilder(copy: false);
-        while (await operation.wait(iterator.moveNext(), bodyIdleTimeout)) {
-          final chunk = iterator.current;
-          if (chunk.length > limit - builder.length) {
-            throw const SourceException(
-              kind: SourceErrorKind.protocol,
-              message: 'HTTP response exceeds byte limit',
-              retryable: false,
-            );
-          }
-          builder.add(chunk);
         }
         return BaiduHttpResponse(
           statusCode: response.statusCode,
           headers: responseHeaders,
-          body: builder.takeBytes(),
+          body: Uint8List(0),
         );
       }
+      final iterator = operation.iterator = StreamIterator<List<int>>(response);
+      final builder = BytesBuilder(copy: false);
+      while (await operation.wait(iterator.moveNext(), bodyIdleTimeout)) {
+        final chunk = iterator.current;
+        if (chunk.length > limit - builder.length) {
+          throw const SourceException(
+            kind: SourceErrorKind.protocol,
+            message: 'HTTP response exceeds byte limit',
+            retryable: false,
+          );
+        }
+        builder.add(chunk);
+      }
+      return BaiduHttpResponse(
+        statusCode: response.statusCode,
+        headers: responseHeaders,
+        body: builder.takeBytes(),
+      );
     } catch (error) {
       final failure = BaiduErrorMapper.fromException(error, 'HTTP request');
-      if (!dispatched &&
+      if (!operation.dispatched &&
           (failure.kind == SourceErrorKind.offline ||
               failure.kind == SourceErrorKind.timeout)) {
         throw SourceException(
@@ -281,13 +292,114 @@ final class HttpBaiduHttpTransport
       }
       throw failure;
     } finally {
-      timer.cancel();
-      remove?.call();
+      deadline.cancel();
+      unregister?.call();
       operation.cleanup();
       _active.remove(operation);
     }
   }
+
+  _HttpOperation _begin(CancellationToken? cancellation) {
+    cancellation?.throwIfCancelled();
+    if (_disposed) throw StateError('HTTP transport is disposed');
+    final operation = _HttpOperation();
+    _active.add(operation);
+    return operation;
+  }
+
+  Timer _deadline(_HttpOperation operation) => Timer(
+    totalTimeout,
+    () => operation.stop(TimeoutException('HTTP total deadline')),
+  );
+
+  void Function()? _registerCancellation(
+    _HttpOperation operation,
+    CancellationToken? cancellation,
+  ) => cancellation?.onCancel(
+    () => operation.stop(
+      const SourceException(
+        kind: SourceErrorKind.cancelled,
+        message: 'Operation cancelled',
+        retryable: false,
+      ),
+    ),
+  );
+
+  Future<HttpClientResponse> _openResponse(
+    Uri uri,
+    Map<String, String> headers,
+    _HttpOperation operation, {
+    required bool cdn,
+    _UploadBody? upload,
+  }) async {
+    var current = uri;
+    for (var redirects = 0; ; redirects++) {
+      if (upload == null) {
+        policy.check(current, cdn: cdn);
+      } else {
+        policy.checkUpload(current, slice: upload.slice);
+      }
+      operation.check();
+      final method = upload == null ? 'GET' : 'POST';
+      final pending = _client.openUrl(method, current).then((request) {
+        if (operation.ended) request.abort();
+        return request;
+      });
+      final request = await operation.wait(pending, timeout);
+      operation.request = request;
+      request.followRedirects = false;
+      headers.forEach((name, value) {
+        if (name.toLowerCase() != 'authorization' &&
+            name.toLowerCase() != 'cookie') {
+          request.headers.set(name, value);
+        }
+      });
+      if (upload != null) {
+        request.headers.set(HttpHeaders.contentTypeHeader, upload.contentType);
+        request.contentLength = upload.body.fold(
+          0,
+          (length, bytes) => length + bytes.length,
+        );
+        operation.dispatched = true;
+        for (final bytes in upload.body) {
+          request.add(bytes);
+        }
+      }
+      // Dart sends a GET when closing the request. Keep the flag set across
+      // redirects because a previous request may have reached a server.
+      operation.dispatched = true;
+      final response = await operation.wait(
+        request.close().then((response) {
+          if (operation.ended) _discard(response);
+          return response;
+        }),
+        timeout,
+      );
+      if (response.statusCode < 300 || response.statusCode >= 400) {
+        return response;
+      }
+      final location = response.headers.value(HttpHeaders.locationHeader);
+      // Even an endless redirect body has a zero-byte budget.
+      _discard(response);
+      request.abort();
+      operation.request = null;
+      if (!cdn || location == null || redirects == 5) {
+        throw const SourceException(
+          kind: SourceErrorKind.protocol,
+          message: 'Invalid or excessive HTTP redirects',
+          retryable: false,
+        );
+      }
+      current = current.resolve(location);
+    }
+  }
 }
+
+const _downloadLengthMismatch = SourceException(
+  kind: SourceErrorKind.integrity,
+  message: 'Baidu download length differs from file metadata',
+  retryable: false,
+);
 
 void _discard(HttpClientResponse response) {
   // HttpClientResponse cancellation destroys the socket. Observe cleanup errors
@@ -301,33 +413,41 @@ void _discard(HttpClientResponse response) {
 }
 
 final class _HttpOperation {
-  _HttpOperation() {
-    // A stop can occur between waits; always install an error observer.
-    unawaited(_stopped.future.catchError((Object _) {}));
-  }
-  final Completer<void> _stopped = Completer<void>();
+  Object? _stopError;
+  void Function(Object)? _onStop;
   HttpClientRequest? request;
   StreamIterator<List<int>>? iterator;
   bool ended = false;
+  bool dispatched = false;
+
+  void check() {
+    if (_stopError case final error?) throw error;
+  }
 
   Future<T> wait<T>(Future<T> future, Duration timeout) async {
+    check();
+    // Keep only the active waiter, so a long stream does not retain callbacks
+    // for all previously read chunks.
+    final stopped = Completer<T>();
+    _onStop = stopped.completeError;
     final timer = Timer(
       timeout,
       () => stop(TimeoutException('HTTP idle deadline')),
     );
     try {
-      return await Future.any([
-        future,
-        _stopped.future.then<T>((_) => throw StateError('Unreachable')),
-      ]);
+      final result = await Future.any([future, stopped.future]);
+      check();
+      return result;
     } finally {
+      _onStop = null;
       timer.cancel();
     }
   }
 
   void stop(Object error) {
     if (ended) return;
-    _stopped.completeError(error);
+    _stopError = error;
+    _onStop?.call(error);
     cleanup();
   }
 
