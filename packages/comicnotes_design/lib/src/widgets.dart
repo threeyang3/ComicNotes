@@ -46,9 +46,9 @@ class CNSidebarSection extends StatelessWidget {
       Padding(
         padding: const EdgeInsets.fromLTRB(
           CNSpace.xs,
-          CNSpace.md,
+          CNSpace.sm,
           CNSpace.xs,
-          CNSpace.xs,
+          CNSpace.xxs,
         ),
         child: Text(
           title,
@@ -84,7 +84,7 @@ class CNSidebarItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: CNSpace.xxs),
+    padding: const EdgeInsets.only(bottom: 2),
     child: Material(
       color: selected ? CNPalette.of(context).selected : Colors.transparent,
       borderRadius: CNRadius.item,

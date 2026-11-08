@@ -41,6 +41,8 @@ class SingleBookView extends StatelessWidget {
     this.wantToRead = const {},
     this.onToggleWantToRead,
     this.onToggleRead,
+    this.batchSelection,
+    this.onToggleBatchItem,
   });
   final Future<ComicDocument> Function(DocumentId)? openMetadataDocument;
   final Future<ComicInfo?> Function(DocumentId)? loadMetadata;
@@ -60,6 +62,8 @@ class SingleBookView extends StatelessWidget {
   final Set<SeriesId> wantToRead;
   final ValueChanged<LibraryEntry>? onToggleWantToRead;
   final ValueChanged<LibraryEntry>? onToggleRead;
+  final Set<Object>? batchSelection;
+  final ValueChanged<Object>? onToggleBatchItem;
 
   String _title(LibraryEntry entry) =>
       volumeDisplayName(entry, includeSeries: true);
@@ -143,6 +147,8 @@ class SingleBookView extends StatelessWidget {
       return LibraryTable<LibraryEntry>(
         items: entries,
         itemId: (entry) => entry.document.id,
+        batchSelection: batchSelection,
+        onToggleBatchItem: onToggleBatchItem,
         title: _title,
         visibleColumns: visibleColumns,
         columnStyles: columnStyles,
@@ -189,6 +195,7 @@ class SingleBookView extends StatelessWidget {
 
     Widget item(BuildContext context, int index) {
       final entry = entries[index];
+      final selected = batchSelection?.contains(entry.document.id);
       final subtitle = [
         ?fileEdition(entry),
         entry.document.format.name.toUpperCase(),
@@ -200,21 +207,33 @@ class SingleBookView extends StatelessWidget {
       return GestureDetector(
         key: ValueKey(entry.document.id),
         behavior: HitTestBehavior.opaque,
-        onSecondaryTapDown: (details) =>
-            _showContextMenu(context, entry, details.globalPosition),
-        onLongPressStart: (details) =>
-            _showContextMenu(context, entry, details.globalPosition),
-        child: CNPosterCard(
-          alignMetadata: true,
-          cover: ComicCover(
-            document: entry.document,
-            title: entry.series.title,
-            cache: covers,
+        onSecondaryTapDown: selected == null
+            ? (details) =>
+                  _showContextMenu(context, entry, details.globalPosition)
+            : null,
+        onLongPressStart: selected == null
+            ? (details) =>
+                  _showContextMenu(context, entry, details.globalPosition)
+            : null,
+        child: Semantics(
+          checked: selected,
+          child: CNPosterCard(
+            alignMetadata: true,
+            cover: shelfSelectionCover(
+              ComicCover(
+                document: entry.document,
+                title: entry.series.title,
+                cache: covers,
+              ),
+              selected,
+            ),
+            title: _title(entry),
+            subtitle: subtitle,
+            placeholderSeed: entry.document.id.value,
+            onTap: selected == null
+                ? () => onRead(entry)
+                : () => onToggleBatchItem?.call(entry.document.id),
           ),
-          title: _title(entry),
-          subtitle: subtitle,
-          placeholderSeed: entry.document.id.value,
-          onTap: () => onRead(entry),
         ),
       );
     }

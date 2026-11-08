@@ -60,6 +60,7 @@ void main() {
     'home is default; library has no duplicate reading destinations',
     (tester) async {
       _viewport(tester);
+      tester.view.physicalSize = const Size(800, 600);
       await tester.pumpWidget(
         ComicNotesApp(catalog: MemoryLibraryCatalog([book('a')])),
       );
@@ -67,8 +68,17 @@ void main() {
       final destinations = tester.widgetList<CNSidebarItem>(
         find.byType(CNSidebarItem),
       );
-      expect(destinations.take(2).map((item) => item.label), ['搜索', '主页']);
+      expect(destinations.first.label, '主页');
+      expect(destinations.map((item) => item.label), isNot(contains('搜索')));
       expect(destinations.where((e) => e.selected).single.label, '主页');
+      final railScroll = find.descendant(
+        of: find.byType(CNSidebar),
+        matching: find.byType(Scrollable),
+      );
+      expect(
+        tester.state<ScrollableState>(railScroll).position.maxScrollExtent,
+        0,
+      );
       expect(
         destinations.map((e) => e.label),
         containsAll(['全部', '欲读清单', '已下载', '本地导入']),

@@ -493,6 +493,12 @@ void main() {
     expect(find.text('作品详情'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
+    expect(find.byTooltip('管理书架'), findsNothing);
+    await tester.longPress(find.text('Favorites'));
+    await tester.pumpAndSettle();
+    expect(find.text('重命名书架'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Favorites'));
     await tester.pumpAndSettle();
     expect(find.text('Shelf Series'), findsOneWidget);

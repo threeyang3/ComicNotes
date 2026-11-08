@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart';
 
 enum OpenListProvider {
@@ -44,13 +45,35 @@ final class OpenListAuthorizationResult {
 /// Each invocation is tied to one ephemeral WebKit session. The native
 /// presenter verifies the provider's OAuth state before returning the fragment.
 final class OpenListWebAuthorization {
-  const OpenListWebAuthorization();
+  const OpenListWebAuthorization() : _localInstall = false;
+  const OpenListWebAuthorization._forLocalInstall() : _localInstall = true;
 
   static const enabled = bool.fromEnvironment('MANJIAN_CLOUD_AUTH_PREVIEW');
+  static const localInstallEnabled =
+      kDebugMode && bool.fromEnvironment('MANJIAN_CLOUD_AUTH_LOCAL_INSTALL');
   static const _channel = MethodChannel('comicnotes/web-authorization');
   static const _timeout = Duration(minutes: 5);
+  final bool _localInstall;
 
-  bool get available => enabled && Platform.isMacOS;
+  static Future<OpenListWebAuthorization?> forLocalInstall() async {
+    if (!localInstallEnabled || !Platform.isMacOS) return null;
+    try {
+      final available = await const MethodChannel(
+        'comicnotes/platform',
+      ).invokeMethod<bool>('cloudAuthLocalInstallAvailable');
+      if (available == true) {
+        return const OpenListWebAuthorization._forLocalInstall();
+      }
+    } on PlatformException {
+      // A failed capability check must leave the daily app usable.
+    } on MissingPluginException {
+      // Older native bundles do not expose this capability.
+    }
+    return null;
+  }
+
+  bool get available =>
+      _localInstall || (enabled && (Platform.isMacOS || Platform.isIOS));
 
   Future<OpenListAuthorizationResult> authorize(
     OpenListProvider provider,

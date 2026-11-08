@@ -20,6 +20,9 @@ final class WebDavSyncStorage {
   static final _quarkManifestName = RegExp(
     r'^manjian-quark-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
   );
+  static final _pan115ManifestName = RegExp(
+    r'^manjian-115-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
+  );
   static final _quarkLocalManifestName = RegExp(
     r'^manjian-quark-local-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
   );
@@ -79,6 +82,7 @@ final class WebDavSyncStorage {
       List<String> quark,
       List<String> quarkLocal,
       List<String> quarkAccounts,
+      List<String> pan115,
     })
   >
   listSyncManifests({CancellationToken? cancellation}) async {
@@ -98,6 +102,7 @@ final class WebDavSyncStorage {
       quark: names.where(_quarkManifestName.hasMatch).toList(),
       quarkLocal: names.where(_quarkLocalManifestName.hasMatch).toList(),
       quarkAccounts: names.where(_quarkAccountManifestName.hasMatch).toList(),
+      pan115: names.where(_pan115ManifestName.hasMatch).toList(),
     );
   }
 
@@ -186,6 +191,28 @@ final class WebDavSyncStorage {
     CancellationToken? cancellation,
   }) => _writeManifest(
     _checkManifest(name, local ? _quarkLocalManifestName : _quarkManifestName),
+    bytes,
+    replaceExisting: replaceExisting,
+    cancellation: cancellation,
+  );
+
+  Future<Uint8List?> readPan115Manifest(
+    String name, {
+    CancellationToken? cancellation,
+  }) => _read(
+    _directory,
+    _checkManifest(name, _pan115ManifestName),
+    maximumManifestBytes,
+    cancellation,
+  );
+
+  Future<void> writePan115Manifest(
+    String name,
+    Uint8List bytes, {
+    bool replaceExisting = false,
+    CancellationToken? cancellation,
+  }) => _writeManifest(
+    _checkManifest(name, _pan115ManifestName),
     bytes,
     replaceExisting: replaceExisting,
     cancellation: cancellation,

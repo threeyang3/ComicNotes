@@ -80,7 +80,8 @@ class CloudAccounts extends ChangeNotifier {
       accounts.problems[row.id] == AccountProblem.locked ||
       accounts.problems[row.id] == AccountProblem.denied;
 
-  String get keychainRecoveryLabel => '允许读取本机登录信息';
+  String get keychainRecoveryLabel =>
+      defaultTargetPlatform == TargetPlatform.iOS ? '解锁后重试' : '允许读取本机登录信息';
 
   String rowStatus(SourceAccount row) {
     final problem = accounts.problems[row.id];
@@ -676,13 +677,16 @@ class CloudAccounts extends ChangeNotifier {
 
   Future<void> allowKeychainAccess(SourceAccount row) async {
     if (busy || _disposed || !needsKeychainAccess(row)) return;
+    final ipad = defaultTargetPlatform == TargetPlatform.iOS;
     _disconnecting = true;
-    status = '请在 macOS 提示中允许漫笺读取登录信息。';
+    status = ipad ? '正在重新读取本机登录信息。' : '请在 macOS 提示中允许漫笺读取登录信息。';
     _notify();
     try {
-      await _platform.invokeMethod<void>('authorizeAccountCredentials', {
-        'keys': [row.credentialRef],
-      });
+      if (!ipad) {
+        await _platform.invokeMethod<void>('authorizeAccountCredentials', {
+          'keys': [row.credentialRef],
+        });
+      }
       await accounts.restore(sourceId: row.id);
       status = accounts.registry.contains(row.id)
           ? '登录信息已恢复，可以浏览网盘目录。'

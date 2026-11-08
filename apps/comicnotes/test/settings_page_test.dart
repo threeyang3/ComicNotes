@@ -6,7 +6,9 @@ import 'package:comicnotes/features/backup/backup_sheet.dart';
 import 'package:comicnotes/features/library/library_screen.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes/features/settings/settings_category.dart';
 import 'package:comicnotes/features/settings/settings_page.dart';
+import 'package:comicnotes/features/settings/settings_status.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
@@ -14,6 +16,111 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('narrow settings show live summaries without opening a panel', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(380, 620));
+    final app = AppPreferencesStore();
+    final connected = ValueNotifier(false);
+    addTearDown(app.dispose);
+    addTearDown(connected.dispose);
+    var opened = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CNTheme.dark(),
+        home: Scaffold(
+          body: SettingsPage(
+            appPreferences: app,
+            readerPreferences: ReaderPreferencesStore(),
+            initialCategory: SettingsCategory.accounts,
+            onAccounts: () => opened++,
+            onBangumi: () {},
+            onNutstoreSync: () {},
+            statusChanges: connected,
+            readStatuses: () => {
+              'accounts': [
+                SettingsStatus(
+                  label: '百度网盘',
+                  providerId: 'baidu',
+                  text: connected.value ? '已连接' : '正在恢复',
+                  tone: connected.value
+                      ? SettingsStatusTone.good
+                      : SettingsStatusTone.busy,
+                  accountNames: const ['Reader One', 'Reader Two'],
+                ),
+                const SettingsStatus(
+                  label: '坚果云',
+                  providerId: 'nutstore',
+                  text: '连接需处理',
+                  tone: SettingsStatusTone.caution,
+                  accountNames: ['long-account-for-library@example.test'],
+                ),
+                const SettingsStatus(
+                  label: '夸克网盘',
+                  providerId: 'quark',
+                  text: '连接需处理',
+                  tone: SettingsStatusTone.caution,
+                ),
+              ],
+              'bangumi': const [
+                SettingsStatus(
+                  text: '未连接',
+                  tone: SettingsStatusTone.neutral,
+                  accountNames: ['@bangumi-reader'],
+                ),
+              ],
+              'nutstoreSync': const [
+                SettingsStatus(
+                  label: '已启用',
+                  text: '等待连接',
+                  tone: SettingsStatusTone.caution,
+                  details: ['上次成功：2026-11-08 09:41'],
+                ),
+              ],
+            },
+          ),
+        ),
+      ),
+    );
+    expect(find.text('正在恢复').hitTestable(), findsOneWidget);
+    expect(find.text('夸克网盘').hitTestable(), findsOneWidget);
+    final names = find.text('Reader One\nReader Two');
+    final cloudName = find.text('百度网盘');
+    final bangumi = find.text('@bangumi-reader');
+    expect(names.hitTestable(), findsOneWidget);
+    expect(
+      find.text('long-account-for-library@example.test').hitTestable(),
+      findsOneWidget,
+    );
+    await tester.ensureVisible(bangumi);
+    expect(find.text('未连接').hitTestable(), findsOneWidget);
+    expect(bangumi.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    tester.view.physicalSize = const Size(1000, 620);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(names).dx,
+      greaterThan(tester.getTopRight(cloudName).dx),
+    );
+    expect(
+      tester.getTopLeft(bangumi).dx,
+      greaterThan(tester.getTopRight(find.text('Bangumi 账号')).dx),
+    );
+    connected.value = true;
+    await tester.pump();
+    expect(find.text('正在恢复'), findsNothing);
+    expect(find.text('已连接').hitTestable(), findsOneWidget);
+    expect(opened, 0);
+    await tester.tap(find.widgetWithText(ListTile, '网盘账号'));
+    expect(opened, 1);
+    await _tab(tester, '数据');
+    expect(find.text('已启用').hitTestable(), findsOneWidget);
+    expect(find.text('等待连接').hitTestable(), findsOneWidget);
+    expect(find.text('上次成功：2026-11-08 09:41').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'sidebar routes accounts, backups and automation through settings',
     (tester) async {
@@ -49,7 +156,7 @@ void main() {
       expect(sidebarItems.last.label, '设置');
       expect(
         sidebarItems.map((item) => item.label),
-        isNot(contains(anyOf('来源账号', '备份与恢复'))),
+        isNot(contains(anyOf('网盘账号', '备份与恢复'))),
       );
       await tester.tap(
         find.byWidgetPredicate(
@@ -58,11 +165,13 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final accounts = find.widgetWithText(ListTile, '来源账号');
+      await _tab(tester, '账号');
+      final accounts = find.widgetWithText(ListTile, '网盘账号');
       await tester.ensureVisible(accounts);
       await tester.tap(accounts);
       expect(accountOpens, 1);
 
+      await _tab(tester, '数据');
       final backup = find.widgetWithText(ListTile, '完整资料库');
       await tester.ensureVisible(backup);
       await tester.tap(backup);
@@ -85,61 +194,69 @@ void main() {
     },
   );
 
-  testWidgets('data shortcut reveals four ordered groups and their actions', (
-    tester,
-  ) async {
-    _viewport(tester, const Size(620, 440));
-    final app = AppPreferencesStore();
-    addTearDown(app.dispose);
-    final opened = <String>[];
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: CNTheme.light(),
-        home: Scaffold(
-          body: SettingsPage(
-            appPreferences: app,
-            readerPreferences: ReaderPreferencesStore(),
-            showData: true,
-            onNutstoreSync: () => opened.add('sync'),
-            onReadingSync: () => opened.add('migration'),
-            onAccounts: () => opened.add('accounts'),
-            onBangumi: () => opened.add('bangumi'),
-            onBaiduUpload: () => opened.add('upload'),
-            onBackup: () => opened.add('backup'),
-            onNotes: () => opened.add('notes'),
+  testWidgets(
+    'data shortcut opens data tools and keeps accounts in their tab',
+    (tester) async {
+      _viewport(tester, const Size(620, 440));
+      final app = AppPreferencesStore();
+      addTearDown(app.dispose);
+      final opened = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light(),
+          home: Scaffold(
+            body: SettingsPage(
+              appPreferences: app,
+              readerPreferences: ReaderPreferencesStore(),
+              initialCategory: SettingsCategory.data,
+              onNutstoreSync: () => opened.add('sync'),
+              onReadingSync: () => opened.add('migration'),
+              onAccounts: () => opened.add('accounts'),
+              onBangumi: () => opened.add('bangumi'),
+              onBaiduUpload: () => opened.add('upload'),
+              onLocalStorage: () => opened.add('storage'),
+              onBackup: () => opened.add('backup'),
+              onNotes: () => opened.add('notes'),
+              onAgentSettings: () => opened.add('agent'),
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    final groups = ['跨设备同步', '账号连接', '漫画文件', '备份与恢复'].map(find.text).toList();
-    expect(groups.first.hitTestable(), findsOneWidget);
-    for (var index = 1; index < groups.length; index++) {
-      expect(
-        tester.getTopLeft(groups[index - 1]).dy,
-        lessThan(tester.getTopLeft(groups[index]).dy),
       );
-    }
-    const actions = {
-      '管理坚果云同步…': 'sync',
-      '查看 iCloud 旧记录…': 'migration',
-      '管理网盘账号…': 'accounts',
-      '管理 Bangumi…': 'bangumi',
-      '管理上传…': 'upload',
-      '备份与恢复…': 'backup',
-      '前往笔记…': 'notes',
-    };
-    for (final label in actions.keys) {
-      final button = find.text(label);
-      await tester.ensureVisible(button);
       await tester.pumpAndSettle();
-      await tester.tap(button);
-      await tester.pumpAndSettle();
-    }
-    expect(opened, actions.values);
-    expect(tester.takeException(), isNull);
-  });
+
+      final groups = ['同步与迁移', '文件与存储', '备份与恢复', '自动化'].map(find.text).toList();
+      expect(groups.first.hitTestable(), findsOneWidget);
+      expect(find.text('管理网盘账号…'), findsNothing);
+      for (var index = 1; index < groups.length; index++) {
+        expect(
+          tester.getTopLeft(groups[index - 1]).dy,
+          lessThan(tester.getTopLeft(groups[index]).dy),
+        );
+      }
+      const dataActions = {
+        '管理坚果云同步…': 'sync',
+        '查看 iCloud 旧记录…': 'migration',
+        '管理上传…': 'upload',
+        '管理存储…': 'storage',
+        '备份与恢复…': 'backup',
+        '前往笔记…': 'notes',
+        '管理 Agent 接入…': 'agent',
+      };
+      for (final label in dataActions.keys) {
+        final button = find.text(label);
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+      await _tab(tester, '账号');
+      expect(find.text('同步与迁移'), findsNothing);
+      await tester.tap(find.text('管理网盘账号…'));
+      await tester.tap(find.text('管理 Bangumi…'));
+      expect(opened, [...dataActions.values, 'accounts', 'bangumi']);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'appearance updates the app immediately while startup selection waits for restart',
@@ -198,7 +315,11 @@ void main() {
           .widgetList<CNSidebarItem>(find.byType(CNSidebarItem))
           .where((item) => item.selected)
           .single;
-      expect(selected.label, '搜索');
+      expect(selected.label, '主页');
+      final search = tester.widget<TextField>(
+        find.byKey(const ValueKey('global-search-field')),
+      );
+      expect(search.focusNode!.hasFocus, isTrue);
       expect(find.byType(SettingsPage), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -228,6 +349,7 @@ void main() {
             ),
           ),
         );
+        await _tab(tester, '阅读');
         await _choose(tester, 'layout', '连续滚动');
         expect(reader.defaults.layout, 'continuous');
         expect(reader.forSeries('custom').layout, 'horizontal');
@@ -238,10 +360,9 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('setting-double-page')));
         await tester.pumpAndSettle();
         expect(reader.defaults.doublePage, isTrue);
-        await tester.ensureVisible(find.text('来源账号'));
-        await tester.pumpAndSettle();
+        await _tab(tester, '账号');
         final account = tester.widget<ListTile>(
-          find.ancestor(of: find.text('来源账号'), matching: find.byType(ListTile)),
+          find.widgetWithText(ListTile, '网盘账号'),
         );
         expect(account.enabled, isFalse);
         expect(account.onTap, isNull);
@@ -288,6 +409,11 @@ void _viewport(WidgetTester tester, Size size) {
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+Future<void> _tab(WidgetTester tester, String title) async {
+  await tester.tap(find.text(title));
+  await tester.pumpAndSettle();
 }
 
 Future<void> _choose(WidgetTester tester, String id, String value) async {

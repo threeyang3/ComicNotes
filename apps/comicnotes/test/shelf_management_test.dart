@@ -612,9 +612,17 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.byType(CNPosterCard), findsOneWidget);
-        await tester.tap(find.byTooltip('批量管理漫画'));
+        await tester.tap(find.byTooltip('开启多选'));
         await tester.pumpAndSettle();
-        expect(find.byType(CheckboxListTile), findsOneWidget);
+        expect(find.byType(CNPosterCard), findsOneWidget);
+        expect(find.byType(ShelfBatchScreen), findsNothing);
+        await tester.tap(find.byType(CNPosterCard));
+        await tester.pumpAndSettle();
+        expect(find.text(singleBooks ? '已选 1 本' : '已选 1 个系列'), findsOneWidget);
+        await tester.tap(find.text('管理所选…'));
+        await tester.pumpAndSettle();
+        expect(find.byType(ShelfBatchScreen), findsOneWidget);
+        expect(find.byType(CheckboxListTile), findsNothing);
         if (singleBooks) {
           expect(find.text('按文件选择，不会带入同系列的其他卷或版本。'), findsOneWidget);
         } else {
@@ -622,7 +630,6 @@ void main() {
           expect(find.text('当前列表显示 1 个文件 · 操作整个系列'), findsOneWidget);
         }
         expect(find.text('移出当前书架'), findsNothing);
-        await tester.tap(find.text('全选'));
         await _chooseTarget(tester);
         await tester.tap(find.text('加入书架'));
         await tester.pumpAndSettle();
@@ -642,9 +649,19 @@ void main() {
           await tester.pumpAndSettle();
         }
         expect(find.byType(CNPosterCard), findsNWidgets(singleBooks ? 1 : 3));
-        await tester.tap(find.byTooltip('批量管理漫画'));
+        await tester.tap(find.byTooltip('书库选项'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('全选'));
+        await tester.tap(find.text('切换列表'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('开启多选'));
+        await tester.pumpAndSettle();
+        expect(find.byType(Checkbox), findsNWidgets(singleBooks ? 1 : 3));
+        await tester.tap(find.byType(Checkbox).first);
+        await tester.pumpAndSettle();
+        expect(find.text('已选 1 本'), findsOneWidget);
+        if (!singleBooks) await tester.tap(find.text('全选'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('管理所选…'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('移出当前书架'));
         await tester.pumpAndSettle();

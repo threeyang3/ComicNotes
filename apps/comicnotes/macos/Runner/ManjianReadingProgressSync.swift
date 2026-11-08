@@ -7,6 +7,7 @@ final class ManjianReadingProgressSync {
   private let defaults = UserDefaults.standard
   private let folderKey = "ManjianReadingProgressFolderV1"
   private let librarySyncKey = "librarySyncEnabled"
+  private let lastSuccessfulSyncKey = "lastSuccessfulSyncAt"
   private let deviceKey = "ManjianReadingProgressDeviceV1"
   private let prefix = "manjian-progress-"
   private let maximumSnapshotBytes = 8 * 1024 * 1024
@@ -38,6 +39,14 @@ final class ManjianReadingProgressSync {
         guard let enabled = call.arguments as? Bool,
               var configuration = self.defaults.dictionary(forKey: self.folderKey) else { throw Failure.folderAccess }
         configuration[self.librarySyncKey] = enabled
+        self.defaults.set(configuration, forKey: self.folderKey)
+        return nil
+      case "lastSuccessfulSyncAt":
+        return self.defaults.dictionary(forKey: self.folderKey)?[self.lastSuccessfulSyncKey] as? String
+      case "recordSuccessfulSync":
+        guard let value = call.arguments as? String,
+              var configuration = self.defaults.dictionary(forKey: self.folderKey) else { throw Failure.folderAccess }
+        configuration[self.lastSuccessfulSyncKey] = value
         self.defaults.set(configuration, forKey: self.folderKey)
         return nil
       case "readSnapshots":

@@ -1,3 +1,4 @@
+import 'package:comicnotes/features/settings/sync_settings_status.dart';
 import 'package:comicnotes/features/sync/reading_progress_sync.dart';
 import 'package:comicnotes/features/sync/reading_progress_sync_panel.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -22,6 +23,45 @@ const _legacyProgress = '''
 ''';
 
 void main() {
+  test('preserves iCloud success history when a read is incomplete', () async {
+    final files = <String, String>{};
+    final mac = _mac('a', files);
+    expect(readingSyncSettingsStatus(mac.controller).label, '未启用');
+    mac.transport.ownPending = true;
+    await mac.controller.chooseFolder();
+    expect(readingSyncSettingsStatus(mac.controller).text, '等待 iCloud');
+    expect(mac.transport.savedSuccess, isNull);
+
+    mac.transport.ownPending = false;
+    await mac.controller.syncNow();
+    final saved = mac.transport.savedSuccess!;
+    final complete = readingSyncSettingsStatus(mac.controller);
+    expect(complete.label, '已启用');
+    expect(complete.text, '已就绪');
+    expect(complete.details.last, matches(r'^上次成功：\d{4}-\d\d-\d\d \d\d:\d\d$'));
+
+    files['broken-peer'] = '{';
+    await mac.controller.syncNow();
+    expect(readingSyncSettingsStatus(mac.controller).text, '同步需查看');
+    expect(mac.transport.savedSuccess, saved);
+    expect(mac.controller.lastSuccessfulSyncAt, saved);
+    mac.controller.setPollingPaused(true);
+
+    final restarted = _mac('a', files, folder: mac.transport);
+    restarted.controller.setNutstoreActive(true);
+    await restarted.controller.restore();
+    final migration = readingSyncSettingsStatus(restarted.controller);
+    expect(migration.label, '仅迁移');
+    expect(migration.text, '仅手动读取');
+    expect(migration.details.last, complete.details.last);
+    expect(restarted.controller.lastSuccessfulSyncAt, saved);
+
+    mac.transport.ownPending = true;
+    await restarted.controller.chooseFolder();
+    expect(restarted.controller.lastSuccessfulSyncAt, isNull);
+    expect(mac.transport.savedSuccess, isNull);
+  });
+
   testWidgets(
     'pauses only periodic iCloud sync and respects Nutstore priority',
     (tester) async {
@@ -314,9 +354,9 @@ void main() {
   _FakeFolder transport,
   ReadingProgressSyncController controller,
 })
-_mac(String id, Map<String, String> files) {
+_mac(String id, Map<String, String> files, {_FakeFolder? folder}) {
   final catalog = SqliteLibraryCatalog(sqlite3.openInMemory());
-  final transport = _FakeFolder(id, files);
+  final transport = folder ?? _FakeFolder(id, files);
   final controller = ReadingProgressSyncController(
     catalog: catalog,
     transport: transport,
@@ -391,7 +431,10 @@ DocumentProgress? _progress(SqliteLibraryCatalog catalog, DocumentId id) =>
     catalog.entries.singleWhere((entry) => entry.document.id == id).progress;
 
 class _FakeFolder
-    implements ReadingProgressSyncTransport, LibrarySyncPreferences {
+    implements
+        ReadingProgressSyncTransport,
+        LibrarySyncPreferences,
+        ReadingSyncHistoryPreferences {
   _FakeFolder(this.device, this.files);
   final String device;
   final Map<String, String> files;
@@ -399,6 +442,7 @@ class _FakeFolder
   bool libraryEnabled = false;
   bool offline = false;
   bool ownPending = false;
+  DateTime? savedSuccess;
   int reads = 0;
 
   @override
@@ -411,6 +455,7 @@ class _FakeFolder
   Future<String?> chooseFolder() async {
     configured = true;
     libraryEnabled = false;
+    savedSuccess = null;
     return folderName();
   }
 
@@ -418,6 +463,7 @@ class _FakeFolder
   Future<void> disable() async {
     configured = false;
     libraryEnabled = false;
+    savedSuccess = null;
   }
 
   @override
@@ -426,6 +472,14 @@ class _FakeFolder
   @override
   Future<void> writeLibrarySyncEnabled(bool enabled) async {
     libraryEnabled = enabled;
+  }
+
+  @override
+  Future<DateTime?> readLastSuccessfulSyncAt() async => savedSuccess;
+
+  @override
+  Future<void> writeLastSuccessfulSyncAt(DateTime value) async {
+    savedSuccess = value;
   }
 
   @override

@@ -305,9 +305,9 @@ class OfflineFixture {
     remote.peakFlight = 0;
   }
 
-  void openDb() {
+  void openDb({String? offlineRoot}) {
     usage = ReplicaUsage();
-    files = FaultFiles('${dir.path}/offline');
+    files = FaultFiles(offlineRoot ?? '${dir.path}/offline');
     db = sqlite3.open('${dir.path}/library.sqlite');
     catalog = SqliteLibraryCatalog(db);
     documents = SqliteDocumentStore(db);
@@ -874,6 +874,68 @@ void main() {
         expect(await f.files.length(r.staging), isNull);
         expect(await f.files.length(r.target), isNull);
         expect(f.remote.opens, requests);
+      },
+    );
+  }
+  for (final altered in [false, true]) {
+    test(
+      'completed replica recovery in a new storage root (altered: $altered)',
+      () async {
+        final identity = f.identity();
+        final downloaded = await f.download();
+        final id = downloaded.documentId;
+        final original = File(await f.files.path(downloaded.target));
+        final previous = f.documents
+            .replicasForDocument(id)
+            .singleWhere((replica) => replica.id == downloaded.replicaId);
+        final newRoot = '${f.dir.path}/new-container/offline';
+        final target = File('$newRoot/${downloaded.target}');
+        await target.parent.create(recursive: true);
+        await original.copy(target.path);
+        if (altered) {
+          final bytes = await target.readAsBytes();
+          bytes[0] ^= 1;
+          await target.writeAsBytes(bytes);
+        }
+        await original.writeAsString('old path is outside current storage');
+        f.registry.unregister(f.remote.id);
+        f.db.dispose();
+        f.openDb(offlineRoot: newRoot);
+
+        await f.coordinator.recover();
+
+        final restored = f.documents
+            .replicasForDocument(id)
+            .singleWhere((replica) => replica.id == downloaded.replicaId);
+        expect(
+          await original.readAsString(),
+          'old path is outside current storage',
+        );
+        expect(f.identity(), identity);
+        if (altered) {
+          expect(f.store.latest(id)?.phase, OfflinePhase.quarantined);
+          expect(restored.availability, DocumentAvailability.unavailable);
+          expect(restored.location, previous.location);
+          expect(await target.length(), downloaded.size);
+        } else {
+          expect(f.store.latest(id)?.phase, OfflinePhase.completed);
+          expect(restored.location, target.path);
+          expect(restored.sourceId, previous.sourceId);
+          expect(restored.fingerprint, previous.fingerprint);
+          expect(restored.cachedAt, previous.cachedAt);
+          expect(restored.updatedAt, previous.updatedAt);
+          // A second recovery with the current locator should only check length.
+          f.files.fault = 'digest';
+          await f.coordinator.recover();
+          expect(await target.length(), downloaded.size);
+          final opened = await f.open(id);
+          try {
+            expect(opened.id, id);
+            await checkImage(await opened.readPage(1));
+          } finally {
+            await opened.close();
+          }
+        }
       },
     );
   }

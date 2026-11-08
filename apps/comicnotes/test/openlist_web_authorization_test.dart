@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:comicnotes/platform/openlist_web_authorization.dart';
 
 void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
   final now = DateTime.utc(2026);
   final fields = {
     'driver_txt': 'baiduyun_go',
@@ -82,6 +84,59 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('daily authorization requires Dart and macOS opt-ins', () async {
+    const platform = MethodChannel('comicnotes/platform');
+    const web = MethodChannel('comicnotes/web-authorization');
+    final messenger = binding.defaultBinaryMessenger;
+    final requested =
+        Platform.isMacOS &&
+        const bool.fromEnvironment('MANJIAN_CLOUD_AUTH_LOCAL_INSTALL');
+    var nativeEnabled = false;
+    var nativeAvailable = false;
+    var checks = 0;
+    messenger.setMockMethodCallHandler(platform, (call) async {
+      expect(call.method, 'cloudAuthLocalInstallAvailable');
+      checks++;
+      if (!nativeAvailable) throw MissingPluginException();
+      return nativeEnabled;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+    expect(await OpenListWebAuthorization.forLocalInstall(), isNull);
+    nativeAvailable = true;
+    expect(await OpenListWebAuthorization.forLocalInstall(), isNull);
+    nativeEnabled = true;
+    final local = await OpenListWebAuthorization.forLocalInstall();
+    expect(checks, requested ? 3 : 0);
+    if (!requested) {
+      expect(local, isNull);
+      return;
+    }
+    expect(local?.available, isTrue);
+
+    final starts = <String>[];
+    messenger.setMockMethodCallHandler(web, (call) async {
+      if (call.method == 'cancel') return null;
+      expect(call.method, 'start');
+      final provider = OpenListProvider.values.firstWhere(
+        (provider) => provider.provider == call.arguments['provider'],
+      );
+      starts.add(provider.provider);
+      final callback = base64Encode(
+        utf8.encode(jsonEncode({...fields, 'driver_txt': provider.driver})),
+      );
+      return 'https://api.oplist.org/#$callback';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(web, null));
+    for (final provider in OpenListProvider.values) {
+      final result = await local!.authorize(
+        provider,
+        CancellationController().token,
+      );
+      expect(result.accessToken, 'sample-access');
+    }
+    expect(starts, ['baidu', '115']);
   });
 
   const authorization = OpenListWebAuthorization();

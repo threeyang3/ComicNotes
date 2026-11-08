@@ -96,6 +96,17 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   private var readerSharePicker: NSSharingServicePicker?
   private var fullscreenTransitionTarget: Bool?
   private var pendingReaderFullscreen: Bool?
+  private var cloudAuthLocalInstallEnabled: Bool {
+    #if DEBUG
+    Bundle.main.bundleIdentifier == "com.example.comicnotes" &&
+      Bundle.main.object(forInfoDictionaryKey: "ManjianCloudAuthLocalInstall") as? String == "YES"
+    #else
+    false
+    #endif
+  }
+  private var cloudWebAuthorizationEnabled: Bool {
+    ComicNotesKeychain.usesCloudAuthPreviewBundle || cloudAuthLocalInstallEnabled
+  }
   override func awakeFromNib() {
     if ComicNotesKeychain.usesCloudAuthPreviewBundle,
       ProcessInfo.processInfo.environment["MANJIAN_CLOUD_AUTH_CLEANUP_ONLY"] == "1" {
@@ -295,6 +306,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       }
       switch call.method {
       case "start":
+        guard self.cloudWebAuthorizationEnabled else {
+          result(FlutterError(code: "unavailable", message: nil, details: nil)); return
+        }
         guard self.openListAuthorization == nil else {
           result(FlutterError(code: "unavailable", message: nil, details: nil)); return
         }
@@ -328,6 +342,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       }
       if call.method == "cloudAuthPreviewStorage" {
         result(ComicNotesKeychain.cloudAuthPreviewStorage); return
+      }
+      if call.method == "cloudAuthLocalInstallAvailable" {
+        result(self.cloudAuthLocalInstallEnabled); return
       }
       if call.method == "showLibraryWindow" {
         self.showLibrary()
@@ -435,6 +452,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       if call.method == "authorizeAccountCredentials" {
         var providers = ["baidu", "nutstore", "webdav", "onedrive"]
         if self.quarkExperimentEnabled { providers.append("quark") }
+        if self.cloudWebAuthorizationEnabled { providers.append("115") }
         let prefixes = providers.map { "comicnotes/\($0)/" }
         guard let values = call.arguments as? [String: Any], let keys = values["keys"] as? [String],
               keys.allSatisfy({ key in prefixes.contains { key.hasPrefix($0) } }) else {

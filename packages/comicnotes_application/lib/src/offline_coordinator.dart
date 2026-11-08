@@ -468,6 +468,56 @@ class OfflineCoordinator {
       throw const OfflineException('unknownArtifact');
   }
 
+  Future<void> _recoverCompleted(OfflineOperation o) async {
+    usage.quarantine(o.replicaId);
+    final length = await files.length(o.target);
+    if (length == null) {
+      store.missing(o);
+      usage.clearQuarantine(o.replicaId);
+      return;
+    }
+    final replica = replicas
+        .replicasForDocument(o.documentId)
+        .where((r) => r.id == o.replicaId)
+        .firstOrNull;
+    if (length != o.size || replica == null) {
+      store.quarantine(o);
+      return;
+    }
+
+    final path = await files.path(o.target);
+    if (replica.location != path) {
+      // A moved app container keeps the relative target and SQLite metadata.
+      // Prove the current target before updating the old absolute locator.
+      final expected = o.digest;
+      if (!o.ownsFinal ||
+          replica.kind != DocumentReplicaKind.managedLocal ||
+          replica.sourceId != const SourceId('local') ||
+          replica.fingerprint != o.fingerprint ||
+          expected == null ||
+          (await sha256.bind(files.read(o.target, chunkSize: blockSize)).first)
+                  .toString() !=
+              expected) {
+        store.quarantine(o);
+        return;
+      }
+      replicas.saveReplica(
+        DocumentReplica(
+          id: replica.id,
+          documentId: replica.documentId,
+          sourceId: replica.sourceId,
+          location: path,
+          kind: replica.kind,
+          availability: replica.availability,
+          fingerprint: replica.fingerprint,
+          cachedAt: replica.cachedAt,
+          updatedAt: replica.updatedAt,
+        ),
+      );
+    }
+    usage.clearQuarantine(o.replicaId);
+  }
+
   Future<void> recover() async {
     if (_running != null || _deleting.isNotEmpty || _recovering)
       throw const OfflineException('busy');
@@ -476,16 +526,7 @@ class OfflineCoordinator {
       for (final o in store.all()) {
         try {
           if (o.phase == OfflinePhase.completed) {
-            usage.quarantine(o.replicaId);
-            final length = await files.length(o.target);
-            if (length == null) {
-              store.missing(o);
-              usage.clearQuarantine(o.replicaId);
-            } else if (length != o.size) {
-              store.quarantine(o);
-            } else {
-              usage.clearQuarantine(o.replicaId);
-            }
+            await _recoverCompleted(o);
           } else if (o.phase == OfflinePhase.quarantined ||
               o.phase == OfflinePhase.missing) {
             // Published content is retained until the user explicitly deletes it.

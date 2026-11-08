@@ -59,3 +59,44 @@ class ShelfGrid extends StatelessWidget {
     },
   );
 }
+
+Widget shelfSelectionCover(Widget cover, bool? selected) {
+  if (selected == null) return cover;
+  return Builder(
+    builder: (context) {
+      final accent = CNPalette.of(context).accent;
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          cover,
+          if (selected)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: .14),
+                border: Border.all(color: accent, width: 2),
+              ),
+            ),
+          Positioned(
+            top: 8,
+            right: 8,
+            child: ExcludeSemantics(
+              child: Container(
+                width: 24,
+                height: 24,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: selected ? accent : Colors.black54,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 1.5),
+                ),
+                child: selected
+                    ? const Icon(Icons.check, color: Colors.white, size: 16)
+                    : null,
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}

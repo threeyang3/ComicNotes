@@ -239,7 +239,9 @@ class AccountController extends AccountModel {
                 accounts.problems[row.id] == AccountProblem.locked ||
                 accounts.problems[row.id] == AccountProblem.denied,
           )
-      ? '允许读取本机登录信息'
+      ? defaultTargetPlatform == TargetPlatform.iOS
+            ? '解锁后重试'
+            : '允许读取本机登录信息'
       : '重试连接 / 保存';
   String get _restoredStatus => needsRecovery
       ? '登录信息需要处理，请查看下方提示'
@@ -570,7 +572,8 @@ class AccountController extends AccountModel {
                 }.contains(accounts.problems[record.id]),
           )
           .toList();
-      if (deniedRecords.isNotEmpty) {
+      if (deniedRecords.isNotEmpty &&
+          defaultTargetPlatform != TargetPlatform.iOS) {
         _busy = true;
         _status = '请在 macOS 提示中允许读取已保存的百度账号';
         _notify();

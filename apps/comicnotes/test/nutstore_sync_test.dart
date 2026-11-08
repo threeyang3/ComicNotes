@@ -12,6 +12,7 @@ import 'package:comicnotes/features/library/series_related_links_store.dart';
 import 'package:comicnotes/features/library/local_import_removal.dart';
 import 'package:comicnotes/features/notes/note_attachments.dart';
 import 'package:comicnotes/features/notes/note_export_service.dart';
+import 'package:comicnotes/features/settings/sync_settings_status.dart';
 import 'package:comicnotes/features/sync/notes_sync_data.dart';
 import 'package:comicnotes/features/sync/nutstore_sync.dart';
 import 'package:comicnotes/features/upload/baidu_import_upload.dart';
@@ -76,6 +77,45 @@ const _oldFile =
     '${_directory}manjian-progress-00000000-0000-4000-8000-000000000001.json';
 
 void main() {
+  test(
+    'keeps the last successful Nutstore sync across restart and stop',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('nutstore-history-');
+      addTearDown(() => temp.delete(recursive: true));
+      final dav = await _DavFixture.start();
+      const id = 'history';
+      final first = _device(temp, dav.endpoint, id, inMemory: true);
+      expect(nutstoreSettingsStatus(first).label, '未启用');
+      expect(nutstoreSettingsStatus(first).details, ['上次成功：暂无记录']);
+
+      await first.chooseFolder(const SourceId(id), _target);
+      final successfulAt = first.lastSuccessfulSyncAt!;
+      final successfulStatus = nutstoreSettingsStatus(first);
+      expect(successfulStatus.label, '已启用');
+      expect(successfulStatus.text, '已就绪');
+
+      final restarted = _device(temp, dav.endpoint, id, inMemory: true);
+      await restarted.restore();
+      expect(
+        restarted.lastSuccessfulSyncAt?.isAtSameMomentAs(successfulAt),
+        isTrue,
+      );
+      expect(
+        nutstoreSettingsStatus(restarted).details,
+        successfulStatus.details,
+      );
+      restarted.registry.unregister(const SourceId(id));
+      expect(nutstoreSettingsStatus(restarted).text, '等待连接');
+      await restarted.disable();
+      expect(nutstoreSettingsStatus(restarted).label, '已停用');
+
+      final stopped = _device(temp, dav.endpoint, id, inMemory: true);
+      await stopped.restore();
+      expect(nutstoreSettingsStatus(stopped).label, '已停用');
+      expect(nutstoreSettingsStatus(stopped).details, successfulStatus.details);
+    },
+  );
+
   test(
     'Quark account sidecars restore pending accounts independently',
     () async {
@@ -401,6 +441,8 @@ void main() {
       expect(b.notes.store.noteForSync(note.id)?.pageId, stablePage);
 
       const damaged = '{"version":99}';
+      final priorSuccess = b.lastSuccessfulSyncAt;
+      expect(priorSuccess, isNotNull);
       dav.files[sidecar(b)] = utf8.encode(damaged);
       a.catalog.updateProgress(
         DocumentProgress(
@@ -412,6 +454,8 @@ void main() {
       await a.syncNow();
       await b.syncNow();
       expect(b.message, contains('夸克网盘来源未能同步'));
+      expect(b.lastSuccessfulSyncAt, priorSuccess);
+      expect(nutstoreSettingsStatus(b).text, '同步需查看');
       expect(utf8.decode(dav.files[sidecar(b)]!), damaged);
       expect(b.catalog.entries.single.progress?.pageIndex, 2);
       expect(fids(b), [movedFid]);
@@ -1554,6 +1598,96 @@ void main() {
       entry = b.catalog.entries.single;
       expect(entry.replica, isNull);
       expect(entry.document.id, _document);
+    },
+  );
+
+  test(
+    '115 sidecar preserves V2 compatibility and binds only the authorized identity',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('nutstore-115-');
+      addTearDown(() => temp.delete(recursive: true));
+      final dav = await _DavFixture.start();
+      final a = _device(temp, dav.endpoint, 'pan-a');
+      final b = _device(temp, dav.endpoint, 'pan-b');
+      final now = DateTime.utc(2026, 11, 5);
+      final locator = SourceLocator('115:file/42');
+      final revision = 'sha1:${'b' * 40}:4096';
+      void authorize(NutstoreSyncController device, SourceId id, String uid) {
+        device.accounts.save(
+          SourceAccount(
+            id: id,
+            provider: '115',
+            accountId: uid,
+            authProfileId: 'openlist:115cloud_go',
+            displayName: '测试昵称',
+            credentialRef: 'private-keychain-reference/${id.value}',
+            createdAt: now,
+            updatedAt: now,
+            lifecycle: SourceLifecycle.configured,
+            enabled: true,
+          ),
+        );
+        final source = BaiduNetdiskStorageSource(
+          id: id,
+          credentials: StaticBaiduCredentialProvider('private-fixture-token'),
+        );
+        addTearDown(source.dispose);
+        device.registry.register(source);
+      }
+
+      const first = SourceId('pan-a-origin');
+      authorize(a, first, '100');
+      a.catalog.importRemote(
+        RemoteImport(
+          document: Document(
+            id: _document,
+            format: DocumentFormat.cbz,
+            pageCount: 0,
+            expectedRemoteRevision: revision,
+            expectedRemoteSize: 4096,
+          ),
+          replica: DocumentReplica(
+            id: const DocumentReplicaId('pan-local-replica'),
+            documentId: _document,
+            sourceId: first,
+            locator: locator,
+            kind: DocumentReplicaKind.remote,
+          ),
+          title: '测试卷',
+          newSeriesTitle: '测试作品',
+          deferred: true,
+          pages: const [],
+        ),
+        beforeCommit: () {},
+      );
+      await a.chooseFolder(const SourceId('pan-a'), _target);
+      await b.chooseFolder(const SourceId('pan-b'), _target);
+      expect(a.message, isNull);
+      expect(b.message, isNull);
+      expect(b.catalog.entries.single.replica, isNull);
+      final deviceId = a.target!.deviceId;
+      final main = dav.files['${_directory}manjian-progress-$deviceId.json']!;
+      expect(jsonDecode(utf8.decode(main))['version'], 2);
+      expect(jsonDecode(utf8.decode(main))['remoteReferences'], isEmpty);
+      final path = '${_directory}manjian-115-$deviceId.json';
+      final text = utf8.decode(dav.files[path]!);
+      expect(jsonDecode(text)['remoteReferences'], [
+        [_document.value, '115', '100', '42', 4096, revision],
+      ]);
+      expect(text, isNot(contains('private-')));
+      expect(text, isNot(contains('openlist:')));
+      authorize(b, const SourceId('pan-b-unrelated'), '200');
+      expect(b.catalog.entries.single.replica, isNull);
+      const correct = SourceId('pan-b-correct');
+      authorize(b, correct, '100');
+      expect(b.catalog.entries.single.replica?.sourceId, correct);
+      expect(b.catalog.entries.single.replica?.locator, locator);
+      expect(b.catalog.entries.single.document.id, _document);
+      final unknown = utf8.encode('{"version":2,"remoteReferences":[]}');
+      dav.files[path] = unknown;
+      await a.syncNow();
+      expect(dav.files[path], unknown);
+      expect(a.message, contains('部分115网盘来源'));
     },
   );
 

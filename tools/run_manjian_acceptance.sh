@@ -66,7 +66,7 @@ if [[ "$mode" == cloud-auth-preview ]]; then
   unset COMICNOTES_DEVELOPMENT_AUTH BAIDU_CLIENT_ID BAIDU_CLIENT_SECRET BAIDU_SCOPE
   if [[ "${3:-}" != --use-built ]]; then
     XCODE_XCCONFIG_FILE="$workspace/CloudAuthPreview.xcconfig" \
-      flutter build macos --release --target lib/main.dart \
+      flutter build macos --release --no-tree-shake-icons --target lib/main.dart \
         --dart-define=MANJIAN_CLOUD_AUTH_PREVIEW=true
   fi
   bundle="$PWD/build/macos/Build/Products/Release/comicnotes.app"

@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:comicnotes/features/discovery/bangumi_account.dart';
+import 'package:comicnotes/features/settings/account_settings_status.dart';
+import 'package:comicnotes/features/settings/settings_status.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -47,10 +49,15 @@ void main() {
       final account = BangumiAccount(credentials: credentials, apiBase: api);
       addTearDown(account.dispose);
 
-      await account.signIn(' test-token\n');
+      expect(bangumiSettingsStatus(account).text, '未连接');
+      final signingIn = account.signIn(' test-token\n');
+      expect(bangumiSettingsStatus(account).tone, SettingsStatusTone.busy);
+      await signingIn;
       expect(account.profile?.id, 1);
       expect(account.profile?.nickname, 'reader昵称');
       expect(credentials.value?.accessToken, 'test-token');
+      expect(bangumiSettingsStatus(account).text, '已连接');
+      expect(bangumiSettingsStatus(account).accountNames, ['@reader']);
 
       final result = (await Future.wait([
         account.collection(101),
@@ -177,6 +184,7 @@ void main() {
       expect(account.profile, isNull);
       expect(account.hasSavedCredentials, isTrue);
       expect(account.restoreError, contains('重新连接'));
+      expect(bangumiSettingsStatus(account).tone, SettingsStatusTone.caution);
       expect(await account.collection(101), isNull);
     },
   );

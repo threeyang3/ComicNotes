@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'app/app_dependencies.dart';
 import 'app/comicnotes_app.dart';
+import 'app/ipad_comicnotes_app.dart';
 import 'features/accounts/cloud_accounts.dart';
 import 'features/documents/quark_pdf_preview_probe.dart';
 import 'features/library/series_related_links_bar.dart';
@@ -33,6 +34,10 @@ Future<void> main() async {
         ),
       ),
     );
+    return;
+  }
+  if (Platform.isIOS) {
+    runApp(IPadComicNotesApp(dependencies: dependencies));
     return;
   }
   runApp(
@@ -72,6 +77,7 @@ Future<void> main() async {
 }
 
 String _startupError() {
+  if (Platform.isIOS) return '无法打开此 iPad 上的资料库，请检查设备存储后重试。';
   if (quarkExperimentEnabled) return '夸克实验工作区未能打开。请使用 quark-preview 启动。';
   if (Platform.isMacOS && OpenListWebAuthorization.enabled) {
     return '网盘试用版无法打开独立资料库。请确认打开的是「漫笺网盘试用」应用，并检查本机存储后重试。';

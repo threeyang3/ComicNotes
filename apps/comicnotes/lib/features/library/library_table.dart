@@ -60,6 +60,8 @@ class LibraryTable<T> extends StatefulWidget {
     required this.preview,
     required this.onOpen,
     this.onContextMenu,
+    this.batchSelection,
+    this.onToggleBatchItem,
     this.titleLabel = '书名',
     this.visibleColumns,
     this.columnStyles = const {},
@@ -73,6 +75,8 @@ class LibraryTable<T> extends StatefulWidget {
   final LibraryTablePreviewData Function(T) preview;
   final ValueChanged<T> onOpen;
   final void Function(BuildContext, T, Offset)? onContextMenu;
+  final Set<Object>? batchSelection;
+  final ValueChanged<Object>? onToggleBatchItem;
   final String titleLabel;
   final Set<String>? visibleColumns;
   final Map<String, LibraryColumnStyle> columnStyles;
@@ -123,8 +127,11 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final wide = constraints.maxWidth >= 465;
+              final selecting = widget.batchSelection != null;
               final preview = _LibraryPreview(
-                data: selected == null ? null : widget.preview(selected),
+                data: selecting || selected == null
+                    ? null
+                    : widget.preview(selected),
                 compact: !wide,
               );
               if (wide) {
@@ -132,20 +139,22 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Expanded(child: _table(context)),
-                    const VerticalDivider(width: 1),
-                    SizedBox(
-                      width: (constraints.maxWidth * .29)
-                          .clamp(160, 252)
-                          .toDouble(),
-                      child: preview,
-                    ),
+                    if (!selecting) ...[
+                      const VerticalDivider(width: 1),
+                      SizedBox(
+                        width: (constraints.maxWidth * .29)
+                            .clamp(160, 252)
+                            .toDouble(),
+                        child: preview,
+                      ),
+                    ],
                   ],
                 );
               }
               return Column(
                 children: [
                   Expanded(child: _table(context)),
-                  if (selected != null) ...[
+                  if (!selecting && selected != null) ...[
                     const Divider(height: 1),
                     SizedBox(
                       height: (constraints.maxHeight * .45)
@@ -262,7 +271,9 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
               itemBuilder: (context, index) {
                 final item = widget.items[index];
                 final id = widget.itemId(item);
-                final selected = id == _selectedId;
+                final batchSelected = widget.batchSelection?.contains(id);
+                final selecting = batchSelected != null;
+                final selected = batchSelected ?? id == _selectedId;
                 void showMenuAt(Offset point) {
                   _select(item);
                   widget.onContextMenu?.call(context, item, point);
@@ -284,15 +295,23 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
                       children: [
                         Expanded(
                           child: GestureDetector(
-                            onLongPressStart: widget.onContextMenu == null
+                            onLongPressStart:
+                                selecting || widget.onContextMenu == null
                                 ? null
                                 : (details) =>
                                       showMenuAt(details.globalPosition),
                             child: InkWell(
-                              onTapDown: (_) => _select(item),
-                              onTap: () => _select(item),
-                              onDoubleTap: () => widget.onOpen(item),
-                              onSecondaryTapDown: widget.onContextMenu == null
+                              onTapDown: selecting
+                                  ? null
+                                  : (_) => _select(item),
+                              onTap: selecting
+                                  ? () => widget.onToggleBatchItem?.call(id)
+                                  : () => _select(item),
+                              onDoubleTap: selecting
+                                  ? null
+                                  : () => widget.onOpen(item),
+                              onSecondaryTapDown:
+                                  selecting || widget.onContextMenu == null
                                   ? null
                                   : (details) =>
                                         showMenuAt(details.globalPosition),
@@ -312,7 +331,16 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
                             ),
                           ),
                         ),
-                        SizedBox(width: 32, child: widget.menu(context, item)),
+                        SizedBox(
+                          width: 32,
+                          child: selecting
+                              ? Checkbox(
+                                  value: batchSelected,
+                                  onChanged: (_) =>
+                                      widget.onToggleBatchItem?.call(id),
+                                )
+                              : widget.menu(context, item),
+                        ),
                         const SizedBox(width: 4),
                       ],
                     ),

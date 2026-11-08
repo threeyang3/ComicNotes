@@ -21,6 +21,7 @@ import '../features/documents/local_document_factory.dart';
 import '../features/documents/quark_reader_preview.dart';
 import '../features/library/series_link_icons.dart';
 import '../features/library/series_related_links_store.dart';
+import '../features/settings/account_settings_status.dart';
 import '../features/settings/local_storage_service.dart';
 import 'dart:ui' as ui;
 import 'dart:io';
@@ -103,6 +104,11 @@ Future<AppDependencies> openAppDependencies({
           : await getApplicationSupportDirectory());
   final isolated =
       cloudPreview || quarkExperimentEnabled || isolatedTestDirectory != null;
+  final webAuthorization = cloudPreview
+      ? const OpenListWebAuthorization()
+      : isolated
+      ? null
+      : await OpenListWebAuthorization.forLocalInstall();
   final cacheActivities = {
     for (final kind in StorageCacheKind.values) kind: DiskCacheActivity(),
   };
@@ -137,7 +143,7 @@ Future<AppDependencies> openAppDependencies({
     registry: sources,
     personalConfiguration: personalConfiguration,
     configurationProblem: configurationProblem,
-    webAuthorization: cloudPreview ? const OpenListWebAuthorization() : null,
+    webAuthorization: webAuthorization,
     allowDevelopmentAuthorization: !isolated && Platform.isMacOS,
   );
   final baiduImportUpload = BaiduImportUploadController(
@@ -198,13 +204,18 @@ Future<AppDependencies> openAppDependencies({
     remoteCacheActivity: cacheActivities[StorageCacheKind.remoteDocuments],
   );
   final usage = ReplicaUsage();
+  // iOS may spell its app container through a system path alias. Resolve the
+  // trusted container root before OfflineFiles validates its own directories.
+  final offlineRoot = Platform.isIOS
+      ? await directory.resolveSymbolicLinks()
+      : directory.path;
   final offline = OfflineCoordinator(
     store: SqliteOfflineStore(database),
     catalog: catalog,
     documents: documents,
     replicas: documents,
     registry: sources,
-    files: OfflineFiles(p.join(directory.path, 'offline')),
+    files: OfflineFiles(p.join(offlineRoot, 'offline')),
     usage: usage,
     validateImage: validatePageImage,
     inspector: factory,
@@ -308,7 +319,7 @@ Future<AppDependencies> openAppDependencies({
                 : accounts.rows.firstWhere((r) => r.id == row.id.value).status,
             providerId: row.provider,
             providerLabel: '百度网盘',
-            accountName: _savedCloudAccountName(row),
+            accountName: savedCloudAccountName(row),
             disconnected: row.lifecycle == SourceLifecycle.disconnected,
             connectionNeedsAttention:
                 accounts.connectionProblemFor(row.id) != null,
@@ -324,7 +335,7 @@ Future<AppDependencies> openAppDependencies({
             accounts.restoring ? '正在恢复来源' : accounts.cloud.rowStatus(row),
             providerId: row.provider,
             providerLabel: kind == CloudSourceKind.quark ? '夸克网盘' : kind.label,
-            accountName: _savedCloudAccountName(row),
+            accountName: savedCloudAccountName(row),
             disconnected: row.lifecycle == SourceLifecycle.disconnected,
             requiresReauthorization: requiresReauthorization(row),
             connectionNeedsAttention:
@@ -461,34 +472,6 @@ Future<Directory> _cloudPreviewDirectory() async {
     }
   }
   throw StateError('Invalid cloud authorization preview storage.');
-}
-
-const _cloudLabels = {
-  'baidu': '百度网盘',
-  '115': '115网盘',
-  'nutstore': '坚果云',
-  'onedrive': 'OneDrive',
-  'webdav': 'WebDAV',
-  'quark': '夸克网盘',
-};
-
-/// The username or display name already saved when the source was connected.
-String? _savedCloudAccountName(SourceAccount account) {
-  final id = account.accountId.trim();
-  if (account.provider == 'nutstore' || account.provider == 'webdav') {
-    return id.isEmpty ? null : id;
-  }
-  final label = _cloudLabels[account.provider];
-  final name = account.displayName.trim();
-  if (label == null ||
-      name.isEmpty ||
-      name == id ||
-      name == label ||
-      (account.provider == 'baidu' && name == '百度账号 $id') ||
-      (account.provider == 'quark' && name == '夸克网盘（实验性）')) {
-    return null;
-  }
-  return name;
 }
 
 Directory? _applicationBundle() {

@@ -67,17 +67,21 @@ class ShelfBatchScreen extends StatefulWidget {
     required this.entries,
     required this.singleBooks,
     this.currentShelf,
+    this.selectionFixed = false,
   });
   final LibraryCatalog catalog;
   final List<LibraryEntry> entries;
   final bool singleBooks;
   final Shelf? currentShelf;
+  final bool selectionFixed;
   @override
   State<ShelfBatchScreen> createState() => _ShelfBatchScreenState();
 }
 
 class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
-  final _selected = <String>{};
+  late final _selected = widget.selectionFixed
+      ? _groups.keys.toSet()
+      : <String>{};
   ShelfId? _target;
   bool _busy = false;
   late final Map<String, List<LibraryEntry>> _groups = _groupEntries();
@@ -143,17 +147,21 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
   Widget build(BuildContext context) {
     final shelves = widget.catalog.shelves;
     final rows = _groups.entries.toList();
+    final title = widget.selectionFixed ? '管理所选漫画' : '批量管理漫画';
     return Scaffold(
       appBar: CNCompactWindowToolbar.available
           ? CNCompactWindowToolbar(
               onBack: () => Navigator.maybePop(context),
-              title: const Text(
-                '批量管理漫画',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              title: Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
               actions: const [],
             )
-          : AppBar(title: const Text('批量管理漫画')),
+          : AppBar(title: Text(title)),
       body: Column(
         children: [
           Padding(
@@ -166,22 +174,23 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
                 Text(
                   '已选 ${_selected.length} ${widget.singleBooks ? '本' : '个系列'}',
                 ),
-                TextButton(
-                  onPressed: _busy
-                      ? null
-                      : () => setState(() {
-                          if (_selected.length == _groups.length) {
-                            _selected.clear();
-                          } else {
-                            _selected.addAll(_groups.keys);
-                          }
-                        }),
-                  child: Text(
-                    _selected.length == _groups.length && _groups.isNotEmpty
-                        ? '取消全选'
-                        : '全选',
+                if (!widget.selectionFixed)
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() {
+                            if (_selected.length == _groups.length) {
+                              _selected.clear();
+                            } else {
+                              _selected.addAll(_groups.keys);
+                            }
+                          }),
+                    child: Text(
+                      _selected.length == _groups.length && _groups.isNotEmpty
+                          ? '取消全选'
+                          : '全选',
+                    ),
                   ),
-                ),
                 SizedBox(
                   width: 190,
                   child: DropdownButtonFormField<ShelfId>(
@@ -235,30 +244,34 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
               itemCount: rows.length,
               itemBuilder: (context, index) {
                 final row = rows[index], entry = row.value.first;
-                return CheckboxListTile(
-                  title: Text(
-                    widget.singleBooks
-                        ? '${entry.series.title} · ${entry.publication.title}'
-                        : entry.series.title,
-                  ),
-                  subtitle: Text(
-                    widget.singleBooks
-                        ? entry.edition ??
-                              entry.document.title ??
-                              entry.document.format.name
-                        : '当前列表显示 ${row.value.length} 个文件 · 操作整个系列',
-                  ),
-                  value: _selected.contains(row.key),
-                  onChanged: _busy
-                      ? null
-                      : (value) => setState(() {
-                          if (value == true) {
-                            _selected.add(row.key);
-                          } else {
-                            _selected.remove(row.key);
-                          }
-                        }),
+                final title = Text(
+                  widget.singleBooks
+                      ? '${entry.series.title} · ${entry.publication.title}'
+                      : entry.series.title,
                 );
+                final subtitle = Text(
+                  widget.singleBooks
+                      ? entry.edition ??
+                            entry.document.title ??
+                            entry.document.format.name
+                      : '当前列表显示 ${row.value.length} 个文件 · 操作整个系列',
+                );
+                return widget.selectionFixed
+                    ? ListTile(title: title, subtitle: subtitle)
+                    : CheckboxListTile(
+                        title: title,
+                        subtitle: subtitle,
+                        value: _selected.contains(row.key),
+                        onChanged: _busy
+                            ? null
+                            : (value) => setState(() {
+                                if (value == true) {
+                                  _selected.add(row.key);
+                                } else {
+                                  _selected.remove(row.key);
+                                }
+                              }),
+                      );
               },
             ),
           ),

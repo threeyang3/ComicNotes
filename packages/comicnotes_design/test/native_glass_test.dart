@@ -136,6 +136,31 @@ void main() {
                   onPressed: () {},
                   icon: const Icon(CupertinoIcons.eye),
                 ),
+                IconButton(
+                  tooltip: '开启多选',
+                  onPressed: () {},
+                  icon: const Icon(Icons.checklist_rounded),
+                ),
+                IconButton(
+                  tooltip: '退出多选',
+                  onPressed: () {},
+                  isSelected: true,
+                  icon: const Icon(Icons.checklist_rounded),
+                  selectedIcon: const Icon(CupertinoIcons.xmark),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: '筛选阅读状态',
+                  itemBuilder: (_) => const [],
+                  child: const Padding(
+                    padding: EdgeInsets.all(8),
+                    child: Row(
+                      children: [
+                        Icon(CupertinoIcons.line_horizontal_3_decrease),
+                        Text('全部'),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -154,8 +179,12 @@ void main() {
         'photo.on.rectangle',
         'doc.text',
         'eye',
+        'checklist',
+        'xmark',
+        'line.3.horizontal.decrease',
       ],
     );
+    expect(items[6]['selected'], isTrue);
     final options = items.first['options'] as List;
     expect(options[0]['label'], '书名');
     expect(options[0]['checked'], true);

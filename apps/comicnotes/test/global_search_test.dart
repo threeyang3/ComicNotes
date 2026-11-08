@@ -1,11 +1,17 @@
+import 'dart:io';
+
+import 'package:comicnotes/features/covers/cover_cache.dart';
 import 'package:comicnotes/features/search/global_search_page.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'remote_fixture.dart';
 
 LibraryEntry _book(
   String id, {
@@ -195,6 +201,76 @@ void main() {
   );
 
   testWidgets(
+    'book results show cached covers without opening a comic source',
+    (tester) async {
+      _viewport(tester);
+      final controller = GlobalSearchController()..field.text = '雨夜';
+      addTearDown(controller.dispose);
+      final book = _book('cached');
+      final missing = _book('uncached');
+      final cachedRow = find.byKey(const ValueKey('search-book-cached'));
+      final missingRow = find.byKey(const ValueKey('search-book-uncached'));
+      final thumbnail = find.descendant(
+        of: cachedRow,
+        matching: find.byType(Image),
+      );
+      var opens = 0;
+      await tester.runAsync(() async {
+        final directory = await Directory.systemTemp.createTemp(
+          'manjian-search-',
+        );
+        addTearDown(() => directory.delete(recursive: true));
+        final source = await File(
+          '${directory.path}/sample.cbz',
+        ).writeAsBytes(remoteArchive(count: 1));
+        final covers = CoverCache(
+          directory: directory.path,
+          openDocument: (id) {
+            opens++;
+            return CbzDocument.open(source.path, id: id);
+          },
+        );
+        addTearDown(covers.dispose);
+        expect(await covers.load(book.document), isNotNull);
+        expect(opens, 1);
+        await _mount(
+          tester,
+          controller,
+          MemoryLibraryCatalog([book, missing]),
+          MemoryAnnotationStore(),
+          covers: covers,
+        );
+        for (final row in [cachedRow, missingRow]) {
+          final builder = tester.widget<FutureBuilder<File?>>(
+            find.descendant(
+              of: row,
+              matching: find.byType(FutureBuilder<File?>),
+            ),
+          );
+          await builder.future;
+        }
+        await tester.pump();
+        await precacheImage(
+          tester.widget<Image>(thumbnail).image,
+          tester.element(thumbnail),
+        );
+      });
+      await tester.pumpAndSettle();
+      expect(thumbnail, findsOneWidget);
+      expect(
+        find.descendant(
+          of: missingRow,
+          matching: find.byType(CNPosterPlaceholder),
+        ),
+        findsOneWidget,
+      );
+      expect(opens, 1);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'author-only metadata matches do not match every note from that author',
     (tester) async {
       _viewport(tester);
@@ -332,6 +408,7 @@ Future<void> _mount(
   LibraryCatalog catalog,
   AnnotationStore store, {
   bool dark = false,
+  CoverCache? covers,
   Future<void> Function(LibraryEntry)? onBook,
   Future<void> Function(Annotation)? onNote,
 }) async {
@@ -343,6 +420,7 @@ Future<void> _mount(
           catalog: catalog,
           store: store,
           controller: controller,
+          covers: covers,
           onOpenBook: onBook ?? (_) async {},
           onOpenNote: onNote ?? (_) async {},
         ),

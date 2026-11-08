@@ -54,6 +54,7 @@ abstract final class CNNativeGlass {
     }
 
     String? symbol(Widget? w) {
+      if (w is Padding) return symbol(w.child);
       if (w is Row) {
         for (final child in w.children) {
           final value = symbol(child);
@@ -67,6 +68,7 @@ abstract final class CNNativeGlass {
         CupertinoIcons.chevron_right: 'chevron.right',
         CupertinoIcons.chevron_down: 'chevron.down',
         CupertinoIcons.sort_down: 'line.3.horizontal.decrease',
+        CupertinoIcons.line_horizontal_3_decrease: 'line.3.horizontal.decrease',
         CupertinoIcons.arrow_up_arrow_down: 'arrow.up.arrow.down',
         CupertinoIcons.slider_horizontal_3: 'slider.horizontal.3',
         CupertinoIcons.square_grid_2x2: 'square.grid.2x2',
@@ -89,8 +91,10 @@ abstract final class CNNativeGlass {
         CupertinoIcons.eye: 'eye',
         CupertinoIcons.square_stack_3d_up: 'square.stack.3d.up',
         CupertinoIcons.cloud_download: 'icloud.and.arrow.down',
+        CupertinoIcons.xmark: 'xmark',
         CupertinoIcons.xmark_circle: 'xmark.circle',
         CupertinoIcons.trash: 'trash',
+        Icons.checklist_rounded: 'checklist',
       }[icon];
     }
 
@@ -113,13 +117,15 @@ abstract final class CNNativeGlass {
         callbacks[id] = (_) =>
             (w.onPressed ?? () => Navigator.maybePop(context))();
       } else if (w is IconButton) {
+        final active = w.isSelected == true;
         items.add({
           'id': id,
           'kind': 'button',
           'label': w.tooltip ?? '',
-          'symbol': symbol(w.icon) ?? 'ellipsis',
+          'symbol':
+              symbol(active ? w.selectedIcon ?? w.icon : w.icon) ?? 'ellipsis',
           'enabled': w.onPressed != null,
-          'selected': w.color != null,
+          'selected': active || w.color != null,
         });
         callbacks[id] = (_) => w.onPressed?.call();
       } else if (w is PopupMenuButton) {
@@ -156,7 +162,7 @@ abstract final class CNNativeGlass {
           'id': id,
           'kind': 'menu',
           'label': w.tooltip ?? '',
-          'symbol': symbol(w.icon) ?? 'ellipsis',
+          'symbol': symbol(w.icon) ?? symbol(w.child) ?? 'ellipsis',
           'options': options,
           'enabled': w.enabled,
         });
