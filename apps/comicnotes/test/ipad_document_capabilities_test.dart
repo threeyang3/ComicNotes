@@ -23,29 +23,23 @@ import 'remote_fixture.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test(
-    'iPad blocks PDF without changing the default desktop capabilities',
-    () {
-      for (final format in [
-        DocumentFormat.cbz,
-        DocumentFormat.epub,
-        DocumentFormat.mobi,
-      ]) {
-        expect(DocumentCapabilities.ipad.supports(format), isTrue);
-      }
-      expect(DocumentCapabilities.all.supports(DocumentFormat.pdf), isTrue);
-      expect(DocumentCapabilities.ipad.supports(DocumentFormat.pdf), isFalse);
-      const error = DocumentCapabilityException(
-        DocumentCapabilities.ipadPdfUnavailable,
-      );
-      expect(sourceMessage(error), DocumentCapabilities.ipadPdfUnavailable);
-      expect(downloadQueueReason(error.code), error.message);
-      expect(
-        const LocalDocumentFactory().capabilities,
-        DocumentCapabilities.all,
-      );
-    },
-  );
+  test('iPad blocks PDF without changing the default desktop capabilities', () {
+    for (final format in [
+      DocumentFormat.cbz,
+      DocumentFormat.epub,
+      DocumentFormat.mobi,
+    ]) {
+      expect(DocumentCapabilities.ipad.supports(format), isTrue);
+    }
+    expect(DocumentCapabilities.all.supports(DocumentFormat.pdf), isTrue);
+    expect(DocumentCapabilities.ipad.supports(DocumentFormat.pdf), isFalse);
+    const error = DocumentCapabilityException(
+      DocumentCapabilities.ipadPdfUnavailable,
+    );
+    expect(sourceMessage(error), DocumentCapabilities.ipadPdfUnavailable);
+    expect(downloadQueueReason(error.code), error.message);
+    expect(const LocalDocumentFactory().capabilities, DocumentCapabilities.all);
+  });
 
   test(
     'iPad factory rejects direct PDF open and inspection before reading',
@@ -202,106 +196,102 @@ void main() {
     );
   }
 
-  testWidgets(
-    'iPad explains PDF rows and excludes them from folder imports',
-    (tester) async {
-      tester.view.physicalSize = const Size(1100, 800);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final pdf = SourceEntry(
-        locator: SourceLocator('synced-pdf'),
-        name: '已同步.pdf',
-        kind: SourceEntryKind.file,
-      );
-      final nested = SourceEntry(
-        locator: SourceLocator('nested'),
-        name: '子文件夹',
-        kind: SourceEntryKind.directory,
-      );
-      final otherPdf = SourceEntry(
-        locator: SourceLocator('nested-pdf'),
-        name: '尚未入库.pdf',
-        kind: SourceEntryKind.file,
-      );
-      final remote = RemoteFixture(Uint8List(0));
-      remote.directories[childDirectory.locator] = [candidate, pdf, nested];
-      remote.directories[nested.locator] = [otherPdf];
-      final catalog = MemoryLibraryCatalog();
-      final registry = SourceRegistry([remote]);
-      final importer = AddRemotePublication(
-        catalog: catalog,
-        validateFirstPage: checkImage,
-      );
-      final saved = await importer.register(
-        binding: SourceBinding(registry, remote),
-        entry: pdf,
-        title: '已有 PDF',
-        newSeriesTitle: 'Series',
-        cancellation: CancellationController().token,
-      );
-      final sources = SourcesController(
-        registry: registry,
-        catalog: catalog,
-        importer: importer,
-        deferredImport: true,
-        describeSources: () => [
-          BrowseSourceInfo(
-            remote.id,
-            'Synthetic',
-            SourceLocator('opaque-root'),
-            '',
-          ),
-        ],
-      );
-      addTearDown(sources.dispose);
-      await sources.select(sources.sources.single);
-      await sources.enter(childDirectory);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: SourcesScreen(
-              controller: sources,
-              capabilities: DocumentCapabilities.ipad,
-              onShow: (_) => fail('PDF must not launch a reader'),
-            ),
+  testWidgets('iPad explains PDF rows and excludes them from folder imports', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1100, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final pdf = SourceEntry(
+      locator: SourceLocator('synced-pdf'),
+      name: '已同步.pdf',
+      kind: SourceEntryKind.file,
+    );
+    final nested = SourceEntry(
+      locator: SourceLocator('nested'),
+      name: '子文件夹',
+      kind: SourceEntryKind.directory,
+    );
+    final otherPdf = SourceEntry(
+      locator: SourceLocator('nested-pdf'),
+      name: '尚未入库.pdf',
+      kind: SourceEntryKind.file,
+    );
+    final remote = RemoteFixture(Uint8List(0));
+    remote.directories[childDirectory.locator] = [candidate, pdf, nested];
+    remote.directories[nested.locator] = [otherPdf];
+    final catalog = MemoryLibraryCatalog();
+    final registry = SourceRegistry([remote]);
+    final importer = AddRemotePublication(
+      catalog: catalog,
+      validateFirstPage: checkImage,
+    );
+    final saved = await importer.register(
+      binding: SourceBinding(registry, remote),
+      entry: pdf,
+      title: '已有 PDF',
+      newSeriesTitle: 'Series',
+      cancellation: CancellationController().token,
+    );
+    final sources = SourcesController(
+      registry: registry,
+      catalog: catalog,
+      importer: importer,
+      deferredImport: true,
+      describeSources: () => [
+        BrowseSourceInfo(
+          remote.id,
+          'Synthetic',
+          SourceLocator('opaque-root'),
+          '',
+        ),
+      ],
+    );
+    addTearDown(sources.dispose);
+    await sources.select(sources.sources.single);
+    await sources.enter(childDirectory);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SourcesScreen(
+            controller: sources,
+            capabilities: DocumentCapabilities.ipad,
+            onShow: (_) => fail('PDF must not launch a reader'),
           ),
         ),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        find.text(DocumentCapabilities.ipadPdfUnavailable),
-        findsOneWidget,
-      );
-      expect(find.byType(Checkbox), findsOneWidget);
-      final existingAction = tester.widget<TextButton>(
-        find.widgetWithText(TextButton, '在书库显示'),
-      );
-      expect(existingAction.onPressed, isNull);
-      await tester.tap(find.text(pdf.name));
-      await tester.pumpAndSettle();
-      expect(find.text('加入书库'), findsNothing);
-      await tester.tap(find.text('选择可导入漫画'));
-      await tester.pumpAndSettle();
-      expect(find.text('导入所选 1 本'), findsOneWidget);
-      await tester.tap(find.text('清除选择'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('导入当前文件夹'));
-      await tester.pumpAndSettle();
-      expect(find.text('导入 1 本漫画'), findsOneWidget);
-      await tester.tap(find.text('加入书库'));
-      await tester.pumpAndSettle();
-      expect(catalog.entries, hasLength(2));
-      expect(
-        catalog.findRemote(remote.id, pdf.locator)?.document.id,
-        saved.entry.document.id,
-      );
-      expect(catalog.findRemote(remote.id, candidate.locator), isNotNull);
-      expect(catalog.findRemote(remote.id, otherPdf.locator), isNull);
-      expect([remote.stats, remote.opens, remote.reads], [0, 0, 0]);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(DocumentCapabilities.ipadPdfUnavailable), findsOneWidget);
+    expect(find.byType(Checkbox), findsOneWidget);
+    final existingAction = tester.widget<TextButton>(
+      find.widgetWithText(TextButton, '在书库显示'),
+    );
+    expect(existingAction.onPressed, isNull);
+    await tester.tap(find.text(pdf.name));
+    await tester.pumpAndSettle();
+    expect(find.text('加入书库'), findsNothing);
+    await tester.tap(find.text('选择可导入漫画'));
+    await tester.pumpAndSettle();
+    expect(find.text('导入所选 1 本'), findsOneWidget);
+    await tester.tap(find.text('清除选择'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('导入当前文件夹'));
+    await tester.pumpAndSettle();
+    expect(find.text('导入 1 本漫画'), findsOneWidget);
+    await tester.tap(find.text('加入书库'));
+    await tester.pumpAndSettle();
+    expect(catalog.entries, hasLength(2));
+    expect(
+      catalog.findRemote(remote.id, pdf.locator)?.document.id,
+      saved.entry.document.id,
+    );
+    expect(catalog.findRemote(remote.id, candidate.locator), isNotNull);
+    expect(catalog.findRemote(remote.id, otherPdf.locator), isNull);
+    expect([remote.stats, remote.opens, remote.reads], [0, 0, 0]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
 
 LibraryEntry _pdfEntry(SourceId source, int pageCount) {

@@ -99,9 +99,7 @@ class _IPadLibraryState extends State<_IPadLibrary>
   bool _canUse(LibraryEntry entry) {
     final reason = _capabilities.unavailableReason(entry.document.format);
     if (reason == null) return true;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(reason)),
-    );
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(reason)));
     return false;
   }
 

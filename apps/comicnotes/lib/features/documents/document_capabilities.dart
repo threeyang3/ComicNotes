@@ -15,9 +15,8 @@ class DocumentCapabilities {
 
   bool supports(DocumentFormat format) => format != DocumentFormat.pdf || pdf;
 
-  String? unavailableReason(DocumentFormat format) => supports(format)
-      ? null
-      : ipadPdfUnavailable;
+  String? unavailableReason(DocumentFormat format) =>
+      supports(format) ? null : ipadPdfUnavailable;
 
   String get sourceDescription => pdf
       ? 'CBZ、图片 EPUB 按需读取；MOBI 打开需完整校验，PDF 首开需缓存整本。均可下载离线副本。'

@@ -59,9 +59,8 @@ Future<Widget> _initializeApp(
       icons: dependencies.seriesLinkIcons,
     ),
     openDocument: (documentId) => dependencies.preparations.open(documentId),
-    openVolumeDocument: (documentId, cancellation) => dependencies
-        .preparations
-        .open(documentId, cancellation: cancellation),
+    openVolumeDocument: (documentId, cancellation) =>
+        dependencies.preparations.open(documentId, cancellation: cancellation),
     chapterOpener: dependencies.openDocument,
     sources: dependencies.sources,
     preparations: dependencies.preparations,

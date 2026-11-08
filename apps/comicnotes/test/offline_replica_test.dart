@@ -882,86 +882,83 @@ void main() {
     (true, false),
     (false, true),
   ]) {
-    test(
-      'completed replica recovery in a new storage root '
-      '(altered: $altered, observerThrows: $observerThrows)',
-      () async {
-        final identity = f.identity();
-        final downloaded = await f.download();
-        final id = downloaded.documentId;
-        final original = File(await f.files.path(downloaded.target));
-        final previous = f.documents
-            .replicasForDocument(id)
-            .singleWhere((replica) => replica.id == downloaded.replicaId);
-        final newRoot = '${f.dir.path}/new-container/offline';
-        final target = File('$newRoot/${downloaded.target}');
-        await target.parent.create(recursive: true);
-        await original.copy(target.path);
-        if (altered) {
-          final bytes = await target.readAsBytes();
-          bytes[0] ^= 1;
-          await target.writeAsBytes(bytes);
-        }
-        await original.writeAsString('old path is outside current storage');
-        f.registry.unregister(f.remote.id);
-        f.db.dispose();
-        f.openDb(offlineRoot: newRoot);
+    test('completed replica recovery in a new storage root '
+        '(altered: $altered, observerThrows: $observerThrows)', () async {
+      final identity = f.identity();
+      final downloaded = await f.download();
+      final id = downloaded.documentId;
+      final original = File(await f.files.path(downloaded.target));
+      final previous = f.documents
+          .replicasForDocument(id)
+          .singleWhere((replica) => replica.id == downloaded.replicaId);
+      final newRoot = '${f.dir.path}/new-container/offline';
+      final target = File('$newRoot/${downloaded.target}');
+      await target.parent.create(recursive: true);
+      await original.copy(target.path);
+      if (altered) {
+        final bytes = await target.readAsBytes();
+        bytes[0] ^= 1;
+        await target.writeAsBytes(bytes);
+      }
+      await original.writeAsString('old path is outside current storage');
+      f.registry.unregister(f.remote.id);
+      f.db.dispose();
+      f.openDb(offlineRoot: newRoot);
 
-        final progress = <OfflineRecoveryProgress>[];
-        await f.coordinator.recover(
-          onProgress: (value) {
-            progress.add(value);
-            if (observerThrows && value.fileBytes > 0) {
-              throw StateError('Synthetic progress observer failure');
-            }
-          },
-        );
-        expect(progress.first.completed, 0);
-        expect(progress.first.total, 1);
-        final hashing = progress.where((p) => p.fileBytes > 0).toList();
-        expect(hashing.first.verifiedBytes, 0);
-        expect(hashing.last.verifiedBytes, downloaded.size);
-        expect(hashing.last.fileBytes, downloaded.size);
-        expect(progress.last.completed, 1);
-        expect(progress.last.fraction, 1);
-
-        final restored = f.documents
-            .replicasForDocument(id)
-            .singleWhere((replica) => replica.id == downloaded.replicaId);
-        expect(
-          await original.readAsString(),
-          'old path is outside current storage',
-        );
-        expect(f.identity(), identity);
-        if (altered) {
-          expect(f.store.latest(id)?.phase, OfflinePhase.quarantined);
-          expect(restored.availability, DocumentAvailability.unavailable);
-          expect(restored.location, previous.location);
-          expect(await target.length(), downloaded.size);
-        } else {
-          expect(f.store.latest(id)?.phase, OfflinePhase.completed);
-          expect(restored.location, target.path);
-          expect(restored.sourceId, previous.sourceId);
-          expect(restored.fingerprint, previous.fingerprint);
-          expect(restored.cachedAt, previous.cachedAt);
-          expect(restored.updatedAt, previous.updatedAt);
-          // A second recovery with the current locator should only check length.
-          f.files.fault = 'digest';
-          progress.clear();
-          await f.coordinator.recover(onProgress: progress.add);
-          expect(progress.every((p) => p.fileBytes == 0), isTrue);
-          expect(progress.last.completed, 1);
-          expect(await target.length(), downloaded.size);
-          final opened = await f.open(id);
-          try {
-            expect(opened.id, id);
-            await checkImage(await opened.readPage(1));
-          } finally {
-            await opened.close();
+      final progress = <OfflineRecoveryProgress>[];
+      await f.coordinator.recover(
+        onProgress: (value) {
+          progress.add(value);
+          if (observerThrows && value.fileBytes > 0) {
+            throw StateError('Synthetic progress observer failure');
           }
+        },
+      );
+      expect(progress.first.completed, 0);
+      expect(progress.first.total, 1);
+      final hashing = progress.where((p) => p.fileBytes > 0).toList();
+      expect(hashing.first.verifiedBytes, 0);
+      expect(hashing.last.verifiedBytes, downloaded.size);
+      expect(hashing.last.fileBytes, downloaded.size);
+      expect(progress.last.completed, 1);
+      expect(progress.last.fraction, 1);
+
+      final restored = f.documents
+          .replicasForDocument(id)
+          .singleWhere((replica) => replica.id == downloaded.replicaId);
+      expect(
+        await original.readAsString(),
+        'old path is outside current storage',
+      );
+      expect(f.identity(), identity);
+      if (altered) {
+        expect(f.store.latest(id)?.phase, OfflinePhase.quarantined);
+        expect(restored.availability, DocumentAvailability.unavailable);
+        expect(restored.location, previous.location);
+        expect(await target.length(), downloaded.size);
+      } else {
+        expect(f.store.latest(id)?.phase, OfflinePhase.completed);
+        expect(restored.location, target.path);
+        expect(restored.sourceId, previous.sourceId);
+        expect(restored.fingerprint, previous.fingerprint);
+        expect(restored.cachedAt, previous.cachedAt);
+        expect(restored.updatedAt, previous.updatedAt);
+        // A second recovery with the current locator should only check length.
+        f.files.fault = 'digest';
+        progress.clear();
+        await f.coordinator.recover(onProgress: progress.add);
+        expect(progress.every((p) => p.fileBytes == 0), isTrue);
+        expect(progress.last.completed, 1);
+        expect(await target.length(), downloaded.size);
+        final opened = await f.open(id);
+        try {
+          expect(opened.id, id);
+          await checkImage(await opened.readPage(1));
+        } finally {
+          await opened.close();
         }
-      },
-    );
+      }
+    });
   }
   test(
     'R1 quarantined published file survives repeated restart recovery',

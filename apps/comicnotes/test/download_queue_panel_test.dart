@@ -113,23 +113,24 @@ Widget _app(
 );
 
 Future<LibraryEntry> _register(OfflineFixture fixture, String title) async {
-  final result = await AddRemotePublication(
-    catalog: fixture.catalog,
-    validateFirstPage: checkImage,
-  ).register(
-    binding: SourceBinding(
-      fixture.registry,
-      fixture.registry.require(fixture.remote.id),
-    ),
-    entry: SourceEntry(
-      locator: SourceLocator(title),
-      name: '$title.cbz',
-      kind: SourceEntryKind.file,
-    ),
-    title: title,
-    seriesId: fixture.entry.series.id,
-    cancellation: CancellationController().token,
-  );
+  final result =
+      await AddRemotePublication(
+        catalog: fixture.catalog,
+        validateFirstPage: checkImage,
+      ).register(
+        binding: SourceBinding(
+          fixture.registry,
+          fixture.registry.require(fixture.remote.id),
+        ),
+        entry: SourceEntry(
+          locator: SourceLocator(title),
+          name: '$title.cbz',
+          kind: SourceEntryKind.file,
+        ),
+        title: title,
+        seriesId: fixture.entry.series.id,
+        cancellation: CancellationController().token,
+      );
   return result.entry;
 }
 

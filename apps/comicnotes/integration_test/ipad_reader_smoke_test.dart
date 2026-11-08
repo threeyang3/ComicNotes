@@ -442,7 +442,11 @@ void main() {
             seriesId: entry.series.id,
             title: '从 Mac 同步的 PDF',
           ),
-          document: Document(id: pdfId, format: DocumentFormat.pdf, pageCount: 3),
+          document: Document(
+            id: pdfId,
+            format: DocumentFormat.pdf,
+            pageCount: 3,
+          ),
           isSyncedOnly: true,
           progress: DocumentProgress(
             documentId: pdfId,
@@ -457,12 +461,17 @@ void main() {
       await tester.pumpAndSettle();
       final pdfRow = find.widgetWithText(ListTile, '从 Mac 同步的 PDF');
       expect(pdfRow, findsOneWidget);
-      expect(find.text(DocumentCapabilities.ipadPdfUnavailable), findsOneWidget);
+      expect(
+        find.text(DocumentCapabilities.ipadPdfUnavailable),
+        findsOneWidget,
+      );
       expect(tester.widget<ListTile>(pdfRow).onTap, isNull);
       expect(
-        tester.widget<IconButton>(
-          find.descendant(of: pdfRow, matching: find.byType(IconButton)),
-        ).onPressed,
+        tester
+            .widget<IconButton>(
+              find.descendant(of: pdfRow, matching: find.byType(IconButton)),
+            )
+            .onPressed,
         isNull,
       );
       await expectLater(

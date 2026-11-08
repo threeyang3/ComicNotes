@@ -42,9 +42,7 @@ void main() {
     );
     expect(indicator.value, .5);
     expect(find.text('资料库已打开'), findsNothing);
-    ready.complete(
-      const MaterialApp(home: Scaffold(body: Text('资料库已打开'))),
-    );
+    ready.complete(const MaterialApp(home: Scaffold(body: Text('资料库已打开'))));
     await tester.pumpAndSettle();
     expect(find.text('资料库已打开'), findsOneWidget);
     expect(find.text('正在打开漫笺'), findsNothing);
@@ -56,10 +54,7 @@ void main() {
   ) async {
     final ready = Completer<Widget>();
     await tester.pumpWidget(
-      AppBootstrap(
-        errorMessage: '无法打开资料库',
-        initialize: (_) => ready.future,
-      ),
+      AppBootstrap(errorMessage: '无法打开资料库', initialize: (_) => ready.future),
     );
     ready.completeError(StateError('storage unavailable'));
     await tester.pumpAndSettle();
