@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -22,6 +24,9 @@ class CoverCache {
   final Future<ComicDocument> Function(DocumentId) openDocument;
   final DiskCacheActivity? cacheActivity;
   final _pending = <String, Future<File?>>{};
+  final _cachedReads = <String, Future<File?>>{};
+  static const _thumbnailWidth = 440;
+  static const _thumbnailHeight = 660;
   int _generation = 0;
   Future<void> _queue = Future<void>.value();
   Completer<void>? _visibleAgain;
@@ -74,15 +79,31 @@ class CoverCache {
     });
   }
 
-  Future<File?> _readCached(File target) async {
+  Future<File?> _readCached(File target) {
+    return _cachedReads.putIfAbsent(target.path, () {
+      final result = _readCachedFile(target);
+      unawaited(
+        result.then((_) {
+          if (identical(_cachedReads[target.path], result)) {
+            _cachedReads.remove(target.path);
+          }
+        }),
+      );
+      return result;
+    });
+  }
+
+  Future<File?> _readCachedFile(File target) async {
     try {
       if (await target.exists()) {
         // Validate cached bytes rather than leaving a permanently broken image.
-        final codec = await ui.instantiateImageCodec(
+        // Older caches only bounded width. Resize tall strips from these local
+        // bytes, including cache-only requests, without reopening the source.
+        return await _writeThumbnail(
           await target.readAsBytes(),
+          target,
+          reuseIfSized: true,
         );
-        codec.dispose();
-        return target;
       }
     } catch (_) {
       // A damaged cache is replaceable; source data is never modified.
@@ -127,26 +148,7 @@ class CoverCache {
     try {
       opened = await openDocument(document.id);
       if (opened.pageCount == 0) return null;
-      final bytes = await opened.coverBytes();
-      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 440);
-      try {
-        final frame = await codec.getNextFrame();
-        try {
-          final png = await frame.image.toByteData(
-            format: ui.ImageByteFormat.png,
-          );
-          if (png == null || _disposed) return null;
-          await target.parent.create(recursive: true);
-          final temporary = File('${target.path}.part');
-          await temporary.writeAsBytes(png.buffer.asUint8List(), flush: true);
-          await temporary.rename(target.path);
-          return target;
-        } finally {
-          frame.image.dispose();
-        }
-      } finally {
-        codec.dispose();
-      }
+      return await _writeThumbnail(await opened.coverBytes(), target);
     } catch (_) {
       // Cover failure must not block the library or change source availability.
       return null;
@@ -154,6 +156,57 @@ class CoverCache {
       try {
         await opened?.close();
       } catch (_) {}
+    }
+  }
+
+  Future<File?> _writeThumbnail(
+    Uint8List bytes,
+    File target, {
+    bool reuseIfSized = false,
+  }) async {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    ui.ImageDescriptor? descriptor;
+    ui.Codec? codec;
+    ui.Image? image;
+    try {
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      // Bound both dimensions before decoding. A narrow, long comic page must
+      // not turn into a huge thumbnail just to reach the usual cover width.
+      final scale = math.min(
+        1.0,
+        math.min(
+          _thumbnailWidth / descriptor.width,
+          _thumbnailHeight / descriptor.height,
+        ),
+      );
+      final width = math.max(1, (descriptor.width * scale).round());
+      final height = math.max(1, (descriptor.height * scale).round());
+      codec = await descriptor.instantiateCodec(
+        targetWidth: width,
+        targetHeight: height,
+      );
+      if (reuseIfSized &&
+          width == descriptor.width &&
+          height == descriptor.height) {
+        return _disposed ? null : target;
+      }
+      image = (await codec.getNextFrame()).image;
+      final png = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (png == null || _disposed) return null;
+      await target.parent.create(recursive: true);
+      final temporary = File('${target.path}.part');
+      try {
+        await temporary.writeAsBytes(png.buffer.asUint8List(), flush: true);
+        await temporary.rename(target.path);
+      } finally {
+        if (await temporary.exists()) await temporary.delete();
+      }
+      return target;
+    } finally {
+      image?.dispose();
+      codec?.dispose();
+      descriptor?.dispose();
+      buffer.dispose();
     }
   }
 

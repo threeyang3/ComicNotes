@@ -146,6 +146,64 @@ void main() {
     });
   }
 
+  for (final asynchronous in [false, true]) {
+    testWidgets('source close failure does not interrupt leaving and reopening '
+        '(asynchronous: $asynchronous)', (tester) async {
+      final document = _FailingCloseDocument(asynchronous: asynchronous);
+      final reported = <FlutterErrorDetails>[];
+      final previousErrorHandler = FlutterError.onError;
+      FlutterError.onError = (details) {
+        if (details.library == 'comicnotes_reader' &&
+            details.context?.toDescription() ==
+                'while closing a comic reader document') {
+          reported.add(details);
+        } else {
+          previousErrorHandler?.call(details);
+        }
+      };
+      addTearDown(() => FlutterError.onError = previousErrorHandler);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          home: const Scaffold(body: Text('Library')),
+        ),
+      );
+      unawaited(
+        navigator.currentState!.push<void>(
+          MaterialPageRoute(
+            builder: (_) => ComicReaderScreen(document: document),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final readerState = tester.state(find.byType(ComicReaderScreen));
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(document.closeCount, 1);
+      expect(readerState.mounted, isFalse);
+      expect(find.text('Library'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(reported, hasLength(1));
+      expect(reported.single.exception, isA<StateError>());
+      expect(reported.single.stack, isNotNull);
+
+      unawaited(
+        navigator.currentState!.push<void>(
+          MaterialPageRoute(
+            builder: (_) => ComicReaderScreen(document: _TestDocument(2)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1 / 2'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   Annotation draft(
     int page,
     PageId pageId,
@@ -1755,6 +1813,21 @@ class _PendingReadAheadDocument extends _TestDocument {
 
   @override
   void close() => closeCount++;
+}
+
+class _FailingCloseDocument extends _TestDocument {
+  _FailingCloseDocument({required this.asynchronous}) : super(2);
+
+  final bool asynchronous;
+  int closeCount = 0;
+
+  @override
+  Future<void> close() {
+    closeCount++;
+    final error = StateError('Synthetic source close failure');
+    if (asynchronous) return Future<void>.error(error);
+    throw error;
+  }
 }
 
 class _TallVolumeDocument extends _TestDocument {

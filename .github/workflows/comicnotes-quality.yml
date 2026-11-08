@@ -3,6 +3,7 @@ name: ComicNotes quality
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   workflow_dispatch:
     inputs:
       macos:
@@ -17,6 +18,9 @@ concurrency:
 
 jobs:
   scope:
+    # Draft pushes stay local; marking the PR ready runs the same quality checks.
+    # converted_to_draft also cancels an older run through workflow concurrency.
+    if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     outputs:
       dart: ${{ steps.scope.outputs.dart }}
@@ -38,7 +42,7 @@ jobs:
             exit 0
           fi
 
-          # Run the required workflow on every PR. Only applicable jobs need a build runner.
+          # Review-ready PRs keep the existing path-scoped quality checks.
           changes="$RUNNER_TEMP/comicnotes-changes"
           git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA" -- \
             ':(glob)apps/comicnotes/**' ':(glob)packages/comicnotes_*/**' \

@@ -90,32 +90,46 @@ class RemotePreparationController extends ChangeNotifier {
     }
   }
 
+  bool get _canPrepareInBackground =>
+      !_disposed && !_windowHidden && _foreground == 0;
+
+  bool _needsBackgroundPreparation(LibraryEntry entry) =>
+      capabilities.supports(entry.document.format) &&
+      entry.document.needsPreparation &&
+      entry.document.preparationError == null &&
+      entry.replica != null &&
+      registry.contains(entry.replica!.sourceId);
+
   Future<void> _drain() async {
-    if (_disposed || _running || _windowHidden || _foreground > 0) return;
+    if (_running || !_canPrepareInBackground) return;
     _running = true;
     try {
-      while (!_disposed && !_windowHidden && _foreground == 0) {
-        final pending = catalog.browseEntries
-            .where(
-              (e) =>
-                  capabilities.supports(e.document.format) &&
-                  e.document.needsPreparation &&
-                  e.document.preparationError == null &&
-                  e.replica != null &&
-                  registry.contains(e.replica!.sourceId),
-            )
-            .firstOrNull;
-        if (pending == null) break;
-        try {
-          await _prepare(pending.document.id);
-          if (_foreground == 0 && !_windowHidden && !_disposed) {
-            final prepared = _entry(pending.document.id);
-            if (prepared != null && !prepared.document.needsPreparation) {
-              await covers?.load(prepared.document);
-            }
+      while (_canPrepareInBackground) {
+        // Snapshot IDs once per batch instead of materializing the whole
+        // library after each book. The next pass includes arrivals during I/O.
+        final pending = {
+          for (final entry in catalog.browseEntries)
+            if (_needsBackgroundPreparation(entry)) entry.document.id,
+        };
+        if (pending.isEmpty) break;
+        for (final id in pending) {
+          if (!_canPrepareInBackground) return;
+          // A queued entry may have been prepared, removed or disconnected.
+          final current = _entry(id);
+          if (current == null || !_needsBackgroundPreparation(current)) {
+            continue;
           }
-        } catch (_) {
-          /* Persisted error is presented on the library entry. */
+          try {
+            await _prepare(id);
+            if (_canPrepareInBackground) {
+              final prepared = _entry(id);
+              if (prepared != null && !prepared.document.needsPreparation) {
+                await covers?.load(prepared.document);
+              }
+            }
+          } catch (_) {
+            /* Persisted error is presented on the library entry. */
+          }
         }
       }
     } finally {

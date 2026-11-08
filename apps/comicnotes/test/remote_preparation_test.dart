@@ -99,6 +99,87 @@ void main() {
   );
 
   test(
+    'background batches avoid per-book library scans and recheck queued work',
+    () async {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final catalog = _CountingCatalog(db);
+      final remote = RemoteFixture(remoteArchive(count: 1));
+      final registry = SourceRegistry([remote]);
+      final importer = AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      );
+      final ids = <DocumentId>[];
+      for (var i = 0; i < 12; i++) {
+        ids.add(
+          (await register(
+            importer,
+            registry,
+            remote,
+            'book-$i',
+          )).entry.document.id,
+        );
+      }
+      final skipped = catalog.summaryEntries[1].document.id;
+      catalog.fullScans = 0;
+      final entered = Completer<void>(), resume = Completer<void>();
+      remote.beforeStat = () async {
+        if (!entered.isCompleted) {
+          entered.complete();
+          await resume.future;
+        }
+      };
+      final coordinator = RemotePreparationController(
+        catalog: catalog,
+        registry: registry,
+        importer: importer,
+        openRaw: (_) => throw StateError('background work opened a reader'),
+      );
+      addTearDown(coordinator.dispose);
+      final ready = Completer<void>();
+      coordinator.addListener(() {
+        if (!ready.isCompleted &&
+            ids
+                .where((id) => id != skipped)
+                .every(
+                  (id) =>
+                      !catalog.browseDocument(id)!.document.needsPreparation,
+                )) {
+          ready.complete();
+        }
+      });
+      await entered.future.timeout(const Duration(seconds: 5));
+      try {
+        // Changes after the first snapshot must take effect before work starts.
+        catalog.setPreparationError(skipped, 'requires explicit retry');
+        ids.add(
+          (await register(
+            importer,
+            registry,
+            remote,
+            'late-book',
+          )).entry.document.id,
+        );
+        coordinator.schedule();
+        await Future<void>.delayed(Duration.zero);
+      } finally {
+        resume.complete();
+      }
+      await ready.future.timeout(const Duration(seconds: 10));
+      await Future<void>.delayed(Duration.zero);
+      // Initial batch, late arrival and at most one empty follow-up scan.
+      expect(catalog.fullScans, lessThanOrEqualTo(3));
+      expect(
+        catalog.browseDocument(skipped)!.document.preparationError,
+        'requires explicit retry',
+      );
+      expect(remote.opens, 12);
+      expect(remote.closes, remote.opens);
+    },
+  );
+
+  test(
     'background resumes pending jobs, preserves IDs and records failed inspection',
     () async {
       final db = sqlite3.openInMemory();
@@ -511,4 +592,20 @@ void main() {
       expect(catalog.entries.single.document.preparationError, isNull);
     },
   );
+}
+
+class _CountingCatalog extends SqliteLibraryCatalog {
+  _CountingCatalog(super.database);
+
+  int fullScans = 0;
+
+  @override
+  List<LibraryEntry> get summaryEntries {
+    fullScans++;
+    return super.summaryEntries;
+  }
+
+  @override
+  List<LibraryEntry> get entries =>
+      throw StateError('background preparation loaded whole-library page maps');
 }

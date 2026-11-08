@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:comicnotes/features/notes/note_editor.dart';
 import 'package:comicnotes/features/reader/reader_launcher.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
@@ -58,6 +60,62 @@ void main() {
       await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox.shrink());
     },
+  );
+
+  testWidgets(
+    'Mac reader draft survives resizing and layout changes before switching',
+    (tester) async {
+      final previousToolbar = CNCompactWindowToolbar.available;
+      CNCompactWindowToolbar.available = true;
+      addTearDown(() => CNCompactWindowToolbar.available = previousToolbar);
+      final first = _VolumeDocument('first', 1);
+      final second = _VolumeDocument('second', 2);
+      final fixture = _Fixture([first, second]);
+      await fixture.mount(tester);
+      await _openPageNote(tester);
+      final body = find.byKey(const ValueKey('note-body'));
+      await tester.enterText(body, 'Draft survives layout changes');
+      final editor = tester.state<NoteComposerState>(find.byType(NoteComposer));
+
+      for (final width in [660.0, 1400.0, 660.0, 1400.0]) {
+        tester.view.physicalSize = Size(width, 1000);
+        await tester.pumpAndSettle();
+        expect(
+          tester.state<NoteComposerState>(find.byType(NoteComposer)),
+          same(editor),
+        );
+        expect(
+          tester.widget<TextField>(body).controller?.text,
+          'Draft survives layout changes',
+        );
+        expect(tester.takeException(), isNull);
+      }
+      for (final layout in ['连续滚动', '垂直翻页', '双页', '从右向左']) {
+        await tester.tap(find.byTooltip('阅读布局'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text(layout));
+        await tester.tap(find.text(layout));
+        await tester.pumpAndSettle();
+        expect(
+          tester.state<NoteComposerState>(find.byType(NoteComposer)),
+          same(editor),
+        );
+        expect(tester.takeException(), isNull);
+      }
+
+      await _nextVolume(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('放弃并继续'));
+      await _waitForDocument(tester, second);
+      expect(first.closes, 1);
+      expect(find.byType(NoteComposer), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(second.closes, 1);
+      expect(find.text('Open reader'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
   for (final (label, size, japanese, saved, spread) in const [

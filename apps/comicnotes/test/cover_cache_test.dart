@@ -44,6 +44,53 @@ void main() {
   });
   tearDown(() async => root.delete(recursive: true));
 
+  for (final (width, height, thumbnailWidth, thumbnailHeight) in [
+    (100, 10000, 7, 660),
+    (1800, 100, 440, 24),
+    (800, 1200, 440, 660),
+    (24, 32, 24, 32),
+  ]) {
+    test('bounds $width x $height covers without upscaling', () async {
+      final archive = Archive()
+        ..addFile(
+          ArchiveFile.bytes(
+            'cover.png',
+            img.encodePng(img.Image(width: width, height: height)),
+          ),
+        );
+      await source.writeAsBytes(ZipEncoder().encode(archive));
+      final covers = cache();
+      addTearDown(covers.dispose);
+      final file = (await covers.load(record))!;
+      final thumbnail = img.decodePng(await file.readAsBytes())!;
+      expect(
+        [thumbnail.width, thumbnail.height],
+        [thumbnailWidth, thumbnailHeight],
+      );
+      expect(opens, 1);
+    });
+  }
+
+  test('oversized cached covers are bounded locally while offline', () async {
+    final first = cache();
+    final file = (await first.load(record))!;
+    first.dispose();
+    // Previous versions only constrained width, leaving long strips very tall.
+    await file.writeAsBytes(img.encodePng(img.Image(width: 44, height: 4400)));
+    await source.rename('${source.path}.offline');
+    final restarted = cache();
+    addTearDown(restarted.dispose);
+    final cached = await Future.wait([
+      restarted.load(record, cachedOnly: true),
+      restarted.load(record),
+    ]);
+    expect(cached.map((value) => value?.path), [file.path, file.path]);
+    final thumbnail = img.decodePng(await file.readAsBytes())!;
+    expect([thumbnail.width, thumbnail.height], [7, 660]);
+    expect(opens, 1);
+    expect(File('${file.path}.part').existsSync(), isFalse);
+  });
+
   for (final seriesCover in [true, false]) {
     testWidgets(
       'cover decodes to physical display size and remains sharp after resize (seriesCover=$seriesCover)',
@@ -52,10 +99,21 @@ void main() {
         tester.view.devicePixelRatio = 2;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
-        final covers = cache();
-        addTearDown(covers.dispose);
+        late CoverCache covers;
         late File file;
         await tester.runAsync(() async {
+          covers = cache();
+          addTearDown(covers.dispose);
+          if (!seriesCover) {
+            final archive = Archive()
+              ..addFile(
+                ArchiveFile.bytes(
+                  'cover.png',
+                  img.encodePng(img.Image(width: 640, height: 640)),
+                ),
+              );
+            await source.writeAsBytes(ZipEncoder().encode(archive));
+          }
           file = seriesCover
               ? await File('${root.path}/online-cover.png').writeAsBytes(
                   img.encodePng(img.Image(width: 1600, height: 2400)),
@@ -459,7 +517,7 @@ void main() {
       expect(opens, 1);
       expect(results[0]!.path, results[1]!.path);
       final thumbnail = img.decodePng(await results.first!.readAsBytes())!;
-      expect(thumbnail.width, 440);
+      expect(thumbnail.width, 256);
       first.dispose();
       // Source can be offline after restart and the cover remains available.
       await source.rename('${source.path}.offline');

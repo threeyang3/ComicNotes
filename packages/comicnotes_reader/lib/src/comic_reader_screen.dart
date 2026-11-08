@@ -1556,7 +1556,23 @@ F  沉浸阅读    Esc  恢复工具栏
     _pageController.dispose();
     _continuousController.dispose();
     _pageCache.dispose();
-    widget.document.close();
+    // Source cleanup can fail synchronously or asynchronously. Keep it from
+    // interrupting the widget tree's disposal, but retain the original error.
+    unawaited(
+      Future<void>.sync(widget.document.close).catchError((
+        Object error,
+        StackTrace stack,
+      ) {
+        FlutterError.reportError(
+          FlutterErrorDetails(
+            exception: error,
+            stack: stack,
+            library: 'comicnotes_reader',
+            context: ErrorDescription('while closing a comic reader document'),
+          ),
+        );
+      }),
+    );
     super.dispose();
   }
 

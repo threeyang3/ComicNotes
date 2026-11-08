@@ -204,7 +204,9 @@ flutter build macos --debug
 
 设置、统一搜索与标签搜索的当前验证见 [设置与搜索验收](docs/validation/settings-search.md)。N3 笔记生命周期改进的实现与本地验证见 [N3 验收记录](docs/validation/notes-n3-lifecycle.md)。macOS Debug 构建与固定签名安装结果、原生控件通道模拟、Flutter 明暗／窄窗预览及真实窗口验收分别记录，不将模拟测试当作完整实机视觉验收。历史批次结果见[开发状态](docs/development-status.md)。
 
-通用 Profile／Release 的构建能力与架构核对见 [macOS 构建记录](docs/validation/macos-universal-build.md)。常规 CI 按改动范围选择 macOS 检查；完整 Profile／Release 构建通过手动 workflow 显式启用，避免重复消耗托管构建资源。
+开发迭代先在本地验证，再集中推送。草稿 PR 的日常推送跳过 `ComicNotes quality` 的全部 jobs，不分配托管运行器；转为可审查（`ready_for_review`）时，按改动范围运行原有完整的格式、静态分析及单元／组件测试。可审查 PR 的后续推送继续检查，涉及平台、账号接入或依赖的变更仍自动执行 macOS 检查；重新转为草稿会取消同一 PR 尚未结束的验证。
+
+通用 Profile／Release 的构建能力与架构核对见 [macOS 构建记录](docs/validation/macos-universal-build.md)。手动触发 quality workflow 默认运行 Dart 检查；显式选择 `macos: true` 时，再执行 macOS Debug／Profile／Release 构建、授权回归和合成 Keychain 验证。
 
 | 路径 | 职责 |
 | --- | --- |
