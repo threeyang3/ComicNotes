@@ -208,6 +208,7 @@ def build_candidate(repo: Path, version: str, build: str, arch: str) -> Path:
         xcconfig.write_text(
             'CODE_SIGN_IDENTITY = -\nCODE_SIGN_STYLE = Manual\nDEVELOPMENT_TEAM =\n'
             'CODE_SIGNING_ALLOWED = YES\nCODE_SIGNING_REQUIRED = YES\n'
+            'CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO\n'
             'PROVISIONING_PROFILE_SPECIFIER =\nONLY_ACTIVE_ARCH = NO\n'
             f'ARCHS = {" ".join(sorted(required_arches))}\n'
             'MANJIAN_CLOUD_AUTH_LOCAL_INSTALL = NO\nMANJIAN_QUARK_LOCAL_INSTALL = NO\n'

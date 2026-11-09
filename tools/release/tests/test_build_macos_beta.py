@@ -183,6 +183,9 @@ class PayloadTests(unittest.TestCase):
                 (source / 'pubspec.lock').write_text('locked fixture')
                 target = source / 'apps/comicnotes/build/macos/Build/Products/Release/comicnotes.app'
                 shutil.copytree(self.app, target)
+            elif argv[:3] == ['/fake/flutter', 'build', 'macos']:
+                xcconfig = Path(kwargs['env']['XCODE_XCCONFIG_FILE']).read_text()
+                self.assertIn('CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO\n', xcconfig)
             elif argv[0] == '/usr/bin/ditto':
                 shutil.copytree(argv[1], argv[2])
             elif argv[:2] == ['/usr/bin/hdiutil', 'create']:
