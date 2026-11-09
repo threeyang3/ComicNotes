@@ -21,7 +21,7 @@ jobs:
     # Draft pushes stay local; marking the PR ready runs the same quality checks.
     # converted_to_draft also cancels an older run through workflow concurrency.
     if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.COMICNOTES_QUALITY_RUNNER || 'ubuntu-latest' }}
     outputs:
       dart: ${{ steps.scope.outputs.dart }}
       macos: ${{ steps.scope.outputs.macos }}
@@ -83,10 +83,15 @@ jobs:
   dart:
     needs: scope
     if: needs.scope.outputs.dart == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.COMICNOTES_QUALITY_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Verify preinstalled Flutter
+        if: runner.environment == 'self-hosted'
+        run: |
+          flutter --version --machine | jq -e '.frameworkVersion == "3.44.9"'
       - uses: subosito/flutter-action@v2
+        if: runner.environment == 'github-hosted'
         with:
           flutter-version: '3.44.9'
           cache: true
@@ -94,14 +99,20 @@ jobs:
   macos:
     needs: scope
     if: needs.scope.outputs.macos == 'true'
-    runs-on: macos-latest
+    runs-on: ${{ vars.COMICNOTES_QUALITY_RUNNER || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Verify preinstalled Flutter
+        if: runner.environment == 'self-hosted'
+        run: |
+          flutter --version --machine | jq -e '.frameworkVersion == "3.44.9"'
       - uses: subosito/flutter-action@v2
+        if: runner.environment == 'github-hosted'
         with:
           flutter-version: '3.44.9'
           cache: true
       - uses: actions/cache@v4
+        if: runner.environment == 'github-hosted'
         with:
           path: ~/Library/Caches/CocoaPods
           key: pods-${{ runner.os }}-${{ hashFiles('apps/comicnotes/macos/Podfile*', '**/pubspec.yaml', 'pubspec.lock') }}
