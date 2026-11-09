@@ -123,9 +123,10 @@ class _IPadLibraryState extends State<_IPadLibrary>
   Future<void> _accounts() =>
       showAccountPanel(context, deps.accounts, cloud: deps.accounts.cloud);
 
-  Future<void> _read(LibraryEntry entry) async {
+  Future<void> _read(LibraryEntry entry, {VoidCallback? onReaderShown}) async {
     if (_opening) return;
     if (!_canUse(entry)) return;
+    Future<bool> Function()? closeThisReader;
     await ReaderLauncher(
       catalog: deps.catalog,
       annotationStore: deps.annotationStore,
@@ -140,7 +141,8 @@ class _IPadLibraryState extends State<_IPadLibrary>
     ).open(
       context,
       entry.document.id,
-      onSourceCloseAvailable: (close) => _closeReader = close,
+      onReaderShown: onReaderShown,
+      onSourceCloseAvailable: (close) => _closeReader = closeThisReader = close,
       onReturnHome: () {
         if (mounted) setState(() => _tab = 0);
       },
@@ -148,7 +150,7 @@ class _IPadLibraryState extends State<_IPadLibrary>
         if (mounted) setState(() => _opening = loading);
       },
     );
-    _closeReader = null;
+    if (identical(_closeReader, closeThisReader)) _closeReader = null;
     if (mounted) setState(() {});
   }
 
@@ -269,7 +271,11 @@ class _IPadLibraryState extends State<_IPadLibrary>
           _rememberFolders(importer);
           if (mounted) {
             setState(() => _tab = 0);
-            await _read(result.entry);
+            final shown = Completer<void>();
+            final closed = _read(result.entry, onReaderShown: shown.complete);
+            // Subsequent Files requests may replace this reader while its
+            // normal completion continues to own document cleanup.
+            await Future.any([shown.future, closed]);
           }
         } else if (files.isNotEmpty && mounted) {
           await showLocalImportDialog(

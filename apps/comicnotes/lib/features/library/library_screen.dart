@@ -2334,7 +2334,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     _importingLocal = true;
     try {
-      if (!await _returnToLibrary('全部') || !mounted) return;
+      if (!await _leaveForSource() || !mounted) return;
       if (selection.paths.length == 1 &&
           await Directory(selection.paths.single).exists()) {
         await _importBatch(folder: selection.paths.single);
@@ -2342,7 +2342,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
         final files = selection.paths.where(isLocalComicPath).toList();
         if (files.length == 1) {
           final result = await _importSingle(files.single);
-          if (result != null && mounted) await _openEntry(result.entry);
+          if (result != null && mounted) {
+            final shown = Completer<void>();
+            final closed = _openEntry(
+              result.entry,
+              onReaderShown: shown.complete,
+            );
+            // Release the native selection and let the next Finder request
+            // navigate once this reader is presented. Its own future still
+            // owns document cleanup until the reader closes.
+            await Future.any([shown.future, closed]);
+          }
         } else if (files.isNotEmpty) {
           await _importBatch(files: files);
         }
@@ -2716,6 +2726,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     bool lookupOnly = false,
     bool fromStart = false,
     bool restoreAtStartup = false,
+    VoidCallback? onReaderShown,
   }) async {
     if (!restoreAtStartup) _cancelStartupRestore();
     if (_shouldShowFileLocations(entry)) {
@@ -2743,6 +2754,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     ).open(
       context,
       entry.document.id,
+      onReaderShown: onReaderShown,
       targetAnnotation: targetAnnotation,
       targetPageId: targetPageId,
       targetPageIndex: targetPageIndex,

@@ -50,6 +50,7 @@ class LocalFolderScan {
 Future<LocalFolderScan> scanLocalComicFolder(
   String root, {
   required Map<String, DocumentId> knownPaths,
+  bool Function(String)? isKnownSeries,
   Future<bool> Function(DocumentId)? isReadable,
   Future<List<FileSystemEntity>> Function(String)? listDirectory,
   bool recursive = true,
@@ -88,7 +89,10 @@ Future<LocalFolderScan> scanLocalComicFolder(
           result.files.add(
             LocalImportCandidate(
               path: path,
-              title: ImportTitle.forLocalPath(path),
+              title: ImportTitle.forLocalPath(
+                path,
+                isKnownSeries: isKnownSeries,
+              ),
               existing: existing,
             ),
           );
@@ -159,6 +163,12 @@ class LocalComicImporter {
   final knownPaths = <String, DocumentId>{};
   final importedOrigins = <String, String>{};
   final _series = <String, Series>{};
+
+  bool isKnownSeries(String title) =>
+      _series.containsKey(title.trim().toLowerCase());
+
+  ImportTitle titleForPath(String path) =>
+      ImportTitle.forLocalPath(path, isKnownSeries: isKnownSeries);
 
   Future<bool> isReadable(DocumentId id) async {
     final replica = catalog.browseDocument(id)?.replica;
@@ -232,7 +242,7 @@ class LocalComicImporter {
         await document.close();
       }
       cancellation?.throwIfCancelled();
-      final guessed = hint ?? ImportTitle.forLocalPath(origin);
+      final guessed = hint ?? titleForPath(origin);
       final seriesTitle = overrideTitles && hint != null
           ? hint.series
           : info?.series?.trim().isNotEmpty == true

@@ -18,7 +18,10 @@ class ImportTitle {
 
   static String volumeLabel(int number) => '第 $number 卷';
 
-  static ImportTitle forLocalPath(String file) {
+  static ImportTitle forLocalPath(
+    String file, {
+    bool Function(String)? isKnownSeries,
+  }) {
     var folder = p.dirname(file);
     final editions = <String>[];
     while (p.dirname(folder) != folder) {
@@ -41,6 +44,7 @@ class ImportTitle {
         p.basename(folder),
         for (final edition in editions) '[$edition]',
       ].join(' '),
+      isKnownSeries: isKnownSeries,
     );
   }
 
@@ -79,10 +83,25 @@ class ImportTitle {
       ? volumeLabel(number)
       : '$series · ${volumeLabel(number)}';
 
-  static ImportTitle forScan(String filename, String parent) {
+  static ImportTitle forScan(
+    String filename,
+    String parent, {
+    bool Function(String)? isKnownSeries,
+  }) {
     final folder = parse(
       parent.replaceAll(RegExp(r'\[(?:全|-)?\d+[卷巻册冊]\]$'), '').trim(),
     );
+    final result = parse(
+      filename,
+      isKnownSeries: (series) =>
+          isKnownSeries?.call(series) == true ||
+          series.toLowerCase() == folder.series.toLowerCase(),
+    );
+    // An existing complete title takes precedence over a shorter folder name
+    // (for example, ゴルゴ-13 inside ゴルゴ).
+    if (result.number == null && isKnownSeries?.call(result.series) == true) {
+      return result;
+    }
     final stem = fileStem(filename);
     final remainder = _withoutSeriesPrefix(stem, folder.series);
     if (remainder != null && remainder.isNotEmpty) {
@@ -126,11 +145,6 @@ class ImportTitle {
         edition,
       );
     }
-    final result = parse(
-      filename,
-      isKnownSeries: (series) =>
-          series.toLowerCase() == folder.series.toLowerCase(),
-    );
     if (result.number == null && remainder != null && remainder.isNotEmpty) {
       return ImportTitle(
         folder.series,

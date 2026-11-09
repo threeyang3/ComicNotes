@@ -2,6 +2,31 @@ import 'package:comicnotes/features/library/import_title.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('local paths and scans use the catalog beyond the immediate folder', () {
+    final known = {'风之谷'}.contains;
+    for (final title in [
+      ImportTitle.forLocalPath('/Downloads/风之谷-2.cbz', isKnownSeries: known),
+      ImportTitle.forScan('风之谷-2.cbz', 'Downloads', isKnownSeries: known),
+    ]) {
+      expect(title.series, '风之谷');
+      expect(title.number, 2);
+      expect(title.publication, '第 2 卷');
+    }
+    final unknown = ImportTitle.forLocalPath('/Downloads/风之谷-2.cbz');
+    expect(unknown.series, '风之谷-2');
+    expect(unknown.number, isNull);
+  });
+
+  test('a known complete title wins over a shorter local parent name', () {
+    final title = ImportTitle.forLocalPath(
+      '/漫画/ゴルゴ/ゴルゴ-13 [日版].cbz',
+      isKnownSeries: {'ゴルゴ', 'ゴルゴ-13'}.contains,
+    );
+    expect(title.series, 'ゴルゴ-13');
+    expect(title.number, isNull);
+    expect(title.edition, '日版');
+  });
+
   test('local paths inherit series through edition and format directories', () {
     for (final path in [
       '/漫画/作品/台版/01.cbz',

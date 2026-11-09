@@ -83,7 +83,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
         items.add(
           LocalImportCandidate(
             path: path,
-            title: ImportTitle.forLocalPath(path),
+            title: widget.importer.titleForPath(path),
             existing: exists ? known : null,
           ),
         );
@@ -119,6 +119,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
       final result = await scanLocalComicFolder(
         widget.folder!,
         knownPaths: widget.importer.knownPaths,
+        isKnownSeries: widget.importer.isKnownSeries,
         recursive: _recursive,
         isReadable: widget.importer.isReadable,
         listDirectory: widget.importer.listDirectory,

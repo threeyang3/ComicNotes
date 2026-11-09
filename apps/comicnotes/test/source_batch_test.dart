@@ -79,6 +79,94 @@ void main() {
   );
 
   test(
+    'listing an unconfigured folder binds previously imported books without rereading pages',
+    () async {
+      await controller.enter(childDirectory);
+      final book = (await controller.add(
+        candidate,
+        title: 'Volume',
+        newSeriesTitle: 'Series',
+      ))!.entry;
+      final store = ReaderPreferencesStore();
+      addTearDown(store.dispose);
+      expect(store.hasFolderSettings, isFalse);
+      expect(store.folderForDocument(book.document.id.value), isNull);
+      final before = remote.opens;
+      controller.folderPreferences = store;
+
+      await controller.refresh();
+
+      expect(store.folderForEntry(book)!.key, controller.currentFolder!.key);
+      // The detail screen can now edit this directory without first configuring
+      // it in the source browser or importing the same book again.
+      store.saveFolder(
+        store.folderForEntry(book)!,
+        const FolderSettings(reading: ReaderPreferences(layout: 'continuous')),
+      );
+      expect(
+        store
+            .forSeries(book.series.id.value, documentId: book.document.id.value)
+            .layout,
+        'continuous',
+      );
+      expect(remote.opens, before);
+      expect(catalog.entries, hasLength(1));
+    },
+  );
+
+  test(
+    'moving a remote book into an unconfigured folder removes prior folder inheritance',
+    () async {
+      final store = ReaderPreferencesStore();
+      addTearDown(store.dispose);
+      store.setDefaults(const ReaderPreferences(direction: 'leftToRight'));
+      controller.folderPreferences = store;
+      await controller.enter(childDirectory);
+      final oldFolder = controller.currentFolder!;
+      store.saveFolder(
+        oldFolder,
+        const FolderSettings(
+          reading: ReaderPreferences(direction: 'rightToLeft'),
+          cover: FolderCoverPolicy.leftHalf,
+        ),
+      );
+      final book = (await controller.add(
+        candidate,
+        title: 'Volume',
+        newSeriesTitle: 'Series',
+        preferences: store,
+      ))!.entry;
+      expect(store.folderForEntry(book)!.key, oldFolder.key);
+      final before = remote.opens;
+      final destination = SourceEntry(
+        locator: SourceLocator('new-parent'),
+        name: 'Unconfigured folder',
+        kind: SourceEntryKind.directory,
+      );
+      // A cloud move keeps the file's opaque ID while changing its directory.
+      remote.directories[childDirectory.locator] = [];
+      remote.directories[root] = [childDirectory, destination];
+      remote.directories[destination.locator] = [candidate];
+      await controller.goTo(0);
+      await controller.enter(destination);
+
+      final folder = store.folderForEntry(book)!;
+      expect(folder.key, controller.currentFolder!.key);
+      expect(
+        store.forSeries(book.series.id.value, folder: folder).direction,
+        'leftToRight',
+      );
+      expect(store.inheritedFolderSettings(folder).cover, isNull);
+      expect(
+        store.settingsForFolder(oldFolder).cover,
+        FolderCoverPolicy.leftHalf,
+      );
+      expect(remote.opens, before);
+      expect(catalog.entries, hasLength(1));
+    },
+  );
+
+  test(
     'recursive folder import retains opaque ancestry and inherits settings',
     () async {
       final store = ReaderPreferencesStore();

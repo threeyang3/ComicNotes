@@ -64,6 +64,7 @@ class ReaderLauncher {
     // Null keeps the existing error UI. True retries the same document once.
     Future<bool?> Function(BuildContext, LibraryEntry, Object)? onOpenFailure,
     ValueChanged<Future<bool> Function()>? onSourceCloseAvailable,
+    VoidCallback? onReaderShown,
     VoidCallback? onSourceLocationChanged,
     VoidCallback? onReturnHome,
   }) async {
@@ -484,7 +485,9 @@ class ReaderLauncher {
         navigator.pop();
         return true;
       });
-      await navigator.push<void>(route);
+      final closed = navigator.push<void>(route);
+      onReaderShown?.call();
+      await closed;
     } catch (error) {
       if (context.mounted && active()) {
         final latest = _entry(id);

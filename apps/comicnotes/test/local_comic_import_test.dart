@@ -38,30 +38,31 @@ Future<File> _file(String path, [List<int> bytes = const []]) async {
   return file.writeAsBytes(bytes);
 }
 
-Future<File> _comic(String path, {String? metadata}) => _file(
-  path,
-  ZipEncoder().encode(
-    Archive()
-      ..addFile(
-        ArchiveFile.bytes(
-          '001.png',
-          image.encodePng(image.Image(width: 8, height: 16)),
-        ),
-      )
-      ..addFile(
-        ArchiveFile.bytes(
-          '002.png',
-          image.encodePng(image.Image(width: 8, height: 16)),
-        ),
-      )
-      ..addFile(
-        ArchiveFile.bytes(
-          'ComicInfo.xml',
-          utf8.encode(metadata ?? '<ComicInfo/>'),
-        ),
+Future<File> _comic(String path, {String? metadata, int pageWidth = 8}) =>
+    _file(
+      path,
+      ZipEncoder().encode(
+        Archive()
+          ..addFile(
+            ArchiveFile.bytes(
+              '001.png',
+              image.encodePng(image.Image(width: pageWidth, height: 16)),
+            ),
+          )
+          ..addFile(
+            ArchiveFile.bytes(
+              '002.png',
+              image.encodePng(image.Image(width: pageWidth, height: 16)),
+            ),
+          )
+          ..addFile(
+            ArchiveFile.bytes(
+              'ComicInfo.xml',
+              utf8.encode(metadata ?? '<ComicInfo/>'),
+            ),
+          ),
       ),
-  ),
-);
+    );
 
 Future<List<String>> _managedFiles(String directory) async =>
     !await Directory(directory).exists()
@@ -224,6 +225,47 @@ void main() {
       );
       expect(missing.files, isEmpty);
       expect(missing.issues, hasLength(1));
+    },
+  );
+
+  test(
+    'catalog series hints agree in folder preview and direct import from Downloads',
+    () async {
+      final root = await _workspace();
+      final catalog = _catalog();
+      final folder = p.join(root.path, 'Downloads');
+      final directory = p.join(root.path, 'managed');
+      final first = await _comic(p.join(folder, '风之谷-01.cbz'));
+      final initial = await LocalComicImporter(
+        catalog: catalog,
+        directory: directory,
+      ).importFile(first.path);
+      final second = await _comic(p.join(folder, '风之谷-2.cbz'), pageWidth: 9);
+      final importer = LocalComicImporter(
+        catalog: catalog,
+        directory: directory,
+      );
+      final scan = await scanLocalComicFolder(
+        folder,
+        knownPaths: importer.knownPaths,
+        isKnownSeries: importer.isKnownSeries,
+      );
+      final hint = scan.files
+          .singleWhere((item) => item.path == second.path)
+          .title;
+      expect(hint.series, '风之谷');
+      expect(hint.number, 2);
+      expect(importer.titleForPath(second.path).publication, '第 2 卷');
+
+      final result = await importer.importFile(second.path);
+      expect(result.entry.series.id, initial.entry.series.id);
+      expect(result.entry.publication.number, 2);
+      expect(result.entry.publication.title, '第 2 卷');
+      expect(catalog.entries, hasLength(2));
+      expect(
+        catalog.entries.map((entry) => entry.series.id).toSet(),
+        hasLength(1),
+      );
     },
   );
 

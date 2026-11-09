@@ -157,11 +157,9 @@ class SourcesController extends ChangeNotifier {
   void rememberExistingFolderSettings(ReaderPreferencesStore preferences) {
     final source = selected;
     final folder = currentFolder;
-    if (source == null ||
-        folder == null ||
-        preferences.inheritedFolderSettings(folder).isEmpty) {
-      return;
-    }
+    if (source == null || folder == null) return;
+    // The listing establishes parent identity even without a folder preset.
+    // Moving a book out of a configured directory must clear its old inheritance.
     final locations = <String, FolderLocation>{};
     for (final file in entries.where(
       (item) => item.kind == SourceEntryKind.file,
