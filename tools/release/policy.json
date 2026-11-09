@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "bundle_id": "com.example.comicnotes",
+  "application_name": "漫笺.app",
+  "executable": "comicnotes",
+  "keychain_service": "com.example.comicnotes.credentials.v1",
+  "flutter_version": "3.44.9",
+  "minimum_macos": "12.0",
+  "signing": "adhoc",
+  "notarized": false,
+  "channel": "beta-candidate",
+  "note": "Identity is intentionally unchanged. This policy is not evidence of public-release readiness."
+}

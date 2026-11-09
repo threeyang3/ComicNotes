@@ -1,0 +1,192 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
+
+/// Safe, user-facing startup failures; never display a raw SQLite exception.
+class LibraryStartupException implements Exception {
+  const LibraryStartupException(this.message);
+  final String message;
+}
+
+const _databaseName = 'comicnotes.sqlite';
+const _establishedName = '.manjian-library-established';
+const _recoveryName = 'upgrade-recovery';
+
+/// Opens the effective library directory AFTER any explicitly requested restore.
+/// Existing files are opened without CREATE; errors never fall back to an empty
+/// database. This does not change the bundle ID or relocate an existing library.
+Future<Database> openLibraryDatabase(Directory directory) async {
+  Database? probe;
+  Database? database;
+  String? recovery;
+  try {
+    await directory.create(recursive: true);
+    final file = File(p.join(directory.path, _databaseName));
+    final type = await FileSystemEntity.type(file.path, followLinks: false);
+    final existed = type != FileSystemEntityType.notFound;
+    if (!existed) {
+      // Only the three explicitly rebuildable caches may survive a genuinely
+      // new library. Unknown files and even empty durable directories are not
+      // evidence that it is safe to recreate a missing database.
+      const disposable = {'covers', 'remote-pdf-cache', 'series-link-icons'};
+      await for (final item in directory.list(followLinks: false)) {
+        final name = p.basename(item.path);
+        if (item is File && name == '.DS_Store') continue;
+        if (item is Directory && disposable.contains(name)) continue;
+        throw const LibraryStartupException(
+          '发现已有资料，但书库数据库缺失。已停止启动，不会创建空书库。'
+          '请保留资料目录，并从备份恢复或联系维护者。',
+        );
+      }
+    } else if (type != FileSystemEntityType.file || await file.length() == 0) {
+      throw const LibraryStartupException(
+        '书库数据库为空或不是普通文件。已停止启动，不会覆盖或重新初始化。'
+        '请保留资料目录并检查备份。',
+      );
+    }
+
+    var previous = 0;
+    if (existed) {
+      probe = sqlite3.open(file.path, mode: OpenMode.readOnly);
+      previous = probe.userVersion;
+      if (previous > comicNotesSchemaVersion) {
+        throw const LibraryStartupException(
+          '这份资料库由更新版本的漫笺创建。请安装相同或更新版本；'
+          '不要删除资料目录。回退旧版需要另外恢复升级前的备份。',
+        );
+      }
+      if (probe.select(
+        "SELECT name FROM sqlite_master WHERE type='table' "
+        "AND name NOT LIKE 'sqlite_%' LIMIT 1",
+      ).isEmpty) {
+        throw const LibraryStartupException(
+          '已有数据库中没有书库表。已停止启动，不会用空书库替换原资料。',
+        );
+      }
+      if (previous < comicNotesSchemaVersion) {
+        recovery = await _checkpoint(probe, directory, previous);
+      }
+      probe.dispose();
+      probe = null;
+    }
+
+    database = sqlite3.open(
+      file.path,
+      mode: existed ? OpenMode.readWrite : OpenMode.readWriteCreate,
+    );
+    if (database.userVersion != previous) {
+      throw const LibraryStartupException(
+        '资料库版本在启动期间发生变化。请退出其他漫笺版本后重试；未重建资料库。',
+      );
+    }
+    // The existing migrator supplies the transaction and rollback. Retain its
+    // fixed migration chain rather than inventing a second schema writer.
+    migrateComicNotesDatabase(database);
+    if (!existed || previous < comicNotesSchemaVersion) {
+      _checkDatabase(database);
+    }
+    final marker = File(p.join(directory.path, _establishedName));
+    final markerType = await FileSystemEntity.type(
+      marker.path,
+      followLinks: false,
+    );
+    if (markerType == FileSystemEntityType.notFound) {
+      await marker.create(exclusive: true);
+      await marker.writeAsString('1\n', flush: true);
+    } else if (markerType != FileSystemEntityType.file) {
+      throw const LibraryStartupException('资料库标记不可用。请保留原资料并联系维护者。');
+    }
+    final opened = database;
+    database = null;
+    return opened;
+  } on LibraryStartupException {
+    rethrow;
+  } catch (_) {
+    throw LibraryStartupException(
+      recovery == null
+          ? '资料库未能安全打开，已停止启动，不会自动重建。'
+                '请保留原资料，检查存储空间、权限及备份后重试。'
+          : '资料库升级未完成，已停止启动。升级前的数据库快照保存在：\n'
+                '$recovery\n请保留原资料和该快照，退出其他版本后联系维护者。'
+                '快照不包含漫画、附件或钥匙串，不能作为完整资料库备份。',
+    );
+  } finally {
+    probe?.dispose();
+    database?.dispose();
+  }
+}
+
+void _checkDatabase(Database database) {
+  if (database.select('PRAGMA integrity_check').single.values.single != 'ok' ||
+      database.select('PRAGMA foreign_key_check').isNotEmpty) {
+    throw StateError('Library integrity check failed');
+  }
+}
+
+/// A small, WAL-aware DATABASE-ONLY checkpoint before schema changes. Durable
+/// files are untouched by these migrations. Full backups remain LibraryBackup's
+/// responsibility; no automatic restore or pruning is performed here.
+Future<String> _checkpoint(
+  Database source,
+  Directory directory,
+  int previous,
+) async {
+  _checkDatabase(source);
+  final root = Directory(p.join(directory.path, _recoveryName));
+  final type = await FileSystemEntity.type(root.path, followLinks: false);
+  if (type != FileSystemEntityType.notFound &&
+      type != FileSystemEntityType.directory) {
+    throw StateError('Recovery directory is not an owned directory');
+  }
+  await root.create();
+  final stage = await root.createTemp('.incomplete-v$previous-');
+  var published = false;
+  try {
+    final snapshot = File(p.join(stage.path, _databaseName));
+    final target = sqlite3.open(snapshot.path);
+    try {
+      await source.backup(target, nPage: 64).drain<void>();
+      target.execute('PRAGMA wal_checkpoint(TRUNCATE)');
+      if (target.select('PRAGMA journal_mode=DELETE').single.values.single !=
+          'delete') {
+        throw StateError('Checkpoint is not self-contained');
+      }
+      _checkDatabase(target);
+      if (target.userVersion != previous) {
+        throw StateError('Library changed while creating its checkpoint');
+      }
+    } finally {
+      target.dispose();
+    }
+    // A completed snapshot must be independent of journal sidecars.
+    for (final suffix in ['-wal', '-shm']) {
+      final sidecar = File('${snapshot.path}$suffix');
+      if (await sidecar.exists()) await sidecar.delete();
+    }
+    final digest = await sha256.bind(snapshot.openRead()).first;
+    await File(p.join(stage.path, 'recovery.json')).writeAsString(
+      jsonEncode({
+        'format': 'manjian-database-recovery',
+        'version': 1,
+        'fromSchema': previous,
+        'toSchema': comicNotesSchemaVersion,
+        'createdAt': DateTime.now().toUtc().toIso8601String(),
+        'databaseSha256': digest.toString(),
+        'includesAssets': false,
+        'includesCredentials': false,
+      }),
+      flush: true,
+    );
+    final name = p.basename(stage.path).replaceFirst('.incomplete-', '');
+    final destination = p.join(root.path, name);
+    await stage.rename(destination);
+    published = true;
+    return destination;
+  } finally {
+    if (!published && await stage.exists()) await stage.delete(recursive: true);
+  }
+}

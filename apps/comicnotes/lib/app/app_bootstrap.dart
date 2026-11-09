@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:flutter/material.dart';
 
+import 'library_startup.dart';
+
 /// Paint the startup screen before opening SQLite or checking offline files.
 class AppBootstrap extends StatefulWidget {
   const AppBootstrap({
@@ -22,7 +24,7 @@ class AppBootstrap extends StatefulWidget {
 class _AppBootstrapState extends State<AppBootstrap> {
   Widget? _app;
   OfflineRecoveryProgress? _progress;
-  bool _failed = false;
+  String? _failure;
 
   @override
   void initState() {
@@ -38,8 +40,14 @@ class _AppBootstrapState extends State<AppBootstrap> {
         if (mounted) setState(() => _progress = progress);
       });
       if (mounted) setState(() => _app = app);
-    } catch (_) {
-      if (mounted) setState(() => _failed = true);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failure = error is LibraryStartupException
+              ? error.message
+              : widget.errorMessage;
+        });
+      }
     }
   }
 
@@ -54,8 +62,8 @@ class _AppBootstrapState extends State<AppBootstrap> {
             padding: const EdgeInsets.all(32),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
-              child: _failed
-                  ? SelectableText(widget.errorMessage)
+              child: _failure != null
+                  ? SelectableText(_failure!)
                   : Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [

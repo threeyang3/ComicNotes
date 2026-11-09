@@ -35,6 +35,7 @@ import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import '../features/sources/sources_controller.dart';
 import 'dart:async';
 import 'account_controller.dart';
+import 'library_startup.dart';
 import '../platform/personal_baidu_configuration.dart';
 import '../platform/keychain_credential_store.dart';
 import '../platform/openlist_web_authorization.dart';
@@ -130,7 +131,9 @@ Future<AppDependencies> openAppDependencies({
   if (!isolated) {
     await LibraryBackup(directory.path).applyPendingRestore();
   }
-  final database = sqlite3.open(p.join(directory.path, 'comicnotes.sqlite'));
+  final database = !isolated && Platform.isMacOS
+      ? await openLibraryDatabase(directory)
+      : sqlite3.open(p.join(directory.path, 'comicnotes.sqlite'));
   final catalog = SqliteLibraryCatalog(database);
   final readingStatistics = ReadingStatisticsStore(database);
   final personalReviews = PersonalReviewStore(database);
