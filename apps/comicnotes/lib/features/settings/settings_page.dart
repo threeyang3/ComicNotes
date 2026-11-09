@@ -205,7 +205,16 @@ class _SettingsPageState extends State<SettingsPage>
           ),
         ),
       ]),
-    _section('作品详情', [
+    _section('书库与作品', [
+      _toggle(
+        'cover-publication-status',
+        CupertinoIcons.tag,
+        '封面连载状态',
+        app.showPublicationStatusOnCovers,
+        (value) => _apply(
+          () => widget.appPreferences.setShowPublicationStatusOnCovers(value),
+        ),
+      ),
       _row(
         '作品阅读状况',
         icon: CupertinoIcons.book,

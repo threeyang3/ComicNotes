@@ -15,6 +15,7 @@ void main() {
     _viewport(tester);
     final entries = _entries();
     final reads = <DocumentId>[];
+    final openedDetails = <DocumentId>[];
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -24,7 +25,7 @@ void main() {
             coverWidth: 160,
             onRead: (entry) => reads.add(entry.document.id),
             onShelves: (_) {},
-            onDetails: (_) {},
+            onDetails: (entry) => openedDetails.add(entry.document.id),
           ),
         ),
       ),
@@ -50,12 +51,43 @@ void main() {
       entries.first.document.id,
     );
 
+    await tester.tap(find.byType(ComicCover));
+    await tester.pumpAndSettle();
+    expect(openedDetails, [entries.first.document.id]);
+    expect(reads, isEmpty);
+
     final next = tester.getCenter(rowTitle(entries.last));
     await tester.tapAt(next);
     await tester.pump(const Duration(milliseconds: 50));
     await tester.tapAt(next);
     await tester.pumpAndSettle();
     expect(reads, [entries.last.document.id]);
+  });
+
+  testWidgets('single-book grid cover opens series details', (tester) async {
+    _viewport(tester);
+    final entry = _entries().first;
+    final openedDetails = <DocumentId>[];
+    final reads = <DocumentId>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleBookView(
+            entries: [entry],
+            listView: false,
+            coverWidth: 160,
+            onRead: (book) => reads.add(book.document.id),
+            onShelves: (_) {},
+            onDetails: (book) => openedDetails.add(book.document.id),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byType(ComicCover));
+    await tester.pumpAndSettle();
+    expect(openedDetails, [entry.document.id]);
+    expect(reads, isEmpty);
   });
 
   for (final listView in [false, true]) {

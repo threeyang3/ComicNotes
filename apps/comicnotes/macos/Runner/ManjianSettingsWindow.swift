@@ -194,7 +194,8 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
                     id: "fileAssociations", button: "设置…"),
         ])
       }
-      section("作品详情", [
+      section("书库与作品", [
+        toggle("封面连载状态", symbol: "tag", key: "showPublicationStatusOnCovers"),
         choice("作品阅读状况", symbol: "book.closed", key: "seriesReadingStatusSource", options: [
           ("local", "漫笺阅读记录"), ("bangumi", "Bangumi 收藏"),
         ]),

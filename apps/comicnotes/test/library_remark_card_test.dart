@@ -34,14 +34,26 @@ void main() {
           home: Scaffold(
             body: Column(
               children: [
-                LibraryRemarkCard(store: catalog, target: series, title: '系列'),
-                LibraryRemarkCard(store: catalog, target: volume, title: '第一卷'),
+                LibraryRemarkCard(
+                  store: catalog,
+                  target: series,
+                  title: '系列',
+                  compact: true,
+                ),
+                LibraryRemarkCard(
+                  store: catalog,
+                  target: volume,
+                  title: '第一卷',
+                  compact: true,
+                ),
               ],
             ),
           ),
         ),
       );
-      await tester.tap(find.text('添加备注').first);
+      expect(find.byType(Card), findsNothing);
+      expect(find.text('记录缺漏、整理说明或待办。'), findsNothing);
+      await tester.tap(find.byTooltip('添加备注').first);
       await tester.pumpAndSettle();
       expect(find.byType(CupertinoTextField), findsOneWidget);
       await tester.enterText(
@@ -54,7 +66,7 @@ void main() {
       expect(catalog.remarkFor(volume), isEmpty);
       expect(find.text('系列有待补卷'), findsOneWidget);
 
-      await tester.tap(find.text('添加备注'));
+      await tester.tap(find.byTooltip('添加备注'));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const ValueKey('library-remark-field')),
@@ -64,13 +76,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(catalog.remarkFor(volume), isEmpty);
 
-      await tester.tap(find.text('编辑备注'));
+      await tester.tap(find.byTooltip('编辑备注'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('清空'));
       await tester.tap(find.text('保存备注'));
       await tester.pumpAndSettle();
       expect(catalog.remarkFor(series), isEmpty);
-      expect(find.text('添加备注'), findsNWidgets(2));
+      expect(find.byTooltip('添加备注'), findsNWidgets(2));
     },
   );
 }

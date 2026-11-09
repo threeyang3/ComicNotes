@@ -368,7 +368,8 @@ void main() {
             await tester.ensureVisible(selectAll);
             await tester.tap(selectAll);
             await tester.pumpAndSettle();
-            expect(find.text('已选 2 项'), findsOneWidget);
+            // Local volumes are selectable for metadata edits as well.
+            expect(find.text('已选 3 项'), findsOneWidget);
             expect(tester.widget<TextButton>(selectAll).onPressed, isNull);
             await tester.tap(invert);
             await tester.pumpAndSettle();
@@ -394,7 +395,7 @@ void main() {
             await tester.ensureVisible(invert);
             await tester.tap(invert);
             await tester.pumpAndSettle();
-            expect(find.text('已选 1 项'), findsOneWidget);
+            expect(find.text('已选 2 项'), findsOneWidget);
             expect(selectedMark, findsNothing);
             await tester.tap(clear);
             await tester.pumpAndSettle();
@@ -418,10 +419,10 @@ void main() {
           );
           expect(tester.getTopLeft(description).dy, greaterThan(tag.bottom));
           expect(tester.widget<Text>(description).maxLines, 3);
-          await tester.tap(find.text('展开简介'));
+          await tester.tap(find.byTooltip('展开简介'));
           await tester.pumpAndSettle();
           expect(tester.widget<Text>(description).maxLines, isNull);
-          await tester.tap(find.text('收起简介'));
+          await tester.tap(find.byTooltip('收起简介'));
           await tester.pumpAndSettle();
           expect(tester.widget<Text>(description).maxLines, 3);
           expect(fixture.identity(), before);
@@ -1193,7 +1194,7 @@ void main() {
     await openSeries();
     expect(wiki.requests, [link]);
     expectCompactReference(hasCount: true);
-    await tester.tap(find.text('资源详情'));
+    await tester.tap(find.byTooltip('资源详情'));
     await tester.pumpAndSettle();
     expect(wiki.requests, [link]);
     expectCompactReference(hasCount: true);
@@ -1408,7 +1409,7 @@ void main() {
         'book',
       );
       expect(find.text('我的简介'), findsOneWidget);
-      expect(find.text('展开简介'), findsNothing);
+      expect(find.byTooltip('展开简介'), findsNothing);
       await tester.tap(find.byTooltip('编辑系列'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField).first, '不保存');

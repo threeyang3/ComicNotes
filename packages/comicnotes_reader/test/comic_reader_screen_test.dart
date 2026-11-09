@@ -1756,7 +1756,7 @@ void main() {
     },
   );
   testWidgets(
-    'oversized progress previews release their encoded page on replace, exit and hide',
+    'oversized previews reuse small images without retaining encoded image keys',
     (tester) async {
       await _setViewport(tester);
       final book = _OversizedPreviewDocument();
@@ -1768,47 +1768,77 @@ void main() {
         MaterialApp(home: ComicReaderScreen(document: book)),
       );
       await tester.pumpAndSettle();
-      final context = tester.element(find.byType(ComicReaderScreen));
       final key = await readerImageProvider(
         book.oversized,
         width: 280,
       ).obtainKey(ImageConfiguration.empty);
       Future<void> preview(int page) async {
-        // Native decoding runs outside the test's fake clock.
-        await tester.runAsync(() async {
-          await precacheImage(
-            readerImageProvider(book.oversized, width: 280),
-            context,
-          );
-        });
         tester
             .widget<CNPreviewSlider>(find.byType(CNPreviewSlider))
             .onPreview(page.toDouble());
-        await tester.pump(const Duration(milliseconds: 120));
-        await tester.pumpAndSettle();
-        expect(imageCache.containsKey(key), isTrue);
+        await tester.pump(const Duration(milliseconds: 40));
+        await _awaitProgressPreview(tester, page);
+        expect(imageCache.containsKey(key), isFalse);
+        final image = tester
+            .widget<RawImage>(find.byKey(ValueKey('reader-preview-$page')))
+            .image!;
+        expect(image.width * image.height * 4, lessThanOrEqualTo(403200));
       }
 
       await preview(20);
-      expect(book.readPages, contains(20));
-      tester
-          .widget<CNPreviewSlider>(find.byType(CNPreviewSlider))
-          .onPreview(21);
-      await tester.pump();
-      expect(imageCache.containsKey(key), isFalse);
       await preview(21);
       tester
           .widget<CNPreviewSlider>(find.byType(CNPreviewSlider))
           .onPreview(null);
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('reader-preview-21')), findsNothing);
       expect(imageCache.containsKey(key), isFalse);
 
       await preview(20);
+      expect(book.readPages.where((page) => page == 20), hasLength(1));
       await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
       await tester.pumpAndSettle();
       expect(find.byType(CNPreviewSlider), findsNothing);
+      expect(find.byKey(const ValueKey('reader-preview-20')), findsNothing);
       expect(imageCache.containsKey(key), isFalse);
-      expect(find.text('1 / 40'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'progress preview follows a new target before the previous slow read finishes',
+    (tester) async {
+      await _setViewport(tester);
+      final book = _SlowPreviewDocument();
+      await tester.pumpWidget(
+        MaterialApp(home: ComicReaderScreen(document: book)),
+      );
+      await tester.pumpAndSettle();
+      final slider = tester.widget<CNPreviewSlider>(
+        find.byType(CNPreviewSlider),
+      );
+      slider.onPreview(20);
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(book.readPages, contains(20));
+      expect(book.slow.isCompleted, isFalse);
+      slider.onPreview(80);
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(book.readPages, contains(80));
+      await _awaitProgressPreview(tester, 80);
+      expect(book.slow.isCompleted, isFalse);
+      book.slow.complete(_TestDocument._png);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('reader-preview-80')), findsOneWidget);
+      expect(find.byKey(const ValueKey('reader-preview-20')), findsNothing);
+
+      slider.onPreview(null);
+      await tester.pump();
+      slider.onPreview(80);
+      // A cached result is visible on the first frame, without the cold timer.
+      await tester.pump();
+      expect(find.byKey(const ValueKey('reader-preview-80')), findsOneWidget);
+      expect(book.readPages.where((page) => page == 80), hasLength(1));
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -1827,18 +1857,9 @@ void main() {
       );
       await tester.pumpAndSettle();
       var slider = tester.widget<CNPreviewSlider>(find.byType(CNPreviewSlider));
-      await tester.runAsync(() async {
-        for (final page in [2, 3]) {
-          final bytes = await book.readPage(page);
-          await precacheImage(
-            readerImageProvider(bytes, width: 280),
-            tester.element(find.byType(ComicReaderScreen)),
-          );
-        }
-      });
       slider.onPreview(3);
-      await tester.pump(const Duration(milliseconds: 120));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 40));
+      await _awaitProgressPreview(tester, 3);
       expect(find.text('第 4 / 5 页'), findsOneWidget);
       expect(book.readPages, contains(3));
       expect(changed, isEmpty);
@@ -1849,8 +1870,7 @@ void main() {
       slider.onChanged!(2);
       await tester.pump(const Duration(milliseconds: 120));
       await tester.pump();
-      // Leaving the previous preview releases its decode; await the new frame.
-      await _decodeVisibleImages(tester);
+      await _awaitProgressPreview(tester, 2);
       await tester.pumpAndSettle();
       expect(changed, isEmpty);
       slider = tester.widget<CNPreviewSlider>(find.byType(CNPreviewSlider));
@@ -2054,6 +2074,24 @@ void main() {
   });
 }
 
+Future<void> _awaitProgressPreview(WidgetTester tester, int page) async {
+  final preview = find.byKey(ValueKey('reader-preview-$page'));
+  // ui.Codec completes outside the fake clock; wait for the actual decoded
+  // thumbnail rather than settling an indeterminate progress indicator.
+  for (
+    var attempt = 0;
+    attempt < 100 && preview.evaluate().isEmpty;
+    attempt++
+  ) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump();
+  }
+  expect(preview, findsOneWidget);
+  await tester.pumpAndSettle();
+}
+
 Future<void> _decodeVisibleImages(WidgetTester tester) async {
   // Image decoding runs in the engine, outside the fake test clock. In
   // particular Image.memory -> split-page rendering reuses a resized provider;
@@ -2194,6 +2232,20 @@ class _OversizedPreviewDocument extends _TestDocument {
     if (index == 20 || index == 21) {
       readPages.add(index);
       return oversized;
+    }
+    return super.readPage(index);
+  }
+}
+
+class _SlowPreviewDocument extends _TestDocument {
+  _SlowPreviewDocument() : super(100);
+  final slow = Completer<Uint8List>();
+
+  @override
+  Future<Uint8List> readPage(int index) {
+    if (index == 20) {
+      readPages.add(index);
+      return slow.future;
     }
     return super.readPage(index);
   }

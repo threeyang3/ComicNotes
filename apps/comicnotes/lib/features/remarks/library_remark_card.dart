@@ -67,21 +67,64 @@ class LibraryRemarkCard extends StatefulWidget {
     required this.target,
     required this.title,
     this.onChanged,
+    this.compact = false,
   });
 
   final LibraryRemarksStore store;
   final LibraryRemarkTarget target;
   final String title;
   final VoidCallback? onChanged;
+  final bool compact;
 
   @override
   State<LibraryRemarkCard> createState() => _LibraryRemarkCardState();
 }
 
 class _LibraryRemarkCardState extends State<LibraryRemarkCard> {
+  Future<void> _edit() async {
+    final changed = await showLibraryRemarkEditor(
+      context,
+      store: widget.store,
+      target: widget.target,
+      title: widget.title,
+    );
+    if (!changed || !mounted) return;
+    setState(() {});
+    widget.onChanged?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
     final remark = widget.store.remarkFor(widget.target);
+    if (widget.compact) {
+      final palette = CNPalette.of(context);
+      if (remark.isEmpty) {
+        return IconButton(
+          tooltip: '添加备注',
+          onPressed: _edit,
+          color: palette.textSecondary,
+          iconSize: 17,
+          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+          padding: const EdgeInsets.all(6),
+          icon: const Icon(CupertinoIcons.square_pencil),
+        );
+      }
+      return Tooltip(
+        message: '编辑备注',
+        child: TextButton(
+          onPressed: _edit,
+          style: TextButton.styleFrom(
+            foregroundColor: palette.textSecondary,
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            minimumSize: const Size(0, 32),
+            alignment: Alignment.centerLeft,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            textStyle: CNTypography.bodySecondary.copyWith(height: 1.45),
+          ),
+          child: Text(remark, maxLines: 4, overflow: TextOverflow.ellipsis),
+        ),
+      );
+    }
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -101,17 +144,7 @@ class _LibraryRemarkCardState extends State<LibraryRemarkCard> {
             TextButton.icon(
               icon: const Icon(CupertinoIcons.square_pencil, size: 18),
               label: Text(remark.isEmpty ? '添加备注' : '编辑备注'),
-              onPressed: () async {
-                final changed = await showLibraryRemarkEditor(
-                  context,
-                  store: widget.store,
-                  target: widget.target,
-                  title: widget.title,
-                );
-                if (!changed || !mounted) return;
-                setState(() {});
-                widget.onChanged?.call();
-              },
+              onPressed: _edit,
             ),
           ],
         ),

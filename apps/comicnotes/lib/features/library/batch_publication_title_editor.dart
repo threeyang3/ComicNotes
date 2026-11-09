@@ -1,0 +1,307 @@
+import 'dart:math' as math;
+
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/material.dart';
+
+import 'volume_display_name.dart';
+
+/// Keeps the caller's visible order; editions of one volume share one title.
+Future<bool> editPublicationTitles(
+  BuildContext context,
+  LibraryCatalog catalog, {
+  required List<LibraryEntry> entries,
+}) async {
+  final publications = <PublicationId, LibraryEntry>{};
+  for (final entry in entries) {
+    publications.putIfAbsent(entry.publication.id, () => entry);
+  }
+  if (publications.isEmpty) return false;
+  return await showDialog<bool>(
+        context: context,
+        builder: (_) => _BatchTitleEditor(
+          catalog: catalog,
+          entries: publications.values.toList(),
+        ),
+      ) ??
+      false;
+}
+
+class _BatchTitleEditor extends StatefulWidget {
+  const _BatchTitleEditor({required this.catalog, required this.entries});
+
+  final LibraryCatalog catalog;
+  final List<LibraryEntry> entries;
+
+  @override
+  State<_BatchTitleEditor> createState() => _BatchTitleEditorState();
+}
+
+class _BatchTitleEditorState extends State<_BatchTitleEditor> {
+  late final _titles = [
+    for (final entry in widget.entries)
+      TextEditingController(text: entry.publication.title),
+  ];
+  final _prefix = TextEditingController(text: '第 ');
+  late final _start = TextEditingController(
+    text: '${widget.entries.first.publication.number ?? 1}',
+  );
+  final _suffix = TextEditingController(text: ' 卷');
+  var _digits = 1;
+  String? _error;
+  String? _ruleError;
+
+  @override
+  void dispose() {
+    for (final controller in [..._titles, _prefix, _start, _suffix]) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  void _generate() {
+    final start = int.tryParse(_start.text.trim());
+    if (start == null || start < 0 || start > 999999) {
+      setState(() => _ruleError = '请输入 0–999999 之间的起始序号');
+      return;
+    }
+    for (var index = 0; index < _titles.length; index++) {
+      final number = (start + index).toString().padLeft(_digits, '0');
+      _titles[index].text = '${_prefix.text}$number${_suffix.text}';
+    }
+    setState(() {
+      _ruleError = null;
+      _error = null;
+    });
+  }
+
+  void _save() {
+    final changes = <PublicationId, PublicationTitleChange>{};
+    for (var index = 0; index < widget.entries.length; index++) {
+      final title = _titles[index].text.trim();
+      if (title.isEmpty) {
+        setState(() => _error = '第 ${index + 1} 个卷名不能为空');
+        return;
+      }
+      final publication = widget.entries[index].publication;
+      if (title != publication.title) {
+        changes[publication.id] = (
+          title: title,
+          expectedTitle: publication.title,
+        );
+      }
+    }
+    if (changes.isEmpty) {
+      Navigator.pop(context, false);
+      return;
+    }
+    try {
+      widget.catalog.savePublicationTitles(changes);
+      Navigator.pop(context, true);
+    } on StateError catch (error) {
+      setState(() => _error = error.message);
+    } on ArgumentError catch (error) {
+      setState(() => _error = error.message.toString());
+    } catch (_) {
+      setState(() => _error = '卷名未能保存，请重试。');
+    }
+  }
+
+  Widget _rules() => ExpansionTile(
+    tilePadding: EdgeInsets.zero,
+    childrenPadding: const EdgeInsets.only(bottom: 12),
+    minTileHeight: 38,
+    shape: const Border(),
+    collapsedShape: const Border(),
+    title: const Text('按序号生成'),
+    children: [
+      Row(
+        children: [
+          Expanded(
+            child: TextField(
+              key: const ValueKey('batch-title-prefix'),
+              controller: _prefix,
+              decoration: const InputDecoration(labelText: '前缀'),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: TextField(
+              key: const ValueKey('batch-title-suffix'),
+              controller: _suffix,
+              decoration: const InputDecoration(labelText: '后缀'),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: TextField(
+              key: const ValueKey('batch-title-start'),
+              controller: _start,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                labelText: '起始序号',
+                errorText: _ruleError,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: CNDropdownButtonFormField<int>(
+              value: _digits,
+              decoration: const InputDecoration(labelText: '序号格式'),
+              items: [
+                for (var digits = 1; digits <= 4; digits++)
+                  DropdownMenuItem(
+                    value: digits,
+                    child: Text('1'.padLeft(digits, '0')),
+                  ),
+              ],
+              onChanged: (value) => setState(() => _digits = value ?? 1),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      Align(
+        alignment: Alignment.centerRight,
+        child: TextButton.icon(
+          onPressed: _generate,
+          icon: const Icon(Icons.auto_fix_high_outlined, size: 17),
+          label: const Text('生成预览'),
+        ),
+      ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final multipleSeries =
+        widget.entries.map((entry) => entry.series.id).toSet().length > 1;
+    final listHeight = math.min(
+      widget.entries.length * 88.0,
+      (MediaQuery.sizeOf(context).height * .42).clamp(88.0, 350.0),
+    );
+    return CNDialog(
+      maxWidth: 650,
+      title: Row(
+        children: [
+          Expanded(child: Text('批量修改卷名 · ${widget.entries.length} 卷')),
+          Tooltip(
+            message: '按下方预览列表顺序生成，可逐项修改。卷号和原始文件名保持不变。',
+            child: Icon(
+              Icons.info_outline,
+              size: 17,
+              color: palette.textSecondary,
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 590,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _rules(),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '原卷名 → 新卷名',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: palette.textSecondary,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: '恢复原卷名',
+                  onPressed: () {
+                    for (var index = 0; index < _titles.length; index++) {
+                      _titles[index].text =
+                          widget.entries[index].publication.title;
+                    }
+                    setState(() => _error = null);
+                  },
+                  icon: const Icon(Icons.restore, size: 18),
+                ),
+              ],
+            ),
+            SizedBox(
+              height: listHeight,
+              child: ListView.builder(
+                primary: false,
+                itemCount: widget.entries.length,
+                itemBuilder: (context, index) {
+                  final entry = widget.entries[index];
+                  final original = volumeDisplayName(
+                    entry,
+                    includeSeries: multipleSeries,
+                    includeVolumeTitle: true,
+                  );
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Tooltip(
+                          message: original,
+                          child: Text(
+                            original,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: palette.textSecondary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        TextField(
+                          key: ValueKey(
+                            'batch-title-${entry.publication.id.value}',
+                          ),
+                          controller: _titles[index],
+                          decoration: InputDecoration(
+                            isDense: true,
+                            hintText: '新卷名',
+                            errorText:
+                                _error != null &&
+                                    _titles[index].text.trim().isEmpty
+                                ? '请输入卷名'
+                                : null,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('取消'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('保存卷名')),
+      ],
+    );
+  }
+}

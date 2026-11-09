@@ -4,9 +4,12 @@ import 'dart:io';
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/library/library_table.dart';
+import 'package:comicnotes/features/library/publication_status.dart';
 import 'package:comicnotes/features/library/series_editor.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -50,6 +53,72 @@ void main() {
       PublicationStatus.ongoing,
     );
   });
+
+  testWidgets(
+    'cover visibility applies across the library without hiding status data',
+    (tester) async {
+      _setViewSize(tester);
+      final app = AppPreferencesStore();
+      addTearDown(app.dispose);
+      final ongoing = Series(
+        id: const SeriesId('ongoing'),
+        title: '连载作品',
+        publicationStatus: PublicationStatus.ongoing,
+      );
+      final completed = Series(
+        id: const SeriesId('completed'),
+        title: '完结作品',
+        publicationStatus: PublicationStatus.completed,
+      );
+      final catalog = MemoryLibraryCatalog([
+        _entry(ongoing, 'ongoing-volume'),
+        _entry(completed, 'completed-volume'),
+      ]);
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: catalog, appPreferences: app),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(PublicationStatusBadge), findsWidgets);
+
+      app.setShowPublicationStatusOnCovers(false);
+      await tester.pumpAndSettle();
+      expect(find.byType(PublicationStatusBadge), findsNothing);
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
+      expect(find.byType(PublicationStatusBadge), findsNothing);
+      await tester.tap(find.text('单本'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PublicationStatusBadge), findsNothing);
+      app.setShowPublicationStatusOnCovers(true);
+      await tester.pumpAndSettle();
+      expect(find.byType(PublicationStatusBadge), findsNWidgets(2));
+      app.setShowPublicationStatusOnCovers(false);
+      await tester.pumpAndSettle();
+      expect(find.byType(PublicationStatusBadge), findsNothing);
+
+      await tester.tap(find.text('系列'));
+      await tester.pumpAndSettle();
+      await _selectFilter(tester, '筛选连载状态', '连载中');
+      expect(find.byType(PublicationStatusBadge), findsNothing);
+      final card = find.byWidgetPredicate(
+        (widget) => widget is CNPosterCard && widget.title == ongoing.title,
+      );
+      expect(find.byType(CNPosterCard), findsOneWidget);
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('series-publication-status-label')),
+        findsOneWidget,
+      );
+      expect(find.text('连载状态：连载中'), findsNothing);
+      expect(
+        catalog.findSeries(ongoing.id)!.publicationStatus,
+        PublicationStatus.ongoing,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
     'editing publication status preserves the current custom file cover',

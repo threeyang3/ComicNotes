@@ -350,6 +350,7 @@ void main() {
                 store: store,
                 target: series,
                 title: '作品',
+                compact: true,
                 loadBangumi: () async {
                   reads++;
                   return ReviewSourceSnapshot(
@@ -365,6 +366,9 @@ void main() {
           ),
         ),
       );
+      expect(find.text('读取 Bangumi 我的评价'), findsNothing);
+      await tester.tap(find.byTooltip('来源评价'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('读取 Bangumi 我的评价'));
       await tester.pumpAndSettle();
       expect(reads, 1);
@@ -376,7 +380,9 @@ void main() {
       await tester.tap(find.text('确认采纳'));
       await tester.pumpAndSettle();
       expect(store.get(series)!.comment, '平台短评');
-      await tester.tap(find.text('编辑我的评价'));
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('编辑我的评价').last);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField).at(1), '尚未保存的草稿');
       store.save(series, rating: 8, comment: '另一处已保存', expectedRevision: 2);
@@ -470,12 +476,13 @@ void main() {
               store: store,
               target: series,
               title: '系列',
+              compact: true,
             ),
           ),
         ),
       ),
     );
-    await tester.tap(find.text('写评价'));
+    await tester.tap(find.byTooltip('写评价'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField).at(1), '只写短评。');
     await tester.ensureVisible(find.text('保存评价'));

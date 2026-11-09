@@ -1,9 +1,45 @@
-import 'package:comicnotes_design/comicnotes_design.dart';
 import 'dart:math' as math;
 
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
 import 'reading_statistics_store.dart';
+
+PreferredSizeWidget _statisticsAppBar(
+  BuildContext context, {
+  required String title,
+  List<Widget> actions = const [],
+}) {
+  final label = Text(title, maxLines: 1, overflow: TextOverflow.ellipsis);
+  if (CNCompactWindowToolbar.available && Navigator.canPop(context)) {
+    return CNCompactWindowToolbar(
+      onBack: () => Navigator.maybePop(context),
+      title: label,
+      actions: actions,
+    );
+  }
+  return AppBar(title: label, actions: actions);
+}
+
+Future<void> _showStatisticsHelp(BuildContext context) => showDialog<void>(
+  context: context,
+  builder: (context) => CNDialog(
+    maxWidth: 440,
+    title: const Text('统计说明'),
+    content: const Text(
+      '仅统计前台阅读时间；切到后台、菜单或编辑界面时暂停。连续 5 分钟无操作后暂停，翻页或操作后继续。'
+      '\n\n按本机日期统计，每周从周一开始。已有阅读进度不会换算成阅读时间。'
+      '\n\n年度活动可横向滚动；点击日期查看系列与卷册明细。颜色越深，当天阅读越久。'
+      '\n\n系列列表按阅读时间显示前 50 项；也可从作品详情打开完整系列统计。',
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('知道了'),
+      ),
+    ],
+  ),
+);
 
 class ReadingStatisticsPage extends StatefulWidget {
   const ReadingStatisticsPage({
@@ -39,12 +75,23 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(
-        widget.seriesId == null
-            ? '阅读统计'
-            : '${widget.seriesTitle ?? '系列'} · 阅读统计',
-      ),
+    appBar: _statisticsAppBar(
+      context,
+      title: widget.seriesId == null
+          ? '阅读统计'
+          : '${widget.seriesTitle ?? '系列'} · 阅读统计',
+      actions: [
+        IconButton(
+          tooltip: '统计说明',
+          style: CNCompactWindowToolbar.available
+              ? CNCompactWindowToolbar.buttonStyle(context)
+              : IconButton.styleFrom(
+                  foregroundColor: CNPalette.of(context).textSecondary,
+                ),
+          onPressed: () => _showStatisticsHelp(context),
+          icon: const Icon(Icons.info_outline, size: 18),
+        ),
+      ],
     ),
     body: AnimatedBuilder(
       animation: widget.store,
@@ -79,11 +126,6 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
               children: [
-                if (summary.total == 0)
-                  const Padding(
-                    padding: EdgeInsets.only(bottom: 16),
-                    child: Text('开始阅读后，时长会记录在这里。已有阅读进度不会换算成阅读时间。'),
-                  ),
                 LayoutBuilder(
                   builder: (context, constraints) {
                     final columns = constraints.maxWidth >= 750
@@ -112,7 +154,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                     );
                   },
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 20),
                 Wrap(
                   spacing: 12,
                   runSpacing: 8,
@@ -183,8 +225,8 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                     onDaySelected: _showDay,
                     today: now,
                   ),
-                if (widget.seriesId == null) ...[
-                  const SizedBox(height: 28),
+                if (widget.seriesId == null && series.isNotEmpty) ...[
+                  const SizedBox(height: 20),
                   Text(
                     '系列阅读时间',
                     style: Theme.of(context).textTheme.titleMedium,
@@ -210,15 +252,8 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                         ),
                       ),
                     ),
-                  if (series.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 16),
-                      child: Text('这段时间还没有系列阅读记录。'),
-                    ),
-                  if (series.length == 50)
-                    const Text('按阅读时间显示前 50 个系列；完整系列统计可从作品详情打开。'),
                 ],
-                const SizedBox(height: 28),
+                const SizedBox(height: 20),
                 _YearActivity(
                   store: widget.store,
                   year: _activityYear,
@@ -226,11 +261,6 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                   seriesId: widget.seriesId,
                   onYearChanged: (year) => setState(() => _activityYear = year),
                   onDaySelected: _showDay,
-                ),
-                const SizedBox(height: 24),
-                Text(
-                  '仅统计前台阅读时间；切到后台、菜单或编辑界面时暂停。连续 5 分钟无操作后暂停，翻页或操作后继续。按本机日期统计，每周从周一开始。',
-                  style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
             ),
@@ -408,21 +438,29 @@ class _YearActivity extends StatelessWidget {
       key: const ValueKey('reading-year-activity'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('年度阅读活动', style: Theme.of(context).textTheme.titleMedium),
-        Row(
+        Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            IconButton(
-              tooltip: '上一活动年',
-              onPressed: () => onYearChanged(year - 1),
-              icon: const Icon(Icons.chevron_left),
-            ),
-            Text('$year 年'),
-            IconButton(
-              tooltip: '下一活动年',
-              onPressed: year < today.year
-                  ? () => onYearChanged(year + 1)
-                  : null,
-              icon: const Icon(Icons.chevron_right),
+            Text('年度阅读活动', style: Theme.of(context).textTheme.titleMedium),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: '上一活动年',
+                  onPressed: () => onYearChanged(year - 1),
+                  icon: const Icon(Icons.chevron_left),
+                ),
+                Text('$year 年'),
+                IconButton(
+                  tooltip: '下一活动年',
+                  onPressed: year < today.year
+                      ? () => onYearChanged(year + 1)
+                      : null,
+                  icon: const Icon(Icons.chevron_right),
+                ),
+              ],
             ),
           ],
         ),
@@ -516,9 +554,31 @@ class _YearActivity extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
-        Text(
-          '横向滚动查看全年，点击日期查看系列与卷册明细。颜色越深，当天阅读越久。',
-          style: Theme.of(context).textTheme.bodySmall,
+        Align(
+          alignment: Alignment.centerRight,
+          child: Tooltip(
+            message: '颜色越深，阅读越久；点击日期查看明细',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('少', style: Theme.of(context).textTheme.labelSmall),
+                for (var level = 0; level <= 4; level++)
+                  Container(
+                    width: 10,
+                    height: 10,
+                    margin: const EdgeInsets.only(left: 4),
+                    decoration: BoxDecoration(
+                      color: level == 0
+                          ? colors.surfaceContainerHighest
+                          : colors.primary.withValues(alpha: level / 4),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                const SizedBox(width: 4),
+                Text('多', style: Theme.of(context).textTheme.labelSmall),
+              ],
+            ),
+          ),
         ),
       ],
     );
@@ -547,7 +607,7 @@ class _ReadingDayPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text('${readingLocalDay(day)} · 阅读明细')),
+    appBar: _statisticsAppBar(context, title: '${readingLocalDay(day)} · 阅读明细'),
     body: AnimatedBuilder(
       animation: store,
       builder: (context, _) {

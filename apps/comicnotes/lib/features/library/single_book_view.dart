@@ -54,6 +54,7 @@ class SingleBookView extends StatelessWidget {
     this.onResetCover,
     this.batchSelection,
     this.onToggleBatchItem,
+    this.showPublicationStatusOnCovers = true,
   });
   final Future<ComicDocument> Function(DocumentId)? openMetadataDocument;
   final Future<ComicInfo?> Function(DocumentId)? loadMetadata;
@@ -84,6 +85,7 @@ class SingleBookView extends StatelessWidget {
   final ValueChanged<LibraryEntry>? onCropCover, onResetCover;
   final Set<Object>? batchSelection;
   final ValueChanged<Object>? onToggleBatchItem;
+  final bool showPublicationStatusOnCovers;
 
   String _title(LibraryEntry entry) =>
       volumeDisplayName(entry, includeSeries: true, includeVolumeTitle: true);
@@ -119,13 +121,19 @@ class SingleBookView extends StatelessWidget {
 
   LibraryTablePreviewData _preview(BuildContext context, LibraryEntry entry) =>
       LibraryTablePreviewData(
-        cover: ComicCover(
-          document: entry.document,
-          title: entry.series.title,
-          seriesCover: entry.publication.coverUri,
-          cache: covers,
-          cachedOnly: _unavailable(entry),
-          centerInFrame: true,
+        cover: Tooltip(
+          message: '查看所属系列',
+          child: InkWell(
+            onTap: () => onDetails(entry),
+            child: ComicCover(
+              document: entry.document,
+              title: entry.series.title,
+              seriesCover: entry.publication.coverUri,
+              cache: covers,
+              cachedOnly: _unavailable(entry),
+              centerInFrame: true,
+            ),
+          ),
         ),
         title: _title(entry),
         subtitle: entry.series.author,
@@ -266,6 +274,7 @@ class SingleBookView extends StatelessWidget {
                   cache: covers,
                 ),
                 entry.series.publicationStatus,
+                showStatus: showPublicationStatusOnCovers,
               ),
               selected,
             ),
@@ -273,7 +282,7 @@ class SingleBookView extends StatelessWidget {
             subtitle: subtitle,
             placeholderSeed: entry.document.id.value,
             onTap: selected == null
-                ? () => onRead(entry)
+                ? () => onDetails(entry)
                 : () => onToggleBatchItem?.call(entry.document.id),
           ),
         ),

@@ -12,6 +12,7 @@ class PersonalReviewCard extends StatefulWidget {
     required this.title,
     this.onChanged,
     this.loadBangumi,
+    this.compact = false,
   });
 
   final PersonalReviewStore store;
@@ -19,6 +20,7 @@ class PersonalReviewCard extends StatefulWidget {
   final String title;
   final VoidCallback? onChanged;
   final Future<ReviewSourceSnapshot?> Function()? loadBangumi;
+  final bool compact;
 
   @override
   State<PersonalReviewCard> createState() => _PersonalReviewCardState();
@@ -28,6 +30,116 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
   bool _loading = false;
   String? _message;
   int _request = 0;
+
+  Future<void> _edit() async {
+    if (await showPersonalReviewEditor(
+          context,
+          store: widget.store,
+          target: widget.target,
+          title: widget.title,
+        ) &&
+        mounted) {
+      widget.onChanged?.call();
+    }
+  }
+
+  Future<void> _showSources() => showDialog<void>(
+    context: context,
+    builder: (dialogContext) => CNDialog(
+      title: const Text('来源评价'),
+      content: SizedBox(
+        width: 460,
+        child: PersonalReviewCard(
+          store: widget.store,
+          target: widget.target,
+          title: widget.title,
+          loadBangumi: widget.loadBangumi,
+          onChanged: widget.onChanged,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('完成'),
+        ),
+      ],
+    ),
+  );
+
+  Widget _compactReview(PersonalReview? review, {required bool hasSources}) {
+    final palette = CNPalette.of(context);
+    final hasReview = review?.hasContent == true;
+    final rating = hasReview ? review?.rating : null;
+    final comment = hasReview ? review!.comment : '';
+    final editTooltip = hasReview ? '编辑我的评价' : '写评价';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (rating != null)
+              Tooltip(
+                message: editTooltip,
+                child: TextButton.icon(
+                  onPressed: _edit,
+                  icon: const Icon(Icons.star_outline_rounded, size: 15),
+                  label: Text(personalRatingLabel(rating)),
+                  style: TextButton.styleFrom(
+                    foregroundColor: palette.textSecondary,
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    minimumSize: const Size(0, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    textStyle: CNTypography.bodySecondary,
+                  ),
+                ),
+              )
+            else if (comment.isEmpty)
+              IconButton(
+                tooltip: editTooltip,
+                onPressed: _edit,
+                color: palette.textSecondary,
+                iconSize: 17,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                padding: const EdgeInsets.all(6),
+                icon: const Icon(Icons.rate_review_outlined),
+              ),
+            if (widget.loadBangumi != null || hasSources)
+              IconButton(
+                tooltip: '来源评价',
+                onPressed: _showSources,
+                color: palette.textSecondary,
+                iconSize: 17,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                padding: const EdgeInsets.all(6),
+                icon: const Icon(Icons.cloud_download_outlined),
+              ),
+          ],
+        ),
+        if (comment.isNotEmpty)
+          Tooltip(
+            message: editTooltip,
+            child: TextButton(
+              onPressed: _edit,
+              style: TextButton.styleFrom(
+                foregroundColor: palette.textSecondary,
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                minimumSize: const Size(0, 32),
+                alignment: Alignment.centerLeft,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                textStyle: CNTypography.bodySecondary.copyWith(height: 1.45),
+              ),
+              child: Text(
+                comment,
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 
   @override
   void didUpdateWidget(covariant PersonalReviewCard oldWidget) {
@@ -157,6 +269,9 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
       final review = widget.store.get(widget.target);
       final hasReview = review?.hasContent == true;
       final sources = widget.store.linkedSources(widget.target);
+      if (widget.compact) {
+        return _compactReview(review, hasSources: sources.isNotEmpty);
+      }
       return Card(
         margin: EdgeInsets.zero,
         child: Padding(
@@ -192,17 +307,7 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
                 runSpacing: 4,
                 children: [
                   TextButton.icon(
-                    onPressed: () async {
-                      if (await showPersonalReviewEditor(
-                            context,
-                            store: widget.store,
-                            target: widget.target,
-                            title: widget.title,
-                          ) &&
-                          mounted) {
-                        widget.onChanged?.call();
-                      }
-                    },
+                    onPressed: _edit,
                     icon: const Icon(Icons.rate_review_outlined, size: 18),
                     label: Text(hasReview ? '编辑我的评价' : '写评价'),
                   ),

@@ -1077,6 +1077,30 @@ class SqliteLibraryCatalog
   }
 
   @override
+  void savePublicationTitles(
+    Map<PublicationId, PublicationTitleChange> changes,
+  ) {
+    if (changes.isEmpty) return;
+    final titles = {
+      for (final entry in changes.entries) entry.key: entry.value.title.trim(),
+    };
+    if (titles.values.any((title) => title.isEmpty)) {
+      throw ArgumentError('请输入卷名');
+    }
+    commitOrganizationChanges(() {
+      for (final entry in changes.entries) {
+        _database.execute(
+          'UPDATE publications SET title=? WHERE id=? AND title=?',
+          [titles[entry.key], entry.key.value, entry.value.expectedTitle],
+        );
+        if (_database.updatedRows == 0) {
+          throw StateError('卷名已变化或卷册已移除，请重新打开后再保存。');
+        }
+      }
+    });
+  }
+
+  @override
   void movePublication(PublicationId publicationId, Series target) {
     if (target.title.trim().isEmpty) {
       throw ArgumentError('Series title required');

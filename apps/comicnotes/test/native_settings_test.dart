@@ -79,6 +79,7 @@ void main() {
     expect(first['startupPage'], 'home');
     expect(first['communityTagVisibility'], 'automatic');
     expect(first['seriesReadingStatusSource'], 'local');
+    expect(first['showPublicationStatusOnCovers'], isTrue);
     expect((first['reader'] as Map)['fit'], 'page');
     expect((first['reader'] as Map)['direction'], 'document');
     expect(first['actions'], {
@@ -91,6 +92,7 @@ void main() {
     await change('startupPage', 'lastRead');
     await change('communityTagVisibility', 'alwaysHide');
     await change('seriesReadingStatusSource', 'bangumi');
+    await change('showPublicationStatusOnCovers', false);
     expect(await controller!.show(), isTrue);
     expect((calls.last.arguments as Map)['appearance'], 'dark');
     expect((calls.last.arguments as Map)['startupPage'], 'lastRead');
@@ -99,9 +101,11 @@ void main() {
     expect(snapshot['startupPage'], 'lastRead');
     expect(snapshot['communityTagVisibility'], 'alwaysHide');
     expect(snapshot['seriesReadingStatusSource'], 'bangumi');
+    expect(snapshot['showPublicationStatusOnCovers'], isFalse);
     final reopened = AppPreferencesStore(file: app.file);
     addTearDown(reopened.dispose);
     expect(reopened.value.startupPage, AppStartupPage.lastRead);
+    expect(reopened.value.showPublicationStatusOnCovers, isFalse);
     expect(
       reopened.value.seriesReadingStatusSource,
       SeriesReadingStatusSource.bangumi,
@@ -278,6 +282,7 @@ void main() {
       ('startupPage', 'unknown'),
       ('communityTagVisibility', false),
       ('seriesReadingStatusSource', 'unknown'),
+      ('showPublicationStatusOnCovers', 'false'),
       ('reader.fit', 'stretch'),
       ('reader.layout', 'unknown'),
       ('reader.direction', 'unknown'),

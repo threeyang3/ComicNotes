@@ -165,7 +165,6 @@ class SeriesDetailHeader extends StatelessWidget {
                     ),
                   PublicationStatusBadge(
                     status: series.publicationStatus,
-                    showPrefix: true,
                     key: const ValueKey('series-publication-status-label'),
                   ),
                 ],
@@ -493,16 +492,19 @@ class _SeriesSynopsisState extends State<_SeriesSynopsis> {
                   ),
                 ),
                 if (canExpand)
-                  TextButton(
+                  IconButton(
+                    tooltip: _expanded ? '收起简介' : '展开简介',
                     onPressed: () => setState(() => _expanded = !_expanded),
-                    style: TextButton.styleFrom(
-                      foregroundColor: palette.accent,
-                      minimumSize: const Size(0, 28),
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      textStyle: CNTypography.label,
+                    color: palette.textSecondary,
+                    constraints: const BoxConstraints(
+                      minWidth: 32,
+                      minHeight: 32,
                     ),
-                    child: Text(_expanded ? '收起简介' : '展开简介'),
+                    padding: const EdgeInsets.all(6),
+                    icon: Icon(
+                      _expanded ? Icons.expand_less : Icons.expand_more,
+                      size: 17,
+                    ),
                   ),
               ],
             ),
