@@ -379,30 +379,23 @@ class NotesGalleryState extends State<NotesGallery> {
     if (editor == null || !editor.isDirty) return true;
     _confirmingTransition = true;
     try {
-      final action = await showDialog<_NoteTransition>(
-        context: context,
-        builder: (context) => NoteSheet(
-          title: '处理未保存的修改',
-          width: 500,
-          content: const Padding(
-            padding: EdgeInsets.all(24),
-            child: Text('这则笔记有未保存的修改。'),
+      final action = await cnAlert<_NoteTransition>(
+        context,
+        title: '处理未保存的修改',
+        message: '这则笔记有未保存的修改。',
+        actions: const [
+          CNAlertAction(label: '留在当前条目', isCancel: true),
+          CNAlertAction(
+            value: _NoteTransition.discard,
+            label: '放弃并继续',
+            destructive: true,
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('留在当前条目'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, _NoteTransition.discard),
-              child: const Text('放弃并继续'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, _NoteTransition.save),
-              child: const Text('保存并继续'),
-            ),
-          ],
-        ),
+          CNAlertAction(
+            value: _NoteTransition.save,
+            label: '保存并继续',
+            isDefault: true,
+          ),
+        ],
       );
       if (!mounted || _editorKey.currentState != editor) return false;
       switch (action) {
@@ -580,16 +573,14 @@ class NotesGalleryState extends State<NotesGallery> {
                 Navigator.pop(dialogContext);
               }
             },
-            child: Dialog(
-              clipBehavior: Clip.antiAlias,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-                side: BorderSide(
-                  color: CNPalette.of(context).separator,
-                  width: .5,
-                ),
-              ),
-              child: SizedBox(
+            child: CNDialog(
+              // The embedded editor supplies its own title and guarded close
+              // action, while sharing the same panel chrome as other sheets.
+              title: const SizedBox.shrink(),
+              titlePadding: EdgeInsets.zero,
+              contentPadding: EdgeInsets.zero,
+              scrollable: false,
+              content: SizedBox(
                 width: 560,
                 height: (MediaQuery.sizeOf(context).height - 80).clamp(
                   240,
@@ -1405,7 +1396,7 @@ class NotesGalleryState extends State<NotesGallery> {
 
   Widget _result(NoteGalleryItem item, bool wide) {
     final colors = Theme.of(context).colorScheme;
-    final check = Checkbox(
+    final check = Checkbox.adaptive(
       value: _checked.containsKey(item.note.id),
       onChanged: (v) => setState(() {
         if (v == true) {
@@ -1597,7 +1588,7 @@ class NotesGalleryState extends State<NotesGallery> {
               if (!_trash)
                 CNGlass(
                   background: false,
-                  child: PopupMenuButton<NoteTagOperation>(
+                  child: CNPopupMenuButton<NoteTagOperation>(
                     tooltip: '批量标签',
                     icon: CNNativeGlass.available
                         ? const Icon(CupertinoIcons.tag, size: 16)
@@ -1657,7 +1648,7 @@ class NotesGalleryState extends State<NotesGallery> {
                   onPressed: _deleteSelected,
                   child: const Text('删除所选…'),
                 ),
-                PopupMenuButton<AnnotationReviewStatus>(
+                CNPopupMenuButton<AnnotationReviewStatus>(
                   tooltip: '批量整理状态',
                   onSelected: _batchStatus,
                   itemBuilder: (_) => const [
@@ -1948,8 +1939,9 @@ class NotesGalleryState extends State<NotesGallery> {
         '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MiB';
     final action = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => CNDialog(
         title: const Text('笔记附件管理'),
+        scrollable: false,
         content: SingleChildScrollView(
           child: Text(
             '笔记总数（含回收站）：${stats.noteCount}\n持久图片：${stats.imageCount}\n图片占用：${size(stats.totalBytes)}\n平均大小：${size(stats.averageBytes)}\n'
@@ -2083,8 +2075,34 @@ class NotesGalleryState extends State<NotesGallery> {
     String title,
     String action, {
     String initial = '',
-  }) {
+  }) async {
     var name = initial;
+    if (CNNativeForms.available) {
+      var message = '';
+      while (mounted) {
+        final result = await CNNativeForms.show(
+          title: title,
+          message: message,
+          submit: action,
+          fields: [
+            {
+              'id': 'name',
+              'label': '视图名称',
+              'value': name,
+              'required': true,
+              'maxLength': 80,
+            },
+          ],
+        );
+        if (result == null || !mounted) return null;
+        name = result['name'] as String? ?? '';
+        if (name.trim().isNotEmpty && name.characters.length <= 80) {
+          return name;
+        }
+        message = name.trim().isEmpty ? '请输入视图名称。' : '视图名称最多 80 个字符。';
+      }
+      return null;
+    }
     return showDialog<String>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -2194,7 +2212,7 @@ class NotesGalleryState extends State<NotesGallery> {
     final active = _activeView;
     final modified =
         active != null && !_currentViewFilter.sameAs(active.filter);
-    return PopupMenuButton<({_SavedViewAction action, SavedNoteView? view})>(
+    return CNPopupMenuButton<({_SavedViewAction action, SavedNoteView? view})>(
       tooltip: '已保存视图',
       onSelected: _savedViewAction,
       itemBuilder: (_) => [
@@ -2331,7 +2349,7 @@ class NotesGalleryState extends State<NotesGallery> {
                       size: 17,
                     ),
                   ),
-                  PopupMenuButton<_Maintenance>(
+                  CNPopupMenuButton<_Maintenance>(
                     tooltip: '笔记管理',
                     enabled: !_maintaining && !_exporting,
                     icon: const Icon(CupertinoIcons.ellipsis_circle, size: 17),
@@ -2359,7 +2377,7 @@ class NotesGalleryState extends State<NotesGallery> {
                       ),
                     ],
                   ),
-                  PopupMenuButton<_ExportFormat>(
+                  CNPopupMenuButton<_ExportFormat>(
                     tooltip: _checked.isEmpty
                         ? '导出当前结果（$_total）'
                         : '导出所选（${_checked.length}）',
@@ -2872,14 +2890,9 @@ class NotesGalleryState extends State<NotesGallery> {
 
   Future<void> _imageMenu(NoteGalleryItem item, Offset position) async {
     final wide = (context.findRenderObject()! as RenderBox).size.width >= 1050;
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final action = await showMenu<String>(
+    final action = await cnShowMenu<String>(
       context: context,
-      position: RelativeRect.fromRect(
-        Rect.fromLTWH(position.dx, position.dy, 0, 0),
-        Offset.zero & overlay.size,
-      ),
+      globalPosition: position,
       items: [
         PopupMenuItem(
           value: 'copy',

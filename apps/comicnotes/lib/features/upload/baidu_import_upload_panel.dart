@@ -148,7 +148,7 @@ Future<bool> _showOptions(
                 const Text(_help),
                 if (target != null) ...[
                   const SizedBox(height: 12),
-                  SwitchListTile(
+                  CNSwitchListTile(
                     title: const Text('导入时询问是否上传'),
                     subtitle: Text(
                       '${model.accountLabel(target.sourceId)} · ${target.directory}',

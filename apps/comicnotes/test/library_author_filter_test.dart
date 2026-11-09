@@ -92,7 +92,7 @@ void main() {
         '甲',
       );
       await tester.pump();
-      expect(find.byType(CheckboxListTile), findsOneWidget);
+      expect(find.byType(CNCheckboxListTile), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('author-option:作者甲')));
       await tester.enterText(
         find.byKey(const ValueKey('author-filter-search')),

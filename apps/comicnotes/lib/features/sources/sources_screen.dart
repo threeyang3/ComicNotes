@@ -340,7 +340,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
                 if (model.discovery != null)
                   CNGlass(
                     background: false,
-                    child: PopupMenuButton<String>(
+                    child: CNPopupMenuButton<String>(
                       tooltip: '漫画目录',
                       icon: const Icon(
                         CupertinoIcons.folder_badge_plus,
@@ -1239,7 +1239,7 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
                 ],
                 const Text('加入书库后后台准备页数和封面，打开时优先加载。在线阅读需要联网。'),
                 const SizedBox(height: 20),
-                DropdownButtonFormField<SeriesId>(
+                CNDropdownButtonFormField<SeriesId>(
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: '目标系列'),
                   initialValue: _selected,

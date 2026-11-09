@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -131,7 +132,7 @@ void main() {
       );
       await tester.tap(find.text('设置版本'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.tap(find.byType(CNDropdownButtonFormField<String>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('日版').last);
       await tester.pumpAndSettle();

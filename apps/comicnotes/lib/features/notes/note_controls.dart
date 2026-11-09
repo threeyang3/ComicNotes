@@ -68,7 +68,7 @@ class NotePopup<T> extends StatelessWidget {
             onSelected: onSelected,
           )
         else
-          PopupMenuButton<T>(
+          CNPopupMenuButton<T>(
             tooltip: label,
             onSelected: onSelected,
             itemBuilder: entries,
@@ -97,6 +97,22 @@ class _NativeNotePopup<T> extends StatefulWidget {
 
 class _NativeNotePopupState<T> extends State<_NativeNotePopup<T>> {
   MethodChannel? _channel;
+  VoidCallback? _releaseMenu;
+  List<T>? _menuOptions;
+  ValueChanged<T>? _menuSelection;
+  bool _pendingUpdate = false;
+
+  void _menuClosed({bool flushUpdate = true}) {
+    _releaseMenu?.call();
+    _releaseMenu = null;
+    _menuOptions = null;
+    _menuSelection = null;
+    if (_pendingUpdate && flushUpdate) {
+      _pendingUpdate = false;
+      _channel?.invokeMethod<void>('update', _params(widget));
+    }
+  }
+
   Map<String, Object?> _params(_NativeNotePopup<T> popup) => {
     'background': false,
     'radius': 6,
@@ -124,13 +140,18 @@ class _NativeNotePopupState<T> extends State<_NativeNotePopup<T>> {
   void didUpdateWidget(covariant _NativeNotePopup<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (jsonEncode(_params(oldWidget)) != jsonEncode(_params(widget))) {
-      _channel?.invokeMethod<void>('update', _params(widget));
+      if (_releaseMenu != null) {
+        _pendingUpdate = true;
+      } else {
+        _channel?.invokeMethod<void>('update', _params(widget));
+      }
     }
   }
 
   @override
   void dispose() {
     _channel?.setMethodCallHandler(null);
+    _menuClosed(flushUpdate: false);
     super.dispose();
   }
 
@@ -144,14 +165,29 @@ class _NativeNotePopupState<T> extends State<_NativeNotePopup<T>> {
       onPlatformViewCreated: (id) {
         _channel = MethodChannel('comicnotes/native-glass/$id');
         _channel!.setMethodCallHandler((call) async {
-          if (!mounted || call.method != 'action' || call.arguments is! Map) {
+          if (!mounted) return;
+          if (call.method == 'menuOpened') {
+            if (_releaseMenu == null) {
+              _releaseMenu = CNModalActivity.begin();
+              _menuOptions = widget.options.keys.toList(growable: false);
+              _menuSelection = widget.onSelected;
+            }
             return;
           }
+          if (call.method == 'menuClosed') {
+            _menuClosed();
+            return;
+          }
+          if (call.method != 'action' || call.arguments is! Map) {
+            return;
+          }
+          final options = _menuOptions ?? widget.options.keys.toList();
+          final onSelected = _menuSelection ?? widget.onSelected;
           final index = int.tryParse('${(call.arguments as Map)['id']}');
-          if (index == null || index < 0 || index >= widget.options.length) {
+          if (index == null || index < 0 || index >= options.length) {
             return;
           }
-          widget.onSelected(widget.options.keys.elementAt(index));
+          onSelected(options[index]);
         });
       },
     ),
@@ -220,22 +256,29 @@ class NoteSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    return Dialog(
-      clipBehavior: Clip.antiAlias,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: palette.separator, width: .5),
-      ),
-      child: SizedBox(
-        width: width,
-        height: height,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: (MediaQuery.sizeOf(context).height - 56).clamp(180, 780),
+    return FilledButtonTheme(
+      data: FilledButtonThemeData(style: notePrimaryButtonStyle()),
+      child: TextButtonTheme(
+        data: TextButtonThemeData(style: noteSecondaryButtonStyle()),
+        child: CNDialog(
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 24,
+            vertical: 28,
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+          constraints: BoxConstraints(
+            maxWidth: width,
+            maxHeight:
+                height ??
+                (MediaQuery.sizeOf(context).height - 56).clamp(180, 780),
+          ),
+          scrollable: false,
+          titlePadding: EdgeInsets.zero,
+          contentPadding: EdgeInsets.zero,
+          actionsPadding: const EdgeInsets.symmetric(
+            horizontal: 20,
+            vertical: 14,
+          ),
+          title: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
@@ -265,34 +308,10 @@ class NoteSheet extends StatelessWidget {
                 ),
               ),
               const Divider(height: 1),
-              Flexible(child: content),
-              if (actions.isNotEmpty) ...[
-                const Divider(height: 1),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 14,
-                  ),
-                  child: FilledButtonTheme(
-                    data: FilledButtonThemeData(
-                      style: notePrimaryButtonStyle(),
-                    ),
-                    child: TextButtonTheme(
-                      data: TextButtonThemeData(
-                        style: noteSecondaryButtonStyle(),
-                      ),
-                      child: Wrap(
-                        alignment: WrapAlignment.end,
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: actions,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
             ],
           ),
+          content: SizedBox(width: width, height: height, child: content),
+          actions: actions,
         ),
       ),
     );

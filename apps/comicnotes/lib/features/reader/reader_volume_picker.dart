@@ -55,139 +55,129 @@ Future<ReaderVolumeSelection?> showReaderVolumePicker(
         }
 
         final palette = CNPalette.of(context);
-        return Dialog(
+        return CNDialog(
           insetPadding: const EdgeInsets.all(CNSpace.md),
-          clipBehavior: Clip.antiAlias,
-          child: SizedBox(
-            key: const ValueKey('reader-volume-picker-panel'),
-            width: 440,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: (MediaQuery.sizeOf(context).height * .78).clamp(
-                  0.0,
-                  520.0,
+          constraints: BoxConstraints(
+            maxWidth: 440,
+            maxHeight: (MediaQuery.sizeOf(context).height * .78).clamp(
+              0.0,
+              520.0,
+            ),
+          ),
+          scrollable: false,
+          titlePadding: const EdgeInsets.fromLTRB(18, 10, 10, 10),
+          contentPadding: EdgeInsets.zero,
+          title: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '选择卷册',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: CNTypography.title.copyWith(
+                    color: palette.textPrimary,
+                  ),
                 ),
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 10, 10, 10),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '选择卷册',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: CNTypography.title.copyWith(
-                              color: palette.textPrimary,
-                            ),
-                          ),
+              CNPopupMenuButton<_EditionFilter>(
+                key: const ValueKey('reader-volume-edition'),
+                tooltip: '选择版别',
+                position: PopupMenuPosition.under,
+                constraints: const BoxConstraints(minWidth: 148, maxWidth: 260),
+                itemBuilder: (_) => [
+                  for (final filter in filters)
+                    CNCheckedMenuItem(
+                      value: filter,
+                      checked: filter == selected,
+                      child: Flexible(
+                        child: Text(
+                          _editionLabel(filter),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        PopupMenuButton<_EditionFilter>(
-                          key: const ValueKey('reader-volume-edition'),
-                          tooltip: '选择版别',
-                          position: PopupMenuPosition.under,
-                          constraints: const BoxConstraints(
-                            minWidth: 148,
-                            maxWidth: 260,
-                          ),
-                          itemBuilder: (_) => [
-                            for (final filter in filters)
-                              CNCheckedMenuItem(
-                                value: filter,
-                                checked: filter == selected,
-                                child: Flexible(
-                                  child: Text(
-                                    _editionLabel(filter),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ),
-                          ],
-                          onSelected: (filter) =>
-                              setState(() => selected = filter),
-                          child: Container(
-                            constraints: const BoxConstraints(maxWidth: 142),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              border: Border.all(color: palette.separator),
-                              borderRadius: CNRadius.control,
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    _editionLabel(selected),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: CNTypography.bodySecondary.copyWith(
-                                      color: palette.textPrimary,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                const Icon(
-                                  CupertinoIcons.chevron_down,
-                                  size: 11,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        IconButton(
-                          tooltip: '取消换卷',
-                          onPressed: () => Navigator.pop(context),
-                          icon: const Icon(CupertinoIcons.xmark, size: 14),
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
-                  const Divider(height: 1),
-                  Flexible(
-                    child: ListView(
-                      key: ValueKey(selected),
-                      shrinkWrap: true,
-                      padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
-                      children: [
-                        for (final (label, entries) in [
-                          ('编号卷册', numbered),
-                          ('其他卷册', other),
-                          ('其他版别', otherEditions),
-                        ])
-                          if (entries.isNotEmpty) ...[
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(8, 10, 8, 4),
-                              child: Text(
-                                label,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: palette.textSecondary,
-                                ),
-                              ),
-                            ),
-                            for (final candidate in entries)
-                              _VolumeRow(
-                                candidate: candidate,
-                                isCurrent:
-                                    candidate.entry.document.id ==
-                                    current.document.id,
-                              ),
-                          ],
-                      ],
-                    ),
-                  ),
                 ],
+                onSelected: (filter) => setState(() => selected = filter),
+                child: Container(
+                  constraints: const BoxConstraints(maxWidth: 142),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: palette.separator),
+                    borderRadius: CNRadius.control,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          _editionLabel(selected),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: CNTypography.bodySecondary.copyWith(
+                            color: palette.textPrimary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      const Icon(CupertinoIcons.chevron_down, size: 11),
+                    ],
+                  ),
+                ),
               ),
+              const SizedBox(width: 4),
+              IconButton(
+                tooltip: '取消换卷',
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(CupertinoIcons.xmark, size: 14),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            key: const ValueKey('reader-volume-picker-panel'),
+            width: 440,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Divider(height: 1),
+                Flexible(
+                  child: ListView(
+                    key: ValueKey(selected),
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
+                    children: [
+                      for (final (label, entries) in [
+                        ('编号卷册', numbered),
+                        ('其他卷册', other),
+                        ('其他版别', otherEditions),
+                      ])
+                        if (entries.isNotEmpty) ...[
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(8, 10, 8, 4),
+                            child: Text(
+                              label,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: palette.textSecondary,
+                              ),
+                            ),
+                          ),
+                          for (final candidate in entries)
+                            _VolumeRow(
+                              candidate: candidate,
+                              isCurrent:
+                                  candidate.entry.document.id ==
+                                  current.document.id,
+                            ),
+                        ],
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
         );

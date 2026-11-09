@@ -176,7 +176,7 @@ class _IPadLibraryState extends State<_IPadLibrary>
     if (!_canUse(entry)) return;
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => CNDialog(
         title: Text(entry.publication.title),
         content: OfflineActions(
           coordinator: deps.offline,
@@ -304,7 +304,7 @@ class _IPadLibraryState extends State<_IPadLibrary>
                   series: allEntries.map((entry) => entry.series),
                   onChanged: (value) => setState(() => _authorFilter = value),
                 ),
-                PopupMenuButton<LibraryReadingFilter>(
+                CNPopupMenuButton<LibraryReadingFilter>(
                   tooltip: '筛选阅读状态',
                   initialValue: _readingFilter,
                   onSelected: (value) => setState(() => _readingFilter = value),
@@ -321,7 +321,7 @@ class _IPadLibraryState extends State<_IPadLibrary>
                     child: Text(_readingFilter.label),
                   ),
                 ),
-                PopupMenuButton<LibraryPublicationFilter>(
+                CNPopupMenuButton<LibraryPublicationFilter>(
                   tooltip: '筛选连载状态',
                   initialValue: _publicationFilter,
                   onSelected: (value) =>
@@ -412,7 +412,7 @@ class _IPadLibraryState extends State<_IPadLibrary>
                           ? () => _downloads(entry)
                           : null,
                     ),
-                    PopupMenuButton<String>(
+                    CNPopupMenuButton<String>(
                       tooltip: '作品操作',
                       itemBuilder: (_) => const [
                         PopupMenuItem(value: 'volume', child: Text('单本评价…')),

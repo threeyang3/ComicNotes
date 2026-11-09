@@ -107,7 +107,7 @@ class _SeriesResourceOverviewPanelState
                         tone: localColor,
                       ),
                       if (chooseEdition)
-                        PopupMenuButton<SeriesResourceEdition>(
+                        CNPopupMenuButton<SeriesResourceEdition>(
                           tooltip: '资源版本范围',
                           initialValue: selected,
                           onSelected: (scope) =>

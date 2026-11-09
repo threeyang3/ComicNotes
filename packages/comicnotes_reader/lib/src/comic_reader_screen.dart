@@ -198,6 +198,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   @override
   void initState() {
     super.initState();
+    CNModalActivity.active.addListener(_publishReadingPause);
     _pageReveal = AnimationController(
       vsync: this,
       value: 1,
@@ -423,6 +424,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _pageTiming != null ||
       _volumeBusy ||
       _leavingReader ||
+      CNModalActivity.active.value ||
       _nativePanelDepth > 0;
 
   void _reportReadingPause() {
@@ -1054,7 +1056,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                     children: [
                       const Text('页面适配', style: TextStyle(fontSize: 13)),
                       const SizedBox(height: 8),
-                      SegmentedButton<ReaderFit>(
+                      CNSegmentedButton<ReaderFit>(
                         segments: [
                           for (final fit in ReaderFit.values)
                             ButtonSegment(value: fit, label: Text(fit.label)),
@@ -1151,7 +1153,7 @@ Shift + ↑ / ↓  左转／右转当前页
 
   Widget _readingLayoutMenu(
     ButtonStyle? toolbarButton,
-  ) => PopupMenuButton<Object>(
+  ) => CNPopupMenuButton<Object>(
     tooltip: '阅读布局',
     enabled: !_volumeBusy,
     style: toolbarButton,
@@ -1313,49 +1315,78 @@ Shift + ↑ / ↓  左转／右转当前页
   }
 
   Future<void> _chooseTurnEffect() async {
-    final effect = await showDialog<ReaderTurnEffect>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('翻页动画'),
-        content: SizedBox(
-          width: 320,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final effect in ReaderTurnEffect.values)
-                ListTile(
-                  leading: Icon(
-                    effect == _turnEffect
-                        ? Icons.radio_button_checked
-                        : Icons.radio_button_off,
+    final ReaderTurnEffect? effect;
+    if (CNNativeForms.available) {
+      final result = await CNNativeForms.show(
+        title: '翻页动画',
+        message: [
+          for (final value in ReaderTurnEffect.values)
+            '${value.label}：${value.description}',
+          if (_reducePageMotion) '系统已启用减少动态效果，当前使用无动画翻页。',
+          '连续滚动保持跟手滚动。',
+        ].join('\n'),
+        submit: '应用',
+        fields: [
+          {
+            'id': 'effect',
+            'label': '翻页效果',
+            'value': _turnEffect.name,
+            'options': [
+              for (final value in ReaderTurnEffect.values)
+                {'value': value.name, 'label': value.label},
+            ],
+          },
+        ],
+      );
+      effect = ReaderTurnEffect.values
+          .where((value) => value.name == result?['effect'])
+          .firstOrNull;
+    } else {
+      effect = await showDialog<ReaderTurnEffect>(
+        context: context,
+        builder: (dialogContext) => CNDialog(
+          title: const Text('翻页动画'),
+          content: SizedBox(
+            width: 320,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final effect in ReaderTurnEffect.values)
+                  ListTile(
+                    leading: Icon(
+                      effect == _turnEffect
+                          ? CupertinoIcons.check_mark_circled_solid
+                          : CupertinoIcons.circle,
+                    ),
+                    title: Text(effect.label),
+                    subtitle: Text(effect.description),
+                    onTap: () => Navigator.pop(dialogContext, effect),
                   ),
-                  title: Text(effect.label),
-                  subtitle: Text(effect.description),
-                  onTap: () => Navigator.pop(dialogContext, effect),
-                ),
-              if (_reducePageMotion)
+                if (_reducePageMotion)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 12),
+                    child: Text('系统已启用减少动态效果，当前使用无动画翻页。'),
+                  ),
                 const Padding(
                   padding: EdgeInsets.only(top: 12),
-                  child: Text('系统已启用减少动态效果，当前使用无动画翻页。'),
+                  child: Text('连续滚动保持跟手滚动。'),
                 ),
-              const Padding(
-                padding: EdgeInsets.only(top: 12),
-                child: Text('连续滚动保持跟手滚动。'),
-              ),
-            ],
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('取消'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('取消'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted || effect == null || effect == _turnEffect) return;
+      );
+    }
+    final selected = effect;
+    if (!mounted || selected == null || selected == _turnEffect) return;
     _stopPageTurn();
-    setState(() => _turnEffect = effect);
+    setState(() => _turnEffect = selected);
     _savePreferences();
     _focusNode.requestFocus();
   }
@@ -1369,14 +1400,17 @@ Shift + ↑ / ↓  左转／右转当前页
   }
 
   Widget _rotationMenu(ButtonStyle? toolbarButton) =>
-      PopupMenuButton<_ReaderRotation>(
+      CNPopupMenuButton<_ReaderRotation>(
         tooltip: '旋转当前页',
         enabled: _canRotate,
         style: toolbarButton,
         padding: toolbarButton == null
             ? const EdgeInsets.all(8)
             : EdgeInsets.zero,
-        icon: Icon(Icons.rotate_right, size: toolbarButton == null ? null : 14),
+        icon: Icon(
+          CupertinoIcons.rotate_right,
+          size: toolbarButton == null ? null : 14,
+        ),
         onSelected: _rotatePage,
         itemBuilder: (_) => [
           PopupMenuItem<_ReaderRotation>(
@@ -1428,7 +1462,7 @@ Shift + ↑ / ↓  左转／右转当前页
         ),
       );
     }
-    return PopupMenuButton<_ReaderCapture>(
+    return CNPopupMenuButton<_ReaderCapture>(
       tooltip: '添加笔记',
       enabled: _canCapture,
       style: toolbarButton,
@@ -1879,6 +1913,7 @@ Shift + ↑ / ↓  左转／右转当前页
       if (!mounted ||
           _pointerInControls ||
           _mouseDown ||
+          CNModalActivity.active.value ||
           ModalRoute.isCurrentOf(context) == false) {
         return;
       }
@@ -1991,7 +2026,9 @@ Shift + ↑ / ↓  左转／右转当前页
         focused?.findAncestorWidgetOfExactType<EditableText>() != null) {
       return;
     }
-    if (event is! KeyDownEvent || ModalRoute.of(context)?.isCurrent == false)
+    if (event is! KeyDownEvent ||
+        CNModalActivity.active.value ||
+        ModalRoute.of(context)?.isCurrent == false)
       return;
     if (HardwareKeyboard.instance.isMetaPressed ||
         HardwareKeyboard.instance.isControlPressed ||
@@ -2067,6 +2104,7 @@ Shift + ↑ / ↓  左转／右转当前页
 
   @override
   void dispose() {
+    CNModalActivity.active.removeListener(_publishReadingPause);
     WidgetsBinding.instance.removeObserver(this);
     if (widget.fullscreenSession == null) _fullscreen.close();
     _sourceHighlightTimer?.cancel();
@@ -2523,37 +2561,25 @@ Shift + ↑ / ↓  左转／右转当前页
     }
     _showingVolumeEnd = true;
     try {
-      final continueNext = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('本卷已读完'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                widget.onNextVolume == null
-                    ? '当前书库没有后续卷册'
-                    : widget.nextVolumeTitle ?? '继续阅读同系列的下一本漫画。',
-              ),
-              if (widget.nextVolumeWarning case final warning?) ...[
-                const SizedBox(height: 12),
-                Text(warning),
-              ],
-            ],
+      final continueNext = await cnAlert<bool>(
+        context,
+        title: '本卷已读完',
+        message: [
+          widget.onNextVolume == null
+              ? '当前书库没有后续卷册'
+              : widget.nextVolumeTitle ?? '继续阅读同系列的下一本漫画。',
+          if (widget.nextVolumeWarning case final warning?) warning,
+        ].join('\n\n'),
+        actions: [
+          const CNAlertAction(label: '留在当前卷', isCancel: true),
+          CNAlertAction(
+            value: false,
+            label: widget.onReturnHome == null ? '结束阅读' : '返回主页',
+            isDefault: widget.onNextVolume == null,
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: Text(widget.onReturnHome == null ? '结束阅读' : '返回主页'),
-            ),
-            if (widget.onNextVolume != null)
-              FilledButton(
-                onPressed: () => Navigator.pop(dialogContext, true),
-                child: const Text('继续阅读下一本'),
-              ),
-          ],
-        ),
+          if (widget.onNextVolume != null)
+            const CNAlertAction(value: true, label: '继续阅读下一本', isDefault: true),
+        ],
       );
       if (!mounted) return;
       if (continueNext == true && _canChangeVolume) {
@@ -2663,7 +2689,7 @@ Shift + ↑ / ↓  左转／右转当前页
 
   Widget _shareMenu(
     ButtonStyle? toolbarButton,
-  ) => PopupMenuButton<_ReaderShareAction>(
+  ) => CNPopupMenuButton<_ReaderShareAction>(
     key: toolbarButton == null ? null : _shareToolbar,
     tooltip: '分享',
     enabled: !_volumeBusy && !_sharingPage,
@@ -2779,31 +2805,16 @@ Shift + ↑ / ↓  左转／右转当前页
     }
   }
 
-  Future<List<int>?> _chooseSharePages(List<int> pages) =>
-      showDialog<List<int>>(
-        context: context,
-        builder: (context) => SimpleDialog(
-          title: const Text('选择漫画页面'),
-          children: [
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, [pages.first]),
-              child: Text('左页（第 ${pages.first + 1} 页）'),
-            ),
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, [pages.last]),
-              child: Text('右页（第 ${pages.last + 1} 页）'),
-            ),
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, pages),
-              child: const Text('双页合并'),
-            ),
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
-            ),
-          ],
-        ),
-      );
+  Future<List<int>?> _chooseSharePages(List<int> pages) => cnAlert<List<int>>(
+    context,
+    title: '选择漫画页面',
+    actions: [
+      CNAlertAction(value: [pages.first], label: '左页（第 ${pages.first + 1} 页）'),
+      CNAlertAction(value: [pages.last], label: '右页（第 ${pages.last + 1} 页）'),
+      CNAlertAction(value: pages, label: '双页合并'),
+      const CNAlertAction(label: '取消', isCancel: true),
+    ],
+  );
 
   String _shareNotes(List<int> pages) {
     final sections = <String>[];

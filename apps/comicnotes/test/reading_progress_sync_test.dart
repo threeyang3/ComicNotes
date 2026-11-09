@@ -120,7 +120,7 @@ void main() {
     await tester.tap(find.text('打开同步设置'));
     await tester.pumpAndSettle();
     expect(find.text('尚未启用'), findsOneWidget);
-    final toggle = find.byType(SwitchListTile);
+    final toggle = find.byWidgetPredicate((widget) => widget is SwitchListTile);
     expect(tester.widget<SwitchListTile>(toggle).onChanged, isNull);
     await tester.tap(find.text('选择 iCloud Drive 文件夹…'));
     await tester.pumpAndSettle();

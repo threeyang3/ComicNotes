@@ -193,7 +193,7 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
                   ),
                 SizedBox(
                   width: 190,
-                  child: DropdownButtonFormField<ShelfId>(
+                  child: CNDropdownButtonFormField<ShelfId>(
                     decoration: const InputDecoration(labelText: '目标书架'),
                     items: [
                       for (final shelf in shelves)
@@ -258,7 +258,7 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
                 );
                 return widget.selectionFixed
                     ? ListTile(title: title, subtitle: subtitle)
-                    : CheckboxListTile(
+                    : CNCheckboxListTile(
                         title: title,
                         subtitle: subtitle,
                         value: _selected.contains(row.key),

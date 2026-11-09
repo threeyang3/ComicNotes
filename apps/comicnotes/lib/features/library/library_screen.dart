@@ -3151,7 +3151,7 @@ class _LibraryRail extends StatelessWidget {
         selected: active,
         onTap: () => onSelected(section),
         trailing: active
-            ? PopupMenuButton<_ShelfRailAction>(
+            ? CNPopupMenuButton<_ShelfRailAction>(
                 tooltip: '管理书架',
                 icon: const Icon(CupertinoIcons.slider_horizontal_3, size: 14),
                 padding: EdgeInsets.zero,
@@ -3305,7 +3305,7 @@ class _LibraryHeader extends StatelessWidget {
                       icon: const Icon(CupertinoIcons.plus),
                     ),
                   if (batchActions == null)
-                    PopupMenuButton<String>(
+                    CNPopupMenuButton<String>(
                       tooltip: '书库选项',
                       icon: const Icon(CupertinoIcons.slider_horizontal_3),
                       onSelected: (value) {
@@ -3394,7 +3394,7 @@ class _LibraryHeader extends StatelessWidget {
                 ),
                 CNGlass(
                   background: false,
-                  child: PopupMenuButton<LibraryReadingFilter>(
+                  child: CNPopupMenuButton<LibraryReadingFilter>(
                     tooltip: '筛选阅读状态',
                     initialValue: readingFilter,
                     onSelected: onReadingFilter,
@@ -3436,7 +3436,7 @@ class _LibraryHeader extends StatelessWidget {
                 ),
                 CNGlass(
                   background: false,
-                  child: PopupMenuButton<LibraryPublicationFilter>(
+                  child: CNPopupMenuButton<LibraryPublicationFilter>(
                     tooltip: '筛选连载状态',
                     initialValue: publicationFilter,
                     onSelected: onPublicationFilter,
@@ -3947,7 +3947,7 @@ class _PublicationList extends StatelessWidget {
       wantToRead.contains(summary.series.id),
       () => onToggleWantToRead(summary),
     ),
-    menu: (context, summary) => PopupMenuButton<String>(
+    menu: (context, summary) => CNPopupMenuButton<String>(
       tooltip: '更多操作',
       padding: EdgeInsets.zero,
       icon: const Icon(CupertinoIcons.ellipsis, size: 16),
@@ -4269,7 +4269,7 @@ class _SeriesDetailScreen extends StatelessWidget {
       ),
       CNGlass(
         background: false,
-        child: PopupMenuButton<Object>(
+        child: CNPopupMenuButton<Object>(
           tooltip: '作品更多操作',
           icon: Icon(CupertinoIcons.ellipsis, size: iconSize),
           style: buttonStyle,
@@ -4645,7 +4645,7 @@ class _SeriesDetailScreen extends StatelessWidget {
       spacing: 8,
       children: [
         if (groups.length > 1) ...[
-          PopupMenuButton<int>(
+          CNPopupMenuButton<int>(
             tooltip: '选择卷册范围',
             initialValue: activeGroup,
             onSelected: selectGroup,
@@ -4713,7 +4713,7 @@ class _SeriesDetailScreen extends StatelessWidget {
             const SizedBox(width: 6),
             CNGlass(
               background: false,
-              child: PopupMenuButton<_VolumeSort>(
+              child: CNPopupMenuButton<_VolumeSort>(
                 tooltip: '卷册排序',
                 icon: const Icon(CupertinoIcons.arrow_up_arrow_down, size: 16),
                 onSelected: onSort,
@@ -4771,7 +4771,7 @@ class _SeriesDetailScreen extends StatelessWidget {
   Widget _shelfMenu(BuildContext context, {required bool compact}) {
     final palette = CNPalette.of(context);
     final selectedShelves = seriesShelves.toSet();
-    return PopupMenuButton<VoidCallback>(
+    return CNPopupMenuButton<VoidCallback>(
       position: PopupMenuPosition.under,
       tooltip: '收藏到书架',
       icon: compact
@@ -5599,7 +5599,7 @@ class _AddPublicationDialogState extends State<_AddPublicationDialog> {
               ],
             ),
             const SizedBox(height: 12),
-            DropdownButtonFormField<DocumentFormat>(
+            CNDropdownButtonFormField<DocumentFormat>(
               initialValue: _format,
               decoration: const InputDecoration(labelText: '格式'),
               items: DocumentFormat.values

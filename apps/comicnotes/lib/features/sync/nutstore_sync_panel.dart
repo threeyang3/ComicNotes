@@ -446,7 +446,7 @@ Future<void> _showNoteVersions(
                       child: Column(
                         children: [
                           for (final version in conflict.contentVersions)
-                            RadioListTile<String>(
+                            CNRadioListTile<String>(
                               value: version.key,
                               title: Text(_noteLabel(version.note)),
                               subtitle: SelectableText(
@@ -470,7 +470,7 @@ Future<void> _showNoteVersions(
                       child: Column(
                         children: [
                           for (final version in conflict.trashVersions)
-                            RadioListTile<String>(
+                            CNRadioListTile<String>(
                               value: version.key,
                               title: Text(switch (version.note.deletedAt) {
                                 final time? => '在回收站 · ${_versionTime(time)}',

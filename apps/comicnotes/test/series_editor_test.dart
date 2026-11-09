@@ -505,6 +505,11 @@ void main() {
             expect(secondVolume.dy, firstVolume.dy);
           }
           expect(tester.takeException(), isNull);
+          await tester.scrollUntilVisible(
+            shelfMenu,
+            -250,
+            scrollable: find.byType(Scrollable).first,
+          );
           await Scrollable.ensureVisible(
             tester.element(shelfMenu),
             alignment: .5,
@@ -978,7 +983,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('单本加入书架'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(CheckboxListTile, '想读'));
+    await tester.tap(find.widgetWithText(CNCheckboxListTile, '想读'));
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(fixture.catalog.documentsOnShelf(const ShelfId('want')), {
@@ -989,7 +994,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置文件版本'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.byType(CNDropdownButtonFormField<String>));
     await tester.pumpAndSettle();
     expect(find.text('民间版'), findsOneWidget);
     await tester.tap(find.text('连载版').last);
@@ -1224,7 +1229,7 @@ void main() {
     await openReferenceMenu();
     await tester.tap(find.text('解除关联…'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, '解除关联'));
+    await tester.tap(find.text('解除关联'));
     await tester.pumpAndSettle();
     wiki.fail = false;
     wiki.unsupported = true;
@@ -1389,7 +1394,7 @@ void main() {
       await tester.enterText(find.byType(TextFormField).at(0), '自定义系列');
       await tester.enterText(find.byType(TextFormField).at(1), '作者');
       await tester.enterText(find.byType(TextFormField).at(2), '我的简介');
-      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.tap(find.byType(CNDropdownButtonFormField<String>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('第1卷').last);
       await tester.pumpAndSettle();

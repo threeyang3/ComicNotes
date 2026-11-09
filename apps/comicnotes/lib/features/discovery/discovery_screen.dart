@@ -63,7 +63,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: f['options'] is List
-                        ? DropdownButtonFormField<String>(
+                        ? CNDropdownButtonFormField<String>(
                             initialValue: values[f['id']] as String,
                             decoration: InputDecoration(
                               labelText: f['label'] as String,
@@ -365,21 +365,17 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
         const SizedBox(height: 16),
         _report(report, pendingCount, newPendingCount),
         const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          children: [
+        CNSegmentedButton<_ScanView>(
+          segments: [
             for (final (view, label) in [
               (_ScanView.pending, '待处理'),
               (_ScanView.changes, '本次变化'),
               (_ScanView.all, '查看全部'),
             ])
-              ChoiceChip(
-                label: Text(label),
-                selected: _view == view,
-                onSelected: (_) => setState(() => _view = view),
-              ),
+              ButtonSegment(value: view, label: Text(label)),
           ],
+          selected: {_view},
+          onSelectionChanged: (value) => setState(() => _view = value.single),
         ),
         if (!hasResults)
           Padding(

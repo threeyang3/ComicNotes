@@ -152,32 +152,19 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (widget.loadComicOriginal != null) ...[
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    ChoiceChip(
-                      label: const Text('当前封面'),
-                      selected: !_comicOriginal,
-                      onSelected: _saving
-                          ? null
-                          : (_) {
-                              if (!_comicOriginal) return;
-                              _comicOriginal = false;
-                              _load();
-                            },
-                    ),
-                    ChoiceChip(
-                      label: const Text('原漫画封面'),
-                      selected: _comicOriginal,
-                      onSelected: _saving
-                          ? null
-                          : (_) {
-                              if (_comicOriginal) return;
-                              _comicOriginal = true;
-                              _load();
-                            },
-                    ),
+                CNSegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('当前封面')),
+                    ButtonSegment(value: true, label: Text('原漫画封面')),
                   ],
+                  selected: {_comicOriginal},
+                  onSelectionChanged: _saving
+                      ? null
+                      : (selection) {
+                          if (selection.single == _comicOriginal) return;
+                          _comicOriginal = selection.single;
+                          _load();
+                        },
                 ),
                 const SizedBox(height: 8),
               ],
@@ -216,39 +203,41 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
                   ),
               ],
               const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
+              CNPopupMenuButton<CoverCropPreset>(
+                key: const ValueKey('cover-crop-preset-menu'),
+                tooltip: '裁剪比例',
+                enabled: ready,
+                initialValue: _preset,
+                itemBuilder: (_) => [
                   for (final preset in CoverCropPreset.values)
-                    ChoiceChip(
+                    CheckedPopupMenuItem(
                       key: ValueKey('cover-crop-${preset.name}'),
-                      label: Text(switch (preset) {
-                        CoverCropPreset.free => '自由',
-                        CoverCropPreset.portrait => '2:3',
-                        CoverCropPreset.book => '3:4',
-                        CoverCropPreset.square => '1:1',
-                        CoverCropPreset.leftHalf => '左半页',
-                        CoverCropPreset.rightHalf => '右半页',
-                      }),
-                      selected: _preset == preset,
-                      onSelected: !ready
-                          ? null
-                          : (_) => setState(() {
-                              _preset = preset;
-                              _showOriginal = false;
-                              if (preset != CoverCropPreset.free) {
-                                _crop = coverCropForPreset(
-                                  preset,
-                                  Size(
-                                    image.width.toDouble(),
-                                    image.height.toDouble(),
-                                  ),
-                                );
-                              }
-                            }),
+                      value: preset,
+                      checked: _preset == preset,
+                      child: Text(_presetLabel(preset)),
                     ),
                 ],
+                onSelected: (preset) => setState(() {
+                  _preset = preset;
+                  _showOriginal = false;
+                  if (preset != CoverCropPreset.free) {
+                    _crop = coverCropForPreset(
+                      preset,
+                      Size(image!.width.toDouble(), image.height.toDouble()),
+                    );
+                  }
+                }),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('比例：${_presetLabel(_preset)}'),
+                      const SizedBox(width: 6),
+                      const Icon(CupertinoIcons.chevron_down, size: 12),
+                    ],
+                  ),
+                ),
               ),
               Wrap(
                 spacing: 8,
@@ -302,6 +291,15 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
     );
   }
 }
+
+String _presetLabel(CoverCropPreset preset) => switch (preset) {
+  CoverCropPreset.free => '自由',
+  CoverCropPreset.portrait => '2:3',
+  CoverCropPreset.book => '3:4',
+  CoverCropPreset.square => '1:1',
+  CoverCropPreset.leftHalf => '左半页',
+  CoverCropPreset.rightHalf => '右半页',
+};
 
 class _CropPreview extends StatefulWidget {
   const _CropPreview({

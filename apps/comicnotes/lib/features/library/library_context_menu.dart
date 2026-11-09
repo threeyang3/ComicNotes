@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
 PopupMenuItem<T> libraryContextMenuItem<T>({
@@ -31,14 +32,9 @@ Future<T?> showLibraryContextMenu<T>(
   Offset globalPosition,
   List<PopupMenuEntry<T>> items,
 ) {
-  final navigator = Navigator.of(context);
-  final overlay = navigator.overlay!.context.findRenderObject()! as RenderBox;
-  return showMenu<T>(
+  return cnShowMenu<T>(
     context: context,
-    position: RelativeRect.fromSize(
-      overlay.globalToLocal(globalPosition) & Size.zero,
-      overlay.size,
-    ),
+    globalPosition: globalPosition,
     items: items,
   );
 }

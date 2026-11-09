@@ -159,15 +159,9 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
   }
 
   Future<void> _showActions(SeriesRelatedLink link, Offset point) async {
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final local = overlay.globalToLocal(point);
-    final action = await showMenu<_LinkAction>(
+    final action = await cnShowMenu<_LinkAction>(
       context: context,
-      position: RelativeRect.fromRect(
-        local & Size.zero,
-        Offset.zero & overlay.size,
-      ),
+      globalPosition: point,
       items: _linkActions(includeManage: true),
     );
     if (mounted && action != null) await _perform(action, link);
@@ -181,22 +175,12 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
         await Clipboard.setData(ClipboardData(text: link.url));
         _notify('已复制网址。');
       case _LinkAction.remove:
-        final confirmed = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('删除书签？'),
-            content: Text(link.label ?? link.uri.host),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('删除'),
-              ),
-            ],
-          ),
+        final confirmed = await cnConfirm(
+          context,
+          title: '删除书签？',
+          message: link.label ?? link.uri.host,
+          confirm: '删除',
+          destructive: true,
         );
         if (mounted && confirmed == true) {
           _change(() => widget.store.remove(widget.seriesId, link.id));
@@ -220,7 +204,7 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
     builder: (context) => StatefulBuilder(
       builder: (context, refresh) {
         final links = _links;
-        return AlertDialog(
+        return CNDialog(
           title: const Text('管理网页书签'),
           scrollable: true,
           content: SizedBox(
@@ -262,7 +246,7 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
                                     refresh(() {});
                                   },
                           ),
-                        PopupMenuButton<_LinkAction>(
+                        CNPopupMenuButton<_LinkAction>(
                           tooltip: '书签操作',
                           itemBuilder: (_) => _linkActions(),
                           onSelected: (action) async {
@@ -326,7 +310,7 @@ class _LinkEditorState extends State<_LinkEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => CNDialog(
     title: Text(widget.link == null ? '添加网页书签' : '编辑网页书签'),
     scrollable: true,
     content: SizedBox(

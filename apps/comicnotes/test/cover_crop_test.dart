@@ -272,7 +272,7 @@ void main() {
       );
       final selection = find.byKey(const ValueKey('cover-crop-selection'));
       final full = tester.getRect(selection);
-      await tester.tap(find.byKey(const ValueKey('cover-crop-square')));
+      await _choosePreset(tester, 'square');
       await tester.pump();
       final square = tester.getRect(selection);
       expect(square.width, closeTo(square.height, .01));
@@ -290,7 +290,7 @@ void main() {
       final resized = tester.getRect(selection);
       expect(resized.width, lessThan(moved.width));
       expect(resized.width, closeTo(resized.height, .01));
-      await tester.tap(find.byKey(const ValueKey('cover-crop-free')));
+      await _choosePreset(tester, 'free');
       await tester.pump();
       expect(tester.getRect(selection), resized);
       await tester.drag(
@@ -339,7 +339,7 @@ void main() {
       await tester.tap(find.text('原漫画封面'));
       await _settleImageWork(tester);
       expect(originalReads, 1);
-      await tester.tap(find.byKey(const ValueKey('cover-crop-rightHalf')));
+      await _choosePreset(tester, 'rightHalf');
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('cover-crop-save')));
       await _settleImageWork(tester);
@@ -369,7 +369,7 @@ void main() {
         },
         onResult: (value) => result = value,
       );
-      await tester.tap(find.byKey(const ValueKey('cover-crop-rightHalf')));
+      await _choosePreset(tester, 'rightHalf');
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('cover-crop-save')));
       await _settleImageWork(tester);
@@ -419,6 +419,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     },
+    variant: TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
   );
 
   testWidgets('cancel remains available while the original is loading', (
@@ -496,7 +501,7 @@ void main() {
       await tester.tap(find.text('裁剪单本封面…'));
       await _settleImageWork(tester);
       expect(find.byType(CoverCropDialog), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('cover-crop-rightHalf')));
+      await _choosePreset(tester, 'rightHalf');
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('cover-crop-save')));
       await _settleImageWork(tester);
@@ -635,6 +640,15 @@ Future<void> _openEditor(
   );
   await tester.tap(find.text('打开'));
   await _settleImageWork(tester);
+}
+
+Future<void> _choosePreset(WidgetTester tester, String preset) async {
+  final menu = find.byKey(const ValueKey('cover-crop-preset-menu'));
+  await tester.ensureVisible(menu);
+  await tester.tap(menu);
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(ValueKey('cover-crop-$preset')));
+  await tester.pumpAndSettle();
 }
 
 // Native image decoding/encoding finishes outside the fake clock. Let it run

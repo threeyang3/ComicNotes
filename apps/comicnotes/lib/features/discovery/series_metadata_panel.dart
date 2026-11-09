@@ -300,7 +300,7 @@ class SeriesMetadataPanel extends StatelessWidget {
                 )
               else ...[
                 if (canChoose)
-                  PopupMenuButton<SeriesRatingSource>(
+                  CNPopupMenuButton<SeriesRatingSource>(
                     tooltip: '选择评分来源',
                     itemBuilder: (_) => [
                       CheckedPopupMenuItem(

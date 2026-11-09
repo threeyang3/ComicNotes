@@ -281,11 +281,7 @@ void main() {
         expect(tester.takeException(), isNull);
       }
       for (final layout in ['连续滚动', '垂直翻页', '双页', '从右向左']) {
-        await tester.tap(find.byTooltip('阅读布局'));
-        await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text(layout));
-        await tester.tap(find.text(layout));
-        await tester.pumpAndSettle();
+        await _chooseReaderMenu(tester, '阅读布局', layout);
         expect(
           tester.state<NoteComposerState>(find.byType(NoteComposer)),
           same(editor),
@@ -293,9 +289,17 @@ void main() {
         expect(tester.takeException(), isNull);
       }
 
+      const forms = MethodChannel('comicnotes/forms');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(forms, (call) async {
+        expect(call.method, 'alert');
+        final actions = (call.arguments as Map)['actions'] as List;
+        return actions.cast<Map>().singleWhere(
+          (action) => action['label'] == '放弃并继续',
+        )['id'];
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(forms, null));
       await _nextVolume(tester);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('放弃并继续'));
       await _waitForDocument(tester, second);
       expect(first.closes, 1);
       expect(find.byType(NoteComposer), findsNothing);
@@ -855,9 +859,37 @@ Future<void> _nextVolume(WidgetTester tester) async {
 }
 
 Future<void> _openPageNote(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('添加笔记'));
+  await _chooseReaderMenu(tester, '添加笔记', '整页笔记');
+}
+
+Future<void> _chooseReaderMenu(
+  WidgetTester tester,
+  String tooltip,
+  String label,
+) async {
+  final button = find.byTooltip(tooltip);
+  if (Theme.of(tester.element(button)).platform == TargetPlatform.macOS) {
+    const channel = MethodChannel('comicnotes/context-menu');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final items = (call.arguments as Map)['items'] as List;
+      return items.cast<Map>().singleWhere((item) {
+        final title = item['label'] as String?;
+        return title == label || title?.startsWith('$label ') == true;
+      })['id'];
+    });
+    try {
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    } finally {
+      messenger.setMockMethodCallHandler(channel, null);
+    }
+    return;
+  }
+  await tester.tap(button);
   await tester.pumpAndSettle();
-  await tester.tap(find.text('整页笔记'));
+  await tester.ensureVisible(find.text(label));
+  await tester.tap(find.text(label));
   await tester.pumpAndSettle();
 }
 

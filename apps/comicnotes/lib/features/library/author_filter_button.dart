@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:flutter/material.dart';
 
@@ -51,7 +52,7 @@ class LibraryAuthorFilterButton extends StatelessWidget {
                       onChanged?.call(result);
                     }
                   },
-            icon: const Icon(Icons.person_outline, size: 16),
+            icon: const Icon(CupertinoIcons.person, size: 16),
             label: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 180),
               child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -65,7 +66,7 @@ class LibraryAuthorFilterButton extends StatelessWidget {
             onPressed: onChanged == null
                 ? null
                 : () => onChanged!(const LibraryAuthorFilter.all()),
-            icon: const Icon(Icons.close, size: 16),
+            icon: const Icon(CupertinoIcons.xmark, size: 16),
           ),
       ],
     );
@@ -101,102 +102,87 @@ class _AuthorFilterDialogState extends State<_AuthorFilterDialog> {
     final options = _options
         .where((item) => libraryAuthorKey(item.label).contains(_query))
         .toList();
-    return Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460, maxHeight: 600),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Expanded(
-              child: CustomScrollView(
-                key: const ValueKey('author-filter-content'),
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            '筛选作者',
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                          const SizedBox(height: 12),
-                          TextField(
-                            key: const ValueKey('author-filter-search'),
-                            decoration: const InputDecoration(
-                              labelText: '查找作者',
-                              prefixIcon: Icon(Icons.search),
-                            ),
-                            onChanged: (value) => setState(
-                              () => _query = libraryAuthorKey(value),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            _selected.isEmpty
-                                ? '显示全部作者；可多选。'
-                                : '已选 ${_selected.length} 项；同一系列只计数一次。',
-                          ),
-                        ],
+    return CNDialog(
+      title: const Text('筛选作者'),
+      maxWidth: 460,
+      constraints: const BoxConstraints(maxWidth: 460, maxHeight: 600),
+      scrollable: false,
+      contentPadding: EdgeInsets.zero,
+      content: SizedBox(
+        width: 460,
+        height: 470,
+        child: CustomScrollView(
+          key: const ValueKey('author-filter-content'),
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      key: const ValueKey('author-filter-search'),
+                      decoration: const InputDecoration(
+                        labelText: '查找作者',
+                        prefixIcon: Icon(CupertinoIcons.search),
                       ),
+                      onChanged: (value) =>
+                          setState(() => _query = libraryAuthorKey(value)),
                     ),
-                  ),
-                  if (options.isEmpty)
-                    const SliverToBoxAdapter(
-                      child: Padding(
-                        padding: EdgeInsets.all(20),
-                        child: Text('没有匹配的作者。'),
-                      ),
-                    )
-                  else
-                    SliverList.builder(
-                      itemCount: options.length,
-                      itemBuilder: (context, index) {
-                        final option = options[index];
-                        return CheckboxListTile(
-                          key: ValueKey('author-option:${option.key}'),
-                          value: _selected.contains(option.key),
-                          title: Text(option.label),
-                          subtitle: Text('${option.seriesCount} 个系列'),
-                          onChanged: (selected) => setState(() {
-                            selected == true
-                                ? _selected.add(option.key)
-                                : _selected.remove(option.key);
-                          }),
-                        );
-                      },
+                    const SizedBox(height: 8),
+                    Text(
+                      _selected.isEmpty
+                          ? '显示全部作者；可多选。'
+                          : '已选 ${_selected.length} 项；同一系列只计数一次。',
                     ),
-                ],
+                  ],
+                ),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                alignment: WrapAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => setState(_selected.clear),
-                    child: const Text('清空选择'),
-                  ),
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('取消'),
-                  ),
-                  FilledButton(
-                    key: const ValueKey('author-filter-apply'),
-                    onPressed: () =>
-                        Navigator.pop(context, LibraryAuthorFilter(_selected)),
-                    child: const Text('应用筛选'),
-                  ),
-                ],
+            if (options.isEmpty)
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.all(20),
+                  child: Text('没有匹配的作者。'),
+                ),
+              )
+            else
+              SliverList.builder(
+                itemCount: options.length,
+                itemBuilder: (context, index) {
+                  final option = options[index];
+                  return CNCheckboxListTile(
+                    key: ValueKey('author-option:${option.key}'),
+                    value: _selected.contains(option.key),
+                    title: Text(option.label),
+                    subtitle: Text('${option.seriesCount} 个系列'),
+                    onChanged: (selected) => setState(() {
+                      selected == true
+                          ? _selected.add(option.key)
+                          : _selected.remove(option.key);
+                    }),
+                  );
+                },
               ),
-            ),
           ],
         ),
       ),
+      actions: [
+        TextButton(
+          onPressed: () => setState(_selected.clear),
+          child: const Text('清空选择'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          key: const ValueKey('author-filter-apply'),
+          onPressed: () =>
+              Navigator.pop(context, LibraryAuthorFilter(_selected)),
+          child: const Text('应用筛选'),
+        ),
+      ],
     );
   }
 }

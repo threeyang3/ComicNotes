@@ -38,7 +38,7 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, '添加作品到此书架'));
       await tester.pumpAndSettle();
       expect(find.byType(ShelfAddScreen), findsOneWidget);
-      expect(find.byType(CheckboxListTile), findsNWidgets(4));
+      expect(find.byType(CNCheckboxListTile), findsNWidgets(4));
       await _choose(tester, 'shelf-add-publication-filter', '连载中');
       await _choose(tester, 'shelf-add-sort', '书名降序');
       expect(_rowKeys(tester), [
@@ -144,7 +144,7 @@ void main() {
       await tester.tap(find.text('添加'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.byType(CheckboxListTile).evaluate().length, lessThan(40));
+      expect(find.byType(CNCheckboxListTile).evaluate().length, lessThan(40));
       final content = find.byKey(const ValueKey('shelf-add-content'));
       final scrollable = find
           .descendant(of: content, matching: find.byType(Scrollable))
@@ -174,7 +174,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(lastRow);
       await tester.pump();
-      expect(tester.widget<CheckboxListTile>(lastRow).value, isTrue);
+      expect(tester.widget<CNCheckboxListTile>(lastRow).value, isTrue);
       expect(tester.getRect(confirm), keyboardConfirmRect);
       expect(tester.takeException(), isNull);
       await tester.tap(confirm);
@@ -202,7 +202,7 @@ void main() {
       await tester.pumpWidget(_host(catalog, shelf));
       await tester.tap(find.text('添加'));
       await tester.pumpAndSettle();
-      final existing = tester.widget<CheckboxListTile>(
+      final existing = tester.widget<CNCheckboxListTile>(
         find.byKey(const ValueKey('shelf-add-row:series:x')),
       );
       expect(existing.value, isTrue);
@@ -266,7 +266,7 @@ Future<void> _choose(WidgetTester tester, String key, String label) async {
 }
 
 List<String> _rowKeys(WidgetTester tester) => tester
-    .widgetList<CheckboxListTile>(find.byType(CheckboxListTile))
+    .widgetList<CNCheckboxListTile>(find.byType(CNCheckboxListTile))
     .map((tile) => (tile.key! as ValueKey<String>).value)
     .toList();
 

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -162,27 +163,53 @@ Future<String?> _chooseNote(
   );
 }
 
-Future<String?> _newFilename(BuildContext context, String title) {
+Future<String?> _newFilename(BuildContext context, String title) async {
   String value = AnnotationExportService.filename(title);
   String? error;
+  String? filename(String value) {
+    var name = value.trim();
+    if (name.toLowerCase().endsWith('.md')) {
+      name = name.substring(0, name.length - 3).trimRight();
+    }
+    if (name.isEmpty ||
+        name == '.' ||
+        name == '..' ||
+        name.startsWith('.') ||
+        RegExp(r'[<>:"/\\|?*\x00-\x1F]').hasMatch(name)) {
+      return null;
+    }
+    return '$name.md';
+  }
+
+  if (CNNativeForms.available) {
+    while (context.mounted) {
+      final result = await CNNativeForms.show(
+        title: '新建并发布',
+        message: error ?? '保存为 Markdown 随记（.md）。',
+        submit: '生成预览',
+        fields: [
+          {'id': 'name', 'label': '文件名', 'value': value, 'required': true},
+        ],
+      );
+      if (result == null || !context.mounted) return null;
+      value = result['name'] as String? ?? '';
+      final name = filename(value);
+      if (name != null) return name;
+      error = '请输入有效的随记文件名。';
+    }
+    return null;
+  }
   return showDialog<String>(
     context: context,
     builder: (_) => StatefulBuilder(
       builder: (context, refresh) {
         void submit() {
-          var name = value.trim();
-          if (name.toLowerCase().endsWith('.md')) {
-            name = name.substring(0, name.length - 3).trimRight();
-          }
-          if (name.isEmpty ||
-              name == '.' ||
-              name == '..' ||
-              name.startsWith('.') ||
-              RegExp(r'[<>:"/\\|?*\x00-\x1F]').hasMatch(name)) {
+          final name = filename(value);
+          if (name == null) {
             refresh(() => error = '请输入有效的随记文件名。');
             return;
           }
-          Navigator.pop(context, '$name.md');
+          Navigator.pop(context, name);
         }
 
         return NoteSheet(
@@ -332,7 +359,7 @@ class _PublicationPreviewSheetState extends State<_PublicationPreviewSheet> {
             ),
             if (pending < _preview.items.length) const Text('已存在条目的外部图片未复核。'),
             if (_preview.needsLegacyConfirmation)
-              CheckboxListTile(
+              CNCheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('确认这是移动或改名后的原随记'),
                 subtitle: const Text('已找到旧记录中的摘录。这份文件还没有随记标记，请确认文件路径。'),

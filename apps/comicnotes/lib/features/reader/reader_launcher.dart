@@ -8,8 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
-import 'package:comicnotes_design/comicnotes_design.dart'
-    show CNCompactWindowToolbar;
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
@@ -1088,19 +1087,24 @@ class ReaderLauncher {
     String title,
   ) => showDialog<LibraryEntry>(
     context: context,
-    builder: (context) => SimpleDialog(
+    builder: (context) => CNDialog(
       title: Text(title),
-      children: [
-        for (final entry in target.candidates)
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, entry),
-            child: ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(readerVolumeTitle(entry)),
-              subtitle: Text(readerVolumeDetails(entry)),
-            ),
-          ),
-        SimpleDialogOption(
+      content: SizedBox(
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final entry in target.candidates)
+              ListTile(
+                onTap: () => Navigator.pop(context, entry),
+                title: Text(readerVolumeTitle(entry)),
+                subtitle: Text(readerVolumeDetails(entry)),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('取消换卷'),
         ),
@@ -1111,48 +1115,34 @@ class ReaderLauncher {
   Future<_SwitchDraft?> _draftChoice(
     BuildContext context, {
     bool externalLink = false,
-  }) => showDialog<_SwitchDraft>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text(externalLink ? '打开链接前处理笔记' : '切换卷册前处理笔记'),
-      content: Text(externalLink ? '当前有一则尚未保存的笔记。' : '放弃草稿会在目标卷成功打开后生效。'),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(externalLink ? '留在当前页' : '取消换卷'),
-        ),
-        TextButton(
-          onPressed: () => Navigator.pop(context, _SwitchDraft.discard),
-          child: const Text('放弃并继续'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, _SwitchDraft.save),
-          child: const Text('保存后继续'),
-        ),
-      ],
-    ),
+  }) => cnAlert<_SwitchDraft>(
+    context,
+    title: externalLink ? '打开链接前处理笔记' : '切换卷册前处理笔记',
+    message: externalLink ? '当前有一则尚未保存的笔记。' : '放弃草稿会在目标卷成功打开后生效。',
+    actions: [
+      CNAlertAction(label: externalLink ? '留在当前页' : '取消换卷', isCancel: true),
+      const CNAlertAction(
+        value: _SwitchDraft.discard,
+        label: '放弃并继续',
+        destructive: true,
+      ),
+      const CNAlertAction(
+        value: _SwitchDraft.save,
+        label: '保存后继续',
+        isDefault: true,
+      ),
+    ],
   );
 
   Future<bool?> _restartChoice(BuildContext context, String title) =>
-      showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text('$title 已读完'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('取消换卷'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('从上次位置打开'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('重新阅读'),
-            ),
-          ],
-        ),
+      cnAlert<bool>(
+        context,
+        title: '$title 已读完',
+        actions: const [
+          CNAlertAction(label: '取消换卷', isCancel: true),
+          CNAlertAction(value: false, label: '从上次位置打开'),
+          CNAlertAction(value: true, label: '重新阅读', isDefault: true),
+        ],
       );
 
   static void _message(BuildContext context, String text) {

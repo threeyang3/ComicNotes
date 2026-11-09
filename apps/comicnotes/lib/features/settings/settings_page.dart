@@ -523,7 +523,7 @@ class _SettingsPageState extends State<SettingsPage>
     T value,
     Map<T, String> options,
     ValueChanged<T> onSelected,
-  ) => PopupMenuButton<T>(
+  ) => CNPopupMenuButton<T>(
     key: ValueKey('setting-$id'),
     tooltip: title,
     onSelected: onSelected,

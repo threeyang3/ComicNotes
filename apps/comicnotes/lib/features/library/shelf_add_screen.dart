@@ -192,7 +192,7 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                       runSpacing: 12,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        SegmentedButton<bool>(
+                        CNSegmentedButton<bool>(
                           segments: const [
                             ButtonSegment(value: false, label: Text('系列')),
                             ButtonSegment(value: true, label: Text('单本')),
@@ -226,7 +226,9 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                         SizedBox(
                           width: 170,
                           child:
-                              DropdownButtonFormField<LibraryPublicationFilter>(
+                              CNDropdownButtonFormField<
+                                LibraryPublicationFilter
+                              >(
                                 key: const ValueKey(
                                   'shelf-add-publication-filter',
                                 ),
@@ -253,31 +255,33 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                         ),
                         SizedBox(
                           width: 150,
-                          child: DropdownButtonFormField<LibraryReadingFilter>(
-                            key: const ValueKey('shelf-add-reading-filter'),
-                            initialValue: _reading,
-                            decoration: const InputDecoration(
-                              labelText: '阅读状态',
-                            ),
-                            items: [
-                              for (final value in LibraryReadingFilter.values)
-                                DropdownMenuItem(
-                                  value: value,
-                                  child: Text(value.label),
+                          child:
+                              CNDropdownButtonFormField<LibraryReadingFilter>(
+                                key: const ValueKey('shelf-add-reading-filter'),
+                                initialValue: _reading,
+                                decoration: const InputDecoration(
+                                  labelText: '阅读状态',
                                 ),
-                            ],
-                            onChanged: _busy
-                                ? null
-                                : (value) {
-                                    if (value != null) {
-                                      setState(() => _reading = value);
-                                    }
-                                  },
-                          ),
+                                items: [
+                                  for (final value
+                                      in LibraryReadingFilter.values)
+                                    DropdownMenuItem(
+                                      value: value,
+                                      child: Text(value.label),
+                                    ),
+                                ],
+                                onChanged: _busy
+                                    ? null
+                                    : (value) {
+                                        if (value != null) {
+                                          setState(() => _reading = value);
+                                        }
+                                      },
+                              ),
                         ),
                         SizedBox(
                           width: 145,
-                          child: DropdownButtonFormField<_ShelfAddSort>(
+                          child: CNDropdownButtonFormField<_ShelfAddSort>(
                             key: const ValueKey('shelf-add-sort'),
                             initialValue: _sort,
                             decoration: const InputDecoration(labelText: '排序'),
@@ -366,7 +370,7 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                                 _includedBooks.contains(entry.document.id),
                           )
                           .length;
-                      return CheckboxListTile(
+                      return CNCheckboxListTile(
                         key: ValueKey(
                           'shelf-add-row:${row.identity(_singleBooks)}',
                         ),

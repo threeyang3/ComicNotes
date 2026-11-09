@@ -78,7 +78,7 @@ Future<({String? edition})?> chooseDocumentEdition(
                   Text(message),
                   const SizedBox(height: 16),
                 ],
-                DropdownButtonFormField<String>(
+                CNDropdownButtonFormField<String>(
                   initialValue: preset,
                   decoration: const InputDecoration(labelText: '版本'),
                   items: [

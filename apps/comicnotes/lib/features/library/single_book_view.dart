@@ -285,7 +285,7 @@ class SingleBookView extends StatelessWidget {
 
   Widget _menu(BuildContext context, LibraryEntry entry) => CNGlass(
     background: false,
-    child: PopupMenuButton<String>(
+    child: CNPopupMenuButton<String>(
       tooltip: '单本操作',
       padding: EdgeInsets.zero,
       icon: const Icon(CupertinoIcons.ellipsis, size: 16),
@@ -508,7 +508,7 @@ Future<void> editBookShelves(
                 children: [
                   const Text(message),
                   for (final shelf in shelves)
-                    CheckboxListTile(
+                    CNCheckboxListTile(
                       title: Text(shelf.title),
                       subtitle: inherited.contains(shelf.id)
                           ? const Text('已由整系列收录')

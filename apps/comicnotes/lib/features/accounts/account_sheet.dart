@@ -389,60 +389,39 @@ class _AccountSheetState extends State<AccountSheet> {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: Listenable.merge([widget.model, widget.cloud]),
     builder: (context, _) {
-      return Dialog(
-        constraints: const BoxConstraints(maxWidth: 620),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-        child: SizedBox(
-          width: 620,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Semantics(
-                      namesRoute: true,
-                      child: Text(
-                        '网盘账号',
-                        style: Theme.of(context).textTheme.headlineSmall,
-                      ),
-                    ),
-                    if (widget.reconnectSource == null) ...[
-                      const SizedBox(height: 16),
-                      _ProviderTabs(
-                        providers: _AccountProvider.values.where(
-                          (provider) => provider.available(widget.cloud),
-                        ),
-                        selected: _provider,
-                        onSelect: widget.cloud?.busy == true ? null : _select,
-                      ),
-                    ],
-                  ],
+      return CNDialog(
+        maxWidth: 620,
+        scrollable: false,
+        title: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('网盘账号'),
+            if (widget.reconnectSource == null) ...[
+              const SizedBox(height: 16),
+              _ProviderTabs(
+                providers: _AccountProvider.values.where(
+                  (provider) => provider.available(widget.cloud),
                 ),
-              ),
-              Flexible(
-                child: SingleChildScrollView(
-                  key: ValueKey(_provider),
-                  padding: const EdgeInsets.fromLTRB(24, 4, 24, 8),
-                  child: _buildProvider(context),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('关闭'),
-                  ),
-                ),
+                selected: _provider,
+                onSelect: widget.cloud?.busy == true ? null : _select,
               ),
             ],
+          ],
+        ),
+        content: SizedBox(
+          width: 620,
+          child: SingleChildScrollView(
+            key: ValueKey(_provider),
+            child: _buildProvider(context),
           ),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('关闭'),
+          ),
+        ],
       );
     },
   );

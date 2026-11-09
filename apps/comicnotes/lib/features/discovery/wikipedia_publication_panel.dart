@@ -20,7 +20,7 @@ Future<void> showSeriesPublicationReferenceDialog(
     final service = model.wikipedia;
     final palette = CNPalette.of(context);
     final type = Theme.of(context).textTheme;
-    return AlertDialog(
+    return CNDialog(
       insetPadding: const EdgeInsets.symmetric(
         horizontal: CNSpace.lg,
         vertical: CNSpace.md,
@@ -221,7 +221,7 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
     setState(() => _dialogOpen = true);
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => CNDialog(
         title: const Text('核对刷新差异'),
         scrollable: true,
         content: SizedBox(
@@ -281,22 +281,12 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
   Future<void> _unlink() async {
     if (_dialogOpen) return;
     setState(() => _dialogOpen = true);
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('解除出版关联？'),
-        content: const Text('将移除这部作品当前的出版来源和已保存的出版参考。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('解除关联'),
-          ),
-        ],
-      ),
+    final confirmed = await cnConfirm(
+      context,
+      title: '解除出版关联？',
+      message: '将移除这部作品当前的出版来源和已保存的出版参考。',
+      confirm: '解除关联',
+      destructive: true,
     );
     if (!mounted) return;
     String? message;
@@ -509,7 +499,7 @@ class _MoegirlPublicationLink extends StatelessWidget {
     Uri? entered;
     final link = await showDialog<Uri>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => CNDialog(
         title: const Text('萌娘百科原文链接'),
         content: SizedBox(
           width: 440,
@@ -719,7 +709,7 @@ class _PublicationAssociationDialogState
     final keepPrevious =
         preview != null && ranges.isEmpty && previous?.range != null;
     final range = _range;
-    return AlertDialog(
+    return CNDialog(
       title: Text(
         previous == null
             ? '关联出版来源'
@@ -734,7 +724,7 @@ class _PublicationAssociationDialogState
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (widget.chooseSource)
-              DropdownButtonFormField<PublicationSource>(
+              CNDropdownButtonFormField<PublicationSource>(
                 initialValue: _source,
                 decoration: const InputDecoration(labelText: '出版来源'),
                 items: [
@@ -814,7 +804,7 @@ class _PublicationAssociationDialogState
                   child: Column(
                     children: [
                       for (final choice in ranges)
-                        RadioListTile<WikipediaPublicationRange>(
+                        CNRadioListTile<WikipediaPublicationRange>(
                           contentPadding: EdgeInsets.zero,
                           value: choice,
                           title: Text(choice.headers.join(' → ')),

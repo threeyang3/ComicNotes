@@ -2,14 +2,89 @@ import 'dart:async';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:flutter/cupertino.dart' show CupertinoAlertDialog;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
 void main() {
+  testWidgets(
+    'native menus and effect sheets pause reading without a route',
+    (tester) async {
+      CNNativeGlass.available = false;
+      const menuChannel = MethodChannel('comicnotes/context-menu');
+      const formsChannel = MethodChannel('comicnotes/forms');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final menu = Completer<int?>();
+      final form = Completer<Map<String, dynamic>?>();
+      Map? menuArguments;
+      Map? formArguments;
+      messenger.setMockMethodCallHandler(menuChannel, (call) {
+        expect(call.method, 'show');
+        menuArguments = call.arguments as Map;
+        return menu.future;
+      });
+      messenger.setMockMethodCallHandler(formsChannel, (call) {
+        expect(call.method, 'show');
+        formArguments = call.arguments as Map;
+        return form.future;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(menuChannel, null);
+        messenger.setMockMethodCallHandler(formsChannel, null);
+      });
+      final paused = <bool>[];
+      final pages = <int>[];
+      ReaderPreferences? saved;
+      await _mount(
+        tester,
+        _TurnDocument(3),
+        trackFrames: true,
+        onPaused: paused.add,
+        onPageChanged: pages.add,
+        onPreferencesChanged: (value) => saved = value,
+      );
+      expect(paused.last, isFalse);
+      await tester.tap(find.byTooltip('阅读布局'));
+      await tester.pump();
+      expect(menuArguments, isNotNull);
+      expect(find.byType(Dialog), findsNothing);
+      expect(CNModalActivity.active.value, isTrue);
+      expect(paused.last, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(pages, isEmpty);
+
+      final options = menuArguments!['items'] as List;
+      final effect = options.cast<Map>().singleWhere(
+        (item) => item['label'] == '翻页动画…',
+      );
+      menu.complete(effect['id'] as int);
+      await tester.pumpAndSettle();
+      expect(formArguments!['title'], '翻页动画');
+      final field = (formArguments!['fields'] as List).single as Map;
+      expect(field['value'], 'slide');
+      expect((field['options'] as List).map((value) => value['value']), [
+        'none',
+        'slide',
+        'fade',
+      ]);
+      expect(paused.last, isTrue);
+      form.complete({'effect': 'none'});
+      await tester.pumpAndSettle();
+      expect(saved!.turnEffect, 'none');
+      expect(paused.last, isFalse);
+      expect(CNModalActivity.active.value, isFalse);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
   test('turn preferences survive serialization and recipe changes', () {
     for (final effect in ReaderTurnEffect.values) {
       final preferences = ReaderPreferences(
@@ -216,7 +291,12 @@ void main() {
         onHome: () => home++,
       );
       expect(find.text('1a / 1'), findsOneWidget);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is AlertDialog || widget is CupertinoAlertDialog,
+        ),
+        findsNothing,
+      );
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pumpAndSettle();
       expect(find.text('1b / 1'), findsOneWidget);
@@ -229,7 +309,12 @@ void main() {
             .value,
         1,
       );
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is AlertDialog || widget is CupertinoAlertDialog,
+        ),
+        findsNothing,
+      );
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await tester.pumpAndSettle();
       expect(find.text('1a / 1'), findsOneWidget);
@@ -238,7 +323,9 @@ void main() {
       expect(find.text('1b / 1'), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pumpAndSettle();
-      final dialog = find.byType(AlertDialog);
+      final dialog = find.byWidgetPredicate(
+        (widget) => widget is AlertDialog || widget is CupertinoAlertDialog,
+      );
       expect(dialog, findsOneWidget);
       expect(
         find.descendant(of: dialog, matching: find.text('返回主页')),
@@ -251,7 +338,12 @@ void main() {
       expect(next, 1);
       expect(home, 0);
       expect(find.text('1b / 1'), findsOneWidget);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is AlertDialog || widget is CupertinoAlertDialog,
+        ),
+        findsNothing,
+      );
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -285,7 +377,12 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await tester.pumpAndSettle();
       expect(find.text('4-5 / 5'), findsOneWidget);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is AlertDialog || widget is CupertinoAlertDialog,
+        ),
+        findsNothing,
+      );
       expect(
         tester
             .widget<FadeTransition>(
@@ -297,7 +394,12 @@ void main() {
       );
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is AlertDialog || widget is CupertinoAlertDialog,
+        ),
+        findsOneWidget,
+      );
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
@@ -317,10 +419,17 @@ void main() {
       final document = _TurnDocument(1);
       var home = 0;
       await _mount(tester, document, onHome: () => home++);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is AlertDialog || widget is CupertinoAlertDialog,
+        ),
+        findsNothing,
+      );
       await tester.dragFrom(const Offset(1000, 450), const Offset(-260, 0));
       await tester.pumpAndSettle();
-      final dialog = find.byType(AlertDialog);
+      final dialog = find.byWidgetPredicate(
+        (widget) => widget is AlertDialog || widget is CupertinoAlertDialog,
+      );
       expect(dialog, findsOneWidget);
       expect(
         find.descendant(of: dialog, matching: find.text('继续阅读下一本')),
@@ -377,7 +486,10 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(
           find.descendant(
-            of: find.byType(AlertDialog),
+            of: find.byWidgetPredicate(
+              (widget) =>
+                  widget is AlertDialog || widget is CupertinoAlertDialog,
+            ),
             matching: find.text('返回主页'),
           ),
         );

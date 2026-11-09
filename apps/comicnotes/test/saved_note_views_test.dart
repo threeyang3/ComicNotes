@@ -9,6 +9,7 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -20,6 +21,47 @@ void main() {
     viewsFile = File('${root.path}/${SavedNoteViews.fileName}');
   });
   tearDown(() => root.deleteSync(recursive: true));
+
+  testWidgets(
+    'macOS saves a filter through the native name form',
+    (tester) async {
+      CNNativeGlass.available = false;
+      const menuChannel = MethodChannel('comicnotes/context-menu');
+      const formChannel = MethodChannel('comicnotes/forms');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      Map? form;
+      messenger.setMockMethodCallHandler(menuChannel, (call) async {
+        final options = (call.arguments as Map)['items'] as List;
+        return options.cast<Map>().singleWhere(
+          (item) => item['label'] == '保存当前筛选…',
+        )['id'];
+      });
+      messenger.setMockMethodCallHandler(formChannel, (call) async {
+        expect(call.method, 'show');
+        form = call.arguments as Map;
+        return {'name': 'Mac 筛选'};
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(menuChannel, null);
+        messenger.setMockMethodCallHandler(formChannel, null);
+      });
+      final notes = MemoryAnnotationStore();
+      final saved = SavedNoteViews(file: viewsFile);
+      await _mount(tester, notes, [], saved);
+      await tester.tap(find.byTooltip('已保存视图'));
+      await tester.pumpAndSettle();
+      expect(form!['title'], '保存当前筛选');
+      final field = (form!['fields'] as List).single as Map;
+      expect(field['required'], isTrue);
+      expect(field['maxLength'], 80);
+      expect(saved.views.single.name, 'Mac 筛选');
+      expect(find.text('Mac 筛选'), findsOneWidget);
+      expect(CNModalActivity.active.value, isFalse);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   testWidgets(
     'saved series filter reopens with new matching volumes and never binds a same-name work',
@@ -96,7 +138,7 @@ void main() {
         '独立筛选',
       ]);
       await _choose(tester, '已保存视图', '删除视图…');
-      await tester.tap(find.widgetWithText(FilledButton, '删除视图'));
+      await tester.tap(find.text('删除视图'));
       await tester.pumpAndSettle();
       expect(SavedNoteViews(file: viewsFile).views.single.name, '仅后续摘录');
       expect(notes.count(AnnotationQuery()), 3);

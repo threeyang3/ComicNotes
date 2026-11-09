@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'modal_activity.dart';
 
 /// One live AppKit panel per window; actions update content without closing it.
 class CNNativePanel {
@@ -17,6 +18,7 @@ class CNNativePanel {
     if (_active != null) throw StateError('A native panel is already open');
     _active = this;
     _open = true;
+    final releaseModal = CNModalActivity.begin();
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'action' && identical(_active, this)) {
         final args = Map<String, dynamic>.from(call.arguments as Map);
@@ -29,6 +31,7 @@ class CNNativePanel {
         'items': items,
       });
     } finally {
+      releaseModal();
       _open = false;
       if (identical(_active, this)) {
         _active = null;

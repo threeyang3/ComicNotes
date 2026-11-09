@@ -273,14 +273,27 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
 
     let formsChannel = FlutterMethodChannel(name: "comicnotes/forms", binaryMessenger: glassRegistrar.messenger)
     formsChannel.setMethodCallHandler { [weak self] call, result in
-      guard let self, call.method == "show", let args = call.arguments as? [String:Any] else {
+      guard let self, ["show", "alert"].contains(call.method), let args = call.arguments as? [String:Any] else {
         result(FlutterMethodNotImplemented); return
       }
       let parent = self.livePanel?.window ?? self
       guard parent.attachedSheet == nil else {
         result(FlutterError(code: "sheet_open", message: "请先关闭当前窗口", details: nil)); return
       }
-      showManjianForm(window: parent, args: args, result: result)
+      if call.method == "alert" {
+        showManjianAlert(window: parent, args: args, result: result)
+      } else {
+        showManjianForm(window: parent, args: args, result: result)
+      }
+    }
+    // Menus work on every supported macOS version, not just the glass host.
+    let contextMenuChannel = FlutterMethodChannel(name: "comicnotes/context-menu", binaryMessenger: glassRegistrar.messenger)
+    contextMenuChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self, call.method == "show", let args = call.arguments as? [String: Any],
+            let view = self.contentViewController?.view else {
+        result(FlutterMethodNotImplemented); return
+      }
+      showManjianContextMenu(view: view, args: args, result: result)
     }
     let seriesChannel = FlutterMethodChannel(name: "comicnotes/series-editor", binaryMessenger: glassRegistrar.messenger)
     seriesChannel.setMethodCallHandler { [weak self] call, result in
@@ -824,11 +837,14 @@ private final class ManjianGlassFactory: NSObject, FlutterPlatformViewFactory {
 }
 
 @available(macOS 26.0, *)
-private final class ManjianGlassView: NSView {
+private final class ManjianGlassView: NSView, NSMenuDelegate {
   let glass: NSGlassEffectView?
   let stack = NSStackView()
   let channel: FlutterMethodChannel
   var menus: [String: NSMenu] = [:]
+  private var menuIDs: [ObjectIdentifier: String] = [:]
+  private var selectedMenus: Set<String> = []
+  private var trackingMenus: Set<ObjectIdentifier> = []
   init(messenger: FlutterBinaryMessenger, viewId: Int64, args: [String:Any]) {
     channel = FlutterMethodChannel(name: "comicnotes/native-glass/\(viewId)", binaryMessenger: messenger)
     let background = args["background"] as? Bool ?? true
@@ -861,6 +877,7 @@ private final class ManjianGlassView: NSView {
     glass?.cornerRadius = args["radius"] as? CGFloat ?? 20
     for view in stack.arrangedSubviews { stack.removeArrangedSubview(view); view.removeFromSuperview() }
     menus.removeAll()
+    menuIDs = menuIDs.filter { trackingMenus.contains($0.key) }
     for item in args["items"] as? [[String:Any]] ?? [] {
       let id = item["id"] as? String ?? ""
       let label = item["label"] as? String ?? ""
@@ -870,6 +887,10 @@ private final class ManjianGlassView: NSView {
         let popup = NSPopUpButton(frame: .zero, pullsDown: false)
         popup.font = .systemFont(ofSize: 13)
         popup.menu?.autoenablesItems = false
+        if let menu = popup.menu {
+          menu.delegate = self
+          menuIDs[ObjectIdentifier(menu)] = id
+        }
         popup.identifier = NSUserInterfaceItemIdentifier(id)
         popup.setAccessibilityLabel(label)
         popup.toolTip = label
@@ -921,6 +942,8 @@ private final class ManjianGlassView: NSView {
         if kind == "menu" {
           let menu = NSMenu(title: label)
           menu.autoenablesItems = false
+          menu.delegate = self
+          menuIDs[ObjectIdentifier(menu)] = id
           for option in item["options"] as? [[String:Any]] ?? [] {
             if option["separator"] as? Bool == true { menu.addItem(.separator()); continue }
             let entry = NSMenuItem(title: option["label"] as? String ?? "", action: #selector(choose(_:)), keyEquivalent: "")
@@ -946,9 +969,91 @@ private final class ManjianGlassView: NSView {
     if let menu = menus[id] { menu.popUp(positioning: nil, at: NSPoint(x: sender.bounds.maxX - menu.size.width, y: sender.bounds.maxY + 5), in: sender) }
     else { channel.invokeMethod("action", arguments: ["id":id]) }
   }
-  @objc func choose(_ sender: NSMenuItem) { channel.invokeMethod("action", arguments: ["id":sender.representedObject as? String ?? ""]) }
-  @objc func choosePopup(_ sender: NSPopUpButton) { channel.invokeMethod("action", arguments: ["id":sender.selectedItem?.representedObject as? String ?? ""]) }
+  func menuWillOpen(_ menu: NSMenu) {
+    guard let id = menuIDs[ObjectIdentifier(menu)] else { return }
+    trackingMenus.insert(ObjectIdentifier(menu))
+    selectedMenus.remove(id)
+    channel.invokeMethod("menuOpened", arguments: ["id": id])
+  }
+  func menuDidClose(_ menu: NSMenu) {
+    guard let id = menuIDs[ObjectIdentifier(menu)] else { return }
+    trackingMenus.remove(ObjectIdentifier(menu))
+    // AppKit may send the selected control's action after menuDidClose.
+    // Resolve cancellation on the next turn, once that action is delivered.
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      let selected = self.selectedMenus.remove(id) != nil
+      self.channel.invokeMethod("menuClosed", arguments: ["id": id, "selected": selected])
+    }
+  }
+  @objc func choose(_ sender: NSMenuItem) {
+    if let menu = sender.menu, let id = menuIDs[ObjectIdentifier(menu)] { selectedMenus.insert(id) }
+    channel.invokeMethod("action", arguments: ["id": sender.representedObject as? String ?? ""])
+  }
+  @objc func choosePopup(_ sender: NSPopUpButton) {
+    if let id = sender.identifier?.rawValue { selectedMenus.insert(id) }
+    channel.invokeMethod("action", arguments: ["id": sender.selectedItem?.representedObject as? String ?? ""])
+  }
   @objc func slide(_ sender: NSSlider) { channel.invokeMethod("action", arguments: ["id":sender.identifier!.rawValue,"value":sender.doubleValue]) }
+}
+
+private final class ManjianContextMenuSelection: NSObject {
+  var selected: Int?
+  @objc func choose(_ sender: NSMenuItem) { selected = sender.representedObject as? Int }
+}
+
+private func showManjianContextMenu(view: NSView, args: [String: Any], result: FlutterResult) {
+  let menu = NSMenu(title: args["label"] as? String ?? "")
+  menu.autoenablesItems = false
+  let selection = ManjianContextMenuSelection()
+  for item in args["items"] as? [[String: Any]] ?? [] {
+    if item["separator"] as? Bool == true { menu.addItem(.separator()); continue }
+    guard let id = item["id"] as? Int else { continue }
+    let entry = NSMenuItem(title: item["label"] as? String ?? "", action: #selector(ManjianContextMenuSelection.choose(_:)), keyEquivalent: "")
+    entry.target = selection
+    entry.representedObject = id
+    entry.isEnabled = item["enabled"] as? Bool ?? true
+    entry.state = item["checked"] as? Bool == true ? .on : .off
+    menu.addItem(entry)
+  }
+  let x = min(max(CGFloat(args["x"] as? Double ?? 0), 0), view.bounds.width)
+  let top = min(max(CGFloat(args["y"] as? Double ?? 0), 0), view.bounds.height)
+  let point = NSPoint(x: x, y: view.isFlipped ? top : view.bounds.height - top)
+  withExtendedLifetime(selection) { _ = menu.popUp(positioning: nil, at: point, in: view) }
+  result(selection.selected)
+}
+
+private func showManjianAlert(window: NSWindow, args: [String: Any], result: @escaping FlutterResult) {
+  let actions = (args["actions"] as? [[String: Any]] ?? []).enumerated().sorted { left, right in
+    func priority(_ action: [String: Any]) -> Int {
+      if action["default"] as? Bool == true { return 0 }
+      return action["cancel"] as? Bool == true ? 2 : 1
+    }
+    let a = priority(left.element), b = priority(right.element)
+    return a == b ? left.offset < right.offset : a < b
+  }.map { $0.element }
+  guard !actions.isEmpty else { result(nil); return }
+  let alert = NSAlert()
+  alert.messageText = args["title"] as? String ?? ""
+  alert.informativeText = args["message"] as? String ?? ""
+  var defaultButton: NSButton?
+  var cancelButton: NSButton?
+  for action in actions {
+    let button = alert.addButton(withTitle: action["label"] as? String ?? "")
+    button.keyEquivalent = ""
+    if action["default"] as? Bool == true { defaultButton = button }
+    if action["cancel"] as? Bool == true {
+      button.keyEquivalent = "\u{1b}"
+      cancelButton = button
+    }
+    button.hasDestructiveAction = action["destructive"] as? Bool == true
+  }
+  // A destructive choice is never implicitly activated by Return.
+  alert.window.defaultButtonCell = (defaultButton ?? cancelButton)?.cell as? NSButtonCell
+  alert.beginSheetModal(for: window) { response in
+    let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+    result(actions.indices.contains(index) ? actions[index]["id"] : nil)
+  }
 }
 
 private func showManjianSeriesEditor(window: NSWindow, mode: String, args: [String:Any], result: @escaping FlutterResult) {
@@ -1265,6 +1370,11 @@ private func showManjianForm(window: NSWindow, args: [String:Any], result: @esca
       let values = readers.mapValues { $0().trimmingCharacters(in: .whitespacesAndNewlines) }
       for field in fields {
         guard let id = field["id"] as? String else { continue }
+        if let maximum = field["maxLength"] as? Int, (values[id] ?? "").count > maximum {
+          alert.informativeText = (field["label"] as? String ?? "内容") + "最多 \(maximum) 个字符。"
+          present()
+          return
+        }
         if field["positiveInteger"] as? Bool == true, (Int(values[id] ?? "") ?? 0) < 1 {
           alert.informativeText = "请输入大于零的页数。"
           present()

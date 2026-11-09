@@ -13,3 +13,6 @@ export 'src/dialog.dart';
 export 'src/native_forms.dart';
 
 export 'src/native_panel.dart';
+export 'src/modal_activity.dart';
+export 'src/adaptive_menu.dart';
+export 'src/adaptive_controls.dart';

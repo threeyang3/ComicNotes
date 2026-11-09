@@ -1629,13 +1629,32 @@ void main() {
 
       Future<MethodCall> share(String action, String target) async {
         final count = calls.length;
+        const menu = MethodChannel('comicnotes/context-menu');
+        const forms = MethodChannel('comicnotes/forms');
+        messenger.setMockMethodCallHandler(menu, (call) async {
+          final options = (call.arguments as Map)['items'] as List;
+          return options.cast<Map>().singleWhere(
+            (item) => item['label'] == action,
+          )['id'];
+        });
+        messenger.setMockMethodCallHandler(forms, (call) async {
+          expect(call.method, 'alert');
+          final options = ((call.arguments as Map)['actions'] as List)
+              .cast<Map>();
+          expect(options.map((item) => item['label']), [
+            '左页（第 2 页）',
+            '右页（第 1 页）',
+            '双页合并',
+            '取消',
+          ]);
+          return options.singleWhere((item) => item['label'] == target)['id'];
+        });
+        addTearDown(() {
+          messenger.setMockMethodCallHandler(menu, null);
+          messenger.setMockMethodCallHandler(forms, null);
+        });
         await tester.tap(find.byTooltip('分享'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text(action));
-        await tester.pumpAndSettle();
-        expect(find.text('左页（第 2 页）'), findsOneWidget);
-        expect(find.text('右页（第 1 页）'), findsOneWidget);
-        await tester.tap(find.text(target));
         for (
           var attempt = 0;
           attempt < 100 && calls.length == count;
@@ -1648,6 +1667,7 @@ void main() {
         }
         await tester.pumpAndSettle();
         expect(calls, hasLength(count + 1));
+        expect(CNModalActivity.active.value, isFalse);
         return calls.last;
       }
 
@@ -2057,6 +2077,24 @@ Future<void> _decodeVisibleImages(WidgetTester tester) async {
 
 Future<void> _choose(WidgetTester tester, String label) async {
   await _decodeVisibleImages(tester);
+  final button = find.byTooltip('阅读布局');
+  if (Theme.of(tester.element(button)).platform == TargetPlatform.macOS) {
+    const channel = MethodChannel('comicnotes/context-menu');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final items = (call.arguments as Map)['items'] as List;
+      return items.cast<Map>().singleWhere(
+        (item) => item['label'] == label,
+      )['id'];
+    });
+    try {
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    } finally {
+      messenger.setMockMethodCallHandler(channel, null);
+    }
+    return;
+  }
   await tester.tap(find.byTooltip('阅读布局'));
   await tester.pumpAndSettle();
   await tester.ensureVisible(find.text(label));

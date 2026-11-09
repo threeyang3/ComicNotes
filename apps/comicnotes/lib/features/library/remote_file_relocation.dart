@@ -55,23 +55,28 @@ Future<bool> offerLocalQuarkVolumeRecovery(
 }) async {
   final selected = await showDialog<SourceId>(
     context: context,
-    builder: (context) => SimpleDialog(
+    builder: (context) => CNDialog(
       title: const Text('从夸克恢复此卷'),
-      children: [
-        const Padding(
-          padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
-          child: Text('请选择重新登录的来源。核对原卷册后即可从原进度继续阅读。'),
-        ),
-        for (final (index, source) in choices.indexed)
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, source.id),
-            child: Text(
-              choices.length == 1
-                  ? '核对 ${source.name}'
-                  : '核对 ${source.name} · 来源 ${index + 1}',
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('请选择重新登录的来源。核对原卷册后即可从原进度继续阅读。'),
+          const SizedBox(height: 12),
+          for (final (index, source) in choices.indexed)
+            ListTile(
+              leading: const Icon(CupertinoIcons.cloud),
+              title: Text(
+                choices.length == 1
+                    ? '核对 ${source.name}'
+                    : '核对 ${source.name} · 来源 ${index + 1}',
+              ),
+              onTap: () => Navigator.pop(context, source.id),
             ),
-          ),
-        SimpleDialogOption(
+        ],
+      ),
+      actions: [
+        TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('取消'),
         ),

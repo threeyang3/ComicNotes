@@ -162,83 +162,74 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      child: SizedBox(
-        width: 560,
-        height: 620,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 20, 24, 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          '聚合目录',
-                          style: TextStyle(
-                            fontSize: 21,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        Text(
-                          widget.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: palette.textSecondary),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: '关闭聚合目录',
-                    onPressed: () {
-                      _request?.cancel();
-                      Navigator.of(context).pop();
-                    },
-                    icon: const Icon(
-                      CupertinoIcons.xmark_circle_fill,
-                      size: 19,
-                    ),
+    return CNDialog(
+      maxWidth: 560,
+      constraints: const BoxConstraints(maxWidth: 560, maxHeight: 620),
+      scrollable: false,
+      title: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('聚合目录'),
+                Text(
+                  widget.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
                     color: palette.textSecondary,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  CupertinoSlidingSegmentedControl<bool>(
-                    groupValue: _showAll,
-                    children: const {true: Text('全部卷册'), false: Text('单卷目录')},
-                    onValueChanged: (value) {
-                      if (value == null || value == _showAll) return;
-                      setState(() => _showAll = value);
-                      _load();
-                    },
-                  ),
-                  if (!_showAll && _files.length > 1) _volumePicker(palette),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Expanded(
-                child: ListView.builder(
-                  key: ValueKey((_showAll, _showAll ? null : _selectedVolume)),
-                  itemCount: _showAll ? _files.length : 1,
-                  itemBuilder: (context, index) => _volumeSection(
-                    context,
-                    _showAll ? index : _selectedVolume,
+                    fontSize: 13,
+                    fontWeight: FontWeight.normal,
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
+          IconButton(
+            tooltip: '关闭聚合目录',
+            onPressed: () {
+              _request?.cancel();
+              Navigator.of(context).pop();
+            },
+            icon: const Icon(CupertinoIcons.xmark_circle_fill, size: 19),
+            color: palette.textSecondary,
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 560,
+        height: 520,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                CupertinoSlidingSegmentedControl<bool>(
+                  groupValue: _showAll,
+                  children: const {true: Text('全部卷册'), false: Text('单卷目录')},
+                  onValueChanged: (value) {
+                    if (value == null || value == _showAll) return;
+                    setState(() => _showAll = value);
+                    _load();
+                  },
+                ),
+                if (!_showAll && _files.length > 1) _volumePicker(palette),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: ListView.builder(
+                key: ValueKey((_showAll, _showAll ? null : _selectedVolume)),
+                itemCount: _showAll ? _files.length : 1,
+                itemBuilder: (context, index) =>
+                    _volumeSection(context, _showAll ? index : _selectedVolume),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -250,7 +241,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
     final textStyle = CNTypography.bodySecondary.copyWith(
       color: palette.textPrimary,
     );
-    return PopupMenuButton<int>(
+    return CNPopupMenuButton<int>(
       tooltip: '选择目录卷册',
       initialValue: _selectedVolume,
       position: PopupMenuPosition.under,
@@ -342,7 +333,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                 ),
               ),
               if (variants.length > 1)
-                PopupMenuButton<LibraryEntry>(
+                CNPopupMenuButton<LibraryEntry>(
                   tooltip: '选择目录版本',
                   initialValue: entry,
                   onSelected: (selected) {

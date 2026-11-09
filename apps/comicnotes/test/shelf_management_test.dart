@@ -548,7 +548,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(catalog.entriesOnShelf(shelf.id), isEmpty);
         await open();
-        await tester.tap(find.byType(DropdownButtonFormField<ShelfId>));
+        await tester.tap(find.byType(CNDropdownButtonFormField<ShelfId>));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Favorite').last);
         await tester.pumpAndSettle();
@@ -622,7 +622,7 @@ void main() {
         await tester.tap(find.text('管理所选…'));
         await tester.pumpAndSettle();
         expect(find.byType(ShelfBatchScreen), findsOneWidget);
-        expect(find.byType(CheckboxListTile), findsNothing);
+        expect(find.byType(CNCheckboxListTile), findsNothing);
         if (singleBooks) {
           expect(find.text('按文件选择，不会带入同系列的其他卷或版本。'), findsOneWidget);
         } else {
@@ -793,7 +793,7 @@ void main() {
 }
 
 Future<void> _chooseTarget(WidgetTester tester) async {
-  await tester.tap(find.byType(DropdownButtonFormField<ShelfId>));
+  await tester.tap(find.byType(CNDropdownButtonFormField<ShelfId>));
   await tester.pumpAndSettle();
   await tester.tap(find.text('Favorite').last);
   await tester.pumpAndSettle();

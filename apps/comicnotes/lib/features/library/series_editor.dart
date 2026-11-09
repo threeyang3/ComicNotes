@@ -135,7 +135,7 @@ Future<bool> editSeries(
                       v == null || v.trim().isEmpty ? '请输入系列名称' : null,
                 ),
                 const SizedBox(height: 14),
-                DropdownButtonFormField<String>(
+                CNDropdownButtonFormField<String>(
                   initialValue: selectedCover,
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: '系列封面'),
@@ -168,7 +168,7 @@ Future<bool> editSeries(
                   decoration: const InputDecoration(labelText: '作者（可选）'),
                 ),
                 const SizedBox(height: 14),
-                DropdownButtonFormField<PublicationStatus>(
+                CNDropdownButtonFormField<PublicationStatus>(
                   key: const ValueKey('series-publication-status'),
                   initialValue: publicationStatus,
                   decoration: const InputDecoration(labelText: '连载状态'),
@@ -237,7 +237,7 @@ Future<bool> moveToSeries(
   LibraryEntry entry,
 ) async {
   final choices = catalog.seriesSummaries.map((s) => s.series).toList();
-  if (CNNativeGlass.available) {
+  if (CNNativeForms.available) {
     final values = await const MethodChannel('comicnotes/series-editor')
         .invokeMapMethod<String, dynamic>('move', {
           'current': entry.series.id.value,
@@ -275,7 +275,7 @@ Future<bool> moveToSeries(
               children: [
                 Text(entry.publication.title),
                 const SizedBox(height: 16),
-                DropdownButtonFormField<String>(
+                CNDropdownButtonFormField<String>(
                   initialValue: selected,
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: '系列'),

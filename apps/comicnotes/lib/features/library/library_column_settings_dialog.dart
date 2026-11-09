@@ -69,7 +69,7 @@ showLibraryColumnSettings(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SwitchListTile(
+                CNSwitchListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   title: const Text('按窗口宽度自动调整'),
@@ -90,7 +90,7 @@ showLibraryColumnSettings(
                   Row(
                     children: [
                       Expanded(
-                        child: CheckboxListTile(
+                        child: CNCheckboxListTile(
                           dense: true,
                           controlAffinity: ListTileControlAffinity.leading,
                           contentPadding: EdgeInsets.zero,

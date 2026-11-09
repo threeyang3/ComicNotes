@@ -126,22 +126,12 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
   Future<void> _unlink(ReviewSourceIdentity source) async {
     final target = widget.target;
     final store = widget.store;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => CNDialog(
-        title: const Text('解除评价来源关联'),
-        content: const Text('移除此来源的关联和已读取副本，保留已经保存的我的评价。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('解除关联'),
-          ),
-        ],
-      ),
+    final confirmed = await cnConfirm(
+      context,
+      title: '解除评价来源关联',
+      message: '移除此来源的关联和已读取副本，保留已经保存的我的评价。',
+      confirm: '解除关联',
+      destructive: true,
     );
     if (confirmed != true ||
         !mounted ||

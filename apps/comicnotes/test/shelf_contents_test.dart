@@ -256,8 +256,8 @@ void main() {
           if (!native) {
             expect(
               tester
-                  .widget<CheckboxListTile>(
-                    find.widgetWithText(CheckboxListTile, 'inherited'),
+                  .widget<CNCheckboxListTile>(
+                    find.widgetWithText(CNCheckboxListTile, 'inherited'),
                   )
                   .onChanged,
               isNull,

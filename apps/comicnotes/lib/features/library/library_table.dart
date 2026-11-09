@@ -610,7 +610,7 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
                         SizedBox(
                           width: 32,
                           child: selecting
-                              ? Checkbox(
+                              ? Checkbox.adaptive(
                                   value: batchSelected,
                                   onChanged: (_) =>
                                       widget.onToggleBatchItem?.call(id),

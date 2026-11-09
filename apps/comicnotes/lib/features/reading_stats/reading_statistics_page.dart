@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -117,7 +118,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                   runSpacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    DropdownButton<ReadingStatisticsPeriod>(
+                    CNDropdownButton<ReadingStatisticsPeriod>(
                       value: _period,
                       onChanged: (period) {
                         if (period != null) setState(() => _period = period);
