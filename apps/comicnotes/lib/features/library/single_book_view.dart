@@ -24,6 +24,8 @@ class SingleBookView extends StatelessWidget {
     required this.entries,
     this.openMetadataDocument,
     this.loadMetadata,
+    this.loadFilePaths,
+    this.onRenameVolume,
     required this.listView,
     required this.coverWidth,
     this.visibleColumns,
@@ -52,6 +54,8 @@ class SingleBookView extends StatelessWidget {
   });
   final Future<ComicDocument> Function(DocumentId)? openMetadataDocument;
   final Future<ComicInfo?> Function(DocumentId)? loadMetadata;
+  final Future<List<BookFilePath>> Function(LibraryEntry)? loadFilePaths;
+  final ValueChanged<LibraryEntry>? onRenameVolume;
   final List<LibraryEntry> entries;
   final bool listView;
   final double coverWidth;
@@ -76,7 +80,7 @@ class SingleBookView extends StatelessWidget {
   final ValueChanged<Object>? onToggleBatchItem;
 
   String _title(LibraryEntry entry) =>
-      volumeDisplayName(entry, includeSeries: true);
+      volumeDisplayName(entry, includeSeries: true, includeVolumeTitle: true);
 
   bool _unavailable(LibraryEntry entry) =>
       fileAvailability(entry) != LibraryFileAvailability.readable;
@@ -143,9 +147,12 @@ class SingleBookView extends StatelessWidget {
                 entry,
                 openDocument: openMetadataDocument!,
                 loadMetadata: loadMetadata,
+                loadFilePaths: loadFilePaths == null
+                    ? null
+                    : () => loadFilePaths!(entry),
                 covers: covers,
               ),
-              child: const Text('查看书目信息'),
+              child: const Text('文件详情'),
             ),
           TextButton(
             onPressed: () => onDetails(entry),
@@ -169,6 +176,11 @@ class SingleBookView extends StatelessWidget {
         onColumnWidthsChanged: onColumnWidthsChanged,
         sortResetKey: sortResetKey,
         columns: [
+          LibraryTableColumn(
+            column: LibraryListColumn.publicationStatus,
+            width: 82,
+            value: (entry) => entry.series.publicationStatus.label,
+          ),
           LibraryTableColumn(
             column: LibraryListColumn.author,
             width: 106,
@@ -206,12 +218,6 @@ class SingleBookView extends StatelessWidget {
             minTableWidth: 340,
             value: _location,
           ),
-          LibraryTableColumn(
-            column: LibraryListColumn.publicationStatus,
-            width: 82,
-            minTableWidth: 760,
-            value: (entry) => entry.series.publicationStatus.label,
-          ),
         ],
         menu: _menu,
         onContextMenu: _showContextMenu,
@@ -246,11 +252,14 @@ class SingleBookView extends StatelessWidget {
           child: CNPosterCard(
             alignMetadata: true,
             cover: shelfSelectionCover(
-              ComicCover(
-                document: entry.document,
-                title: entry.series.title,
-                seriesCover: entry.publication.coverUri,
-                cache: covers,
+              publicationStatusCover(
+                ComicCover(
+                  document: entry.document,
+                  title: entry.series.title,
+                  seriesCover: entry.publication.coverUri,
+                  cache: covers,
+                ),
+                entry.series.publicationStatus,
               ),
               selected,
             ),
@@ -333,7 +342,13 @@ class SingleBookView extends StatelessWidget {
       libraryContextMenuItem(
         value: 'bookMetadata',
         icon: CupertinoIcons.info_circle,
-        label: '查看书目信息…',
+        label: '文件详情…',
+      ),
+    if (onRenameVolume != null)
+      libraryContextMenuItem(
+        value: 'renameVolume',
+        icon: CupertinoIcons.pencil,
+        label: '修改卷名…',
       ),
     if (onCropCover != null)
       libraryContextMenuItem(
@@ -391,6 +406,7 @@ class SingleBookView extends StatelessWidget {
     if (value == 'wantToRead') onToggleWantToRead?.call(entry);
     if (value == 'shelves') onShelves(entry);
     if (value == 'details') onDetails(entry);
+    if (value == 'renameVolume') onRenameVolume?.call(entry);
     if (value == 'cropCover') onCropCover?.call(entry);
     if (value == 'resetCover') onResetCover?.call(entry);
     if (value == 'relocateRemote') remoteRelocationAction?.call(entry)?.run();
@@ -400,6 +416,9 @@ class SingleBookView extends StatelessWidget {
         entry,
         openDocument: openMetadataDocument!,
         loadMetadata: loadMetadata,
+        loadFilePaths: loadFilePaths == null
+            ? null
+            : () => loadFilePaths!(entry),
         covers: covers,
       );
     }

@@ -6,14 +6,22 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import 'document_edition_editor.dart';
 import 'import_title.dart';
 import 'volume_display_name.dart';
+import 'book_file_paths.dart';
 
-bool canShowBookMetadata(LibraryEntry entry) {
+export 'book_file_paths.dart';
+
+// Catalog details and recorded paths remain available for every file format,
+// including files that are offline or still waiting for preparation.
+bool canShowBookMetadata(LibraryEntry entry) => true;
+
+bool _canReadEmbeddedMetadata(LibraryEntry entry) {
   final replica = entry.replica;
   final supported = switch (entry.document.format) {
     DocumentFormat.cbz ||
@@ -22,7 +30,9 @@ bool canShowBookMetadata(LibraryEntry entry) {
     DocumentFormat.pdf => true,
     _ => false,
   };
-  return supported && replica?.availability == DocumentAvailability.available;
+  return supported &&
+      !entry.document.needsPreparation &&
+      replica?.availability == DocumentAvailability.available;
 }
 
 Future<ComicInfo?> _readBookMetadata(
@@ -83,27 +93,42 @@ Future<void> showBookMetadata(
   required Future<ComicDocument> Function(DocumentId) openDocument,
   Future<ComicInfo?> Function(DocumentId)? loadMetadata,
   CoverCache? covers,
+  Future<List<BookFilePath>> Function()? loadFilePaths,
 }) async {
-  if (!canShowBookMetadata(entry)) return;
-  Future<ComicInfo?>? embedded;
+  final knownPaths = knownBookFilePaths(entry);
+  final embedded = _canReadEmbeddedMetadata(entry)
+      ? Future<ComicInfo?>.sync(
+          () =>
+              loadMetadata?.call(entry.document.id) ??
+              _readBookMetadata(entry.document.id, openDocument),
+        )
+      : Future<ComicInfo?>.value();
+  final paths = Future<List<BookFilePath>>.sync(
+    () => loadFilePaths?.call() ?? knownPaths,
+  );
   await showDialog<void>(
     context: context,
     builder: (context) => CNDialog(
-      title: const Text('书目信息'),
+      title: const Text('文件详情'),
       maxWidth: 600,
       content: SizedBox(
         width: 552,
         height: math.min(460.0, MediaQuery.sizeOf(context).height * .61),
         child: FutureBuilder<ComicInfo?>(
-          future: embedded ??=
-              loadMetadata?.call(entry.document.id) ??
-              _readBookMetadata(entry.document.id, openDocument),
-          builder: (context, snapshot) => _BookMetadataContent(
-            entry: entry,
-            covers: covers,
-            info: snapshot.data,
-            loading: snapshot.connectionState != ConnectionState.done,
-            failed: snapshot.hasError,
+          future: embedded,
+          builder: (context, snapshot) => FutureBuilder<List<BookFilePath>>(
+            future: paths,
+            initialData: knownPaths,
+            builder: (context, pathSnapshot) => _BookMetadataContent(
+              entry: entry,
+              covers: covers,
+              info: snapshot.data,
+              loading: snapshot.connectionState != ConnectionState.done,
+              failed: snapshot.hasError,
+              paths: pathSnapshot.data ?? knownPaths,
+              pathsLoading:
+                  pathSnapshot.connectionState != ConnectionState.done,
+            ),
           ),
         ),
       ),
@@ -124,6 +149,8 @@ class _BookMetadataContent extends StatelessWidget {
     required this.info,
     required this.loading,
     required this.failed,
+    required this.paths,
+    required this.pathsLoading,
   });
 
   final LibraryEntry entry;
@@ -131,6 +158,8 @@ class _BookMetadataContent extends StatelessWidget {
   final ComicInfo? info;
   final bool loading;
   final bool failed;
+  final List<BookFilePath> paths;
+  final bool pathsLoading;
 
   @override
   Widget build(BuildContext context) {
@@ -185,6 +214,26 @@ class _BookMetadataContent extends StatelessWidget {
             author: author,
             original: original,
             badges: [?volume, ?edition],
+          ),
+          _MetadataSection(
+            title: '文件与路径',
+            fields: [
+              ('位置', source),
+              ('格式', document.format.name.toUpperCase()),
+              ('页数', pageCount > 0 ? '$pageCount 页' : null),
+              ('文件大小', _fileSize(document.expectedRemoteSize)),
+              (
+                '目录',
+                (info?.chapters.length ?? 0) > 0
+                    ? '${info!.chapters.length} 章'
+                    : null,
+              ),
+            ],
+            footer: _BookPaths(paths: paths, loading: pathsLoading),
+            wideFields: [
+              ('文件书名', fileTitle),
+              ('导入标题', _distinct(document.title, knownTitles)),
+            ],
           ),
           if (loading || failed)
             Padding(
@@ -246,26 +295,6 @@ class _BookMetadataContent extends StatelessWidget {
               ),
               ('最近阅读', _date(progress?.updatedAt.toLocal())),
               ('入库日期', _date(document.createdAt.toLocal())),
-            ],
-          ),
-          _MetadataSection(
-            title: '文件详情',
-            collapsible: true,
-            fields: [
-              ('位置', source),
-              ('格式', document.format.name.toUpperCase()),
-              ('页数', pageCount > 0 ? '$pageCount 页' : null),
-              ('文件大小', _fileSize(document.expectedRemoteSize)),
-              (
-                '目录',
-                (info?.chapters.length ?? 0) > 0
-                    ? '${info!.chapters.length} 章'
-                    : null,
-              ),
-            ],
-            wideFields: [
-              ('文件书名', fileTitle),
-              ('导入标题', _distinct(document.title, knownTitles)),
             ],
           ),
         ],
@@ -383,14 +412,14 @@ class _MetadataSection extends StatelessWidget {
     this.fields = const [],
     this.wideFields = const [],
     this.body,
-    this.collapsible = false,
+    this.footer,
   });
 
   final String title;
   final List<(String, String?)> fields;
   final List<(String, String?)> wideFields;
   final String? body;
-  final bool collapsible;
+  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
@@ -402,7 +431,10 @@ class _MetadataSection extends StatelessWidget {
       for (final (label, value) in wideFields)
         if (_known(value) case final text?) (label, text),
     ];
-    if (values.isEmpty && wideValues.isEmpty && body == null) {
+    if (values.isEmpty &&
+        wideValues.isEmpty &&
+        body == null &&
+        footer == null) {
       return const SizedBox.shrink();
     }
     final palette = CNPalette.of(context);
@@ -444,9 +476,7 @@ class _MetadataSection extends StatelessWidget {
       header: true,
       child: Text(
         title,
-        style: CNTypography.headline.copyWith(
-          color: collapsible ? palette.textSecondary : palette.textPrimary,
-        ),
+        style: CNTypography.headline.copyWith(color: palette.textPrimary),
       ),
     );
     return Padding(
@@ -455,24 +485,76 @@ class _MetadataSection extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Divider(height: 1, color: palette.separator),
-          if (collapsible)
-            ExpansionTile(
-              title: heading,
-              tilePadding: EdgeInsets.zero,
-              shape: const Border(),
-              collapsedShape: const Border(),
-              expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [grid],
-            )
-          else ...[
-            const SizedBox(height: CNSpace.sm),
-            heading,
-            const SizedBox(height: CNSpace.sm),
-            if (values.isNotEmpty || wideValues.isNotEmpty) grid,
-            if (body != null) SelectableText(body!, style: valueStyle),
-          ],
+          const SizedBox(height: CNSpace.sm),
+          heading,
+          const SizedBox(height: CNSpace.sm),
+          if (values.isNotEmpty || wideValues.isNotEmpty) grid,
+          if (body != null) SelectableText(body!, style: valueStyle),
+          ?footer,
         ],
       ),
+    );
+  }
+}
+
+class _BookPaths extends StatelessWidget {
+  const _BookPaths({required this.paths, required this.loading});
+
+  final List<BookFilePath> paths;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final path in paths)
+          Padding(
+            padding: const EdgeInsets.only(top: CNSpace.sm),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        path.label,
+                        style: CNTypography.label.copyWith(
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      SelectableText(
+                        path.path,
+                        style: CNTypography.bodySecondary.copyWith(
+                          color: palette.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: '复制路径',
+                  onPressed: () =>
+                      Clipboard.setData(ClipboardData(text: path.path)),
+                  icon: const Icon(CupertinoIcons.doc_on_doc, size: 16),
+                ),
+              ],
+            ),
+          ),
+        if (loading || paths.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: CNSpace.sm),
+            child: Text(
+              loading ? '正在读取文件路径…' : '暂无可用的文件路径',
+              style: CNTypography.bodySecondary.copyWith(
+                color: palette.textSecondary,
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

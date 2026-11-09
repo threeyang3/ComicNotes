@@ -143,7 +143,7 @@ void main() {
       await tester.pumpAndSettle();
       final volumeTitle = find.text('第 17 卷 · 内嵌卷册标题');
       expect(volumeTitle, findsOneWidget);
-      final metadata = find.byTooltip('查看书目信息');
+      final metadata = find.byTooltip('文件详情');
       expect(metadata, findsNothing);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: tester.getCenter(volumeTitle));

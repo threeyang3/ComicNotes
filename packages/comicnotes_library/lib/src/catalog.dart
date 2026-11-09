@@ -17,6 +17,9 @@ abstract interface class LibraryCatalog {
   void add(LibraryEntry entry);
   void saveSeries(Series series);
   void savePublicationCover(PublicationId id, Uri? coverUri);
+
+  /// Changes the library title shared by every edition of the publication.
+  void savePublicationTitle(PublicationId id, String title);
   void saveDocumentEdition(
     DocumentId id,
     String? edition, {
@@ -411,6 +414,16 @@ class MemoryLibraryCatalog
 
   @override
   void add(LibraryEntry entry) {
+    final publication = _entries
+        .where((current) => current.publication.id == entry.publication.id)
+        .firstOrNull
+        ?.publication;
+    if (publication != null && publication.title != entry.publication.title) {
+      entry = _withPublication(
+        entry,
+        _publicationWithTitle(entry.publication, publication.title),
+      );
+    }
     final readOverride = _entries
         .where((current) => current.document.id == entry.document.id)
         .firstOrNull
@@ -529,6 +542,56 @@ class MemoryLibraryCatalog
       );
     }
   }
+
+  @override
+  void savePublicationTitle(PublicationId id, String title) {
+    final value = title.trim();
+    if (value.isEmpty) throw ArgumentError('请输入卷名');
+    if (!_entries.any((entry) => entry.publication.id == id)) {
+      throw StateError('此卷已不在书库中');
+    }
+    for (var i = 0; i < _entries.length; i++) {
+      final entry = _entries[i];
+      if (entry.publication.id == id) {
+        _entries[i] = _withPublication(
+          entry,
+          _publicationWithTitle(entry.publication, value),
+        );
+      }
+    }
+  }
+
+  static Publication _publicationWithTitle(
+    Publication publication,
+    String title,
+  ) => Publication(
+    id: publication.id,
+    seriesId: publication.seriesId,
+    title: title,
+    type: publication.type,
+    number: publication.number,
+    sortOrder: publication.sortOrder,
+    releaseDate: publication.releaseDate,
+    coverUri: publication.coverUri,
+  );
+
+  static LibraryEntry _withPublication(
+    LibraryEntry entry,
+    Publication publication,
+  ) => LibraryEntry(
+    series: entry.series,
+    publication: publication,
+    document: entry.document,
+    documentPages: entry.documentPages,
+    replica: entry.replica,
+    progress: entry.progress,
+    readOverride: entry.readOverride,
+    edition: entry.edition,
+    editionIsManual: entry.editionIsManual,
+    originLocations: entry.originLocations,
+    isSyncedOnly: entry.isSyncedOnly,
+    baiduUpload: entry.baiduUpload,
+  );
 
   @override
   void movePublication(PublicationId publicationId, Series target) {

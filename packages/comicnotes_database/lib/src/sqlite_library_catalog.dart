@@ -1003,6 +1003,19 @@ class SqliteLibraryCatalog
   }
 
   @override
+  void savePublicationTitle(PublicationId id, String title) {
+    final value = title.trim();
+    if (value.isEmpty) throw ArgumentError('请输入卷名');
+    commitOrganizationChanges(() {
+      _database.execute('UPDATE publications SET title=? WHERE id=?', [
+        value,
+        id.value,
+      ]);
+      if (_database.updatedRows == 0) throw StateError('此卷已不在书库中');
+    });
+  }
+
+  @override
   void movePublication(PublicationId publicationId, Series target) {
     if (target.title.trim().isEmpty) {
       throw ArgumentError('Series title required');
@@ -2570,7 +2583,7 @@ class SqliteLibraryCatalog
         (id, series_id, type, title, sort_order, number, release_date, cover_uri)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET series_id=excluded.series_id, type=excluded.type,
-          title=excluded.title, sort_order=excluded.sort_order, number=excluded.number,
+          sort_order=excluded.sort_order, number=excluded.number,
           release_date=excluded.release_date, cover_uri=excluded.cover_uri''',
       [
         id,

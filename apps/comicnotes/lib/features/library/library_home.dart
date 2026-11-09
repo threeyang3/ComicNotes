@@ -13,6 +13,7 @@ import 'library_card_hover.dart';
 import 'library_context_menu.dart';
 import 'library_resource_link_menu.dart';
 import 'series_cover.dart';
+import 'publication_status.dart';
 import 'volume_display_name.dart';
 
 /// A reading-focused landing page; collection membership is owned by the caller.
@@ -470,7 +471,7 @@ class _HomePoster extends StatelessWidget {
     final entry = readingEntry ?? _coverEntry(summary);
     final reading = readingEntry != null;
     final primary = reading ? (opening ? null : onRead) : onShowSeries;
-    final volume = volumeDisplayName(entry);
+    final volume = volumeDisplayName(entry, includeVolumeTitle: true);
     final progress = entry.progress;
     final position = !reading
         ? ''
@@ -499,13 +500,16 @@ class _HomePoster extends StatelessWidget {
               aspectRatio: CNLayout.posterAspectRatio,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(3),
-                child: ComicCover(
-                  document: entry.document,
-                  title: summary.series.title,
-                  cache: covers,
-                  seriesCover: reading
-                      ? entry.publication.coverUri
-                      : seriesArtworkUri(summary),
+                child: publicationStatusCover(
+                  ComicCover(
+                    document: entry.document,
+                    title: summary.series.title,
+                    cache: covers,
+                    seriesCover: reading
+                        ? entry.publication.coverUri
+                        : seriesArtworkUri(summary),
+                  ),
+                  summary.series.publicationStatus,
                 ),
               ),
             ),

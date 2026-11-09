@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html_parser;
 
+import 'serialization_status.dart';
+
 enum WikipediaVolumeStatus { released, scheduled, unknown }
 
 class WikipediaVolumeRecord {
@@ -154,11 +156,13 @@ class WikipediaPublicationParse {
   WikipediaPublicationParse({
     required List<WikipediaPublicationRange> ranges,
     required List<String> reasons,
+    this.serialization,
   }) : ranges = List.unmodifiable(ranges),
        reasons = List.unmodifiable(reasons);
 
   final List<WikipediaPublicationRange> ranges;
   final List<String> reasons;
+  final SerializationEvidence? serialization;
 }
 
 class WikipediaPublicationParser {
@@ -359,7 +363,11 @@ class WikipediaPublicationParser {
       return false;
     });
     if (ranges.isEmpty && reasons.isEmpty) reasons.add('条目没有可识别的漫画出版表。');
-    return WikipediaPublicationParse(ranges: ranges, reasons: reasons.toList());
+    return WikipediaPublicationParse(
+      ranges: ranges,
+      reasons: reasons.toList(),
+      serialization: parseWikiSerialization(document, today: today),
+    );
   }
 }
 

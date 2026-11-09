@@ -5,6 +5,8 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'moegirl_publication_client.dart';
 import 'moegirl_publication_link.dart';
+import 'publication_status_adoption.dart';
+import 'serialization_status.dart';
 import 'wikipedia_publication.dart';
 import 'wikipedia_publication_client.dart';
 
@@ -31,6 +33,7 @@ class WikipediaPublicationReference {
     this.range,
     this.userLabel,
     this.unsupportedReason,
+    this.serialization,
   });
 
   final WikipediaPageIdentity page;
@@ -40,6 +43,7 @@ class WikipediaPublicationReference {
   final WikipediaPublicationRange? range;
   final String? userLabel;
   final String? unsupportedReason;
+  final SerializationEvidence? serialization;
 
   Uri get sourceUri {
     final anchor = range?.anchor;
@@ -123,6 +127,7 @@ class WikipediaPublicationService {
       range: range == null ? null : WikipediaPublicationRange.fromJson(range),
       userLabel: data['userLabel'] as String?,
       unsupportedReason: data['unsupportedReason'] as String?,
+      serialization: SerializationEvidence.fromJson(data['serialization']),
     );
   }
 
@@ -173,6 +178,7 @@ class WikipediaPublicationService {
     final result = WikipediaPublicationParse(
       reasons: [if (ranges.isEmpty) '没有可确认的日本原版普通单行本出版列。', ...parsed.reasons],
       ranges: ranges,
+      serialization: parsed.serialization,
     );
     return WikipediaPublicationPreview(
       page: page.identity,
@@ -315,6 +321,7 @@ class WikipediaPublicationService {
     fetchedAt: preview.fetchedAt,
     range: range,
     userLabel: userLabel == null || userLabel.isEmpty ? null : userLabel,
+    serialization: preview.result.serialization,
     unsupportedReason: range == null
         ? preview.result.reasons.firstOrNull ?? '未找到标准漫画出版表。'
         : null,
@@ -353,6 +360,8 @@ class WikipediaPublicationService {
     'range': reference.range?.toJson(),
     'userLabel': ?reference.userLabel,
     'unsupportedReason': ?reference.unsupportedReason,
+    if (reference.serialization case final evidence?)
+      'serialization': evidence.toJson(),
   };
 
   Map<String, dynamic> _extraData(Map<String, dynamic> data) => {
@@ -361,21 +370,31 @@ class WikipediaPublicationService {
   };
 
   void _persist(String seriesId, Map<String, dynamic> data) {
-    if (data.isEmpty) {
-      _database.execute(
-        'DELETE FROM series_wikipedia_publication WHERE series_id = ?',
-        [seriesId],
-      );
-      if (_database.updatedRows > 0) onOrganizationChanged?.call();
-      return;
+    _database.execute('SAVEPOINT adopt_publication_reference');
+    var changed = false;
+    try {
+      if (data.isEmpty) {
+        _database.execute(
+          'DELETE FROM series_wikipedia_publication WHERE series_id = ?',
+          [seriesId],
+        );
+      } else {
+        _database.execute(
+          '''INSERT INTO series_wikipedia_publication (series_id, data) VALUES (?, ?)
+             ON CONFLICT(series_id) DO UPDATE SET data = excluded.data
+             WHERE data != excluded.data''',
+          [seriesId, jsonEncode(data)],
+        );
+      }
+      changed = _database.updatedRows > 0;
+      changed = adoptPublicationStatus(_database, seriesId) || changed;
+      _database.execute('RELEASE adopt_publication_reference');
+    } catch (_) {
+      _database.execute('ROLLBACK TO adopt_publication_reference');
+      _database.execute('RELEASE adopt_publication_reference');
+      rethrow;
     }
-    _database.execute(
-      '''INSERT INTO series_wikipedia_publication (series_id, data) VALUES (?, ?)
-         ON CONFLICT(series_id) DO UPDATE SET data = excluded.data
-         WHERE data != excluded.data''',
-      [seriesId, jsonEncode(data)],
-    );
-    if (_database.updatedRows > 0) onOrganizationChanged?.call();
+    if (changed) onOrganizationChanged?.call();
   }
 }
 

@@ -1,12 +1,14 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:io';
 
 import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/book_metadata.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -50,7 +52,7 @@ void main() {
       return pending.future;
     });
 
-    final heading = find.text('书目信息');
+    final heading = find.text('文件详情');
     final done = find.text('完成');
     final headingPosition = tester.getTopLeft(heading);
     final donePosition = tester.getTopLeft(done);
@@ -78,11 +80,6 @@ void main() {
     expect(file.closed, isTrue);
     expect(opens, 1);
 
-    final details = find.text('文件详情');
-    expect(find.text('CBZ'), findsNothing);
-    await tester.ensureVisible(details);
-    await tester.tap(details);
-    await tester.pumpAndSettle();
     expect(find.text('CBZ'), findsOneWidget);
     expect(find.text('2.5 MiB'), findsOneWidget);
   });
@@ -101,53 +98,195 @@ void main() {
     expect(find.text('无法读取文件的书目信息。'), findsOneWidget);
     expect(find.text('出版与创作'), findsNothing);
   });
+
+  test(
+    'file paths resolve cloud metadata and never present opaque IDs or signed URLs',
+    () async {
+      final source = _PathSource();
+      final registry = SourceRegistry([source]);
+      final book = _pathBook(source.id, SourceLocator('file:123'));
+      expect(knownBookFilePaths(book).map((value) => value.path), [
+        '/archive/original.cbz',
+      ]);
+      final paths = await loadBookFilePaths(book, sources: registry);
+      expect(paths.map((value) => value.path), [
+        '/archive/original.cbz',
+        '/漫画/风之谷/卷 1.cbz',
+      ]);
+      expect(source.stats, 1);
+      expect(paths.last.label, '网盘路径 · 测试网盘');
+      source.path = 'https://download.invalid/file?token=private';
+      expect(
+        (await loadBookFilePaths(
+          book,
+          sources: registry,
+        )).map((value) => value.path),
+        ['/archive/original.cbz'],
+      );
+      source.fail = true;
+      expect(
+        (await loadBookFilePaths(book, sources: registry)).single.path,
+        '/archive/original.cbz',
+      );
+
+      final webdav = _pathBook(
+        source.id,
+        SourceLocator('webdav:/Comics/%E9%A3%8E%E4%B9%8B%E8%B0%B7%201.cbz'),
+      );
+      final before = source.stats;
+      expect(
+        (await loadBookFilePaths(webdav, sources: registry)).first.path,
+        '/Comics/风之谷 1.cbz',
+      );
+      expect(
+        source.stats,
+        before,
+        reason: 'Known WebDAV paths do not need a metadata request',
+      );
+    },
+  );
+
+  testWidgets(
+    'offline file details show and copy paths without opening the archive',
+    (tester) async {
+      final directory = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('book-paths-'),
+      ))!;
+      addTearDown(() => directory.delete(recursive: true));
+      final path = '${directory.path}/卷 1.cbr';
+      final book = _pathBook(
+        const SourceId('local'),
+        SourceLocator(path),
+        local: true,
+      );
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await _show(
+        tester,
+        (_) async => throw StateError('Offline details must not open a file'),
+        book: book,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('文件详情'), findsOneWidget);
+      expect(find.text(path), findsOneWidget);
+      expect(find.text('CBR'), findsOneWidget);
+      expect(find.text('无法读取文件的书目信息。'), findsNothing);
+      final copy = find.byTooltip('复制路径').first;
+      await tester.ensureVisible(copy);
+      await tester.tap(copy);
+      await tester.pump();
+      expect(copied, path);
+    },
+  );
+
+  testWidgets(
+    'details load cloud paths once while retaining known paths on failure',
+    (tester) async {
+      final pending = Completer<List<BookFilePath>>();
+      var calls = 0;
+      final book = _pathBook(
+        const SourceId('cloud'),
+        SourceLocator('opaque-id'),
+      );
+      await _show(
+        tester,
+        (_) async => throw StateError('Pending files are not opened'),
+        book: book,
+        loadFilePaths: () {
+          calls++;
+          return pending.future;
+        },
+      );
+      expect(find.text('/archive/original.cbz'), findsOneWidget);
+      expect(find.text('正在读取文件路径…'), findsOneWidget);
+      tester.view.physicalSize = const Size(900, 700);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pump();
+      expect(calls, 1);
+      pending.completeError(
+        const SourceException(
+          kind: SourceErrorKind.unavailable,
+          message: 'unavailable',
+          retryable: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('/archive/original.cbz'), findsOneWidget);
+      expect(find.text('opaque-id'), findsNothing);
+      expect(find.text('正在读取文件路径…'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 const _documentId = DocumentId('document');
 
 Future<void> _show(
   WidgetTester tester,
-  Future<ComicDocument> Function(DocumentId) open,
-) async {
+  Future<ComicDocument> Function(DocumentId) open, {
+  LibraryEntry? book,
+  Future<List<BookFilePath>> Function()? loadFilePaths,
+}) async {
   const seriesId = SeriesId('series');
-  final entry = LibraryEntry(
-    series: Series(
-      id: seriesId,
-      title: '书库系列',
-      author: '手工作者',
-      originalTitle: '书库原名',
-    ),
-    publication: Publication(
-      id: const PublicationId('volume'),
-      seriesId: seriesId,
-      title: '书库卷名',
-    ),
-    document: Document(
-      id: _documentId,
-      format: DocumentFormat.cbz,
-      pageCount: 10,
-      expectedRemoteSize: 2621440,
-    ),
-    edition: '台版',
-    progress: DocumentProgress(
-      documentId: _documentId,
-      pageIndex: 2,
-      updatedAt: DateTime(2025, 3, 1),
-      completed: true,
-    ),
-    replica: DocumentReplica(
-      id: const DocumentReplicaId('remote-copy'),
-      documentId: _documentId,
-      sourceId: const SourceId('remote'),
-      locator: SourceLocator('remote-file'),
-      kind: DocumentReplicaKind.remote,
-    ),
-  );
+  final entry =
+      book ??
+      LibraryEntry(
+        series: Series(
+          id: seriesId,
+          title: '书库系列',
+          author: '手工作者',
+          originalTitle: '书库原名',
+        ),
+        publication: Publication(
+          id: const PublicationId('volume'),
+          seriesId: seriesId,
+          title: '书库卷名',
+        ),
+        document: Document(
+          id: _documentId,
+          format: DocumentFormat.cbz,
+          pageCount: 10,
+          expectedRemoteSize: 2621440,
+        ),
+        edition: '台版',
+        progress: DocumentProgress(
+          documentId: _documentId,
+          pageIndex: 2,
+          updatedAt: DateTime(2025, 3, 1),
+          completed: true,
+        ),
+        replica: DocumentReplica(
+          id: const DocumentReplicaId('remote-copy'),
+          documentId: _documentId,
+          sourceId: const SourceId('remote'),
+          locator: SourceLocator('remote-file'),
+          kind: DocumentReplicaKind.remote,
+        ),
+      );
   await tester.pumpWidget(
     MaterialApp(
       home: Builder(
         builder: (context) => TextButton(
-          onPressed: () => showBookMetadata(context, entry, openDocument: open),
+          onPressed: () => showBookMetadata(
+            context,
+            entry,
+            openDocument: open,
+            loadFilePaths: loadFilePaths,
+          ),
           child: const Text('打开'),
         ),
       ),
@@ -182,4 +321,72 @@ class _MetadataDocument extends ComicDocument implements ComicInfoDocument {
 
   @override
   void close() => closed = true;
+}
+
+LibraryEntry _pathBook(
+  SourceId source,
+  SourceLocator locator, {
+  bool local = false,
+}) => LibraryEntry(
+  series: Series(id: const SeriesId('series'), title: 'Series'),
+  publication: const Publication(
+    id: PublicationId('publication'),
+    seriesId: SeriesId('series'),
+    title: 'Volume',
+  ),
+  document: Document(
+    id: _documentId,
+    format: local ? DocumentFormat.cbr : DocumentFormat.cbz,
+    pageCount: 0,
+  ),
+  replica: DocumentReplica(
+    id: const DocumentReplicaId('copy'),
+    documentId: _documentId,
+    sourceId: source,
+    locator: locator,
+    kind: local ? DocumentReplicaKind.local : DocumentReplicaKind.remote,
+    availability: DocumentAvailability.missing,
+  ),
+  originLocations: const [
+    '/archive/original.cbz',
+    'https://download.invalid/file?token=private',
+  ],
+);
+
+class _PathSource implements StorageSource {
+  @override
+  final id = const SourceId('cloud');
+  @override
+  String get displayName => '测试网盘';
+  @override
+  SourceCapabilities get capabilities => const SourceCapabilities(stat: true);
+  int stats = 0;
+  bool fail = false;
+  String path = '/漫画/风之谷/卷 1.cbz';
+  @override
+  Future<SourceStat> stat(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) async {
+    stats++;
+    if (fail) {
+      throw const SourceException(
+        kind: SourceErrorKind.unavailable,
+        message: 'offline',
+        retryable: false,
+      );
+    }
+    return SourceStat(locator: locator, kind: SourceEntryKind.file, path: path);
+  }
+
+  @override
+  Future<List<SourceEntry>> list(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) => throw StateError('No browsing');
+  @override
+  Future<RandomAccessDataSource> openRandomAccess(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) => throw StateError('No content reads');
 }

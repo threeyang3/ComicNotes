@@ -199,6 +199,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Resume after a popup closes even if the pointer has stopped moving.
+    if (ModalRoute.isCurrentOf(context) != false) _scheduleHoverHide();
+  }
+
+  @override
   void didUpdateWidget(covariant ComicReaderScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if ((oldWidget.volumeLoadingLabel != null) != _volumeBusy) {
@@ -432,6 +439,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   Size _viewportSize = Size.zero;
   double _zoomScale = 1, _brightness = 1;
   bool _focusMode = false;
+  bool _hoverControls = false;
+  bool _pointerInControls = false;
+  bool _mouseDown = false;
+  Timer? _hoverHideTimer;
+  bool get _controlsVisible => !_focusMode || _hoverControls;
   bool _sharingPage = false;
   final _shareToolbar = GlobalKey();
   late final _fullscreen =
@@ -936,6 +948,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                       const Text('''G  章节目录
 ＋ / －  缩放    0  重置
 F  沉浸阅读    Esc  恢复工具栏
+鼠标移到上下边缘，临时显示工具栏
 方向键 / PgUp / PgDn  翻页
 双击画面放大，再双击恢复
 触控板双指滑动翻页，捏合缩放
@@ -1430,12 +1443,94 @@ F  沉浸阅读    Esc  恢复工具栏
 
   void _setFocusMode(bool active) {
     if (active == _focusMode) return;
+    _hoverHideTimer?.cancel();
     setState(() {
       _focusMode = active;
+      _hoverControls = false;
+      _pointerInControls = false;
       _scrubPage = null;
     });
     _focusNode.requestFocus();
   }
+
+  void _scheduleHoverHide() {
+    if (!_hoverControls ||
+        _pointerInControls ||
+        _mouseDown ||
+        (_hoverHideTimer?.isActive ?? false)) {
+      return;
+    }
+    _hoverHideTimer = Timer(const Duration(milliseconds: 350), () {
+      _hoverHideTimer = null;
+      // A menu/dialog still needs the toolbar that owns its pending action.
+      if (!mounted ||
+          _pointerInControls ||
+          _mouseDown ||
+          ModalRoute.isCurrentOf(context) == false) {
+        return;
+      }
+      setState(() {
+        _hoverControls = false;
+        _scrubPage = null;
+      });
+    });
+  }
+
+  void _hoverAtReaderEdge(PointerEvent event, Size size) {
+    if (event.kind != PointerDeviceKind.mouse || event.buttons != 0) return;
+    _mouseDown = false;
+    if (!_focusMode) return;
+    final y = event.localPosition.dy;
+    if (_canTapForFocusMode && (y <= 24 || y >= size.height - 24)) {
+      _hoverHideTimer?.cancel();
+      // Mouse movement within an edge must not rebuild the reader per pixel.
+      if (!_hoverControls) setState(() => _hoverControls = true);
+    } else {
+      _scheduleHoverHide();
+    }
+  }
+
+  Widget _hoverControlsSurface(Widget child) => MouseRegion(
+    onEnter: (event) {
+      if (event.kind != PointerDeviceKind.mouse) return;
+      _pointerInControls = true;
+      _hoverHideTimer?.cancel();
+    },
+    onExit: (event) {
+      if (event.kind != PointerDeviceKind.mouse) return;
+      _pointerInControls = false;
+      _scheduleHoverHide();
+    },
+    child: child,
+  );
+
+  Widget _readerMouseRegion(Widget child) => KeyboardListener(
+    focusNode: _focusNode,
+    autofocus: true,
+    onKeyEvent: _handleKey,
+    child: LayoutBuilder(
+      builder: (context, constraints) => MouseRegion(
+        onEnter: (event) => _hoverAtReaderEdge(event, constraints.biggest),
+        onHover: (event) => _hoverAtReaderEdge(event, constraints.biggest),
+        onExit: (_) => _scheduleHoverHide(),
+        child: Listener(
+          onPointerDown: (event) {
+            if (event.kind != PointerDeviceKind.mouse) return;
+            _mouseDown = true;
+            _hoverHideTimer?.cancel();
+          },
+          onPointerUp: (event) =>
+              _hoverAtReaderEdge(event, constraints.biggest),
+          onPointerCancel: (event) {
+            if (event.kind != PointerDeviceKind.mouse) return;
+            _mouseDown = false;
+            _scheduleHoverHide();
+          },
+          child: child,
+        ),
+      ),
+    ),
+  );
 
   Future<void> _enterFullscreenFocus() async {
     final fullscreen = _fullscreen;
@@ -1551,6 +1646,7 @@ F  沉浸阅读    Esc  恢复工具栏
   void dispose() {
     if (widget.fullscreenSession == null) _fullscreen.close();
     _sourceHighlightTimer?.cancel();
+    _hoverHideTimer?.cancel();
     _transform.dispose();
     _focusNode.dispose();
     _pageController.dispose();
@@ -1617,41 +1713,47 @@ F  沉浸阅读    Esc  恢复工具栏
       _shareMenu(toolbarButton),
       if (!compact) const SizedBox(width: 12),
     ];
+    final PreferredSizeWidget toolbar;
     if (compact) {
-      return CNCompactWindowToolbar(
+      toolbar = CNCompactWindowToolbar(
         onBack: _closeReader,
         title: heading,
         actions: actions,
         foregroundColor: palette.textPrimary,
       );
-    }
-    return CNGlassAppBar(
-      key: _shareToolbar,
-      leadingBackground: false,
-      child: AppBar(
-        leading: BackButton(onPressed: _closeReader),
-        backgroundColor: Colors.transparent,
-        foregroundColor: palette.textPrimary,
-        titleSpacing: 20,
-        centerTitle: true,
-        title: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            heading,
-            if (widget.subtitle case final String subtitle
-                when subtitle.isNotEmpty) ...[
-              const SizedBox(height: 3),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11, color: palette.textSecondary),
-              ),
+    } else {
+      toolbar = CNGlassAppBar(
+        key: _shareToolbar,
+        leadingBackground: false,
+        child: AppBar(
+          leading: BackButton(onPressed: _closeReader),
+          backgroundColor: Colors.transparent,
+          foregroundColor: palette.textPrimary,
+          titleSpacing: 20,
+          centerTitle: true,
+          title: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              heading,
+              if (widget.subtitle case final String subtitle
+                  when subtitle.isNotEmpty) ...[
+                const SizedBox(height: 3),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: palette.textSecondary),
+                ),
+              ],
             ],
-          ],
+          ),
+          actions: actions,
         ),
-        actions: actions,
-      ),
+      );
+    }
+    return PreferredSize(
+      preferredSize: toolbar.preferredSize,
+      child: _hoverControlsSurface(toolbar),
     );
   }
 
@@ -1680,16 +1782,13 @@ F  沉浸阅读    Esc  恢复工具栏
           if (_volumeBusy) widget.onCancelVolume?.call();
         }
       },
-      child: KeyboardListener(
-        focusNode: _focusNode,
-        autofocus: true,
-        onKeyEvent: _handleKey,
-        child: Scaffold(
+      child: _readerMouseRegion(
+        Scaffold(
           extendBodyBehindAppBar: true,
           backgroundColor: background,
-          appBar: _focusMode
-              ? null
-              : _readerToolbar(widget.title ?? current.name, compactToolbar),
+          appBar: _controlsVisible
+              ? _readerToolbar(widget.title ?? current.name, compactToolbar)
+              : null,
           body: _withAnnotationEditor(
             Stack(
               fit: StackFit.expand,
@@ -1784,7 +1883,7 @@ F  沉浸阅读    Esc  恢复工具栏
                     },
                   ),
                 ),
-                if (!_focusMode) ...[
+                if (_controlsVisible) ...[
                   Positioned(
                     top: 0,
                     left: 0,
@@ -1812,52 +1911,54 @@ F  沉浸阅读    Esc  恢复工具栏
                     left: 0,
                     right: 0,
                     bottom: 0,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (_layout != ReaderLayout.continuous &&
-                            _atLastStep &&
-                            _hasVolumeEnd)
-                          Material(
-                            color: background.withValues(alpha: .94),
-                            borderRadius: CNRadius.control,
-                            child: _volumeEnd(),
+                    child: _hoverControlsSurface(
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_layout != ReaderLayout.continuous &&
+                              _atLastStep &&
+                              _hasVolumeEnd)
+                            Material(
+                              color: background.withValues(alpha: .94),
+                              borderRadius: CNRadius.control,
+                              child: _volumeEnd(),
+                            ),
+                          _PageScrubber(
+                            loadPreview: _bytesForPage,
+                            page: _scrubPage ?? _page,
+                            pageLabel: _scrubPage == null
+                                ? _pageLabel
+                                : '${_scrubPage! + 1} / ${widget.document.pages.length}',
+                            direction: _direction,
+                            showVolumeControls:
+                                widget.onPreviousVolume != null ||
+                                widget.onNextVolume != null ||
+                                widget.onChooseVolume != null,
+                            onPreviousVolume: _canChangeVolume
+                                ? widget.onPreviousVolume
+                                : null,
+                            onNextVolume: _canChangeVolume
+                                ? widget.onNextVolume
+                                : null,
+                            onChooseVolume: _canChangeVolume
+                                ? widget.onChooseVolume
+                                : null,
+                            previousVolumeTitle: widget.previousVolumeTitle,
+                            nextVolumeTitle: widget.nextVolumeTitle,
+                            onPrevious: _atFirstStep
+                                ? null
+                                : _previousReadingStep,
+                            onNext: _atLastStep ? null : _nextReadingStep,
+                            pageCount: widget.document.pages.length,
+                            onChanged: (page) =>
+                                setState(() => _scrubPage = page),
+                            onChangeEnd: (page) {
+                              setState(() => _scrubPage = null);
+                              _setPage(page);
+                            },
                           ),
-                        _PageScrubber(
-                          loadPreview: _bytesForPage,
-                          page: _scrubPage ?? _page,
-                          pageLabel: _scrubPage == null
-                              ? _pageLabel
-                              : '${_scrubPage! + 1} / ${widget.document.pages.length}',
-                          direction: _direction,
-                          showVolumeControls:
-                              widget.onPreviousVolume != null ||
-                              widget.onNextVolume != null ||
-                              widget.onChooseVolume != null,
-                          onPreviousVolume: _canChangeVolume
-                              ? widget.onPreviousVolume
-                              : null,
-                          onNextVolume: _canChangeVolume
-                              ? widget.onNextVolume
-                              : null,
-                          onChooseVolume: _canChangeVolume
-                              ? widget.onChooseVolume
-                              : null,
-                          previousVolumeTitle: widget.previousVolumeTitle,
-                          nextVolumeTitle: widget.nextVolumeTitle,
-                          onPrevious: _atFirstStep
-                              ? null
-                              : _previousReadingStep,
-                          onNext: _atLastStep ? null : _nextReadingStep,
-                          pageCount: widget.document.pages.length,
-                          onChanged: (page) =>
-                              setState(() => _scrubPage = page),
-                          onChangeEnd: (page) {
-                            setState(() => _scrubPage = null);
-                            _setPage(page);
-                          },
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ],

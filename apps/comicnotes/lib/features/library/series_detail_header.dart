@@ -163,12 +163,10 @@ class SeriesDetailHeader extends StatelessWidget {
                         color: palette.textSecondary,
                       ),
                     ),
-                  Text(
-                    '连载状态：${series.publicationStatus.label}',
+                  PublicationStatusBadge(
+                    status: series.publicationStatus,
+                    showPrefix: true,
                     key: const ValueKey('series-publication-status-label'),
-                    style: CNTypography.caption.copyWith(
-                      color: palette.textSecondary,
-                    ),
                   ),
                 ],
               ),

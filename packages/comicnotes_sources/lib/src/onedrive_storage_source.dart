@@ -274,10 +274,16 @@ final class OneDriveStorageSource
     SourceLocator locator, {
     CancellationToken? cancellation,
   }) async {
-    final item = await _item(locator, cancellation: cancellation);
+    final item = await _item(
+      locator,
+      includeParent: true,
+      cancellation: cancellation,
+    );
     return SourceStat(
       locator: locator,
       kind: item.kind,
+      name: item.name,
+      path: item.path,
       size: item.size,
       modifiedAt: item.modifiedAt,
       revision: item.revision,
@@ -424,6 +430,24 @@ final class _OneDriveItem {
   final DateTime? modifiedAt;
   final String? revision, downloadUrl;
   final Map<String, Object?>? parentReference;
+
+  String? get path {
+    final parent = parentReference?['path'];
+    if (parent is! String) return null;
+    final match = RegExp(
+      r'^/(?:drive|drives/[^/]+)/root:(/.*)?$',
+    ).firstMatch(parent);
+    if (match == null) return null;
+    try {
+      final directory = Uri.decodeComponent(match[1] ?? '');
+      final prefix = directory.endsWith('/')
+          ? directory.substring(0, directory.length - 1)
+          : directory;
+      return '$prefix/$name';
+    } on FormatException {
+      return null;
+    }
+  }
 }
 
 final class _OneDriveFile

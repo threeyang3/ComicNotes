@@ -1280,6 +1280,214 @@ void main() {
     },
   );
 
+  for (final compact in [false, true]) {
+    testWidgets('mouse edges reveal usable controls without pinning them '
+        '(compact: $compact)', (tester) async {
+      await _setViewport(tester);
+      CNCompactWindowToolbar.available = compact;
+      addTearDown(() => CNCompactWindowToolbar.available = false);
+      final document = _CountingMetadataDocument(8);
+      final changed = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            onPageChanged: changed.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final canvas = find.byKey(const ValueKey('reader-trackpad'));
+      final bounds = tester.getRect(canvas);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('阅读布局'), findsNothing);
+      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await pointer.addPointer(location: bounds.center);
+      await pointer.moveTo(Offset(200, bounds.top + 2));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('阅读布局'), findsOneWidget);
+      expect(find.byTooltip('下一页'), findsOneWidget);
+      expect(tester.getRect(canvas), bounds);
+      await pointer.moveTo(tester.getCenter(find.byTooltip('阅读布局')));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byTooltip('阅读布局'), findsOneWidget);
+
+      final lookups = document.pageLookups;
+      for (var pixel = 0; pixel < 40; pixel++) {
+        await pointer.moveTo(Offset(200 + pixel.toDouble(), bounds.top + 2));
+        await tester.pump();
+      }
+      expect(
+        document.pageLookups,
+        lookups,
+        reason: 'Moving along a visible toolbar must not rebuild pages.',
+      );
+      expect(changed, isEmpty);
+      await pointer.moveTo(bounds.center);
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.byTooltip('阅读布局'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byTooltip('阅读布局'), findsNothing);
+
+      await pointer.moveTo(Offset(200, bounds.bottom - 2));
+      await tester.pumpAndSettle();
+      final next = tester.getCenter(find.byTooltip('下一页'));
+      await pointer.moveTo(next);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byTooltip('下一页'), findsOneWidget);
+      await pointer.down(next);
+      await pointer.up();
+      await tester.pumpAndSettle();
+      expect(changed, [1]);
+      expect(find.text('2 / 8'), findsOneWidget);
+      await pointer.moveTo(bounds.center);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byTooltip('下一页'), findsNothing);
+
+      // A center click still pins the controls; later mouse movement does not
+      // silently turn that explicit choice back into temporary hover mode.
+      await tester.tapAt(bounds.center);
+      await tester.pump(kDoubleTapTimeout);
+      await tester.pumpAndSettle();
+      await pointer.moveTo(Offset(200, bounds.top + 2));
+      await pointer.moveTo(bounds.center);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byTooltip('下一页'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.pumpAndSettle();
+      await pointer.moveTo(Offset(200, bounds.bottom - 2));
+      await tester.pump();
+      await pointer.removePointer();
+      // Unmount with a pending hide delay to cover its lifecycle cleanup.
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('hover controls survive popup selection and slider dragging', (
+    tester,
+  ) async {
+    await _setViewport(tester);
+    final preferences = <ReaderPreferences>[];
+    final changed = <int>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: _TestDocument(8),
+          onPreferencesChanged: preferences.add,
+          onPageChanged: changed.add,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final bounds = tester.getRect(
+      find.byKey(const ValueKey('reader-trackpad')),
+    );
+    final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await pointer.addPointer(location: bounds.center);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.pump();
+    await pointer.moveTo(Offset(200, bounds.top + 2));
+    await tester.pump();
+    final menu = tester.getCenter(find.byTooltip('阅读布局'));
+    await pointer.moveTo(menu);
+    await pointer.down(menu);
+    await pointer.up();
+    await tester.pumpAndSettle();
+    final choice = tester.getCenter(find.text('连续滚动'));
+    expect(choice.dy, greaterThan(tester.getRect(find.byType(AppBar)).bottom));
+    await pointer.moveTo(choice);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byTooltip('阅读布局'), findsOneWidget);
+    await pointer.down(choice);
+    await pointer.up();
+    await tester.pumpAndSettle();
+    expect(preferences.single.layout, 'continuous');
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byTooltip('阅读布局'), findsNothing);
+
+    await pointer.moveTo(Offset(200, bounds.bottom - 2));
+    await tester.pumpAndSettle();
+    final slider = tester.getRect(find.byType(CNPreviewSlider));
+    final start = Offset(slider.left + 25, slider.center.dy);
+    await pointer.moveTo(start);
+    await pointer.down(start);
+    await pointer.moveTo(Offset(slider.right - 25, bounds.center.dy));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(CNPreviewSlider), findsOneWidget);
+    expect(changed, isEmpty);
+    await pointer.up();
+    await tester.pumpAndSettle();
+    expect(changed, isNotEmpty);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byTooltip('下一页'), findsNothing);
+    await pointer.removePointer();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('touch and annotation editing do not trigger edge controls', (
+    tester,
+  ) async {
+    await _setViewport(tester);
+    final editor = TextEditingController();
+    addTearDown(editor.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: _TestDocument(4),
+          createAnnotation: draft,
+          annotationEditorBuilder: (_, _, _, _) => TextField(
+            key: const ValueKey('hover-test-editor'),
+            controller: editor,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final bounds = tester.getRect(
+      find.byKey(const ValueKey('reader-trackpad')),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.pumpAndSettle();
+    await tester.tapAt(Offset(200, bounds.top + 2));
+    await tester.pump(kDoubleTapTimeout);
+    await tester.tapAt(Offset(200, bounds.bottom - 2));
+    await tester.pump(kDoubleTapTimeout);
+    expect(find.byTooltip('阅读布局'), findsNothing);
+    await tester.tapAt(bounds.center);
+    await tester.pump(kDoubleTapTimeout);
+    expect(find.byTooltip('阅读布局'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await tester.pumpAndSettle();
+    final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await pointer.addPointer(location: bounds.center);
+    await pointer.moveTo(Offset(200, bounds.top + 2));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('阅读布局'), findsNothing);
+    tester
+        .widget<AnnotationCanvas>(find.byType(AnnotationCanvas).first)
+        .onRegionCreated!(NormalizedRect(.1, .2, .5, .6));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('hover-test-editor')),
+      'Keep draft',
+    );
+    await pointer.moveTo(Offset(200, bounds.bottom - 2));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('阅读布局'), findsNothing);
+    expect(editor.text, 'Keep draft');
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
+      isTrue,
+    );
+    await pointer.removePointer();
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'macOS center tap reveals controls and Escape exits fullscreen',
     (tester) async {
@@ -1308,6 +1516,16 @@ void main() {
       expect(find.byTooltip('下一页'), findsNothing);
       final canvas = find.byKey(const ValueKey('reader-trackpad'));
       final bounds = tester.getRect(canvas);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: bounds.center);
+      await mouse.moveTo(Offset(200, bounds.top + 2));
+      await tester.pumpAndSettle();
+      expect(find.byType(CNCompactWindowToolbar), findsOneWidget);
+      expect(methods, ['enterFullscreen']);
+      await mouse.moveTo(bounds.center);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(CNCompactWindowToolbar), findsNothing);
+      await mouse.removePointer();
       await tester.tapAt(bounds.center);
       await tester.pump(kDoubleTapTimeout);
       await tester.pumpAndSettle();

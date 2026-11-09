@@ -368,6 +368,15 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
                   ),
                   const SizedBox(height: CNSpace.xxs),
                   Text(reference.page.title, style: type.titleMedium),
+                  if (reference.serialization case final evidence?) ...[
+                    Text('来源连载状态：${evidence.label}'),
+                    Text(
+                      '依据：${evidence.field} · ${evidence.value}',
+                      style: type.bodySmall?.copyWith(
+                        color: palette.textSecondary,
+                      ),
+                    ),
+                  ],
                   if (count != null) Text('已发行记录：$count 卷'),
                   const SizedBox(height: CNSpace.xs),
                   Wrap(
@@ -777,6 +786,11 @@ class _PublicationAssociationDialogState
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const Text('确认这是要关联的漫画。'),
+              if (preview.result.serialization case final evidence?) ...[
+                Text('连载状态：${evidence.label}'),
+                Text('依据：${evidence.field} · ${evidence.value}'),
+                const Text('保存后用于作品状态；已手动设置的状态会保留。'),
+              ],
               if (ranges.isEmpty) ...[
                 const SizedBox(height: 8),
                 const Text('暂不支持自动提取'),

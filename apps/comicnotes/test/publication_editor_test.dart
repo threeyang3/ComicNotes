@@ -1,0 +1,99 @@
+import 'package:comicnotes/features/library/publication_editor.dart';
+import 'package:comicnotes/features/library/volume_display_name.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  testWidgets(
+    'manual volume title is validated, saved and visible with its number',
+    (tester) async {
+      final entry = _book();
+      final catalog = MemoryLibraryCatalog([entry]);
+      bool? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async {
+                  result = await editPublicationTitle(context, catalog, entry);
+                },
+                child: const Text('修改'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('修改'));
+      await tester.pumpAndSettle();
+      final field = find.byKey(const ValueKey('publication-title-field'));
+      await tester.enterText(field, '  ');
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(find.text('请输入卷名'), findsOneWidget);
+      expect(catalog.entries.single.publication.title, '第 3 卷');
+      await tester.enterText(field, '王虫的森林');
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(result, isTrue);
+      expect(
+        volumeDisplayName(
+          catalog.entries.single,
+          includeSeries: true,
+          includeVolumeTitle: true,
+        ),
+        '风之谷 · 第 3 卷 · 王虫的森林',
+      );
+      expect(catalog.entries.single.document.title, 'original.cbz');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('cancel leaves the original volume title intact', (tester) async {
+    final entry = _book();
+    final catalog = MemoryLibraryCatalog([entry]);
+    bool? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                result = await editPublicationTitle(context, catalog, entry);
+              },
+              child: const Text('修改'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('修改'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('publication-title-field')),
+      '未保存标题',
+    );
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(result, isFalse);
+    expect(catalog.entries.single.publication.title, '第 3 卷');
+  });
+}
+
+LibraryEntry _book() => LibraryEntry(
+  series: Series(id: const SeriesId('series'), title: '风之谷'),
+  publication: const Publication(
+    id: PublicationId('volume'),
+    seriesId: SeriesId('series'),
+    title: '第 3 卷',
+    number: 3,
+  ),
+  document: Document(
+    id: const DocumentId('document'),
+    format: DocumentFormat.cbz,
+    title: 'original.cbz',
+    pageCount: 10,
+  ),
+);
