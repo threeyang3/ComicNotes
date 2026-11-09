@@ -22,7 +22,7 @@ flutter analyze apps/comicnotes
 (cd packages/comicnotes_database && dart test test/schema_migration_test.dart)
 ```
 
-这些 Dart/Flutter 命令尚未在本轮 Linux 环境执行；必须通过后才进入本机发行验收。不要为通过检查删掉数据保护断言。
+通过上述检查后再进入本机发行验收。实际结果记录在 VALIDATION.md。
 
 ## 构建
 

@@ -59,13 +59,13 @@ Future<Database> openLibraryDatabase(Directory directory) async {
           '不要删除资料目录。回退旧版需要另外恢复升级前的备份。',
         );
       }
-      if (probe.select(
-        "SELECT name FROM sqlite_master WHERE type='table' "
-        "AND name NOT LIKE 'sqlite_%' LIMIT 1",
-      ).isEmpty) {
-        throw const LibraryStartupException(
-          '已有数据库中没有书库表。已停止启动，不会用空书库替换原资料。',
-        );
+      if (probe
+          .select(
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name NOT LIKE 'sqlite_%' LIMIT 1",
+          )
+          .isEmpty) {
+        throw const LibraryStartupException('已有数据库中没有书库表。已停止启动，不会用空书库替换原资料。');
       }
       if (previous < comicNotesSchemaVersion) {
         recovery = await _checkpoint(probe, directory, previous);

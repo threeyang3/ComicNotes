@@ -10,9 +10,9 @@ No public-ready DMG has been certified by this work. The personal installation
 script remains separate and is not used by the candidate packager.
 
 The text below records the early F3D/F4A implementation. For current features,
-use the repository root README. Its historical license statement also needs
-reconciliation with the root README and the actual code/dependency provenance;
-this work does not change or grant a product license.
+use the repository root README. ComicNotes' distribution terms are pending.
+See the [release acceptance record](../../docs/release/ACCEPTANCE.md) for the
+code, dependency, and asset provenance checks required before distribution.
 
 ## Historical implementation notes
 
@@ -61,7 +61,3 @@ separate authorization. See [F4A validation](../../docs/validation/f4a-offline-r
 - `comicnotes_annotations` defines normalized page-region annotations without
   depending on Flutter or the reader.
 - `apps/comicnotes` composes the application and owns platform startup.
-
-The current checkout is still under the repository's GPL-3.0 license. Decide
-and record the product license when this app tree is moved into its own Git
-repository, before distributing it under different terms.
