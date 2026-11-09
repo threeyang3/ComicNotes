@@ -1,4 +1,6 @@
 import '../features/discovery/comic_discovery.dart';
+import '../features/reading_stats/reading_statistics_store.dart';
+import '../features/reviews/personal_review_store.dart';
 import '../features/automation/agent_library_service.dart';
 import '../features/automation/agent_server.dart';
 import '../features/automation/agent_settings.dart';
@@ -67,6 +69,8 @@ class AppDependencies {
     required this.agentSettings,
     required this.agentResourceLinks,
     required this.localStorage,
+    required this.readingStatistics,
+    required this.personalReviews,
   });
 
   final RemotePreparationController preparations;
@@ -87,6 +91,8 @@ class AppDependencies {
   final AgentSettings agentSettings;
   final Stream<Uri> agentResourceLinks;
   final LocalStorageService localStorage;
+  final ReadingStatisticsStore readingStatistics;
+  final PersonalReviewStore personalReviews;
 }
 
 Future<AppDependencies> openAppDependencies({
@@ -126,6 +132,8 @@ Future<AppDependencies> openAppDependencies({
   }
   final database = sqlite3.open(p.join(directory.path, 'comicnotes.sqlite'));
   final catalog = SqliteLibraryCatalog(database);
+  final readingStatistics = ReadingStatisticsStore(database);
+  final personalReviews = PersonalReviewStore(database);
   final annotationStore = SqliteAnnotationStore(database);
   final documents = SqliteDocumentStore(database);
   final documentsDirectory = p.join(directory.path, 'documents');
@@ -365,6 +373,8 @@ Future<AppDependencies> openAppDependencies({
   );
   final agentLinks = StreamController<Uri>.broadcast();
   final agent = AgentLibraryService(
+    personalReviews: personalReviews,
+    readingStatistics: readingStatistics,
     catalog: catalog,
     annotations: annotationStore,
     database: database,
@@ -424,6 +434,8 @@ Future<AppDependencies> openAppDependencies({
     agentSettings: agentSettings,
     agentResourceLinks: agentLinks.stream,
     localStorage: localStorage,
+    readingStatistics: readingStatistics,
+    personalReviews: personalReviews,
   );
 }
 

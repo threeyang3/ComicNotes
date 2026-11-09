@@ -78,6 +78,12 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import '../reader/reader_launcher.dart';
+import '../reading_stats/reading_statistics_store.dart';
+import '../reading_stats/reading_statistics_page.dart';
+import '../reviews/personal_review.dart';
+import '../reviews/personal_review_store.dart';
+import '../reviews/personal_review_card.dart';
+import '../reviews/bangumi_personal_review.dart';
 import '../notes/notes_gallery.dart';
 import '../notes/saved_note_views.dart';
 import '../notes/note_publication_store.dart';
@@ -115,6 +121,8 @@ class LibraryScreen extends StatefulWidget {
     this.onReconnectSource,
     this.appPreferences,
     this.readerPreferences,
+    this.readingStatistics,
+    this.personalReviews,
     this.readingProgressSync,
     this.baiduImportUpload,
     this.nutstoreSync,
@@ -127,6 +135,8 @@ class LibraryScreen extends StatefulWidget {
   final Future<void> Function(SourceId)? onReconnectSource;
   final AppPreferencesStore? appPreferences;
   final ReaderPreferencesStore? readerPreferences;
+  final ReadingStatisticsStore? readingStatistics;
+  final PersonalReviewStore? personalReviews;
   final ReadingProgressSyncController? readingProgressSync;
   final BaiduImportUploadController? baiduImportUpload;
   final NutstoreSyncController? nutstoreSync;
@@ -155,6 +165,10 @@ class LibraryScreen extends StatefulWidget {
 
 class _LibraryScreenState extends State<LibraryScreen> {
   late final LibraryCatalog _catalog = widget.catalog;
+  late final _readingStatistics =
+      widget.readingStatistics ?? ReadingStatisticsStore();
+  late final _personalReviews =
+      widget.personalReviews ?? PersonalReviewStore(null);
   late final _notePublications = widget.documentsDirectory == null
       ? null
       : NotePublicationStore(p.dirname(widget.documentsDirectory!));
@@ -548,12 +562,82 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _librarySourceChanges?.cancel();
     _organizationChanges?.cancel();
     _storageRevision.dispose();
+    if (widget.readingStatistics == null) _readingStatistics.dispose();
+    if (widget.personalReviews == null) _personalReviews.dispose();
     _globalSearch.dispose();
     _genreSearch.dispose();
     _nativeSettings?.dispose();
     if (widget.appPreferences == null) _appPreferences.dispose();
     if (widget.preparations == null) _covers?.dispose();
     super.dispose();
+  }
+
+  Future<void> _reviewPublication(LibraryEntry entry) async {
+    await showPersonalReviewEditor(
+      context,
+      store: _personalReviews,
+      target: ReviewTarget.publication(entry.publication.id),
+      title: volumeDisplayName(
+        entry,
+        includeSeries: true,
+        includeVolumeTitle: true,
+      ),
+    );
+  }
+
+  Widget _seriesActivity(SeriesSummary summary) {
+    final id = summary.series.id;
+    final discovery = widget.sources?.discovery;
+    final account = discovery?.bangumiAccount;
+    final subjectId = discovery?.store.metadata(id.value)?['id'];
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListenableBuilder(
+            listenable: _readingStatistics,
+            builder: (context, _) => Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                icon: const Icon(Icons.query_stats),
+                label: Text(
+                  '本系列已阅读 ${formatReadingTime(_readingStatistics.totalMilliseconds(seriesId: id.value))}',
+                ),
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => ReadingStatisticsPage(
+                      store: _readingStatistics,
+                      seriesId: id.value,
+                      seriesTitle: summary.series.title,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          PersonalReviewCard(
+            key: ValueKey('series-review:${id.value}'),
+            store: _personalReviews,
+            target: ReviewTarget.series(id),
+            title: summary.series.title,
+            loadBangumi:
+                discovery != null &&
+                    account != null &&
+                    subjectId is int &&
+                    subjectId > 0
+                ? () => loadBangumiPersonalReview(
+                    account: account,
+                    subjectId: subjectId,
+                    isCurrent: () =>
+                        mounted &&
+                        discovery.store.metadata(id.value)?['id'] == subjectId,
+                  )
+                : null,
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _selectSection(
@@ -824,6 +908,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               ),
                         onNotes: () => _selectSection('笔记'),
                       )
+                    : _filter == '阅读统计'
+                    ? ReadingStatisticsPage(store: _readingStatistics)
                     : _filter == '主页' || _filter == '搜索'
                     ? LibraryHome(
                         series: allSeries,
@@ -1041,6 +1127,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                     )
                                   : _singleBooks
                                   ? SingleBookView(
+                                      onReview: _reviewPublication,
                                       onRenameVolume: _renamePublication,
                                       loadFilePaths: _loadFilePaths,
                                       onCropCover: _canCropCovers
@@ -1714,6 +1801,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
             }
 
             return _SeriesDetailScreen(
+              personalActivity: _seriesActivity(fullSummary),
+              onReviewVolume: _reviewPublication,
               onRenameVolume: _renamePublication,
               loadFilePaths: _loadFilePaths,
               onCropSeriesCover:
@@ -2583,6 +2672,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final preparations = widget.preparations;
     await ReaderLauncher(
       preferences: _readerPreferences,
+      readingStatistics: _readingStatistics,
       catalog: _catalog,
       annotationStore: widget.annotationStore,
       attachments: _noteAttachments,
@@ -2603,6 +2693,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       targetPageIndex: targetPageIndex,
       lookupOnly: lookupOnly,
       fromStart: fromStart,
+      onReturnHome: () {
+        if (mounted) unawaited(_selectSection('主页'));
+      },
       onUnavailableFile: (entry) async {
         await _showFileLocations(entry);
       },
@@ -2936,6 +3029,12 @@ class _LibraryRail extends StatelessWidget {
                     CNSidebarSection(
                       title: '工作区',
                       children: [
+                        CNSidebarItem(
+                          label: '阅读统计',
+                          icon: CupertinoIcons.chart_bar,
+                          selected: selected == '阅读统计',
+                          onTap: () => onSelected('阅读统计'),
+                        ),
                         CNSidebarItem(
                           label: '笔记',
                           icon: CupertinoIcons.square_grid_2x2,
@@ -3912,6 +4011,7 @@ int _compareSeriesVolumes(_VolumeSort sort, LibraryEntry a, LibraryEntry b) {
 class _SeriesDetailScreen extends StatelessWidget {
   final ComicDiscovery? discovery;
   final Widget? relatedLinks;
+  final Widget? personalActivity;
   final AppPreferencesStore appPreferences;
   final CoverCache? covers;
   final OfflineCoordinator? offline;
@@ -3929,6 +4029,8 @@ class _SeriesDetailScreen extends StatelessWidget {
     this.onToggleWantToRead,
     this.discovery,
     this.relatedLinks,
+    this.personalActivity,
+    this.onReviewVolume,
     required this.appPreferences,
     this.covers,
     this.offline,
@@ -3983,6 +4085,7 @@ class _SeriesDetailScreen extends StatelessWidget {
   final VoidCallback? onCropSeriesCover, onResetSeriesCover;
   final ValueChanged<LibraryEntry>? onCropBookCover, onResetBookCover;
   final ValueChanged<LibraryEntry>? onRenameVolume;
+  final ValueChanged<LibraryEntry>? onReviewVolume;
   final ValueChanged<LibraryEntry> onMove;
   final ValueChanged<LibraryEntry> onEdition;
   final ValueChanged<Set<DocumentId>>? onBatchEdition;
@@ -4326,6 +4429,10 @@ class _SeriesDetailScreen extends StatelessWidget {
                                       sliver: rail,
                                     ),
                                     resources,
+                                    if (personalActivity != null)
+                                      SliverToBoxAdapter(
+                                        child: personalActivity,
+                                      ),
                                     volumes,
                                   ],
                                 )
@@ -4342,7 +4449,15 @@ class _SeriesDetailScreen extends StatelessWidget {
                                           left: 20,
                                         ),
                                         sliver: SliverMainAxisGroup(
-                                          slivers: [header, resources, volumes],
+                                          slivers: [
+                                            header,
+                                            resources,
+                                            if (personalActivity != null)
+                                              SliverToBoxAdapter(
+                                                child: personalActivity,
+                                              ),
+                                            volumes,
+                                          ],
                                         ),
                                       ),
                                     ),
@@ -4379,6 +4494,9 @@ class _SeriesDetailScreen extends StatelessWidget {
       children: [
         Divider(height: 1, color: CNPalette.of(context).separator),
         _SeriesVolumeRow(
+          onReview: onReviewVolume == null
+              ? null
+              : () => onReviewVolume!(entry),
           onRenameVolume: onRenameVolume == null
               ? null
               : () => onRenameVolume!(entry),
@@ -4922,6 +5040,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   final Future<ComicInfo?> Function(DocumentId) loadMetadata;
   final Future<List<BookFilePath>> Function()? loadFilePaths;
   const _SeriesVolumeRow({
+    this.onReview,
     required this.openMetadataDocument,
     required this.loadMetadata,
     this.loadFilePaths,
@@ -4954,6 +5073,7 @@ class _SeriesVolumeRow extends StatelessWidget {
 
   final LibraryEntry entry;
   final VoidCallback? onRenameVolume;
+  final VoidCallback? onReview;
   final VoidCallback? onCropCover, onResetCover;
   final LibraryFileAvailability availability;
   final CoverCache? covers;
@@ -5279,6 +5399,8 @@ class _SeriesVolumeRow extends StatelessWidget {
         onEdition();
       case 'series':
         onMove();
+      case 'personalReview':
+        onReview?.call();
       case 'renameVolume':
         onRenameVolume?.call();
       case 'bookMetadata':
@@ -5332,6 +5454,7 @@ class _SeriesVolumeRow extends StatelessWidget {
         ('shelf', '单本加入书架', CupertinoIcons.bookmark),
         ('edition', '设置文件版本', CupertinoIcons.doc_on_doc),
         ('series', '更改所属系列', CupertinoIcons.square_stack_3d_up),
+        if (onReview != null) ('personalReview', '单本评价…', CupertinoIcons.star),
         if (onRenameVolume != null)
           ('renameVolume', '修改卷名…', CupertinoIcons.pencil),
         if (onCropCover != null) ('cropCover', '裁剪单本封面…', CupertinoIcons.crop),

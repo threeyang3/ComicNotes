@@ -8,6 +8,85 @@ import 'package:test/test.dart';
 
 void main() {
   test(
+    'v29 adds empty activity tables without changing library or annotations',
+    () {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final catalog = SqliteLibraryCatalog(db);
+      const seriesId = SeriesId('existing-series');
+      const documentId = DocumentId('existing-document');
+      catalog.add(
+        LibraryEntry(
+          series: Series(id: seriesId, title: '原有系列'),
+          publication: const Publication(
+            id: PublicationId('existing-volume'),
+            seriesId: seriesId,
+            title: '原有卷册',
+          ),
+          document: Document(
+            id: documentId,
+            format: DocumentFormat.cbz,
+            pageCount: 2,
+          ),
+        ),
+      );
+      catalog.updateProgress(
+        DocumentProgress(
+          documentId: documentId,
+          pageIndex: 1,
+          completed: true,
+          updatedAt: DateTime.utc(2026),
+        ),
+      );
+      SqliteAnnotationStore(db).save(
+        Annotation(
+          id: 'retained-note',
+          documentId: documentId,
+          pageId: const PageId('page'),
+          kind: AnnotationKind.pageNote,
+          body: '保留批注',
+          createdAt: DateTime.utc(2026),
+          updatedAt: DateTime.utc(2026),
+        ),
+      );
+      const newTables = [
+        'reading_time_sessions',
+        'personal_reviews',
+        'personal_review_links',
+        'personal_review_sources',
+      ];
+      for (final table in newTables) {
+        db.execute('DROP TABLE $table');
+      }
+      db.userVersion = 28;
+      final before = {
+        for (final table in db.select(
+          "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
+        ))
+          table['name'] as String: db
+              .select('SELECT * FROM ${table['name']} ORDER BY rowid')
+              .map((row) => Map<String, Object?>.from(row))
+              .toList(),
+      };
+      migrateComicNotesDatabase(db);
+      migrateComicNotesDatabase(db);
+      expect(db.userVersion, comicNotesSchemaVersion);
+      for (final table in before.entries) {
+        expect(
+          db.select('SELECT * FROM ${table.key} ORDER BY rowid'),
+          table.value,
+          reason: table.key,
+        );
+      }
+      for (final table in newTables) {
+        expect(db.select('SELECT * FROM $table'), isEmpty);
+      }
+      expect(catalog.entries.single.progress!.completed, isTrue);
+      expect(db.select('PRAGMA foreign_key_check'), isEmpty);
+    },
+  );
+
+  test(
     'v26 preserves old accounts and binds unique local Quark login keys',
     () {
       final db = sqlite3.openInMemory();

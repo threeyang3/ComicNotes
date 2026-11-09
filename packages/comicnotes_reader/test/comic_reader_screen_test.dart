@@ -274,7 +274,8 @@ void main() {
       final editorState = tester.state<EditableTextState>(
         find.byType(EditableText),
       );
-      final endAction = find.text('下个已入库卷册：第 4 卷 · 台版');
+      final endAction = find.text('继续阅读下一本');
+      expect(find.text('下个已入库卷册：第 4 卷 · 台版'), findsOneWidget);
       expect(find.text('当前未登记第 3 卷'), findsOneWidget);
       await tester.tap(endAction);
       await tester.pump();

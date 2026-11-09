@@ -10,6 +10,8 @@ import 'package:comicnotes/features/library/series_related_links_store.dart';
 import 'package:comicnotes/features/notes/note_source_link.dart';
 import 'package:comicnotes/features/offline/download_queue.dart';
 import 'package:comicnotes/features/offline/download_queue_store.dart';
+import 'package:comicnotes/features/reading_stats/reading_statistics_store.dart';
+import 'package:comicnotes/features/reviews/personal_review.dart';
 import 'package:comicnotes/features/sources/remote_preparation_controller.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
@@ -151,6 +153,194 @@ void main() {
     expect(library.remote.opens, 0);
     expect(library.opened, isEmpty);
   });
+
+  test(
+    'personal review export preserves identity, sources and clear intent',
+    () async {
+      final store = library.service.personalReviews;
+      final volume = ReviewTarget.publication(const PublicationId('same-id'));
+      final series = ReviewTarget.series(const SeriesId('same-id'));
+      store.save(
+        volume,
+        rating: 8.25,
+        comment: 'My volume review',
+        expectedRevision: 0,
+      );
+      store.save(
+        series,
+        rating: 9,
+        comment: 'Independent series review',
+        expectedRevision: 0,
+      );
+      final source = ReviewSourceIdentity(
+        provider: ReviewSourceProvider.bangumi,
+        accountScope: 'synthetic-user-id',
+        entityType: 'subject',
+        entityId: '123',
+      );
+      store.linkSource(series, source);
+      store.recordSourceSnapshot(
+        series,
+        ReviewSourceSnapshot(
+          source: source,
+          sourceRevision: 'collection-r1',
+          acquiredAt: DateTime.utc(2026, 11, 9),
+          rating: 7,
+          comment: 'Separate source comment',
+        ),
+      );
+      store.clear(series, expectedRevision: 1);
+
+      library.db.execute('PRAGMA query_only=ON');
+      final service = library.service;
+      final info = await service.call('get_library_info', {});
+      expect(info['capabilityVersion'], 3);
+      final libraryId = info['libraryId'] as String;
+      final volumeArgs = {
+        'targetType': 'publication',
+        'targetId': volume.id,
+        'libraryId': libraryId,
+      };
+      final volumeResult = await service.call(
+        'get_personal_review',
+        volumeArgs,
+      );
+      expect(volumeResult, store.exportReview(volume, libraryId: libraryId));
+      expect(volumeResult['protocol'], 'manjian-personal-review/v1');
+      expect((volumeResult['review'] as Map)['rating'], 8.25);
+      expect(volumeResult['libraryId'], libraryId);
+
+      final cleared = await service.call('get_personal_review', {
+        ...volumeArgs,
+        'targetType': 'series',
+      });
+      expect(cleared, store.exportReview(series, libraryId: libraryId));
+      expect((cleared['review'] as Map)['revision'], 2);
+      expect((cleared['review'] as Map)['deletedAt'], isNotNull);
+      expect((cleared['review'] as Map)['rating'], isNull);
+      expect(cleared.containsKey('mediaCoreCollection'), isFalse);
+      expect(
+        (cleared['sources'] as List).single['snapshot']['fields']['rating'],
+        7.0,
+      );
+      final empty = await service.call('get_personal_review', {
+        ...volumeArgs,
+        'targetId': 'not-yet-reviewed',
+      });
+      expect(empty['review'], isNull);
+      expect(empty['sources'], isEmpty);
+
+      for (final invalid in [
+        {...volumeArgs, 'targetType': 'document'},
+        {...volumeArgs, 'targetId': ''},
+        {...volumeArgs, 'targetId': 'bad\u0001id'},
+        {'targetType': 'series'},
+      ]) {
+        await expectLater(
+          service.call('get_personal_review', invalid),
+          throwsA(_error('invalid_arguments')),
+        );
+      }
+      await expectLater(
+        service.call('get_personal_review', {
+          ...volumeArgs,
+          'libraryId': 'other',
+        }),
+        throwsA(_error('library_mismatch')),
+      );
+      await expectLater(
+        service.call('set_personal_review', volumeArgs),
+        throwsA(_error('unknown_tool')),
+      );
+      expect(library.remote.opens, 0);
+      expect(library.opened, isEmpty);
+
+      // Personal data remains readable without a current file record and the
+      // namespace survives an application restart.
+      await library.reopen();
+      expect(
+        (await library.service.call('get_library_info', {}))['libraryId'],
+        libraryId,
+      );
+      expect(
+        await library.service.call('get_personal_review', volumeArgs),
+        volumeResult,
+      );
+    },
+  );
+
+  test(
+    'reading statistics export reads local totals and an exact series scope',
+    () async {
+      final store = library.service.readingStatistics;
+      final now = DateTime.now();
+      void save(String id, String series, DateTime day, int milliseconds) {
+        store.save(
+          ReadingTimeSession(
+            id: id,
+            localDay: readingLocalDay(day),
+            target: ReadingActivityTarget(
+              documentId: '$id-document',
+              publicationId: '$id-publication',
+              seriesId: series,
+              documentTitle: 'Volume',
+              seriesTitle: 'Series',
+            ),
+            startedAt: day,
+            updatedAt: day.add(Duration(milliseconds: milliseconds)),
+            elapsedMilliseconds: milliseconds,
+          ),
+        );
+      }
+
+      save('active', 'selected-series', now, 60000);
+      save('second', 'different-series', now, 120000);
+      save(
+        'historical',
+        'selected-series',
+        DateTime(now.year - 1, 1, 1),
+        30000,
+      );
+      library.db.execute('PRAGMA query_only=ON');
+      final service = library.service;
+      final info = await service.call('get_library_info', {});
+      final all = await service.call('get_reading_statistics', {
+        'libraryId': info['libraryId'],
+      });
+      expect(all['libraryId'], info['libraryId']);
+      expect(all['seriesId'], isNull);
+      expect(all['unit'], 'milliseconds');
+      expect(all['weekStartsOn'], 'monday');
+      expect(all['localDay'], readingLocalDay(now));
+      expect(all['utcOffsetMinutes'], now.timeZoneOffset.inMinutes);
+      for (final key in ['today', 'week', 'month', 'year']) {
+        expect(all[key], 180000);
+      }
+      expect(all['total'], 210000);
+      final selected = await service.call('get_reading_statistics', {
+        'seriesId': 'selected-series',
+      });
+      expect(selected['seriesId'], 'selected-series');
+      for (final key in ['today', 'week', 'month', 'year']) {
+        expect(selected[key], 60000);
+      }
+      expect(selected['total'], 90000);
+      final empty = await service.call('get_reading_statistics', {
+        'seriesId': 'no-history',
+      });
+      expect(empty['total'], 0);
+      await expectLater(
+        service.call('get_reading_statistics', {'libraryId': 'wrong-library'}),
+        throwsA(_error('library_mismatch')),
+      );
+      await expectLater(
+        service.call('get_reading_statistics', {'seriesId': 1}),
+        throwsA(_error('invalid_arguments')),
+      );
+      expect(library.remote.opens, 0);
+      expect(library.opened, isEmpty);
+    },
+  );
 
   testWidgets(
     'Agent edits refresh the visible list and an open series detail',
@@ -690,6 +880,8 @@ class _Library {
   }
 
   Future<void> reopen() async {
+    service.personalReviews.dispose();
+    service.readingStatistics.dispose();
     preparations.dispose();
     queue.dispose();
     catalog.close();
@@ -697,6 +889,8 @@ class _Library {
   }
 
   Future<void> close() async {
+    service.personalReviews.dispose();
+    service.readingStatistics.dispose();
     preparations.dispose();
     queue.dispose();
     catalog.close();

@@ -69,13 +69,34 @@ test('SDK stdio discovery and calls through the production loopback transport', 
   assert.match(endpoint, /^http:\/\/127\.0\.0\.1:\d+$/);
   const client = await startClient(t, endpoint, 'fixture-before');
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 14);
+  assert.equal(tools.length, 16);
   assert.ok(tools.some(({ name }) => name === 'commit_imports'));
   assert.ok(tools.some(({ name }) => name === 'undo_operation'));
   assert.equal(tools.find(({ name }) => name === 'list_annotations')?.annotations.readOnlyHint, true);
+  for (const name of ['get_personal_review', 'get_reading_statistics']) {
+    assert.equal(tools.find((tool) => tool.name === name)?.annotations.readOnlyHint, true);
+  }
   const info = await client.callTool({ name: 'get_library_info', arguments: {} });
   assert.equal(info.isError, false);
   assert.equal(info.structuredContent.libraryId, 'fixture-library');
+  assert.equal(info.structuredContent.capabilityVersion, 3);
+
+  const reviewInput = {
+    targetType: 'publication', targetId: 'stable-volume', libraryId: 'fixture-library',
+  };
+  const review = await client.callTool({ name: 'get_personal_review', arguments: reviewInput });
+  assert.deepEqual(review.structuredContent.verifiedInput, reviewInput);
+  const statisticsInput = { seriesId: 'stable-series', libraryId: 'fixture-library' };
+  const statistics = await client.callTool({ name: 'get_reading_statistics', arguments: statisticsInput });
+  assert.deepEqual(statistics.structuredContent.verifiedInput, statisticsInput);
+  const unsupportedTarget = await client.callTool({
+    name: 'get_personal_review', arguments: { ...reviewInput, targetType: 'document' },
+  });
+  assert.equal(unsupportedTarget.isError, true);
+  const attemptedWrite = await client.callTool({
+    name: 'get_personal_review', arguments: { ...reviewInput, rating: 9 },
+  });
+  assert.equal(attemptedWrite.isError, true);
 
   const arguments_ = {
     sourceId: 'fixture-source',
@@ -116,7 +137,7 @@ test('SDK stdio discovery and calls through the production loopback transport', 
 test('invalid endpoint config can discover tools and reports setup guidance', async (t) => {
   const client = await startClient(t, 'http://example.invalid:17383', 'unused');
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 14);
+  assert.equal(tools.length, 16);
   const result = await client.callTool({ name: 'get_library_info', arguments: {} });
   assert.equal(result.structuredContent.error.code, 'configuration_required');
 });

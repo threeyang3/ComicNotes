@@ -12,6 +12,10 @@ import '../features/offline/download_queue_panel.dart';
 import '../features/offline/offline_actions.dart';
 import '../features/reader/reader_launcher.dart';
 import '../features/reader/reader_preferences_store.dart';
+import '../features/reading_stats/reading_statistics_page.dart';
+import '../features/reviews/personal_review.dart';
+import '../features/reviews/personal_review_card.dart';
+import '../features/reviews/bangumi_personal_review.dart';
 import '../features/sources/sources_screen.dart';
 import '../features/sync/nutstore_sync_panel.dart';
 import 'app_dependencies.dart';
@@ -80,6 +84,7 @@ class _IPadLibraryState extends State<_IPadLibrary>
       catalog: deps.catalog,
       annotationStore: deps.annotationStore,
       preferences: _readerPreferences,
+      readingStatistics: deps.readingStatistics,
       attachments: NoteAttachments(
         p.join(p.dirname(deps.documentsDirectory), 'note-attachments'),
       ),
@@ -89,11 +94,68 @@ class _IPadLibraryState extends State<_IPadLibrary>
     ).open(
       context,
       entry.document.id,
+      onReturnHome: () {
+        if (mounted) setState(() => _tab = 0);
+      },
       onLoading: (loading) {
         if (mounted) setState(() => _opening = loading);
       },
     );
     if (mounted) setState(() {});
+  }
+
+  Future<void> _review(LibraryEntry entry, {required bool series}) async {
+    final discovery = deps.sources.discovery;
+    final account = discovery?.bangumiAccount;
+    final subjectId = discovery?.store.metadata(entry.series.id.value)?['id'];
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: Text(series ? '系列评价' : '单本评价')),
+          body: ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              PersonalReviewCard(
+                store: deps.personalReviews,
+                target: series
+                    ? ReviewTarget.series(entry.series.id)
+                    : ReviewTarget.publication(entry.publication.id),
+                title: series ? entry.series.title : entry.publication.title,
+                loadBangumi:
+                    series &&
+                        discovery != null &&
+                        account != null &&
+                        subjectId is int &&
+                        subjectId > 0
+                    ? () => loadBangumiPersonalReview(
+                        account: account,
+                        subjectId: subjectId,
+                        isCurrent: () =>
+                            mounted &&
+                            discovery.store.metadata(
+                                  entry.series.id.value,
+                                )?['id'] ==
+                                subjectId,
+                      )
+                    : null,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _statistics([LibraryEntry? entry]) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ReadingStatisticsPage(
+          store: deps.readingStatistics,
+          seriesId: entry?.series.id.value,
+          seriesTitle: entry?.series.title,
+        ),
+      ),
+    );
   }
 
   bool _canUse(LibraryEntry entry) {
@@ -129,6 +191,11 @@ class _IPadLibraryState extends State<_IPadLibrary>
     appBar: AppBar(
       title: const Text('漫笺'),
       actions: [
+        IconButton(
+          tooltip: '阅读统计',
+          onPressed: _statistics,
+          icon: const Icon(Icons.query_stats),
+        ),
         IconButton(
           tooltip: '坚果云同步',
           onPressed: () => showNutstoreSyncPanel(
@@ -226,10 +293,30 @@ class _IPadLibraryState extends State<_IPadLibrary>
                     : '${entry.series.title} · 上次读到第 ${progress.pageIndex + 1} 页'),
           ),
           onTap: _opening || unavailable != null ? null : () => _read(entry),
-          trailing: IconButton(
-            tooltip: unavailable ?? '管理本机下载',
-            icon: const Icon(Icons.download_for_offline_outlined),
-            onPressed: unavailable == null ? () => _downloads(entry) : null,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: unavailable ?? '管理本机下载',
+                icon: const Icon(Icons.download_for_offline_outlined),
+                onPressed: unavailable == null ? () => _downloads(entry) : null,
+              ),
+              PopupMenuButton<String>(
+                tooltip: '作品操作',
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'volume', child: Text('单本评价…')),
+                  PopupMenuItem(value: 'series', child: Text('系列评价…')),
+                  PopupMenuItem(value: 'statistics', child: Text('系列阅读统计')),
+                ],
+                onSelected: (value) {
+                  if (value == 'statistics') {
+                    _statistics(entry);
+                  } else {
+                    _review(entry, series: value == 'series');
+                  }
+                },
+              ),
+            ],
           ),
         );
       },

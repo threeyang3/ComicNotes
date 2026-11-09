@@ -23,6 +23,8 @@ import '../features/settings/app_preferences.dart';
 import '../features/settings/local_storage_service.dart';
 import '../features/settings/native_appearance.dart';
 import '../features/reader/reader_preferences_store.dart';
+import '../features/reading_stats/reading_statistics_store.dart';
+import '../features/reviews/personal_review_store.dart';
 import '../features/sync/reading_progress_sync.dart';
 import '../features/sync/nutstore_sync.dart';
 import '../features/upload/baidu_import_upload.dart';
@@ -47,6 +49,8 @@ class ComicNotesApp extends StatefulWidget {
     this.preparations,
     this.appPreferences,
     this.readerPreferences,
+    this.readingStatistics,
+    this.personalReviews,
     this.readingProgressSync,
     this.baiduImportUpload,
     this.nutstoreSync,
@@ -74,6 +78,8 @@ class ComicNotesApp extends StatefulWidget {
   final RemotePreparationController? preparations;
   final AppPreferencesStore? appPreferences;
   final ReaderPreferencesStore? readerPreferences;
+  final ReadingStatisticsStore? readingStatistics;
+  final PersonalReviewStore? personalReviews;
   final ReadingProgressSyncController? readingProgressSync;
   final BaiduImportUploadController? baiduImportUpload;
   final NutstoreSyncController? nutstoreSync;
@@ -234,6 +240,8 @@ class _ComicNotesAppState extends State<ComicNotesApp>
           preparations: widget.preparations,
           appPreferences: _appPreferences,
           readerPreferences: _readerPreferences,
+          readingStatistics: widget.readingStatistics,
+          personalReviews: widget.personalReviews,
           readingProgressSync: widget.readingProgressSync,
           baiduImportUpload: widget.baiduImportUpload,
           nutstoreSync: widget.nutstoreSync,

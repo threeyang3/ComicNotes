@@ -3,12 +3,115 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:comicnotes/features/discovery/bangumi_account.dart';
+import 'package:comicnotes/features/reviews/bangumi_personal_review.dart';
+import 'package:comicnotes/features/reviews/personal_review.dart';
 import 'package:comicnotes/features/settings/account_settings_status.dart';
 import 'package:comicnotes/features/settings/settings_status.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'review snapshots preserve missing fields, explicit clears and exact account identity',
+    () async {
+      var data = <String, Object?>{
+        'subject_id': 101,
+        'rate': 8,
+        'comment': '自己的短评',
+      };
+      final api = await _serve((request) {
+        if (request.uri.path == '/v0/me') {
+          _reply(request, _profile(7, 'reader'));
+        } else {
+          expect(request.method, 'GET');
+          expect(request.uri.path, '/v0/users/reader/collections/101');
+          _reply(request, data);
+        }
+      });
+      final account = BangumiAccount(credentials: _Credentials(), apiBase: api);
+      addTearDown(account.dispose);
+      await account.signIn('test-token');
+      Future<ReviewSourceSnapshot?> snapshot() => loadBangumiPersonalReview(
+        account: account,
+        subjectId: 101,
+        isCurrent: () => true,
+      );
+      final first = (await snapshot())!;
+      expect(first.source.accountScope, '7');
+      expect(first.source.entityId, '101');
+      expect(first.rating, 8.0);
+      expect(first.comment, '自己的短评');
+      expect(first.sourceRevision, (await snapshot())!.sourceRevision);
+      data = {'subject_id': 101};
+      final absent = (await snapshot())!;
+      expect(absent.hasRating, isFalse);
+      expect(absent.hasComment, isFalse);
+      data = {'subject_id': 101, 'rate': 0, 'comment': ''};
+      final cleared = (await snapshot())!;
+      expect(cleared.hasRating, isTrue);
+      expect(cleared.rating, isNull);
+      expect(cleared.hasComment, isTrue);
+      expect(cleared.comment, '');
+      expect(cleared.sourceRevision, isNot(absent.sourceRevision));
+      data = {'subject_id': 101, 'rate': 11};
+      await expectLater(snapshot(), throwsA(isA<FormatException>()));
+      data = {'subject_id': 101, 'comment': <String>[]};
+      await expectLater(snapshot(), throwsA(isA<FormatException>()));
+    },
+  );
+
+  test(
+    'late personal reviews cannot cross account or changed subject associations',
+    () async {
+      final started = Completer<void>();
+      final finish = Completer<void>();
+      final api = await _serve((request) async {
+        if (request.uri.path == '/v0/me') {
+          final first =
+              request.headers.value(HttpHeaders.authorizationHeader) ==
+              'Bearer first';
+          _reply(request, _profile(first ? 1 : 2, first ? 'first' : 'second'));
+        } else if (request.uri.path.contains('/first/')) {
+          started.complete();
+          await finish.future;
+          _reply(request, {'subject_id': 101, 'rate': 9, 'comment': '旧账号'});
+        } else {
+          _reply(request, {'subject_id': 101, 'rate': 6, 'comment': '新账号'});
+        }
+      });
+      final account = BangumiAccount(credentials: _Credentials(), apiBase: api);
+      addTearDown(account.dispose);
+      await account.signIn('first');
+      final old = loadBangumiPersonalReview(
+        account: account,
+        subjectId: 101,
+        isCurrent: () => true,
+      );
+      final rejected = expectLater(old, throwsA(isA<FormatException>()));
+      await started.future;
+      await account.signIn('second');
+      finish.complete();
+      await rejected;
+      await expectLater(
+        loadBangumiPersonalReview(
+          account: account,
+          subjectId: 101,
+          isCurrent: () => false,
+        ),
+        throwsA(isA<FormatException>()),
+      );
+      await account.signOut();
+      await expectLater(
+        loadBangumiPersonalReview(
+          account: account,
+          subjectId: 101,
+          isCurrent: () => true,
+        ),
+        throwsA(isA<FormatException>()),
+      );
+    },
+  );
+
   test(
     'verified credentials restore, and personal collection stays in session',
     () async {
@@ -228,7 +331,7 @@ Map<String, Object> _profile(int id, String username) => {
   'nickname': '$username昵称',
 };
 
-void _reply(HttpRequest request, Map<String, Object> data) {
+void _reply(HttpRequest request, Map<String, Object?> data) {
   request.response.headers.contentType = ContentType.json;
   request.response.write(jsonEncode(data));
 }

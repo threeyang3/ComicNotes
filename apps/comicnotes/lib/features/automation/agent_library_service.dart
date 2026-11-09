@@ -17,6 +17,9 @@ import '../library/series_related_links_store.dart';
 import '../library/series_resource_overview.dart';
 import '../notes/note_source_link.dart';
 import '../offline/download_queue.dart';
+import '../reading_stats/reading_statistics_store.dart';
+import '../reviews/personal_review.dart';
+import '../reviews/personal_review_store.dart';
 import '../sources/remote_preparation_controller.dart';
 import 'agent_server.dart';
 
@@ -39,7 +42,11 @@ class AgentLibraryService {
     required this.syncConfigured,
     required this.openResource,
     this.lastSyncSnapshotAt,
-  }) {
+    PersonalReviewStore? personalReviews,
+    ReadingStatisticsStore? readingStatistics,
+  }) : personalReviews = personalReviews ?? PersonalReviewStore(database),
+       readingStatistics =
+           readingStatistics ?? ReadingStatisticsStore(database) {
     database.execute(
       'INSERT OR IGNORE INTO agent_library_identity VALUES (1, ?)',
       [generateUuidV4()],
@@ -61,6 +68,8 @@ class AgentLibraryService {
   final bool Function() syncConfigured;
   final DateTime? Function()? lastSyncSnapshotAt;
   final Future<void> Function(Uri) openResource;
+  final PersonalReviewStore personalReviews;
+  final ReadingStatisticsStore readingStatistics;
   late final String _libraryId;
   final _running = <String, CancellationController>{};
   String get _syncState => syncConfigured() ? 'pending' : 'notConfigured';
@@ -83,7 +92,7 @@ class AgentLibraryService {
   ) async => switch (tool) {
     'get_library_info' => {
       'apiVersion': 1,
-      'capabilityVersion': 2,
+      'capabilityVersion': 3,
       'libraryId': _libraryId,
       'connected': true,
       'syncConfigured': syncConfigured(),
@@ -92,6 +101,8 @@ class AgentLibraryService {
     'search_library' => _search(args),
     'get_series' => _getSeries(args),
     'list_annotations' => _listAnnotations(args),
+    'get_personal_review' => _getPersonalReview(args),
+    'get_reading_statistics' => _getReadingStatistics(args),
     'open_resource' => await _open(args),
     'preview_imports' => await _previewImports(args),
     'commit_imports' => _commitImports(args),
@@ -209,16 +220,9 @@ class AgentLibraryService {
 
   _Json _listAnnotations(_Json args) {
     final documentId = DocumentId(_requiredText(args, 'documentId', max: 256));
-    final libraryId = _text(args, 'libraryId', max: 256);
     final limit = _integer(args, 'limit', min: 1, max: 100) ?? 30;
     final offset = _integer(args, 'offset', min: 0, max: 1000000) ?? 0;
-    if (libraryId != null && libraryId != _libraryId) {
-      throw const AgentToolException(
-        'library_mismatch',
-        'The current Manjian library differs from the requested library.',
-        statusCode: 409,
-      );
-    }
+    _checkLibrary(args);
     if (catalog.browseDocument(documentId) == null) throw _missing('document');
     final notes = annotations.query(
       AnnotationQuery(
@@ -232,6 +236,57 @@ class AgentLibraryService {
       'documentId': documentId.value,
       'items': notes.take(limit).map(_describeAnnotation).toList(),
       'nextOffset': notes.length > limit ? offset + limit : null,
+    };
+  }
+
+  void _checkLibrary(_Json args) {
+    final libraryId = _text(args, 'libraryId', max: 256);
+    if (libraryId != null && libraryId != _libraryId) {
+      throw const AgentToolException(
+        'library_mismatch',
+        'The current Manjian library differs from the requested library.',
+        statusCode: 409,
+      );
+    }
+  }
+
+  _Json _getPersonalReview(_Json args) {
+    _checkLibrary(args);
+    final kind = switch (_requiredText(args, 'targetType', max: 32)) {
+      'publication' => ReviewTargetKind.publication,
+      'series' => ReviewTargetKind.series,
+      _ => throw _invalid('targetType must be publication or series.'),
+    };
+    final id = _requiredText(args, 'targetId', max: 256);
+    final ReviewTarget target;
+    try {
+      target = ReviewTarget(kind: kind, id: id);
+    } on FormatException {
+      throw _invalid('targetId must be a valid identifier.');
+    }
+    // Personal data outlives removed library files. A missing review is null;
+    // an explicit clear remains a versioned tombstone in this full envelope.
+    return personalReviews.exportReview(target, libraryId: _libraryId);
+  }
+
+  _Json _getReadingStatistics(_Json args) {
+    _checkLibrary(args);
+    final seriesId = _text(args, 'seriesId', max: 256);
+    final now = DateTime.now();
+    final summary = readingStatistics.summary(now: now, seriesId: seriesId);
+    return {
+      'libraryId': _libraryId,
+      'seriesId': seriesId,
+      'asOf': now.toUtc().toIso8601String(),
+      'localDay': readingLocalDay(now),
+      'utcOffsetMinutes': now.timeZoneOffset.inMinutes,
+      'weekStartsOn': 'monday',
+      'unit': 'milliseconds',
+      'today': summary.today,
+      'week': summary.week,
+      'month': summary.month,
+      'year': summary.year,
+      'total': summary.total,
     };
   }
 

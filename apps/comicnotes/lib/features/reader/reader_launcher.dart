@@ -24,6 +24,8 @@ import 'reader_volume_preparation.dart';
 import '../notes/note_previews.dart' show notePageIndex;
 import '../library/document_edition_editor.dart' show fileEdition;
 import '../library/library_file_locations.dart';
+import '../reading_stats/reading_activity_scope.dart';
+import '../reading_stats/reading_statistics_store.dart';
 
 class ReaderLauncher {
   const ReaderLauncher({
@@ -34,9 +36,11 @@ class ReaderLauncher {
     this.openMobiByPage,
     this.preferences,
     this.attachments,
+    this.readingStatistics,
   });
   final ReaderPreferencesStore? preferences;
   final NoteAttachments? attachments;
+  final ReadingStatisticsStore? readingStatistics;
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final Future<ComicDocument> Function(DocumentId) openDocument;
@@ -62,6 +66,7 @@ class ReaderLauncher {
     Future<bool?> Function(BuildContext, LibraryEntry, Object)? onOpenFailure,
     ValueChanged<Future<bool> Function()>? onSourceCloseAvailable,
     VoidCallback? onSourceLocationChanged,
+    VoidCallback? onReturnHome,
   }) async {
     assert(!fromStart || (targetAnnotation == null && targetPageId == null));
     assert(
@@ -440,6 +445,13 @@ class ReaderLauncher {
                     )
                   : null,
               loadingLabel: loadingLabel,
+              onReturnHome: onReturnHome == null
+                  ? null
+                  : () {
+                      if (!onReader(readerContext)) return;
+                      navigator.pop();
+                      onReturnHome();
+                    },
               onSourceLocationChanged: onSourceLocationChanged,
               onCancel: pending == null || pending!.token.isCancelled
                   ? null
@@ -866,7 +878,7 @@ class ReaderLauncher {
     throw const ReaderSourceUnavailable('摘录对应的稳定页面已不可用，未跳到其他页。请检查原文件版本。');
   }
 
-  ComicReaderScreen _readerScreen(
+  Widget _readerScreen(
     BuildContext context,
     _ReaderVolume volume, {
     required ReaderFullscreenSession fullscreenSession,
@@ -881,6 +893,7 @@ class ReaderLauncher {
     String? loadingLabel,
     VoidCallback? onCancel,
     VoidCallback? onSourceLocationChanged,
+    VoidCallback? onReturnHome,
   }) {
     final entry = volume.entry;
     final opened = volume.document;
@@ -921,7 +934,7 @@ class ReaderLauncher {
       volume.completedReading = finished;
     }
 
-    return ComicReaderScreen(
+    Widget buildScreen(ReadingActivityTracker? activity) => ComicReaderScreen(
       key: ValueKey(entry.document.id),
       document: opened,
       fullscreenSession: fullscreenSession,
@@ -958,6 +971,8 @@ class ReaderLauncher {
       nextVolumeWarning: nextWarning,
       onChooseVolume: onChoose,
       showVolumeEnd: true,
+      onReturnHome: onReturnHome,
+      onReadingPausedChanged: activity?.setReaderPaused,
       volumeLoadingLabel: loadingLabel,
       onCancelVolume: onCancel,
       title: preview != null && CNCompactWindowToolbar.available
@@ -971,6 +986,7 @@ class ReaderLauncher {
       initialPage: volume.page,
       openPageClock: volume.quarkClock,
       onPageFrameReady: (sample) {
+        activity?.markFrameReady();
         if (!volume.rememberedAsLastRead &&
             context.mounted &&
             ModalRoute.of(context)?.isActive == true) {
@@ -1007,6 +1023,7 @@ class ReaderLauncher {
           ? (page) {
               onSourceLocationChanged?.call();
               volume.recordProgress = true;
+              activity?.setReadingEnabled(true);
               saveProgress(page);
             }
           : null,
@@ -1046,6 +1063,22 @@ class ReaderLauncher {
       onProgressChanged: preview == null
           ? (page, completed) => saveProgress(page, completed: completed)
           : null,
+    );
+    final statistics = readingStatistics;
+    if (statistics == null) return buildScreen(null);
+    return ReadingActivityScope(
+      key: ValueKey('reading-activity-${entry.document.id.value}'),
+      store: statistics,
+      target: ReadingActivityTarget(
+        documentId: entry.document.id.value,
+        publicationId: entry.publication.id.value,
+        seriesId: entry.series.id.value,
+        documentTitle: entry.publication.title,
+        seriesTitle: entry.series.title,
+      ),
+      readingEnabled: volume.recordProgress,
+      loading: loadingLabel != null,
+      builder: (_, activity) => buildScreen(activity),
     );
   }
 

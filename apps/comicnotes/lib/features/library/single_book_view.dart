@@ -26,6 +26,7 @@ class SingleBookView extends StatelessWidget {
     this.loadMetadata,
     this.loadFilePaths,
     this.onRenameVolume,
+    this.onReview,
     required this.listView,
     required this.coverWidth,
     this.visibleColumns,
@@ -56,6 +57,7 @@ class SingleBookView extends StatelessWidget {
   final Future<ComicInfo?> Function(DocumentId)? loadMetadata;
   final Future<List<BookFilePath>> Function(LibraryEntry)? loadFilePaths;
   final ValueChanged<LibraryEntry>? onRenameVolume;
+  final ValueChanged<LibraryEntry>? onReview;
   final List<LibraryEntry> entries;
   final bool listView;
   final double coverWidth;
@@ -344,6 +346,12 @@ class SingleBookView extends StatelessWidget {
         icon: CupertinoIcons.info_circle,
         label: '文件详情…',
       ),
+    if (onReview != null)
+      libraryContextMenuItem(
+        value: 'personalReview',
+        icon: CupertinoIcons.star,
+        label: '单本评价…',
+      ),
     if (onRenameVolume != null)
       libraryContextMenuItem(
         value: 'renameVolume',
@@ -406,6 +414,7 @@ class SingleBookView extends StatelessWidget {
     if (value == 'wantToRead') onToggleWantToRead?.call(entry);
     if (value == 'shelves') onShelves(entry);
     if (value == 'details') onDetails(entry);
+    if (value == 'personalReview') onReview?.call(entry);
     if (value == 'renameVolume') onRenameVolume?.call(entry);
     if (value == 'cropCover') onCropCover?.call(entry);
     if (value == 'resetCover') onResetCover?.call(entry);

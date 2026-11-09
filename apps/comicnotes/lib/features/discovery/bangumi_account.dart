@@ -24,10 +24,13 @@ class BangumiCollection {
       }),
       volumes = _count(data['vol_status']),
       chapters = _count(data['ep_status']),
+      hasRating = data.containsKey('rate'),
       rating = switch (data['rate']) {
         final int rate when rate >= 1 && rate <= 10 => rate,
         _ => null,
       },
+      hasComment = data.containsKey('comment'),
+      comment = data['comment'] is String ? data['comment'] as String : null,
       statusLabel = switch (data['type']) {
         1 => '想读',
         2 => '已读',
@@ -40,6 +43,8 @@ class BangumiCollection {
   final List<String> tags;
   final int? volumes, chapters;
   final int? rating;
+  final bool hasRating, hasComment;
+  final String? comment;
   final String? statusLabel;
 
   static int? _count(Object? value) =>
@@ -258,7 +263,12 @@ class BangumiAccount extends ChangeNotifier {
       if (_session != session) return null;
       if (data != null &&
           (data['subject_id'] != subjectId ||
-              (data['tags'] != null && data['tags'] is! List))) {
+              (data['tags'] != null && data['tags'] is! List) ||
+              (data['comment'] != null && data['comment'] is! String) ||
+              (data['rate'] != null &&
+                  (data['rate'] is! int ||
+                      (data['rate'] as int) < 0 ||
+                      (data['rate'] as int) > 10)))) {
         throw _invalidResponse;
       }
       final previousRating = session.collections[subjectId]?.rating;

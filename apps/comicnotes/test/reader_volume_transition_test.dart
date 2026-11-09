@@ -4,8 +4,10 @@ import 'dart:io';
 import 'package:comicnotes/features/notes/note_editor.dart';
 import 'package:comicnotes/features/reader/reader_launcher.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
+import 'package:comicnotes/features/reading_stats/reading_statistics_store.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -14,8 +16,99 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  testWidgets(
+    'actual reading time excludes lookup, splits volumes and flushes on return home',
+    (tester) async {
+      final database = sqlite3.openInMemory();
+      migrateComicNotesDatabase(database);
+      addTearDown(database.dispose);
+      final statistics = ReadingStatisticsStore(database);
+      addTearDown(statistics.dispose);
+      final preferences = ReaderPreferencesStore();
+      final first = _VolumeDocument('timed-first', 1);
+      final second = _VolumeDocument('timed-second', 2);
+      final fixture = _Fixture([first, second]);
+      var returns = 0;
+      await fixture.mount(
+        tester,
+        lookupOnly: true,
+        preferences: preferences,
+        readingStatistics: statistics,
+        onReturnHome: () => returns++,
+      );
+      await _pumpUntil(
+        tester,
+        () => preferences.lastReadDocumentId == first.id.value,
+        'lookup first frame',
+      );
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.tap(find.byTooltip('阅读布局'));
+      await tester.pumpAndSettle();
+      expect(statistics.totalMilliseconds(), 0);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('继续阅读'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await _nextVolume(tester);
+      await _waitForDocument(tester, second);
+      await _pumpUntil(
+        tester,
+        () => preferences.lastReadDocumentId == second.id.value,
+        'next volume first frame',
+      );
+      await tester.pumpAndSettle();
+      final firstRows = database.select(
+        'SELECT elapsed_milliseconds FROM reading_time_sessions WHERE document_id=?',
+        [first.id.value],
+      );
+      expect(firstRows, hasLength(1));
+      expect(firstRows.single['elapsed_milliseconds'], greaterThan(0));
+      await tester.sendKeyEvent(LogicalKeyboardKey.end);
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.tap(find.text('返回主页'));
+      await tester.pumpAndSettle();
+      expect(returns, 1);
+      expect(find.text('Open reader'), findsOneWidget);
+      final rows = database.select(
+        'SELECT session_id,document_id,series_id,elapsed_milliseconds FROM reading_time_sessions ORDER BY document_id',
+      );
+      expect(rows.map((row) => row['document_id']), [
+        first.id.value,
+        second.id.value,
+      ]);
+      expect(rows.map((row) => row['session_id']).toSet(), hasLength(2));
+      expect(
+        rows.every(
+          (row) =>
+              row['series_id'] == 'series' &&
+              (row['elapsed_milliseconds'] as int) > 0,
+        ),
+        isTrue,
+      );
+      expect(
+        statistics.totalMilliseconds(seriesId: 'series'),
+        rows.fold<int>(
+          0,
+          (sum, row) => sum + (row['elapsed_milliseconds'] as int),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets(
     'page rotations stay isolated across volume switches and reopening',
     (tester) async {
@@ -632,7 +725,7 @@ void main() {
     );
     expect(find.textContaining('下个已入库卷册：第 4 卷'), findsOneWidget);
     expect(find.textContaining('未登记第 3 卷'), findsOneWidget);
-    await tester.tap(find.textContaining('下个已入库卷册：第 4 卷'));
+    await tester.tap(find.text('继续阅读下一本'));
     await tester.pumpAndSettle();
     expect(find.text('选择下一卷版本'), findsOneWidget);
     expect(opened, isEmpty);
@@ -850,6 +943,8 @@ class _Fixture {
     bool lookupOnly = false,
     Size size = const Size(1400, 1000),
     ReaderPreferencesStore? preferences,
+    ReadingStatisticsStore? readingStatistics,
+    VoidCallback? onReturnHome,
     Future<ComicDocument> Function(DocumentId, CancellationToken)?
     openVolumeDocument,
   }) async {
@@ -863,6 +958,7 @@ class _Fixture {
       openDocument: (id) async => document(id),
       openVolumeDocument: openVolumeDocument,
       preferences: preferences,
+      readingStatistics: readingStatistics,
     );
     await tester.pumpWidget(
       MaterialApp(
@@ -873,6 +969,7 @@ class _Fixture {
                 context,
                 documents.first.id,
                 lookupOnly: lookupOnly,
+                onReturnHome: onReturnHome,
               ),
               child: const Text('Open reader'),
             ),

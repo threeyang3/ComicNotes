@@ -1,6 +1,6 @@
 import 'package:sqlite3/sqlite3.dart';
 
-const comicNotesSchemaVersion = 28;
+const comicNotesSchemaVersion = 29;
 
 void migrateComicNotesDatabase(Database database) {
   final current =
@@ -413,6 +413,43 @@ void migrateComicNotesDatabase(Database database) {
           ''');
           }
           version = 28;
+        case 28:
+          // Personal reading history survives removal of its source file. The
+          // IDs are retained for explicit interoperability, never title joins.
+          database.execute('''
+            CREATE TABLE IF NOT EXISTS reading_time_sessions (
+              session_id TEXT NOT NULL, local_day TEXT NOT NULL,
+              document_id TEXT NOT NULL, publication_id TEXT NOT NULL,
+              series_id TEXT NOT NULL, document_title TEXT NOT NULL,
+              series_title TEXT NOT NULL, started_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              elapsed_milliseconds INTEGER NOT NULL CHECK(elapsed_milliseconds >= 0),
+              PRIMARY KEY(session_id,local_day)
+            );
+            CREATE INDEX IF NOT EXISTS reading_time_day ON reading_time_sessions(local_day);
+            CREATE INDEX IF NOT EXISTS reading_time_series_day ON reading_time_sessions(series_id,local_day);
+            CREATE TABLE IF NOT EXISTS personal_reviews (
+              target_type TEXT NOT NULL, target_id TEXT NOT NULL,
+              revision INTEGER NOT NULL, data TEXT NOT NULL,
+              updated_at TEXT NOT NULL, deleted_at TEXT,
+              PRIMARY KEY(target_type,target_id)
+            );
+            CREATE TABLE IF NOT EXISTS personal_review_links (
+              target_type TEXT NOT NULL, target_id TEXT NOT NULL,
+              provider TEXT NOT NULL, account_scope TEXT NOT NULL,
+              external_type TEXT NOT NULL, external_id TEXT NOT NULL,
+              created_at TEXT NOT NULL,
+              PRIMARY KEY(target_type,target_id,provider,account_scope),
+              UNIQUE(provider,account_scope,external_type,external_id)
+            );
+            CREATE TABLE IF NOT EXISTS personal_review_sources (
+              provider TEXT NOT NULL, account_scope TEXT NOT NULL,
+              external_type TEXT NOT NULL, external_id TEXT NOT NULL,
+              data TEXT NOT NULL, observed_at TEXT NOT NULL,
+              PRIMARY KEY(provider,account_scope,external_type,external_id)
+            );
+          ''');
+          version = 29;
         default:
           throw StateError('No migration registered for schema $version');
       }
