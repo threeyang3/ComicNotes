@@ -374,6 +374,7 @@ extension _AgentLibraryChanges on AgentLibraryService {
               max: 12000,
             ),
             coverUri: old.coverUri,
+            publicationStatus: old.publicationStatus,
             createdAt: old.createdAt,
           ),
           lockFields: {

@@ -16,6 +16,7 @@ abstract interface class LibraryCatalog {
   DocumentId allocateDocumentId();
   void add(LibraryEntry entry);
   void saveSeries(Series series);
+  void savePublicationCover(PublicationId id, Uri? coverUri);
   void saveDocumentEdition(
     DocumentId id,
     String? edition, {
@@ -494,6 +495,38 @@ class MemoryLibraryCatalog
           readOverride: e.readOverride,
           replica: e.replica,
         );
+    }
+  }
+
+  @override
+  void savePublicationCover(PublicationId id, Uri? coverUri) {
+    for (var i = 0; i < _entries.length; i++) {
+      final entry = _entries[i];
+      final publication = entry.publication;
+      if (publication.id != id) continue;
+      _entries[i] = LibraryEntry(
+        series: entry.series,
+        publication: Publication(
+          id: publication.id,
+          seriesId: publication.seriesId,
+          title: publication.title,
+          type: publication.type,
+          number: publication.number,
+          sortOrder: publication.sortOrder,
+          releaseDate: publication.releaseDate,
+          coverUri: coverUri,
+        ),
+        document: entry.document,
+        documentPages: entry.documentPages,
+        replica: entry.replica,
+        progress: entry.progress,
+        readOverride: entry.readOverride,
+        edition: entry.edition,
+        editionIsManual: entry.editionIsManual,
+        originLocations: entry.originLocations,
+        isSyncedOnly: entry.isSyncedOnly,
+        baiduUpload: entry.baiduUpload,
+      );
     }
   }
 

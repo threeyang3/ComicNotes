@@ -399,7 +399,7 @@ class SeriesPublicationReferenceDetails extends StatelessWidget {
               when latest > 0)
             Text('条目最高卷号记录：$latest'),
           if (data['releaseDate'] case final String date when date.isNotEmpty)
-            Text('系列条目日期：$date'),
+            Text('条目日期：$date'),
           if (time != null)
             Text(
               '记录于 ${time.toIso8601String().substring(0, 16).replaceFirst('T', ' ')}',

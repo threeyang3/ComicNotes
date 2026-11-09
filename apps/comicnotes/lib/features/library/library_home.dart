@@ -503,7 +503,9 @@ class _HomePoster extends StatelessWidget {
                   document: entry.document,
                   title: summary.series.title,
                   cache: covers,
-                  seriesCover: reading ? null : summary.series.coverUri,
+                  seriesCover: reading
+                      ? entry.publication.coverUri
+                      : seriesArtworkUri(summary),
                 ),
               ),
             ),

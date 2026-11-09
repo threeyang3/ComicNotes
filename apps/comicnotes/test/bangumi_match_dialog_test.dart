@@ -5,7 +5,48 @@ import 'package:comicnotes/features/discovery/series_metadata.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fixtures/bangumi_subjects.dart';
+
 void main() {
+  testWidgets('a standalone manga can be selected without a series label', (
+    tester,
+  ) async {
+    SeriesMetadata? applied;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                applied = await showBangumiMatchDialog(
+                  context,
+                  title: '再见绘梨',
+                  search: (_) async => [
+                    SeriesMetadata.parse(bangumiGoodbyeEri),
+                  ],
+                );
+              },
+              child: const Text('打开匹配'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开匹配'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OutlinedButton, '搜索'));
+    await tester.pumpAndSettle();
+    expect(find.text('漫画单行本'), findsOneWidget);
+    expect(find.text('漫画系列'), findsNothing);
+    expect(find.text('连载已完结'), findsNothing);
+    await tester.tap(find.byType(BangumiCandidateRow));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, '匹配此作品'));
+    await tester.pumpAndSettle();
+    expect(applied?.id, 377599);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('changing a search cannot apply a stale Bangumi candidate', (
     tester,
   ) async {
@@ -71,7 +112,7 @@ void main() {
     await tester.enterText(search, '无结果');
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
-    expect(find.text('未找到漫画系列'), findsOneWidget);
+    expect(find.text('未找到漫画条目'), findsOneWidget);
     expect(find.text('无结果'), findsOneWidget);
 
     await tester.enterText(search, '修正后的标题');

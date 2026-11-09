@@ -1,4 +1,5 @@
 import 'series_cover.dart';
+import 'publication_status.dart';
 import 'package:flutter/services.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -15,17 +16,29 @@ Future<bool> editSeries(
       .firstWhere((summary) => summary.series.id == series.id)
       .publications;
   if (onlineCover?.scheme != 'file') onlineCover = null;
-  onlineCover ??= series.coverUri?.scheme == 'file' ? series.coverUri : null;
+  final customCover =
+      series.coverUri?.scheme == 'file' && series.coverUri != onlineCover
+      ? series.coverUri
+      : null;
   final currentCover = seriesCoverDocumentId(series.coverUri);
   var selectedCover = entries.any((e) => e.document.id.value == currentCover)
       ? currentCover!
+      : customCover != null
+      ? 'custom'
       : series.coverUri?.scheme == 'file'
       ? 'online'
       : '';
+  var publicationStatus = series.publicationStatus;
+  PublicationStatus editedStatus() =>
+      publicationStatus == series.publicationStatus
+      ? catalog.findSeries(series.id)?.publicationStatus ?? publicationStatus
+      : publicationStatus;
   Uri? coverUri() => selectedCover.isEmpty
       ? null
       : selectedCover == 'online'
       ? onlineCover
+      : selectedCover == 'custom'
+      ? customCover
       : seriesCoverUri(selectedCover);
   String? editedDescription(String? input) {
     final text = input?.trim() ?? '';
@@ -47,6 +60,15 @@ Future<bool> editSeries(
         },
         {'id': 'author', 'label': '作者', 'value': series.author ?? ''},
         {
+          'id': 'publicationStatus',
+          'label': '连载状态',
+          'value': publicationStatus.name,
+          'options': [
+            for (final status in PublicationStatus.values)
+              {'value': status.name, 'label': status.label},
+          ],
+        },
+        {
           'id': 'description',
           'label': '简介',
           'value': series.description ?? '',
@@ -59,6 +81,7 @@ Future<bool> editSeries(
           'options': [
             {'value': '', 'label': '自动（按卷册顺序）'},
             if (onlineCover != null) {'value': 'online', 'label': '当前在线资料封面'},
+            if (customCover != null) {'value': 'custom', 'label': '当前自定义封面'},
             for (final entry in entries)
               {
                 'value': entry.document.id.value,
@@ -70,6 +93,9 @@ Future<bool> editSeries(
     );
     if (values == null || !context.mounted) return false;
     selectedCover = values['cover'] as String? ?? selectedCover;
+    publicationStatus = PublicationStatus.fromName(
+      values['publicationStatus'] ?? publicationStatus.name,
+    );
     catalog.saveSeries(
       Series(
         id: series.id,
@@ -79,6 +105,7 @@ Future<bool> editSeries(
         sortTitle: series.sortTitle,
         originalTitle: series.originalTitle,
         coverUri: coverUri(),
+        publicationStatus: editedStatus(),
         createdAt: series.createdAt,
       ),
     );
@@ -94,54 +121,77 @@ Future<bool> editSeries(
       title: const Text('编辑系列'),
       content: SizedBox(
         width: 420,
-        child: Form(
-          key: form,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: name,
-                autofocus: true,
-                decoration: const InputDecoration(labelText: '系列名称'),
-                validator: (v) =>
-                    v == null || v.trim().isEmpty ? '请输入系列名称' : null,
-              ),
-              const SizedBox(height: 14),
-              DropdownButtonFormField<String>(
-                initialValue: selectedCover,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: '系列封面'),
-                items: [
-                  const DropdownMenuItem(value: '', child: Text('自动（按卷册顺序）')),
-                  if (onlineCover != null)
-                    const DropdownMenuItem(
-                      value: 'online',
-                      child: Text('当前在线资料封面'),
-                    ),
-                  for (final entry in entries)
-                    DropdownMenuItem(
-                      value: entry.document.id.value,
-                      child: Text(
-                        entry.publication.title,
-                        overflow: TextOverflow.ellipsis,
+        child: SingleChildScrollView(
+          child: Form(
+            key: form,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: name,
+                  autofocus: true,
+                  decoration: const InputDecoration(labelText: '系列名称'),
+                  validator: (v) =>
+                      v == null || v.trim().isEmpty ? '请输入系列名称' : null,
+                ),
+                const SizedBox(height: 14),
+                DropdownButtonFormField<String>(
+                  initialValue: selectedCover,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: '系列封面'),
+                  items: [
+                    const DropdownMenuItem(value: '', child: Text('自动（按卷册顺序）')),
+                    if (onlineCover != null)
+                      const DropdownMenuItem(
+                        value: 'online',
+                        child: Text('当前在线资料封面'),
                       ),
-                    ),
-                ],
-                onChanged: (value) => selectedCover = value ?? '',
-              ),
-              const SizedBox(height: 14),
-              TextFormField(
-                controller: author,
-                decoration: const InputDecoration(labelText: '作者（可选）'),
-              ),
-              const SizedBox(height: 14),
-              TextFormField(
-                controller: description,
-                minLines: 3,
-                maxLines: 5,
-                decoration: const InputDecoration(labelText: '简介（可选）'),
-              ),
-            ],
+                    if (customCover != null)
+                      const DropdownMenuItem(
+                        value: 'custom',
+                        child: Text('当前自定义封面'),
+                      ),
+                    for (final entry in entries)
+                      DropdownMenuItem(
+                        value: entry.document.id.value,
+                        child: Text(
+                          entry.publication.title,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (value) => selectedCover = value ?? '',
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: author,
+                  decoration: const InputDecoration(labelText: '作者（可选）'),
+                ),
+                const SizedBox(height: 14),
+                DropdownButtonFormField<PublicationStatus>(
+                  key: const ValueKey('series-publication-status'),
+                  initialValue: publicationStatus,
+                  decoration: const InputDecoration(labelText: '连载状态'),
+                  items: [
+                    for (final status in PublicationStatus.values)
+                      DropdownMenuItem(
+                        value: status,
+                        child: Text(status.label),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) publicationStatus = value;
+                  },
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: description,
+                  minLines: 3,
+                  maxLines: 5,
+                  decoration: const InputDecoration(labelText: '简介（可选）'),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -162,6 +212,7 @@ Future<bool> editSeries(
                 sortTitle: series.sortTitle,
                 originalTitle: series.originalTitle,
                 coverUri: coverUri(),
+                publicationStatus: editedStatus(),
                 createdAt: series.createdAt,
               ),
             );

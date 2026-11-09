@@ -292,6 +292,9 @@ class SqliteLibraryCatalog
           author: row['author'] as String?,
           coverUri: forSync ? null : _uriOrNull(row['cover_uri'] as String?),
           description: row['description'] as String?,
+          publicationStatus: PublicationStatus.fromName(
+            row['publication_status'],
+          ),
           createdAt: DateTime.parse(row['created_at'] as String),
           updatedAt: DateTime.parse(row['updated_at'] as String),
         ),
@@ -906,6 +909,7 @@ class SqliteLibraryCatalog
     author: row['author'] as String?,
     coverUri: _uriOrNull(row['cover_uri'] as String?),
     description: row['description'] as String?,
+    publicationStatus: PublicationStatus.fromName(row['publication_status']),
     createdAt: DateTime.parse(row['created_at'] as String),
     updatedAt: DateTime.parse(row['updated_at'] as String),
   );
@@ -966,6 +970,7 @@ class SqliteLibraryCatalog
         'author': series.author,
         'description': series.description,
         'cover_uri': series.coverUri?.toString(),
+        'publication_status': series.publicationStatus.name,
       };
       final changed = values.keys.where(
         (field) => lockFields.contains(field) || prior[field] != values[field],
@@ -977,13 +982,23 @@ class SqliteLibraryCatalog
         );
       }
       _database.execute(
-        'UPDATE series SET title=?, sort_title=?, original_title=?, author=?, description=?, cover_uri=?, updated_at=? WHERE id=?',
+        'UPDATE series SET title=?, sort_title=?, original_title=?, author=?, description=?, cover_uri=?, publication_status=?, updated_at=? WHERE id=?',
         [
           ...values.values,
           series.updatedAt.toUtc().toIso8601String(),
           series.id.value,
         ],
       );
+    });
+  }
+
+  @override
+  void savePublicationCover(PublicationId id, Uri? coverUri) {
+    commitOrganizationChanges(() {
+      _database.execute('UPDATE publications SET cover_uri=? WHERE id=?', [
+        coverUri?.toString(),
+        id.value,
+      ]);
     });
   }
 
@@ -999,7 +1014,7 @@ class SqliteLibraryCatalog
         throw StateError('Publication missing');
       }
       _database.execute(
-        'INSERT OR IGNORE INTO series (id,title,sort_title,original_title,author,description,cover_uri,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
+        'INSERT OR IGNORE INTO series (id,title,sort_title,original_title,author,description,cover_uri,publication_status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
         [
           target.id.value,
           target.title.trim(),
@@ -1008,6 +1023,7 @@ class SqliteLibraryCatalog
           target.author,
           target.description,
           target.coverUri?.toString(),
+          target.publicationStatus.name,
           target.createdAt.toUtc().toIso8601String(),
           target.updatedAt.toUtc().toIso8601String(),
         ],
@@ -2284,8 +2300,8 @@ class SqliteLibraryCatalog
         : _mirrorId('series', [series.id.value, created]);
     _database.execute(
       '''INSERT OR IGNORE INTO series
-      (id, title, sort_title, original_title, author, description, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
+      (id, title, sort_title, original_title, author, description, publication_status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
       [
         seriesId,
         series.title,
@@ -2293,6 +2309,7 @@ class SqliteLibraryCatalog
         series.originalTitle,
         series.author,
         series.description,
+        series.publicationStatus.name,
         created,
         series.updatedAt.toUtc().toIso8601String(),
       ],
@@ -2531,10 +2548,11 @@ class SqliteLibraryCatalog
     if (!existingSeries)
       _database.execute(
         '''INSERT INTO series
-        (id, title, original_title, author, cover_uri, description, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        (id, title, original_title, author, cover_uri, description, publication_status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET title=excluded.title, author=excluded.author,
-          cover_uri=excluded.cover_uri, description=excluded.description, updated_at=excluded.updated_at''',
+          cover_uri=excluded.cover_uri, description=excluded.description,
+          publication_status=excluded.publication_status, updated_at=excluded.updated_at''',
         [
           entry.series.id.value,
           entry.series.title,
@@ -2542,6 +2560,7 @@ class SqliteLibraryCatalog
           entry.series.author,
           entry.series.coverUri?.toString(),
           entry.series.description,
+          entry.series.publicationStatus.name,
           entry.series.createdAt.toUtc().toIso8601String(),
           entry.series.updatedAt.toUtc().toIso8601String(),
         ],

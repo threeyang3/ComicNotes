@@ -449,7 +449,7 @@ class ComicDiscovery extends ChangeNotifier {
   }
 
   String _initialMatchKey(String seriesId, String title) =>
-      'first-import-metadata:$seriesId:$title';
+      'first-import-metadata:v2:$seriesId:$title';
 
   List<SeriesMetadata>? initialMatchCandidates(String seriesId, String title) {
     final cached = store.cached(_initialMatchKey(seriesId, title));

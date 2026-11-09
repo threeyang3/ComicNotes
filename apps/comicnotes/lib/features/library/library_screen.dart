@@ -1,5 +1,8 @@
 import 'shelf_management.dart';
 import 'shelf_filter.dart';
+import 'publication_status.dart';
+import '../covers/cover_crop.dart';
+import '../covers/cover_crop_dialog.dart';
 import 'single_book_view.dart';
 import 'library_card_hover.dart';
 import 'library_context_menu.dart';
@@ -297,6 +300,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   String _filter = '主页';
   SettingsCategory _initialSettingsCategory = SettingsCategory.general;
   LibraryReadingFilter _readingFilter = LibraryReadingFilter.all;
+  LibraryPublicationFilter _publicationFilter = LibraryPublicationFilter.all;
   final _notesKey = GlobalKey<NotesGalleryState>();
   bool _opening = false;
   bool _listView = false;
@@ -504,6 +508,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _selectSection(
     String value, {
     LibraryReadingFilter reading = LibraryReadingFilter.all,
+    LibraryPublicationFilter publication = LibraryPublicationFilter.all,
     _LibrarySort? sort,
     bool preferNativeSettings = true,
   }) async {
@@ -523,6 +528,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     setState(() {
       _filter = value;
       _readingFilter = reading;
+      _publicationFilter = publication;
       _batchSelection = null;
       if (sort != null) {
         _sort = sort;
@@ -617,6 +623,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       imported: storage.imported,
       wantToRead: _catalog.wantToReadSeriesIds,
       reading: _readingFilter,
+      publication: _publicationFilter,
     );
     entries.sort((a, b) {
       int order;
@@ -893,6 +900,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           else ...[
                             _LibraryHeader(
                               readingFilter: _readingFilter,
+                              publicationFilter: _publicationFilter,
+                              onPublicationFilter: (value) =>
+                                  setState(() => _publicationFilter = value),
                               onReadingFilter: (value) =>
                                   setState(() => _readingFilter = value),
                               onAllTags: _filter.startsWith('tag:')
@@ -963,6 +973,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                           : null,
                                       wantToRead: _filter == '欲读清单',
                                       readingFilter: _readingFilter,
+                                      publicationFilter: _publicationFilter,
                                       onAll: () => _selectSection('全部'),
                                       filtered: _filter != '全部',
                                       onAdd: _addPublication,
@@ -970,6 +981,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                     )
                                   : _singleBooks
                                   ? SingleBookView(
+                                      onCropCover: _canCropCovers
+                                          ? (entry) => _cropCover(entry)
+                                          : null,
+                                      onResetCover: _resetBookCover,
                                       batchSelection: batchSelection,
                                       onToggleBatchItem: _toggleBatchItem,
                                       openMetadataDocument: widget.openDocument,
@@ -1355,6 +1370,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       downloaded: storage.downloaded,
       imported: storage.imported,
       reading: _readingFilter,
+      publication: _publicationFilter,
     );
     return entries.isEmpty
         ? SeriesSummary(
@@ -1450,6 +1466,65 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _showMessage('未能加入上传队列，请检查当前文件与上传目录。');
   }
 
+  bool get _canCropCovers =>
+      _covers != null && widget.documentsDirectory != null;
+
+  void _saveSeriesCover(SeriesId id, Uri? coverUri) {
+    final current = _catalog.findSeries(id);
+    if (current == null) return;
+    _catalog.saveSeries(
+      Series(
+        id: current.id,
+        title: current.title,
+        sortTitle: current.sortTitle,
+        originalTitle: current.originalTitle,
+        author: current.author,
+        description: current.description,
+        publicationStatus: current.publicationStatus,
+        coverUri: coverUri,
+        createdAt: current.createdAt,
+      ),
+    );
+    _refreshStorage();
+  }
+
+  void _resetBookCover(LibraryEntry entry) {
+    _catalog.savePublicationCover(entry.publication.id, null);
+    _refreshStorage();
+  }
+
+  Future<void> _cropCover(LibraryEntry entry, {SeriesSummary? series}) async {
+    final covers = _covers;
+    final documentsDirectory = widget.documentsDirectory;
+    if (covers == null || documentsDirectory == null) return;
+    final currentCover = series == null
+        ? entry.publication.coverUri
+        : seriesArtworkUri(series);
+    final result = await showCoverCropDialog(
+      context,
+      title:
+          series?.series.title ?? volumeDisplayName(entry, includeSeries: true),
+      applicationSupport: Directory(p.dirname(documentsDirectory)),
+      loadOriginal: () => readCoverCropSource(
+        covers,
+        entry.document.id,
+        coverUri: currentCover,
+      ),
+      loadComicOriginal: currentCover?.scheme == 'file'
+          ? () => readCoverCropSource(covers, entry.document.id)
+          : null,
+    );
+    if (!mounted || result == null) return;
+    if (series != null) {
+      _saveSeriesCover(series.series.id, result);
+    } else {
+      final current = _catalog.browseDocument(entry.document.id);
+      if (current == null) return;
+      _catalog.savePublicationCover(current.publication.id, result);
+      _refreshStorage();
+    }
+  }
+
   Future<void> _showSeries(
     SeriesSummary summary, {
     bool fullSeries = false,
@@ -1539,6 +1614,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
             }
 
             return _SeriesDetailScreen(
+              onCropSeriesCover:
+                  _canCropCovers && fullSummary.publications.isNotEmpty
+                  ? () => _cropCover(
+                      seriesCoverEntry(fullSummary),
+                      series: fullSummary,
+                    )
+                  : null,
+              onResetSeriesCover: fullSummary.series.coverUri == null
+                  ? null
+                  : () => _saveSeriesCover(fullSummary.series.id, null),
+              onCropBookCover: _canCropCovers
+                  ? (entry) => _cropCover(entry)
+                  : null,
+              onResetBookCover: _resetBookCover,
               openMetadataDocument: widget.openDocument,
               loadMetadata: _bookMetadata.load,
               onShowChapters: fullSummary.documents.any(supportsSeriesChapters)
@@ -2822,6 +2911,8 @@ class _LibraryHeader extends StatelessWidget {
   const _LibraryHeader({
     required this.readingFilter,
     required this.onReadingFilter,
+    required this.publicationFilter,
+    required this.onPublicationFilter,
     required this.title,
     required this.count,
     required this.listView,
@@ -2841,6 +2932,8 @@ class _LibraryHeader extends StatelessWidget {
   });
   final LibraryReadingFilter readingFilter;
   final ValueChanged<LibraryReadingFilter> onReadingFilter;
+  final LibraryPublicationFilter publicationFilter;
+  final ValueChanged<LibraryPublicationFilter> onPublicationFilter;
   final String title;
   final VoidCallback? onAllTags;
   final int count;
@@ -3049,6 +3142,42 @@ class _LibraryHeader extends StatelessWidget {
                     ),
                   ),
                 ),
+                CNGlass(
+                  background: false,
+                  child: PopupMenuButton<LibraryPublicationFilter>(
+                    tooltip: '筛选连载状态',
+                    initialValue: publicationFilter,
+                    onSelected: onPublicationFilter,
+                    itemBuilder: (_) => [
+                      for (final value in LibraryPublicationFilter.values)
+                        CNCheckedMenuItem(
+                          value: value,
+                          checked: publicationFilter == value,
+                          child: Text(value.label),
+                        ),
+                    ],
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            publicationFilter.label,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: CNPalette.of(context).accent,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          const Icon(CupertinoIcons.chevron_down, size: 10),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
                 Text(
                   singleBooks ? '$count 本漫画' : '$count 个系列',
                   style: TextStyle(
@@ -3070,12 +3199,14 @@ class _EmptyLibrary extends StatelessWidget {
     this.filtered = false,
     this.wantToRead = false,
     this.readingFilter = LibraryReadingFilter.all,
+    this.publicationFilter = LibraryPublicationFilter.all,
     this.storageScope,
     this.onAll,
   });
 
   final bool filtered, wantToRead;
   final LibraryReadingFilter readingFilter;
+  final LibraryPublicationFilter publicationFilter;
   final String? storageScope;
   final VoidCallback? onAll;
 
@@ -3089,7 +3220,9 @@ class _EmptyLibrary extends StatelessWidget {
       size: 38,
       color: CNColors.accent,
     ),
-    title: wantToRead
+    title: publicationFilter != LibraryPublicationFilter.all
+        ? '没有符合连载状态的漫画'
+        : wantToRead
         ? '挑选下一部想读的作品'
         : readingFilter != LibraryReadingFilter.all
         ? '没有${readingFilter.label}的漫画'
@@ -3098,7 +3231,9 @@ class _EmptyLibrary extends StatelessWidget {
             '本地导入' => '还没有本地导入的漫画',
             _ => filtered ? '这个书架还没有漫画' : '把喜欢的漫画放进书库',
           },
-    description: wantToRead
+    description: publicationFilter != LibraryPublicationFilter.all
+        ? '可以切换连载状态筛选，或查看全部漫画。'
+        : wantToRead
         ? '在作品菜单中选择“加入欲读清单”，慢慢安排接下来的阅读。清单由你手动整理。'
         : readingFilter != LibraryReadingFilter.all
         ? '可以切换阅读状态，或到全部漫画中浏览。'
@@ -3109,7 +3244,8 @@ class _EmptyLibrary extends StatelessWidget {
               filtered ? '书架只展示符合条件或手动加入的漫画，全部漫画仍在书库中。' : '导入漫画，继续阅读，并留下你的想法。',
           },
     primaryAction:
-        wantToRead ||
+        publicationFilter != LibraryPublicationFilter.all ||
+            wantToRead ||
             readingFilter != LibraryReadingFilter.all ||
             storageScope == '已下载'
         ? FilledButton(onPressed: onAll, child: const Text('查看全部漫画'))
@@ -3265,7 +3401,7 @@ class _PublicationTile extends StatelessWidget {
             ComicCover(
               document: primary.document,
               title: summary.series.title,
-              seriesCover: summary.series.coverUri,
+              seriesCover: seriesArtworkUri(summary),
               cache: covers,
               centerLandscapeInFrame: true,
             ),
@@ -3482,6 +3618,12 @@ class _PublicationList extends StatelessWidget {
         minTableWidth: 724,
         value: (summary) => _tags(summary).isEmpty ? '—' : _tags(summary),
       ),
+      LibraryTableColumn(
+        column: LibraryListColumn.publicationStatus,
+        width: 82,
+        minTableWidth: 840,
+        value: (summary) => summary.series.publicationStatus.label,
+      ),
     ],
     onOpen: onOpen,
     onContextMenu: (context, summary, point) => _showSeriesMenu(
@@ -3514,7 +3656,7 @@ class _PublicationList extends StatelessWidget {
         cover: ComicCover(
           document: seriesCoverEntry(summary).document,
           title: info.title,
-          seriesCover: info.coverUri,
+          seriesCover: seriesArtworkUri(summary),
           cache: covers,
           centerInFrame: true,
         ),
@@ -3525,6 +3667,7 @@ class _PublicationList extends StatelessWidget {
           if (info.author case final author? when author.isNotEmpty)
             ('作者', author),
           ('库内卷数', '${summary.publicationCount} 卷'),
+          ('连载状态', info.publicationStatus.label),
           if (_recentPosition(summary) case final recent?) ('最近读到', recent),
           (LibraryListColumn.progress.seriesLabel, _progress(summary)),
           ('本机文件', _local(summary)),
@@ -3624,6 +3767,10 @@ class _SeriesDetailScreen extends StatelessWidget {
     required this.onToggleShelf,
     required this.onCreateShelf,
     required this.onEdit,
+    this.onCropSeriesCover,
+    this.onResetSeriesCover,
+    this.onCropBookCover,
+    this.onResetBookCover,
     required this.onMove,
     required this.onEdition,
     this.onBatchEdition,
@@ -3653,6 +3800,8 @@ class _SeriesDetailScreen extends StatelessWidget {
   final DocumentId? volumeGroupAnchor;
   final ValueChanged<DocumentId> onVolumeGroupChanged;
   final VoidCallback onEdit;
+  final VoidCallback? onCropSeriesCover, onResetSeriesCover;
+  final ValueChanged<LibraryEntry>? onCropBookCover, onResetBookCover;
   final ValueChanged<LibraryEntry> onMove;
   final ValueChanged<LibraryEntry> onEdition;
   final ValueChanged<Set<DocumentId>>? onBatchEdition;
@@ -3698,6 +3847,18 @@ class _SeriesDetailScreen extends StatelessWidget {
         entry.document.id: index,
     };
     List<PopupMenuEntry<Object>> menuItems(BuildContext _) => [
+      if (onCropSeriesCover != null)
+        libraryContextMenuItem(
+          value: 'crop-cover',
+          icon: CupertinoIcons.crop,
+          label: '裁剪系列封面…',
+        ),
+      if (onResetSeriesCover != null)
+        libraryContextMenuItem(
+          value: 'reset-cover',
+          icon: CupertinoIcons.arrow_counterclockwise,
+          label: '恢复自动封面',
+        ),
       if (onBatchEdition != null)
         libraryContextMenuItem(
           value: 'batch-edition',
@@ -3736,7 +3897,11 @@ class _SeriesDetailScreen extends StatelessWidget {
     ];
 
     void selectAction(Object value) {
-      if (value == 'batch-edition') {
+      if (value == 'crop-cover') {
+        onCropSeriesCover?.call();
+      } else if (value == 'reset-cover') {
+        onResetSeriesCover?.call();
+      } else if (value == 'batch-edition') {
         onBatchEdition?.call({
           if (groups.length > 1)
             for (final entry in visibleDocuments) entry.document.id,
@@ -4033,6 +4198,12 @@ class _SeriesDetailScreen extends StatelessWidget {
       children: [
         Divider(height: 1, color: CNPalette.of(context).separator),
         _SeriesVolumeRow(
+          onCropCover: onCropBookCover == null
+              ? null
+              : () => onCropBookCover!(entry),
+          onResetCover: onResetBookCover == null
+              ? null
+              : () => onResetBookCover!(entry),
           openMetadataDocument: openMetadataDocument,
           loadMetadata: loadMetadata,
           entry: entry,
@@ -4569,6 +4740,8 @@ class _SeriesVolumeRow extends StatelessWidget {
     required this.availability,
     this.covers,
     this.cachedCoversOnly = false,
+    this.onCropCover,
+    this.onResetCover,
     this.offline,
     this.downloadQueue,
     required this.onOpen,
@@ -4590,6 +4763,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   });
 
   final LibraryEntry entry;
+  final VoidCallback? onCropCover, onResetCover;
   final LibraryFileAvailability availability;
   final CoverCache? covers;
   final bool cachedCoversOnly;
@@ -4723,6 +4897,7 @@ class _SeriesVolumeRow extends StatelessWidget {
               child: ComicCover(
                 title: entry.publication.title,
                 document: entry.document,
+                seriesCover: entry.publication.coverUri,
                 cache: covers,
                 cachedOnly: cachedCoversOnly,
                 centerInFrame: true,
@@ -4920,6 +5095,10 @@ class _SeriesVolumeRow extends StatelessWidget {
           loadMetadata: loadMetadata,
           covers: covers,
         );
+      case 'cropCover':
+        onCropCover?.call();
+      case 'resetCover':
+        onResetCover?.call();
       case 'volumeChapters':
         onShowChapters?.call();
       case 'relocateRemote':
@@ -4958,6 +5137,9 @@ class _SeriesVolumeRow extends StatelessWidget {
         ('shelf', '单本加入书架', CupertinoIcons.bookmark),
         ('edition', '设置文件版本', CupertinoIcons.doc_on_doc),
         ('series', '更改所属系列', CupertinoIcons.square_stack_3d_up),
+        if (onCropCover != null) ('cropCover', '裁剪单本封面…', CupertinoIcons.crop),
+        if (onResetCover != null && entry.publication.coverUri != null)
+          ('resetCover', '恢复原漫画封面', CupertinoIcons.arrow_counterclockwise),
         if (canShowBookMetadata(entry))
           ('bookMetadata', '查看书目信息…', CupertinoIcons.info_circle),
         if (remoteRelocationAction?.call(entry) case final relocation?)

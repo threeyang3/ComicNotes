@@ -1,6 +1,7 @@
 enum LibraryListColumn {
   title('书名', '漫笺漫画'),
   author('作者', '示例作者'),
+  publicationStatus('连载状态', '连载中'),
   volumes('库内卷数', '12'),
   recentPosition('最近读到', '第 5 卷 · 10%'),
   progress('进度', '60%', {'百分比': '60'}),
@@ -54,6 +55,14 @@ enum LibraryListColumn {
     progress,
     localFiles,
     tags,
+    publicationStatus,
   ];
-  static const singleBook = [author, edition, format, progress, file];
+  static const singleBook = [
+    author,
+    edition,
+    format,
+    progress,
+    file,
+    publicationStatus,
+  ];
 }

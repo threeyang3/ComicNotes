@@ -1,6 +1,6 @@
 import 'package:sqlite3/sqlite3.dart';
 
-const comicNotesSchemaVersion = 27;
+const comicNotesSchemaVersion = 28;
 
 void migrateComicNotesDatabase(Database database) {
   final current =
@@ -391,6 +391,28 @@ void migrateComicNotesDatabase(Database database) {
               WHERE quark_login_key IS NOT NULL AND quark_pin_verifier IS NULL
           ''');
           version = 27;
+        case 27:
+          final seriesColumns = database.select('PRAGMA table_info(series)');
+          if (!seriesColumns.any(
+            (row) => row['name'] == 'publication_status',
+          )) {
+            database.execute('''
+            ALTER TABLE series ADD COLUMN publication_status TEXT NOT NULL
+              DEFAULT 'unknown'
+              CHECK(publication_status IN ('unknown','ongoing','completed'))
+          ''');
+            // Adopt known metadata from existing libraries; missing evidence
+            // remains unknown rather than treating every imported book as ended.
+            database.execute('''
+            UPDATE series SET publication_status=COALESCE((
+              SELECT json_extract(data,'\$.publicationStatus')
+              FROM series_metadata WHERE series_id=series.id
+                AND json_valid(data)
+                AND json_extract(data,'\$.publicationStatus') IN ('ongoing','completed')
+            ), 'unknown')
+          ''');
+          }
+          version = 28;
         default:
           throw StateError('No migration registered for schema $version');
       }

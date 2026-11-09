@@ -1,5 +1,6 @@
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'publication_status.dart';
 
 enum LibraryReadingFilter {
   all('全部状态'),
@@ -28,8 +29,11 @@ List<LibraryEntry> filterLibraryEntries(
   Set<DocumentId> imported = const {},
   Set<SeriesId> wantToRead = const {},
   LibraryReadingFilter reading = LibraryReadingFilter.all,
+  LibraryPublicationFilter publication = LibraryPublicationFilter.all,
 }) => entries.where((entry) {
-  if (!reading.includes(entry)) return false;
+  if (!reading.includes(entry) || !publication.includes(entry.series)) {
+    return false;
+  }
   return switch (filter) {
     '最近阅读' => entry.progress != null,
     '正在阅读' => entry.hasResumePosition,

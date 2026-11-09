@@ -16,6 +16,7 @@ import 'library_columns.dart';
 import 'library_table.dart';
 import 'shelf_grid.dart';
 import 'volume_display_name.dart';
+import 'publication_status.dart';
 
 class SingleBookView extends StatelessWidget {
   const SingleBookView({
@@ -44,6 +45,8 @@ class SingleBookView extends StatelessWidget {
     this.wantToRead = const {},
     this.onToggleWantToRead,
     this.onToggleRead,
+    this.onCropCover,
+    this.onResetCover,
     this.batchSelection,
     this.onToggleBatchItem,
   });
@@ -68,6 +71,7 @@ class SingleBookView extends StatelessWidget {
   final Set<SeriesId> wantToRead;
   final ValueChanged<LibraryEntry>? onToggleWantToRead;
   final ValueChanged<LibraryEntry>? onToggleRead;
+  final ValueChanged<LibraryEntry>? onCropCover, onResetCover;
   final Set<Object>? batchSelection;
   final ValueChanged<Object>? onToggleBatchItem;
 
@@ -108,6 +112,7 @@ class SingleBookView extends StatelessWidget {
         cover: ComicCover(
           document: entry.document,
           title: entry.series.title,
+          seriesCover: entry.publication.coverUri,
           cache: covers,
           cachedOnly: _unavailable(entry),
           centerInFrame: true,
@@ -120,6 +125,7 @@ class SingleBookView extends StatelessWidget {
           if (entry.document.pageCount > 0)
             ('页数', '${entry.document.pageCount} 页'),
           ('进度', _progress(entry)),
+          ('连载状态', entry.series.publicationStatus.label),
           if (_location(entry) case final location when location != '—')
             ('文件', location),
           if (_unavailable(entry) && entry.originLocations.isNotEmpty)
@@ -200,6 +206,12 @@ class SingleBookView extends StatelessWidget {
             minTableWidth: 340,
             value: _location,
           ),
+          LibraryTableColumn(
+            column: LibraryListColumn.publicationStatus,
+            width: 82,
+            minTableWidth: 760,
+            value: (entry) => entry.series.publicationStatus.label,
+          ),
         ],
         menu: _menu,
         onContextMenu: _showContextMenu,
@@ -237,6 +249,7 @@ class SingleBookView extends StatelessWidget {
               ComicCover(
                 document: entry.document,
                 title: entry.series.title,
+                seriesCover: entry.publication.coverUri,
                 cache: covers,
               ),
               selected,
@@ -322,6 +335,18 @@ class SingleBookView extends StatelessWidget {
         icon: CupertinoIcons.info_circle,
         label: '查看书目信息…',
       ),
+    if (onCropCover != null)
+      libraryContextMenuItem(
+        value: 'cropCover',
+        icon: CupertinoIcons.crop,
+        label: '裁剪单本封面…',
+      ),
+    if (onResetCover != null && entry.publication.coverUri != null)
+      libraryContextMenuItem(
+        value: 'resetCover',
+        icon: CupertinoIcons.arrow_counterclockwise,
+        label: '恢复原漫画封面',
+      ),
     if (remoteRelocationAction?.call(entry) case final relocation?)
       libraryContextMenuItem(
         value: 'relocateRemote',
@@ -366,6 +391,8 @@ class SingleBookView extends StatelessWidget {
     if (value == 'wantToRead') onToggleWantToRead?.call(entry);
     if (value == 'shelves') onShelves(entry);
     if (value == 'details') onDetails(entry);
+    if (value == 'cropCover') onCropCover?.call(entry);
+    if (value == 'resetCover') onResetCover?.call(entry);
     if (value == 'relocateRemote') remoteRelocationAction?.call(entry)?.run();
     if (value == 'bookMetadata' && openMetadataDocument != null) {
       showBookMetadata(

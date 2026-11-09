@@ -339,6 +339,7 @@ String _organizationFieldLabel(OrganizationConflict conflict) {
         'sort_title': '排序名',
         'original_title': '原名',
         'cover_uri': '封面选择',
+        'publication_status': '连载状态',
         'sort_order': '排序',
         'number': '卷号',
         'series_id': '所属作品',

@@ -129,7 +129,9 @@ class _ComicCoverState extends State<ComicCover> {
     );
     if (widget.seriesCover?.scheme == 'file' &&
         File.fromUri(widget.seriesCover!).existsSync()) {
-      return image(File.fromUri(widget.seriesCover!), fit: BoxFit.cover);
+      // Preserve the entire chosen artwork, including square/free crops, when
+      // displaying it in a portrait poster slot.
+      return image(File.fromUri(widget.seriesCover!), fit: BoxFit.contain);
     }
     if (widget.document.needsPreparation) {
       return withPosterRatio(

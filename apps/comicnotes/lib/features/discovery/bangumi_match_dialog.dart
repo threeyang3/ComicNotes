@@ -231,10 +231,10 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
       (true, _, _) => ('正在搜索 Bangumi', null),
       (_, final String error, _) => ('搜索未完成', error),
       (_, _, final List<SeriesMetadata> _) => (
-        '未找到漫画系列',
-        '试试原名、其他译名，或粘贴 Bangumi 条目链接。',
+        '未找到漫画条目',
+        '支持系列、单行本和短篇。试试原名、其他译名，或粘贴 Bangumi 条目链接 / ID。',
       ),
-      _ => ('查找漫画系列', '输入作品名、Bangumi 条目链接或 ID。'),
+      _ => ('查找漫画条目', '输入作品名、Bangumi 条目链接或 ID。'),
     };
     return Center(
       child: SingleChildScrollView(

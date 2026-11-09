@@ -10,6 +10,7 @@ import '../discovery/wikipedia_publication_panel.dart';
 import '../settings/app_preferences.dart';
 import 'library_file_locations.dart';
 import 'series_cover.dart';
+import 'publication_status.dart';
 import 'series_resource_overview.dart';
 import 'volume_display_name.dart';
 
@@ -162,6 +163,13 @@ class SeriesDetailHeader extends StatelessWidget {
                         color: palette.textSecondary,
                       ),
                     ),
+                  Text(
+                    '连载状态：${series.publicationStatus.label}',
+                    key: const ValueKey('series-publication-status-label'),
+                    style: CNTypography.caption.copyWith(
+                      color: palette.textSecondary,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -316,7 +324,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
           borderRadius: BorderRadius.circular(6),
           child: ComicCover(
             title: series.title,
-            seriesCover: series.coverUri,
+            seriesCover: seriesArtworkUri(summary),
             document: seriesCoverEntry(summary).document,
             cache: covers,
             cachedOnly: cachedCoversOnly,

@@ -489,6 +489,99 @@ void main() {
     expect(drafts.single.region, isNull);
   });
 
+  testWidgets('continuous region overlays avoid full-book scans on rebuild', (
+    tester,
+  ) async {
+    await _setViewport(tester);
+    final document = _CountingMetadataDocument(1000);
+    final region = NormalizedRect(.1, .2, .4, .5);
+    final unrelated = NormalizedRect(.6, .2, .9, .5);
+    final now = DateTime.utc(2026);
+    final annotations = [
+      for (var index = 0; index < 240; index++)
+        Annotation(
+          id: 'saved-$index',
+          // A reopened replica may have a different runtime document ID.
+          documentId: 'previous-replica-document',
+          pageId: PageId('page-${index + 1}'),
+          pageIndex: 999,
+          kind: AnnotationKind.region,
+          body: '',
+          region: region,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      Annotation(
+        id: 'missing-stable-page',
+        documentId: document.id,
+        pageId: const PageId('missing-page'),
+        pageIndex: 0,
+        kind: AnnotationKind.region,
+        body: '',
+        region: unrelated,
+        createdAt: now,
+        updatedAt: now,
+      ),
+      Annotation(
+        id: 'page-note-without-region',
+        documentId: document.id,
+        pageId: document.pageAt(0).id,
+        pageIndex: 0,
+        kind: AnnotationKind.pageNote,
+        body: '',
+        createdAt: now,
+        updatedAt: now,
+      ),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: document,
+          preferences: const ReaderPreferences(layout: 'continuous'),
+          annotations: annotations,
+          createAnnotation: draft,
+          annotationEditorBuilder: (_, _, cancel, _) =>
+              TextButton(onPressed: cancel, child: const Text('Dismiss draft')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _decodeVisibleImages(tester);
+    await tester.pumpAndSettle();
+    List<NormalizedRect> firstPageRegions() => tester
+        .widget<AnnotationCanvas>(find.byType(AnnotationCanvas).first)
+        .regions;
+    expect(firstPageRegions(), [region]);
+
+    document.pageLookups = 0;
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.pumpAndSettle();
+    expect(find.byType(AppBar), findsNothing);
+    debugPrint('Region overlay rebuild: ${document.pageLookups} page lookups.');
+    expect(
+      document.pageLookups,
+      lessThan(100),
+      reason:
+          'Rebuilding visible overlays must not scan 1000 pages '
+          'for each saved annotation.',
+    );
+    expect(firstPageRegions(), [region]);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.pumpAndSettle();
+    await _captureAction(tester, '画面笔记');
+    final draftRegion = NormalizedRect(.25, .55, .75, .85);
+    tester
+        .widget<AnnotationCanvas>(find.byType(AnnotationCanvas).first)
+        .onRegionCreated!(draftRegion);
+    await tester.pumpAndSettle();
+    expect(firstPageRegions(), [region, draftRegion]);
+    await tester.tap(find.text('Dismiss draft'));
+    await tester.pumpAndSettle();
+    expect(firstPageRegions(), [region]);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'side editor remains anchored while paging; typing does not trigger reader shortcuts; cancel writes nothing',
     (tester) async {
@@ -1764,6 +1857,18 @@ class _TestDocument implements ComicDocument {
 
   @override
   void close() {}
+}
+
+class _CountingMetadataDocument extends _TestDocument {
+  _CountingMetadataDocument(super.count);
+
+  int pageLookups = 0;
+
+  @override
+  ComicPage pageAt(int index) {
+    pageLookups++;
+    return super.pageAt(index);
+  }
 }
 
 class _ChapterDocument extends _TestDocument implements ComicInfoDocument {

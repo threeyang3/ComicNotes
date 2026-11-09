@@ -635,6 +635,8 @@ final class _Table {
 
 bool _text(Object? value) => value is String;
 bool _optionalText(Object? value) => value == null || value is String;
+bool _publicationStatus(Object? value) =>
+    const {'unknown', 'ongoing', 'completed'}.contains(value);
 bool _requiredText(Object? value) => value is String && value.trim().isNotEmpty;
 bool _integer(Object? value) => value is int;
 bool _optionalInteger(Object? value) => value == null || value is int;
@@ -734,6 +736,7 @@ final _tables = {
         'original_title': _optionalText,
         'author': _optionalText,
         'description': _optionalText,
+        'publication_status': _publicationStatus,
         'cover_uri': _cover,
         'created_at': _date,
       },

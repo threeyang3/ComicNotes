@@ -1,0 +1,266 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/discovery/discovery_store.dart';
+import 'package:comicnotes/features/library/library_table.dart';
+import 'package:comicnotes/features/library/series_editor.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+void main() {
+  test('online publication status updates until the user changes it', () {
+    final db = sqlite3.openInMemory();
+    final catalog = SqliteLibraryCatalog(db);
+    addTearDown(catalog.close);
+    const id = SeriesId('online');
+    catalog.add(_entry(Series(id: id, title: '在线作品'), 'online-volume'));
+    final store = DiscoveryStore(db);
+
+    expect(
+      catalog.findSeries(id)!.publicationStatus,
+      PublicationStatus.unknown,
+    );
+    store.applyMetadata(id.value, {'id': 42, 'publicationStatus': 'ongoing'});
+    expect(
+      catalog.findSeries(id)!.publicationStatus,
+      PublicationStatus.ongoing,
+    );
+    store.applyMetadata(id.value, {'id': 42, 'publicationStatus': 'completed'});
+    expect(
+      catalog.findSeries(id)!.publicationStatus,
+      PublicationStatus.completed,
+    );
+
+    catalog.saveSeries(
+      Series(
+        id: id,
+        title: '在线作品',
+        publicationStatus: PublicationStatus.ongoing,
+      ),
+    );
+    store.applyMetadata(id.value, {'id': 42, 'publicationStatus': 'completed'});
+    expect(store.metadata(id.value)!['publicationStatus'], 'completed');
+    expect(
+      catalog.findSeries(id)!.publicationStatus,
+      PublicationStatus.ongoing,
+    );
+  });
+
+  testWidgets(
+    'editing publication status preserves the current custom file cover',
+    (tester) async {
+      _setViewSize(tester);
+      final directory = Directory.systemTemp.createTempSync(
+        'comicnotes-publication-status-',
+      );
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final cover = File('${directory.path}/custom.png')
+        ..writeAsBytesSync(
+          base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5x8AAAAASUVORK5CYII=',
+          ),
+        );
+      final db = sqlite3.openInMemory();
+      final catalog = SqliteLibraryCatalog(db);
+      addTearDown(catalog.close);
+      final series = Series(
+        id: const SeriesId('custom-cover'),
+        title: '自定义封面作品',
+        coverUri: cover.uri,
+        publicationStatus: PublicationStatus.completed,
+      );
+      catalog.add(_entry(series, 'custom-cover-volume'));
+      bool? saved;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => FilledButton(
+                onPressed: () async {
+                  saved = await editSeries(context, catalog, series);
+                },
+                child: const Text('打开系列编辑'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('打开系列编辑'));
+      await tester.pumpAndSettle();
+      expect(find.text('当前自定义封面'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('series-publication-status')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('连载中').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(saved, isTrue);
+      final updated = catalog.findSeries(series.id)!;
+      expect(updated.publicationStatus, PublicationStatus.ongoing);
+      expect(updated.coverUri, cover.uri);
+      expect(cover.existsSync(), isTrue);
+      DiscoveryStore(db).applyMetadata(series.id.value, {
+        'id': 42,
+        'publicationStatus': 'completed',
+      });
+      expect(
+        catalog.findSeries(series.id)!.publicationStatus,
+        PublicationStatus.ongoing,
+      );
+      expect(catalog.findSeries(series.id)!.coverUri, cover.uri);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  for (final singleBooks in [false, true]) {
+    testWidgets(
+      '${singleBooks ? 'single-book' : 'series'} view combines publication and reading filters',
+      (tester) async {
+        _setViewSize(tester);
+        final ongoing = Series(
+          id: const SeriesId('ongoing'),
+          title: '连载作品',
+          publicationStatus: PublicationStatus.ongoing,
+        );
+        final completed = Series(
+          id: const SeriesId('completed'),
+          title: '完结作品',
+          publicationStatus: PublicationStatus.completed,
+        );
+        final unknown = Series(id: const SeriesId('unknown'), title: '未知作品');
+        final catalog = MemoryLibraryCatalog([
+          _entry(ongoing, 'ongoing-unread'),
+          _entry(completed, 'completed-unread'),
+          _entry(completed, 'completed-read', number: 2, read: true),
+          _entry(unknown, 'unknown-read', read: true),
+        ]);
+        await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+        await tester.tap(find.text('全部').first);
+        await tester.pumpAndSettle();
+        if (singleBooks) {
+          await tester.tap(find.text('单本'));
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.byTooltip('书库选项'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('切换列表'));
+        await tester.pumpAndSettle();
+        _expectDocuments(tester, singleBooks, [
+          'ongoing-unread',
+          'completed-unread',
+          'completed-read',
+          'unknown-read',
+        ]);
+
+        await _selectFilter(tester, '筛选连载状态', '已完结');
+        _expectDocuments(tester, singleBooks, [
+          'completed-unread',
+          'completed-read',
+        ]);
+        await _selectFilter(tester, '筛选阅读状态', '未读');
+        _expectDocuments(tester, singleBooks, ['completed-unread']);
+
+        await _selectFilter(tester, '筛选连载状态', '连载状态未知');
+        _expectDocuments(tester, singleBooks, []);
+        expect(find.text('没有符合连载状态的漫画'), findsOneWidget);
+        await _selectFilter(tester, '筛选阅读状态', '已读完');
+        _expectDocuments(tester, singleBooks, ['unknown-read']);
+
+        await _selectFilter(tester, '筛选连载状态', '连载中');
+        _expectDocuments(tester, singleBooks, []);
+        await _selectFilter(tester, '筛选阅读状态', '全部状态');
+        _expectDocuments(tester, singleBooks, ['ongoing-unread']);
+        await _selectFilter(tester, '筛选连载状态', '全部连载状态');
+        _expectDocuments(tester, singleBooks, [
+          'ongoing-unread',
+          'completed-unread',
+          'completed-read',
+          'unknown-read',
+        ]);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+}
+
+LibraryEntry _entry(
+  Series series,
+  String id, {
+  int number = 1,
+  bool read = false,
+}) => LibraryEntry(
+  series: series,
+  publication: Publication(
+    id: PublicationId(id),
+    seriesId: series.id,
+    title: '第 $number 卷',
+    number: number,
+  ),
+  document: Document(
+    id: DocumentId(id),
+    format: DocumentFormat.cbz,
+    pageCount: 20,
+  ),
+  progress: read
+      ? DocumentProgress(
+          documentId: DocumentId(id),
+          pageIndex: 19,
+          completed: true,
+          updatedAt: DateTime.utc(2026, 11, 9),
+        )
+      : null,
+);
+
+void _setViewSize(WidgetTester tester) {
+  tester.view.physicalSize = const Size(1280, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+Future<void> _selectFilter(
+  WidgetTester tester,
+  String tooltip,
+  String label,
+) async {
+  await tester.tap(find.byTooltip(tooltip));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(label).last);
+  await tester.pumpAndSettle();
+}
+
+void _expectDocuments(
+  WidgetTester tester,
+  bool singleBooks,
+  List<String> expected,
+) {
+  final table = singleBooks
+      ? find.byType(LibraryTable<LibraryEntry>)
+      : find.byType(LibraryTable<SeriesSummary>);
+  if (expected.isEmpty) {
+    expect(table, findsNothing);
+    return;
+  }
+  expect(table, findsOneWidget);
+  final entries = singleBooks
+      ? tester.widget<LibraryTable<LibraryEntry>>(table).items
+      : tester
+            .widget<LibraryTable<SeriesSummary>>(table)
+            .items
+            .expand((summary) => summary.publications);
+  expect(
+    entries.map((entry) => entry.document.id.value),
+    unorderedEquals(expected),
+  );
+}

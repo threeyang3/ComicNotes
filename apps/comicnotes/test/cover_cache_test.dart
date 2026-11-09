@@ -158,7 +158,7 @@ void main() {
             image.height,
             seriesCover ? (width * 3).round() : (width * 2).round(),
           );
-          expect(renderImage.fit, seriesCover ? BoxFit.cover : BoxFit.contain);
+          expect(renderImage.fit, BoxFit.contain);
           expect(
             renderImage.alignment,
             seriesCover ? Alignment.center : Alignment.bottomCenter,

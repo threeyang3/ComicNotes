@@ -1662,20 +1662,14 @@ F  沉浸阅读    Esc  恢复工具栏
     final background = Theme.of(context).brightness == Brightness.dark
         ? const Color(0xff191919)
         : const Color(0xffe9e9e7);
-    final visiblePageIndexes = _layout == ReaderLayout.continuous
-        ? Iterable<int>.generate(widget.document.pages.length)
-        : _pagesFor(_page);
-    final pageRegions = {
-      for (final page in visiblePageIndexes)
-        page: [..._annotations, if (_draft != null) _draft!]
-            .where(
-              (annotation) =>
-                  _annotationMatchesPage(annotation, page) &&
-                  annotation.region != null,
-            )
-            .map((annotation) => annotation.region!)
-            .toList(),
-    };
+    // Continuous pages are built lazily; group regions by stable identity once
+    // instead of matching every annotation against every page in the book.
+    final pageRegions = <PageId, List<NormalizedRect>>{};
+    for (final annotation in [..._annotations, if (_draft != null) _draft!]) {
+      if (annotation.region case final region?) {
+        (pageRegions[annotation.pageId] ??= []).add(region);
+      }
+    }
     return PopScope(
       canPop: _allowClose || (_draft == null && !_savingCapture),
       onPopInvokedWithResult: (didPop, _) {
@@ -2370,7 +2364,7 @@ F  沉浸阅读    Esc  恢复工具栏
   Widget _pageStrip(
     List<int> pages,
     List<Uint8List> bytes,
-    Map<int, List<NormalizedRect>> pageRegions,
+    Map<PageId, List<NormalizedRect>> pageRegions,
   ) => Row(
     mainAxisSize: MainAxisSize.min,
     // The layout engine already supplies pages in physical left-to-right order.
@@ -2386,7 +2380,7 @@ F  沉浸阅读    Esc  恢复工具栏
                 child: AnnotationCanvas(
                   enabled: _annotationMode && !_volumeBusy,
                   regions: _displayRegions(
-                    pageRegions[pages[index]] ?? const [],
+                    pageRegions[_pageIdAt(pages[index])] ?? const [],
                   ),
                   onRegionCreated: (region) =>
                       _capture(pages[index], _regionOnSourcePage(region)),
@@ -2512,7 +2506,7 @@ F  沉浸阅读    Esc  恢复工具栏
     });
   }
 
-  Widget _continuousPages(Map<int, List<NormalizedRect>> pageRegions) {
+  Widget _continuousPages(Map<PageId, List<NormalizedRect>> pageRegions) {
     final physics = _zoomScale > 1.01
         ? const NeverScrollableScrollPhysics()
         : null;
@@ -2556,7 +2550,7 @@ F  沉浸阅读    Esc  恢复工具栏
 
   Widget _continuousItem(
     int index,
-    Map<int, List<NormalizedRect>> pageRegions,
+    Map<PageId, List<NormalizedRect>> pageRegions,
   ) => FutureBuilder<Uint8List>(
     future: _bytesForPage(index),
     builder: (context, snapshot) {
@@ -2590,7 +2584,7 @@ F  沉浸阅读    Esc  恢复工具栏
   Widget _continuousPage(
     int page,
     Uint8List bytes,
-    Map<int, List<NormalizedRect>> pageRegions,
+    Map<PageId, List<NormalizedRect>> pageRegions,
   ) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 8),
     child: Center(
@@ -2624,7 +2618,7 @@ F  沉浸阅读    Esc  恢复工具栏
             Positioned.fill(
               child: AnnotationCanvas(
                 enabled: _annotationMode && !_volumeBusy,
-                regions: pageRegions[page] ?? const [],
+                regions: pageRegions[_pageIdAt(page)] ?? const [],
                 onRegionCreated: (region) => _capture(page, region),
               ),
             ),

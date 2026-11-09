@@ -304,6 +304,9 @@ class DiscoveryStore {
         'description': data['summary'],
         'original_title': data['name'],
         'cover_uri': data['coverLocal'],
+        'publication_status': PublicationStatus.fromName(
+          data['publicationStatus'],
+        ).name,
       };
       final applied = <String, dynamic>{
         ...?old?['applied'] as Map<String, dynamic>?,
@@ -319,7 +322,8 @@ class DiscoveryStore {
             applied[entry.key] == null) {
           continue;
         }
-        if (row[entry.key] == null ||
+        if (entry.key == 'publication_status' ||
+            row[entry.key] == null ||
             row[entry.key] == '' ||
             (applied.containsKey(entry.key) &&
                 row[entry.key] == applied[entry.key])) {
