@@ -38,6 +38,7 @@ class AppDelegate: FlutterAppDelegate {
   // Static storage is available even if MainFlutterWindow.awakeFromNib runs
   // before NSApplication has connected its delegate outlet.
   static let sourceLinks = ManjianSourceLinksInbox()
+  static let localFiles = ManjianLocalFilesInbox()
   // FlutterAppDelegate's nib outlet is weak. Keep the window and its engine
   // alive when the library window is ordered out.
   private var libraryWindow: MainFlutterWindow?
@@ -54,7 +55,12 @@ class AppDelegate: FlutterAppDelegate {
       libraryWindow?.showLibrary()
       for url in incoming { Self.sourceLinks.receive(url) }
     }
-    let other = urls.filter { $0.scheme?.lowercased() != "manjian" }
+    let files = urls.filter { $0.isFileURL }
+    if !files.isEmpty {
+      libraryWindow?.showLibrary()
+      Self.localFiles.receive(files)
+    }
+    let other = urls.filter { !$0.isFileURL && $0.scheme?.lowercased() != "manjian" }
     if !other.isEmpty { super.application(application, open: other) }
   }
 

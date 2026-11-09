@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -32,7 +33,8 @@ class SqliteLibraryCatalog
         LibraryCatalog,
         LibrarySummaryQueries,
         LibraryDocumentAliases,
-        DocumentChapterCacheStore {
+        DocumentChapterCacheStore,
+        LibraryRemarksStore {
   SqliteLibraryCatalog(Database database) : _database = database {
     migrateComicNotesDatabase(_database);
     _database.execute('PRAGMA foreign_keys = ON');
@@ -40,6 +42,7 @@ class SqliteLibraryCatalog
 
   final Database _database;
   late final organization = SqliteLibraryOrganization(_database);
+  late final remarkOrganization = SqliteLibraryOrganization.remarks(_database);
   final _organizationChanges = StreamController<void>.broadcast(sync: true);
   Stream<void> get organizationChanges => _organizationChanges.stream;
   final _chapterDirectoryChanges = StreamController<void>.broadcast(sync: true);
@@ -86,11 +89,74 @@ class SqliteLibraryCatalog
       _pendingOrganizationChange = true;
       return;
     }
-    _organizationChanges.add(null);
-    onLocalLibraryChanged?.call();
+    _notifyAfterCommit(() => _organizationChanges.add(null));
+    _notifyAfterCommit(() => onLocalLibraryChanged?.call());
   }
 
-  void organizationDidMerge() => _organizationChanges.add(null);
+  void organizationDidMerge() =>
+      _notifyAfterCommit(() => _organizationChanges.add(null));
+
+  static void _notifyAfterCommit(void Function() notify) {
+    try {
+      notify();
+    } catch (error, stack) {
+      // Persistence already succeeded. Keep each observer independent so a
+      // failed follow-up cannot trigger file cleanup or skip later observers.
+      developer.log(
+        'Library observer failed after a committed change',
+        name: 'comicnotes_database',
+        error: error,
+        stackTrace: stack,
+      );
+    }
+  }
+
+  @override
+  String remarkFor(LibraryRemarkTarget target) {
+    final (table, identity) = _remarkTable(target);
+    return _database.select('SELECT body FROM $table WHERE $identity=?', [
+              target.id,
+            ]).firstOrNull?['body']
+            as String? ??
+        '';
+  }
+
+  @override
+  void saveRemark(
+    LibraryRemarkTarget target,
+    String text, {
+    String? expectedText,
+  }) {
+    final value = normalizeLibraryRemark(text);
+    final (table, identity) = _remarkTable(target);
+    final parent = target.kind == LibraryRemarkKind.series
+        ? 'series'
+        : 'publications';
+    commitOrganizationChanges(() {
+      if (_database.select('SELECT id FROM $parent WHERE id=?', [
+        target.id,
+      ]).isEmpty) {
+        throw StateError('此作品已不在书库中。');
+      }
+      if (expectedText != null && expectedText != remarkFor(target)) {
+        throw StateError('备注已在其他位置更新，请重新打开后编辑。');
+      }
+      _database.execute(
+        'INSERT INTO $table($identity,body) VALUES (?,?) '
+        'ON CONFLICT($identity) DO UPDATE SET body=excluded.body',
+        [target.id, value],
+      );
+    });
+  }
+
+  static (String, String) _remarkTable(LibraryRemarkTarget target) =>
+      switch (target.kind) {
+        LibraryRemarkKind.series => ('series_remarks', 'series_id'),
+        LibraryRemarkKind.publication => (
+          'publication_remarks',
+          'publication_id',
+        ),
+      };
 
   Map<String, String> organizationDocumentAliases() => {
     for (final row in _database.select(
@@ -128,13 +194,8 @@ class SqliteLibraryCatalog
   /// Reports newly imported local series after the outer transaction commits.
   void Function(Series)? onNewSeriesImported;
 
-  void _reportNewSeries(Series series) {
-    try {
-      onNewSeriesImported?.call(series);
-    } catch (_) {
-      // Optional follow-up work cannot fail an already committed import.
-    }
-  }
+  void _reportNewSeries(Series series) =>
+      _notifyAfterCommit(() => onNewSeriesImported?.call(series));
 
   @override
   List<LibraryEntry> get entries => _readEntries();
@@ -2382,14 +2443,16 @@ class SqliteLibraryCatalog
   /// Preserve legacy same-ID collisions using the established mirror
   /// namespaces and the series' immutable creation evidence.
   OrganizationSnapshot remapOrganizationIdentities(
-    OrganizationSnapshot snapshot,
-  ) {
+    OrganizationSnapshot snapshot, {
+    OrganizationSnapshot? identityEvidence,
+  }) {
+    final identities = identityEvidence ?? snapshot;
     final localSeries = {
       for (final row in _database.select('SELECT id,created_at FROM series'))
         row['id'] as String: row['created_at'] as String,
     };
     final seriesAliases = <String, String>{};
-    for (final entry in snapshot.seriesCreationTimes.entries) {
+    for (final entry in identities.seriesCreationTimes.entries) {
       final id = entry.key;
       final created = entry.value;
       final existing = localSeries[id];
@@ -2412,7 +2475,7 @@ class SqliteLibraryCatalog
         row['id'] as String: row['series_id'] as String,
     };
     final publications = <String, String>{};
-    for (final entry in snapshot.publicationSeries.entries) {
+    for (final entry in identities.publicationSeries.entries) {
       final id = entry.key;
       final series = seriesAliases[entry.value];
       if (series == null || localPublications[id] == series) continue;

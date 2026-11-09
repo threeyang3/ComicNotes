@@ -3,18 +3,62 @@ import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private var localFileAccess: IPadFileAccess?
   private var authorization: IPadWebAuthorization?
+  private var quarkAuthorization: IPadQuarkAuthorization?
+  private var quarkVerificationChannel: FlutterMethodChannel?
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
+    localFileAccess = IPadFileAccess(messenger: messenger)
+    quarkVerificationChannel = FlutterMethodChannel(
+      name: "comicnotes/quark-authorization", binaryMessenger: messenger
+    )
     FlutterMethodChannel(name: "comicnotes/platform", binaryMessenger: messenger)
-      .setMethodCallHandler(IPadCredentialStore.handle)
+      .setMethodCallHandler { [weak self] call, result in
+        guard let self else { result(FlutterMethodNotImplemented); return }
+        self.handlePlatform(call, result: result)
+      }
     FlutterMethodChannel(name: "comicnotes/web-authorization", binaryMessenger: messenger)
       .setMethodCallHandler { [weak self] call, result in
         guard let self else { result(FlutterMethodNotImplemented); return }
         self.handleAuthorization(call, result: result)
       }
+  }
+
+  private func handlePlatform(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    switch call.method {
+    case "closeQuarkAuthorization":
+      quarkAuthorization?.cancel()
+      result(nil)
+    case "openQuarkAuthorization":
+      guard authorization == nil, quarkAuthorization == nil,
+            let channel = quarkVerificationChannel,
+            let presenter = authorizationPresenter() else {
+        result(FlutterError(code: "unavailable", message: "登录窗口暂时无法打开。", details: nil))
+        return
+      }
+      let args = call.arguments as? [String: String]
+      let sheet = IPadQuarkAuthorization(
+        confirmAccountManually: args?["confirmAccount"] == "true",
+        verify: { cookies, verified in
+          channel.invokeMethod("verifyQuarkAuthorization", arguments: cookies) { response in
+            if response == nil || response is NSNull { verified(nil) }
+            else if let message = response as? String, !message.isEmpty { verified(message) }
+            else { verified("暂时无法核验夸克登录，请重试。") }
+          }
+        },
+        completion: { [weak self] verified in
+          self?.quarkAuthorization = nil
+          result(verified)
+        }
+      )
+      quarkAuthorization = sheet
+      presenter.present(sheet, animated: true)
+    default:
+      IPadCredentialStore.handle(call, result: result)
+    }
   }
 
   private func handleAuthorization(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -28,7 +72,7 @@ import UIKit
       if authorization?.sessionID == sessionID { authorization?.cancel() }
       result(nil)
     case "start":
-      guard authorization == nil, let provider = args?["provider"],
+      guard authorization == nil, quarkAuthorization == nil, let provider = args?["provider"],
             let flow = OpenListWebFlow(provider: provider),
             let presenter = authorizationPresenter() else {
         result(FlutterError(code: "unavailable", message: nil, details: nil))

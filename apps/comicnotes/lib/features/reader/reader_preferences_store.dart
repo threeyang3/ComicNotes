@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/foundation.dart';
+import '../folders/folder_settings.dart';
 
 /// Small local preference file, separate from library data and credentials.
-class ReaderPreferencesStore {
+class ReaderPreferencesStore extends ChangeNotifier {
   ReaderPreferencesStore({this.file}) {
     if (file?.existsSync() ?? false) {
       try {
@@ -48,6 +50,33 @@ class ReaderPreferencesStore {
             !mapEquals(defaults.toJson(), _stockDefaults.toJson());
         if (hasCustomDefaults) _defaults = defaults;
         _series.addAll(overrides);
+        if (json['folders'] case final List<Object?> folders) {
+          for (final item in folders) {
+            if (item is! Map<String, dynamic>) continue;
+            final location = FolderLocation.tryFromJson(item['location']);
+            final settings = FolderSettings.tryFromJson(item['settings']);
+            if (location != null && settings != null && !settings.isEmpty) {
+              _folders[location.key] = (location: location, settings: settings);
+            }
+          }
+        }
+        if (json['documentFolders'] case final Map<String, dynamic> documents) {
+          final locations = <String, FolderLocation>{};
+          if (json['folderLocations'] case final List<Object?> rows) {
+            for (final row in rows) {
+              final location = FolderLocation.tryFromJson(row);
+              if (location != null) locations[location.key] = location;
+            }
+          }
+          for (final item in documents.entries) {
+            final location = item.value is String
+                ? locations[item.value]
+                : FolderLocation.tryFromJson(item.value);
+            if (item.key.isNotEmpty && location != null) {
+              _documentFolders[item.key] = location;
+            }
+          }
+        }
       } on FormatException {
         /* Invalid preferences do not block reading. */
       } on FileSystemException {
@@ -61,6 +90,9 @@ class ReaderPreferencesStore {
   static const _stockDefaults = ReaderPreferences();
   ReaderPreferences? _defaults;
   final _series = <String, ReaderPreferences>{};
+  final _folders =
+      <String, ({FolderLocation location, FolderSettings settings})>{};
+  final _documentFolders = <String, FolderLocation>{};
   final _pageRotations = <String, Map<PageId, ReaderPageRotation>>{};
   String? _lastReadDocumentId;
 
@@ -106,8 +138,100 @@ class ReaderPreferencesStore {
       ..addAll(next);
   }
 
-  ReaderPreferences forSeries(String id, {ReaderPreferences? automatic}) =>
-      _series[id] ?? _defaults ?? automatic ?? _stockDefaults;
+  ReaderPreferences forSeries(
+    String id, {
+    ReaderPreferences? automatic,
+    String? documentId,
+    FolderLocation? folder,
+    String? localFilePath,
+  }) =>
+      _series[id] ??
+      inheritedFolderSettings(
+        folder ??
+            _documentFolders[documentId] ??
+            FolderLocation.forLocalFile(localFilePath),
+      ).reading ??
+      _defaults ??
+      automatic ??
+      _stockDefaults;
+
+  /// Known import identity wins over a managed/offline copy's cache path.
+  FolderLocation? folderForEntry(LibraryEntry entry) {
+    final remembered = _documentFolders[entry.document.id.value];
+    if (remembered != null) return remembered;
+    for (final origin in entry.originLocations) {
+      final location = FolderLocation.forLocalFile(origin);
+      if (location != null) return location;
+    }
+    final replica = entry.replica;
+    return replica?.kind == DocumentReplicaKind.local
+        ? FolderLocation.forLocalFile(replica!.location)
+        : null;
+  }
+
+  FolderLocation? folderForDocument(String id) => _documentFolders[id];
+  bool get hasFolderSettings => _folders.isNotEmpty;
+
+  List<FolderLocation> get configuredFolders =>
+      [for (final item in _folders.values) item.location]
+        ..sort((a, b) => a.displayPath.compareTo(b.displayPath));
+
+  FolderSettings settingsForFolder(FolderLocation location) =>
+      _folders[location.key]?.settings ?? const FolderSettings();
+
+  FolderSettings inheritedFolderSettings(FolderLocation? location) {
+    ReaderPreferences? reading;
+    FolderCoverPolicy? cover;
+    for (final key in location?.nearestKeys ?? const <String>[]) {
+      final settings = _folders[key]?.settings;
+      reading ??= settings?.reading;
+      cover ??= settings?.cover;
+      if (reading != null && cover != null) break;
+    }
+    return FolderSettings(reading: reading, cover: cover);
+  }
+
+  void saveFolder(FolderLocation location, FolderSettings settings) {
+    final next = {..._folders};
+    if (settings.isEmpty) {
+      next.remove(location.key);
+    } else {
+      next[location.key] = (location: location, settings: settings);
+    }
+    _persist(_defaults, _series, folders: next);
+    _folders
+      ..clear()
+      ..addAll(next);
+    notifyListeners();
+  }
+
+  void rememberDocumentFolder(String id, FolderLocation location) =>
+      rememberDocumentFolders({id: location});
+
+  /// Bulk imports write one small preference snapshot rather than one per page
+  /// or per preview. The original directory is retained for managed copies.
+  void rememberDocumentFolders(Map<String, FolderLocation> locations) {
+    final changed = locations.entries.where(
+      (item) =>
+          item.key.isNotEmpty &&
+          (_documentFolders[item.key]?.key != item.value.key ||
+              !listEquals(
+                _documentFolders[item.key]?.ancestors,
+                item.value.ancestors,
+              )),
+    );
+    if (changed.isEmpty) return;
+    final next = {
+      ..._documentFolders,
+      for (final item in changed) item.key: item.value,
+    };
+    _persist(_defaults, _series, documentFolders: next);
+    _documentFolders
+      ..clear()
+      ..addAll(next);
+    notifyListeners();
+  }
+
   ReaderPreferences get defaults => _defaults ?? _stockDefaults;
   void save(String id, ReaderPreferences value) {
     _persist(_defaults, {..._series, id: value});
@@ -129,6 +253,8 @@ class ReaderPreferencesStore {
     ReaderPreferences? defaults,
     Map<String, ReaderPreferences> series, {
     Map<String, Map<PageId, ReaderPageRotation>>? rotations,
+    Map<String, ({FolderLocation location, FolderSettings settings})>? folders,
+    Map<String, FolderLocation>? documentFolders,
   }) {
     if (file == null) return;
     file!.parent.createSync(recursive: true);
@@ -136,10 +262,26 @@ class ReaderPreferencesStore {
     try {
       temporary.writeAsStringSync(
         jsonEncode({
-          'version': 2,
+          'version': 3,
           'hasCustomDefaults': defaults != null,
           'defaults': (defaults ?? _stockDefaults).toJson(),
           'series': series.map((key, value) => MapEntry(key, value.toJson())),
+          'folders': [
+            for (final item in (folders ?? _folders).values)
+              {
+                'location': item.location.toJson(),
+                'settings': item.settings.toJson(),
+              },
+          ],
+          // A folder's ancestor chain is shared by all its books. Do not copy
+          // long source paths into every binding in a large imported library.
+          'folderLocations': {
+            for (final location in (documentFolders ?? _documentFolders).values)
+              location.key: location.toJson(),
+          }.values.toList(),
+          'documentFolders': (documentFolders ?? _documentFolders).map(
+            (key, value) => MapEntry(key, value.key),
+          ),
           if (_lastReadDocumentId != null)
             'lastReadDocumentId': _lastReadDocumentId,
           'pageRotations': (rotations ?? _pageRotations).map(

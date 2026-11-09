@@ -1,3 +1,13 @@
+import 'dart:async';
+import '../platform/local_file_access.dart';
+import '../features/folders/folder_settings.dart';
+import '../features/folders/folder_settings_editor.dart';
+import '../features/folders/folder_settings_scope.dart';
+import '../features/library/add_comic_menu.dart';
+import '../features/library/local_comic_import.dart';
+import '../features/library/local_import_dialog.dart';
+import '../features/remarks/library_remark_card.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'dart:io';
 
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -24,22 +34,48 @@ import '../features/sources/sources_screen.dart';
 import '../features/sync/nutstore_sync_panel.dart';
 import 'app_dependencies.dart';
 
-class IPadComicNotesApp extends StatelessWidget {
+class IPadComicNotesApp extends StatefulWidget {
   const IPadComicNotesApp({super.key, required this.dependencies});
   final AppDependencies dependencies;
+  @override
+  State<IPadComicNotesApp> createState() => _IPadAppState();
+}
+
+class _IPadAppState extends State<IPadComicNotesApp> {
+  late final preferences = ReaderPreferencesStore(
+    file: File(
+      p.join(
+        p.dirname(widget.dependencies.documentsDirectory),
+        'reader-preferences.json',
+      ),
+    ),
+  );
+  @override
+  void dispose() {
+    preferences.dispose();
+    super.dispose();
+  }
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: '漫笺',
-    debugShowCheckedModeBanner: false,
-    theme: CNTheme.light(),
-    darkTheme: CNTheme.dark(),
-    home: _IPadLibrary(dependencies: dependencies),
+  Widget build(BuildContext context) => FolderSettingsScope(
+    store: preferences,
+    catalog: widget.dependencies.catalog,
+    child: MaterialApp(
+      title: '漫笺',
+      debugShowCheckedModeBanner: false,
+      theme: CNTheme.light(),
+      darkTheme: CNTheme.dark(),
+      home: _IPadLibrary(
+        dependencies: widget.dependencies,
+        preferences: preferences,
+      ),
+    ),
   );
 }
 
 class _IPadLibrary extends StatefulWidget {
-  const _IPadLibrary({required this.dependencies});
+  const _IPadLibrary({required this.dependencies, required this.preferences});
+  final ReaderPreferencesStore preferences;
   final AppDependencies dependencies;
 
   @override
@@ -50,11 +86,10 @@ class _IPadLibraryState extends State<_IPadLibrary>
     with WidgetsBindingObserver {
   AppDependencies get deps => widget.dependencies;
   static const _capabilities = DocumentCapabilities.ipad;
-  late final _readerPreferences = ReaderPreferencesStore(
-    file: File(
-      p.join(p.dirname(deps.documentsDirectory), 'reader-preferences.json'),
-    ),
-  );
+  ReaderPreferencesStore get _readerPreferences => widget.preferences;
+  final _localFiles = LocalFileAccess();
+  bool _importing = false;
+  Future<bool> Function()? _closeReader;
   int _tab = 0;
   bool _opening = false;
   LibraryAuthorFilter _authorFilter = const LibraryAuthorFilter.all();
@@ -65,6 +100,9 @@ class _IPadLibraryState extends State<_IPadLibrary>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_localFiles.start(_openExternal));
+    });
   }
 
   @override
@@ -78,6 +116,7 @@ class _IPadLibraryState extends State<_IPadLibrary>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _localFiles.dispose();
     super.dispose();
   }
 
@@ -101,12 +140,176 @@ class _IPadLibraryState extends State<_IPadLibrary>
     ).open(
       context,
       entry.document.id,
+      onSourceCloseAvailable: (close) => _closeReader = close,
       onReturnHome: () {
         if (mounted) setState(() => _tab = 0);
       },
       onLoading: (loading) {
         if (mounted) setState(() => _opening = loading);
       },
+    );
+    _closeReader = null;
+    if (mounted) setState(() {});
+  }
+
+  LocalComicImporter _importer() => LocalComicImporter(
+    catalog: deps.catalog,
+    directory: deps.documentsDirectory,
+    covers: deps.preparations.covers,
+    capabilities: _capabilities,
+    copyFile: _localFiles.copyFile,
+    listDirectory: _localFiles.listDirectory,
+  );
+
+  void _rememberFolders(LocalComicImporter importer) {
+    if (importer.importedOrigins.isEmpty) return;
+    try {
+      _readerPreferences.rememberDocumentFolders({
+        for (final item in importer.importedOrigins.entries)
+          item.key: FolderLocation.local(p.dirname(item.value)),
+      });
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('漫画已导入，文件夹阅读设置未能保存。')));
+      }
+    }
+  }
+
+  Future<void> _addComics() async {
+    if (_importing) return;
+    final method = await showAddComicMenu(context, manual: false);
+    if (!mounted || method == null) return;
+    if (method == AddComicMethod.cloud) {
+      setState(() => _tab = 1);
+      return;
+    }
+    LocalFileSelection? selection;
+    _importing = true;
+    final importer = _importer();
+    try {
+      selection = await _localFiles.pick(
+        folder: method == AddComicMethod.folder,
+      );
+      if (selection == null || !mounted) return;
+      await showLocalImportDialog(
+        context,
+        importer: importer,
+        folder: method == AddComicMethod.folder ? selection.paths.single : null,
+        files: method == AddComicMethod.folder
+            ? const []
+            : selection.paths.where(isLocalComicPath).toList(),
+        onFolderSettings: (path) async {
+          await editFolderSettings(
+            context,
+            _readerPreferences,
+            FolderLocation.local(path),
+          );
+        },
+        onChanged: () {
+          if (mounted) setState(() => _tab = 0);
+        },
+      );
+      _rememberFolders(importer);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              error is ComicDocumentException
+                  ? error.message
+                  : '无法导入，请检查文件访问权限和剩余空间。',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (selection != null) await _localFiles.release(selection);
+      _importing = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _openExternal(LocalFileSelection selection) async {
+    if (!mounted || _importing) return;
+    if (_closeReader case final close?) {
+      if (!await close() || !mounted) return;
+    } else if (ModalRoute.of(context)?.isCurrent != true) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('请先完成当前编辑，再打开漫画文件。')));
+      return;
+    }
+    _importing = true;
+    final importer = _importer();
+    try {
+      if (selection.paths.length == 1 &&
+          await Directory(selection.paths.single).exists()) {
+        if (!mounted) return;
+        await showLocalImportDialog(
+          context,
+          importer: importer,
+          folder: selection.paths.single,
+          onChanged: () {
+            if (mounted) setState(() => _tab = 0);
+          },
+          onFolderSettings: (path) async {
+            await editFolderSettings(
+              context,
+              _readerPreferences,
+              FolderLocation.local(path),
+            );
+          },
+        );
+      } else {
+        final files = selection.paths.where(isLocalComicPath).toList();
+        if (files.length == 1) {
+          final result = await importer.importFile(files.single);
+          _rememberFolders(importer);
+          if (mounted) {
+            setState(() => _tab = 0);
+            await _read(result.entry);
+          }
+        } else if (files.isNotEmpty && mounted) {
+          await showLocalImportDialog(
+            context,
+            importer: importer,
+            files: files,
+            onChanged: () {
+              if (mounted) setState(() => _tab = 0);
+            },
+          );
+        }
+      }
+      _rememberFolders(importer);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              error is ComicDocumentException
+                  ? error.message
+                  : '无法打开所选漫画，请检查访问权限。',
+            ),
+          ),
+        );
+      }
+    } finally {
+      _importing = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _remark(LibraryEntry entry, {required bool series}) async {
+    if (deps.catalog is! LibraryRemarksStore) return;
+    await showLibraryRemarkEditor(
+      context,
+      store: deps.catalog as LibraryRemarksStore,
+      target: series
+          ? LibraryRemarkTarget.series(entry.series.id)
+          : LibraryRemarkTarget.publication(entry.publication.id),
+      title: series ? entry.series.title : entry.publication.title,
     );
     if (mounted) setState(() {});
   }
@@ -199,6 +402,11 @@ class _IPadLibraryState extends State<_IPadLibrary>
       title: const Text('漫笺'),
       actions: [
         IconButton(
+          tooltip: '添加漫画',
+          onPressed: _importing ? null : _addComics,
+          icon: const Icon(CupertinoIcons.plus),
+        ),
+        IconButton(
           tooltip: '阅读统计',
           onPressed: _statistics,
           icon: const Icon(Icons.query_stats),
@@ -275,10 +483,10 @@ class _IPadLibraryState extends State<_IPadLibrary>
     if (allEntries.isEmpty) {
       return CNEmptyState(
         title: '书库还没有漫画',
-        description: '连接网盘后，可以浏览目录并把漫画加入书库。',
+        description: '导入本地文件、扫描本地文件夹，或从网盘添加漫画。',
         primaryAction: FilledButton(
-          onPressed: () => setState(() => _tab = 1),
-          child: const Text('浏览网盘'),
+          onPressed: _addComics,
+          child: const Text('添加漫画'),
         ),
       );
     }
@@ -415,6 +623,18 @@ class _IPadLibraryState extends State<_IPadLibrary>
                     CNPopupMenuButton<String>(
                       tooltip: '作品操作',
                       itemBuilder: (_) => const [
+                        PopupMenuItem(
+                          value: 'volumeRemark',
+                          child: Text('卷册备注…'),
+                        ),
+                        PopupMenuItem(
+                          value: 'seriesRemark',
+                          child: Text('系列备注…'),
+                        ),
+                        PopupMenuItem(
+                          value: 'folderSettings',
+                          child: Text('所属文件夹设置…'),
+                        ),
                         PopupMenuItem(value: 'volume', child: Text('单本评价…')),
                         PopupMenuItem(value: 'series', child: Text('系列评价…')),
                         PopupMenuItem(
@@ -423,7 +643,25 @@ class _IPadLibraryState extends State<_IPadLibrary>
                         ),
                       ],
                       onSelected: (value) {
-                        if (value == 'statistics') {
+                        if (value == 'volumeRemark' ||
+                            value == 'seriesRemark') {
+                          _remark(entry, series: value == 'seriesRemark');
+                        } else if (value == 'folderSettings') {
+                          final folder = _readerPreferences.folderForEntry(
+                            entry,
+                          );
+                          if (folder != null) {
+                            editFolderSettings(
+                              context,
+                              _readerPreferences,
+                              folder,
+                            );
+                          } else {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('请在网盘中打开所属目录后设置。')),
+                            );
+                          }
+                        } else if (value == 'statistics') {
                           _statistics(entry);
                         } else {
                           _review(entry, series: value == 'series');

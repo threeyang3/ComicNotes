@@ -7,6 +7,9 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'remote_fixture.dart';
+import 'package:comicnotes/features/folders/folder_settings.dart';
+import 'package:comicnotes/features/reader/reader_preferences_store.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart';
 
 void main() {
   late RemoteFixture remote;
@@ -28,11 +31,88 @@ void main() {
         catalog: catalog,
         validateFirstPage: checkImage,
       ),
-      describeSources: () => [BrowseSourceInfo(remote.id, 'Test', root, '')],
+      describeSources: () => [
+        BrowseSourceInfo(
+          remote.id,
+          'Test',
+          root,
+          '',
+          providerId: 'quark',
+          accountId: 'account-a',
+        ),
+      ],
     );
     await controller.select(controller.sources.single);
   });
   tearDown(() => controller.dispose());
+
+  test(
+    'existing remote books acquire folder defaults without reimport or page reads',
+    () async {
+      await controller.enter(childDirectory);
+      final imported = (await controller.add(
+        candidate,
+        title: 'Volume',
+        newSeriesTitle: 'Series',
+      ))!;
+      final store = ReaderPreferencesStore();
+      final before = remote.opens;
+      store.saveFolder(
+        controller.currentFolder!,
+        const FolderSettings(
+          reading: ReaderPreferences(direction: 'rightToLeft'),
+        ),
+      );
+      controller.rememberExistingFolderSettings(store);
+      expect(
+        store
+            .forSeries(
+              imported.entry.series.id.value,
+              documentId: imported.entry.document.id.value,
+            )
+            .direction,
+        'rightToLeft',
+      );
+      expect(remote.opens, before);
+      expect(catalog.entries.length, 1);
+    },
+  );
+
+  test(
+    'recursive folder import retains opaque ancestry and inherits settings',
+    () async {
+      final store = ReaderPreferencesStore();
+      final rootFolder = controller.currentFolder!;
+      store.saveFolder(
+        rootFolder,
+        const FolderSettings(reading: ReaderPreferences(layout: 'continuous')),
+      );
+      final collected = (await controller.collectFolder(controller.path.last))!;
+      final results = await controller.addBatch(
+        [for (final item in collected) item.$1],
+        preferences: store,
+        newSeriesTitle: 'Series',
+      );
+      final entry = results.single.result!.entry;
+      final location = store.folderForDocument(entry.document.id.value)!;
+      expect(location.locator, childDirectory.locator.value);
+      expect(location.ancestors, [root.value]);
+      expect(
+        store
+            .forSeries(
+              entry.series.id.value,
+              documentId: entry.document.id.value,
+            )
+            .layout,
+        'continuous',
+      );
+      controller.leave();
+      expect(
+        store.folderForDocument(entry.document.id.value)!.key,
+        location.key,
+      );
+    },
+  );
 
   test(
     'batch shares one series, skips duplicates without remote reads, continues after failure',

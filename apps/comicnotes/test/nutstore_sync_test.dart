@@ -78,6 +78,111 @@ const _oldFile =
 
 void main() {
   test(
+    'remark sidecars sync independent notes and preserve V2 compatibility',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('nutstore-remarks-');
+      addTearDown(() => temp.delete(recursive: true));
+      final dav = await _DavFixture.start();
+      final a = _device(temp, dav.endpoint, 'remarks-a');
+      final b = _device(temp, dav.endpoint, 'remarks-b');
+      a.catalog.add(
+        LibraryEntry(
+          series: Series(id: _series, title: '备注测试'),
+          publication: const Publication(
+            id: _publication,
+            seriesId: _series,
+            title: '第一卷',
+          ),
+          document: Document(
+            id: _document,
+            format: DocumentFormat.cbz,
+            pageCount: 3,
+            fingerprint: 'a' * 64,
+          ),
+        ),
+      );
+      final volume = LibraryRemarkTarget.publication(_publication);
+      final series = LibraryRemarkTarget.series(_series);
+      a.catalog.saveRemark(volume, '这本书有缺漏');
+      a.catalog.saveRemark(series, '还需要补齐第二卷');
+      await a.chooseFolder(const SourceId('remarks-a'), _target);
+      await b.chooseFolder(const SourceId('remarks-b'), _target);
+      expect(a.message, isNull);
+      expect(b.message, isNull);
+      expect(b.catalog.remarkFor(volume), '这本书有缺漏');
+      expect(b.catalog.remarkFor(series), '还需要补齐第二卷');
+      final device = a.target!.deviceId;
+      final sidecar = '${_directory}manjian-remarks-$device.json';
+      final originalSidecar = List<int>.of(dav.files[sidecar]!);
+      final core =
+          jsonDecode(
+                utf8.decode(
+                  dav.files['${_directory}manjian-progress-$device.json']!,
+                ),
+              )
+              as Map<String, Object?>;
+      expect(
+        core.keys,
+        unorderedEquals([
+          'version',
+          'organization',
+          'remoteReferences',
+          'notes',
+          'reading',
+          'accounts',
+        ]),
+      );
+      expect(jsonEncode(core), isNot(contains('这本书有缺漏')));
+      expect(
+        () => OrganizationSnapshot.fromJson(core['organization']),
+        returnsNormally,
+      );
+
+      // Clearing is a newer causal revision, so replaying an old device snapshot
+      // cannot bring the old quality remark back.
+      b.catalog.saveRemark(volume, '');
+      await b.syncNow();
+      await a.syncNow();
+      expect(a.catalog.remarkFor(volume), isEmpty);
+      expect(a.catalog.remarkFor(series), '还需要补齐第二卷');
+      dav.files[sidecar] = originalSidecar;
+      await b.syncNow();
+      await a.syncNow();
+      expect(a.catalog.remarkFor(volume), isEmpty);
+      expect(b.catalog.remarkFor(volume), isEmpty);
+
+      a.catalog.saveRemark(volume, 'Mac 的备注');
+      b.catalog.saveRemark(volume, 'iPad 的备注');
+      await a.syncNow();
+      await b.syncNow();
+      await a.syncNow();
+      final conflict = b.organizationConflicts.singleWhere(
+        (item) => item.table == 'publication_remarks' && item.field == 'body',
+      );
+      expect(conflict.values, unorderedEquals(['Mac 的备注', 'iPad 的备注']));
+      b.resolveOrganizationConflict(
+        conflict,
+        conflict.values.indexOf('iPad 的备注'),
+      );
+      await b.syncNow();
+      await a.syncNow();
+      expect(a.catalog.remarkFor(volume), 'iPad 的备注');
+      expect(a.organizationConflicts, isEmpty);
+
+      final moves = dav.moves;
+      await a.syncNow();
+      expect(dav.moves, moves);
+      // A damaged own sidecar must remain intact for recovery.
+      dav.files[sidecar] = utf8.encode('{broken');
+      a.catalog.saveRemark(volume, '尚未上传的新备注');
+      await a.syncNow();
+      expect(a.message, contains('备注未能同步'));
+      expect(utf8.decode(dav.files[sidecar]!), '{broken');
+      expect(a.catalog.remarkFor(volume), '尚未上传的新备注');
+    },
+  );
+
+  test(
     'keeps the last successful Nutstore sync across restart and stop',
     () async {
       final temp = await Directory.systemTemp.createTemp('nutstore-history-');

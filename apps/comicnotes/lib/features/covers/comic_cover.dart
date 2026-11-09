@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 import 'cover_cache.dart';
 import 'cover_image.dart';
 import 'landscape_cover_matte.dart';
+import 'folder_cover_artwork.dart';
+import '../folders/folder_settings.dart';
+import '../folders/folder_settings_scope.dart';
 
 class ComicCover extends StatefulWidget {
   const ComicCover({
@@ -18,6 +21,7 @@ class ComicCover extends StatefulWidget {
     this.adaptiveHeight = false,
     this.centerInFrame = false,
     this.centerLandscapeInFrame = false,
+    this.applyFolderCover = true,
   });
   final Uri? seriesCover;
   final Document document;
@@ -28,6 +32,7 @@ class ComicCover extends StatefulWidget {
   final bool adaptiveHeight;
   final bool centerInFrame;
   final bool centerLandscapeInFrame;
+  final bool applyFolderCover;
   @override
   State<ComicCover> createState() => _ComicCoverState();
 }
@@ -123,6 +128,10 @@ class _ComicCoverState extends State<ComicCover> {
 
   @override
   Widget build(BuildContext context) {
+    final folderCover = widget.applyFolderCover && widget.seriesCover == null
+        ? FolderSettingsScope.maybeOf(context)?.coverFor(widget.document.id) ??
+              FolderCoverPolicy.original
+        : FolderCoverPolicy.original;
     final poster = CNPosterPlaceholder(
       title: widget.title,
       seed: widget.document.id.value,
@@ -163,6 +172,23 @@ class _ComicCoverState extends State<ComicCover> {
           return placeholder;
         }
 
+        if (!preferred && folderCover != FolderCoverPolicy.original) {
+          final artwork = FolderCoverArtwork(
+            image: provider,
+            policy: folderCover,
+            placeholder: placeholder,
+            onError: onError,
+            semanticLabel: semanticLabel,
+          );
+          return adaptive
+              ? ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: width / CNLayout.posterAspectRatio,
+                  ),
+                  child: artwork,
+                )
+              : artwork;
+        }
         if (widget.centerLandscapeInFrame &&
             !adaptive &&
             !widget.centerInFrame) {

@@ -25,6 +25,7 @@
 		F3C000000000000000000007 /* QuarkAuthorizationWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C000000000000000000008; };
 		F3C000000000000000000121 /* OpenListAuthorizationWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C000000000000000000122; };
 		F3C000000000000000000123 /* OpenListWebFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C000000000000000000124; };
+		D63B31ED61DD401C90274ED3 /* QuarkWebFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = D63B31ED61DD401C90274ED2 /* QuarkWebFlow.swift */; };
 		F3C000000000000000000005 /* ManjianReadingProgressSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C000000000000000000006; };
 		F3C000000000000000000003 /* ManjianSettingsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C000000000000000000004; };
 		F3C000000000000000000001 /* ComicNotesKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C000000000000000000002; };
@@ -36,6 +37,9 @@
 		33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC11122044BFA00003C045 /* MainFlutterWindow.swift */; };
 		50640F061FA639786154F107 /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0FDFC7E9957FAC80A166DB67 /* Pods_Runner.framework */; };
 		DC1C0E03B982AAA4E6877FE7 /* Pods_RunnerTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 13A674F86F5DA06A9B9F452D /* Pods_RunnerTests.framework */; };
+		E63B31ED61DD401C90274010 /* MacFileAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = E63B31ED61DD401C90274000 /* MacFileAccess.swift */; };
+		E63B31ED61DD401C90274011 /* LocalFilesInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = E63B31ED61DD401C90274001 /* LocalFilesInbox.swift */; };
+		E63B31ED61DD401C90274012 /* CoordinatedLocalFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = E63B31ED61DD401C90274002 /* CoordinatedLocalFiles.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -73,6 +77,7 @@
 		F3C000000000000000000008 /* QuarkAuthorizationWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuarkAuthorizationWindow.swift; sourceTree = "<group>"; };
 		F3C000000000000000000122 /* OpenListAuthorizationWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenListAuthorizationWindow.swift; sourceTree = "<group>"; };
 		F3C000000000000000000124 /* OpenListWebFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../apple/OpenListWebFlow.swift; sourceTree = "<group>"; };
+		D63B31ED61DD401C90274ED2 /* QuarkWebFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = QuarkWebFlow.swift; path = ../../apple/QuarkWebFlow.swift; sourceTree = "<group>"; };
 		F3C000000000000000000006 /* ManjianReadingProgressSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManjianReadingProgressSync.swift; sourceTree = "<group>"; };
 		F3C000000000000000000004 /* ManjianSettingsWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManjianSettingsWindow.swift; sourceTree = "<group>"; };
 		F3C000000000000000000002 /* ComicNotesKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicNotesKeychain.swift; sourceTree = "<group>"; };
@@ -102,6 +107,9 @@
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
 		F0F67F9F157ADA8D2E9BC12B /* Pods-RunnerTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.debug.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.debug.xcconfig"; sourceTree = "<group>"; };
+		E63B31ED61DD401C90274000 /* MacFileAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MacFileAccess.swift; path = MacFileAccess.swift; sourceTree = "<group>"; };
+		E63B31ED61DD401C90274001 /* LocalFilesInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LocalFilesInbox.swift; path = ../../apple/LocalFilesInbox.swift; sourceTree = "<group>"; };
+		E63B31ED61DD401C90274002 /* CoordinatedLocalFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CoordinatedLocalFiles.swift; path = ../../apple/CoordinatedLocalFiles.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -212,6 +220,10 @@
 				F3C000000000000000000008 /* QuarkAuthorizationWindow.swift */,
 				F3C000000000000000000122 /* OpenListAuthorizationWindow.swift */,
 				F3C000000000000000000124 /* OpenListWebFlow.swift */,
+				D63B31ED61DD401C90274ED2 /* QuarkWebFlow.swift */,
+				E63B31ED61DD401C90274002 /* CoordinatedLocalFiles.swift */,
+				E63B31ED61DD401C90274001 /* LocalFilesInbox.swift */,
+				E63B31ED61DD401C90274000 /* MacFileAccess.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
 				33CC11242044D66E0003C045 /* Resources */,
@@ -466,6 +478,10 @@
 				F3C000000000000000000007 /* QuarkAuthorizationWindow.swift in Sources */,
 				F3C000000000000000000121 /* OpenListAuthorizationWindow.swift in Sources */,
 				F3C000000000000000000123 /* OpenListWebFlow.swift in Sources */,
+				D63B31ED61DD401C90274ED3 /* QuarkWebFlow.swift in Sources */,
+				E63B31ED61DD401C90274012 /* CoordinatedLocalFiles.swift in Sources */,
+				E63B31ED61DD401C90274011 /* LocalFilesInbox.swift in Sources */,
+				E63B31ED61DD401C90274010 /* MacFileAccess.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 			);

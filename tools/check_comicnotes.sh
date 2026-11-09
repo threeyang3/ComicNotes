@@ -14,13 +14,8 @@ done
 flutter test packages/comicnotes_reader/test --reporter expanded
 flutter test packages/comicnotes_design/test --reporter expanded
 (cd apps/comicnotes && flutter test test --reporter expanded)
-# Keep the default-build guards covered above, then exercise opt-in paths.
-(cd apps/comicnotes && flutter test \
-  --dart-define=MANJIAN_QUARK_EXPERIMENT=true \
-  test/account_controller_test.dart \
-  test/nutstore_sync_test.dart \
-  test/quark_volume_recovery_test.dart \
-  --name '[Qq]uark' --reporter expanded)
+# Quark is included in the normal build and the app suite above. Its isolated
+# diagnostic workspace does not need a second run of the same Dart tests.
 if [[ "${1:-}" == "--macos" ]]; then
   bash tools/check_cloud_auth_macos.sh
   (cd apps/comicnotes && flutter test integration_test/keychain_smoke_test.dart -d macos --reporter expanded)

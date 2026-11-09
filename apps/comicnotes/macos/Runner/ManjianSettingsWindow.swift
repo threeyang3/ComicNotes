@@ -188,6 +188,12 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
                options: [("home", "主页"), ("library", "全部漫画"), ("lastRead", "上次阅读"), ("search", "搜索"), ("notes", "笔记")]),
       ])
       explanation("启动页面在下次打开漫笺时生效。")
+      if (snapshot["actions"] as? [String: Bool])?["fileAssociations"] == true {
+        section("系统集成", [
+          actionRow("漫画文件的默认打开方式", symbol: "doc", detail: "从 Finder 双击漫画即可用漫笺阅读。",
+                    id: "fileAssociations", button: "设置…"),
+        ])
+      }
       section("作品详情", [
         choice("作品阅读状况", symbol: "book.closed", key: "seriesReadingStatusSource", options: [
           ("local", "漫笺阅读记录"), ("bangumi", "Bangumi 收藏"),

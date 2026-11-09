@@ -336,6 +336,8 @@ Future<AppDependencies> openAppDependencies({
                 ? '正在恢复来源'
                 : accounts.rows.firstWhere((r) => r.id == row.id.value).status,
             providerId: row.provider,
+            accountId: row.accountId,
+            authProfileId: row.authProfileId,
             providerLabel: '百度网盘',
             accountName: savedCloudAccountName(row),
             disconnected: row.lifecycle == SourceLifecycle.disconnected,
@@ -352,6 +354,8 @@ Future<AppDependencies> openAppDependencies({
             kind.root,
             accounts.restoring ? '正在恢复来源' : accounts.cloud.rowStatus(row),
             providerId: row.provider,
+            accountId: row.accountId,
+            authProfileId: row.authProfileId,
             providerLabel: kind == CloudSourceKind.quark ? '夸克网盘' : kind.label,
             accountName: savedCloudAccountName(row),
             disconnected: row.lifecycle == SourceLifecycle.disconnected,

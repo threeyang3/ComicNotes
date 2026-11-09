@@ -19,13 +19,13 @@ flutter build macos --debug --target lib/main.dart
 bash tools/install_manjian_local.sh
 ```
 
-需要在本机漫笺启用夸克和百度／115 网页快捷授权时，退出漫笺并运行 `bash tools/install_manjian_local.sh --with-quark --with-cloud-auth`。脚本会构建并安装本机 Debug 版本，沿用日常资料库与钥匙串。在「设置 → 账号 → 管理网盘账号…」中切换网盘标签。需要跨设备恢复夸克来源时，为来源设置 6 位连接密码，并在另一设备同步后授权已有来源。隔离验收见[夸克实验验收](validation/quark-cookie-source.md)和[网盘授权验收](validation/cloud-auth-ipad.md)。
+夸克入口现已在普通 Mac／iPad 构建中启用，不再要求 `--with-quark`。需要在本机漫笺启用百度／115 网页快捷授权时，退出漫笺并运行 `bash tools/install_manjian_local.sh --with-cloud-auth`。脚本会构建并安装本机 Debug 版本，沿用日常资料库与钥匙串。在「设置 → 账号 → 管理网盘账号…」中切换网盘标签。需要跨设备恢复夸克来源时，为来源设置 6 位连接密码，并在另一设备同步后授权已有来源。[当前夸克接续说明](quark-cross-device.md)区分已完成自动化与待实机验证；历史隔离验收见[夸克实验验收](validation/quark-cookie-source.md)和[网盘授权验收](validation/cloud-auth-ipad.md)。
 
 脚本读取本机 `~/Library/Application Support/ManjianSigning/` 中的公开证书和已签名 `ManjianCredentials`，签名私钥在登录 Keychain 内。不要再用 `codesign --sign -` 覆盖这个安装版，也不要在每次应用构建时重新生成凭据组件；否则会再次改变 Keychain 访问身份。脚本先验证组件签名，完成临时副本签名与完整性检查后再安装。此签名仅用于本机，并非 Developer ID 或公证；不改变系统证书信任。组件建立和验收见 `tools/keychain_helper/README.md`。
 
 ## 第一轮体验
 
-1. 在「书库」右上角「导入漫画」选择本地 CBZ、PDF、EPUB 或 MOBI。封面自动生成；打开系列和卷，翻页后退出重开，核对阅读位置。
+1. 在「书库」右上角「＋ 添加漫画」选择本地文件或文件夹。Mac 支持 CBZ、PDF、图片 EPUB、经典 MOBI 漫画；文件夹可递归扫描，逐本核对名称后批量导入。封面自动生成；打开系列和卷，翻页后退出重开，核对阅读位置。完整流程见[本地导入与整理](local-import-and-organization.md)。
 2. 阅读器顶部显示书名与卷册，右侧依次为阅读布局、页面适配和批注。底部玻璃风格工具条集中提供上一页、进度滑块、页码和下一页。鼠标停在进度条上可预览目标页小图，拖动时更新预览，松开才跳转；预览不保存阅读进度。为保证悬停与拖动一致，底部使用 Flutter 控件，顶部继续采用原生 Liquid Glass。点击铅笔后拖动框选区域记录笔记，再次点击可退出；重开同一卷检查笔记。
 3. 按[连接网盘](#连接网盘)添加来源，再到「网盘来源」浏览目录。搜索框仅过滤当前目录；勾选 CBZ、EPUB、MOBI、PDF 或点「选择可导入漫画」，再点「导入所选」统一指定系列。确认后逐本登记，结果列出新增、已存在、失败和未处理项；取消保留已完成项，重复导入保留原系列、进度和笔记。准备完成后可在系列详情中打开阅读或下载。
 4. 在作品详情点击「批量下载」，勾选具体卷册文件并加入队列。在「已下载 → 队列」调整顺序并开始。下载完成后退出网盘账号并重开应用，在「已在本机」打开已完成文件，核对页码和笔记。
@@ -81,7 +81,7 @@ flutter build macos --debug --dart-define=COMICNOTES_ONEDRIVE_CLIENT_ID=YOUR_CLI
 
 密码和令牌保存在本机 Keychain。遇到授权失效时，可对原连接点「重新连接」，继续使用原账号和来源目录。「断开此连接」会清除本机登录信息，已登记的漫画、阅读进度、笔记和完整下载的本机副本会保留。坚果云、通用 WebDAV 和 OneDrive 的真实账号流程仍待联调。
 
-夸克网盘使用独立 Debug 实验版。启动、网页登录、浏览和阅读验证见[夸克网盘实验验收](validation/quark-cookie-source.md)。
+夸克网盘现可在普通 Mac／iPad 构建中连接。两端独立登录后通过坚果云恢复来源和阅读位置，不传输登录 Cookie；步骤及 iPad 格式边界见[夸克跨设备接续](quark-cross-device.md)。独立 Debug 目录继续用于隔离诊断，历史记录见[夸克网盘实验验收](validation/quark-cookie-source.md)。
 
 ## 同步 iCloud 书库与进度
 

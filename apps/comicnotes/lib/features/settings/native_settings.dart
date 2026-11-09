@@ -21,6 +21,7 @@ class NativeSettingsController {
     this.onNutstoreSync,
     this.onAgentSettings,
     this.onLocalStorage,
+    this.onFileAssociations,
     this.onBackup,
     this.onNotes,
     this.readStatuses,
@@ -37,6 +38,7 @@ class NativeSettingsController {
   final VoidCallback? onAccounts, onBangumi, onBackup, onNotes, onReadingSync;
   final VoidCallback? onBaiduUpload, onNutstoreSync, onAgentSettings;
   final VoidCallback? onLocalStorage;
+  final VoidCallback? onFileAssociations;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
   final MethodChannel _channel;
@@ -54,6 +56,7 @@ class NativeSettingsController {
       'direction': readerPreferences.defaults.direction ?? 'document',
     },
     'actions': {
+      if (onFileAssociations != null) 'fileAssociations': true,
       'accounts': onAccounts != null,
       'bangumi': onBangumi != null,
       if (onReadingSync != null) 'readingSync': true,
@@ -113,6 +116,7 @@ class NativeSettingsController {
       final arguments = call.arguments;
       final id = arguments is Map ? arguments['id'] : null;
       final callback = switch (id) {
+        'fileAssociations' => onFileAssociations,
         'accounts' => onAccounts,
         'bangumi' => onBangumi,
         'readingSync' => onReadingSync,

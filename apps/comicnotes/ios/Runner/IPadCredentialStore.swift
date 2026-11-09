@@ -16,7 +16,7 @@ enum IPadCredentialStore {
       return
     }
     guard let args = call.arguments as? [String: String], let key = args["key"],
-          key.hasPrefix("comicnotes/"), !key.hasPrefix("comicnotes/quark/"),
+          key.hasPrefix("comicnotes/"),
           key != "comicnotes/personal-baidu-app/v1" else {
       if call.method == "read" { result(nil) }
       else { result(FlutterError(code: "denied", message: nil, details: nil)) }

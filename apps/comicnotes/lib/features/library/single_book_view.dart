@@ -27,6 +27,8 @@ class SingleBookView extends StatelessWidget {
     this.loadFilePaths,
     this.onRenameVolume,
     this.onReview,
+    this.onRemark,
+    this.onFolderSettings,
     required this.listView,
     required this.coverWidth,
     this.visibleColumns,
@@ -58,6 +60,8 @@ class SingleBookView extends StatelessWidget {
   final Future<List<BookFilePath>> Function(LibraryEntry)? loadFilePaths;
   final ValueChanged<LibraryEntry>? onRenameVolume;
   final ValueChanged<LibraryEntry>? onReview;
+  final ValueChanged<LibraryEntry>? onRemark;
+  final ValueChanged<LibraryEntry>? onFolderSettings;
   final List<LibraryEntry> entries;
   final bool listView;
   final double coverWidth;
@@ -346,6 +350,18 @@ class SingleBookView extends StatelessWidget {
         icon: CupertinoIcons.info_circle,
         label: '文件详情…',
       ),
+    if (onFolderSettings != null)
+      libraryContextMenuItem(
+        value: 'folderSettings',
+        icon: CupertinoIcons.folder,
+        label: '所属文件夹设置…',
+      ),
+    if (onRemark != null)
+      libraryContextMenuItem(
+        value: 'remark',
+        icon: CupertinoIcons.text_bubble,
+        label: '卷册备注…',
+      ),
     if (onReview != null)
       libraryContextMenuItem(
         value: 'personalReview',
@@ -414,6 +430,8 @@ class SingleBookView extends StatelessWidget {
     if (value == 'wantToRead') onToggleWantToRead?.call(entry);
     if (value == 'shelves') onShelves(entry);
     if (value == 'details') onDetails(entry);
+    if (value == 'folderSettings') onFolderSettings?.call(entry);
+    if (value == 'remark') onRemark?.call(entry);
     if (value == 'personalReview') onReview?.call(entry);
     if (value == 'renameVolume') onRenameVolume?.call(entry);
     if (value == 'cropCover') onCropCover?.call(entry);

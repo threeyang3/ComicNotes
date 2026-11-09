@@ -73,7 +73,7 @@ class CloudAccountDraft {
       ? '请确认登录同一个夸克账号，并输入这条来源的连接密码。旧来源尚未设置密码时，可在原设备设置。漫笺会核对夸克返回的昵称。'
       : reconnect != null
       ? '只有核验为原账号才能恢复连接。'
-      : '如果夸克未返回稳定账号标识，可用同一夸克昵称和连接密码恢复已有来源，包括从坚果云同步的来源。未设置连接密码时，重新登录会添加新来源。';
+      : '要在 Mac 与 iPad 间接续，请在两台设备选择同一个坚果云同步目录，并分别登录同一夸克账号。建议设置连接密码；夸克未返回稳定账号标识时，另一台设备需要用原昵称和连接密码认领来源。未设置密码的旧来源需先在原设备设置后同步。';
   String get help => switch (kind) {
     CloudSourceKind.nutstore => '在坚果云网页「账户信息 → 安全选项 → 第三方应用管理」生成应用密码。使用注册邮箱登录。',
     CloudSourceKind.webDav => '填写服务提供的 HTTPS 目录地址。漫笺只读取此目录及其子目录。',
@@ -232,7 +232,7 @@ class CloudAccountDraft {
     };
     if (!_showingForm(model)) {
       return [
-        if (quark) {'label': '实验性服务'},
+        if (quark) {'label': '登录信息保存在当前设备；书库与进度通过坚果云同步。'},
         if (status != null) {'label': status},
         {'type': 'heading', 'label': rows.isEmpty ? '尚未连接' : '已保存账号'},
         if (rows.isEmpty) {'label': emptyHelp},
@@ -563,7 +563,7 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
               ),
               if (_draft.quark) ...[
                 const SizedBox(width: 8),
-                Text('实验性服务', style: theme.textTheme.bodySmall),
+                Text('每台设备独立登录', style: theme.textTheme.bodySmall),
               ],
             ],
           ),

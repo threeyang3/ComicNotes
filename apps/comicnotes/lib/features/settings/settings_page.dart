@@ -20,6 +20,7 @@ class SettingsPage extends StatefulWidget {
     this.onNutstoreSync,
     this.onAgentSettings,
     this.onLocalStorage,
+    this.onFileAssociations,
     this.onBackup,
     this.onNotes,
     this.readStatuses,
@@ -32,6 +33,7 @@ class SettingsPage extends StatefulWidget {
   final VoidCallback? onAccounts, onBangumi, onBackup, onNotes, onReadingSync;
   final VoidCallback? onBaiduUpload, onNutstoreSync, onAgentSettings;
   final VoidCallback? onLocalStorage;
+  final VoidCallback? onFileAssociations;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
   final SettingsCategory initialCategory;
@@ -192,6 +194,17 @@ class _SettingsPageState extends State<SettingsPage>
         ),
       ),
     ], description: '启动页面在下次打开漫笺时生效。'),
+    if (widget.onFileAssociations != null)
+      _section('系统集成', [
+        _row(
+          '漫画文件的默认打开方式',
+          icon: CupertinoIcons.doc,
+          control: TextButton(
+            onPressed: widget.onFileAssociations,
+            child: const Text('设置…'),
+          ),
+        ),
+      ]),
     _section('作品详情', [
       _row(
         '作品阅读状况',

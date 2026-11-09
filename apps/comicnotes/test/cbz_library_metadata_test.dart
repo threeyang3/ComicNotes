@@ -117,9 +117,7 @@ void main() {
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
 
-      await tester.runAsync(
-        () => tester.tap(find.widgetWithText(FilledButton, '导入漫画')),
-      );
+      await _chooseLocalFileImport(tester);
       await _pumpUntil(tester, () => catalog.entries.isNotEmpty);
       await tester.pumpAndSettle();
       final entry = catalog.entries.single;
@@ -266,15 +264,13 @@ void main() {
       );
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
-      await tester.runAsync(
-        () => tester.tap(find.widgetWithText(FilledButton, '导入漫画')),
-      );
+      await _chooseLocalFileImport(tester);
       await _pumpUntil(
         tester,
         () =>
             importedDocument?.closes == 1 &&
             (outcome == 'commit-error'
-                ? find.text('导入未完成，请重试。').evaluate().isNotEmpty
+                ? find.text('导入未完成，请检查文件、权限和剩余空间。').evaluate().isNotEmpty
                 : catalog.entries.isNotEmpty),
       );
       if (outcome == 'success') {
@@ -358,6 +354,12 @@ class _ImportDocument extends ComicDocument implements ComicPresentation {
     closes++;
     await inner.close();
   }
+}
+
+Future<void> _chooseLocalFileImport(WidgetTester tester) async {
+  await tester.runAsync(() => tester.tap(find.byTooltip('添加漫画')));
+  await tester.pumpAndSettle();
+  await tester.runAsync(() => tester.tap(find.text('导入本地文件…')));
 }
 
 Future<void> _pumpUntil(WidgetTester tester, bool Function() ready) async {

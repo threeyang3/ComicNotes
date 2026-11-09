@@ -18,9 +18,12 @@ import 'quark_web_authorization.dart';
 
 const quarkExperimentEnabled =
     kDebugMode && bool.fromEnvironment('MANJIAN_QUARK_EXPERIMENT');
-const quarkEnabled =
-    quarkExperimentEnabled ||
-    (kDebugMode && bool.fromEnvironment('MANJIAN_QUARK_LOCAL_INSTALL'));
+// The normal Mac and iPad app share the same source and synchronization flow.
+// The separate experiment flag only controls the isolated diagnostics workspace.
+const quarkEnabled = bool.fromEnvironment(
+  'MANJIAN_QUARK_ENABLED',
+  defaultValue: true,
+);
 
 bool isLocalQuarkSource(SourceAccount row) =>
     row.provider == CloudSourceKind.quark.id &&
@@ -31,7 +34,7 @@ enum CloudSourceKind {
   oneDrive('onedrive', 'OneDrive'),
   webDav('webdav', 'WebDAV'),
   pan115('115', '115网盘'),
-  quark('quark', '夸克网盘（实验性）');
+  quark('quark', '夸克网盘');
 
   const CloudSourceKind(this.id, this.label);
   final String id, label;

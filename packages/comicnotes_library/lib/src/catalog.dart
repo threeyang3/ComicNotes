@@ -1,5 +1,6 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'library_entry.dart';
+import 'library_remarks.dart';
 import 'remote_import.dart';
 
 abstract interface class LibraryCatalog {
@@ -241,7 +242,7 @@ mixin ShelfBatchOperations implements LibraryCatalog {
 
 class MemoryLibraryCatalog
     with ShelfBatchOperations
-    implements LibraryCatalog, DocumentChapterCacheStore {
+    implements LibraryCatalog, DocumentChapterCacheStore, LibraryRemarksStore {
   MemoryLibraryCatalog([Iterable<LibraryEntry> seed = const []])
     : _entries = [...seed];
 
@@ -254,6 +255,32 @@ class MemoryLibraryCatalog
   final Map<DocumentId, List<DocumentPage>> _documentPages = {};
   final Map<DocumentId, DocumentChapterCacheEntry> _chapterCache = {};
   final Set<SeriesId> _wantToReadSeriesIds = {};
+  final Map<LibraryRemarkTarget, String> _remarks = {};
+
+  @override
+  String remarkFor(LibraryRemarkTarget target) => _remarks[target] ?? '';
+
+  @override
+  void saveRemark(
+    LibraryRemarkTarget target,
+    String text, {
+    String? expectedText,
+  }) {
+    final value = normalizeLibraryRemark(text);
+    if (!_entries.any(
+      (entry) => switch (target.kind) {
+        LibraryRemarkKind.series => entry.series.id.value == target.id,
+        LibraryRemarkKind.publication =>
+          entry.publication.id.value == target.id,
+      },
+    )) {
+      throw StateError('此作品已不在书库中。');
+    }
+    if (expectedText != null && expectedText != remarkFor(target)) {
+      throw StateError('备注已在其他位置更新，请重新打开后编辑。');
+    }
+    _remarks[target] = value;
+  }
 
   @override
   List<LibraryEntry> get entries => List.unmodifiable(_entries);

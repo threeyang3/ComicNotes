@@ -1,14 +1,18 @@
 import '../discovery/comic_discovery.dart';
 import 'dart:async';
 import 'dart:collection';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'source_errors.dart';
 import '../library/import_title.dart';
+import '../folders/folder_settings.dart';
+import '../reader/reader_preferences_store.dart';
 
 class BrowseSourceInfo {
   const BrowseSourceInfo(
@@ -19,13 +23,19 @@ class BrowseSourceInfo {
     this.providerId,
     this.providerLabel,
     this.accountName,
+    this.accountId,
+    this.authProfileId,
     this.disconnected = false,
     this.connectionNeedsAttention = false,
     this.requiresReauthorization = false,
   });
   final SourceId id;
   final String name, status;
-  final String? providerId, providerLabel, accountName;
+  final String? providerId,
+      providerLabel,
+      accountName,
+      accountId,
+      authProfileId;
   final bool disconnected, connectionNeedsAttention, requiresReauthorization;
   final SourceLocator root;
 }
@@ -93,6 +103,79 @@ class SourcesController extends ChangeNotifier {
   bool scanningFolder = false;
   int batchCompleted = 0, batchTotal = 0;
   String? importingName;
+  final _fileFolders = <SourceLocator, FolderLocation>{};
+
+  /// The browser view supplies its app's store; a settings-only picker may omit it.
+  ReaderPreferencesStore? folderPreferences;
+
+  FolderLocation? _folderLocation(List<DirectoryCrumb> trail) {
+    final source = sources.where((row) => row.id == selected).firstOrNull;
+    final provider = source?.providerId;
+    final account = source?.accountId;
+    if (trail.isEmpty || provider == null || account == null) return null;
+    return FolderLocation.remote(
+      provider: provider,
+      accountId: account,
+      locator: trail.last.locator.value,
+      ancestorLocators: trail
+          .take(trail.length - 1)
+          .map((part) => part.locator.value),
+      displayPath: trail.map((part) => part.name).join(' / '),
+      sourceScope: provider == 'webdav' || provider == 'nutstore'
+          ? source?.authProfileId ?? 'source:${source!.id.value}'
+          : '',
+    );
+  }
+
+  FolderLocation? get currentFolder =>
+      quarkSearchQuery == null ? _folderLocation(path) : null;
+
+  FolderLocation? folderForFile(SourceEntry file) =>
+      _fileFolders[file.locator] ??
+      (quarkSearchQuery == null &&
+              entries.any((item) => item.locator == file.locator)
+          ? currentFolder
+          : null);
+
+  void _rememberFolders(
+    ReaderPreferencesStore? preferences,
+    Map<String, FolderLocation> folders,
+  ) {
+    if (preferences == null || folders.isEmpty) return;
+    try {
+      preferences.rememberDocumentFolders(folders);
+    } on FileSystemException {
+      // The comic is already committed. A preference write must not turn a
+      // successful import into a failed item which users retry or duplicate.
+      error = '漫画已加入书库，但本机文件夹设置未能保存。请检查可用空间后重试。';
+    }
+  }
+
+  /// Backfills books imported before folder settings existed. Directory
+  /// listings prove their parent; neither display names nor opaque ID prefixes
+  /// are used to infer a hierarchy. Summary lookup avoids loading page tables.
+  void rememberExistingFolderSettings(ReaderPreferencesStore preferences) {
+    final source = selected;
+    final folder = currentFolder;
+    if (source == null ||
+        folder == null ||
+        preferences.inheritedFolderSettings(folder).isEmpty) {
+      return;
+    }
+    final locations = <String, FolderLocation>{};
+    for (final file in entries.where(
+      (item) => item.kind == SourceEntryKind.file,
+    )) {
+      final entry = catalog is SqliteLibraryCatalog
+          ? (catalog as SqliteLibraryCatalog).findRemoteSummary(
+              source,
+              file.locator,
+            )
+          : catalog.findRemote(source, file.locator);
+      if (entry != null) locations[entry.document.id.value] = folder;
+    }
+    _rememberFolders(preferences, locations);
+  }
 
   ImportTitle importTitle(SourceEntry file) =>
       path.length > 1 && quarkSearchQuery == null
@@ -107,7 +190,10 @@ class SourcesController extends ChangeNotifier {
     if (binding == null || adding) return null;
     final request = _generation;
     final operation = _adding = CancellationController();
-    final pending = Queue<DirectoryCrumb>()..add(folder);
+    final initialTrail = path.lastOrNull?.locator == folder.locator
+        ? List<DirectoryCrumb>.of(path)
+        : [...path, folder];
+    final pending = Queue<List<DirectoryCrumb>>()..add(initialTrail);
     final directories = {folder.locator};
     final files = <SourceLocator>{};
     final books = <(SourceEntry, ImportTitle)>[];
@@ -117,7 +203,9 @@ class SourcesController extends ChangeNotifier {
     error = null;
     try {
       while (pending.isNotEmpty) {
-        final current = pending.removeFirst();
+        final trail = pending.removeFirst();
+        final current = trail.last;
+        final location = _folderLocation(trail);
         importingName = current.name;
         _notify();
         final children = await const BrowseDirectory().execute(
@@ -128,12 +216,16 @@ class SourcesController extends ChangeNotifier {
         for (final child in children) {
           if (child.kind == SourceEntryKind.directory) {
             if (directories.add(child.locator)) {
-              pending.add(DirectoryCrumb(child.name, child.locator));
+              pending.add([
+                ...trail,
+                DirectoryCrumb(child.name, child.locator),
+              ]);
             }
           } else if (child.kind == SourceEntryKind.file &&
               remoteDocumentFormat(child.name) != null &&
               files.add(child.locator)) {
             books.add((child, ImportTitle.forScan(child.name, current.name)));
+            if (location != null) _fileFolders[child.locator] = location;
           }
         }
       }
@@ -158,11 +250,13 @@ class SourcesController extends ChangeNotifier {
     SeriesId? seriesId,
     String? newSeriesTitle,
     Map<SourceLocator, ImportTitle> hints = const {},
+    ReaderPreferencesStore? preferences,
   }) async {
     final binding = _binding;
     if (binding == null || adding || files.isEmpty) return const [];
     final operation = _adding = CancellationController();
     final results = <BatchImportItem>[];
+    final folders = <String, FolderLocation>{};
     var target = seriesId;
     batchCompleted = 0;
     batchTotal = files.length;
@@ -170,12 +264,16 @@ class SourcesController extends ChangeNotifier {
     try {
       for (final file in List<SourceEntry>.of(files)) {
         if (operation.token.isCancelled || !_alive) break;
+        final folder = folderForFile(file);
         importingName = file.name;
         _notify();
         try {
           binding.check(operation.token);
           final prior = catalog.findRemote(binding.source.id, file.locator);
           if (prior != null) {
+            if (folder != null) {
+              folders[prior.document.id.value] = folder;
+            }
             results.add(
               BatchImportItem(
                 file,
@@ -199,6 +297,9 @@ class SourcesController extends ChangeNotifier {
                 cancellation: operation.token,
               );
           onRegistered?.call();
+          if (folder != null) {
+            folders[result.entry.document.id.value] = folder;
+          }
           // Existing books retain their own series. Only a newly created book
           // establishes the shared target for the remainder of this batch.
           if (result.created) target ??= result.entry.series.id;
@@ -212,6 +313,7 @@ class SourcesController extends ChangeNotifier {
         _notify();
       }
     } finally {
+      _rememberFolders(preferences, folders);
       if (identical(_adding, operation)) {
         _adding = null;
         importingName = null;
@@ -334,6 +436,7 @@ class SourcesController extends ChangeNotifier {
     _adding?.cancel();
     final request = ++_generation;
     final operation = _listing = CancellationController();
+    _fileFolders.clear();
     entries = const [];
     state = DirectoryState.loading;
     error = null;
@@ -354,7 +457,18 @@ class SourcesController extends ChangeNotifier {
             );
       if (!_alive || request != _generation) return;
       entries = result;
+      final location = currentFolder;
+      if (query == null && location != null) {
+        for (final file in result.where(
+          (item) => item.kind == SourceEntryKind.file,
+        )) {
+          _fileFolders[file.locator] = location;
+        }
+      }
       state = result.isEmpty ? DirectoryState.empty : DirectoryState.ready;
+      if (folderPreferences case final preferences?) {
+        rememberExistingFolderSettings(preferences);
+      }
     } catch (e) {
       if (!_alive || request != _generation) return;
       error = sourceMessage(e);
@@ -379,10 +493,12 @@ class SourcesController extends ChangeNotifier {
     required String title,
     SeriesId? seriesId,
     String? newSeriesTitle,
+    ReaderPreferencesStore? preferences,
   }) async {
     final binding = _binding;
     if (binding == null || adding) return null;
     final request = _generation;
+    final folder = folderForFile(entry);
     final operation = _adding = CancellationController();
     error = null;
     _notify();
@@ -399,6 +515,9 @@ class SourcesController extends ChangeNotifier {
             cancellation: operation.token,
           );
       onRegistered?.call();
+      if (folder != null) {
+        _rememberFolders(preferences, {result.entry.document.id.value: folder});
+      }
       // A committed result is returned even after departure. The view separately
       // checks its own navigation generation; it must not imply a rollback.
       return result;
@@ -433,6 +552,7 @@ class SourcesController extends ChangeNotifier {
   void leave({bool notify = false}) {
     _releaseDirectory();
     _selected = null;
+    _fileFolders.clear();
     path = const [];
     quarkSearchQuery = null;
     state = DirectoryState.idle;

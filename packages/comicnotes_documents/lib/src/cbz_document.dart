@@ -270,30 +270,38 @@ class CbzDocument
     String sourcePath,
     String managedDirectory, {
     required DocumentId id,
+    Future<void> Function(String, String)? copyFile,
   }) async {
     if (p.extension(sourcePath).toLowerCase() != '.cbz') {
       throw const ComicDocumentException('Choose a .cbz comic archive');
     }
     final source = File(sourcePath);
-    if (!await source.exists()) {
+    // Native coordinated reads may materialize a FileProvider placeholder that
+    // is not yet visible to Dart's filesystem APIs.
+    if (copyFile == null && !await source.exists()) {
       throw ComicDocumentException('File does not exist: $sourcePath');
     }
     await Directory(managedDirectory).create(recursive: true);
-    final basename = p
-        .basenameWithoutExtension(sourcePath)
-        .replaceAll(RegExp(r'[^a-zA-Z0-9._-]+'), '_');
-    final copyPath = p.join(
-      managedDirectory,
-      '${DateTime.now().microsecondsSinceEpoch}-$basename.cbz',
-    );
-    await source.copy(copyPath);
+    // Each import owns its directory, including concurrent imports of the same
+    // filename. A failed native copy must never delete another book's target.
+    final owned = await Directory(managedDirectory).createTemp('cbz-');
+    final copyPath = p.join(owned.path, 'original.cbz');
     try {
+      if (copyFile == null) {
+        await source.copy(copyPath);
+      } else {
+        await copyFile(sourcePath, copyPath);
+      }
       return ImportedComicDocument(
         document: await open(copyPath, id: id),
         replicaLocation: copyPath,
       );
     } catch (_) {
-      await File(copyPath).delete();
+      try {
+        await owned.delete(recursive: true);
+      } on FileSystemException {
+        // Preserve the original import error if cleanup is no longer possible.
+      }
       rethrow;
     }
   }

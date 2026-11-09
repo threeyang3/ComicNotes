@@ -198,6 +198,138 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'cold-start CBZ opens its existing record before last reading and releases its lease',
+    (tester) async {
+      _viewport(tester);
+      final root = Directory.systemTemp.createTempSync('startup-file-inbox-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+      final source = File('${root.path}/selected/Volume 2.cbz');
+      final managed = File('${root.path}/managed/second.cbz');
+      for (final file in [source, managed]) {
+        file.parent.createSync(recursive: true);
+        file.writeAsBytesSync([0]);
+      }
+      // Existing origin/replica records avoid archive parsing. A preferred
+      // cover keeps background thumbnail opens out of the reader-open count.
+      final cover = File('${root.path}/cover.png')
+        ..writeAsBytesSync(_Document._image);
+      final released = <String>[];
+      var copied = 0;
+      var sourceInboxReady = 0;
+      _inbox(
+        tester,
+        onSourceReady: () => sourceInboxReady++,
+        fileHandler: (call) async {
+          switch (call.method) {
+            case 'ready':
+              return [
+                {
+                  'paths': [source.path],
+                  'lease': 'cold-start-cbz-lease',
+                },
+              ];
+            case 'release':
+              released.add(call.arguments as String);
+            case 'copyFile':
+              copied++;
+          }
+          return null;
+        },
+      );
+      final catalog = MemoryLibraryCatalog([
+        _entry('first', 1, page: 1, cover: cover.uri),
+        _entry(
+          'second',
+          2,
+          page: 2,
+          origin: source.path,
+          managedPath: managed.path,
+          cover: cover.uri,
+        ),
+      ]);
+      final reader = ReaderPreferencesStore()
+        ..setDefaults(const ReaderPreferences(doublePage: false))
+        ..rememberLastRead('first');
+      addTearDown(reader.dispose);
+      final opened = <DocumentId>[];
+      await _mount(tester, catalog, _preferences(), reader, (id) async {
+        opened.add(id);
+        return _Document(id);
+      }, documentsDirectory: managed.parent.path);
+      await _waitForReader(tester, 'second');
+      expect(opened, [const DocumentId('second')]);
+      expect(_reader(tester).initialPage, 2);
+      expect(reader.lastReadDocumentId, 'second');
+      expect(catalog.entries, hasLength(2));
+      expect(copied, 0, reason: 'The already readable copy is reused');
+      expect(
+        sourceInboxReady,
+        1,
+        reason: 'Other native inboxes register while the file reader is open',
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(released, ['cold-start-cbz-lease']);
+      expect(opened, [const DocumentId('second')]);
+      expect(find.byType(ComicReaderScreen), findsNothing);
+      expect(_selectedSection(tester), '全部');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final hasSourceLink in [false, true]) {
+    testWidgets(
+      'file inbox PlatformException preserves source-link and restore startup (link: $hasSourceLink)',
+      (tester) async {
+        _viewport(tester);
+        var sourceInboxReady = 0;
+        _inbox(
+          tester,
+          pending: hasSourceLink ? Future.value(_secondLink) : null,
+          onSourceReady: () => sourceInboxReady++,
+          fileHandler: (call) async {
+            if (call.method == 'ready') {
+              throw PlatformException(code: 'inboxUnavailable');
+            }
+            return null;
+          },
+        );
+        final opened = <DocumentId>[];
+        final reader = ReaderPreferencesStore()..rememberLastRead('first');
+        addTearDown(reader.dispose);
+        await _mount(
+          tester,
+          MemoryLibraryCatalog([
+            _entry('first', 1, page: 1),
+            _entry('second', 2, page: 2),
+          ]),
+          _preferences(),
+          reader,
+          (id) async {
+            opened.add(id);
+            return _Document(id);
+          },
+        );
+        final selected = hasSourceLink ? 'second' : 'first';
+        await _waitForReader(tester, selected);
+        expect(sourceInboxReady, 1);
+        expect(opened, [DocumentId(selected)]);
+        expect(_reader(tester).initialPage, hasSourceLink ? 0 : 1);
+        expect(reader.lastReadDocumentId, selected);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.byType(ComicReaderScreen), findsNothing);
+        expect(opened, [DocumentId(selected)]);
+        await tester.pumpWidget(const SizedBox.shrink());
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   for (final waitingForInbox in [true, false]) {
     testWidgets(
       'manual navigation cancels startup recovery (inbox: $waitingForInbox)',
@@ -288,12 +420,24 @@ final _secondLink = const DocumentResourceLink(
   DocumentId('second'),
 ).uri.toString();
 
-void _inbox(WidgetTester tester, {Future<String?>? pending}) {
+void _inbox(
+  WidgetTester tester, {
+  Future<String?>? pending,
+  Future<Object?> Function(MethodCall)? fileHandler,
+  VoidCallback? onSourceReady,
+}) {
   final messenger = tester.binding.defaultBinaryMessenger;
+  const files = MethodChannel('comicnotes/file-access');
   messenger.setMockMethodCallHandler(
-    _sourceChannel,
-    (call) async => call.method == 'ready' ? await pending : null,
+    files,
+    fileHandler ?? (call) async => call.method == 'ready' ? <Object>[] : null,
   );
+  addTearDown(() => messenger.setMockMethodCallHandler(files, null));
+  messenger.setMockMethodCallHandler(_sourceChannel, (call) async {
+    if (call.method != 'ready') return null;
+    onSourceReady?.call();
+    return await pending;
+  });
   addTearDown(() => messenger.setMockMethodCallHandler(_sourceChannel, null));
 }
 
@@ -316,13 +460,15 @@ Future<void> _mount(
   LibraryCatalog catalog,
   AppPreferencesStore app,
   ReaderPreferencesStore reader,
-  Future<ComicDocument> Function(DocumentId) open,
-) => tester.pumpWidget(
+  Future<ComicDocument> Function(DocumentId) open, {
+  String? documentsDirectory,
+}) => tester.pumpWidget(
   ComicNotesApp(
     catalog: catalog,
     appPreferences: app,
     readerPreferences: reader,
     openDocument: open,
+    documentsDirectory: documentsDirectory,
   ),
 );
 
@@ -338,7 +484,12 @@ Future<void> _waitForReader(WidgetTester tester, String id) async {
   for (var attempt = 0; attempt < 100; attempt++) {
     await tester.pump(const Duration(milliseconds: 20));
     if (find.byType(ComicReaderScreen).evaluate().isNotEmpty &&
-        _reader(tester).document.id.value == id) {
+        _reader(tester).document.id.value == id &&
+        tester
+            .widgetList<RawImage>(find.byType(RawImage))
+            .any((image) => image.image != null)) {
+      // Last-read persistence happens after a decoded page is actually shown.
+      await tester.pump();
       await tester.pumpAndSettle();
       return;
     }
@@ -354,11 +505,14 @@ LibraryEntry _entry(
   int number, {
   int? page,
   bool unavailable = false,
+  String? origin,
+  String? managedPath,
+  Uri? cover,
 }) {
   final documentId = DocumentId(id);
   const seriesId = SeriesId('series');
   return LibraryEntry(
-    series: Series(id: seriesId, title: 'Test series'),
+    series: Series(id: seriesId, title: 'Test series', coverUri: cover),
     publication: Publication(
       id: PublicationId('volume-$id'),
       seriesId: seriesId,
@@ -378,14 +532,19 @@ LibraryEntry _entry(
             pageIndex: 0,
             updatedAt: DateTime.utc(2026, number, 1),
           ),
-    replica: unavailable
+    originLocations: [?origin],
+    replica: unavailable || managedPath != null
         ? DocumentReplica(
             id: DocumentReplicaId('copy-$id'),
             documentId: documentId,
             sourceId: const SourceId('local'),
-            locator: SourceLocator('/missing/$id.cbz'),
-            kind: DocumentReplicaKind.local,
-            availability: DocumentAvailability.missing,
+            locator: SourceLocator(managedPath ?? '/missing/$id.cbz'),
+            kind: managedPath == null
+                ? DocumentReplicaKind.local
+                : DocumentReplicaKind.managedLocal,
+            availability: unavailable
+                ? DocumentAvailability.missing
+                : DocumentAvailability.available,
           )
         : null,
   );

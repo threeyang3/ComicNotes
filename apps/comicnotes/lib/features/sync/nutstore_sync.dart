@@ -59,14 +59,21 @@ class NutstoreSyncController extends ChangeNotifier {
   final File settings;
   late final _covers = OrganizationCoverAssets(settings.parent);
 
-  List<OrganizationConflict> get organizationConflicts =>
-      catalog.organization.conflicts;
+  List<OrganizationConflict> get organizationConflicts => [
+    ...catalog.organization.conflicts,
+    ...catalog.remarkOrganization.conflicts,
+  ];
 
   void resolveOrganizationConflict(OrganizationConflict conflict, int choice) {
     final current = target;
     if (busy || current == null) throw StateError('请先启用同步');
-    catalog.organization.capture(current.deviceId, encodeCover: _covers.encode);
-    catalog.organization.resolve(
+    final organization =
+        conflict.table == 'series_remarks' ||
+            conflict.table == 'publication_remarks'
+        ? catalog.remarkOrganization
+        : catalog.organization;
+    organization.capture(current.deviceId, encodeCover: _covers.encode);
+    organization.resolve(
       conflict,
       choice,
       current.deviceId,
@@ -771,6 +778,108 @@ class NutstoreSyncController extends ChangeNotifier {
       const warning = '部分章节目录未能同步，已保留原有目录。可稍后点「立即同步」重试。';
       message = message == null ? warning : '$message\n$warning';
     }
+    var remarkSyncComplete = false;
+    try {
+      remarkSyncComplete = await _exchangeRemarks(
+        store,
+        names.remarks,
+        'manjian-remarks-$device.json',
+        device,
+        snapshotsByName,
+        token,
+      );
+    } catch (_) {
+      token.throwIfCancelled();
+    }
+    if (!remarkSyncComplete) {
+      const warning = '部分卷册或系列备注未能同步，已保留原有内容。可稍后点「立即同步」重试。';
+      message = message == null ? warning : '$message\n$warning';
+    } else if (catalog.remarkOrganization.conflicts.isNotEmpty) {
+      const warning = '检测到备注编辑冲突，可在同步设置的「检查书库整理冲突」中选择版本。';
+      message = message == null ? warning : '$message\n$warning';
+    }
+  }
+
+  Future<bool> _exchangeRemarks(
+    WebDavSyncStorage store,
+    List<String> names,
+    String ownName,
+    String device,
+    Map<String, _NutstoreSnapshot> librarySnapshots,
+    CancellationToken token,
+  ) async {
+    // Separate from V2: older clients strictly validate organization fields.
+    final organization = catalog.remarkOrganization;
+    final local = organization.capture(device, encodeCover: _covers.encode);
+    if (names.isEmpty && local.isEmpty) return true;
+    final incoming = <OrganizationSnapshot>[];
+    String? ownText;
+    var canPublish = true;
+    var pending = false;
+    for (final name in {...names, ownName}) {
+      try {
+        final bytes = await store.readRemarkManifest(name, cancellation: token);
+        if (bytes == null) {
+          if (names.contains(name)) {
+            pending = true;
+            if (name == ownName) canPublish = false;
+          }
+          continue;
+        }
+        final text = utf8.decode(bytes);
+        final snapshot = _decodeRemarkManifest(text);
+        if (name == ownName) ownText = text;
+        final suffix = name.substring('manjian-remarks-'.length);
+        final evidence =
+            librarySnapshots['manjian-progress-$suffix'] ??
+            librarySnapshots['manjian-$suffix'];
+        if (evidence == null) {
+          pending = true;
+          if (name == ownName) canPublish = false;
+          continue;
+        }
+        incoming.add(
+          catalog.remapOrganizationIdentities(
+            snapshot,
+            identityEvidence: evidence.organization,
+          ),
+        );
+      } on FormatException {
+        pending = true;
+        if (name == ownName) canPublish = false;
+      } on SourceException {
+        token.throwIfCancelled();
+        pending = true;
+        if (name == ownName) canPublish = false;
+      }
+    }
+    token.throwIfCancelled();
+    // Edits made while manifests were downloading must get their own revision.
+    organization.capture(device, encodeCover: _covers.encode);
+    final changes = organization.merge(
+      incoming,
+      encodeCover: _covers.encode,
+      decodeCover: _covers.decode,
+    );
+    if (changes > 0) {
+      libraryRevision++;
+      catalog.organizationDidMerge();
+      onLibraryMerged?.call();
+    }
+    final outgoing = organization.capture(device, encodeCover: _covers.encode);
+    if (canPublish && (!outgoing.isEmpty || ownText != null)) {
+      final text = jsonEncode({'version': 1, 'remarks': outgoing.toJson()});
+      if (text != ownText) {
+        _decodeRemarkManifest(text);
+        await store.writeRemarkManifest(
+          ownName,
+          utf8.encode(text),
+          replaceExisting: ownText != null,
+          cancellation: token,
+        );
+      }
+    }
+    return !pending;
   }
 
   Future<bool> _exchangeQuarkAccountConfigs(
@@ -1113,6 +1222,17 @@ class NutstoreSyncController extends ChangeNotifier {
 
 bool _v2RemoteProvider(String provider) =>
     provider == 'baidu' || provider == 'onedrive';
+
+OrganizationSnapshot _decodeRemarkManifest(String text) {
+  final value = jsonDecode(text);
+  if (value
+      case final Map<String, Object?> object &&
+          {'version': 1, 'remarks': final List<Object?> remarks}
+      when object.length == 2) {
+    return OrganizationSnapshot.fromJson(remarks, remarks: true);
+  }
+  throw const FormatException('Invalid library remarks manifest');
+}
 
 typedef _ReferenceSnapshot = ({
   List<LibraryRemoteReference> references,

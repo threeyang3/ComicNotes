@@ -1,3 +1,11 @@
+import '../../platform/local_file_access.dart';
+import '../folders/folder_settings.dart';
+import '../folders/folder_settings_editor.dart';
+import '../remarks/library_remark_card.dart';
+import '../settings/file_associations.dart';
+import 'add_comic_menu.dart';
+import 'local_comic_import.dart';
+import 'local_import_dialog.dart';
 import 'shelf_management.dart';
 import 'shelf_add_screen.dart';
 import 'shelf_filter.dart';
@@ -63,7 +71,6 @@ import 'package:flutter/services.dart';
 import 'import_title.dart';
 import 'book_metadata.dart';
 import 'volume_display_name.dart';
-import '../documents/local_document_factory.dart';
 import 'dart:io';
 import 'dart:async';
 import '../covers/cover_cache.dart';
@@ -97,7 +104,6 @@ import '../reader/reader_preferences_store.dart';
 import '../sources/sources_controller.dart';
 import '../sources/sources_screen.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
@@ -300,6 +306,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         onNutstoreSync: _openNutstoreSync,
         onAgentSettings: _openAgentSettings,
         onLocalStorage: _openLocalStorage,
+        onFileAssociations: _useNativeSettings
+            ? () => showFileAssociations(context)
+            : null,
         onBackup: widget.documentsDirectory == null
             ? null
             : () => showBackupPanel(
@@ -387,6 +396,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   );
 
   static const _menu = MethodChannel('comicnotes/menu');
+  final _localFiles = LocalFileAccess();
+  bool _importingLocal = false;
   late final _sourceLinks = NoteSourceLinks(onOpen: _openSourceUrl);
   StreamSubscription<Uri>? _agentLinks;
   int _sourceRequest = 0;
@@ -448,9 +459,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _startLinksAndRestoreReading() async {
     // Native cold-start links take precedence over the saved startup choice.
     try {
-      await _sourceLinks.start();
+      await _localFiles.start(_openExternalFiles);
     } on PlatformException {
       // An unavailable native link inbox must not block the library.
+    }
+    if (!mounted) return;
+    try {
+      await _sourceLinks.start();
+    } on PlatformException {
+      // File requests and source links have independent native inboxes.
     }
     if (!mounted ||
         !_startupRestorePending ||
@@ -554,6 +571,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   void dispose() {
     _sourceLinks.dispose();
+    _localFiles.dispose();
     unawaited(_agentLinks?.cancel());
     _menu.setMethodCallHandler(null);
     widget.preparations?.removeListener(_refreshPreparation);
@@ -571,8 +589,33 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _genreSearch.dispose();
     _nativeSettings?.dispose();
     if (widget.appPreferences == null) _appPreferences.dispose();
+    if (widget.readerPreferences == null) _readerPreferences.dispose();
     if (widget.preparations == null) _covers?.dispose();
     super.dispose();
+  }
+
+  Future<void> _entryFolderSettings(LibraryEntry entry) async {
+    final folder = _readerPreferences.folderForEntry(entry);
+    if (folder == null) {
+      _showMessage('请先在网盘浏览器中打开所属目录，再设置该文件夹。');
+      return;
+    }
+    await editFolderSettings(context, _readerPreferences, folder);
+  }
+
+  Future<void> _remarkPublication(LibraryEntry entry) async {
+    if (_catalog is! LibraryRemarksStore) return;
+    await showLibraryRemarkEditor(
+      context,
+      store: _catalog as LibraryRemarksStore,
+      target: LibraryRemarkTarget.publication(entry.publication.id),
+      title: volumeDisplayName(
+        entry,
+        includeSeries: true,
+        includeVolumeTitle: true,
+      ),
+    );
+    if (mounted) _refreshStorage();
   }
 
   Future<void> _reviewPublication(LibraryEntry entry) async {
@@ -619,6 +662,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
             ),
           ),
+          if (_catalog is LibraryRemarksStore) ...[
+            LibraryRemarkCard(
+              store: _catalog as LibraryRemarksStore,
+              target: LibraryRemarkTarget.series(id),
+              title: summary.series.title,
+              onChanged: () {
+                if (mounted) _refreshStorage();
+              },
+            ),
+            const SizedBox(height: 12),
+          ],
           PersonalReviewCard(
             key: ValueKey('series-review:${id.value}'),
             store: _personalReviews,
@@ -871,7 +925,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       ? null
                       : () => _selectSection('网盘来源'),
                   onAdd: _addPublication,
-                  onImport: _importCbz,
+                  onImport: _addComics,
                   shelves: _catalog.shelves,
                   onCreateShelf: _createShelf,
                   onRenameShelf: (shelf) async {
@@ -908,6 +962,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onNutstoreSync: _openNutstoreSync,
                         onAgentSettings: _openAgentSettings,
                         onLocalStorage: _openLocalStorage,
+                        onFileAssociations: _useNativeSettings
+                            ? () => showFileAssociations(context)
+                            : null,
                         onBackup: widget.documentsDirectory == null
                             ? null
                             : () => showBackupPanel(
@@ -941,7 +998,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           '全部',
                           sort: _LibrarySort.recentAdded,
                         ),
-                        onImport: _importCbz,
+                        onImport: _addComics,
                         opening: _opening,
                         searchController: _globalSearch,
                         onSearch: _filter == '主页'
@@ -1107,7 +1164,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               onCoverWidth: (value) =>
                                   setState(() => _coverWidth = value),
                               onAdd: _addPublication,
-                              onImport: _importCbz,
+                              onImport: _addComics,
                               onAddToShelf: selectedShelf == null
                                   ? null
                                   : () => _openShelfAdd(selectedShelf!),
@@ -1136,7 +1193,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                       onAll: () => _selectSection('全部'),
                                       filtered: _filter != '全部',
                                       onAdd: _addPublication,
-                                      onImport: _importCbz,
+                                      onImport: _addComics,
                                       onAddToShelf: selectedShelf == null
                                           ? null
                                           : () => _openShelfAdd(selectedShelf!),
@@ -1144,6 +1201,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   : _singleBooks
                                   ? SingleBookView(
                                       onReview: _reviewPublication,
+                                      onRemark: _remarkPublication,
+                                      onFolderSettings: _entryFolderSettings,
                                       onRenameVolume: _renamePublication,
                                       loadFilePaths: _loadFilePaths,
                                       onCropCover: _canCropCovers
@@ -1822,6 +1881,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onBrowseAuthor: _openAuthor,
               personalActivity: _seriesActivity(fullSummary),
               onReviewVolume: _reviewPublication,
+              onRemarkVolume: _remarkPublication,
+              onFolderSettingsVolume: _entryFolderSettings,
               onRenameVolume: _renamePublication,
               loadFilePaths: _loadFilePaths,
               onCropSeriesCover:
@@ -2174,247 +2235,222 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _selectSection('全部');
   }
 
-  Future<void> _importCbz({DocumentId? reattachTo}) async {
-    _cancelStartupRestore();
-    final picker = widget.selectCbzPath;
-    final String? selectedPath;
-    if (picker != null) {
-      selectedPath = await picker();
-    } else {
-      final files = await openFiles(
-        confirmButtonText: '导入',
-        acceptedTypeGroups: const [
-          XTypeGroup(
-            label: '漫画及同名 MangaTag 外挂',
-            extensions: ['cbz', 'pdf', 'epub', 'mobi', 'json'],
-          ),
-        ],
-      );
-      if (!mounted || files.isEmpty) return;
-      final comics = files
-          .where((file) => !file.path.toLowerCase().endsWith('.json'))
-          .toList();
-      if (comics.length != 1 ||
-          files.any(
-            (file) =>
-                file != comics.single &&
-                !p.equals(
-                  file.path,
-                  '${comics.single.path}$mangaTagSidecarSuffix',
-                ),
-          )) {
-        _showMessage('请选择一本漫画，可同时选中同目录的同名 MangaTag JSON。');
-        return;
-      }
-      selectedPath = comics.single.path;
+  LocalComicImporter _localImporter() => LocalComicImporter(
+    catalog: _catalog,
+    directory: widget.documentsDirectory!,
+    covers: _covers,
+    importCopy: widget.importCbz,
+    copyFile: _localFiles.copyFile,
+    listDirectory: _localFiles.listDirectory,
+    onMetadata: _bookMetadata.remember,
+  );
+
+  void _rememberImportedFolders(LocalComicImporter importer) {
+    if (importer.importedOrigins.isEmpty) return;
+    try {
+      _readerPreferences.rememberDocumentFolders({
+        for (final entry in importer.importedOrigins.entries)
+          entry.key: FolderLocation.local(p.dirname(entry.value)),
+      });
+    } catch (_) {
+      _showMessage('漫画已导入，文件夹阅读设置未能保存。');
     }
-    if (selectedPath == null || !mounted) return;
-    final managedDirectory = widget.documentsDirectory;
-    if (managedDirectory == null) {
+  }
+
+  Future<void> _addComics() async {
+    _cancelStartupRestore();
+    final method = await showAddComicMenu(
+      context,
+      cloud: widget.sources != null,
+    );
+    if (!mounted) return;
+    switch (method) {
+      case AddComicMethod.files:
+        await _importCbz();
+      case AddComicMethod.folder:
+        await _importFolder();
+      case AddComicMethod.cloud:
+        await _selectSection('网盘来源');
+      case AddComicMethod.manual:
+        await _addPublication();
+      case null:
+        break;
+    }
+  }
+
+  Future<void> _folderSettings(String path) async {
+    await editFolderSettings(
+      context,
+      _readerPreferences,
+      FolderLocation.local(path),
+    );
+  }
+
+  Future<void> _importFolder() async {
+    if (_importingLocal) return;
+    _cancelStartupRestore();
+    LocalFileSelection? selection;
+    _importingLocal = true;
+    try {
+      selection = await _localFiles.pick(folder: true);
+      if (selection == null || !mounted) return;
+      await _importBatch(folder: selection.paths.single);
+    } catch (_) {
+      if (mounted) _showMessage('无法打开本地文件夹，请重新选择并检查访问权限。');
+    } finally {
+      if (selection != null) await _localFiles.release(selection);
+      _importingLocal = false;
+    }
+  }
+
+  Future<void> _importBatch({
+    String? folder,
+    List<String> files = const [],
+  }) async {
+    if (widget.documentsDirectory == null) {
       _showMessage('当前预览未配置漫画存储位置');
       return;
     }
+    final importer = _localImporter();
+    await showLocalImportDialog(
+      context,
+      importer: importer,
+      folder: folder,
+      files: files,
+      onChanged: () {
+        if (mounted) _refreshStorage();
+      },
+      onFolderSettings: _folderSettings,
+    );
+    _rememberImportedFolders(importer);
+    if (mounted) _refreshStorage();
+  }
+
+  Future<void> _openExternalFiles(LocalFileSelection selection) async {
+    _cancelStartupRestore();
+    if (!mounted || _importingLocal) {
+      if (mounted) _showMessage('请完成当前导入，再打开这批文件。');
+      return;
+    }
+    _importingLocal = true;
+    try {
+      if (!await _returnToLibrary('全部') || !mounted) return;
+      if (selection.paths.length == 1 &&
+          await Directory(selection.paths.single).exists()) {
+        await _importBatch(folder: selection.paths.single);
+      } else {
+        final files = selection.paths.where(isLocalComicPath).toList();
+        if (files.length == 1) {
+          final result = await _importSingle(files.single);
+          if (result != null && mounted) await _openEntry(result.entry);
+        } else if (files.isNotEmpty) {
+          await _importBatch(files: files);
+        }
+      }
+    } catch (_) {
+      if (mounted) _showMessage('无法打开所选漫画，请检查文件是否完整及访问权限。');
+    } finally {
+      _importingLocal = false;
+    }
+  }
+
+  Future<void> _importCbz({DocumentId? reattachTo}) async {
+    if (_importingLocal) return;
+    _cancelStartupRestore();
+    _importingLocal = true;
+    LocalFileSelection? selection;
+    try {
+      if (widget.selectCbzPath != null) {
+        final path = await widget.selectCbzPath!();
+        if (path != null) selection = LocalFileSelection([path]);
+      } else {
+        selection = await _localFiles.pick();
+      }
+      if (selection == null || !mounted) return;
+      final files = selection.paths.where(isLocalComicPath).toList();
+      if (files.isEmpty) {
+        _showMessage('请选择 CBZ、PDF、图片 EPUB 或 MOBI 漫画文件。');
+        return;
+      }
+      if (reattachTo != null && files.length != 1) {
+        _showMessage('重新关联文件时，请只选择一本漫画。');
+        return;
+      }
+      if (files.length > 1) {
+        await _importBatch(files: files);
+        return;
+      }
+      await _importSingle(
+        files.single,
+        reattachTo: reattachTo,
+        offerUpload: true,
+      );
+    } catch (error) {
+      if (mounted) {
+        _showMessage(
+          error is ComicDocumentException
+              ? error.message
+              : '导入未完成，请检查文件、权限和剩余空间。',
+        );
+      }
+    } finally {
+      if (selection != null) await _localFiles.release(selection);
+      _importingLocal = false;
+    }
+  }
+
+  Future<LocalComicImportResult?> _importSingle(
+    String path, {
+    DocumentId? reattachTo,
+    bool offerUpload = false,
+  }) async {
+    if (widget.documentsDirectory == null) {
+      _showMessage('当前预览未配置漫画存储位置');
+      return null;
+    }
     final upload = widget.baiduImportUpload;
-    final destination = reattachTo == null ? upload?.target : null;
+    final destination = offerUpload && reattachTo == null
+        ? upload?.target
+        : null;
     var uploadAfterImport = false;
     if (destination != null && destination.enabled) {
       final choice = await chooseUploadForImport(
         context,
-        name: p.basename(selectedPath),
+        name: p.basename(path),
         account: upload!.accountLabel(destination.sourceId),
         directory: destination.directory,
       );
-      if (choice == null || !mounted) return;
+      if (choice == null || !mounted) return null;
       uploadAfterImport = choice;
     }
-    try {
-      final coverCache = _covers;
-      final coverGeneration = coverCache?.generation;
-      final documentId = reattachTo ?? _catalog.allocateDocumentId();
-      String? chapterVersion;
-      final imported = widget.importCbz == null
-          ? await LocalDocumentFactory.importCopy(
-              selectedPath,
-              managedDirectory,
-              documentId,
-              onChapterVersion: (version) => chapterVersion = version,
-            )
-          : await widget.importCbz!(selectedPath, managedDirectory, documentId);
-      final document = imported.document;
-      late final ComicInfo? comicInfo;
-      late final int pageCount;
-      late final List<DocumentPage> documentPages;
-      late final String documentFingerprint;
-      Uint8List? preparedCover;
+    final importer = _localImporter();
+    final result = await importer.importFile(path, reattachTo: reattachTo);
+    _rememberImportedFolders(importer);
+    if (!mounted) return result;
+    if (reattachTo == null) _selectSection('全部');
+    _refreshStorage();
+    String? message;
+    if (uploadAfterImport) {
       try {
-        if (document.id != documentId) {
-          throw StateError('Imported document identity does not match Catalog');
+        if (upload!.enqueue(
+          result.entry.document.id,
+          result.entry.replica!.location,
+          p.basename(path),
+          destination!,
+        )) {
+          message = '已加入百度网盘上传队列。';
         }
-        comicInfo = document.embeddedComicInfo;
-        pageCount = document.pages.length;
-        documentPages = document.documentPages;
-        documentFingerprint = document.fingerprint;
-        if (mounted && coverCache != null) {
-          try {
-            preparedCover = await document.coverBytes();
-          } catch (_) {
-            // A derived thumbnail is optional; the validated import survives.
-          }
-        }
-      } finally {
-        await document.close();
+      } catch (_) {
+        message = '未能加入上传队列，本机导入已保存。';
       }
-      final documentPath = imported.replicaLocation;
-      final now = DateTime.now().toUtc();
-      final basename = p.basenameWithoutExtension(selectedPath);
-      final entries = _catalog.entries;
-      Series? findSeriesByTitle(String name) {
-        final normalized = name.trim().toLowerCase();
-        return entries
-            .where(
-              (entry) => entry.series.title.trim().toLowerCase() == normalized,
-            )
-            .firstOrNull
-            ?.series;
-      }
-
-      final title = ImportTitle.parse(
-        basename,
-        isKnownSeries: (name) => findSeriesByTitle(name) != null,
-      );
-      final seriesTitle = comicInfo?.series ?? title.series;
-      final series =
-          findSeriesByTitle(seriesTitle) ??
-          Series(
-            id: SeriesId('series-${now.microsecondsSinceEpoch}'),
-            title: seriesTitle,
-            author: comicInfo?.writer ?? comicInfo?.penciller,
-            originalTitle: comicInfo?.originalTitle,
-          );
-      final embeddedNumber = int.tryParse(comicInfo?.number ?? '', radix: 10);
-      final number = embeddedNumber != null && embeddedNumber >= 0
-          ? embeddedNumber
-          : title.number;
-      final fallbackTitle = number != title.number && number != null
-          ? ImportTitle.volumeLabel(number)
-          : number == null
-          ? seriesTitle
-          : title.publication;
-      final publication = Publication(
-        id: PublicationId('publication-${now.microsecondsSinceEpoch}'),
-        seriesId: series.id,
-        title: comicInfo?.title ?? fallbackTitle,
-        number: number,
-        sortOrder: number ?? 0,
-        releaseDate: comicInfo?.releaseDate,
-      );
-      final entry = LibraryEntry(
-        series: series,
-        publication: publication,
-        originLocations: [p.normalize(p.absolute(selectedPath))],
-        edition:
-            comicInfo?.edition ?? (comicInfo == null ? null : title.edition),
-        document: Document(
-          id: documentId,
-          format: LocalDocumentFactory.formatForPath(selectedPath),
-          title: comicInfo?.title ?? basename,
-          pageCount: pageCount,
-          fingerprint: documentFingerprint,
-          pages: documentPages,
-          createdAt: now,
-        ),
-        documentPages: documentPages,
-        replica: DocumentReplica(
-          id: DocumentReplicaId('replica-${now.microsecondsSinceEpoch}'),
-          documentId: documentId,
-          sourceId: const SourceId('local'),
-          locator: SourceLocator(documentPath),
-          kind: DocumentReplicaKind.managedLocal,
-          updatedAt: now,
-        ),
-      );
-      final catalog = _catalog;
-      final attached = catalog is SqliteLibraryCatalog
-          ? catalog.attachSyncedLocalFile(entry, target: reattachTo)
-          : null;
-      if (attached == null && reattachTo != null) {
-        if (widget.importCbz == null) {
-          await File(documentPath).delete();
-          final sidecar = File('$documentPath$mangaTagSidecarSuffix');
-          if (await sidecar.exists()) await sidecar.delete();
-          final parent = p.dirname(documentPath);
-          if (p.equals(p.dirname(parent), managedDirectory)) {
-            await Directory(parent).delete();
-          }
-        }
-        _showMessage('所选文件与书库记录的版本不一致，请选择同一版本的原文件。');
-        return;
-      }
-      if (attached == null) catalog.add(entry);
-      if (chapterVersion case final String version) {
-        _bookMetadata.remember(attached ?? documentId, version, comicInfo);
-      }
-      if (catalog is DocumentChapterCacheStore && chapterVersion != null) {
-        (catalog as DocumentChapterCacheStore).saveChapterCache(
-          attached ?? documentId,
-          chapterCacheEntry(
-            chapterVersion,
-            comicInfo?.chapters ?? const [],
-            fingerprint: documentFingerprint,
-            pageCount: pageCount,
-          ),
-        );
-      }
-      if (!mounted) return;
-      if (coverCache != null && preparedCover != null) {
-        final current = catalog
-            .browseDocument(attached ?? documentId)
-            ?.document;
-        if (current != null &&
-            current.fingerprint == documentFingerprint &&
-            current.pageCount == pageCount) {
-          try {
-            await coverCache.storePrepared(
-              current,
-              preparedCover,
-              expectedGeneration: coverGeneration!,
-            );
-          } catch (_) {
-            // The book is already committed even if thumbnail storage fails.
-          }
-        }
-      }
-      if (!mounted) return;
-      if (reattachTo == null) _selectSection('全部');
-      _refreshStorage();
-      String? uploadMessage;
-      if (uploadAfterImport) {
-        try {
-          if (upload!.enqueue(
-            attached ?? documentId,
-            documentPath,
-            p.basename(selectedPath),
-            destination!,
-          )) {
-            uploadMessage = '已加入百度网盘上传队列。';
-          }
-        } catch (_) {
-          uploadMessage = '未能加入上传队列，本机导入已保存。';
-        }
-      }
-      _showMessage(
-        uploadMessage ??
-            (attached == null
-                ? '已导入 ${volumeDisplayName(entry, includeSeries: true)} · $pageCount 页'
-                : '已连接本机文件，可继续阅读。'),
-      );
-    } on ComicDocumentException catch (error) {
-      _showMessage(error.message);
-    } on FileSystemException catch (error) {
-      _showMessage('无法复制漫画：${error.message}');
-    } catch (error) {
-      _showMessage('导入未完成，请重试。');
     }
+    _showMessage(
+      message ??
+          (result.existing
+              ? '这本漫画已在书库中。'
+              : '已导入 ${volumeDisplayName(result.entry, includeSeries: true)} · ${result.entry.document.pageCount} 页'),
+    );
+    return result;
   }
 
   NoteAttachments? get _noteAttachments => widget.documentsDirectory == null
@@ -3300,7 +3336,7 @@ class _LibraryHeader extends StatelessWidget {
                       ),
                   if (batchActions == null)
                     IconButton(
-                      tooltip: '导入漫画',
+                      tooltip: '添加漫画',
                       onPressed: onImport,
                       icon: const Icon(CupertinoIcons.plus),
                     ),
@@ -3562,7 +3598,7 @@ class _EmptyLibrary extends StatelessWidget {
         : FilledButton.icon(
             onPressed: onImport,
             icon: const Icon(CupertinoIcons.square_arrow_down, size: 18),
-            label: const Text('导入漫画'),
+            label: const Text('添加漫画'),
           ),
   );
 }
@@ -3713,6 +3749,7 @@ class _PublicationTile extends StatelessWidget {
                 document: primary.document,
                 title: summary.series.title,
                 seriesCover: seriesArtworkUri(summary),
+                applyFolderCover: summary.series.coverUri == null,
                 cache: covers,
                 centerLandscapeInFrame: true,
               ),
@@ -3969,6 +4006,7 @@ class _PublicationList extends StatelessWidget {
           document: seriesCoverEntry(summary).document,
           title: info.title,
           seriesCover: seriesArtworkUri(summary),
+          applyFolderCover: summary.series.coverUri == null,
           cache: covers,
           centerInFrame: true,
         ),
@@ -4068,6 +4106,8 @@ class _SeriesDetailScreen extends StatelessWidget {
     this.relatedLinks,
     this.personalActivity,
     this.onReviewVolume,
+    this.onRemarkVolume,
+    this.onFolderSettingsVolume,
     required this.appPreferences,
     this.covers,
     this.offline,
@@ -4124,6 +4164,8 @@ class _SeriesDetailScreen extends StatelessWidget {
   final ValueChanged<LibraryEntry>? onCropBookCover, onResetBookCover;
   final ValueChanged<LibraryEntry>? onRenameVolume;
   final ValueChanged<LibraryEntry>? onReviewVolume;
+  final ValueChanged<LibraryEntry>? onRemarkVolume;
+  final ValueChanged<LibraryEntry>? onFolderSettingsVolume;
   final ValueChanged<LibraryEntry> onMove;
   final ValueChanged<LibraryEntry> onEdition;
   final ValueChanged<Set<DocumentId>>? onBatchEdition;
@@ -4533,6 +4575,12 @@ class _SeriesDetailScreen extends StatelessWidget {
       children: [
         Divider(height: 1, color: CNPalette.of(context).separator),
         _SeriesVolumeRow(
+          onFolderSettings: onFolderSettingsVolume == null
+              ? null
+              : () => onFolderSettingsVolume!(entry),
+          onRemark: onRemarkVolume == null
+              ? null
+              : () => onRemarkVolume!(entry),
           onReview: onReviewVolume == null
               ? null
               : () => onReviewVolume!(entry),
@@ -5080,6 +5128,8 @@ class _SeriesVolumeRow extends StatelessWidget {
   final Future<List<BookFilePath>> Function()? loadFilePaths;
   const _SeriesVolumeRow({
     this.onReview,
+    this.onRemark,
+    this.onFolderSettings,
     required this.openMetadataDocument,
     required this.loadMetadata,
     this.loadFilePaths,
@@ -5113,6 +5163,8 @@ class _SeriesVolumeRow extends StatelessWidget {
   final LibraryEntry entry;
   final VoidCallback? onRenameVolume;
   final VoidCallback? onReview;
+  final VoidCallback? onRemark;
+  final VoidCallback? onFolderSettings;
   final VoidCallback? onCropCover, onResetCover;
   final LibraryFileAvailability availability;
   final CoverCache? covers;
@@ -5438,6 +5490,10 @@ class _SeriesVolumeRow extends StatelessWidget {
         onEdition();
       case 'series':
         onMove();
+      case 'folderSettings':
+        onFolderSettings?.call();
+      case 'remark':
+        onRemark?.call();
       case 'personalReview':
         onReview?.call();
       case 'renameVolume':
@@ -5493,6 +5549,9 @@ class _SeriesVolumeRow extends StatelessWidget {
         ('shelf', '单本加入书架', CupertinoIcons.bookmark),
         ('edition', '设置文件版本', CupertinoIcons.doc_on_doc),
         ('series', '更改所属系列', CupertinoIcons.square_stack_3d_up),
+        if (onFolderSettings != null)
+          ('folderSettings', '所属文件夹设置…', CupertinoIcons.folder),
+        if (onRemark != null) ('remark', '卷册备注…', CupertinoIcons.text_bubble),
         if (onReview != null) ('personalReview', '单本评价…', CupertinoIcons.star),
         if (onRenameVolume != null)
           ('renameVolume', '修改卷名…', CupertinoIcons.pencil),

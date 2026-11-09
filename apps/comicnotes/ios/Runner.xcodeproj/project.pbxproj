@@ -20,6 +20,11 @@
 		C63B31ED61DD401C90274ED1 /* IPadCredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C63B31ED61DD401C90274ED0 /* IPadCredentialStore.swift */; };
 		C63B31ED61DD401C90274ED3 /* IPadWebAuthorization.swift in Sources */ = {isa = PBXBuildFile; fileRef = C63B31ED61DD401C90274ED2 /* IPadWebAuthorization.swift */; };
 		C63B31ED61DD401C90274ED5 /* OpenListWebFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C63B31ED61DD401C90274ED4 /* OpenListWebFlow.swift */; };
+		D63B31ED61DD401C90274ED1 /* IPadQuarkAuthorization.swift in Sources */ = {isa = PBXBuildFile; fileRef = D63B31ED61DD401C90274ED0 /* IPadQuarkAuthorization.swift */; };
+		D63B31ED61DD401C90274ED3 /* QuarkWebFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = D63B31ED61DD401C90274ED2 /* QuarkWebFlow.swift */; };
+		E63B31ED61DD401C90274010 /* IPadFileAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = E63B31ED61DD401C90274000 /* IPadFileAccess.swift */; };
+		E63B31ED61DD401C90274011 /* LocalFilesInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = E63B31ED61DD401C90274001 /* LocalFilesInbox.swift */; };
+		E63B31ED61DD401C90274012 /* CoordinatedLocalFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = E63B31ED61DD401C90274002 /* CoordinatedLocalFiles.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -71,8 +76,13 @@
 		C63B31ED61DD401C90274ED0 /* IPadCredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IPadCredentialStore.swift; path = IPadCredentialStore.swift; sourceTree = "<group>"; };
 		C63B31ED61DD401C90274ED2 /* IPadWebAuthorization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IPadWebAuthorization.swift; path = IPadWebAuthorization.swift; sourceTree = "<group>"; };
 		C63B31ED61DD401C90274ED4 /* OpenListWebFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OpenListWebFlow.swift; path = ../../apple/OpenListWebFlow.swift; sourceTree = "<group>"; };
+		D63B31ED61DD401C90274ED0 /* IPadQuarkAuthorization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadQuarkAuthorization.swift; sourceTree = "<group>"; };
+		D63B31ED61DD401C90274ED2 /* QuarkWebFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = QuarkWebFlow.swift; path = ../../apple/QuarkWebFlow.swift; sourceTree = "<group>"; };
 		DB1A87BD4C1A2364188C0B9E /* Pods-Runner.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.release.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"; sourceTree = "<group>"; };
 		FE1CE1BEF96C833ADE6D9AAC /* Pods-Runner.profile.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.profile.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.profile.xcconfig"; sourceTree = "<group>"; };
+		E63B31ED61DD401C90274000 /* IPadFileAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IPadFileAccess.swift; path = IPadFileAccess.swift; sourceTree = "<group>"; };
+		E63B31ED61DD401C90274001 /* LocalFilesInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LocalFilesInbox.swift; path = ../../apple/LocalFilesInbox.swift; sourceTree = "<group>"; };
+		E63B31ED61DD401C90274002 /* CoordinatedLocalFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CoordinatedLocalFiles.swift; path = ../../apple/CoordinatedLocalFiles.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -161,6 +171,11 @@
 				C63B31ED61DD401C90274ED0 /* IPadCredentialStore.swift */,
 				C63B31ED61DD401C90274ED2 /* IPadWebAuthorization.swift */,
 				C63B31ED61DD401C90274ED4 /* OpenListWebFlow.swift */,
+				D63B31ED61DD401C90274ED0 /* IPadQuarkAuthorization.swift */,
+				D63B31ED61DD401C90274ED2 /* QuarkWebFlow.swift */,
+				E63B31ED61DD401C90274002 /* CoordinatedLocalFiles.swift */,
+				E63B31ED61DD401C90274001 /* LocalFilesInbox.swift */,
+				E63B31ED61DD401C90274000 /* IPadFileAccess.swift */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
@@ -392,6 +407,11 @@
 				C63B31ED61DD401C90274ED1 /* IPadCredentialStore.swift in Sources */,
 				C63B31ED61DD401C90274ED3 /* IPadWebAuthorization.swift in Sources */,
 				C63B31ED61DD401C90274ED5 /* OpenListWebFlow.swift in Sources */,
+				D63B31ED61DD401C90274ED1 /* IPadQuarkAuthorization.swift in Sources */,
+				D63B31ED61DD401C90274ED3 /* QuarkWebFlow.swift in Sources */,
+				E63B31ED61DD401C90274012 /* CoordinatedLocalFiles.swift in Sources */,
+				E63B31ED61DD401C90274011 /* LocalFilesInbox.swift in Sources */,
+				E63B31ED61DD401C90274010 /* IPadFileAccess.swift in Sources */,
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,

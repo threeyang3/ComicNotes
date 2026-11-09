@@ -115,4 +115,64 @@ void main() {
     network.complete();
     expect(committed, isFalse);
   });
+
+  test(
+    'provider identity mismatch keeps the same login sheet available',
+    () async {
+      final result = authorizeQuarkInWebView(
+        cancellation: CancellationController().token,
+        connect: (_, _) async {
+          throw const AccountException(AccountProblem.accountMismatch);
+        },
+      );
+      await opened.future;
+      expect(await confirmInWebView(), '当前网页账号与原连接不同，请登录原账号。');
+      expect(closed.isCompleted, isFalse);
+      final cancelled = expectLater(result, throwsA(isA<AccountException>()));
+      closed.complete(false);
+      await cancelled;
+    },
+  );
+
+  test(
+    'cancelling the account form closes the native sheet before a late save',
+    () async {
+      final cancellation = CancellationController();
+      final verifying = Completer<void>();
+      final network = Completer<void>();
+      var saved = false;
+      var closes = 0;
+      messenger.setMockMethodCallHandler(_platform, (call) async {
+        if (call.method == 'openQuarkAuthorization') {
+          opened.complete(call);
+          return closed.future;
+        }
+        if (call.method == 'closeQuarkAuthorization') {
+          closes++;
+          closed.complete(false);
+          return null;
+        }
+        throw MissingPluginException();
+      });
+      final result = authorizeQuarkInWebView(
+        cancellation: cancellation.token,
+        connect: (_, token) async {
+          verifying.complete();
+          await token.wait(network.future);
+          token.throwIfCancelled();
+          saved = true;
+        },
+      );
+      final cancelled = expectLater(result, throwsA(anything));
+      await opened.future;
+      final reply = confirmInWebView();
+      await verifying.future;
+      cancellation.cancel();
+      await cancelled;
+      expect(await reply, '已取消连接。');
+      expect(closes, 1);
+      network.complete();
+      expect(saved, isFalse);
+    },
+  );
 }

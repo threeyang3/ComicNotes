@@ -6,6 +6,8 @@ import '../documents/document_capabilities.dart';
 import '../library/document_edition_editor.dart' show fileEdition;
 import '../library/import_title.dart';
 import '../library/volume_display_name.dart';
+import '../folders/folder_settings_scope.dart';
+import '../folders/folder_settings_editor.dart';
 import 'package:comicnotes_application/comicnotes_application.dart'
     show remoteDocumentFormat;
 import 'package:flutter/material.dart';
@@ -41,6 +43,12 @@ class _SourcesScreenState extends State<SourcesScreen> {
   final _search = TextEditingController();
   final _sourceScroll = ScrollController();
   final _selected = <SourceLocator>{};
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    model.folderPreferences = FolderSettingsScope.maybeOf(context)?.store;
+  }
+
   void _navigate() {
     ++_navigation;
     _selected.clear();
@@ -186,6 +194,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
     final files = [for (final (file, _) in books) file];
     final results = await model.addBatch(
       files,
+      preferences: FolderSettingsScope.maybeOf(context)?.store,
       seriesId: draft.series,
       newSeriesTitle: draft.newSeries,
       hints: {for (final (file, hint) in books) file.locator: hint},
@@ -281,6 +290,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
     }
     final result = await model.add(
       entry,
+      preferences: FolderSettingsScope.maybeOf(context)?.store,
       title: draft.title,
       seriesId: draft.series,
       newSeriesTitle: draft.newSeries,
@@ -729,6 +739,8 @@ class _SourcesScreenState extends State<SourcesScreen> {
 
   Widget _directoryToolbar(CNPalette palette, {required bool compact}) {
     final canNavigate = model.browsingBinding != null && !model.adding;
+    final settings = FolderSettingsScope.maybeOf(context)?.store;
+    final folder = model.currentFolder;
     final path = Row(
       children: [
         IconButton(
@@ -794,6 +806,19 @@ class _SourcesScreenState extends State<SourcesScreen> {
             ),
           ),
         ),
+        if (settings != null && folder != null)
+          IconButton(
+            tooltip: '文件夹设置',
+            onPressed: canNavigate
+                ? () async {
+                    if (await editFolderSettings(context, settings, folder) &&
+                        mounted) {
+                      model.rememberExistingFolderSettings(settings);
+                    }
+                  }
+                : null,
+            icon: const Icon(CupertinoIcons.slider_horizontal_3, size: 18),
+          ),
       ],
     );
     final search = _directorySearch(palette);

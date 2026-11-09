@@ -1,7 +1,12 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/covers/cover_cache.dart';
+import 'package:comicnotes/features/covers/folder_cover_artwork.dart';
+import 'package:comicnotes/features/folders/folder_settings.dart';
+import 'package:comicnotes/features/folders/folder_settings_scope.dart';
+import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -23,6 +28,111 @@ void main() {
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
     await root.delete(recursive: true);
+  });
+
+  testWidgets('folder half covers reuse thumbnails and manual selection wins', (
+    tester,
+  ) async {
+    _display(tester);
+    final store = ReaderPreferencesStore();
+    addTearDown(store.dispose);
+    final folder = FolderLocation.local(root.path);
+    store.rememberDocumentFolder(document.id.value, folder);
+    store.saveFolder(
+      folder,
+      const FolderSettings(cover: FolderCoverPolicy.leftHalf),
+    );
+    late CoverCache covers;
+    late File manual;
+    var opens = 0;
+    await tester.runAsync(() async {
+      covers = CoverCache(
+        directory: '${root.path}/covers',
+        openDocument: (_) async {
+          opens++;
+          throw StateError('folder policy must reuse the thumbnail');
+        },
+      );
+      addTearDown(covers.dispose);
+      final source = img.Image(width: 400, height: 300);
+      for (final pixel in source) {
+        pixel.setRgb(pixel.x < 200 ? 255 : 0, 0, pixel.x < 200 ? 0 : 255);
+      }
+      final png = img.encodePng(source);
+      manual = await File('${root.path}/manual.png').writeAsBytes(png);
+      await covers.storePrepared(
+        document,
+        png,
+        expectedGeneration: covers.generation,
+      );
+    });
+    final boundary = GlobalKey();
+    Widget host({Uri? chosen, bool apply = true}) => FolderSettingsScope(
+      store: store,
+      child: _host(
+        width: 100,
+        child: RepaintBoundary(
+          key: boundary,
+          child: ComicCover(
+            document: document,
+            title: 'Folder cover',
+            cache: covers,
+            seriesCover: chosen,
+            applyFolderCover: apply,
+          ),
+        ),
+      ),
+    );
+    Future<void> resolveHalf() async {
+      await tester.runAsync(() async {
+        for (var attempt = 0; attempt < 100; attempt++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+          await tester.pump();
+          final found = find.byType(FolderCoverArtwork);
+          if (found.evaluate().isEmpty) continue;
+          final widget = tester.widget<FolderCoverArtwork>(found);
+          await precacheImage(widget.image, tester.element(found));
+          await tester.pump();
+          return;
+        }
+        fail('Folder thumbnail did not load');
+      });
+    }
+
+    Future<List<int>> centerPixel() async {
+      final render =
+          boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final captured = await render.toImage();
+      try {
+        final bytes = (await captured.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        ))!;
+        final offset =
+            ((captured.height ~/ 2) * captured.width + captured.width ~/ 2) * 4;
+        return [bytes.getUint8(offset), bytes.getUint8(offset + 2)];
+      } finally {
+        captured.dispose();
+      }
+    }
+
+    await tester.pumpWidget(host());
+    await resolveHalf();
+    expect(await tester.runAsync(centerPixel), [255, 0]);
+    store.saveFolder(
+      folder,
+      const FolderSettings(cover: FolderCoverPolicy.rightHalf),
+    );
+    await tester.pump();
+    expect(await tester.runAsync(centerPixel), [0, 255]);
+    await tester.pumpWidget(host(chosen: manual.uri));
+    await _resolve(tester);
+    expect(find.byType(FolderCoverArtwork), findsNothing);
+    await tester.pumpWidget(host(apply: false));
+    await _resolve(tester);
+    expect(find.byType(FolderCoverArtwork), findsNothing);
+    expect(opens, 0);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   for (final sourceWidth in [1, 200]) {

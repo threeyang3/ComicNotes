@@ -505,6 +505,8 @@ class _HomePoster extends StatelessWidget {
                     document: entry.document,
                     title: summary.series.title,
                     cache: covers,
+                    applyFolderCover:
+                        reading || summary.series.coverUri == null,
                     seriesCover: reading
                         ? entry.publication.coverUri
                         : seriesArtworkUri(summary),

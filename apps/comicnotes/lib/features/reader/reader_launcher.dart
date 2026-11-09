@@ -594,6 +594,8 @@ class ReaderLauncher {
     return preferences?.forSeries(
           entry.series.id.value,
           automatic: automatic,
+          documentId: entry.document.id.value,
+          folder: preferences?.folderForEntry(entry),
         ) ??
         automatic;
   }

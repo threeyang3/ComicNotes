@@ -325,6 +325,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
           child: ComicCover(
             title: series.title,
             seriesCover: seriesArtworkUri(summary),
+            applyFolderCover: summary.series.coverUri == null,
             document: seriesCoverEntry(summary).document,
             cache: covers,
             cachedOnly: cachedCoversOnly,

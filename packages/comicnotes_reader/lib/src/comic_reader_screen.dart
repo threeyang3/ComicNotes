@@ -1291,7 +1291,7 @@ Shift + ↑ / ↓  左转／右转当前页
         const PopupMenuItem(
           height: 30,
           value: 'reset',
-          child: Text('本系列恢复全局默认'),
+          child: Text('本系列恢复继承设置'),
         ),
     ],
   );

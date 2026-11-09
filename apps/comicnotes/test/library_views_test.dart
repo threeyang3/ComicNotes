@@ -597,7 +597,7 @@ void main() {
     expect(preferences.value.singleBookColumnStyles, isEmpty);
 
     await openColumns();
-    await tester.tap(find.widgetWithText(CheckboxListTile, '系列进度'));
+    await tester.tap(find.widgetWithText(CNCheckboxListTile, '系列进度'));
     await tester.tap(find.text('应用'));
     await tester.pumpAndSettle();
     expect(find.text('系列进度'), findsNothing);
@@ -619,12 +619,12 @@ void main() {
     expect(find.text('格式'), findsNothing);
     expect(find.text('CBZ'), findsNothing);
     await openColumns();
-    await tester.tap(find.widgetWithText(CheckboxListTile, '格式'));
+    await tester.tap(find.widgetWithText(CNCheckboxListTile, '格式'));
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(preferences.value.visibleSingleBookColumns, isNull);
     await openColumns();
-    await tester.tap(find.widgetWithText(CheckboxListTile, '格式'));
+    await tester.tap(find.widgetWithText(CNCheckboxListTile, '格式'));
     await tester.tap(find.text('应用'));
     await tester.pumpAndSettle();
     expect(find.text('格式'), findsOneWidget);
@@ -652,7 +652,7 @@ void main() {
     await tester.pumpWidget(ComicNotesApp(catalog: MemoryLibraryCatalog()));
     await tester.tap(find.text('全部').first);
     await tester.pumpAndSettle();
-    expect(find.byTooltip('导入漫画').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('添加漫画').hitTestable(), findsOneWidget);
     expect(find.byTooltip('书库选项').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
