@@ -142,7 +142,7 @@ void main() {
                 ),
               ),
             );
-            await tester.pump();
+            await _waitForImageWidget(tester);
             final image = find.byType(Image);
             await precacheImage(
               tester.widget<Image>(image).image,
@@ -154,10 +154,18 @@ void main() {
             find.byType(RawImage),
           );
           final image = renderImage.image!;
-          expect(image.width, (width * 2).round());
+          // Nearby window sizes share a decode bucket; never undersample the
+          // slot or allocate more than one bucket of additional pixels.
+          expect(
+            image.width,
+            inInclusiveRange((width * 2).round(), (width * 2).round() + 63),
+          );
           expect(
             image.height,
-            seriesCover ? (width * 3).round() : (width * 2).round(),
+            inInclusiveRange(
+              seriesCover ? (width * 3).round() : (width * 2).round(),
+              (seriesCover ? (width * 3).round() : (width * 2).round()) + 63,
+            ),
           );
           expect(renderImage.fit, BoxFit.contain);
           expect(
@@ -346,7 +354,7 @@ void main() {
                 ),
               ),
             );
-            await tester.pump();
+            await _waitForImageWidget(tester);
             final image = find.byType(Image);
             await precacheImage(
               tester.widget<Image>(image).image,
@@ -604,6 +612,45 @@ void main() {
       await slow;
     }
   });
+
+  test('reading pauses source extraction while cached covers pass', () async {
+    final initial = cache();
+    final thumbnail = (await initial.load(record))!;
+    await initial.dispose();
+    final covers = cache();
+    addTearDown(covers.dispose);
+    covers.setSourceWorkPaused(true);
+    final next = Document(
+      id: const DocumentId('queued-while-reading'),
+      format: record.format,
+      pageCount: 2,
+    );
+    final request = covers.request(next);
+    var completed = false;
+    unawaited(request.future.then((_) => completed = true));
+    expect((await covers.load(record))?.path, thumbnail.path);
+    await covers.load(next, cachedOnly: true);
+    expect(completed, isFalse);
+    expect(opens, 1);
+    covers.setSourceWorkPaused(false);
+    expect(await request.future, isNotNull);
+    expect(opens, 2);
+    request.dispose();
+  });
+
+  test(
+    'disposing a reader-paused queue does not open a source or hang',
+    () async {
+      final covers = cache();
+      covers.setSourceWorkPaused(true);
+      final request = covers.request(record);
+      await covers.load(record, cachedOnly: true);
+      await covers.dispose();
+      expect(await request.future, isNull);
+      expect(opens, 0);
+      request.dispose();
+    },
+  );
 
   test(
     'a detail request promotes a queued thumbnail without duplicating it',
@@ -1061,6 +1108,15 @@ void main() {
       restarted.dispose();
     },
   );
+}
+
+Future<void> _waitForImageWidget(WidgetTester tester) async {
+  for (var attempt = 0; attempt < 100; attempt++) {
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await tester.pump();
+    if (find.byType(Image).evaluate().isNotEmpty) return;
+  }
+  fail('Cover file lookup did not finish');
 }
 
 class _ObservedCoverDocument extends ComicDocument

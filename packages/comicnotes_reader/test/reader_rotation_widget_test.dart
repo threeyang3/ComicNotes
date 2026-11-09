@@ -266,9 +266,7 @@ void main() {
       );
       await _settle(tester, document);
       await _rotate(tester, document, '向右旋转 90°');
-      await tester.tap(find.byTooltip('分享'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('仅放大查看'));
+      await _selectMenu(tester, '分享', '仅放大查看');
       await tester.pumpAndSettle();
       final preview = find.byKey(const ValueKey('reader-full-page-preview'));
       expect(
@@ -281,9 +279,7 @@ void main() {
       );
       await tester.tap(find.byTooltip('关闭整页预览'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('分享'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('复制漫画图片'));
+      await _selectMenu(tester, '分享', '复制漫画图片');
       for (var attempt = 0; attempt < 100 && !copied.isCompleted; attempt++) {
         await tester.pump(const Duration(milliseconds: 16));
         await tester.runAsync(
@@ -340,10 +336,42 @@ Future<void> _rotate(
   _RotationDocument document,
   String label,
 ) async {
-  await tester.tap(find.byTooltip('旋转当前页'));
+  await _selectMenu(tester, '旋转当前页', label);
+  await _settle(tester, document);
+}
+
+Future<void> _selectMenu(
+  WidgetTester tester,
+  String tooltip,
+  String label,
+) async {
+  final context = tester.element(find.byType(ComicReaderScreen));
+  if (Theme.of(context).platform == TargetPlatform.macOS) {
+    const channel = MethodChannel('comicnotes/context-menu');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var selected = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'show');
+      final items = (call.arguments as Map)['items'] as List;
+      final item = items.cast<Map>().singleWhere(
+        (item) => item['label'] == label,
+      );
+      expect(item['enabled'], isTrue);
+      selected = true;
+      return item['id'];
+    });
+    try {
+      await tester.tap(find.byTooltip(tooltip));
+      await tester.pumpAndSettle();
+      expect(selected, isTrue);
+    } finally {
+      messenger.setMockMethodCallHandler(channel, null);
+    }
+    return;
+  }
+  await tester.tap(find.byTooltip(tooltip));
   await tester.pumpAndSettle();
   await tester.tap(find.text(label));
-  await _settle(tester, document);
 }
 
 Future<void> _layout(

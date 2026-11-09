@@ -5,6 +5,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:comicnotes_reader/src/reader_page_curl.dart';
 import 'package:flutter/cupertino.dart' show CupertinoAlertDialog;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -72,6 +73,7 @@ void main() {
         'none',
         'slide',
         'fade',
+        'curl',
       ]);
       expect(paused.last, isTrue);
       form.complete({'effect': 'none'});
@@ -102,6 +104,297 @@ void main() {
       ReaderPreferences.fromJson({'turnEffect': 'obsolete'}).turnEffect,
       'slide',
     );
+  });
+
+  for (final vertical in [false, true]) {
+    for (final rtl in [false, true]) {
+      testWidgets('curl reuses one decoded spread ($vertical, $rtl)', (
+        tester,
+      ) async {
+        final document = _TurnDocument(6);
+        final changed = <int>[];
+        final paused = <bool>[];
+        await _mount(
+          tester,
+          document,
+          preferences: ReaderPreferences(
+            turnEffect: 'curl',
+            layout: vertical ? 'vertical' : 'horizontal',
+            direction: rtl ? 'rightToLeft' : 'leftToRight',
+            doublePage: true,
+            coverAlone: false,
+          ),
+          onPageChanged: changed.add,
+          onPaused: paused.add,
+          trackFrames: true,
+        );
+        final reads = List<int>.of(document.reads);
+        final canvases = find.byType(AnnotationCanvas);
+        final paperBounds = tester
+            .getRect(canvases.at(0))
+            .expandToInclude(tester.getRect(canvases.at(1)));
+        await tester.sendKeyEvent(
+          rtl ? LogicalKeyboardKey.arrowLeft : LogicalKeyboardKey.arrowRight,
+        );
+        await tester.pump();
+        final effect = tester.widget<ReaderPageCurl>(
+          find.byType(ReaderPageCurl),
+        );
+        expect(effect.axis, vertical ? Axis.vertical : Axis.horizontal);
+        expect(effect.reverse, rtl);
+        expect(effect.outgoing.images, hasLength(2));
+        expect(tester.getRect(find.byType(ReaderPageCurl)), paperBounds);
+        expect(effect.outgoing.size, paperBounds.size);
+        expect(effect.outgoing.size.width, lessThan(1280));
+        expect(effect.outgoing.isDisposed, isFalse);
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 70));
+        expect(effect.progress.value, inExclusiveRange(0, 1));
+        expect(paused.last, isTrue);
+        expect(find.byType(PageView), findsOneWidget);
+        expect(changed, [2]);
+        await tester.pumpAndSettle();
+        expect(find.byType(ReaderPageCurl), findsNothing);
+        expect(effect.outgoing.isDisposed, isTrue);
+        expect(paused.last, isFalse);
+        expect(document.reads, reads);
+        await tester.sendKeyEvent(
+          rtl ? LogicalKeyboardKey.arrowRight : LogicalKeyboardKey.arrowLeft,
+        );
+        await tester.pump();
+        final back = tester.widget<ReaderPageCurl>(find.byType(ReaderPageCurl));
+        expect(back.reverse, !rtl);
+        await tester.pumpAndSettle();
+        expect(changed, [2, 0]);
+        expect(back.outgoing.isDisposed, isTrue);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+  }
+
+  testWidgets('rapid input settles curl without retaining older pages', (
+    tester,
+  ) async {
+    final document = _TurnDocument(5);
+    final changed = <int>[];
+    await _mount(
+      tester,
+      document,
+      preferences: const ReaderPreferences(turnEffect: 'curl'),
+      onPageChanged: changed.add,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    final frame = tester
+        .widget<ReaderPageCurl>(find.byType(ReaderPageCurl))
+        .outgoing;
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(frame.isDisposed, isTrue);
+    expect(find.byType(ReaderPageCurl), findsNothing);
+    expect(changed, [1, 2]);
+    expect(find.text('3 / 5'), findsOneWidget);
+    expect(document.reads.where((page) => page == 2), hasLength(1));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('curl releases its old page while a slow target keeps loading', (
+    tester,
+  ) async {
+    final document = _SlowTurnDocument();
+    await _mount(
+      tester,
+      document,
+      preferences: const ReaderPreferences(turnEffect: 'curl'),
+    );
+    for (var i = 0; i < 2; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    final effect = tester.widget<ReaderPageCurl>(find.byType(ReaderPageCurl));
+    expect(effect.progress.value, 0);
+    await tester.pump(const Duration(milliseconds: 510));
+    expect(effect.outgoing.isDisposed, isTrue);
+    expect(find.byType(ReaderPageCurl), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsWidgets);
+    document.ready.complete(document.bytes.last);
+    await tester.pumpAndSettle();
+    expect(find.text('4 / 4'), findsOneWidget);
+    expect(find.byType(ReaderPageCurl), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('memory pressure releases curl and preserves the reading page', (
+    tester,
+  ) async {
+    final document = _TurnDocument(5);
+    final paused = <bool>[];
+    await _mount(
+      tester,
+      document,
+      preferences: const ReaderPreferences(turnEffect: 'curl'),
+      onPaused: paused.add,
+      trackFrames: true,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    final frame = tester
+        .widget<ReaderPageCurl>(find.byType(ReaderPageCurl))
+        .outgoing;
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 70));
+    tester.binding.handleMemoryPressure();
+    await tester.pumpAndSettle();
+    expect(frame.isDisposed, isTrue);
+    expect(find.byType(ReaderPageCurl), findsNothing);
+    expect(find.text('2 / 5'), findsOneWidget);
+    expect(paused.last, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(find.text('3 / 5'), findsOneWidget);
+    expect(find.byType(ReaderPageCurl), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('resizing during curl releases the frame and resumes reading', (
+    tester,
+  ) async {
+    final paused = <bool>[];
+    await _mount(
+      tester,
+      _TurnDocument(4),
+      preferences: const ReaderPreferences(turnEffect: 'curl'),
+      onPaused: paused.add,
+      trackFrames: true,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    final frame = tester
+        .widget<ReaderPageCurl>(find.byType(ReaderPageCurl))
+        .outgoing;
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(paused.last, isTrue);
+    tester.view.physicalSize = const Size(1280, 760);
+    await tester.pumpAndSettle();
+    expect(frame.isDisposed, isTrue);
+    expect(find.byType(ReaderPageCurl), findsNothing);
+    expect(paused.last, isFalse);
+    expect(find.text('2 / 4'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('closing during curl releases drawing and image handles', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      _TurnDocument(4),
+      preferences: const ReaderPreferences(turnEffect: 'curl'),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    final frame = tester
+        .widget<ReaderPageCurl>(find.byType(ReaderPageCurl))
+        .outgoing;
+    expect(frame.images, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(frame.isDisposed, isTrue);
+    expect(frame.images.single.debugDisposed, isTrue);
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a reader mounted in background waits to start read-ahead', (
+    tester,
+  ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    addTearDown(
+      () => tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.resumed,
+      ),
+    );
+    final document = _TurnDocument(8);
+    await _mount(tester, document);
+    expect(document.reads, [0]);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(document.reads, contains(1));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('reduce motion and continuous layout bypass curl', (
+    tester,
+  ) async {
+    final document = _TurnDocument(3);
+    await _mount(
+      tester,
+      document,
+      preferences: const ReaderPreferences(turnEffect: 'curl'),
+      reducedMotion: true,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(find.byType(ReaderPageCurl), findsNothing);
+    expect(find.text('2 / 3'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _mount(
+      tester,
+      _TurnDocument(3),
+      preferences: const ReaderPreferences(
+        turnEffect: 'curl',
+        layout: 'continuous',
+      ),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(find.byType(ReaderPageCurl), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('curl supports both halves of a rotated wide page', (
+    tester,
+  ) async {
+    final document = _TurnDocument(1);
+    await _mount(
+      tester,
+      document,
+      preferences: const ReaderPreferences(splitWide: true, turnEffect: 'curl'),
+      rotations: {
+        const PageId('page-0'): const ReaderPageRotation(
+          quarterTurns: 1,
+          sourceAspectRatio: .5,
+        ),
+      },
+    );
+    expect(find.text('1a / 1'), findsOneWidget);
+    final paperBounds = tester.getRect(find.byType(AnnotationCanvas));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    final effect = tester.widget<ReaderPageCurl>(find.byType(ReaderPageCurl));
+    expect(effect.outgoing.images, hasLength(1));
+    expect(tester.getRect(find.byType(ReaderPageCurl)), paperBounds);
+    await tester.pumpAndSettle();
+    expect(effect.outgoing.isDisposed, isTrue);
+    expect(find.text('1b / 1'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(find.text('1a / 1'), findsOneWidget);
+    expect(document.reads, [0]);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   for (final vertical in [false, true]) {

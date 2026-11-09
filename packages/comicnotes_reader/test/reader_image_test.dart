@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:comicnotes_reader/src/reader_image.dart';
 import 'package:comicnotes_reader/src/reader_page_cache.dart';
@@ -13,6 +14,71 @@ void main() {
     imageCache.clear();
     imageCache.clearLiveImages();
   });
+
+  test('evicted pages do not accumulate tracking records during a book', () {
+    final scope = ReaderImageScope();
+    addTearDown(scope.dispose);
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    for (var page = 0; page < 2000; page++) {
+      scope.image(bytes, width: 2048);
+      scope.image(bytes, width: 280);
+      expect(scope.trackedPages, 1);
+      scope.evict(bytes, width: 280);
+      expect(scope.trackedPages, 1);
+      scope.evict(bytes);
+      expect(scope.trackedPages, 0);
+    }
+  });
+
+  test(
+    'memory trim can register the same bytes again for final eviction',
+    () async {
+      final bytes = img.encodePng(img.Image(width: 24, height: 36));
+      final scope = ReaderImageScope();
+      addTearDown(scope.dispose);
+      final provider = scope.image(bytes, width: 2048);
+      final key = await provider.obtainKey(ImageConfiguration.empty);
+      (await _decode(provider)).dispose();
+      expect(imageCache.containsKey(key), isTrue);
+      scope.clear();
+      expect(imageCache.containsKey(key), isFalse);
+      expect(scope.trackedPages, 0);
+
+      (await _decode(scope.image(bytes, width: 2048))).dispose();
+      expect(imageCache.containsKey(key), isTrue);
+      expect(scope.trackedPages, 1);
+      scope.dispose();
+      expect(imageCache.containsKey(key), isFalse);
+      expect(scope.trackedPages, 0);
+    },
+  );
+
+  test(
+    'memory trim retains an active decoder instead of decoding twice',
+    () async {
+      final bytes = img.encodePng(img.Image(width: 24, height: 36));
+      final scope = ReaderImageScope();
+      addTearDown(scope.dispose);
+      final provider = scope.image(bytes, width: 2048);
+      final first = provider.resolve(ImageConfiguration.empty);
+      final ready = Completer<void>();
+      final listener = ImageStreamListener((info, _) {
+        info.dispose();
+        if (!ready.isCompleted) ready.complete();
+      });
+      first.addListener(listener);
+      try {
+        await ready.future;
+        scope.clear();
+        final next = scope
+            .image(bytes, width: 2048)
+            .resolve(ImageConfiguration.empty);
+        expect(next.completer, same(first.completer));
+      } finally {
+        first.removeListener(listener);
+      }
+    },
+  );
 
   test(
     'very tall scans decode within a surface limit and preserve aspect',
@@ -31,6 +97,55 @@ void main() {
         );
       } finally {
         info.dispose();
+      }
+    },
+  );
+
+  for (final tall in [true, false]) {
+    test(
+      'one-pixel ${tall ? 'tall' : 'wide'} page decodes without zero size',
+      () async {
+        final bytes = img.encodePng(
+          img.Image(width: tall ? 1 : 20000, height: tall ? 20000 : 1),
+        );
+        final provider = readerImageProvider(bytes, width: 2048);
+        final info = await _decode(provider);
+        try {
+          expect([
+            info.image.width,
+            info.image.height,
+          ], tall ? [1, provider.height] : [provider.width, 1]);
+        } finally {
+          info.dispose();
+        }
+      },
+    );
+  }
+
+  test(
+    'reader fit keeps the ordinary ResizeImage key and dimensions',
+    () async {
+      final bytes = img.encodePng(img.Image(width: 97, height: 131));
+      final provider = readerImageProvider(bytes, width: 64);
+      final ordinary = ResizeImage(
+        MemoryImage(bytes),
+        width: provider.width,
+        height: provider.height,
+        policy: ResizeImagePolicy.fit,
+      );
+      final key = await provider.obtainKey(ImageConfiguration.empty);
+      expect(await ordinary.obtainKey(ImageConfiguration.empty), key);
+      final first = await _decode(provider);
+      imageCache.evict(key);
+      final second = await _decode(ordinary);
+      try {
+        expect(
+          [first.image.width, first.image.height],
+          [second.image.width, second.image.height],
+        );
+      } finally {
+        first.dispose();
+        second.dispose();
       }
     },
   );

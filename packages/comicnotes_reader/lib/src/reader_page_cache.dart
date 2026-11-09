@@ -59,6 +59,25 @@ class ReaderPageCache {
   int get cachedBytes => _bytes;
   int get cachedPages => _ready.length;
 
+  /// Release offscreen data after a system memory warning without making the
+  /// current page reload. Abandoned read-ahead may finish at the source, but
+  /// cannot refill the cache. The next committed focus restarts speculation.
+  void trimMemory() {
+    if (_closed) return;
+    _queue.clear();
+    final generation = ++_generation;
+    for (final read in _pending.values) {
+      read.speculative = false;
+      if (_visible.contains(read.page)) read.generation = generation;
+    }
+    for (final page in _ready.keys.toList(growable: false)) {
+      if (_visible.contains(page)) continue;
+      final removed = _ready.remove(page)!;
+      _bytes -= removed.length;
+      onEvicted?.call(removed);
+    }
+  }
+
   /// Stop starting speculative reads while the current viewport is retained.
   /// Reads already in flight and new foreground requests can still finish.
   void setReadAheadPaused(bool paused) {

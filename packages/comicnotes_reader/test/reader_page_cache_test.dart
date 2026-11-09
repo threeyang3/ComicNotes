@@ -7,6 +7,98 @@ import 'package:flutter_test/flutter_test.dart';
 Future<void> flush() => Future<void>.delayed(Duration.zero);
 
 void main() {
+  test(
+    'memory pressure keeps the visible spread and stops read-ahead',
+    () async {
+      final reads = <int>[];
+      final evicted = <int>[];
+      final cache = ReaderPageCache(
+        pageCount: 100,
+        ahead: 2,
+        behind: 1,
+        onEvicted: (bytes) => evicted.add(bytes.first),
+        readPage: (page) async {
+          reads.add(page);
+          return Uint8List.fromList([page]);
+        },
+      );
+      addTearDown(cache.dispose);
+      cache.focus([10, 11]);
+      await flush();
+      expect(reads, [10, 11, 12, 13, 9]);
+      expect(cache.cachedPages, 5);
+
+      cache.trimMemory();
+      expect(cache.cachedPages, 2);
+      expect(cache.cachedBytes, 2);
+      expect(evicted, unorderedEquals([12, 13, 9]));
+      expect(await cache.get(10), [10]);
+      expect(await cache.get(11), [11]);
+      cache.setReadAheadPaused(true);
+      cache.setReadAheadPaused(false);
+      await flush();
+      expect(reads, [10, 11, 12, 13, 9]);
+
+      cache.focus([11, 12]);
+      await flush();
+      expect(reads, [10, 11, 12, 13, 9, 12, 13, 14]);
+      expect(cache.cachedPages, 5);
+    },
+  );
+
+  test('memory pressure prevents active speculation from refilling', () async {
+    final reads = <int>[];
+    final pending = Completer<Uint8List>();
+    final cache = ReaderPageCache(
+      pageCount: 20,
+      ahead: 3,
+      behind: 0,
+      readPage: (page) {
+        reads.add(page);
+        return page == 1
+            ? pending.future
+            : Future.value(Uint8List.fromList([page]));
+      },
+    );
+    addTearDown(cache.dispose);
+    cache.focus([0]);
+    await flush();
+    expect(reads, [0, 1]);
+    cache.trimMemory();
+    pending.complete(Uint8List.fromList([1]));
+    await flush();
+    expect(reads, [0, 1]);
+    expect(cache.cachedPages, 1);
+    expect(await cache.get(0), [0]);
+
+    cache.focus([1]);
+    await flush();
+    expect(reads, [0, 1, 1, 2, 3, 4]);
+  });
+
+  test('memory pressure does not abandon a loading current page', () async {
+    final reads = <int>[];
+    final pending = Completer<Uint8List>();
+    final cache = ReaderPageCache(
+      pageCount: 20,
+      readPage: (page) {
+        reads.add(page);
+        return pending.future;
+      },
+    );
+    addTearDown(cache.dispose);
+    cache.focus([10]);
+    final current = cache.request(10);
+    cache.trimMemory();
+    pending.complete(Uint8List.fromList([10]));
+    expect(await current.future, [10]);
+    current.dispose();
+    await flush();
+    expect(cache.cachedPages, 1);
+    expect(await cache.get(10), [10]);
+    expect(reads, [10]);
+  });
+
   for (final explicitGet in [false, true]) {
     test(
       'focus replacement releases old queued interest (get=$explicitGet)',

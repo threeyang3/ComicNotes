@@ -711,6 +711,53 @@ void main() {
     expect(remote.reads, 0);
   });
 
+  test('cover extraction waits until all reader leases are released', () async {
+    final dir = await Directory.systemTemp.createTemp('manjian-cover-reader-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = await File(
+      '${dir.path}/book.cbz',
+    ).writeAsBytes(remoteArchive());
+    final catalog = MemoryLibraryCatalog();
+    final registry = SourceRegistry([]);
+    var coverOpens = 0;
+    final covers = CoverCache(
+      directory: '${dir.path}/covers',
+      openDocument: (id) {
+        coverOpens++;
+        return CbzDocument.open(file.path, id: id);
+      },
+    );
+    addTearDown(covers.dispose);
+    final coordinator = RemotePreparationController(
+      catalog: catalog,
+      registry: registry,
+      importer: AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      ),
+      openRaw: (id) => CbzDocument.open(file.path, id: id),
+      covers: covers,
+    );
+    addTearDown(coordinator.dispose);
+    final first = await coordinator.open(const DocumentId('reader-one'));
+    final second = await coordinator.open(const DocumentId('reader-two'));
+    final cover = Document(
+      id: const DocumentId('waiting-cover'),
+      format: DocumentFormat.cbz,
+      pageCount: 1,
+    );
+    final request = covers.request(cover);
+    await covers.load(cover, cachedOnly: true);
+    expect(coverOpens, 0);
+    await first.close();
+    await covers.load(cover, cachedOnly: true);
+    expect(coverOpens, 0);
+    await second.close();
+    expect(await request.future, isNotNull);
+    expect(coverOpens, 1);
+    request.dispose();
+  });
+
   test(
     'download inspection uses the selected replica without opening a reader',
     () async {

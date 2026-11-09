@@ -127,8 +127,9 @@ final class CachedRandomAccessDataSource
           .then((bytes) {
             final begin = (index - first) * blockSize;
             // Copy so eviction can release individual blocks of the combined read.
-            final block = Uint8List.fromList(
-              bytes.sublist(begin, math.min(begin + blockSize, bytes.length)),
+            final block = bytes.sublist(
+              begin,
+              math.min(begin + blockSize, bytes.length),
             );
             _insert(index, block);
             return block;

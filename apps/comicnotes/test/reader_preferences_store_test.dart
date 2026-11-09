@@ -105,7 +105,11 @@ void main() {
     final file = File('${dir.path}/preferences.json');
     final store = ReaderPreferencesStore(file: file);
     store.setDefaults(
-      const ReaderPreferences(layout: 'vertical', brightness: .5),
+      const ReaderPreferences(
+        layout: 'vertical',
+        brightness: .5,
+        turnEffect: 'curl',
+      ),
     );
     store.save(
       'a',
@@ -125,6 +129,7 @@ void main() {
     expect(restored.forSeries('a').swapSplitHalves, isTrue);
     expect(restored.forSeries('a').direction, 'rightToLeft');
     expect(restored.forSeries('b').layout, 'vertical');
+    expect(restored.forSeries('b').turnEffect, 'curl');
     restored.reset('a');
     expect(ReaderPreferencesStore(file: file).forSeries('a').brightness, .5);
   });

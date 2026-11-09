@@ -48,6 +48,7 @@ class RemotePreparationController extends ChangeNotifier {
   bool _disposed = false, _running = false;
   bool _windowHidden = false;
   int _foreground = 0;
+  int _readers = 0;
   bool get isReading => _foreground > 0;
   Timer? _timer;
 
@@ -271,12 +272,16 @@ class RemotePreparationController extends ChangeNotifier {
     final entry = _entry(id);
     if (entry != null) capabilities.requireSupported(entry.document.format);
     _foreground++;
+    _readers++;
+    covers?.setSourceWorkPaused(true);
     _changed();
     var released = false;
     void release() {
       if (released) return;
       released = true;
       _foreground--;
+      _readers--;
+      covers?.setSourceWorkPaused(_readers > 0);
       schedule();
     }
 

@@ -60,6 +60,7 @@ class CoverCache {
   int _generation = 0;
   bool _running = false;
   Completer<void>? _visibleAgain;
+  Completer<void>? _sourceWorkResumed;
   bool _disposed = false;
 
   int get generation => cacheActivity?.generation ?? 0;
@@ -78,6 +79,21 @@ class CoverCache {
   Future<void> _waitForWindow() async {
     while (_visibleAgain != null) {
       await _visibleAgain!.future;
+    }
+  }
+
+  /// A reader owns the foreground I/O budget even when the library route is
+  /// still mounted behind it. Cached thumbnails remain available; only new
+  /// archive opens/cover extraction wait. One extraction already in flight may
+  /// finish, and prepared import bytes never wait for this lane.
+  void setSourceWorkPaused(bool paused) {
+    if (_disposed) return;
+    if (paused) {
+      _sourceWorkResumed ??= Completer<void>();
+    } else {
+      final waiting = _sourceWorkResumed;
+      _sourceWorkResumed = null;
+      waiting?.complete();
     }
   }
 
@@ -245,7 +261,10 @@ class CoverCache {
     try {
       while (!_disposed && _queue.isNotEmpty) {
         if (_visibleAgain != null) await _waitForWindow();
+        if (_sourceWorkResumed != null) await _sourceWorkResumed!.future;
         if (_disposed || _queue.isEmpty) break;
+        // Either condition can change while waiting for the other one.
+        if (_visibleAgain != null || _sourceWorkResumed != null) continue;
         final urgent = _queue.indexWhere(
           (task) => task.priority == CoverPriority.foreground,
         );
@@ -538,6 +557,7 @@ class CoverCache {
   Future<void> dispose() async {
     if (!_disposed) {
       setWindowHidden(false);
+      setSourceWorkPaused(false);
       _disposed = true;
       for (final task in _pending.values.toList()) {
         _complete(task, null);
