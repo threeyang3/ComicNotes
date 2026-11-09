@@ -1,8 +1,17 @@
 # ComicNotes 开发状态表
 
-版本 v52｜2026-11-05
+## 当前文档核对基线｜2026-11-10
 
-## 当前交付基线与后续顺序
+- 仓库 `main` 基线为 [`0c9d1537`](https://github.com/threeyang3/ComicNotes/commit/0c9d1537bf64994fa12a4ba998fecc08b7a32204)，包含 PR #48 的系列界面简化、卷册批量编辑与阅读预览改进。当前功能与使用边界统一从[说明目录](README.md)及[功能地图](guide/features.md)进入。
+- 项目已开始 macOS 测试分发。测试包的版本、架构、签名与真实升级验收，以各次分发说明为准；仓库尚无可供所有访客下载的 GitHub Release。源码已实现、自动化测试通过、真实设备验收完成和安装包已分发分别记录。
+- [PR #49](https://github.com/threeyang3/ComicNotes/pull/49) 的发行保护准备在本次核对时仍为未合并草稿，提交 `1d5844f`。其中的启动保护、升级前数据库恢复点与 DMG 候选工具不列为当前 main 已交付能力，也不能替代覆盖安装与钥匙串的真实升级验收。
+- 用户说明已按[快速上手](guide/getting-started.md)、[书库与阅读](guide/library-and-reading.md)、[笔记与导出](guide/notes-and-export.md)、[数据与同步](guide/data-and-sync.md)及[常见问题](guide/faq.md)重新组织。下方保留各阶段证据，历史测试数不累加为当前全仓结果。
+
+## 以下为历史记录
+
+原状态表版本 v52｜2026-11-05。各节的“当前”“本轮”“本地”“未推送”等表述均指该节记载的时间与基线，不覆盖后续合并、测试或分发状态。
+
+## v52 交付基线与当时后续顺序
 
 ### 书库整理同步与本机 Agent（本地分支）
 

@@ -1,10 +1,12 @@
-# 漫笺 0.1.0 · Mac Internal Test
+# 漫笺内部测试技术参考
 
-个人本机 Debug 测试版。当前安装交付为 Apple Silicon（arm64），最低系统版本由构建声明为 macOS 12.0。默认通用 Profile／Release 已通过[本机构建与双架构核对](validation/macos-universal-build.md)；Intel 真机、Release 完整使用流程、发行签名、公证及 DMG 尚未验收。
+本文保留维护者本机安装方式、实现边界和各阶段验收细节。普通测试用户请先阅读[快速上手与安装更新](guide/getting-started.md)、[数据、网盘与同步](guide/data-and-sync.md)；完整功能导航见[说明目录](README.md)。项目已进入测试分发，具体安装包的版本、架构和验证范围以该次分发说明为准。
 
-## 启动与安装
+下方个人安装记录对应 macOS 0.1.0 本机 Debug 测试版、Apple Silicon（arm64）环境，最低系统版本声明为 macOS 12.0。默认通用 Profile／Release 曾通过[本机构建与双架构核对](validation/macos-universal-build.md)；这份历史构建结果不代表 Intel 真机、完整 Release 使用流程、发行签名、公证和 DMG 的当前验收结论。
 
-已安装文件位于 `~/Applications/Manjian-Test.app`，双击即可启动。菜单、窗口和关于面板显示「漫笺」。Finder 中安装文件名保留 Manjian-Test，便于区分测试版本。应用无需保持终端或 Flutter 调试器连接。
+## 维护者本机启动与安装参考
+
+维护者个人测试环境的安装文件位于 `~/Applications/Manjian-Test.app`，双击即可启动。菜单、窗口和关于面板显示「漫笺」。Finder 中安装文件名保留 Manjian-Test，便于区分测试版本。应用无需保持终端或 Flutter 调试器连接。此路径与下方固定签名脚本不是其他测试用户的通用安装要求。
 
 从源码构建：
 
@@ -181,7 +183,7 @@ Keychain 凭据独立于这些文件，不包含在普通文件备份中。迁�
 
 ### 阅读时的缓存与预加载
 
-打开漫画后，漫笺优先加载当前页，再沿翻页方向预读6页、反向预读2页；连续翻页与回看会复用已读图片，进度条小图也共用缓存。图片字节缓存上限为64 MiB或32页（先达到者），离开阅读器后释放。跳到远处时，新页面优先读取，旧位置尚未开始的预读会取消。首次打开或跳到尚未缓存的位置仍需等待网络。
+打开漫画后，漫笺优先加载当前页，再沿翻页方向预读附近页；连续翻页与回看会复用已读图片。正文图片字节使用按容量与页数限制的有界缓存，进度条的小尺寸预览使用独立的解码缓存，不额外长期保留整页原图。预览冷读与正文共享读取调度，当前可见页面优先；跳到远处时，旧位置尚未开始的预读会取消。离开阅读器后释放这些会话内资源。首次打开或跳到尚未缓存的位置仍需等待网络。实现见 [正文缓存](../packages/comicnotes_reader/lib/src/reader_page_cache.dart)与[预览缓存](../packages/comicnotes_reader/lib/src/reader_preview_cache.dart)。
 
 此缓存只在本次阅读期间有效。需要关闭应用后仍可离线阅读，请在卷册详情使用现有整本下载功能。
 
@@ -191,7 +193,7 @@ Keychain 凭据独立于这些文件，不包含在普通文件备份中。迁�
 
 退出应用后，尚未解析完成的记录会保留，下次账号恢复后继续。解析失败的卷册仍留在书库，点击即可重试；不会重复创建书目。准备完成前不提供整本下载操作。封面生成稍晚于页数更新，首次打开尚未准备完成的漫画仍需等待网络。
 
-当前数据库 schema 为 v13；安装前先创建完整资料库备份。v13 为笔记增加标题、人工整理状态、回收站时间及出处快照，旧笔记标题为空、状态为待整理且未删除，不根据正文推断整理状态。旧版不支持新 schema，不能直接用旧可执行程序打开升级后的库。
+截至 `main` 基线 `0c9d1537`，数据库 schema 为 v30；安装更新前先创建完整资料库备份。历史 v13 迁移为笔记增加了标题、人工整理状态、回收站时间及出处快照，旧笔记采用空标题、待整理且未删除的初始值，不根据正文推断整理状态。后续迁移及当前范围见[同步与备份格式](sync-format.md#升级旧版并用与回退)。旧版不支持更高 schema 时，不能直接用旧可执行程序打开升级后的库。
 
 ## 阅读设置与连续读卷
 
@@ -308,7 +310,9 @@ Eagle 的「来源」字段及注释保留 `manjian://` 链接，点击可打开
 
 ### 应用内完整资料库备份与恢复
 
-「备份与恢复 → 创建备份」使用 SQLite backup API 包含已提交 WAL 数据，并复制 documents、offline、note-attachments、reader-preferences.json 和 app-preferences.json，生成 SHA-256 清单。下载中需先完成或取消下载。备份不包含 Keychain、外部文件或可重建封面缓存。macOS 使用用户选择文件夹的读写权限，无全磁盘权限。
+「备份与恢复 → 创建备份」当前写入 V2 清单，使用 SQLite backup API 包含已提交 WAL 数据，并生成 SHA-256 文件校验。除数据库外，备份白名单包含 `documents`、`offline`、`note-attachments`、`organization-covers`，以及 `reader-preferences.json`、`app-preferences.json`、`saved-note-views.json`、`note-publications.json` 和 `sidebar-width.txt`；`metadata-covers` 只纳入已被书库选用、符合实现校验条件的封面。V1 备份保留兼容读取路径。
+
+下载中需先完成或取消下载。备份不包含 Keychain、外部原文件、可重建缓存；当前白名单也尚未包含 `nutstore-sync.json` 与 `agent-enabled`，恢复后需重新核对同步连接设置与自动化启用状态。不能将此入口理解为全部设备配置的镜像。macOS 使用用户选择文件夹的读写权限，无全磁盘权限。范围以[备份实现](../apps/comicnotes/lib/features/backup/library_backup.dart)为准，用户操作见[备份指南](guide/data-and-sync.md#备份保留可以恢复的一个时点)。
 
 恢复仅支持此 Mac、相同资料路径生成的备份：选择备份、校验、确认后复制到应用管理的暂存目录；下次启动、数据库打开之前替换资料目录。旧资料保留为同级 Manjian-before-restore-<id>，可供回退。退出前仍产生的改动保留在该旧资料副本；准备后可以取消恢复。不要手动删除恢复请求、暂存目录或旧副本来“修复”问题。
 
