@@ -19,6 +19,7 @@ import 'reader_core.dart';
 import 'reader_preferences.dart';
 import 'reader_navigator.dart';
 import 'reader_page_cache.dart';
+import 'reader_preview_cache.dart';
 import 'reader_image.dart';
 import 'reader_page_rotation.dart';
 import 'reader_share_image.dart';
@@ -195,6 +196,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     pageCount: widget.document.pageCount,
     onEvicted: _readerImages.evict,
   );
+  late final _previewCache = ReaderPreviewCache(pages: _pageCache);
 
   @override
   void initState() {
@@ -263,6 +265,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   void didHaveMemoryPressure() {
     if (!mounted) return;
     _pageCache.trimMemory();
+    _previewCache.clear();
     setState(() {
       _curlMemoryPressure = Stopwatch()..start();
       _stopPageTurn();
@@ -2336,6 +2339,7 @@ Shift + ↑ / ↓  左转／右转当前页
     _focusNode.dispose();
     _pageController.dispose();
     _continuousController.dispose();
+    _previewCache.dispose();
     _pageCache.dispose();
     _readerImages.dispose();
     // Source cleanup can fail synchronously or asynchronously. Keep it from
@@ -2681,11 +2685,7 @@ Shift + ↑ / ↓  左转／右转当前页
                               child: _volumeEnd(),
                             ),
                           _PageScrubber(
-                            loadPreview: _bytesForPage,
-                            imageProvider: (bytes, width) =>
-                                _readerImages.image(bytes, width: width),
-                            onPreviewReleased: (bytes) =>
-                                _readerImages.evict(bytes, width: 280),
+                            previews: _previewCache,
                             rotationFor: (page) =>
                                 _rotationFor(page).quarterTurns,
                             page: _scrubPage ?? _page,
@@ -4082,9 +4082,7 @@ class _PageScrubber extends StatefulWidget {
   static double get overlayHeight => barHeight + barPadding.vertical;
 
   const _PageScrubber({
-    required this.loadPreview,
-    required this.imageProvider,
-    required this.onPreviewReleased,
+    required this.previews,
     required this.rotationFor,
     required this.page,
     required this.pageCount,
@@ -4102,9 +4100,7 @@ class _PageScrubber extends StatefulWidget {
     this.nextVolumeTitle,
   });
 
-  final Future<Uint8List> Function(int) loadPreview;
-  final ImageProvider Function(Uint8List bytes, int width) imageProvider;
-  final ValueChanged<Uint8List> onPreviewReleased;
+  final ReaderPreviewCache previews;
   final int Function(int page) rotationFor;
   final String pageLabel;
   final ComicReadingDirection direction;
@@ -4134,9 +4130,9 @@ class _PageScrubberState extends State<_PageScrubber> {
   final _slider = GlobalKey();
   Timer? _debounce;
   int? _previewPage;
-  Uint8List? _previewBytes;
+  ui.Image? _previewImage;
+  ReaderPreviewRequest? _request;
   bool _previewFailed = false;
-  bool _loading = false;
   bool _dragging = false;
 
   bool get _rightToLeft =>
@@ -4153,38 +4149,38 @@ class _PageScrubberState extends State<_PageScrubber> {
     setState(() {
       _previewPage = page;
       _previewFailed = false;
+      _previewImage = page == null ? null : widget.previews.cached(page);
     });
-    if (page != null) {
-      _debounce = Timer(const Duration(milliseconds: 100), _loadPreview);
+    if (page != null && _previewImage == null) {
+      _debounce = Timer(const Duration(milliseconds: 40), _loadPreview);
     }
   }
 
   void _releasePreview() {
-    final bytes = _previewBytes;
-    _previewBytes = null;
-    // The page may have exceeded the byte budget, or been evicted before its
-    // Future reached this widget. Release the thumbnail's key explicitly so
-    // a tiny decoded preview cannot keep that entire encoded page alive.
-    if (bytes != null) widget.onPreviewReleased(bytes);
+    _request?.dispose();
+    _request = null;
+    _previewImage?.dispose();
+    _previewImage = null;
   }
 
   Future<void> _loadPreview() async {
     final page = _previewPage;
-    if (_loading || page == null || !mounted) return;
-    _loading = true;
+    if (page == null || !mounted) return;
+    final request = _request = widget.previews.request(page);
     try {
-      final bytes = await widget.loadPreview(page);
-      if (mounted && _previewPage == page)
-        setState(() => _previewBytes = bytes);
-    } catch (_) {
-      if (mounted && _previewPage == page)
-        setState(() => _previewFailed = true);
-    } finally {
-      _loading = false;
-      if (mounted && _previewPage != null && _previewPage != page) {
-        _debounce?.cancel();
-        _debounce = Timer(const Duration(milliseconds: 100), _loadPreview);
+      final image = await request.future;
+      if (mounted && identical(_request, request) && _previewPage == page) {
+        setState(() => _previewImage = image);
+      } else {
+        image.dispose();
       }
+    } catch (_) {
+      if (mounted && identical(_request, request) && _previewPage == page) {
+        setState(() => _previewFailed = true);
+      }
+    } finally {
+      request.dispose();
+      if (identical(_request, request)) _request = null;
     }
   }
 
@@ -4232,32 +4228,15 @@ class _PageScrubberState extends State<_PageScrubber> {
                   Expanded(
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(5),
-                      child: _previewBytes != null
+                      child: _previewImage != null
                           ? RotatedBox(
                               quarterTurns: widget.rotationFor(
                                 _previewPage ?? widget.page,
                               ),
-                              child: Image(
-                                image: widget.imageProvider(
-                                  _previewBytes!,
-                                  280,
-                                ),
-                                key: ValueKey(_previewPage),
-                                frameBuilder: (_, child, frame, sync) =>
-                                    frame != null || sync
-                                    ? child
-                                    : const Center(
-                                        child: SizedBox(
-                                          width: 18,
-                                          height: 18,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        ),
-                                      ),
+                              child: RawImage(
+                                image: _previewImage,
+                                key: ValueKey('reader-preview-$_previewPage'),
                                 fit: BoxFit.contain,
-                                errorBuilder: (_, _, _) =>
-                                    const Icon(CupertinoIcons.photo),
                               ),
                             )
                           : Center(

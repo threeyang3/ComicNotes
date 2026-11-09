@@ -9,12 +9,16 @@ import 'package:test/test.dart';
 const _publication = PublicationId('publication');
 const _series = SeriesId('series');
 
-LibraryEntry _book(String id, {bool pending = false}) {
+LibraryEntry _book(
+  String id, {
+  bool pending = false,
+  PublicationId publication = _publication,
+}) {
   final document = DocumentId(id);
   return LibraryEntry(
     series: Series(id: _series, title: '系列'),
     publication: Publication(
-      id: _publication,
+      id: publication,
       seriesId: _series,
       title: '原始卷名',
       number: 3,
@@ -101,6 +105,62 @@ void main() {
         expect(
           catalog.browseEntries.map((entry) => entry.publication.title),
           everyElement('风之谷 · 王虫的森林'),
+        );
+      },
+    );
+
+    test(
+      '${memory ? 'memory' : 'SQLite'} batch titles are atomic and preserve editions',
+      () {
+        final LibraryCatalog catalog = memory
+            ? MemoryLibraryCatalog()
+            : SqliteLibraryCatalog(sqlite3.openInMemory());
+        if (catalog is SqliteLibraryCatalog) addTearDown(catalog.close);
+        const other = PublicationId('other-publication');
+        catalog.add(_book('first'));
+        catalog.add(_book('same-volume'));
+        catalog.add(_book('other', publication: other));
+        catalog.savePublicationTitles({
+          _publication: (title: ' 新卷名 ', expectedTitle: '原始卷名'),
+          other: (title: '另一卷', expectedTitle: '原始卷名'),
+        });
+        for (final entry in catalog.browseEntries) {
+          expect(
+            entry.publication.title,
+            entry.publication.id == _publication ? '新卷名' : '另一卷',
+          );
+          expect(entry.publication.number, 3);
+          expect(entry.publication.sortOrder, 4);
+          expect(entry.document.title, 'source-${entry.document.id.value}.cbz');
+          expect(entry.progress!.pageIndex, 2);
+          expect(entry.edition, '日版');
+          expect(entry.publication.coverUri, isNotNull);
+        }
+
+        catalog.savePublicationTitle(other, '另一处的修改');
+        expect(
+          () => catalog.savePublicationTitles({
+            _publication: (title: '不应提交', expectedTitle: '新卷名'),
+            other: (title: '不能覆盖', expectedTitle: '另一卷'),
+          }),
+          throwsStateError,
+        );
+        expect(
+          catalog.browseEntries.map((entry) => entry.publication.title),
+          containsAll(['新卷名', '新卷名', '另一处的修改']),
+        );
+        expect(
+          () => catalog.savePublicationTitles({
+            _publication: (title: '不应提交', expectedTitle: '新卷名'),
+            other: (title: '  ', expectedTitle: '另一处的修改'),
+          }),
+          throwsArgumentError,
+        );
+        expect(
+          catalog.browseEntries
+              .where((entry) => entry.publication.id == _publication)
+              .every((entry) => entry.publication.title == '新卷名'),
+          isTrue,
         );
       },
     );

@@ -15,6 +15,7 @@ import 'publication_status.dart';
 import 'publication_editor.dart';
 import '../covers/cover_crop.dart';
 import '../covers/cover_crop_dialog.dart';
+import '../covers/batch_cover_crop_dialog.dart';
 import 'single_book_view.dart';
 import 'library_card_hover.dart';
 import 'library_context_menu.dart';
@@ -25,6 +26,7 @@ import 'remote_file_relocation.dart';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'document_edition_editor.dart';
 import 'batch_document_edition_editor.dart';
+import 'batch_publication_title_editor.dart';
 import '../discovery/comic_discovery.dart';
 import '../discovery/bangumi_account.dart';
 import '../discovery/bangumi_account_dialog.dart';
@@ -930,6 +932,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ? const <Object>{}
         : entries.map(batchId).toSet();
     final batchSelection = _batchSelection?.intersection(batchCandidates);
+    final selectedEntries = batchSelection == null
+        ? const <LibraryEntry>[]
+        : entries
+              .where((entry) => batchSelection.contains(batchId(entry)))
+              .toList();
 
     return CallbackShortcuts(
       bindings: {
@@ -1178,13 +1185,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   : _batchActionBar(
                                       batchSelection,
                                       batchCandidates,
+                                      entries: selectedEntries,
                                       onManage: () => _openBatchActions(
-                                        entries
-                                            .where(
-                                              (entry) => batchSelection
-                                                  .contains(batchId(entry)),
-                                            )
-                                            .toList(),
+                                        selectedEntries,
                                         selectedShelf,
                                       ),
                                     ),
@@ -1372,6 +1375,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget _batchActionBar(
     Set<Object> selected,
     Set<Object> candidates, {
+    required List<LibraryEntry> entries,
     required VoidCallback onManage,
   }) {
     final allSelected =
@@ -1397,6 +1401,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
           onPressed: selected.isEmpty ? null : onManage,
           child: const Text('管理所选…'),
         ),
+        IconButton(
+          tooltip: '批量修改卷名',
+          color: CNPalette.of(context).textSecondary,
+          onPressed: entries.isEmpty
+              ? null
+              : () async {
+                  if (await _renamePublications(entries) && mounted) {
+                    _finishSelection();
+                  }
+                },
+          icon: const Icon(CupertinoIcons.pencil, size: 18),
+        ),
+        if (_canCropCovers)
+          IconButton(
+            tooltip: '批量裁剪封面',
+            color: CNPalette.of(context).textSecondary,
+            onPressed: entries.isEmpty
+                ? null
+                : () async {
+                    if (await _cropPublications(entries) && mounted) {
+                      _finishSelection();
+                    }
+                  },
+            icon: const Icon(CupertinoIcons.crop, size: 18),
+          ),
       ],
     );
   }
@@ -1774,6 +1803,36 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  Future<bool> _renamePublications(List<LibraryEntry> entries) async {
+    final saved = await editPublicationTitles(
+      context,
+      _catalog,
+      entries: entries,
+    );
+    if (mounted && saved) _refreshStorage();
+    return saved;
+  }
+
+  Future<bool> _cropPublications(List<LibraryEntry> entries) async {
+    final covers = _covers;
+    final documentsDirectory = widget.documentsDirectory;
+    if (covers == null || documentsDirectory == null) return false;
+    final result = await showBatchCoverCropDialog(
+      context,
+      catalog: _catalog,
+      covers: covers,
+      entries: entries,
+      availableLocalDocuments: LibraryStorage(
+        entries,
+        offline: widget.offline,
+      ).availableLocal,
+      applicationSupport: Directory(p.dirname(documentsDirectory)),
+    );
+    if (result == null) return false;
+    if (mounted && result.saved > 0) _refreshStorage();
+    return result.saved > 0 && result.failed == 0 && !result.stopped;
+  }
+
   Future<List<BookFilePath>> _loadFilePaths(LibraryEntry entry) =>
       loadBookFilePaths(
         entry,
@@ -1935,6 +1994,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onRemarkVolume: _remarkPublication,
               onFolderSettingsVolume: _entryFolderSettings,
               onRenameVolume: _renamePublication,
+              onRenameVolumes: _renamePublications,
+              onCropVolumes: _canCropCovers ? _cropPublications : null,
               loadFilePaths: _loadFilePaths,
               onCropSeriesCover:
                   _canCropCovers && fullSummary.publications.isNotEmpty
@@ -4168,6 +4229,8 @@ class _SeriesDetailScreen extends StatelessWidget {
     required this.loadMetadata,
     this.loadFilePaths,
     this.onRenameVolume,
+    this.onRenameVolumes,
+    this.onCropVolumes,
     this.onShowChapters,
     this.wantToRead = false,
     this.onToggleWantToRead,
@@ -4232,6 +4295,8 @@ class _SeriesDetailScreen extends StatelessWidget {
   final VoidCallback? onCropSeriesCover, onResetSeriesCover;
   final ValueChanged<LibraryEntry>? onCropBookCover, onResetBookCover;
   final ValueChanged<LibraryEntry>? onRenameVolume;
+  final Future<bool> Function(List<LibraryEntry>)? onRenameVolumes,
+      onCropVolumes;
   final ValueChanged<LibraryEntry>? onReviewVolume;
   final ValueChanged<LibraryEntry>? onRemarkVolume;
   final ValueChanged<LibraryEntry>? onFolderSettingsVolume;
@@ -4501,6 +4566,8 @@ class _SeriesDetailScreen extends StatelessWidget {
                 );
                 final volumes = _SeriesVolumeSelection(
                   documents: documents,
+                  onRename: onRenameVolumes,
+                  onCrop: onCropVolumes,
                   onQueue: onQueueVolumes,
                   onRemove: onRemoveVolumes,
                   canQueue: canQueueVolume,
@@ -4948,6 +5015,8 @@ class _SeriesDetailScreen extends StatelessWidget {
 class _SeriesVolumeSelection extends StatefulWidget {
   const _SeriesVolumeSelection({
     required this.documents,
+    required this.onRename,
+    required this.onCrop,
     required this.onQueue,
     required this.onRemove,
     required this.canQueue,
@@ -4956,7 +5025,10 @@ class _SeriesVolumeSelection extends StatefulWidget {
   });
 
   final List<LibraryEntry> documents;
-  final Future<bool> Function(List<LibraryEntry>)? onQueue, onRemove;
+  final Future<bool> Function(List<LibraryEntry>)? onQueue,
+      onRemove,
+      onRename,
+      onCrop;
   final bool Function(LibraryEntry)? canQueue, canRemove;
   final Widget Function(BuildContext, _SeriesVolumeSelectionState) builder;
 
@@ -4977,7 +5049,11 @@ class _SeriesVolumeSelectionState extends State<_SeriesVolumeSelection> {
   bool _canRemove(LibraryEntry entry) =>
       widget.onRemove != null && widget.canRemove?.call(entry) == true;
 
-  bool _canSelect(LibraryEntry entry) => _canQueue(entry) || _canRemove(entry);
+  bool _canSelect(LibraryEntry entry) =>
+      widget.onRename != null ||
+      widget.onCrop != null ||
+      _canQueue(entry) ||
+      _canRemove(entry);
 
   @override
   void didUpdateWidget(covariant _SeriesVolumeSelection oldWidget) {
@@ -5068,13 +5144,15 @@ class _SeriesVolumeSelectionState extends State<_SeriesVolumeSelection> {
       padding: const EdgeInsets.symmetric(horizontal: 6),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     );
-    final selected = widget.documents.where(
-      (entry) => _ids.contains(entry.document.id),
-    );
+    final selected = widget.documents
+        .where((entry) => _ids.contains(entry.document.id))
+        .toList();
     final queue = selected.where(_canQueue).toList();
     final remove = selected.where(_canRemove).toList();
     final onQueue = widget.onQueue;
     final onRemove = widget.onRemove;
+    final onRename = widget.onRename;
+    final onCrop = widget.onCrop;
     return Padding(
       padding: const EdgeInsets.only(top: 6, bottom: 4),
       child: Material(
@@ -5122,20 +5200,40 @@ class _SeriesVolumeSelectionState extends State<_SeriesVolumeSelection> {
                   ),
                 ],
               ),
-              TextButton.icon(
-                onPressed: !_busy && onQueue != null && queue.isNotEmpty
-                    ? () => _perform(onQueue, queue)
-                    : null,
-                icon: const Icon(CupertinoIcons.cloud_download, size: 16),
-                label: const Text('下载所选'),
-              ),
-              TextButton.icon(
-                onPressed: !_busy && onRemove != null && remove.isNotEmpty
-                    ? () => _perform(onRemove, remove)
-                    : null,
-                icon: const Icon(CupertinoIcons.trash, size: 15),
-                label: const Text('移除下载'),
-              ),
+              if (onQueue != null)
+                TextButton.icon(
+                  onPressed: !_busy && queue.isNotEmpty
+                      ? () => _perform(onQueue, queue)
+                      : null,
+                  icon: const Icon(CupertinoIcons.cloud_download, size: 16),
+                  label: const Text('下载所选'),
+                ),
+              if (onRemove != null)
+                TextButton.icon(
+                  onPressed: !_busy && remove.isNotEmpty
+                      ? () => _perform(onRemove, remove)
+                      : null,
+                  icon: const Icon(CupertinoIcons.trash, size: 15),
+                  label: const Text('移除下载'),
+                ),
+              if (onRename != null)
+                IconButton(
+                  tooltip: '批量修改卷名',
+                  color: palette.textSecondary,
+                  onPressed: !_busy && selected.isNotEmpty
+                      ? () => _perform(onRename, selected)
+                      : null,
+                  icon: const Icon(CupertinoIcons.pencil, size: 17),
+                ),
+              if (onCrop != null)
+                IconButton(
+                  tooltip: '批量裁剪封面',
+                  color: palette.textSecondary,
+                  onPressed: !_busy && selected.isNotEmpty
+                      ? () => _perform(onCrop, selected)
+                      : null,
+                  icon: const Icon(CupertinoIcons.crop, size: 17),
+                ),
             ],
           ),
         ),

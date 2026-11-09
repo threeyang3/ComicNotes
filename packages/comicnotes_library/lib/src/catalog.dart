@@ -3,6 +3,8 @@ import 'library_entry.dart';
 import 'library_remarks.dart';
 import 'remote_import.dart';
 
+typedef PublicationTitleChange = ({String title, String expectedTitle});
+
 abstract interface class LibraryCatalog {
   List<LibraryEntry> get entries;
   LibraryEntry? findRemote(SourceId sourceId, SourceLocator locator);
@@ -21,6 +23,11 @@ abstract interface class LibraryCatalog {
 
   /// Changes the library title shared by every edition of the publication.
   void savePublicationTitle(PublicationId id, String title);
+
+  /// Saves all selected titles together, provided their original titles match.
+  void savePublicationTitles(
+    Map<PublicationId, PublicationTitleChange> changes,
+  );
   void saveDocumentEdition(
     DocumentId id,
     String? edition, {
@@ -583,6 +590,35 @@ class MemoryLibraryCatalog
         _entries[i] = _withPublication(
           entry,
           _publicationWithTitle(entry.publication, value),
+        );
+      }
+    }
+  }
+
+  @override
+  void savePublicationTitles(
+    Map<PublicationId, PublicationTitleChange> changes,
+  ) {
+    final current = {
+      for (final entry in _entries)
+        entry.publication.id: entry.publication.title,
+    };
+    final titles = <PublicationId, String>{};
+    for (final entry in changes.entries) {
+      final title = entry.value.title.trim();
+      if (title.isEmpty) throw ArgumentError('请输入卷名');
+      if (current[entry.key] != entry.value.expectedTitle) {
+        throw StateError('卷名已变化或卷册已移除，请重新打开后再保存。');
+      }
+      titles[entry.key] = title;
+    }
+    for (var index = 0; index < _entries.length; index++) {
+      final entry = _entries[index];
+      final title = titles[entry.publication.id];
+      if (title != null) {
+        _entries[index] = _withPublication(
+          entry,
+          _publicationWithTitle(entry.publication, title),
         );
       }
     }

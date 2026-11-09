@@ -368,7 +368,8 @@ void main() {
             await tester.ensureVisible(selectAll);
             await tester.tap(selectAll);
             await tester.pumpAndSettle();
-            expect(find.text('已选 2 项'), findsOneWidget);
+            // Local volumes are selectable for metadata edits as well.
+            expect(find.text('已选 3 项'), findsOneWidget);
             expect(tester.widget<TextButton>(selectAll).onPressed, isNull);
             await tester.tap(invert);
             await tester.pumpAndSettle();
@@ -394,7 +395,7 @@ void main() {
             await tester.ensureVisible(invert);
             await tester.tap(invert);
             await tester.pumpAndSettle();
-            expect(find.text('已选 1 项'), findsOneWidget);
+            expect(find.text('已选 2 项'), findsOneWidget);
             expect(selectedMark, findsNothing);
             await tester.tap(clear);
             await tester.pumpAndSettle();
