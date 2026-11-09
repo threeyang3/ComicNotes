@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:flutter/material.dart';
 
-enum AppStartupPage { home, library, search, notes }
+enum AppStartupPage { home, library, lastRead, search, notes }
 
 enum SeriesRatingSource { community, personal }
 

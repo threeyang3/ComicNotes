@@ -3,8 +3,102 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
 
 void main() {
+  test(
+    'restart isolates rotations by document and stable page, preserving reading defaults and last read',
+    () {
+      final dir = Directory.systemTemp.createTempSync('reader-rotations-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/preferences.json');
+      final store = ReaderPreferencesStore(file: file);
+      const page = PageId('same-page-id');
+      const right = ReaderPageRotation(quarterTurns: 1, sourceAspectRatio: .5);
+      const left = ReaderPageRotation(quarterTurns: 3, sourceAspectRatio: .75);
+      store.savePageRotation('document-a', page, right);
+      store.savePageRotation('document-b', page, left);
+      store.rememberLastRead('document-b');
+      store.save('series-a', const ReaderPreferences(doublePage: true));
+      store.setDefaults(const ReaderPreferences(layout: 'continuous'));
+      store.reset('series-a');
+      final restored = ReaderPreferencesStore(file: file);
+      expect(restored.lastReadDocumentId, 'document-b');
+      expect(restored.forSeries('series-a').layout, 'continuous');
+      expect(
+        restored.rotationsForDocument('document-a')[page]!.toJson(),
+        right.toJson(),
+      );
+      expect(
+        restored.rotationsForDocument('document-b')[page]!.toJson(),
+        left.toJson(),
+      );
+      expect(restored.rotationsForDocument('unrelated'), isEmpty);
+      restored.savePageRotation('document-a', page, null);
+      final reset = ReaderPreferencesStore(file: file);
+      expect(reset.rotationsForDocument('document-a'), isEmpty);
+      expect(reset.rotationsForDocument('document-b')[page]!.quarterTurns, 3);
+      expect(reset.lastReadDocumentId, 'document-b');
+    },
+  );
+
+  test(
+    'bad rotation entries do not discard valid pages or legacy preferences',
+    () {
+      final dir = Directory.systemTemp.createTempSync('reader-rotations-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/preferences.json')
+        ..writeAsStringSync(
+          jsonEncode({
+            'defaults': const ReaderPreferences().toJson(),
+            'series': {
+              'custom': const ReaderPreferences(brightness: .6).toJson(),
+            },
+            'pageRotations': {
+              'good-document': {
+                'valid': {'quarterTurns': 1, 'sourceAspectRatio': .5},
+                'invalid-angle': {'quarterTurns': 5, 'sourceAspectRatio': .5},
+                'invalid-size': {'quarterTurns': 1, 'sourceAspectRatio': 0},
+              },
+              'invalid-document': 'invalid',
+            },
+          }),
+        );
+      final restored = ReaderPreferencesStore(file: file);
+      expect(restored.lastReadDocumentId, isNull);
+      expect(restored.forSeries('custom').brightness, .6);
+      expect(restored.rotationsForDocument('good-document').keys, [
+        const PageId('valid'),
+      ]);
+      expect(restored.rotationsForDocument('invalid-document'), isEmpty);
+    },
+  );
+
+  test(
+    'last read survives write failure in memory without losing saved rotation',
+    () {
+      final dir = Directory.systemTemp.createTempSync('reader-rotations-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/preferences.json');
+      final store = ReaderPreferencesStore(file: file);
+      const page = PageId('page');
+      store.savePageRotation(
+        'document',
+        page,
+        const ReaderPageRotation(quarterTurns: 1, sourceAspectRatio: .5),
+      );
+      file.deleteSync();
+      Directory(file.path).createSync();
+      expect(() => store.rememberLastRead('document'), returnsNormally);
+      expect(store.lastReadDocumentId, 'document');
+      expect(
+        () => store.savePageRotation('document', page, null),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(store.rotationsForDocument('document')[page]!.quarterTurns, 1);
+    },
+  );
+
   test('restart retains defaults and isolates series overrides', () {
     final dir = Directory.systemTemp.createTempSync('reader-settings-');
     addTearDown(() => dir.deleteSync(recursive: true));

@@ -12,6 +12,7 @@ class ComicCover extends StatefulWidget {
     required this.title,
     this.cache,
     this.cachedOnly = false,
+    this.priority = CoverPriority.normal,
     this.seriesCover,
     this.adaptiveHeight = false,
     this.centerInFrame = false,
@@ -22,6 +23,7 @@ class ComicCover extends StatefulWidget {
   final String title;
   final CoverCache? cache;
   final bool cachedOnly;
+  final CoverPriority priority;
   final bool adaptiveHeight;
   final bool centerInFrame;
   final bool centerLandscapeInFrame;
@@ -41,7 +43,11 @@ class _ComicCoverState extends State<ComicCover> {
     final cover = widget.seriesCover;
     _image = cover?.scheme == 'file' && File.fromUri(cover!).existsSync()
         ? null
-        : widget.cache?.load(widget.document, cachedOnly: widget.cachedOnly);
+        : widget.cache?.load(
+            widget.document,
+            cachedOnly: widget.cachedOnly,
+            priority: widget.priority,
+          );
   }
 
   @override
@@ -50,7 +56,12 @@ class _ComicCoverState extends State<ComicCover> {
     if (oldWidget.seriesCover != widget.seriesCover ||
         oldWidget.cache != widget.cache ||
         oldWidget.cachedOnly != widget.cachedOnly ||
+        oldWidget.priority != widget.priority ||
         oldWidget.document.id != widget.document.id ||
+        oldWidget.document.needsPreparation !=
+            widget.document.needsPreparation ||
+        oldWidget.document.preparationError !=
+            widget.document.preparationError ||
         oldWidget.document.fingerprint != widget.document.fingerprint) {
       _load();
     }
@@ -133,38 +144,38 @@ class _ComicCoverState extends State<ComicCover> {
       // displaying it in a portrait poster slot.
       return image(File.fromUri(widget.seriesCover!), fit: BoxFit.contain);
     }
-    if (widget.document.needsPreparation) {
-      return withPosterRatio(
-        Stack(
-          fit: StackFit.expand,
-          children: [
-            poster,
-            Align(
-              alignment: Alignment.bottomCenter,
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                color: Colors.black.withValues(alpha: .55),
-                child: Text(
-                  widget.document.preparationError == null
-                      ? '正在准备'
-                      : '解析失败 · 点击重试',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontSize: 11),
+    final waiting = widget.document.needsPreparation
+        ? withPosterRatio(
+            Stack(
+              fit: StackFit.expand,
+              children: [
+                poster,
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    color: Colors.black.withValues(alpha: .55),
+                    child: Text(
+                      widget.document.preparationError == null
+                          ? '正在准备'
+                          : '解析失败 · 点击重试',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white, fontSize: 11),
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
-          ],
-        ),
-      );
-    }
+          )
+        : placeholder;
     return FutureBuilder<File?>(
       // A new request must not display the previous document's snapshot.
       key: ObjectKey(_image),
       future: _image,
       builder: (context, snapshot) {
         final file = snapshot.data;
-        if (file == null) return placeholder;
+        if (file == null) return waiting;
         return image(
           file,
           fit: BoxFit.contain,

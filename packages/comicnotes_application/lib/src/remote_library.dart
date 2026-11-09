@@ -118,6 +118,7 @@ class AddRemotePublication {
     int? volumeNumber,
     SeriesId? seriesId,
     String? newSeriesTitle,
+    Future<void> Function(Document document, Uint8List bytes)? onCoverPrepared,
     required CancellationToken cancellation,
   }) async {
     void check() => binding.check(cancellation);
@@ -189,12 +190,23 @@ class AddRemotePublication {
     );
     late RemoteImport data;
     DocumentChapterCacheEntry? chapterCache;
+    Uint8List? preparedCover;
     try {
       check();
       final first = await document.readPage(0);
       check();
       await validateFirstPage(first);
       check();
+      if (onCoverPrepared != null) {
+        try {
+          // Reuse the already open archive/PDF rather than opening the entire
+          // document again just to obtain its cover after preparation.
+          preparedCover = await document.coverBytes();
+        } catch (_) {
+          // Artwork is derived data; a missing cover cannot fail the import.
+        }
+        check();
+      }
       if (chapterVersion != null) {
         chapterCache = await _readChapterCache(
           document,
@@ -266,6 +278,15 @@ class AddRemotePublication {
         chapterCache != null &&
         result.entry.document.fingerprint == data.document.fingerprint) {
       cache.saveChapterCache(result.entry.document.id, chapterCache);
+    }
+    if (preparedCover != null &&
+        onCoverPrepared != null &&
+        result.entry.document.fingerprint == data.document.fingerprint) {
+      try {
+        // Publish only after source binding/version checks and catalog commit.
+        // A cache failure must not turn that successful commit into an error.
+        await onCoverPrepared(result.entry.document, preparedCover);
+      } catch (_) {}
     }
     return result;
   }

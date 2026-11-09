@@ -242,12 +242,14 @@ Future<AppDependencies> openAppDependencies({
     validateFirstPage: validatePageImage,
     inspector: factory,
   );
+  late final RemotePreparationController preparations;
   final covers = CoverCache(
     directory: cachePath(StorageCacheKind.covers),
     cacheActivity: cacheActivities[StorageCacheKind.covers],
     openDocument: (id) => opener.execute(id, includeSidecar: false),
+    prepareDocument: (id) => preparations.prepareForCover(id),
   );
-  final preparations = RemotePreparationController(
+  preparations = RemotePreparationController(
     capabilities: capabilities,
     catalog: catalog,
     registry: sources,

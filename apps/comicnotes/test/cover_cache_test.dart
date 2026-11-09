@@ -567,6 +567,212 @@ void main() {
     expect(opens, 1);
   });
 
+  test('disk hits bypass an unrelated blocked source open', () async {
+    final first = cache();
+    final file = (await first.load(record))!;
+    first.dispose();
+    final entered = Completer<void>(), release = Completer<void>();
+    final requested = <DocumentId>[];
+    final covers = CoverCache(
+      directory: '${root.path}/covers',
+      openDocument: (id) async {
+        requested.add(id);
+        entered.complete();
+        await release.future;
+        return open(id);
+      },
+    );
+    addTearDown(covers.dispose);
+    final slow = covers.load(
+      Document(
+        id: const DocumentId('slow-book'),
+        format: record.format,
+        pageCount: 2,
+      ),
+    );
+    try {
+      await entered.future.timeout(const Duration(seconds: 5));
+      final cached = await covers
+          .load(record)
+          .timeout(const Duration(seconds: 5));
+      expect(cached?.path, file.path);
+      expect(requested, [const DocumentId('slow-book')]);
+      expect(opens, 1); // Only the initial cache creation has read a source.
+    } finally {
+      release.complete();
+      await slow;
+    }
+  });
+
+  test(
+    'a detail request promotes a queued thumbnail without duplicating it',
+    () async {
+      final entered = Completer<void>(), release = Completer<void>();
+      final requested = <DocumentId>[];
+      final covers = CoverCache(
+        directory: '${root.path}/covers',
+        openDocument: (id) async {
+          requested.add(id);
+          if (!entered.isCompleted) {
+            entered.complete();
+            await release.future;
+          }
+          return open(id);
+        },
+      );
+      addTearDown(covers.dispose);
+      final active = covers.load(record);
+      await entered.future.timeout(const Duration(seconds: 5));
+      final books = [
+        for (var i = 0; i < 12; i++)
+          Document(
+            id: DocumentId('queued-$i'),
+            format: record.format,
+            pageCount: 2,
+          ),
+      ];
+      final queued = books.map(covers.load).toList();
+      try {
+        // Join the cache probes while the source worker remains blocked.
+        await Future.wait(
+          books.map((book) => covers.load(book, cachedOnly: true)),
+        );
+        await Future<void>.delayed(Duration.zero);
+        final foreground = covers.load(
+          books.last,
+          priority: CoverPriority.foreground,
+        );
+        expect(foreground, same(queued.last));
+      } finally {
+        release.complete();
+        await Future.wait([active, ...queued]);
+      }
+      expect(requested[1], books.last.id);
+      expect(requested.toSet(), {record.id, ...books.map((book) => book.id)});
+      expect(opens, 13);
+    },
+  );
+
+  test(
+    'pending detail preparations are bounded and abandoned on disposal',
+    () async {
+      final pending = Document(
+        id: record.id,
+        format: record.format,
+        pageCount: 0,
+      );
+      final entered = Completer<void>(), release = Completer<void>();
+      final prepared = <DocumentId>[];
+      final covers = CoverCache(
+        directory: '${root.path}/covers',
+        openDocument: open,
+        prepareDocument: (id) async {
+          prepared.add(id);
+          entered.complete();
+          await release.future;
+          return record;
+        },
+      );
+      addTearDown(covers.dispose);
+      expect(await covers.load(pending), isNull);
+      expect(
+        await covers.load(
+          pending,
+          cachedOnly: true,
+          priority: CoverPriority.foreground,
+        ),
+        isNull,
+      );
+      expect(prepared, isEmpty);
+      final loading = covers.load(pending, priority: CoverPriority.foreground);
+      await entered.future;
+      final next = covers.load(
+        Document(
+          id: const DocumentId('second-detail'),
+          format: record.format,
+          pageCount: 0,
+        ),
+        priority: CoverPriority.foreground,
+      );
+      expect(prepared, [record.id]);
+      covers.dispose();
+      release.complete();
+      expect(await loading, isNull);
+      expect(await next, isNull);
+      expect(prepared, [record.id]);
+      expect(opens, 0);
+    },
+  );
+
+  test('cache cleanup invalidates bytes from an older preparation', () async {
+    final activity = DiskCacheActivity();
+    final covers = CoverCache(
+      directory: '${root.path}/covers',
+      openDocument: open,
+      cacheActivity: activity,
+    );
+    addTearDown(covers.dispose);
+    final before = covers.generation;
+    activity.beginCleanup()!();
+    expect(
+      await covers.storePrepared(
+        record,
+        img.encodePng(img.Image(width: 24, height: 32)),
+        expectedGeneration: before,
+      ),
+      isNull,
+    );
+    expect(await covers.load(record, cachedOnly: true), isNull);
+    expect(opens, 0);
+  });
+
+  testWidgets(
+    'a pending detail displays its completed cover before a catalog rebuild',
+    (tester) async {
+      final pending = Document(
+        id: record.id,
+        format: record.format,
+        pageCount: 0,
+      );
+      var preparations = 0;
+      final covers = CoverCache(
+        directory: '${root.path}/covers',
+        openDocument: open,
+        prepareDocument: (_) async {
+          preparations++;
+          return record;
+        },
+      );
+      addTearDown(covers.dispose);
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: SizedBox(
+              width: 100,
+              height: 150,
+              child: ComicCover(
+                document: pending,
+                title: '新导入漫画',
+                cache: covers,
+                priority: CoverPriority.foreground,
+              ),
+            ),
+          ),
+        );
+        expect(
+          await covers.load(pending, priority: CoverPriority.foreground),
+          isNotNull,
+        );
+      });
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.text('正在准备'), findsNothing);
+      expect(preparations, 1);
+      expect(opens, 1);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   test(
     'cleanup skips queued covers and invalidates completed cover loads',
     () async {

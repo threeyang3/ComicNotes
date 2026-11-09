@@ -17,6 +17,103 @@ import 'package:image/image.dart' as img;
 
 void main() {
   testWidgets(
+    'page rotations stay isolated across volume switches and reopening',
+    (tester) async {
+      final temporary = Directory.systemTemp.createTempSync(
+        'reader-page-rotations-',
+      );
+      addTearDown(() => temporary.deleteSync(recursive: true));
+      final file = File('${temporary.path}/preferences.json');
+      final preferences = ReaderPreferencesStore(file: file)
+        ..save(
+          'series',
+          const ReaderPreferences(doublePage: true, coverAlone: false),
+        );
+      final first = _VolumeDocument('first', 1);
+      final second = _VolumeDocument('second', 2);
+      final fixture = _Fixture([first, second]);
+      await fixture.mount(
+        tester,
+        preferences: preferences,
+        openVolumeDocument: (id, _) async =>
+            _VolumeDocument(id.value, id == first.id ? 1 : 2),
+      );
+      await _pumpUntil(
+        tester,
+        () => preferences.lastReadDocumentId == first.id.value,
+        'first page frame',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('旋转当前页'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('向右旋转 90°'));
+      await tester.pumpAndSettle();
+      expect(
+        preferences
+            .rotationsForDocument('first')[const PageId('first-0')]!
+            .quarterTurns,
+        1,
+      );
+      expect(find.text('1 / 3'), findsOneWidget);
+
+      await _nextVolume(tester);
+      await _waitForDocument(tester, second);
+      await _pumpUntil(
+        tester,
+        () => preferences.lastReadDocumentId == second.id.value,
+        'second page frame',
+      );
+      await tester.pumpAndSettle();
+      expect(_reader(tester).pageRotations, isEmpty);
+      expect(find.text('1-2 / 3'), findsOneWidget);
+      await tester.tap(find.byTooltip('旋转当前页'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('旋转 180°'));
+      await tester.pumpAndSettle();
+      expect(
+        preferences
+            .rotationsForDocument('second')[const PageId('second-0')]!
+            .quarterTurns,
+        2,
+      );
+      await tester.tap(find.byTooltip('上一卷'));
+      await _waitForDocument(tester, first);
+      expect(_reader(tester).pageRotations.keys, [const PageId('first-0')]);
+      expect(
+        _reader(tester).pageRotations[const PageId('first-0')]!.quarterTurns,
+        1,
+      );
+      expect(find.text('1 / 3'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      final restored = ReaderPreferencesStore(file: file);
+      final reopened = _Fixture([
+        _VolumeDocument('first', 1),
+        _VolumeDocument('second', 2),
+      ]);
+      await reopened.mount(tester, preferences: restored);
+      expect(
+        _reader(tester).pageRotations[const PageId('first-0')]!.quarterTurns,
+        1,
+      );
+      expect(
+        restored
+            .rotationsForDocument('second')[const PageId('second-0')]!
+            .quarterTurns,
+        2,
+      );
+      expect(restored.forSeries('series').doublePage, isTrue);
+      expect(find.text('1 / 3'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'saved layout and direction survive volume changes and reopening',
     (tester) async {
       final temporary = Directory.systemTemp.createTempSync(

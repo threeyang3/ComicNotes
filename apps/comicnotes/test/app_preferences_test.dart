@@ -38,12 +38,12 @@ void main() {
     styles.clear();
     widths.clear();
     preferences.setTheme(ThemeMode.dark);
-    preferences.setStartupPage(AppStartupPage.search);
+    preferences.setStartupPage(AppStartupPage.lastRead);
     preferences.setCommunityTagVisibility(CommunityTagVisibility.alwaysHide);
     final reopened = AppPreferencesStore(file: file);
     addTearDown(reopened.dispose);
     expect(reopened.value.theme, ThemeMode.dark);
-    expect(reopened.value.startupPage, AppStartupPage.search);
+    expect(reopened.value.startupPage, AppStartupPage.lastRead);
     expect(
       reopened.value.seriesReadingStatusSource,
       SeriesReadingStatusSource.bangumi,

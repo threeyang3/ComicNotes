@@ -842,7 +842,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ComicReaderScreen(
-          document: _TestDocument(8),
+          document: _TestDocument(8, portrait: true),
           initialPage: 1,
           preferences: const ReaderPreferences(
             doublePage: true,
@@ -916,7 +916,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: ComicReaderScreen(
-            document: _TestDocument(8),
+            document: _TestDocument(8, portrait: true),
             preferences: const ReaderPreferences(brightness: .5),
             onPreferencesChanged: (value) => saved = value,
             onPageChanged: positions.add,
@@ -1573,7 +1573,7 @@ void main() {
         });
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       }
-      final document = _DelayedDocument()..complete();
+      final document = _DelayedDocument(portrait: true)..complete();
       final now = DateTime.utc(2026);
       await tester.pumpWidget(
         MaterialApp(
@@ -1658,22 +1658,22 @@ void main() {
       expect(args['anchorX'], closeTo(shareAnchor.dx, .5));
       expect(args['anchorY'], closeTo(shareAnchor.dy, .5));
       final spread = img.decodePng(args['png'] as Uint8List)!;
-      expect((spread.width, spread.height), (8, 2));
+      expect((spread.width, spread.height), (4, 4));
       expect(spread.getPixel(0, 0).r, 10);
-      expect(spread.getPixel(4, 0).r, 0);
+      expect(spread.getPixel(2, 0).r, 0);
 
       final saved = await share('存入相册', '右页（第 1 页）');
       expect(saved.method, 'saveToPhotos');
       final right = img.decodePng(
         (saved.arguments as Map)['png'] as Uint8List,
       )!;
-      expect((right.width, right.height, right.getPixel(0, 0).r), (4, 2, 0));
+      expect((right.width, right.height, right.getPixel(0, 0).r), (2, 4, 0));
       final copied = await share('复制漫画图片', '左页（第 2 页）');
       expect(copied.method, 'writeImage');
       final left = img.decodePng(
         (copied.arguments as Map)['png'] as Uint8List,
       )!;
-      expect((left.width, left.height, left.getPixel(0, 0).r), (4, 2, 10));
+      expect((left.width, left.height, left.getPixel(0, 0).r), (2, 4, 10));
     },
     variant: TargetPlatformVariant({TargetPlatform.macOS}),
   );
@@ -1735,6 +1735,65 @@ void main() {
     },
   );
   testWidgets(
+    'oversized progress previews release their encoded page on replace, exit and hide',
+    (tester) async {
+      await _setViewport(tester);
+      final book = _OversizedPreviewDocument();
+      addTearDown(() {
+        imageCache.clear();
+        imageCache.clearLiveImages();
+      });
+      await tester.pumpWidget(
+        MaterialApp(home: ComicReaderScreen(document: book)),
+      );
+      await tester.pumpAndSettle();
+      final context = tester.element(find.byType(ComicReaderScreen));
+      final key = await readerImageProvider(
+        book.oversized,
+        width: 280,
+      ).obtainKey(ImageConfiguration.empty);
+      Future<void> preview(int page) async {
+        // Native decoding runs outside the test's fake clock.
+        await tester.runAsync(() async {
+          await precacheImage(
+            readerImageProvider(book.oversized, width: 280),
+            context,
+          );
+        });
+        tester
+            .widget<CNPreviewSlider>(find.byType(CNPreviewSlider))
+            .onPreview(page.toDouble());
+        await tester.pump(const Duration(milliseconds: 120));
+        await tester.pumpAndSettle();
+        expect(imageCache.containsKey(key), isTrue);
+      }
+
+      await preview(20);
+      expect(book.readPages, contains(20));
+      tester
+          .widget<CNPreviewSlider>(find.byType(CNPreviewSlider))
+          .onPreview(21);
+      await tester.pump();
+      expect(imageCache.containsKey(key), isFalse);
+      await preview(21);
+      tester
+          .widget<CNPreviewSlider>(find.byType(CNPreviewSlider))
+          .onPreview(null);
+      await tester.pumpAndSettle();
+      expect(imageCache.containsKey(key), isFalse);
+
+      await preview(20);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.pumpAndSettle();
+      expect(find.byType(CNPreviewSlider), findsNothing);
+      expect(imageCache.containsKey(key), isFalse);
+      expect(find.text('1 / 40'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'progress preview reads target without committing until release',
     (tester) async {
       await _setViewport(tester);
@@ -1751,7 +1810,7 @@ void main() {
         for (final page in [2, 3]) {
           final bytes = await book.readPage(page);
           await precacheImage(
-            ResizeImage(MemoryImage(bytes), width: 280),
+            readerImageProvider(bytes, width: 280),
             tester.element(find.byType(ComicReaderScreen)),
           );
         }
@@ -1768,6 +1827,9 @@ void main() {
       expect(find.text('第 4 / 5 页'), findsNothing);
       slider.onChanged!(2);
       await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump();
+      // Leaving the previous preview releases its decode; await the new frame.
+      await _decodeVisibleImages(tester);
       await tester.pumpAndSettle();
       expect(changed, isEmpty);
       slider = tester.widget<CNPreviewSlider>(find.byType(CNPreviewSlider));
@@ -2016,7 +2078,7 @@ Future<void> _setViewport(WidgetTester tester) async {
 }
 
 class _TestDocument implements ComicDocument {
-  _TestDocument(int count, {this.pageFailure})
+  _TestDocument(int count, {this.pageFailure, this.portrait = false})
     : pages = List.generate(
         count,
         (index) => ComicPage(
@@ -2037,6 +2099,10 @@ class _TestDocument implements ComicDocument {
   static final _png = Uint8List.fromList(
     img.encodePng(img.Image(width: 4, height: 2)),
   );
+  static final _portraitPng = Uint8List.fromList(
+    img.encodePng(img.Image(width: 2, height: 4)),
+  );
+  final bool portrait;
   final List<int> readPages = [];
   final SourceException? pageFailure;
 
@@ -2070,11 +2136,28 @@ class _TestDocument implements ComicDocument {
   Future<Uint8List> readPage(int index) async {
     readPages.add(index);
     if (pageFailure case final error? when index != 0) throw error;
-    return _png;
+    return portrait ? _portraitPng : _png;
   }
 
   @override
   void close() {}
+}
+
+class _OversizedPreviewDocument extends _TestDocument {
+  _OversizedPreviewDocument() : super(40, portrait: true);
+
+  // Valid image plus padding, just beyond the 32 MiB page cache budget.
+  final oversized = Uint8List(32 * 1024 * 1024 + 1)
+    ..setAll(0, _TestDocument._portraitPng);
+
+  @override
+  Future<Uint8List> readPage(int index) async {
+    if (index == 20 || index == 21) {
+      readPages.add(index);
+      return oversized;
+    }
+    return super.readPage(index);
+  }
 }
 
 class _CountingMetadataDocument extends _TestDocument {
@@ -2102,15 +2185,18 @@ class _ChapterDocument extends _TestDocument implements ComicInfoDocument {
 }
 
 class _DelayedDocument extends _TestDocument {
-  _DelayedDocument() : super(20);
-  final bytes = List.generate(
-    20,
-    (i) => Uint8List.fromList(
-      img.encodePng(
-        img.Image(width: 4, height: 2)..setPixelRgb(0, 0, i * 10, 0, 0),
+  _DelayedDocument({bool portrait = false})
+    : bytes = List.generate(
+        20,
+        (i) => Uint8List.fromList(
+          img.encodePng(
+            img.Image(width: portrait ? 2 : 4, height: portrait ? 4 : 2)
+              ..setPixelRgb(0, 0, i * 10, 0, 0),
+          ),
+        ),
       ),
-    ),
-  );
+      super(20);
+  final List<Uint8List> bytes;
   final ready = Completer<void>();
   void complete() => ready.complete();
   @override

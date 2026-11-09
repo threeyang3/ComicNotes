@@ -709,11 +709,21 @@ class ReaderLauncher {
         _ => null,
       };
       final readerPreferences = _preferencesFor(entry, document, viewport);
+      final pageRotations =
+          preferences?.rotationsForDocument(id.value) ??
+          const <PageId, ReaderPageRotation>{};
+      final standalonePages = pageRotations.isEmpty
+          ? const <int>[]
+          : ([
+              for (final page in document.documentPages)
+                if (pageRotations[page.id]?.isWide ?? false) page.pageIndex,
+            ]..sort());
       if (cancellation != null) {
         final bytes = await prepareVolumeFirstScreen(
           document,
           page: page,
           preferences: readerPreferences,
+          standalonePages: standalonePages,
           decodeWidth: readerPageDecodeWidth(viewport.width),
           cancellation: cancellation,
         );
@@ -725,6 +735,7 @@ class ReaderLauncher {
           document,
           page: page,
           preferences: readerPreferences,
+          standalonePages: standalonePages,
         );
       }
       if (preview == null) {
@@ -915,6 +926,18 @@ class ReaderLauncher {
       document: opened,
       fullscreenSession: fullscreenSession,
       preferences: volume.preferences,
+      pageRotations:
+          preferences?.rotationsForDocument(entry.document.id.value) ??
+          const {},
+      onPageRotationChanged: preferences == null
+          ? null
+          : (page, rotation) => updatePreferences(
+              () => preferences!.savePageRotation(
+                entry.document.id.value,
+                page,
+                rotation,
+              ),
+            ),
       onPreferencesChanged: preferences == null
           ? null
           : (value) =>
@@ -947,31 +970,36 @@ class ReaderLauncher {
           : readerVolumeTitle(entry),
       initialPage: volume.page,
       openPageClock: volume.quarkClock,
-      onPageFrameReady: volume.quarkClock == null
-          ? null
-          : (sample) {
-              final from = sample.fromPage;
-              final event = from == null ? 'open' : 'navigate';
-              final position =
-                  'from=${from == null ? 0 : from + 1} page=${sample.page + 1}';
-              final elapsed = sample.elapsed.inMilliseconds;
-              if (preview == null) {
-                final format = entry.document.format.name.toUpperCase();
-                debugPrint(
-                  'Quark $format reader frame event=$event $position '
-                  'count=${opened.pageCount} elapsed_ms=$elapsed',
-                );
-              } else {
-                final transfer = preview.transfer;
-                final format = preview.format.name.toUpperCase();
-                debugPrint(
-                  'Quark $format reader frame event=$event $position '
-                  'count=${opened.pageCount} size=${transfer.size} '
-                  'bytes=${transfer.bytes} requests=${transfer.requests} '
-                  'elapsed_ms=$elapsed',
-                );
-              }
-            },
+      onPageFrameReady: (sample) {
+        if (!volume.rememberedAsLastRead &&
+            context.mounted &&
+            ModalRoute.of(context)?.isActive == true) {
+          preferences?.rememberLastRead(entry.document.id.value);
+          volume.rememberedAsLastRead = true;
+        }
+        if (volume.quarkClock == null) return;
+        final from = sample.fromPage;
+        final event = from == null ? 'open' : 'navigate';
+        final position =
+            'from=${from == null ? 0 : from + 1} page=${sample.page + 1}';
+        final elapsed = sample.elapsed.inMilliseconds;
+        if (preview == null) {
+          final format = entry.document.format.name.toUpperCase();
+          debugPrint(
+            'Quark $format reader frame event=$event $position '
+            'count=${opened.pageCount} elapsed_ms=$elapsed',
+          );
+        } else {
+          final transfer = preview.transfer;
+          final format = preview.format.name.toUpperCase();
+          debugPrint(
+            'Quark $format reader frame event=$event $position '
+            'count=${opened.pageCount} size=${transfer.size} '
+            'bytes=${transfer.bytes} requests=${transfer.requests} '
+            'elapsed_ms=$elapsed',
+          );
+        }
+      },
       sourceAnnotation: volume.sourceAnnotation,
       lookupOnly: preview == null && !volume.recordProgress,
       onLookupPageChanged: preview == null ? onSourceLocationChanged : null,
@@ -1209,6 +1237,7 @@ class _ReaderVolume {
   bool recordProgress;
   bool completedReading;
   bool handedToReader = false;
+  bool rememberedAsLastRead = false;
 
   Future<void> closeIfUnhanded() async {
     if (!handedToReader) await _closeDocument(document);

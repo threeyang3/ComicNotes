@@ -9,10 +9,11 @@ class ReaderPageCache {
   ReaderPageCache({
     required this.readPage,
     required this.pageCount,
-    this.maxBytes = 64 * 1024 * 1024,
-    this.maxPages = 32,
+    this.maxBytes = 32 * 1024 * 1024,
+    this.maxPages = 12,
     this.ahead = 6,
     this.behind = 2,
+    this.onEvicted,
   });
 
   final Future<Uint8List> Function(int) readPage;
@@ -21,6 +22,7 @@ class ReaderPageCache {
   final int maxPages;
   final int ahead;
   final int behind;
+  final void Function(Uint8List)? onEvicted;
   final LinkedHashMap<int, Uint8List> _ready = LinkedHashMap();
   final Map<int, Future<Uint8List>> _pending = {};
   List<int> _queue = [];
@@ -70,7 +72,9 @@ class ReaderPageCache {
               if (distance(candidate) > distance(victim)) victim = candidate;
             }
           }
-          _bytes -= _ready.remove(victim)!.length;
+          final removed = _ready.remove(victim)!;
+          _bytes -= removed.length;
+          onEvicted?.call(removed);
         }
       }
       return bytes;
@@ -135,6 +139,9 @@ class ReaderPageCache {
     _closed = true;
     _generation++;
     _queue.clear();
+    for (final bytes in _ready.values) {
+      onEvicted?.call(bytes);
+    }
     _ready.clear();
     _bytes = 0;
   }

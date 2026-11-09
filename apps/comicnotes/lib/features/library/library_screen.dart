@@ -316,6 +316,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       <(SeriesId, _VolumeSort, String?, LibraryReadingFilter?), DocumentId>{};
   double _coverWidth = 160;
   int _navigation = 0;
+  bool _startupRestorePending = false;
+  int? _startupRestoreNavigation;
   int _readingSyncRevision = 0;
   int _uploadBindingRevision = 0;
   int _nutstoreLibraryRevision = 0;
@@ -380,10 +382,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     super.initState();
     _filter = switch (_appPreferences.value.startupPage) {
       AppStartupPage.home => '主页',
-      AppStartupPage.library => '全部',
+      AppStartupPage.library || AppStartupPage.lastRead => '全部',
       AppStartupPage.search => '搜索',
       AppStartupPage.notes => '笔记',
     };
+    _startupRestorePending =
+        _appPreferences.value.startupPage == AppStartupPage.lastRead;
     widget.preparations?.addListener(_refreshPreparation);
     widget.sources?.discovery?.addListener(_refreshPreparation);
     _readingSyncRevision = widget.readingProgressSync?.revision ?? 0;
@@ -415,13 +419,58 @@ class _LibraryScreenState extends State<LibraryScreen> {
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        _sourceLinks.start();
         _agentLinks = widget.agentResourceLinks?.listen(
           (uri) => unawaited(_openSourceUrl(uri.toString())),
         );
+        unawaited(_startLinksAndRestoreReading());
         if (_filter == '搜索') _globalSearch.focusNode.requestFocus();
       }
     });
+  }
+
+  Future<void> _startLinksAndRestoreReading() async {
+    // Native cold-start links take precedence over the saved startup choice.
+    try {
+      await _sourceLinks.start();
+    } on PlatformException {
+      // An unavailable native link inbox must not block the library.
+    }
+    if (!mounted ||
+        !_startupRestorePending ||
+        _navigation != 0 ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    _startupRestorePending = false;
+    final saved = _readerPreferences.lastReadDocumentId;
+    LibraryEntry? entry;
+    if (saved != null) {
+      entry = _entryForSource(DocumentId(saved));
+    } else {
+      // Upgrade existing installations using their already persisted progress.
+      for (final candidate in _catalog.browseEntries) {
+        final progress = candidate.progress;
+        if (progress != null &&
+            (entry == null ||
+                progress.updatedAt.isAfter(entry.progress!.updatedAt))) {
+          entry = candidate;
+        }
+      }
+    }
+    if (entry == null ||
+        _fileAvailability(entry) != LibraryFileAvailability.readable) {
+      return;
+    }
+    await _openEntry(entry, restoreAtStartup: true);
+  }
+
+  void _cancelStartupRestore() {
+    _startupRestorePending = false;
+    if (_startupRestoreNavigation == _navigation) {
+      _startupRestoreNavigation = null;
+      ++_navigation;
+      if (_opening) setState(() => _opening = false);
+    }
   }
 
   void _refreshPreparation() {
@@ -514,6 +563,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _LibrarySort? sort,
     bool preferNativeSettings = true,
   }) async {
+    _cancelStartupRestore();
     if (value == '设置' && preferNativeSettings && _useNativeSettings) {
       await _openSettings();
       return;
@@ -547,6 +597,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _openSettings({SettingsCategory? category}) async {
+    _cancelStartupRestore();
     if (_managingRemoteFolders) return;
     if (_useNativeSettings) {
       try {
@@ -562,6 +613,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _openSearch() async {
+    _cancelStartupRestore();
     if (!await _returnToLibrary('搜索')) return;
     await _selectSection('搜索');
   }
@@ -1576,6 +1628,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     SeriesSummary summary, {
     bool fullSeries = false,
   }) async {
+    _cancelStartupRestore();
     final navigation = ++_navigation;
     final storageScope = !fullSeries && _storageShelf ? _filter : null;
     if (_opening) setState(() => _opening = false);
@@ -1856,6 +1909,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     BuildContext? dialogContext,
     SeriesId? initialSeries,
   }) async {
+    _cancelStartupRestore();
     final formContext = dialogContext ?? context;
     final formKey = GlobalKey<FormState>();
     var title = '';
@@ -1936,6 +1990,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _addPublication() async {
+    _cancelStartupRestore();
     _PublicationDraft? draft;
     if (CNNativeForms.available) {
       final data = await CNNativeForms.show(
@@ -2012,6 +2067,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _importCbz({DocumentId? reattachTo}) async {
+    _cancelStartupRestore();
     final picker = widget.selectCbzPath;
     final String? selectedPath;
     if (picker != null) {
@@ -2064,6 +2120,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       uploadAfterImport = choice;
     }
     try {
+      final coverCache = _covers;
+      final coverGeneration = coverCache?.generation;
       final documentId = reattachTo ?? _catalog.allocateDocumentId();
       String? chapterVersion;
       final imported = widget.importCbz == null
@@ -2075,16 +2133,30 @@ class _LibraryScreenState extends State<LibraryScreen> {
             )
           : await widget.importCbz!(selectedPath, managedDirectory, documentId);
       final document = imported.document;
-      if (document.id != documentId) {
+      late final ComicInfo? comicInfo;
+      late final int pageCount;
+      late final List<DocumentPage> documentPages;
+      late final String documentFingerprint;
+      Uint8List? preparedCover;
+      try {
+        if (document.id != documentId) {
+          throw StateError('Imported document identity does not match Catalog');
+        }
+        comicInfo = document.embeddedComicInfo;
+        pageCount = document.pages.length;
+        documentPages = document.documentPages;
+        documentFingerprint = document.fingerprint;
+        if (mounted && coverCache != null) {
+          try {
+            preparedCover = await document.coverBytes();
+          } catch (_) {
+            // A derived thumbnail is optional; the validated import survives.
+          }
+        }
+      } finally {
         await document.close();
-        throw StateError('Imported document identity does not match Catalog');
       }
-      final comicInfo = document.embeddedComicInfo;
-      final pageCount = document.pages.length;
-      final documentPages = document.documentPages;
-      final documentFingerprint = document.fingerprint;
       final documentPath = imported.replicaLocation;
-      await document.close();
       final now = DateTime.now().toUtc();
       final basename = p.basenameWithoutExtension(selectedPath);
       final entries = _catalog.entries;
@@ -2184,6 +2256,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
             pageCount: pageCount,
           ),
         );
+      }
+      if (!mounted) return;
+      if (coverCache != null && preparedCover != null) {
+        final current = catalog
+            .browseDocument(attached ?? documentId)
+            ?.document;
+        if (current != null &&
+            current.fingerprint == documentFingerprint &&
+            current.pageCount == pageCount) {
+          try {
+            await coverCache.storePrepared(
+              current,
+              preparedCover,
+              expectedGeneration: coverGeneration!,
+            );
+          } catch (_) {
+            // The book is already committed even if thumbnail storage fails.
+          }
+        }
       }
       if (!mounted) return;
       if (reattachTo == null) _selectSection('全部');
@@ -2480,11 +2571,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     int? targetPageIndex,
     bool lookupOnly = false,
     bool fromStart = false,
+    bool restoreAtStartup = false,
   }) async {
+    if (!restoreAtStartup) _cancelStartupRestore();
     if (_shouldShowFileLocations(entry)) {
       if (!await _showFileLocations(entry) || !mounted) return;
     }
     final navigation = ++_navigation;
+    if (restoreAtStartup) _startupRestoreNavigation = navigation;
     Future<bool> Function()? closeForSource;
     final preparations = widget.preparations;
     await ReaderLauncher(
@@ -2513,6 +2607,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await _showFileLocations(entry);
       },
       onOpenFailure: (context, entry, error) async {
+        // Failed automatic recovery leaves the library usable. Once the
+        // reader is shown, later user-initiated volume changes keep recovery.
+        if (_startupRestoreNavigation == navigation) return false;
         bool isCurrent() => mounted && navigation == _navigation;
         if (error case SourceException(
           kind: SourceErrorKind.rangeUnsupported,
@@ -2600,18 +2697,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
         );
       },
-      onSourceCloseAvailable: (close) =>
-          _closeReaderForSource = closeForSource = close,
+      onSourceCloseAvailable: (close) {
+        if (_startupRestoreNavigation == navigation) {
+          _startupRestoreNavigation = null;
+        }
+        _closeReaderForSource = closeForSource = close;
+      },
       onSourceLocationChanged: () {
         if (_activeSource?.navigation == navigation) _activeSource = null;
       },
-      isCurrent: () => mounted && navigation == _navigation,
+      isCurrent: () =>
+          mounted &&
+          navigation == _navigation &&
+          (_startupRestoreNavigation != navigation ||
+              ModalRoute.of(context)?.isCurrent == true),
       onLoading: (loading) {
         if (mounted && navigation == _navigation) {
           setState(() => _opening = loading);
         }
       },
     );
+    if (_startupRestoreNavigation == navigation) {
+      _startupRestoreNavigation = null;
+    }
     if (identical(_closeReaderForSource, closeForSource)) {
       _closeReaderForSource = null;
     }
@@ -2619,6 +2727,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _openSourceUrl(String raw) async {
+    _cancelStartupRestore();
     final Uri uri;
     final Future<void> Function() open;
     try {

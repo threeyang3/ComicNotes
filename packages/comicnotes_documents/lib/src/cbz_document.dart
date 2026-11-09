@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
+import 'package:archive/archive.dart' show getCrc32;
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:crypto/crypto.dart' as crypto;
@@ -377,12 +377,10 @@ class CbzDocument
         prefix,
       );
       final bytes = switch (entry.compressionMethod) {
-        0 => Uint8List.fromList(compressed),
-        8 => ZLibDecoder().decodeBytes(
-          compressed,
-          raw: true,
-          maxOutputSize: entry.uncompressedSize,
-        ),
+        // The payload is already an owned range buffer. JPEG/PNG pages are
+        // commonly stored without ZIP compression; do not copy them again.
+        0 => compressed,
+        8 => _inflateZipEntry(compressed, entry.uncompressedSize),
         _ => throw ComicDocumentException(
           'Unsupported ZIP compression method ${entry.compressionMethod}',
         ),
@@ -394,7 +392,7 @@ class CbzDocument
           bytes.length != entry.uncompressedSize) {
         throw ComicDocumentException('Page ${entry.name} has an invalid size');
       }
-      if (_crc32(bytes) != entry.crc32) {
+      if (getCrc32(bytes) != entry.crc32) {
         throw ComicDocumentException(
           'Page ${entry.name} failed CRC validation',
         );
@@ -407,6 +405,17 @@ class CbzDocument
     } catch (error) {
       throw ComicDocumentException('Could not read page ${entry.name}: $error');
     }
+  }
+
+  static Uint8List _inflateZipEntry(Uint8List compressed, int size) {
+    // Decode into one bounded destination using the platform zlib. Checking
+    // every output chunk preserves the ZIP-size limit without growing an
+    // intermediate output stream or copying its completed page buffer.
+    final output = _ZipInflateOutput(size);
+    ZLibDecoder(raw: true).startChunkedConversion(output)
+      ..add(compressed)
+      ..close();
+    return output.bytes;
   }
 
   static Future<Uint8List> _readEntryPayload(
@@ -498,8 +507,6 @@ class CbzDocument
     if (entryCount == 0xffff ||
         directorySize == 0xffffffff ||
         directoryOffset == 0xffffffff) {
-      if (tailOffset < 20)
-        throw const ComicDocumentException('Invalid ZIP64 archive');
       final locatorOffset = tailOffset + eocd - 20;
       if (locatorOffset < 0) {
         throw const ComicDocumentException('Invalid ZIP64 locator position');
@@ -639,11 +646,18 @@ class CbzDocument
   ) async {
     if (length < 0) throw const ComicDocumentException('Invalid ZIP length');
     if (offset < 0) throw const ComicDocumentException('Invalid ZIP offset');
+    if (length == 0) return Uint8List(0);
+    final first = await source.read(offset, length);
+    if (first.length == length) return first;
+    if (first.isEmpty || first.length > length) {
+      throw const ComicDocumentException('Unexpected CBZ range length');
+    }
     final result = Uint8List(length);
-    var cursor = 0;
+    result.setRange(0, first.length, first);
+    var cursor = first.length;
     while (cursor < length) {
       final chunk = await source.read(offset + cursor, length - cursor);
-      if (chunk.isEmpty)
+      if (chunk.isEmpty || chunk.length > length - cursor)
         throw const ComicDocumentException('Unexpected end of CBZ file');
       result.setRange(cursor, cursor + chunk.length, chunk);
       cursor += chunk.length;
@@ -661,17 +675,6 @@ class CbzDocument
     var value = 0;
     for (var i = 7; i >= 0; i--) value = (value << 8) | bytes[offset + i];
     return value;
-  }
-
-  static int _crc32(List<int> bytes) {
-    var crc = 0xffffffff;
-    for (final byte in bytes) {
-      crc ^= byte;
-      for (var bit = 0; bit < 8; bit++) {
-        crc = (crc & 1) == 1 ? (crc >> 1) ^ 0xedb88320 : crc >> 1;
-      }
-    }
-    return (crc ^ 0xffffffff) & 0xffffffff;
   }
 
   static int _naturalCompare(String left, String right) {
@@ -740,6 +743,29 @@ class CbzDocument
     (value >> 16) & 0xff,
     (value >> 24) & 0xff,
   ];
+}
+
+class _ZipInflateOutput extends ByteConversionSink {
+  _ZipInflateOutput(int size) : bytes = Uint8List(size);
+
+  final Uint8List bytes;
+  int _written = 0;
+
+  @override
+  void add(List<int> chunk) {
+    if (chunk.length > bytes.length - _written) {
+      throw const ComicDocumentException('ZIP page exceeds its declared size');
+    }
+    bytes.setRange(_written, _written + chunk.length, chunk);
+    _written += chunk.length;
+  }
+
+  @override
+  void close() {
+    if (_written != bytes.length) {
+      throw const ComicDocumentException('ZIP page has an invalid size');
+    }
+  }
 }
 
 class _ZipEntry {

@@ -289,6 +289,9 @@ void main() {
         Theme.of(tester.element(find.byType(SettingsPage))).brightness,
         Brightness.dark,
       );
+      await _choose(tester, 'startup', '上次阅读');
+      expect(app.value.startupPage, AppStartupPage.lastRead);
+      expect(find.byType(SettingsPage), findsOneWidget);
       await _choose(tester, 'startup', '搜索');
       expect(app.value.startupPage, AppStartupPage.search);
       await _choose(tester, 'community-tag-visibility', '始终隐藏');

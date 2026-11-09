@@ -377,7 +377,7 @@ void main() {
   });
 
   testWidgets(
-    'leaving a spread keeps the clicked physical half of a wide page',
+    'leaving a standalone spread keeps the clicked physical half of a wide page',
     (tester) async {
       _viewport(tester);
       final document = _Document([(90, 120), (90, 120), (180, 90)]);
@@ -398,7 +398,7 @@ void main() {
       await _settleImages(tester);
       await _choose(tester, '阅读布局', '双页');
       await _choose(tester, '阅读布局', '宽页分半阅读');
-      expect(find.text('2-3 / 3'), findsOneWidget);
+      expect(find.text('3 / 3'), findsOneWidget);
       final wide = _paintedImage(tester, document.bytes[2]);
       final right = wide.localToGlobal(
         Offset(wide.size.width * .8, wide.size.height * .5),

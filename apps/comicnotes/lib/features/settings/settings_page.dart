@@ -184,6 +184,7 @@ class _SettingsPageState extends State<SettingsPage>
           const {
             AppStartupPage.home: '主页',
             AppStartupPage.library: '全部漫画',
+            AppStartupPage.lastRead: '上次阅读',
             AppStartupPage.search: '搜索',
             AppStartupPage.notes: '笔记',
           },

@@ -88,19 +88,20 @@ void main() {
       'notes': true,
     });
     await change('appearance', 'dark');
-    await change('startupPage', 'search');
+    await change('startupPage', 'lastRead');
     await change('communityTagVisibility', 'alwaysHide');
     await change('seriesReadingStatusSource', 'bangumi');
     expect(await controller!.show(), isTrue);
     expect((calls.last.arguments as Map)['appearance'], 'dark');
-    expect((calls.last.arguments as Map)['startupPage'], 'search');
+    expect((calls.last.arguments as Map)['startupPage'], 'lastRead');
     final snapshot = await native('getSnapshot') as Map;
     expect(snapshot['appearance'], 'dark');
-    expect(snapshot['startupPage'], 'search');
+    expect(snapshot['startupPage'], 'lastRead');
     expect(snapshot['communityTagVisibility'], 'alwaysHide');
     expect(snapshot['seriesReadingStatusSource'], 'bangumi');
     final reopened = AppPreferencesStore(file: app.file);
     addTearDown(reopened.dispose);
+    expect(reopened.value.startupPage, AppStartupPage.lastRead);
     expect(
       reopened.value.seriesReadingStatusSource,
       SeriesReadingStatusSource.bangumi,

@@ -121,12 +121,6 @@ class RemotePreparationController extends ChangeNotifier {
           }
           try {
             await _prepare(id);
-            if (_canPrepareInBackground) {
-              final prepared = _entry(id);
-              if (prepared != null && !prepared.document.needsPreparation) {
-                await covers?.load(prepared.document);
-              }
-            }
           } catch (_) {
             /* Persisted error is presented on the library entry. */
           }
@@ -197,6 +191,8 @@ class RemotePreparationController extends ChangeNotifier {
         throw const OfflineException('sourceUnavailable');
       }
       final source = registry.require(replica.sourceId);
+      final coverCache = covers;
+      final coverGeneration = coverCache?.generation;
       final useRegisteredVersion =
           replica.id == entry.replica?.id &&
           (forDownload || entry.document.preparationError == null);
@@ -218,6 +214,15 @@ class RemotePreparationController extends ChangeNotifier {
         title: entry.publication.title,
         seriesId: entry.series.id,
         cancellation: cancellation,
+        onCoverPrepared: coverCache == null
+            ? null
+            : (document, bytes) async {
+                await coverCache.storePrepared(
+                  document,
+                  bytes,
+                  expectedGeneration: coverGeneration!,
+                );
+              },
       );
     } catch (error) {
       if (!_disposed && !cancellation.isCancelled) {
@@ -232,6 +237,28 @@ class RemotePreparationController extends ChangeNotifier {
     DocumentReplica replica,
     CancellationToken cancellation,
   ) => _prepare(id, cancellation: cancellation, sourceReplica: replica);
+
+  /// Prepare only the book whose detail cover is being requested. CoverCache
+  /// serializes these requests and promotes them ahead of queued thumbnails;
+  /// the same inspection is shared with readers, downloads and background work.
+  Future<Document?> prepareForCover(DocumentId id) async {
+    if (_disposed) return null;
+    final entry = _entry(id);
+    if (entry == null || !entry.document.needsPreparation) {
+      return entry?.document;
+    }
+    // Opening a detail page is not an explicit retry of a failed source.
+    if (entry.document.preparationError != null) return null;
+    _foreground++;
+    _changed();
+    try {
+      await _prepare(id, cancellation: _lifetime.token);
+      return _disposed ? null : _entry(id)?.document;
+    } finally {
+      _foreground--;
+      schedule();
+    }
+  }
 
   /// Pause new background work for the entire reader lifetime. An in-flight
   /// background request may finish; it cannot prevent a different book opening.

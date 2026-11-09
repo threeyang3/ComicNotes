@@ -185,7 +185,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
         choice("外观", symbol: "circle.lefthalf.filled", key: "appearance",
                options: [("system", "跟随系统"), ("light", "浅色"), ("dark", "深色")]),
         choice("启动页面", symbol: "house", key: "startupPage",
-               options: [("home", "主页"), ("library", "全部漫画"), ("search", "搜索"), ("notes", "笔记")]),
+               options: [("home", "主页"), ("library", "全部漫画"), ("lastRead", "上次阅读"), ("search", "搜索"), ("notes", "笔记")]),
       ])
       explanation("启动页面在下次打开漫笺时生效。")
       section("作品详情", [

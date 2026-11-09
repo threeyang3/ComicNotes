@@ -326,6 +326,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
             document: seriesCoverEntry(summary).document,
             cache: covers,
             cachedOnly: cachedCoversOnly,
+            priority: CoverPriority.foreground,
             adaptiveHeight: true,
           ),
         ),

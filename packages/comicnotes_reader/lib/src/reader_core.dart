@@ -23,10 +23,15 @@ class ReaderLayoutEngine {
     this.direction = ReadingDirection.ltr,
     this.mode = ReaderPageMode.single,
     this.coverAlone = true,
+    this.standalonePages = const [],
   });
   final ReadingDirection direction;
   final ReaderPageMode mode;
   final bool coverAlone;
+
+  /// Sorted, unique indices of landscape spreads that occupy a display alone.
+  /// Only known dimensions are needed; laying out a book never reads images.
+  final List<int> standalonePages;
 
   List<PageReference> pagesFor(
     List<PageReference> pages,
@@ -39,23 +44,49 @@ class ReaderLayoutEngine {
     if (coverAlone && position.pageIndex == 0) return [pages.first];
     final start = pageAtPosition(positionForPage(position.pageIndex));
     final pair = [pages[start]];
-    if (start + 1 < pages.length) pair.add(pages[start + 1]);
+    if (start + 1 < pages.length &&
+        !standalonePages.contains(start) &&
+        !standalonePages.contains(start + 1)) {
+      pair.add(pages[start + 1]);
+    }
     return direction == ReadingDirection.rtl ? pair.reversed.toList() : pair;
   }
 
   int displayCount(int pageCount) {
     if (mode == ReaderPageMode.single || pageCount < 2) return pageCount;
-    return coverAlone ? 1 + (pageCount ~/ 2) : (pageCount + 1) ~/ 2;
+    return positionForPage(pageCount - 1) + 1;
   }
 
   int pageAtPosition(int position) {
     if (mode == ReaderPageMode.single || position == 0) return position;
-    return coverAlone ? 1 + (position - 1) * 2 : position * 2;
+    var start = coverAlone ? 1 : 0;
+    var group = coverAlone ? 1 : 0;
+    for (final wide in standalonePages) {
+      if (wide < start) continue;
+      final preceding = (wide - start + 1) ~/ 2;
+      if (position < group + preceding) {
+        return start + (position - group) * 2;
+      }
+      if (position == group + preceding) return wide;
+      group += preceding + 1;
+      start = wide + 1;
+    }
+    return start + (position - group) * 2;
   }
 
   int positionForPage(int pageIndex) {
     if (mode == ReaderPageMode.single || pageIndex == 0) return pageIndex;
-    return coverAlone ? (pageIndex + 1) ~/ 2 : pageIndex ~/ 2;
+    var start = coverAlone ? 1 : 0;
+    var group = coverAlone ? 1 : 0;
+    for (final wide in standalonePages) {
+      if (wide < start) continue;
+      if (pageIndex < wide) return group + (pageIndex - start) ~/ 2;
+      final preceding = (wide - start + 1) ~/ 2;
+      if (pageIndex == wide) return group + preceding;
+      group += preceding + 1;
+      start = wide + 1;
+    }
+    return group + (pageIndex - start) ~/ 2;
   }
 
   ReaderPosition next(ReaderPosition position, int pageCount) {

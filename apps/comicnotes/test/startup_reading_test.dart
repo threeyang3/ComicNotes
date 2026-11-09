@@ -1,0 +1,436 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/library/library_resource_link.dart';
+import 'package:comicnotes/features/reader/reader_preferences_store.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+
+void main() {
+  testWidgets('restart restores the last opened volume and its stable page', (
+    tester,
+  ) async {
+    _viewport(tester);
+    _inbox(tester);
+    final directory = Directory.systemTemp.createTempSync('startup-reading-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final appFile = File('${directory.path}/app.json');
+    final readerFile = File('${directory.path}/reader.json');
+    final initialApp = _preferences(file: appFile);
+    final initialReader = ReaderPreferencesStore(file: readerFile)
+      ..setDefaults(const ReaderPreferences(doublePage: false))
+      ..rememberLastRead('first');
+    final catalog = MemoryLibraryCatalog([
+      _entry('first', 1, page: 1),
+      _entry('second', 2),
+    ]);
+    final opened = <DocumentId>[];
+    Future<ComicDocument> open(DocumentId id) async {
+      opened.add(id);
+      return _Document(id);
+    }
+
+    final app = AppPreferencesStore(file: initialApp.file);
+    addTearDown(app.dispose);
+    final reader = ReaderPreferencesStore(file: initialReader.file);
+    await _mount(tester, catalog, app, reader, open);
+    await _waitForReader(tester, 'first');
+    expect(_reader(tester).initialPage, 1);
+    expect(opened, [const DocumentId('first')]);
+    await tester.tap(find.byTooltip('下一卷'));
+    await _waitForReader(tester, 'second');
+    await tester.tap(find.byTooltip('下一页'));
+    await tester.pumpAndSettle();
+    expect(reader.lastReadDocumentId, 'second');
+    expect(
+      catalog.browseDocument(const DocumentId('second'))!.progress!.pageIndex,
+      1,
+    );
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    app.setTheme(ThemeMode.dark);
+    await tester.pumpAndSettle();
+    expect(opened, [const DocumentId('first'), const DocumentId('second')]);
+    expect(find.byType(ComicReaderScreen), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    final reopenedApp = AppPreferencesStore(file: appFile);
+    addTearDown(reopenedApp.dispose);
+    final reopenedReader = ReaderPreferencesStore(file: readerFile);
+    await _mount(tester, catalog, reopenedApp, reopenedReader, open);
+    await _waitForReader(tester, 'second');
+    expect(_reader(tester).initialPage, 1);
+    expect(opened.last, const DocumentId('second'));
+    expect(opened.length, 3);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('older preferences resume the most recent existing progress', (
+    tester,
+  ) async {
+    _viewport(tester);
+    _inbox(tester);
+    final catalog = MemoryLibraryCatalog([
+      _entry('first', 1, page: 1),
+      _entry('second', 2, page: 2),
+    ]);
+    final reader = ReaderPreferencesStore();
+    await _mount(
+      tester,
+      catalog,
+      _preferences(),
+      reader,
+      (id) async => _Document(id),
+    );
+    await _waitForReader(tester, 'second');
+    expect(_reader(tester).initialPage, 2);
+    expect(reader.lastReadDocumentId, 'second');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'no history, deleted records and unavailable files keep the library',
+    (tester) async {
+      _viewport(tester);
+      _inbox(tester);
+      for (final scenario in ['no-history', 'deleted', 'unavailable']) {
+        final app = _preferences();
+        final reader = ReaderPreferencesStore();
+        if (scenario != 'no-history') {
+          reader.rememberLastRead(scenario == 'deleted' ? 'missing' : 'first');
+        }
+        final catalog = MemoryLibraryCatalog([
+          _entry('first', 1, unavailable: scenario == 'unavailable'),
+          if (scenario != 'no-history') _entry('older', 2, page: 1),
+        ]);
+        var opens = 0;
+        await _mount(tester, catalog, app, reader, (_) async {
+          opens++;
+          throw StateError('Unavailable startup must not open another book');
+        });
+        await tester.pumpAndSettle();
+        app.setTheme(ThemeMode.dark);
+        await tester.pumpAndSettle();
+        expect(opens, 0, reason: scenario);
+        expect(_selectedSection(tester), '全部');
+        expect(find.byType(ComicReaderScreen), findsNothing);
+        expect(find.byType(AlertDialog), findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'failed restoration is attempted once and does not prompt recovery',
+    (tester) async {
+      _viewport(tester);
+      _inbox(tester);
+      final app = _preferences();
+      final reader = ReaderPreferencesStore()..rememberLastRead('first');
+      final catalog = MemoryLibraryCatalog([_entry('first', 1, page: 1)]);
+      var attempts = 0;
+      await _mount(tester, catalog, app, reader, (_) async {
+        attempts++;
+        throw const ComicDocumentException('Unavailable at startup');
+      });
+      await tester.pumpAndSettle();
+      app.setTheme(ThemeMode.dark);
+      tester.view.physicalSize = const Size(1000, 800);
+      await tester.pumpAndSettle();
+      expect(attempts, 1);
+      expect(_selectedSection(tester), '全部');
+      expect(find.byType(ComicReaderScreen), findsNothing);
+      expect(find.textContaining('Unavailable at startup'), findsNothing);
+      expect(reader.lastReadDocumentId, 'first');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('cold-start external links take priority over last reading', (
+    tester,
+  ) async {
+    _viewport(tester);
+    _inbox(tester, pending: Future.value(_secondLink));
+    final opened = <DocumentId>[];
+    final catalog = MemoryLibraryCatalog([
+      _entry('first', 1, page: 1),
+      _entry('second', 2, page: 2),
+    ]);
+    await _mount(
+      tester,
+      catalog,
+      _preferences(),
+      ReaderPreferencesStore()..rememberLastRead('first'),
+      (id) async {
+        opened.add(id);
+        return _Document(id);
+      },
+    );
+    await _waitForReader(tester, 'second');
+    expect(
+      _reader(tester).initialPage,
+      0,
+      reason: 'The external start link wins',
+    );
+    expect(opened, [const DocumentId('second')]);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(ComicReaderScreen), findsNothing);
+    expect(opened, [const DocumentId('second')]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final waitingForInbox in [true, false]) {
+    testWidgets(
+      'manual navigation cancels startup recovery (inbox: $waitingForInbox)',
+      (tester) async {
+        _viewport(tester);
+        final inbox = Completer<String?>();
+        final opening = Completer<ComicDocument>();
+        final lateDocument = _Document(const DocumentId('first'));
+        _inbox(tester, pending: waitingForInbox ? inbox.future : null);
+        var opens = 0;
+        await _mount(
+          tester,
+          MemoryLibraryCatalog([_entry('first', 1, page: 1)]),
+          _preferences(),
+          ReaderPreferencesStore()..rememberLastRead('first'),
+          (_) {
+            opens++;
+            return opening.future;
+          },
+        );
+        await tester.pump();
+        await tester.tap(
+          find.byWidgetPredicate(
+            (widget) => widget is CNSidebarItem && widget.label == '笔记',
+          ),
+        );
+        await tester.pump();
+        if (waitingForInbox) {
+          inbox.complete(null);
+        } else {
+          expect(opens, 1);
+          opening.complete(lateDocument);
+        }
+        await tester.pumpAndSettle();
+        expect(opens, waitingForInbox ? 0 : 1);
+        expect(_selectedSection(tester), '笔记');
+        expect(find.byType(ComicReaderScreen), findsNothing);
+        if (!waitingForInbox) expect(lateDocument.closes, 1);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets('a live external link supersedes an unfinished startup open', (
+    tester,
+  ) async {
+    _viewport(tester);
+    _inbox(tester);
+    final pending = Completer<ComicDocument>();
+    final lateDocument = _Document(const DocumentId('first'));
+    final opened = <DocumentId>[];
+    await _mount(
+      tester,
+      MemoryLibraryCatalog([_entry('first', 1), _entry('second', 2)]),
+      _preferences(),
+      ReaderPreferencesStore()..rememberLastRead('first'),
+      (id) {
+        opened.add(id);
+        return id.value == 'first'
+            ? pending.future
+            : Future.value(_Document(id));
+      },
+    );
+    await tester.pump();
+    expect(opened, [const DocumentId('first')]);
+    unawaited(
+      tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        _sourceChannel.name,
+        _sourceChannel.codec.encodeMethodCall(MethodCall('open', _secondLink)),
+        (_) {},
+      ),
+    );
+    pending.complete(lateDocument);
+    await _waitForReader(tester, 'second');
+    expect(opened, [const DocumentId('first'), const DocumentId('second')]);
+    expect(lateDocument.closes, 1);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(ComicReaderScreen), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(), isNull);
+  });
+}
+
+const _sourceChannel = MethodChannel('comicnotes/source-links');
+final _secondLink = const DocumentResourceLink(
+  DocumentId('second'),
+).uri.toString();
+
+void _inbox(WidgetTester tester, {Future<String?>? pending}) {
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(
+    _sourceChannel,
+    (call) async => call.method == 'ready' ? await pending : null,
+  );
+  addTearDown(() => messenger.setMockMethodCallHandler(_sourceChannel, null));
+}
+
+void _viewport(WidgetTester tester) {
+  tester.view.physicalSize = const Size(1280, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+AppPreferencesStore _preferences({File? file}) {
+  final store = AppPreferencesStore(file: file)
+    ..setStartupPage(AppStartupPage.lastRead);
+  addTearDown(store.dispose);
+  return store;
+}
+
+Future<void> _mount(
+  WidgetTester tester,
+  LibraryCatalog catalog,
+  AppPreferencesStore app,
+  ReaderPreferencesStore reader,
+  Future<ComicDocument> Function(DocumentId) open,
+) => tester.pumpWidget(
+  ComicNotesApp(
+    catalog: catalog,
+    appPreferences: app,
+    readerPreferences: reader,
+    openDocument: open,
+  ),
+);
+
+ComicReaderScreen _reader(WidgetTester tester) =>
+    tester.widget<ComicReaderScreen>(find.byType(ComicReaderScreen));
+
+String _selectedSection(WidgetTester tester) => tester
+    .widgetList<CNSidebarItem>(find.byType(CNSidebarItem))
+    .singleWhere((item) => item.selected)
+    .label;
+
+Future<void> _waitForReader(WidgetTester tester, String id) async {
+  for (var attempt = 0; attempt < 100; attempt++) {
+    await tester.pump(const Duration(milliseconds: 20));
+    if (find.byType(ComicReaderScreen).evaluate().isNotEmpty &&
+        _reader(tester).document.id.value == id) {
+      await tester.pumpAndSettle();
+      return;
+    }
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+  }
+  fail('Reader did not open $id');
+}
+
+LibraryEntry _entry(
+  String id,
+  int number, {
+  int? page,
+  bool unavailable = false,
+}) {
+  final documentId = DocumentId(id);
+  const seriesId = SeriesId('series');
+  return LibraryEntry(
+    series: Series(id: seriesId, title: 'Test series'),
+    publication: Publication(
+      id: PublicationId('volume-$id'),
+      seriesId: seriesId,
+      title: 'Volume $number',
+      number: number,
+    ),
+    document: Document(
+      id: documentId,
+      format: DocumentFormat.cbz,
+      pageCount: 3,
+    ),
+    progress: page == null
+        ? null
+        : DocumentProgress(
+            documentId: documentId,
+            pageId: PageId('$id-$page'),
+            pageIndex: 0,
+            updatedAt: DateTime.utc(2026, number, 1),
+          ),
+    replica: unavailable
+        ? DocumentReplica(
+            id: DocumentReplicaId('copy-$id'),
+            documentId: documentId,
+            sourceId: const SourceId('local'),
+            locator: SourceLocator('/missing/$id.cbz'),
+            kind: DocumentReplicaKind.local,
+            availability: DocumentAvailability.missing,
+          )
+        : null,
+  );
+}
+
+class _Document extends ComicDocument {
+  _Document(this.id);
+  @override
+  final DocumentId id;
+  int closes = 0;
+  static final _image = Uint8List.fromList(
+    img.encodePng(img.Image(width: 32, height: 48)),
+  );
+
+  @override
+  String get fingerprint => 'fingerprint-${id.value}';
+  @override
+  late final pages = [
+    for (var index = 0; index < 3; index++)
+      ComicPage(
+        id: PageId('${id.value}-$index'),
+        index: index,
+        size: _image.length,
+        name: '$index.png',
+        locator: SourcePageLocator(
+          entryName: '$index.png',
+          entryOccurrence: 0,
+          archiveOrder: index,
+          uncompressedSize: _image.length,
+          crc32: 0,
+        ),
+      ),
+  ];
+  @override
+  List<DocumentPage> get documentPages => [
+    for (final page in pages)
+      DocumentPage(
+        id: page.id,
+        pageIndex: page.index,
+        sourceName: page.name,
+        locator: page.locator,
+      ),
+  ];
+  @override
+  Future<Uint8List> readPage(int index) async => _image;
+  @override
+  void close() => closes++;
+}
