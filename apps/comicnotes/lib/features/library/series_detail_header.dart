@@ -290,6 +290,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
     this.cachedCoversOnly = false,
     this.discovery,
     this.appPreferences,
+    this.onBrowseAuthor,
     this.relatedLinks,
     this.onContextMenu,
   });
@@ -301,6 +302,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
   final bool cachedCoversOnly;
   final ComicDiscovery? discovery;
   final AppPreferencesStore? appPreferences;
+  final ValueChanged<String>? onBrowseAuthor;
   final Widget? relatedLinks;
   final ValueChanged<Offset>? onContextMenu;
 
@@ -341,11 +343,12 @@ class SeriesDetailCoverRail extends StatelessWidget {
             seriesId: series.id.value,
             title: series.title,
             author: series.author,
+            onBrowseAuthor: onBrowseAuthor,
             appPreferences: appPreferences,
             relatedLinks: relatedLinks,
           )
         else ...[
-          SeriesCredits(author: series.author),
+          SeriesCredits(author: series.author, onBrowseAuthor: onBrowseAuthor),
           if (relatedLinks case final links?)
             Padding(padding: const EdgeInsets.only(top: 2), child: links),
         ],

@@ -33,6 +33,7 @@ class ComicCover extends StatefulWidget {
 
 class _ComicCoverState extends State<ComicCover> {
   Future<File?>? _image;
+  CoverRequest? _request;
   @override
   void initState() {
     super.initState();
@@ -40,14 +41,25 @@ class _ComicCoverState extends State<ComicCover> {
   }
 
   void _load() {
+    final previous = _request;
     final cover = widget.seriesCover;
-    _image = cover?.scheme == 'file' && File.fromUri(cover!).existsSync()
+    _request = cover?.scheme == 'file' && File.fromUri(cover!).existsSync()
         ? null
-        : widget.cache?.load(
+        : widget.cache?.request(
             widget.document,
             cachedOnly: widget.cachedOnly,
             priority: widget.priority,
           );
+    _image = _request?.future;
+    // Register the new interest first: changing only priority must not cancel
+    // the same in-flight cover that the replacement widget still needs.
+    previous?.dispose();
+  }
+
+  @override
+  void dispose() {
+    _request?.dispose();
+    super.dispose();
   }
 
   @override

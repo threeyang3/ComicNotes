@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -12,6 +13,20 @@ import 'package:path/path.dart' as p;
 import '../settings/local_storage_service.dart';
 
 enum CoverPriority { normal, foreground }
+
+/// A view's interest in a cover. Releasing one view leaves other consumers and
+/// explicit [CoverCache.load] requests intact.
+class CoverRequest {
+  CoverRequest._(this.future, this._release);
+
+  final Future<File?> future;
+  void Function()? _release;
+
+  void dispose() {
+    _release?.call();
+    _release = null;
+  }
+}
 
 /// Derived thumbnails only: never changes document/page identity or progress.
 /// Uses the normal source opener, so remote reads retain its bounded cache and
@@ -31,10 +46,15 @@ class CoverCache {
   final Future<Document?> Function(DocumentId)? prepareDocument;
   final DiskCacheActivity? cacheActivity;
   final _pending = <String, _CoverTask>{};
+  // Warm views can display a known thumbnail immediately. Retain only a small
+  // number of file results, never completed tasks, Documents or image bytes.
+  final _ready = <String, Future<File?>>{};
+  static const _maxReady = 128;
   final _queue = <_CoverTask>[];
   final _cachedReads = <String, Future<File?>>{};
   Future<void>? _cacheReads;
   final _preparedWrites = <String, ({int generation, Future<File?> done})>{};
+  final _work = <Future<void>>{};
   static const _thumbnailWidth = 440;
   static const _thumbnailHeight = 660;
   int _generation = 0;
@@ -66,30 +86,112 @@ class CoverCache {
     bool cachedOnly = false,
     CoverPriority priority = CoverPriority.normal,
   }) {
-    if (_disposed ||
-        (document.needsPreparation &&
-            (cachedOnly ||
-                priority != CoverPriority.foreground ||
-                prepareDocument == null ||
-                document.preparationError != null))) {
+    if (!_canLoad(document, cachedOnly, priority)) {
       return Future.value(null);
     }
+    _updateGeneration();
+    if (cachedOnly) return _track(_loadCached(_target(document)));
+    final ready = _readyResult(_target(document).path);
+    if (ready != null) return ready;
+    return _request(document, priority, persistent: true).done.future;
+  }
+
+  /// Used by mounted cover views. Once all views release their request, queued
+  /// source extraction is withdrawn; active source work checks demand between
+  /// stages. Disk-cache probes and repairs finish on their separate bounded lane.
+  CoverRequest request(
+    Document document, {
+    bool cachedOnly = false,
+    CoverPriority priority = CoverPriority.normal,
+  }) {
+    if (!_canLoad(document, cachedOnly, priority)) {
+      return CoverRequest._(Future.value(null), null);
+    }
+    _updateGeneration();
+    if (cachedOnly) {
+      return CoverRequest._(_track(_loadCached(_target(document))), null);
+    }
+    final ready = _readyResult(_target(document).path);
+    if (ready != null) return CoverRequest._(ready, null);
+    final consumer = Object();
+    final task = _request(document, priority, consumer: consumer);
+    return CoverRequest._(task.done.future, () {
+      task.consumers.remove(consumer);
+      if (!task.hasDemand && !task.done.isCompleted) {
+        _queue.remove(task);
+        _complete(task, null);
+      }
+    });
+  }
+
+  bool _canLoad(Document document, bool cachedOnly, CoverPriority priority) =>
+      !_disposed &&
+      !(document.needsPreparation &&
+          (cachedOnly ||
+              priority != CoverPriority.foreground ||
+              prepareDocument == null ||
+              document.preparationError != null));
+
+  void _updateGeneration() {
     final currentGeneration = generation;
     if (_generation != currentGeneration) {
       _generation = currentGeneration;
-      _pending.clear();
+      for (final task in _pending.values.toList()) {
+        _complete(task, null);
+      }
+      _queue.clear();
+      _ready.clear();
     }
+  }
+
+  Future<File?>? _readyResult(String path) {
+    final ready = _ready.remove(path);
+    if (ready != null) _ready[path] = ready;
+    return ready;
+  }
+
+  void _remember(File file) {
+    _ready.remove(file.path);
+    _ready[file.path] = Future.value(file);
+    while (_ready.length > _maxReady) {
+      _ready.remove(_ready.keys.first);
+    }
+  }
+
+  _CoverTask _request(
+    Document document,
+    CoverPriority priority, {
+    bool persistent = false,
+    Object? consumer,
+  }) {
     final target = _target(document);
-    if (cachedOnly) return _loadCached(target);
     final pending = _pending[target.path];
-    if (pending != null) {
-      if (priority == CoverPriority.foreground) pending.priority = priority;
-      return pending.done.future;
+    final task = pending ?? _CoverTask(document, target, generation);
+    if (persistent &&
+        (task.persistentPriority == null ||
+            priority == CoverPriority.foreground)) {
+      task.persistentPriority = priority;
     }
-    final task = _CoverTask(document, target, currentGeneration, priority);
-    _pending[target.path] = task;
-    unawaited(_checkCacheAndQueue(task));
-    return task.done.future;
+    if (consumer != null) task.consumers[consumer] = priority;
+    if (pending == null) {
+      _pending[target.path] = task;
+      unawaited(_track(_checkCacheAndQueue(task)));
+    }
+    return task;
+  }
+
+  Future<T> _track<T>(Future<T> future) {
+    late final Future<void> completion;
+    completion = future.then<void>(
+      (_) {
+        _work.remove(completion);
+      },
+      onError: (Object error, StackTrace stack) {
+        _work.remove(completion);
+      },
+    );
+    _work.add(completion);
+    return future;
   }
 
   File _target(Document document) {
@@ -103,7 +205,11 @@ class CoverCache {
     return File(p.join(directory, '$key.png'));
   }
 
-  bool _current(_CoverTask task) => !_disposed && task.generation == generation;
+  bool _current(_CoverTask task) =>
+      !_disposed &&
+      !task.done.isCompleted &&
+      task.hasDemand &&
+      task.generation == generation;
 
   Future<void> _checkCacheAndQueue(_CoverTask task) async {
     try {
@@ -116,13 +222,18 @@ class CoverCache {
       // Preparation has no trustworthy fingerprint yet, so it skips this probe.
       final cached = task.document.needsPreparation
           ? null
-          : await _loadCached(task.target, expectedGeneration: task.generation);
+          : await _trace(
+              'Cover cache lookup',
+              () =>
+                  _loadCached(task.target, expectedGeneration: task.generation),
+            );
       if (!_current(task) || cached != null) {
         _complete(task, _current(task) ? cached : null);
         return;
       }
+      task.waiting = TimelineTask()..start('Cover source queue');
       _queue.add(task);
-      unawaited(_drain());
+      unawaited(_track(_drain()));
     } catch (_) {
       _complete(task, null);
     }
@@ -132,19 +243,21 @@ class CoverCache {
     if (_running) return;
     _running = true;
     try {
-      while (_queue.isNotEmpty) {
+      while (!_disposed && _queue.isNotEmpty) {
         if (_visibleAgain != null) await _waitForWindow();
+        if (_disposed || _queue.isEmpty) break;
         final urgent = _queue.indexWhere(
           (task) => task.priority == CoverPriority.foreground,
         );
         final task = _queue.removeAt(urgent < 0 ? 0 : urgent);
+        task.finishWaiting();
         File? file;
         try {
           if (_current(task)) file = await _load(task);
         } catch (_) {
           // A failed source/cache must not poison the remaining queue.
         }
-        _complete(task, file);
+        _complete(task, _current(task) ? file : null);
       }
     } finally {
       _running = false;
@@ -152,12 +265,15 @@ class CoverCache {
   }
 
   void _complete(_CoverTask task, File? file) {
-    if (file == null || task.document.needsPreparation) {
-      if (identical(_pending[task.target.path], task)) {
-        _pending.remove(task.target.path);
-      }
+    task.finishWaiting();
+    if (identical(_pending[task.target.path], task)) {
+      _pending.remove(task.target.path);
     }
-    task.done.complete(file);
+    if (!task.done.isCompleted) {
+      if (file != null && _current(task)) _remember(file);
+      task.done.complete(file);
+    }
+    task.consumers.clear();
   }
 
   /// Reuses bytes from an already open, validated import. This deliberately
@@ -178,11 +294,13 @@ class CoverCache {
     if (pending != null && pending.generation == expectedGeneration) {
       return pending.done;
     }
-    final result = _storePrepared(
-      target,
-      bytes,
-      expectedGeneration,
-      _cachedReads[target.path],
+    final result = _track(
+      _storePrepared(
+        target,
+        bytes,
+        expectedGeneration,
+        _cachedReads[target.path],
+      ),
     );
     _preparedWrites[target.path] = (
       generation: expectedGeneration,
@@ -218,7 +336,11 @@ class CoverCache {
         final existing = await previousRead;
         if (existing != null) return existing;
       }
-      return await _writeThumbnail(bytes, target);
+      return await _writeThumbnail(
+        bytes,
+        target,
+        stillNeeded: () => !_disposed && generation == expectedGeneration,
+      );
     } catch (_) {
       return null;
     } finally {
@@ -273,10 +395,13 @@ class CoverCache {
     final activity = cacheActivity;
     final release = activity == null ? null : await activity.acquire();
     try {
-      return _disposed ||
+      final file =
+          _disposed ||
               (expectedGeneration != null && generation != expectedGeneration)
           ? null
           : await _readCached(target);
+      if (file == null) _ready.remove(target.path);
+      return file;
     } finally {
       release?.call();
     }
@@ -287,7 +412,10 @@ class CoverCache {
     bool stillNeeded() => _current(task);
     var document = task.document;
     if (document.needsPreparation) {
-      final prepared = await prepareDocument?.call(document.id);
+      final prepared = await _trace(
+        'Cover document preparation',
+        () => prepareDocument!(document.id),
+      );
       if (prepared == null || prepared.needsPreparation || !stillNeeded()) {
         return null;
       }
@@ -302,9 +430,10 @@ class CoverCache {
         if (!stillNeeded()) break;
         if (_visibleAgain != null) continue;
         final cached = await _readCached(target);
-        if (cached != null || _disposed) return cached;
+        if (!stillNeeded()) return null;
+        if (cached != null) return cached;
         if (_visibleAgain != null) continue;
-        return await _createCover(document, target);
+        return await _createCover(document, target, stillNeeded);
       } finally {
         release?.call();
       }
@@ -312,12 +441,22 @@ class CoverCache {
     return null;
   }
 
-  Future<File?> _createCover(Document document, File target) async {
+  Future<File?> _createCover(
+    Document document,
+    File target,
+    bool Function() stillNeeded,
+  ) async {
     ComicDocument? opened;
     try {
-      opened = await openDocument(document.id);
-      if (opened.pageCount == 0) return null;
-      return await _writeThumbnail(await opened.coverBytes(), target);
+      final active = await _trace(
+        'Cover source open',
+        () => openDocument(document.id),
+      );
+      opened = active;
+      if (!stillNeeded() || active.pageCount == 0) return null;
+      final bytes = await _trace('Cover source read', active.coverBytes);
+      if (!stillNeeded()) return null;
+      return await _writeThumbnail(bytes, target, stillNeeded: stillNeeded);
     } catch (_) {
       // Cover failure must not block the library or change source availability.
       return null;
@@ -332,7 +471,10 @@ class CoverCache {
     Uint8List bytes,
     File target, {
     bool reuseIfSized = false,
+    bool Function()? stillNeeded,
   }) async {
+    bool current() => !_disposed && (stillNeeded?.call() ?? true);
+    if (!current()) return null;
     final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
     ui.ImageDescriptor? descriptor;
     ui.Codec? codec;
@@ -350,27 +492,39 @@ class CoverCache {
       );
       final width = math.max(1, (descriptor.width * scale).round());
       final height = math.max(1, (descriptor.height * scale).round());
-      codec = await descriptor.instantiateCodec(
-        targetWidth: width,
-        targetHeight: height,
-      );
       if (reuseIfSized &&
           width == descriptor.width &&
           height == descriptor.height) {
-        return _disposed ? null : target;
+        return current() ? target : null;
       }
-      image = (await codec.getNextFrame()).image;
-      final png = await image.toByteData(format: ui.ImageByteFormat.png);
-      if (png == null || _disposed) return null;
+      if (!current()) return null;
+      image = await _trace('Cover thumbnail decode', () async {
+        codec = await descriptor!.instantiateCodec(
+          targetWidth: width,
+          targetHeight: height,
+        );
+        return (await codec!.getNextFrame()).image;
+      });
+      if (!current()) return null;
+      final png = await _trace(
+        'Cover thumbnail encode',
+        () => image!.toByteData(format: ui.ImageByteFormat.png),
+      );
+      if (png == null || !current()) return null;
       await target.parent.create(recursive: true);
       final temporary = File('${target.path}.part');
       try {
-        await temporary.writeAsBytes(png.buffer.asUint8List(), flush: true);
-        await temporary.rename(target.path);
+        await _trace('Cover thumbnail write', () async {
+          await temporary.writeAsBytes(
+            png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes),
+            flush: true,
+          );
+          if (current()) await temporary.rename(target.path);
+        });
       } finally {
         if (await temporary.exists()) await temporary.delete();
       }
-      return target;
+      return current() ? target : null;
     } finally {
       image?.dispose();
       codec?.dispose();
@@ -379,18 +533,52 @@ class CoverCache {
     }
   }
 
-  void dispose() {
-    setWindowHidden(false);
-    _disposed = true;
+  /// Source-extraction requests settle immediately. Existing source I/O and
+  /// cache reads cannot be interrupted; await disposal before deleting storage.
+  Future<void> dispose() async {
+    if (!_disposed) {
+      setWindowHidden(false);
+      _disposed = true;
+      for (final task in _pending.values.toList()) {
+        _complete(task, null);
+      }
+      _queue.clear();
+      _ready.clear();
+    }
+    await Future.wait(_work.toList());
   }
 }
 
 class _CoverTask {
-  _CoverTask(this.document, this.target, this.generation, this.priority);
+  _CoverTask(this.document, this.target, this.generation);
 
   final Document document;
   final File target;
   final int generation;
-  CoverPriority priority;
+  CoverPriority? persistentPriority;
+  final consumers = <Object, CoverPriority>{};
+  bool get hasDemand => persistentPriority != null || consumers.isNotEmpty;
+  CoverPriority get priority =>
+      persistentPriority == CoverPriority.foreground ||
+          consumers.values.contains(CoverPriority.foreground)
+      ? CoverPriority.foreground
+      : CoverPriority.normal;
+  TimelineTask? waiting;
   final done = Completer<File?>();
+
+  void finishWaiting() {
+    waiting?.finish();
+    waiting = null;
+  }
+}
+
+// Async spans appear only when profiling is enabled. No paths, credentials,
+// image bytes, or unbounded per-book diagnostic history are retained.
+Future<T> _trace<T>(String name, Future<T> Function() operation) async {
+  final task = TimelineTask()..start(name);
+  try {
+    return await operation();
+  } finally {
+    task.finish();
+  }
 }

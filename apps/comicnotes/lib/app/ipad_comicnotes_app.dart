@@ -7,6 +7,10 @@ import 'package:path/path.dart' as p;
 
 import '../features/accounts/account_sheet.dart';
 import '../features/documents/document_capabilities.dart';
+import '../features/library/author_filter.dart';
+import '../features/library/author_filter_button.dart';
+import '../features/library/publication_status.dart';
+import '../features/library/shelf_filter.dart';
 import '../features/notes/note_attachments.dart';
 import '../features/offline/download_queue_panel.dart';
 import '../features/offline/offline_actions.dart';
@@ -53,6 +57,9 @@ class _IPadLibraryState extends State<_IPadLibrary>
   );
   int _tab = 0;
   bool _opening = false;
+  LibraryAuthorFilter _authorFilter = const LibraryAuthorFilter.all();
+  LibraryReadingFilter _readingFilter = LibraryReadingFilter.all;
+  LibraryPublicationFilter _publicationFilter = LibraryPublicationFilter.all;
 
   @override
   void initState() {
@@ -264,8 +271,8 @@ class _IPadLibraryState extends State<_IPadLibrary>
   );
 
   Widget _library() {
-    final entries = deps.catalog.browseEntries;
-    if (entries.isEmpty) {
+    final allEntries = deps.catalog.browseEntries;
+    if (allEntries.isEmpty) {
       return CNEmptyState(
         title: '书库还没有漫画',
         description: '连接网盘后，可以浏览目录并把漫画加入书库。',
@@ -275,51 +282,160 @@ class _IPadLibraryState extends State<_IPadLibrary>
         ),
       );
     }
-    return ListView.builder(
-      itemCount: entries.length,
-      itemBuilder: (context, index) {
-        final entry = entries[index];
-        final progress = entry.progress;
-        final unavailable = _capabilities.unavailableReason(
-          entry.document.format,
-        );
-        return ListTile(
-          leading: const Icon(Icons.auto_stories_outlined),
-          title: Text(entry.publication.title),
-          subtitle: Text(
-            unavailable ??
-                (progress == null
-                    ? entry.series.title
-                    : '${entry.series.title} · 上次读到第 ${progress.pageIndex + 1} 页'),
+    final entries = filterLibraryEntries(
+      allEntries,
+      '全部',
+      author: _authorFilter,
+      reading: _readingFilter,
+      publication: _publicationFilter,
+    );
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                LibraryAuthorFilterButton(
+                  filter: _authorFilter,
+                  series: allEntries.map((entry) => entry.series),
+                  onChanged: (value) => setState(() => _authorFilter = value),
+                ),
+                PopupMenuButton<LibraryReadingFilter>(
+                  tooltip: '筛选阅读状态',
+                  initialValue: _readingFilter,
+                  onSelected: (value) => setState(() => _readingFilter = value),
+                  itemBuilder: (_) => [
+                    for (final value in LibraryReadingFilter.values)
+                      CheckedPopupMenuItem(
+                        value: value,
+                        checked: value == _readingFilter,
+                        child: Text(value.label),
+                      ),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Text(_readingFilter.label),
+                  ),
+                ),
+                PopupMenuButton<LibraryPublicationFilter>(
+                  tooltip: '筛选连载状态',
+                  initialValue: _publicationFilter,
+                  onSelected: (value) =>
+                      setState(() => _publicationFilter = value),
+                  itemBuilder: (_) => [
+                    for (final value in LibraryPublicationFilter.values)
+                      CheckedPopupMenuItem(
+                        value: value,
+                        checked: value == _publicationFilter,
+                        child: Text(value.label),
+                      ),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Text(_publicationFilter.label),
+                  ),
+                ),
+                Text('${entries.length} 本漫画'),
+              ],
+            ),
           ),
-          onTap: _opening || unavailable != null ? null : () => _read(entry),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton(
-                tooltip: unavailable ?? '管理本机下载',
-                icon: const Icon(Icons.download_for_offline_outlined),
-                onPressed: unavailable == null ? () => _downloads(entry) : null,
+        ),
+        if (entries.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: CNEmptyState(
+              title: '没有符合条件的漫画',
+              description: '可以调整作者、阅读状态或连载状态筛选。',
+              primaryAction: TextButton(
+                onPressed: () => setState(() {
+                  _authorFilter = const LibraryAuthorFilter.all();
+                  _readingFilter = LibraryReadingFilter.all;
+                  _publicationFilter = LibraryPublicationFilter.all;
+                }),
+                child: const Text('清除筛选'),
               ),
-              PopupMenuButton<String>(
-                tooltip: '作品操作',
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'volume', child: Text('单本评价…')),
-                  PopupMenuItem(value: 'series', child: Text('系列评价…')),
-                  PopupMenuItem(value: 'statistics', child: Text('系列阅读统计')),
-                ],
-                onSelected: (value) {
-                  if (value == 'statistics') {
-                    _statistics(entry);
-                  } else {
-                    _review(entry, series: value == 'series');
-                  }
-                },
-              ),
-            ],
+            ),
+          )
+        else
+          SliverList.builder(
+            itemCount: entries.length,
+            itemBuilder: (context, index) {
+              final entry = entries[index];
+              final progress = entry.progress;
+              final unavailable = _capabilities.unavailableReason(
+                entry.document.format,
+              );
+              return ListTile(
+                leading: const Icon(Icons.auto_stories_outlined),
+                title: Text(entry.publication.title),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      unavailable ??
+                          (progress == null
+                              ? entry.series.title
+                              : '${entry.series.title} · 上次读到第 ${progress.pageIndex + 1} 页'),
+                    ),
+                    if (entry.series.author?.trim() case final author?
+                        when author.isNotEmpty)
+                      TextButton(
+                        key: ValueKey('ipad-author:${entry.document.id.value}'),
+                        onPressed: () => setState(
+                          () => _authorFilter = LibraryAuthorFilter([author]),
+                        ),
+                        style: TextButton.styleFrom(
+                          padding: EdgeInsets.zero,
+                          minimumSize: const Size(0, 28),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          alignment: Alignment.centerLeft,
+                        ),
+                        child: Text(author),
+                      ),
+                  ],
+                ),
+                onTap: _opening || unavailable != null
+                    ? null
+                    : () => _read(entry),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: unavailable ?? '管理本机下载',
+                      icon: const Icon(Icons.download_for_offline_outlined),
+                      onPressed: unavailable == null
+                          ? () => _downloads(entry)
+                          : null,
+                    ),
+                    PopupMenuButton<String>(
+                      tooltip: '作品操作',
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: 'volume', child: Text('单本评价…')),
+                        PopupMenuItem(value: 'series', child: Text('系列评价…')),
+                        PopupMenuItem(
+                          value: 'statistics',
+                          child: Text('系列阅读统计'),
+                        ),
+                      ],
+                      onSelected: (value) {
+                        if (value == 'statistics') {
+                          _statistics(entry);
+                        } else {
+                          _review(entry, series: value == 'series');
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
-        );
-      },
+      ],
     );
   }
 }

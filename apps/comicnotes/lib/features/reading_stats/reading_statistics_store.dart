@@ -92,6 +92,19 @@ class ReadingSeriesTime {
   final int milliseconds;
 }
 
+class ReadingVolumeTime {
+  const ReadingVolumeTime({
+    required this.seriesId,
+    required this.seriesTitle,
+    required this.publicationId,
+    required this.title,
+    required this.milliseconds,
+  });
+
+  final String seriesId, seriesTitle, publicationId, title;
+  final int milliseconds;
+}
+
 String readingLocalDay(DateTime date) =>
     '${date.year.toString().padLeft(4, '0')}-'
     '${date.month.toString().padLeft(2, '0')}-'
@@ -233,6 +246,60 @@ class ReadingStatisticsStore extends ChangeNotifier {
       ReadingStatisticsPeriod.all => 4,
       _ => 10,
     };
+    final totals = _bucketTotals(
+      prefix: prefix,
+      start: start,
+      end: end,
+      seriesId: seriesId,
+    );
+    final keys = switch (period) {
+      ReadingStatisticsPeriod.all => totals.keys.toList()..sort(),
+      ReadingStatisticsPeriod.year => [
+        for (var month = 1; month <= 12; month++)
+          readingLocalDay(DateTime(anchor.year, month)).substring(0, 7),
+      ],
+      _ => [
+        for (
+          var day = range.start!;
+          day.isBefore(range.end!);
+          day = DateTime(day.year, day.month, day.day + 1)
+        )
+          readingLocalDay(day),
+      ],
+    };
+    return [for (final key in keys) ReadingTimeBucket(key, totals[key] ?? 0)];
+  }
+
+  /// One aggregate query for an entire local calendar year, including empty
+  /// days. Month charts and the heatmap use the same stored day boundaries.
+  List<ReadingTimeBucket> dailyBuckets(int year, {String? seriesId}) {
+    final start = DateTime(year);
+    final end = DateTime(year + 1);
+    final totals = _bucketTotals(
+      prefix: 10,
+      start: readingLocalDay(start),
+      end: readingLocalDay(end),
+      seriesId: seriesId,
+    );
+    return [
+      for (
+        var day = start;
+        day.isBefore(end);
+        day = DateTime(day.year, day.month, day.day + 1)
+      )
+        ReadingTimeBucket(
+          readingLocalDay(day),
+          totals[readingLocalDay(day)] ?? 0,
+        ),
+    ];
+  }
+
+  Map<String, int> _bucketTotals({
+    required int prefix,
+    String? start,
+    String? end,
+    String? seriesId,
+  }) {
     final totals = <String, int>{};
     final db = database;
     if (db != null) {
@@ -271,22 +338,79 @@ class ReadingStatisticsStore extends ChangeNotifier {
         );
       }
     }
-    final keys = switch (period) {
-      ReadingStatisticsPeriod.all => totals.keys.toList()..sort(),
-      ReadingStatisticsPeriod.year => [
-        for (var month = 1; month <= 12; month++)
-          readingLocalDay(DateTime(anchor.year, month)).substring(0, 7),
-      ],
-      _ => [
-        for (
-          var day = range.start!;
-          day.isBefore(range.end!);
-          day = DateTime(day.year, day.month, day.day + 1)
-        )
-          readingLocalDay(day),
-      ],
-    };
-    return [for (final key in keys) ReadingTimeBucket(key, totals[key] ?? 0)];
+    return totals;
+  }
+
+  /// Daily detail is grouped by the volume's publication identity. Reading two
+  /// file editions of the same volume contributes to the same volume total.
+  List<ReadingVolumeTime> volumesForDay(DateTime day, {String? seriesId}) {
+    final key = readingLocalDay(day);
+    final db = database;
+    if (db != null) {
+      return [
+        for (final row in db.select(
+          '''
+          SELECT series_id,series_title,publication_id,document_title,elapsed
+          FROM (
+            SELECT series_id,series_title,publication_id,document_title,
+              SUM(elapsed_milliseconds) OVER (
+                PARTITION BY series_id,publication_id
+              ) AS elapsed,
+              ROW_NUMBER() OVER (
+                PARTITION BY series_id,publication_id
+                ORDER BY updated_at DESC,session_id DESC
+              ) AS position
+            FROM reading_time_sessions
+            WHERE local_day=? ${seriesId == null ? '' : 'AND series_id=?'}
+          ) WHERE position=1
+          ORDER BY elapsed DESC,series_id,publication_id
+          ''',
+          [key, ?seriesId],
+        ))
+          ReadingVolumeTime(
+            seriesId: row['series_id'] as String,
+            seriesTitle: row['series_title'] as String,
+            publicationId: row['publication_id'] as String,
+            title: row['document_title'] as String,
+            milliseconds: row['elapsed'] as int,
+          ),
+      ];
+    }
+    final totals = <(String, String), int>{};
+    final latest = <(String, String), ReadingTimeSession>{};
+    for (final session in _memory.values) {
+      if (session.localDay != key ||
+          (seriesId != null && session.target.seriesId != seriesId)) {
+        continue;
+      }
+      final volume = (session.target.seriesId, session.target.publicationId);
+      totals.update(
+        volume,
+        (value) => value + session.elapsedMilliseconds,
+        ifAbsent: () => session.elapsedMilliseconds,
+      );
+      final previous = latest[volume];
+      if (previous == null ||
+          session.updatedAt.isAfter(previous.updatedAt) ||
+          (session.updatedAt == previous.updatedAt &&
+              session.id.compareTo(previous.id) > 0)) {
+        latest[volume] = session;
+      }
+    }
+    return [
+      for (final entry in totals.entries)
+        ReadingVolumeTime(
+          seriesId: entry.key.$1,
+          seriesTitle: latest[entry.key]!.target.seriesTitle,
+          publicationId: entry.key.$2,
+          title: latest[entry.key]!.target.documentTitle,
+          milliseconds: entry.value,
+        ),
+    ]..sort((a, b) {
+      var order = b.milliseconds.compareTo(a.milliseconds);
+      if (order == 0) order = a.seriesId.compareTo(b.seriesId);
+      return order == 0 ? a.publicationId.compareTo(b.publicationId) : order;
+    });
   }
 
   List<ReadingSeriesTime> seriesTotals({

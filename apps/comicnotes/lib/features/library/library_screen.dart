@@ -1,6 +1,8 @@
 import 'shelf_management.dart';
 import 'shelf_add_screen.dart';
 import 'shelf_filter.dart';
+import 'author_filter.dart';
+import 'author_filter_button.dart';
 import 'publication_status.dart';
 import 'publication_editor.dart';
 import '../covers/cover_crop.dart';
@@ -317,6 +319,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   SettingsCategory _initialSettingsCategory = SettingsCategory.general;
   LibraryReadingFilter _readingFilter = LibraryReadingFilter.all;
   LibraryPublicationFilter _publicationFilter = LibraryPublicationFilter.all;
+  LibraryAuthorFilter _authorFilter = const LibraryAuthorFilter.all();
   final _notesKey = GlobalKey<NotesGalleryState>();
   bool _opening = false;
   bool _listView = false;
@@ -644,6 +647,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     String value, {
     LibraryReadingFilter reading = LibraryReadingFilter.all,
     LibraryPublicationFilter publication = LibraryPublicationFilter.all,
+    LibraryAuthorFilter author = const LibraryAuthorFilter.all(),
     _LibrarySort? sort,
     bool preferNativeSettings = true,
   }) async {
@@ -665,6 +669,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _filter = value;
       _readingFilter = reading;
       _publicationFilter = publication;
+      _authorFilter = author;
       _batchSelection = null;
       if (sort != null) {
         _sort = sort;
@@ -694,6 +699,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (!await _returnToLibrary('设置')) return;
     _initialSettingsCategory = category ?? SettingsCategory.general;
     await _selectSection('设置', preferNativeSettings: false);
+  }
+
+  Future<void> _openAuthor(String author) async {
+    if (!await _returnToLibrary('作者作品')) return;
+    await _selectSection('全部', author: LibraryAuthorFilter([author]));
   }
 
   Future<void> _openSearch() async {
@@ -762,6 +772,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       wantToRead: _catalog.wantToReadSeriesIds,
       reading: _readingFilter,
       publication: _publicationFilter,
+      author: _authorFilter,
     );
     entries.sort((a, b) {
       int order;
@@ -1039,6 +1050,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             )
                           else ...[
                             _LibraryHeader(
+                              authorFilter: _authorFilter,
+                              authors: allSeries.map((item) => item.series),
+                              onAuthorFilter: (value) =>
+                                  setState(() => _authorFilter = value),
                               readingFilter: _readingFilter,
                               publicationFilter: _publicationFilter,
                               onPublicationFilter: (value) =>
@@ -1117,6 +1132,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                       wantToRead: _filter == '欲读清单',
                                       readingFilter: _readingFilter,
                                       publicationFilter: _publicationFilter,
+                                      authorFiltered: !_authorFilter.isAll,
                                       onAll: () => _selectSection('全部'),
                                       filtered: _filter != '全部',
                                       onAdd: _addPublication,
@@ -1311,6 +1327,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           singleBooks: _singleBooks,
           publicationFilter: _publicationFilter,
           readingFilter: _readingFilter,
+          authorFilter: _authorFilter,
         ),
       ),
     );
@@ -1536,6 +1553,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       imported: storage.imported,
       reading: _readingFilter,
       publication: _publicationFilter,
+      author: _authorFilter,
     );
     return entries.isEmpty
         ? SeriesSummary(
@@ -1801,6 +1819,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             }
 
             return _SeriesDetailScreen(
+              onBrowseAuthor: _openAuthor,
               personalActivity: _seriesActivity(fullSummary),
               onReviewVolume: _reviewPublication,
               onRenameVolume: _renamePublication,
@@ -3166,6 +3185,9 @@ String _sortLabel(_LibrarySort sort) => switch (sort) {
 
 class _LibraryHeader extends StatelessWidget {
   const _LibraryHeader({
+    required this.authorFilter,
+    required this.authors,
+    required this.onAuthorFilter,
     required this.readingFilter,
     required this.onReadingFilter,
     required this.publicationFilter,
@@ -3188,6 +3210,9 @@ class _LibraryHeader extends StatelessWidget {
     this.onAddToShelf,
     this.onAllTags,
   });
+  final LibraryAuthorFilter authorFilter;
+  final Iterable<Series> authors;
+  final ValueChanged<LibraryAuthorFilter> onAuthorFilter;
   final LibraryReadingFilter readingFilter;
   final ValueChanged<LibraryReadingFilter> onReadingFilter;
   final LibraryPublicationFilter publicationFilter;
@@ -3445,6 +3470,11 @@ class _LibraryHeader extends StatelessWidget {
                     ),
                   ),
                 ),
+                LibraryAuthorFilterButton(
+                  filter: authorFilter,
+                  series: authors,
+                  onChanged: onAuthorFilter,
+                ),
                 Text(
                   singleBooks ? '$count 本漫画' : '$count 个系列',
                   style: TextStyle(
@@ -3467,12 +3497,13 @@ class _EmptyLibrary extends StatelessWidget {
     this.wantToRead = false,
     this.readingFilter = LibraryReadingFilter.all,
     this.publicationFilter = LibraryPublicationFilter.all,
+    this.authorFiltered = false,
     this.storageScope,
     this.onAll,
     this.onAddToShelf,
   });
 
-  final bool filtered, wantToRead;
+  final bool filtered, wantToRead, authorFiltered;
   final LibraryReadingFilter readingFilter;
   final LibraryPublicationFilter publicationFilter;
   final String? storageScope;
@@ -3489,7 +3520,9 @@ class _EmptyLibrary extends StatelessWidget {
       size: 38,
       color: CNColors.accent,
     ),
-    title: publicationFilter != LibraryPublicationFilter.all
+    title: authorFiltered
+        ? '没有符合作者条件的漫画'
+        : publicationFilter != LibraryPublicationFilter.all
         ? '没有符合连载状态的漫画'
         : wantToRead
         ? '挑选下一部想读的作品'
@@ -3500,7 +3533,9 @@ class _EmptyLibrary extends StatelessWidget {
             '本地导入' => '还没有本地导入的漫画',
             _ => filtered ? '这个书架还没有漫画' : '把喜欢的漫画放进书库',
           },
-    description: publicationFilter != LibraryPublicationFilter.all
+    description: authorFiltered
+        ? '可以清除作者筛选，或调整阅读状态、连载状态与当前书架。'
+        : publicationFilter != LibraryPublicationFilter.all
         ? '可以切换连载状态筛选，或查看全部漫画。'
         : wantToRead
         ? '在作品菜单中选择“加入欲读清单”，慢慢安排接下来的阅读。清单由你手动整理。'
@@ -3518,7 +3553,8 @@ class _EmptyLibrary extends StatelessWidget {
             icon: const Icon(CupertinoIcons.plus),
             label: const Text('添加作品到此书架'),
           )
-        : publicationFilter != LibraryPublicationFilter.all ||
+        : authorFiltered ||
+              publicationFilter != LibraryPublicationFilter.all ||
               wantToRead ||
               readingFilter != LibraryReadingFilter.all ||
               storageScope == '已下载'
@@ -4020,6 +4056,7 @@ class _SeriesDetailScreen extends StatelessWidget {
   final Future<ComicInfo?> Function(DocumentId) loadMetadata;
   final Future<List<BookFilePath>> Function(LibraryEntry)? loadFilePaths;
   const _SeriesDetailScreen({
+    this.onBrowseAuthor,
     required this.openMetadataDocument,
     required this.loadMetadata,
     this.loadFilePaths,
@@ -4072,6 +4109,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     this.remoteRelocationAction,
   });
 
+  final ValueChanged<String>? onBrowseAuthor;
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
   final SeriesSummary summary;
@@ -4316,6 +4354,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                   ),
                 );
                 final coverRail = SeriesDetailCoverRail(
+                  onBrowseAuthor: onBrowseAuthor,
                   summary: summary,
                   compact: compact,
                   readingEditions: resourceOverview.editions,

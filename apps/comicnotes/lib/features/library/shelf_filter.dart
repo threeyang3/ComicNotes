@@ -1,6 +1,7 @@
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'publication_status.dart';
+import 'author_filter.dart';
 
 enum LibraryReadingFilter {
   all('全部状态'),
@@ -30,8 +31,11 @@ List<LibraryEntry> filterLibraryEntries(
   Set<SeriesId> wantToRead = const {},
   LibraryReadingFilter reading = LibraryReadingFilter.all,
   LibraryPublicationFilter publication = LibraryPublicationFilter.all,
+  LibraryAuthorFilter author = const LibraryAuthorFilter.all(),
 }) => entries.where((entry) {
-  if (!reading.includes(entry) || !publication.includes(entry.series)) {
+  if (!reading.includes(entry) ||
+      !publication.includes(entry.series) ||
+      !author.includes(entry.series)) {
     return false;
   }
   return switch (filter) {

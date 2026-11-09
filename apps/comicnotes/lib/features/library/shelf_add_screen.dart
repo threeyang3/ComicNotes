@@ -4,6 +4,8 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
 import 'publication_status.dart';
+import 'author_filter.dart';
+import 'author_filter_button.dart';
 import 'shelf_filter.dart';
 import 'volume_display_name.dart';
 
@@ -27,6 +29,7 @@ class ShelfAddScreen extends StatefulWidget {
     this.singleBooks = false,
     this.publicationFilter = LibraryPublicationFilter.all,
     this.readingFilter = LibraryReadingFilter.all,
+    this.authorFilter = const LibraryAuthorFilter.all(),
   });
 
   final LibraryCatalog catalog;
@@ -35,6 +38,7 @@ class ShelfAddScreen extends StatefulWidget {
   final bool singleBooks;
   final LibraryPublicationFilter publicationFilter;
   final LibraryReadingFilter readingFilter;
+  final LibraryAuthorFilter authorFilter;
 
   @override
   State<ShelfAddScreen> createState() => _ShelfAddScreenState();
@@ -44,6 +48,7 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
   late bool _singleBooks = widget.singleBooks;
   late var _publication = widget.publicationFilter;
   late var _reading = widget.readingFilter;
+  late var _author = widget.authorFilter;
   var _sort = _ShelfAddSort.title;
   var _query = '';
   final _seriesSelection = <SeriesId>{};
@@ -92,7 +97,8 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
   List<_ShelfChoice> _visibleRows() {
     final query = _query.trim().toLowerCase();
     final rows = (_singleBooks ? _bookRows : _seriesRows).where((row) {
-      if (!_publication.includes(row.series) ||
+      if (!_author.includes(row.series) ||
+          !_publication.includes(row.series) ||
           !row.entries.any(_reading.includes)) {
         return false;
       }
@@ -209,6 +215,13 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                             onChanged: (value) =>
                                 setState(() => _query = value),
                           ),
+                        ),
+                        LibraryAuthorFilterButton(
+                          filter: _author,
+                          series: _seriesRows.map((row) => row.series),
+                          onChanged: _busy
+                              ? null
+                              : (value) => setState(() => _author = value),
                         ),
                         SizedBox(
                           width: 170,

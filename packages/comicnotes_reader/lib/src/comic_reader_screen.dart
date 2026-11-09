@@ -7,7 +7,8 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart'
     show RenderCustomPaint, RenderImage, ScrollCacheExtent;
@@ -1790,9 +1791,6 @@ Shift + ↑ / ↓  左转／右转当前页
     return false;
   }
 
-  Future<List<Uint8List>> _loadSpreadBytes(int page) =>
-      Future.wait(_pagesFor(page).map(_bytesForPage));
-
   Future<Uint8List> _bytesForPage(int page) => _pageCache.get(page);
 
   void _resetPageController() {
@@ -2319,20 +2317,18 @@ Shift + ↑ / ↓  左转／右转当前页
                               );
                               return Center(
                                 child: Builder(
-                                  builder: (context) => FutureBuilder<List<Uint8List>>(
+                                  builder: (context) => _ViewportPageBytes(
                                     // Each viewport owns bytes for its own page(s).
                                     // A late remote response cannot be relabelled as
                                     // the current page by a shared outer snapshot.
                                     key: ValueKey(pages.join(',')),
-                                    future: _loadSpreadBytes(
-                                      _pageAtPosition(position),
-                                    ),
-                                    builder: (context, pageSnapshot) {
+                                    cache: _pageCache,
+                                    pages: pages,
+                                    builder: (context, pageSnapshot, retry) {
                                       if (pageSnapshot.hasError) {
-                                        return Center(
-                                          child: Text(
-                                            _pageError(pageSnapshot.error),
-                                          ),
+                                        return _pageFailure(
+                                          pageSnapshot.error,
+                                          retry,
                                         );
                                       }
                                       if (!pageSnapshot.hasData) {
@@ -3280,19 +3276,21 @@ Shift + ↑ / ↓  左转／右转当前页
   Widget _continuousItem(
     int index,
     Map<PageId, List<NormalizedRect>> pageRegions,
-  ) => FutureBuilder<Uint8List>(
-    future: _bytesForPage(index),
-    builder: (context, snapshot) {
+  ) => _ViewportPageBytes(
+    key: ValueKey(index),
+    cache: _pageCache,
+    pages: [index],
+    builder: (context, snapshot, retry) {
       if (!snapshot.hasData)
         return SizedBox(
           height: 240,
           child: Center(
             child: snapshot.hasError
-                ? Text(_pageError(snapshot.error))
+                ? _pageFailure(snapshot.error, retry)
                 : const CircularProgressIndicator(),
           ),
         );
-      final page = _continuousPage(index, snapshot.data!, pageRegions);
+      final page = _continuousPage(index, snapshot.data!.single, pageRegions);
       if (!_hasVolumeEnd || index != widget.document.pageCount - 1) return page;
       return Column(
         children: [
@@ -3380,6 +3378,20 @@ Shift + ↑ / ↓  左转／右转当前页
     ),
   );
 
+  static Widget _pageFailure(Object? error, VoidCallback retry) => Center(
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(_pageError(error), textAlign: TextAlign.center),
+        TextButton.icon(
+          onPressed: retry,
+          icon: const Icon(Icons.refresh),
+          label: const Text('重试'),
+        ),
+      ],
+    ),
+  );
+
   static String _pageError(Object? error) {
     if (error is SourceException) {
       return switch (error.kind) {
@@ -3401,6 +3413,82 @@ Shift + ↑ / ↓  左转／右转当前页
 
   static int _cacheWidth(BuildContext context) =>
       readerPageDecodeWidth(MediaQuery.sizeOf(context).width);
+}
+
+/// The mounted viewport owns its completed load independently of the LRU.
+/// Rebuilding toolbars, annotations or image geometry must not start another
+/// source read, especially for pages too large to fit in the encoded cache.
+/// This state goes away with its lazy page item; it does not retain the book.
+class _ViewportPageBytes extends StatefulWidget {
+  const _ViewportPageBytes({
+    super.key,
+    required this.cache,
+    required this.pages,
+    required this.builder,
+  });
+
+  final ReaderPageCache cache;
+  final List<int> pages;
+  final Widget Function(
+    BuildContext context,
+    AsyncSnapshot<List<Uint8List>> snapshot,
+    VoidCallback retry,
+  )
+  builder;
+
+  @override
+  State<_ViewportPageBytes> createState() => _ViewportPageBytesState();
+}
+
+class _ViewportPageBytesState extends State<_ViewportPageBytes> {
+  List<ReaderPageRequest> _requests = [];
+  late Future<List<Uint8List>> _bytes = _load();
+
+  Future<List<Uint8List>> _load() {
+    final previous = _requests;
+    // Acquire first so an overlapping spread can adopt the same queued or
+    // in-flight page before the old viewport releases its last interest.
+    _requests = widget.pages.map(widget.cache.request).toList();
+    for (final request in previous) {
+      request.dispose();
+    }
+    final result = Future.wait(_requests.map((request) => request.future));
+    // A retry can fail before the next frame attaches its FutureBuilder, or
+    // be replaced before it is built. Keep the error observable by the view
+    // while also consuming it for detached or not-yet-built attempts.
+    result.ignore();
+    return result;
+  }
+
+  @override
+  void didUpdateWidget(covariant _ViewportPageBytes oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.cache, widget.cache) ||
+        !listEquals(oldWidget.pages, widget.pages)) {
+      _bytes = _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final request in _requests) {
+      request.dispose();
+    }
+    super.dispose();
+  }
+
+  void _retry() {
+    setState(() {
+      _bytes = _load();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<Uint8List>>(
+    key: ObjectKey(_bytes),
+    future: _bytes,
+    builder: (context, snapshot) => widget.builder(context, snapshot, _retry),
+  );
 }
 
 enum _ReaderShareAction {
