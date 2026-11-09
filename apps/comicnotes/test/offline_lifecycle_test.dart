@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:comicnotes/app/comicnotes_app.dart';
@@ -12,7 +13,7 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'offline_replica_test.dart'
-    show OfflineFixture, queueForFixture, queuedState;
+    show OfflineFixture, StreamedRemote, queueForFixture, queuedState;
 import 'remote_fixture.dart';
 import 'source_ui_test.dart' show pumpReal;
 
@@ -304,6 +305,97 @@ void main() {
       expect(f.identity(), identity);
     },
   );
+  testWidgets('reader offers a whole-file download after a Range failure', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final source = StreamedRemote(remoteArchive(count: 2));
+    final entry = await tester.runAsync(() => f.registerStreamed(source));
+    final id = entry!.document.id;
+    final queue = queueForFixture(f);
+    addTearDown(queue.dispose);
+    SourceErrorKind? failure;
+    var disconnectWhileOpening = false;
+    await tester.pumpWidget(
+      ComicNotesApp(
+        catalog: f.catalog,
+        offline: f.coordinator,
+        downloadQueue: queue,
+        openDocument: (id) async {
+          if (disconnectWhileOpening) f.registry.unregister(source.id);
+          if (failure case final kind?) {
+            throw SourceException(
+              kind: kind,
+              message: 'fixture',
+              retryable: false,
+            );
+          }
+          return f.open(id);
+        },
+      ),
+    );
+
+    Future<void> openBook() async {
+      await tester.tap(find.text('Streamed series'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'Streamed'));
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
+    await openBook();
+    final add = find.widgetWithText(FilledButton, '加入下载队列');
+    expect(add, findsOneWidget);
+    expect(queue.items, isEmpty);
+    expect(f.coordinator.status(id), isNull);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(queue.items, isEmpty);
+
+    for (final kind in [
+      SourceErrorKind.unauthorized,
+      SourceErrorKind.notFound,
+      SourceErrorKind.forbidden,
+    ]) {
+      failure = kind;
+      await openBook();
+      expect(add, findsNothing);
+      expect(queue.items, isEmpty);
+    }
+
+    failure = SourceErrorKind.rangeUnsupported;
+    f.registry.unregister(source.id);
+    f.registry.register(RemoteFixture(source.bytes, id: source.id));
+    await openBook();
+    expect(add, findsNothing);
+    expect(queue.items, isEmpty);
+
+    f.registry.unregister(source.id);
+    f.registry.register(source);
+    disconnectWhileOpening = true;
+    await openBook();
+    expect(add, findsNothing);
+    expect(queue.items, isEmpty);
+    disconnectWhileOpening = false;
+    f.registry.register(source);
+
+    failure = null;
+    await openBook();
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    final item = queue.itemFor(id);
+    expect(item?.state, DownloadQueueState.waiting);
+    expect(item?.sourceReplicaId, entry.replica!.id);
+    expect(item?.sourceId, source.id);
+    expect(queue.running, isFalse);
+    expect(source.downloadOpens, 0);
+    expect(f.coordinator.status(id), isNull);
+  });
+
   testWidgets(
     'O21 O22 App task survives navigation, cancel retry download restart read delete',
     (tester) async {
@@ -346,7 +438,7 @@ void main() {
         }
       };
       final id = f.entry.document.id;
-      await tester.tap(find.text('加入队列'));
+      await tester.tap(find.byTooltip('加入队列'));
       await tester.pumpAndSettle();
       expect(queue.itemFor(id)?.state, DownloadQueueState.waiting);
       expect(f.coordinator.active, isNull);
@@ -363,21 +455,21 @@ void main() {
       await tester.tap(find.text('Series'));
       await tester.pumpAndSettle();
       final pending = queuedState(queue, id, DownloadQueueState.cancelled);
-      await tester.tap(find.text('取消当前下载'));
+      await tester.tap(find.byTooltip('取消当前下载'));
       release.complete();
       await driveWork(tester, pending);
       await tester.pumpAndSettle();
       expect(find.text('已取消'), findsOneWidget);
       f.files.fault = 'write';
       final failed = queuedState(queue, id, DownloadQueueState.needsAttention);
-      await tester.tap(find.text('重试'));
+      await tester.tap(find.byTooltip('重试'));
       await driveWork(tester, failed);
       await tester.pumpAndSettle();
       expect(find.textContaining('待处理'), findsOneWidget);
       expect(queue.running, isFalse, reason: 'disk full stops dispatch');
       f.files.fault = '';
       final complete = queuedState(queue, id, DownloadQueueState.completed);
-      await tester.tap(find.text('重试'));
+      await tester.tap(find.byTooltip('重试'));
       await tester.pumpAndSettle();
       expect(queue.itemFor(id)?.state, DownloadQueueState.waiting);
       await tester.pageBack();
@@ -454,7 +546,14 @@ void main() {
       await driveWork(tester, opening!.then((doc) => doc.close()));
       await tester.tap(find.text('Series'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('移除下载'));
+      expect(find.byTooltip('移除下载'), findsNothing);
+      await tester.tap(
+        find.widgetWithText(ListTile, 'Volume'),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移除下载…'));
       await tester.pumpAndSettle();
       expect(find.textContaining('这是最后一个可用副本'), findsOneWidget);
       final deleted = f.coordinator.changes.firstWhere(

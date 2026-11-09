@@ -13,7 +13,7 @@ import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 
-import '../accounts/cloud_accounts.dart' show quarkExperimentEnabled;
+import '../accounts/cloud_accounts.dart' show quarkEnabled;
 import '../settings/remote_folder_picker.dart';
 import '../sources/source_errors.dart';
 import '../sources/sources_controller.dart';
@@ -27,7 +27,7 @@ List<BrowseSourceInfo> localQuarkVolumeRecoveryChoices(
   bool afterUnauthorized = false,
 }) {
   final previous = entry.replica;
-  if (!quarkExperimentEnabled ||
+  if (!quarkEnabled ||
       previous == null ||
       previous.kind != DocumentReplicaKind.remote ||
       QuarkLocator.fileId(previous.locator) == null ||
@@ -55,23 +55,28 @@ Future<bool> offerLocalQuarkVolumeRecovery(
 }) async {
   final selected = await showDialog<SourceId>(
     context: context,
-    builder: (context) => SimpleDialog(
+    builder: (context) => CNDialog(
       title: const Text('从夸克恢复此卷'),
-      children: [
-        const Padding(
-          padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
-          child: Text('请选择重新登录的来源。核对原卷册后即可从原进度继续阅读。'),
-        ),
-        for (final (index, source) in choices.indexed)
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, source.id),
-            child: Text(
-              choices.length == 1
-                  ? '核对 ${source.name}'
-                  : '核对 ${source.name} · 来源 ${index + 1}',
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('请选择重新登录的来源。核对原卷册后即可从原进度继续阅读。'),
+          const SizedBox(height: 12),
+          for (final (index, source) in choices.indexed)
+            ListTile(
+              leading: const Icon(CupertinoIcons.cloud),
+              title: Text(
+                choices.length == 1
+                    ? '核对 ${source.name}'
+                    : '核对 ${source.name} · 来源 ${index + 1}',
+              ),
+              onTap: () => Navigator.pop(context, source.id),
             ),
-          ),
-        SimpleDialogOption(
+        ],
+      ),
+      actions: [
+        TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('取消'),
         ),
@@ -131,7 +136,7 @@ Future<bool> verifyLocalQuarkVolumeRecovery({
   required CancellationToken cancellation,
   required bool Function() isCurrent,
 }) async {
-  if (!quarkExperimentEnabled ||
+  if (!quarkEnabled ||
       !isCurrent() ||
       !_canRecoverQuarkVolume(document) ||
       previous.kind != DocumentReplicaKind.remote ||

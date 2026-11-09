@@ -104,7 +104,7 @@ final class BaiduRandomAccessDataSource
       final token = await credentials.accessToken(cancellation: cancellation);
       BaiduReadBudget.current?.request();
       final response = await transport.getRange(
-        _authorizedDlink(link, token),
+        link.authorizedWith(token),
         headers: {
           'User-Agent': 'pan.baidu.com',
           'Range': 'bytes=$offset-${offset + requestedLength - 1}',
@@ -169,23 +169,6 @@ final class BaiduRandomAccessDataSource
 
   @override
   Future<void> close() async => _closed = true;
-
-  static Uri _authorizedDlink(BaiduDownloadLink link, String accessToken) {
-    final rawDlink = link.rawUrl ?? link.uri.toString();
-    if (link.uri.hasFragment ||
-        link.uri.queryParametersAll.containsKey('access_token')) {
-      throw const SourceException(
-        kind: SourceErrorKind.protocol,
-        message: 'Ambiguous download credentials',
-        retryable: false,
-      );
-    }
-    final separator = rawDlink.contains('?') ? '&' : '?';
-    return Uri.parse(
-      '$rawDlink$separator'
-      'access_token=${Uri.encodeQueryComponent(accessToken)}',
-    );
-  }
 
   static _ContentRange? _parseContentRange(String? value) {
     if (value == null || !value.startsWith('bytes ')) return null;

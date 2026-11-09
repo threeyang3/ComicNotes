@@ -59,9 +59,10 @@ Future<void> _deleteTestCredentials(
   }
 }
 
-class Meter implements BaiduHttpTransport {
+class Meter implements BaiduHttpTransport, BaiduDownloadHttpTransport {
   final inner = HttpBaiduHttpTransport();
   int bytes = 0, ranges = 0, jsonRequests = 0;
+  int downloadBytes = 0, downloads = 0;
   int ceiling = 8 * 1024 * 1024;
   @override
   Future<BaiduHttpResponse> getJson(
@@ -95,10 +96,31 @@ class Meter implements BaiduHttpTransport {
     return response;
   }
 
+  @override
+  Stream<List<int>> streamDownload(
+    Uri uri, {
+    required int expectedLength,
+    CancellationToken? cancellation,
+  }) async* {
+    if (expectedLength > ceiling) throw StateError('Smoke byte budget reached');
+    ceiling -= expectedLength;
+    downloads++;
+    await for (final chunk in inner.streamDownload(
+      uri,
+      expectedLength: expectedLength,
+      cancellation: cancellation,
+    )) {
+      downloadBytes += chunk.length;
+      yield chunk;
+    }
+  }
+
   Map<String, int> snapshot() => {
     'range_bytes': bytes,
     'range_requests': ranges,
     'json_requests': jsonRequests,
+    'download_bytes': downloadBytes,
+    'download_requests': downloads,
   };
 }
 
@@ -248,7 +270,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           await tester.scrollUntilVisible(
-            find.text('已入库 · 在资料库显示'),
+            find.text('在书库显示'),
             250,
             scrollable: find.descendant(
               of: find.byType(ListView),

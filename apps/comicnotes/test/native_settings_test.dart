@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes/features/settings/native_settings.dart';
+import 'package:comicnotes/features/settings/settings_category.dart';
+import 'package:comicnotes/features/settings/settings_status.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -86,24 +88,86 @@ void main() {
       'notes': true,
     });
     await change('appearance', 'dark');
-    await change('startupPage', 'search');
+    await change('startupPage', 'lastRead');
     await change('communityTagVisibility', 'alwaysHide');
     await change('seriesReadingStatusSource', 'bangumi');
     expect(await controller!.show(), isTrue);
     expect((calls.last.arguments as Map)['appearance'], 'dark');
-    expect((calls.last.arguments as Map)['startupPage'], 'search');
+    expect((calls.last.arguments as Map)['startupPage'], 'lastRead');
     final snapshot = await native('getSnapshot') as Map;
     expect(snapshot['appearance'], 'dark');
-    expect(snapshot['startupPage'], 'search');
+    expect(snapshot['startupPage'], 'lastRead');
     expect(snapshot['communityTagVisibility'], 'alwaysHide');
     expect(snapshot['seriesReadingStatusSource'], 'bangumi');
     final reopened = AppPreferencesStore(file: app.file);
     addTearDown(reopened.dispose);
+    expect(reopened.value.startupPage, AppStartupPage.lastRead);
     expect(
       reopened.value.seriesReadingStatusSource,
       SeriesReadingStatusSource.bangumi,
     );
   });
+
+  test(
+    'an open native window receives changed account and sync status',
+    () async {
+      final activity = ValueNotifier(false);
+      addTearDown(activity.dispose);
+      controller = NativeSettingsController(
+        appPreferences: app,
+        readerPreferences: reader,
+        statusChanges: activity,
+        readStatuses: () => {
+          'accounts': [
+            SettingsStatus(
+              label: '夸克网盘',
+              providerId: 'quark',
+              text: activity.value ? '已连接' : '正在恢复',
+              tone: activity.value
+                  ? SettingsStatusTone.good
+                  : SettingsStatusTone.busy,
+            ),
+          ],
+          if (activity.value)
+            'nutstoreSync': [
+              const SettingsStatus(
+                label: '已启用',
+                text: '已就绪',
+                tone: SettingsStatusTone.good,
+                details: ['上次成功：2026-11-08 09:41'],
+              ),
+            ],
+        },
+      );
+      expect(
+        await controller!.show(category: SettingsCategory.accounts),
+        isTrue,
+      );
+      final initial = (calls.single.arguments as Map)['statuses'] as Map;
+      expect((initial['accounts'] as List).single['text'], '正在恢复');
+      activity.value = true;
+      await Future<void>.delayed(Duration.zero);
+      expect(calls.last.method, 'update');
+      final changed = (calls.last.arguments as Map)['statuses'] as Map;
+      expect((changed['accounts'] as List).single, {
+        'text': '已连接',
+        'tone': 'good',
+        'label': '夸克网盘',
+        'providerId': 'quark',
+      });
+      expect((changed['nutstoreSync'] as List).single['details'], [
+        '上次成功：2026-11-08 09:41',
+      ]);
+      expect(
+        (calls.last.arguments as Map).containsKey('initialCategory'),
+        isFalse,
+      );
+      controller!.dispose();
+      await Future<void>.delayed(Duration.zero);
+      activity.value = false;
+      expect(calls.last.method, 'close');
+    },
+  );
 
   test(
     'native changes persist and retain separate series reading preferences',
@@ -268,14 +332,16 @@ void main() {
     expect(notes, 1);
   });
 
-  test('a data shortcut requests the tab only on that show', () async {
+  test('account and data shortcuts request their tabs for that show', () async {
     controller = NativeSettingsController(
       appPreferences: app,
       readerPreferences: reader,
     );
-    expect(await controller!.show(showData: true), isTrue);
-    expect(calls.last.method, 'show');
-    expect((calls.last.arguments as Map)['initialCategory'], 'data');
+    for (final category in [SettingsCategory.accounts, SettingsCategory.data]) {
+      expect(await controller!.show(category: category), isTrue);
+      expect(calls.last.method, 'show');
+      expect((calls.last.arguments as Map)['initialCategory'], category.name);
+    }
     expect(
       (await native('getSnapshot') as Map),
       isNot(contains('initialCategory')),

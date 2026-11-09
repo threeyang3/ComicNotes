@@ -1,11 +1,14 @@
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
+import '../documents/document_capabilities.dart';
 
 String sourceMessage(Object error) {
+  if (error is DocumentCapabilityException) return error.message;
   if (error is AccountException) {
     return switch (error.problem) {
       AccountProblem.needsReauth => '需要重新授权，请打开账号管理。',
+      AccountProblem.repairRequired => '无法确认续期结果，请在账号管理更新授权。',
       AccountProblem.configurationRequired => '开发授权配置缺失，请检查启动配置。',
       AccountProblem.locked => 'Keychain 已锁定，请解锁后重试。',
       AccountProblem.denied => 'Keychain 或账号访问被拒绝，请检查账号状态。',
@@ -28,11 +31,10 @@ String sourceMessage(Object error) {
       SourceErrorKind.timeout => '请求超时，请重试。',
       SourceErrorKind.notFound => '文件或来源不存在，资料仍保留。',
       SourceErrorKind.forbidden => '当前文件无访问权限。',
+      SourceErrorKind.originalUnavailable => '当前来源限制访问此文件的原件。',
       SourceErrorKind.unauthorized => '需要重新授权，请打开账号管理。',
-      SourceErrorKind.rangeUnsupported =>
-        identical(error, QuarkStorageSource.rangeUnsupported)
-            ? '此文件暂时无法在线读取。可从书库下载整本后阅读。'
-            : '此服务器不支持分段读取。请将文件下载到本机后导入。',
+      SourceErrorKind.integrity => '文件内容已改变或校验失败，原阅读记录仍保留。',
+      SourceErrorKind.rangeUnsupported => '此文件暂时无法在线读取。可从书库尝试下载整本后阅读。',
       _ => '来源暂不可用或未能完整加载，请检查账号状态后重试。',
     };
   }

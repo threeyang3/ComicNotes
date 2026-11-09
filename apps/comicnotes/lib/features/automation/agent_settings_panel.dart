@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -78,7 +79,7 @@ class _AgentSettingsPanelState extends State<_AgentSettingsPanel> {
     listenable: widget.settings,
     builder: (context, _) {
       final settings = widget.settings;
-      return AlertDialog(
+      return CNDialog(
         title: const Text('Agent 接入'),
         content: SizedBox(
           width: 470,
@@ -87,7 +88,7 @@ class _AgentSettingsPanelState extends State<_AgentSettingsPanel> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SwitchListTile(
+                CNSwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('允许本机 Agent 接入'),
                   subtitle: Text(

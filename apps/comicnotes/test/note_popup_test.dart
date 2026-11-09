@@ -26,6 +26,8 @@ void main() {
         messenger.setMockMethodCallHandler(channel, null);
       });
       var selected = 'all';
+      var options = const {'all': '全部类型', 'region': '区域摘录'};
+      late StateSetter refreshPopup;
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -33,12 +35,15 @@ void main() {
               child: SizedBox(
                 width: 210,
                 child: StatefulBuilder(
-                  builder: (context, refresh) => NotePopup<String>(
-                    label: '内容类型',
-                    value: selected,
-                    options: const {'all': '全部类型', 'region': '区域摘录'},
-                    onSelected: (value) => refresh(() => selected = value),
-                  ),
+                  builder: (context, refresh) {
+                    refreshPopup = refresh;
+                    return NotePopup<String>(
+                      label: '内容类型',
+                      value: selected,
+                      options: options,
+                      onSelected: (value) => refresh(() => selected = value),
+                    );
+                  },
                 ),
               ),
             ),
@@ -55,15 +60,38 @@ void main() {
       await messenger.handlePlatformMessage(
         channel.name,
         const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('menuOpened', {'id': 'popup'}),
+        ),
+        (_) {},
+      );
+      expect(CNModalActivity.active.value, isTrue);
+      refreshPopup(() {
+        options = const {'region': '区域摘录', 'all': '全部类型'};
+      });
+      await tester.pump();
+      expect(updates, isEmpty);
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
           const MethodCall('action', {'id': '1'}),
         ),
         (_) {},
       );
       await tester.pump();
       expect(selected, 'region');
-      final options =
+      expect(CNModalActivity.active.value, isTrue);
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('menuClosed', {'id': 'popup', 'selected': true}),
+        ),
+        (_) {},
+      );
+      await tester.pump();
+      expect(CNModalActivity.active.value, isFalse);
+      final nativeOptions =
           ((updates.last['items'] as List).single as Map)['options'] as List;
-      expect((options[1] as Map)['checked'], isTrue);
+      expect((nativeOptions[0] as Map)['checked'], isTrue);
       await messenger.handlePlatformMessage(
         channel.name,
         const StandardMethodCodec().encodeMethodCall(
@@ -72,6 +100,22 @@ void main() {
         (_) {},
       );
       await tester.pump();
+      expect(selected, 'region');
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('menuOpened', {'id': 'popup'}),
+        ),
+        (_) {},
+      );
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('menuClosed', {'id': 'popup'}),
+        ),
+        (_) {},
+      );
+      expect(CNModalActivity.active.value, isFalse);
       expect(selected, 'region');
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());

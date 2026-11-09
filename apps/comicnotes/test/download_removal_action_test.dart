@@ -45,8 +45,10 @@ void main() {
       );
       expect(fixture.identity(), before);
       expect(requests.single['title'], '移除下载？');
-      expect(requests.single['submit'], '仅移除下载');
-      expect(requests.single['destructive'], isTrue);
+      final actions = (requests.single['actions'] as List).cast<Map>();
+      expect(actions.first['cancel'], isTrue);
+      expect(actions.last['label'], '仅移除下载');
+      expect(actions.last['destructive'], isTrue);
       expect(requests.single['message'], contains('保留漫画条目、阅读进度和笔记'));
       expect(requests.single['message'], contains('最后一个可用副本'));
     },
@@ -197,9 +199,9 @@ Future<BuildContext> _mount(
   const channel = MethodChannel('comicnotes/forms');
   final messenger = tester.binding.defaultBinaryMessenger;
   messenger.setMockMethodCallHandler(channel, (call) async {
-    expect(call.method, 'show');
+    expect(call.method, 'alert');
     requests?.add(Map<String, dynamic>.from(call.arguments as Map));
-    return accepted ? <String, dynamic>{} : null;
+    return accepted ? 1 : 0;
   });
   addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
   late BuildContext context;

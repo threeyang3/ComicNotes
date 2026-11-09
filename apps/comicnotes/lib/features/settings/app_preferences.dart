@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:flutter/material.dart';
 
-enum AppStartupPage { home, library, search, notes }
+enum AppStartupPage { home, library, lastRead, search, notes }
 
 enum SeriesRatingSource { community, personal }
 
@@ -35,6 +35,8 @@ class AppPreferences {
     this.visibleSingleBookColumns,
     this.seriesColumnStyles = const {},
     this.singleBookColumnStyles = const {},
+    this.seriesColumnWidths = const {},
+    this.singleBookColumnWidths = const {},
   });
 
   final ThemeMode theme;
@@ -46,6 +48,8 @@ class AppPreferences {
   final Set<String>? visibleSingleBookColumns;
   final Map<String, LibraryColumnStyle> seriesColumnStyles;
   final Map<String, LibraryColumnStyle> singleBookColumnStyles;
+  final Map<String, double> seriesColumnWidths;
+  final Map<String, double> singleBookColumnWidths;
 
   AppPreferences copyWith({
     ThemeMode? theme,
@@ -53,6 +57,8 @@ class AppPreferences {
     CommunityTagVisibility? communityTagVisibility,
     SeriesRatingSource? seriesRatingSource,
     SeriesReadingStatusSource? seriesReadingStatusSource,
+    Map<String, double>? seriesColumnWidths,
+    Map<String, double>? singleBookColumnWidths,
   }) => AppPreferences(
     theme: theme ?? this.theme,
     startupPage: startupPage ?? this.startupPage,
@@ -65,6 +71,9 @@ class AppPreferences {
     visibleSingleBookColumns: visibleSingleBookColumns,
     seriesColumnStyles: seriesColumnStyles,
     singleBookColumnStyles: singleBookColumnStyles,
+    seriesColumnWidths: seriesColumnWidths ?? this.seriesColumnWidths,
+    singleBookColumnWidths:
+        singleBookColumnWidths ?? this.singleBookColumnWidths,
   );
 
   AppPreferences _withLibraryColumns(
@@ -85,6 +94,8 @@ class AppPreferences {
     singleBookColumnStyles: singleBooks
         ? styles ?? singleBookColumnStyles
         : singleBookColumnStyles,
+    seriesColumnWidths: seriesColumnWidths,
+    singleBookColumnWidths: singleBookColumnWidths,
   );
 
   factory AppPreferences.fromJson(Map<String, dynamic> json) => AppPreferences(
@@ -117,7 +128,26 @@ class AppPreferences {
     ),
     seriesColumnStyles: _readColumnStyles(json['seriesColumnStyles']),
     singleBookColumnStyles: _readColumnStyles(json['singleBookColumnStyles']),
+    seriesColumnWidths: _readColumnWidths(json['seriesColumnWidths']),
+    singleBookColumnWidths: _readColumnWidths(json['singleBookColumnWidths']),
   );
+
+  static Map<String, double> _readColumnWidths(Object? value) {
+    if (value is! Map) return const {};
+    final widths = <String, double>{};
+    for (final entry in value.entries) {
+      final id = entry.key;
+      final width = entry.value;
+      if (id is String &&
+          id.isNotEmpty &&
+          width is num &&
+          width.isFinite &&
+          width > 0) {
+        widths[id] = width.toDouble();
+      }
+    }
+    return Map.unmodifiable(widths);
+  }
 
   static Set<String>? _readVisibleColumns(Object? value) =>
       value is List && value.every((id) => id is String && id.isNotEmpty)
@@ -178,6 +208,9 @@ class AppPreferences {
       'seriesColumnStyles': _encodeColumnStyles(seriesColumnStyles),
     if (singleBookColumnStyles.isNotEmpty)
       'singleBookColumnStyles': _encodeColumnStyles(singleBookColumnStyles),
+    if (seriesColumnWidths.isNotEmpty) 'seriesColumnWidths': seriesColumnWidths,
+    if (singleBookColumnWidths.isNotEmpty)
+      'singleBookColumnWidths': singleBookColumnWidths,
   };
 }
 
@@ -225,6 +258,18 @@ class AppPreferencesStore extends ChangeNotifier {
     ),
   );
 
+  void setLibraryColumnWidths({
+    required bool singleBooks,
+    required Map<String, double> widths,
+  }) {
+    final normalized = AppPreferences._readColumnWidths(widths);
+    _save(
+      singleBooks
+          ? _value.copyWith(singleBookColumnWidths: normalized)
+          : _value.copyWith(seriesColumnWidths: normalized),
+    );
+  }
+
   void _save(AppPreferences next) {
     if (next.theme == _value.theme &&
         next.startupPage == _value.startupPage &&
@@ -237,7 +282,9 @@ class AppPreferencesStore extends ChangeNotifier {
           _value.visibleSingleBookColumns,
         ) &&
         mapEquals(next.seriesColumnStyles, _value.seriesColumnStyles) &&
-        mapEquals(next.singleBookColumnStyles, _value.singleBookColumnStyles)) {
+        mapEquals(next.singleBookColumnStyles, _value.singleBookColumnStyles) &&
+        mapEquals(next.seriesColumnWidths, _value.seriesColumnWidths) &&
+        mapEquals(next.singleBookColumnWidths, _value.singleBookColumnWidths)) {
       return;
     }
     if (file case final target?) {

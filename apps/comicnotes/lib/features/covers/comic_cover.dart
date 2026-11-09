@@ -3,7 +3,11 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'cover_cache.dart';
+import 'cover_image.dart';
 import 'landscape_cover_matte.dart';
+import 'folder_cover_artwork.dart';
+import '../folders/folder_settings.dart';
+import '../folders/folder_settings_scope.dart';
 
 class ComicCover extends StatefulWidget {
   const ComicCover({
@@ -12,25 +16,32 @@ class ComicCover extends StatefulWidget {
     required this.title,
     this.cache,
     this.cachedOnly = false,
+    this.priority = CoverPriority.normal,
     this.seriesCover,
     this.adaptiveHeight = false,
     this.centerInFrame = false,
     this.centerLandscapeInFrame = false,
+    this.applyFolderCover = true,
   });
   final Uri? seriesCover;
   final Document document;
   final String title;
   final CoverCache? cache;
   final bool cachedOnly;
+  final CoverPriority priority;
   final bool adaptiveHeight;
   final bool centerInFrame;
   final bool centerLandscapeInFrame;
+  final bool applyFolderCover;
   @override
   State<ComicCover> createState() => _ComicCoverState();
 }
 
 class _ComicCoverState extends State<ComicCover> {
-  Future<File?>? _image;
+  Future<({File file, bool preferred})?>? _image;
+  CoverRequest? _request;
+  int _generation = 0;
+  int? _failedPreferred;
   @override
   void initState() {
     super.initState();
@@ -38,10 +49,64 @@ class _ComicCoverState extends State<ComicCover> {
   }
 
   void _load() {
+    final generation = ++_generation;
+    final previous = _request;
     final cover = widget.seriesCover;
-    _image = cover?.scheme == 'file' && File.fromUri(cover!).existsSync()
-        ? null
-        : widget.cache?.load(widget.document, cachedOnly: widget.cachedOnly);
+    _request = null;
+    _image = cover?.scheme == 'file'
+        ? _loadPreferred(File.fromUri(cover!), generation)
+        : _loadSource();
+    // Register the new interest first: changing only priority must not cancel
+    // the same in-flight cover that the replacement widget still needs.
+    previous?.dispose();
+  }
+
+  Future<({File file, bool preferred})?> _loadPreferred(
+    File file,
+    int generation,
+  ) async {
+    var exists = false;
+    try {
+      exists = await file.exists();
+    } on FileSystemException {
+      // A missing/unavailable chosen cover falls back to the book thumbnail.
+    }
+    if (!mounted || generation != _generation) return null;
+    if (exists) return (file: file, preferred: true);
+    return _loadSource();
+  }
+
+  Future<({File file, bool preferred})?>? _loadSource() {
+    final previous = _request;
+    _request = widget.cache?.request(
+      widget.document,
+      cachedOnly: widget.cachedOnly,
+      priority: widget.priority,
+    );
+    previous?.dispose();
+    return _request?.future.then(
+      (file) => file == null ? null : (file: file, preferred: false),
+    );
+  }
+
+  void _preferredFailed(int generation) {
+    if (_failedPreferred == generation) return;
+    _failedPreferred = generation;
+    // The file may disappear after the async existence check or fail decoding.
+    // Retry the book thumbnail once, outside the image's build callback.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && generation == _generation) {
+        setState(() {
+          _image = _loadSource();
+        });
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _request?.dispose();
+    super.dispose();
   }
 
   @override
@@ -50,7 +115,12 @@ class _ComicCoverState extends State<ComicCover> {
     if (oldWidget.seriesCover != widget.seriesCover ||
         oldWidget.cache != widget.cache ||
         oldWidget.cachedOnly != widget.cachedOnly ||
+        oldWidget.priority != widget.priority ||
         oldWidget.document.id != widget.document.id ||
+        oldWidget.document.needsPreparation !=
+            widget.document.needsPreparation ||
+        oldWidget.document.preparationError !=
+            widget.document.preparationError ||
         oldWidget.document.fingerprint != widget.document.fingerprint) {
       _load();
     }
@@ -58,6 +128,10 @@ class _ComicCoverState extends State<ComicCover> {
 
   @override
   Widget build(BuildContext context) {
+    final folderCover = widget.applyFolderCover && widget.seriesCover == null
+        ? FolderSettingsScope.maybeOf(context)?.coverFor(widget.document.id) ??
+              FolderCoverPolicy.original
+        : FolderCoverPolicy.original;
     final poster = CNPosterPlaceholder(
       title: widget.title,
       seed: widget.document.id.value,
@@ -72,30 +146,64 @@ class _ComicCoverState extends State<ComicCover> {
       required BoxFit fit,
       Alignment alignment = Alignment.center,
       String? semanticLabel,
+      bool preferred = false,
     }) => LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.hasBoundedWidth && constraints.maxWidth > 0
             ? constraints.maxWidth
             : null;
         final adaptive = widget.adaptiveHeight && width != null;
-        final cacheWidth = width == null
+        final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+        final cacheWidth = width == null ? null : (width * pixelRatio).ceil();
+        final height = constraints.hasBoundedHeight && constraints.maxHeight > 0
+            ? constraints.maxHeight
+            : width == null
             ? null
-            : (width * MediaQuery.devicePixelRatioOf(context)).ceil();
+            : width / CNLayout.posterAspectRatio;
+        final sourceImage = FileImage(file);
+        final provider = coverImageProvider(
+          file,
+          width: cacheWidth,
+          height: height == null ? null : (height * pixelRatio).ceil(),
+        );
+        final generation = _generation;
+        Widget onError(BuildContext _, Object _, StackTrace? _) {
+          if (preferred) _preferredFailed(generation);
+          return placeholder;
+        }
+
+        if (!preferred && folderCover != FolderCoverPolicy.original) {
+          final artwork = FolderCoverArtwork(
+            image: provider,
+            policy: folderCover,
+            placeholder: placeholder,
+            onError: onError,
+            semanticLabel: semanticLabel,
+          );
+          return adaptive
+              ? ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: width / CNLayout.posterAspectRatio,
+                  ),
+                  child: artwork,
+                )
+              : artwork;
+        }
         if (widget.centerLandscapeInFrame &&
             !adaptive &&
             !widget.centerInFrame) {
-          final sourceImage = FileImage(file);
           return _LandscapeAwareArtwork(
             sourceImage: sourceImage,
-            image: ResizeImage.resizeIfNeeded(cacheWidth, null, sourceImage),
+            image: provider,
             fit: fit,
             alignment: alignment,
             semanticLabel: semanticLabel,
             placeholder: placeholder,
+            onError: onError,
           );
         }
-        final artwork = Image.file(
-          file,
+        final artwork = Image(
+          image: provider,
           width: adaptive ? width : null,
           fit: adaptive || widget.centerInFrame ? BoxFit.contain : fit,
           alignment: adaptive
@@ -104,11 +212,10 @@ class _ComicCoverState extends State<ComicCover> {
               ? Alignment.center
               : alignment,
           semanticLabel: semanticLabel,
-          cacheWidth: cacheWidth,
           frameBuilder: adaptive
               ? (_, child, frame, _) => frame == null ? placeholder : child
               : null,
-          errorBuilder: (_, _, _) => placeholder,
+          errorBuilder: onError,
         );
         if (adaptive) {
           return ConstrainedBox(
@@ -127,47 +234,46 @@ class _ComicCoverState extends State<ComicCover> {
         return artwork;
       },
     );
-    if (widget.seriesCover?.scheme == 'file' &&
-        File.fromUri(widget.seriesCover!).existsSync()) {
-      return image(File.fromUri(widget.seriesCover!), fit: BoxFit.cover);
-    }
-    if (widget.document.needsPreparation) {
-      return withPosterRatio(
-        Stack(
-          fit: StackFit.expand,
-          children: [
-            poster,
-            Align(
-              alignment: Alignment.bottomCenter,
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                color: Colors.black.withValues(alpha: .55),
-                child: Text(
-                  widget.document.preparationError == null
-                      ? '正在准备'
-                      : '解析失败 · 点击重试',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontSize: 11),
+    final waiting = widget.document.needsPreparation
+        ? withPosterRatio(
+            Stack(
+              fit: StackFit.expand,
+              children: [
+                poster,
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    color: Colors.black.withValues(alpha: .55),
+                    child: Text(
+                      widget.document.preparationError == null
+                          ? '正在准备'
+                          : '解析失败 · 点击重试',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white, fontSize: 11),
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
-          ],
-        ),
-      );
-    }
-    return FutureBuilder<File?>(
+          )
+        : placeholder;
+    return FutureBuilder<({File file, bool preferred})?>(
       // A new request must not display the previous document's snapshot.
       key: ObjectKey(_image),
       future: _image,
       builder: (context, snapshot) {
-        final file = snapshot.data;
-        if (file == null) return placeholder;
+        final artwork = snapshot.data;
+        if (artwork == null) return waiting;
         return image(
-          file,
+          artwork.file,
           fit: BoxFit.contain,
-          alignment: Alignment.bottomCenter,
+          alignment: artwork.preferred
+              ? Alignment.center
+              : Alignment.bottomCenter,
           semanticLabel: '${widget.title}封面',
+          preferred: artwork.preferred,
         );
       },
     );
@@ -182,6 +288,7 @@ class _LandscapeAwareArtwork extends StatefulWidget {
     required this.alignment,
     required this.semanticLabel,
     required this.placeholder,
+    required this.onError,
   });
 
   final FileImage sourceImage;
@@ -190,6 +297,7 @@ class _LandscapeAwareArtwork extends StatefulWidget {
   final Alignment alignment;
   final String? semanticLabel;
   final Widget placeholder;
+  final ImageErrorWidgetBuilder onError;
 
   @override
   State<_LandscapeAwareArtwork> createState() => _LandscapeAwareArtworkState();
@@ -286,7 +394,7 @@ class _LandscapeAwareArtworkState extends State<_LandscapeAwareArtwork> {
           semanticLabel: widget.semanticLabel,
           frameBuilder: (_, child, frame, _) =>
               frame == null ? widget.placeholder : child,
-          errorBuilder: (_, _, _) => widget.placeholder,
+          errorBuilder: widget.onError,
         ),
       ),
     );

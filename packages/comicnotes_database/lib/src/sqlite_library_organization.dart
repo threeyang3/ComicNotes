@@ -8,8 +8,9 @@ final class OrganizationSnapshot {
   const OrganizationSnapshot.empty() : _fields = const {};
   const OrganizationSnapshot._(this._fields);
   final Map<_Field, List<_Version>> _fields;
+  bool get isEmpty => _fields.isEmpty;
 
-  factory OrganizationSnapshot.fromJson(Object? json) {
+  factory OrganizationSnapshot.fromJson(Object? json, {bool remarks = false}) {
     if (json is! List<Object?>) {
       throw const FormatException('Invalid organization snapshot');
     }
@@ -19,7 +20,7 @@ final class OrganizationSnapshot {
         final List<Object?> path,
         final List<Object?> heads,
       ] when heads.isNotEmpty) {
-        final field = _Field.parse(path);
+        final field = _Field.parse(path, remarks: remarks);
         final versions = heads.map((v) => _Version.parse(field, v)).toList();
         if (fields.containsKey(field)) {
           throw const FormatException('Duplicate organization field');
@@ -67,7 +68,13 @@ final class OrganizationSnapshot {
           : field.table.ids.indexOf('series_id');
       if (seriesIndex >= 0)
         ids[seriesIndex] = series[ids[seriesIndex]] ?? ids[seriesIndex];
-      if (table == 'publications') ids[0] = publications[ids[0]] ?? ids[0];
+      final publicationIndex = table == 'publications'
+          ? 0
+          : field.table.ids.indexOf('publication_id');
+      if (publicationIndex >= 0) {
+        ids[publicationIndex] =
+            publications[ids[publicationIndex]] ?? ids[publicationIndex];
+      }
       final key = _Field(field.table, ids, field.name);
       final heads = entry.value.map((head) {
         var value = head.value;
@@ -145,8 +152,13 @@ typedef OrganizationCoverDecoder = String Function(String);
 /// writes enter the same journal. The baseline is the last materialized view,
 /// including explicit nulls. Changes are recorded before applying incoming data.
 final class SqliteLibraryOrganization {
-  SqliteLibraryOrganization(this._db);
+  SqliteLibraryOrganization(this._db) : _remarks = false;
+  SqliteLibraryOrganization.remarks(this._db) : _remarks = true;
   final Database _db;
+  final bool _remarks;
+  Map<String, _Table> get _activeTables => _remarks ? _remarkTables : _tables;
+  String get _journal =>
+      _remarks ? 'library_remarks_sync' : 'library_organization_sync';
 
   OrganizationSnapshot capture(
     String device, {
@@ -253,7 +265,7 @@ final class SqliteLibraryOrganization {
   ({Map<_Field, _Cell> baseline, OrganizationSnapshot snapshot}) _load() {
     final row = _db
         .select(
-          'SELECT materialized,revisions FROM library_organization_sync WHERE singleton=1',
+          'SELECT materialized,revisions FROM $_journal WHERE singleton=1',
         )
         .firstOrNull;
     if (row == null) {
@@ -262,20 +274,21 @@ final class SqliteLibraryOrganization {
     return (
       baseline: {
         for (final value in jsonDecode(row['materialized'] as String) as List)
-          _Field.parse(value[0] as List<Object?>): _Cell(
+          _Field.parse(value[0] as List<Object?>, remarks: _remarks): _Cell(
             value[1],
             value[2] as bool,
           ),
       },
       snapshot: OrganizationSnapshot.fromJson(
         jsonDecode(row['revisions'] as String),
+        remarks: _remarks,
       ),
     );
   }
 
   void _save(Map<_Field, _Cell> baseline, OrganizationSnapshot snapshot) {
     _db.execute(
-      '''INSERT INTO library_organization_sync VALUES (1,?,?)
+      '''INSERT INTO $_journal VALUES (1,?,?)
          ON CONFLICT(singleton) DO UPDATE SET
          materialized=excluded.materialized,revisions=excluded.revisions''',
       [
@@ -289,14 +302,16 @@ final class SqliteLibraryOrganization {
   }
 
   Map<_Field, _Cell> _read(OrganizationCoverEncoder encodeCover) {
-    final locked = <(String, String)>{
-      for (final row in _db.select(
-        'SELECT series_id,field FROM series_field_locks',
-      ))
-        (row['series_id'] as String, row['field'] as String),
-    };
+    final locked = _remarks
+        ? const <(String, String)>{}
+        : <(String, String)>{
+            for (final row in _db.select(
+              'SELECT series_id,field FROM series_field_locks',
+            ))
+              (row['series_id'] as String, row['field'] as String),
+          };
     final result = <_Field, _Cell>{};
-    for (final table in _tables.values) {
+    for (final table in _activeTables.values) {
       for (final row in _db.select('SELECT * FROM ${table.name}')) {
         final ids = [for (final id in table.ids) row[id] as String];
         result[_Field(table, ids, _exists)] = const _Cell(true, false);
@@ -310,12 +325,14 @@ final class SqliteLibraryOrganization {
             value = _metadataJson(value as String, encodeCover: encodeCover);
           }
           final manual =
+              _remarks ||
               (table.name == 'series' && locked.contains((ids.single, name))) ||
               (table.name == 'document_editions' && row['manual'] == 1);
           result[_Field(table, ids, name)] = _Cell(value, manual);
         }
       }
     }
+    if (_remarks) return result;
     final links = <String, List<List<Object?>>>{};
     for (final row in _db.select(
       'SELECT * FROM publication_documents ORDER BY publication_id',
@@ -341,7 +358,7 @@ final class SqliteLibraryOrganization {
     OrganizationCoverDecoder decodeCover,
     Set<String> retiredDocuments,
   ) {
-    for (final table in _tables.values) {
+    for (final table in _activeTables.values) {
       final rows = <String, Map<String, Object?>>{};
       for (final MapEntry(key: field, value: heads) in fields.entries) {
         if (field.table != table) continue;
@@ -408,6 +425,7 @@ final class SqliteLibraryOrganization {
         }
       }
     }
+    if (_remarks) return;
     for (final MapEntry(key: field, value: heads) in fields.entries) {
       if (field.table != _documentLinks) continue;
       final id = field.ids.single;
@@ -445,8 +463,10 @@ final class SqliteLibraryOrganization {
     final shelf = row['shelf_id'];
     final series = row['series_id'];
     final document = row['document_id'];
+    final publication = row['publication_id'];
     return (shelf == null || _existsIn('shelves', shelf)) &&
         (series == null || _existsIn('series', series)) &&
+        (publication == null || _existsIn('publications', publication)) &&
         (document == null || _existsIn('documents', document));
   }
 
@@ -484,11 +504,13 @@ final class _Field implements Comparable<_Field> {
   final List<String> ids;
   final String name;
 
-  factory _Field.parse(List<Object?> path) {
+  factory _Field.parse(List<Object?> path, {bool remarks = false}) {
     if (path.length < 3 || path.any((id) => id is! String)) {
       throw const FormatException('Invalid organization identity');
     }
-    final table = {..._tables, _documentLinks.name: _documentLinks}[path.first];
+    final table = (remarks
+        ? _remarkTables
+        : {..._tables, _documentLinks.name: _documentLinks})[path.first];
     final ids = path.sublist(1, path.length - 1).cast<String>();
     final name = path.last as String;
     if (table == null ||
@@ -635,6 +657,8 @@ final class _Table {
 
 bool _text(Object? value) => value is String;
 bool _optionalText(Object? value) => value == null || value is String;
+bool _publicationStatus(Object? value) =>
+    const {'unknown', 'ongoing', 'completed'}.contains(value);
 bool _requiredText(Object? value) => value is String && value.trim().isNotEmpty;
 bool _integer(Object? value) => value is int;
 bool _optionalInteger(Object? value) => value == null || value is int;
@@ -734,6 +758,7 @@ final _tables = {
         'original_title': _optionalText,
         'author': _optionalText,
         'description': _optionalText,
+        'publication_status': _publicationStatus,
         'cover_uri': _cover,
         'created_at': _date,
       },
@@ -796,6 +821,27 @@ final _tables = {
       ['series_id'],
       {'data': _objectText},
       requiredFields: ['data'],
+    ),
+  ])
+    table.name: table,
+};
+
+bool _remarkText(Object? value) =>
+    value is String && value.length <= 10000 && !value.contains('\u0000');
+
+final _remarkTables = {
+  for (final table in const [
+    _Table(
+      'series_remarks',
+      ['series_id'],
+      {'body': _remarkText},
+      requiredFields: ['body'],
+    ),
+    _Table(
+      'publication_remarks',
+      ['publication_id'],
+      {'body': _remarkText},
+      requiredFields: ['body'],
     ),
   ])
     table.name: table,

@@ -100,6 +100,34 @@ void main() {
   });
 
   test(
+    'stat exposes decoded drive paths without download URLs or IDs',
+    () async {
+      var parent = '/drives/$drive/root:/%E6%BC%AB%E7%94%BB/Series%20A';
+      respond = (request) {
+        expect(request.uri.path, itemPath);
+        expect(
+          request.uri.queryParameters[r'$select']?.split(','),
+          contains('parentReference'),
+        );
+        sendJson(request.response, {
+          ...volume(download: 'https://download.invalid/file?token=private'),
+          'parentReference': {'id': 'folder', 'driveId': drive, 'path': parent},
+        });
+      };
+      final locator = OneDriveLocator.item(drive, 'volume');
+      final stat = await source.stat(locator);
+      expect(stat.name, '星之旅 02.cbz');
+      expect(stat.path, '/漫画/Series A/星之旅 02.cbz');
+      expect(stat.locator, locator);
+      parent = '/drive/root:';
+      expect((await source.stat(locator)).path, '/星之旅 02.cbz');
+      parent = 'https://download.invalid/file?token=private';
+      expect((await source.stat(locator)).path, isNull);
+      expect(requests, hasLength(3));
+    },
+  );
+
+  test(
     'browses all pages and opens a file using an unauthenticated range',
     () async {
       var requireTokenRefresh = true;

@@ -1,15 +1,19 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/library_table.dart';
 import 'package:comicnotes/features/offline/download_queue.dart';
 import 'package:comicnotes/features/offline/download_queue_store.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes/features/upload/baidu_import_upload.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
-import 'package:comicnotes_sources/comicnotes_sources.dart' show OfflineFiles;
+import 'package:comicnotes_sources/comicnotes_sources.dart'
+    show LocalStorageSource, OfflineFiles;
 import 'package:comicnotes_sources/testing/fake_remote_storage_source.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -17,6 +21,147 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  testWidgets(
+    'desktop series titles appear at the bottom of the cover on hover',
+    (tester) async {
+      final series = Series(id: const SeriesId('hover'), title: '悬停作品');
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: MemoryLibraryCatalog([
+            LibraryEntry(
+              series: series,
+              publication: const Publication(
+                id: PublicationId('hover-volume'),
+                seriesId: SeriesId('hover'),
+                title: '第 1 卷',
+                number: 1,
+              ),
+              document: Document(
+                id: const DocumentId('hover-document'),
+                format: DocumentFormat.cbz,
+                pageCount: 10,
+              ),
+            ),
+          ]),
+        ),
+      );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
+
+      final title = find.text(series.title);
+      final cover = find.byType(ComicCover);
+      final metadata = find.text('共 1 卷');
+      expect(title, findsNothing);
+      expect(metadata, findsOneWidget);
+      expect(find.text('系列未读'), findsOneWidget);
+      final coverRect = tester.getRect(cover);
+      expect(tester.getTopLeft(metadata).dy - coverRect.bottom, lessThan(16));
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: coverRect.center);
+      await tester.pumpAndSettle();
+      final titleRect = tester.getRect(title);
+      expect(titleRect.top, greaterThan(coverRect.center.dy));
+      expect(titleRect.bottom, lessThanOrEqualTo(coverRect.bottom));
+
+      await mouse.moveTo(tester.getCenter(metadata));
+      await tester.pumpAndSettle();
+      expect(title, findsNothing);
+      await mouse.removePointer();
+
+      final focus = Focus.of(tester.element(cover));
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(title, findsOneWidget);
+      focus.unfocus();
+      await tester.pumpAndSettle();
+      expect(title, findsNothing);
+
+      await tester.tap(cover);
+      await tester.pumpAndSettle();
+      expect(title, findsOneWidget);
+      expect(find.byType(CNPosterCard), findsNothing);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets('series separates the latest reread from overall progress', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final series = Series(id: const SeriesId('reread'), title: '重读的系列');
+    final catalog = MemoryLibraryCatalog([
+      for (final (volume, edition, page, completed, day) in [
+        (1, '台版', 99, true, 1),
+        (5, '台版', 49, false, 2),
+        (5, '日版', 9, true, 3),
+        (6, '台版', null, false, 4),
+      ])
+        LibraryEntry(
+          series: series,
+          publication: Publication(
+            id: PublicationId('volume-$volume'),
+            seriesId: series.id,
+            title: '第 $volume 卷',
+            type: PublicationType.volume,
+            number: volume,
+          ),
+          document: Document(
+            id: DocumentId('$volume-$edition'),
+            format: DocumentFormat.cbz,
+            pageCount: 100,
+          ),
+          edition: edition,
+          progress: page == null
+              ? null
+              : DocumentProgress(
+                  documentId: DocumentId('$volume-$edition'),
+                  pageIndex: page,
+                  completed: completed,
+                  updatedAt: DateTime.utc(2026, 11, day),
+                ),
+        ),
+    ]);
+    await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('书库选项'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('封面尺寸：小'));
+    await tester.pumpAndSettle();
+
+    final card = find.byType(CNPosterCard);
+    Finder inCard(Finder matching) =>
+        find.descendant(of: card, matching: matching);
+    expect(inCard(find.text('第 5 卷 · 日版')), findsOneWidget);
+    expect(inCard(find.text('10%')), findsOneWidget);
+    expect(inCard(find.text('系列 67% · 3 卷')), findsOneWidget);
+    expect(
+      tester
+          .renderObject<RenderParagraph>(inCard(find.text('10%')))
+          .didExceedMaxLines,
+      isFalse,
+    );
+    final progressBar = tester.widget<CNProgressBar>(
+      inCard(find.byType(CNProgressBar)),
+    );
+    expect(progressBar.value, closeTo(2 / 3, .001));
+    expect(progressBar.semanticLabel, '系列进度');
+
+    await tester.tap(find.byTooltip('书库选项'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('切换列表'));
+    await tester.pumpAndSettle();
+    expect(find.text('最近读到'), findsOneWidget);
+    expect(find.text('第 5 卷 · 10% · 日版'), findsOneWidget);
+    expect(find.text('系列进度'), findsOneWidget);
+    expect(find.text('67%'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('volume status and alignment are independent between editions', (
     tester,
   ) async {
@@ -121,12 +266,15 @@ void main() {
       isFalse,
     );
     expect(inVolume(jp, find.byType(LinearProgressIndicator)), findsNothing);
+    expect(
+      inVolume(const DocumentId('tw2'), find.text('第 2 / 163 页')),
+      findsOneWidget,
+    );
     for (final item in [
       find.byType(ComicCover),
       find.text('第 1 卷'),
       find.byTooltip('标为已读'),
-      find.text('尚未下载'),
-      find.text('加入队列'),
+      find.byTooltip('加入队列'),
     ]) {
       expect(
         tester.getTopLeft(inVolume(tw, item)).dy,
@@ -134,23 +282,118 @@ void main() {
       );
     }
     final cover = tester.getRect(inVolume(tw, find.byType(ComicCover)));
-    final download = tester.getRect(inVolume(tw, find.text('尚未下载')));
-    expect(cover.bottom - download.bottom, inInclusiveRange(-2, 12));
+    final download = tester.getRect(inVolume(tw, find.byTooltip('加入队列')));
+    final card = tester.getRect(find.byKey(const ValueKey(tw)));
+    expect(card.right - download.right, inInclusiveRange(4, 12));
+    expect(cover.bottom - download.bottom, inInclusiveRange(-12, 12));
+    expect(find.text('尚未下载'), findsNothing);
+    expect(find.text('加入队列'), findsNothing);
     expect(find.text('日版 · 未读'), findsOneWidget);
     expect(find.text('台版 · 在读 · 已读 0 / 2 卷'), findsOneWidget);
     await tester.tap(inVolume(tw, find.byTooltip('标为已读')));
     await tester.pumpAndSettle();
     expect(find.text('台版 · 在读 · 已读 1 / 2 卷'), findsOneWidget);
     expect(find.text('日版 · 未读'), findsOneWidget);
+    expect(progressLabel, findsOneWidget);
     expect(catalog.browseDocument(tw)!.progress!.pageIndex, 122);
     await tester.tap(inVolume(tw, find.byTooltip('标为未读')));
     await tester.pumpAndSettle();
     expect(catalog.browseDocument(tw)!.isRead, isFalse);
     expect(catalog.browseDocument(tw)!.progress!.pageIndex, 122);
+    expect(progressLabel, findsOneWidget);
     preferences.setSeriesReadingStatusSource(SeriesReadingStatusSource.bangumi);
     await tester.pumpAndSettle();
     expect(find.text('日版 · 未读'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('local-only volume offers upload after confirmation', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1100, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final db = sqlite3.openInMemory();
+    final catalog = SqliteLibraryCatalog(db);
+    addTearDown(catalog.close);
+    final series = Series(id: const SeriesId('local'), title: '本机漫画');
+    const local = DocumentId('local-only');
+    const cloud = DocumentId('cloud-copy');
+    for (final (id, volume) in [(local, 1), (cloud, 2)]) {
+      catalog.add(
+        LibraryEntry(
+          series: series,
+          publication: Publication(
+            id: PublicationId('volume-$volume'),
+            seriesId: series.id,
+            title: '第 $volume 卷',
+            number: volume,
+          ),
+          document: Document(
+            id: id,
+            format: DocumentFormat.cbz,
+            pageCount: 2,
+            fingerprint: 'a' * 64,
+          ),
+          replica: DocumentReplica(
+            id: DocumentReplicaId('copy-${id.value}'),
+            documentId: id,
+            sourceId: const SourceId('local'),
+            locator: SourceLocator('/fixture/${id.value}.cbz'),
+            kind: DocumentReplicaKind.managedLocal,
+          ),
+        ),
+      );
+    }
+    catalog.mergeRemoteReferences([
+      LibraryRemoteReference(
+        documentId: cloud.value,
+        provider: 'baidu',
+        accountId: '123',
+        fileId: '456',
+      ),
+    ]);
+    db.execute('INSERT INTO baidu_upload_target VALUES (1,?,?,?,1)', [
+      'disconnected-source',
+      BaiduImportUploadController.accountKey('123'),
+      '/漫画',
+    ]);
+    final upload = BaiduImportUploadController(
+      database: db,
+      catalog: catalog,
+      replicas: SqliteDocumentStore(db),
+      accounts: SqliteSourceAccountStore(db),
+      registry: SourceRegistry([const LocalStorageSource()]),
+      documentsDirectory: '/fixture',
+    );
+    addTearDown(upload.dispose);
+    await tester.pumpWidget(
+      ComicNotesApp(catalog: catalog, baiduImportUpload: upload),
+    );
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(series.title));
+    await tester.pumpAndSettle();
+    final icon = find.byTooltip('上传到百度网盘');
+    expect(icon, findsOneWidget);
+    expect(
+      find.ancestor(of: icon, matching: find.byKey(const ValueKey(local))),
+      findsOneWidget,
+    );
+    expect(find.byTooltip('尚未上传网盘'), findsNothing);
+    expect(upload.jobs, isEmpty);
+    await tester.tap(icon);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(upload.jobs, isEmpty);
+    await tester.tap(icon);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('加入上传队列'));
+    await tester.pumpAndSettle();
+    expect(upload.jobs.single.documentId, local);
+    expect(upload.jobs.single.state, BaiduImportUploadState.queued);
   });
 
   testWidgets(
@@ -206,7 +449,8 @@ void main() {
       expect(find.byType(CNPosterCard), findsNothing);
       expect(find.byType(ComicCover), findsNothing);
       expect(find.text('库内卷数'), findsOneWidget);
-      expect(find.text('进度'), findsOneWidget);
+      expect(find.text('最近读到'), findsOneWidget);
+      expect(find.text('系列进度'), findsOneWidget);
       Finder row(String name) => find.byKey(ValueKey<Object>(SeriesId(name)));
       expect(
         tester.getTopLeft(row('Beta')).dy,
@@ -291,7 +535,14 @@ void main() {
             document: Document(
               id: const DocumentId('a'),
               format: DocumentFormat.cbz,
-              pageCount: 2,
+              pageCount: 20,
+            ),
+            edition: '台版',
+            progress: DocumentProgress(
+              documentId: const DocumentId('a'),
+              pageIndex: 0,
+              updatedAt: DateTime.utc(2026),
+              completed: true,
             ),
           ),
         ]),
@@ -311,6 +562,12 @@ void main() {
 
     await tester.tap(find.text('全部').first);
     await tester.pumpAndSettle();
+    await tester.tap(find.text('单本'));
+    await tester.pumpAndSettle();
+    expect(find.text('台版 · 5%'), findsOneWidget);
+    expect(find.textContaining('CBZ'), findsNothing);
+    await tester.tap(find.text('系列'));
+    await tester.pumpAndSettle();
     await openMenu();
     expect(find.text('显示栏目…'), findsNothing);
     await tester.tap(find.text('切换列表'));
@@ -326,7 +583,7 @@ void main() {
     expect(find.text('共 12 卷'), findsOneWidget);
     await tester.tap(find.text('确定'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('自定义进度'));
+    await tester.tap(find.byTooltip('自定义系列进度'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, '阅读 {百分比}%');
     await tester.tap(find.text('确定'));
@@ -335,15 +592,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('卷数'), findsOneWidget);
     expect(find.text('共 1 卷'), findsOneWidget);
-    expect(find.text('阅读 0%'), findsOneWidget);
+    expect(find.text('阅读 100%'), findsOneWidget);
     expect(preferences.value.visibleSeriesColumns, isNull);
     expect(preferences.value.singleBookColumnStyles, isEmpty);
 
     await openColumns();
-    await tester.tap(find.widgetWithText(CheckboxListTile, '进度'));
+    await tester.tap(find.widgetWithText(CNCheckboxListTile, '系列进度'));
     await tester.tap(find.text('应用'));
     await tester.pumpAndSettle();
-    expect(find.text('进度'), findsNothing);
+    expect(find.text('系列进度'), findsNothing);
     expect(find.text('作者'), findsOneWidget);
     expect(
       find.descendant(
@@ -358,25 +615,29 @@ void main() {
     await tester.tap(find.text('单本'));
     await tester.pumpAndSettle();
     expect(find.text('进度'), findsOneWidget);
+    expect(find.text('5%'), findsOneWidget);
+    expect(find.text('格式'), findsNothing);
+    expect(find.text('CBZ'), findsNothing);
     await openColumns();
-    await tester.tap(find.widgetWithText(CheckboxListTile, '格式'));
+    await tester.tap(find.widgetWithText(CNCheckboxListTile, '格式'));
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(preferences.value.visibleSingleBookColumns, isNull);
     await openColumns();
-    await tester.tap(find.widgetWithText(CheckboxListTile, '格式'));
+    await tester.tap(find.widgetWithText(CNCheckboxListTile, '格式'));
     await tester.tap(find.text('应用'));
     await tester.pumpAndSettle();
-    expect(find.text('格式'), findsNothing);
+    expect(find.text('格式'), findsOneWidget);
+    expect(find.text('CBZ'), findsOneWidget);
     expect(preferences.value.visibleSingleBookColumns, isNotNull);
 
     await tester.tap(find.text('系列'));
     await tester.pumpAndSettle();
-    expect(find.text('进度'), findsNothing);
+    expect(find.text('系列进度'), findsNothing);
     await openColumns();
     await tester.tap(find.text('恢复自动'));
     await tester.pumpAndSettle();
-    expect(find.text('进度'), findsOneWidget);
+    expect(find.text('系列进度'), findsOneWidget);
     expect(find.text('共 1 卷'), findsOneWidget);
     expect(preferences.value.visibleSeriesColumns, isNull);
     expect(preferences.value.visibleSingleBookColumns, isNotNull);
@@ -391,7 +652,7 @@ void main() {
     await tester.pumpWidget(ComicNotesApp(catalog: MemoryLibraryCatalog()));
     await tester.tap(find.text('全部').first);
     await tester.pumpAndSettle();
-    expect(find.byTooltip('导入漫画').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('添加漫画').hitTestable(), findsOneWidget);
     expect(find.byTooltip('书库选项').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

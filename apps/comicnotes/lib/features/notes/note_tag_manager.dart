@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'note_editor.dart' show parseNoteTags;
 
@@ -27,8 +28,9 @@ class _NoteTagManagerState extends State<NoteTagManager> {
             .where((tag) => tag.toLowerCase().contains(query))
             .toList()
           ..sort();
-    return AlertDialog(
+    return CNDialog(
       title: const Text('标签管理'),
+      scrollable: false,
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(

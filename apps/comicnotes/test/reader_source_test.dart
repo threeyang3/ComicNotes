@@ -958,6 +958,9 @@ const _sourceChannel = MethodChannel('comicnotes/source-links');
 
 void _sourceInbox(WidgetTester tester, {Future<String>? pending}) {
   final messenger = tester.binding.defaultBinaryMessenger;
+  const fileAccess = MethodChannel('comicnotes/file-access');
+  messenger.setMockMethodCallHandler(fileAccess, (_) async => null);
+  addTearDown(() => messenger.setMockMethodCallHandler(fileAccess, null));
   messenger.setMockMethodCallHandler(
     _sourceChannel,
     (call) async => call.method == 'ready' ? await pending : null,

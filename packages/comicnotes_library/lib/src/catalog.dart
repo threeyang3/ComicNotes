@@ -1,5 +1,6 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'library_entry.dart';
+import 'library_remarks.dart';
 import 'remote_import.dart';
 
 abstract interface class LibraryCatalog {
@@ -16,6 +17,10 @@ abstract interface class LibraryCatalog {
   DocumentId allocateDocumentId();
   void add(LibraryEntry entry);
   void saveSeries(Series series);
+  void savePublicationCover(PublicationId id, Uri? coverUri);
+
+  /// Changes the library title shared by every edition of the publication.
+  void savePublicationTitle(PublicationId id, String title);
   void saveDocumentEdition(
     DocumentId id,
     String? edition, {
@@ -237,7 +242,7 @@ mixin ShelfBatchOperations implements LibraryCatalog {
 
 class MemoryLibraryCatalog
     with ShelfBatchOperations
-    implements LibraryCatalog, DocumentChapterCacheStore {
+    implements LibraryCatalog, DocumentChapterCacheStore, LibraryRemarksStore {
   MemoryLibraryCatalog([Iterable<LibraryEntry> seed = const []])
     : _entries = [...seed];
 
@@ -250,6 +255,32 @@ class MemoryLibraryCatalog
   final Map<DocumentId, List<DocumentPage>> _documentPages = {};
   final Map<DocumentId, DocumentChapterCacheEntry> _chapterCache = {};
   final Set<SeriesId> _wantToReadSeriesIds = {};
+  final Map<LibraryRemarkTarget, String> _remarks = {};
+
+  @override
+  String remarkFor(LibraryRemarkTarget target) => _remarks[target] ?? '';
+
+  @override
+  void saveRemark(
+    LibraryRemarkTarget target,
+    String text, {
+    String? expectedText,
+  }) {
+    final value = normalizeLibraryRemark(text);
+    if (!_entries.any(
+      (entry) => switch (target.kind) {
+        LibraryRemarkKind.series => entry.series.id.value == target.id,
+        LibraryRemarkKind.publication =>
+          entry.publication.id.value == target.id,
+      },
+    )) {
+      throw StateError('此作品已不在书库中。');
+    }
+    if (expectedText != null && expectedText != remarkFor(target)) {
+      throw StateError('备注已在其他位置更新，请重新打开后编辑。');
+    }
+    _remarks[target] = value;
+  }
 
   @override
   List<LibraryEntry> get entries => List.unmodifiable(_entries);
@@ -410,6 +441,16 @@ class MemoryLibraryCatalog
 
   @override
   void add(LibraryEntry entry) {
+    final publication = _entries
+        .where((current) => current.publication.id == entry.publication.id)
+        .firstOrNull
+        ?.publication;
+    if (publication != null && publication.title != entry.publication.title) {
+      entry = _withPublication(
+        entry,
+        _publicationWithTitle(entry.publication, publication.title),
+      );
+    }
     final readOverride = _entries
         .where((current) => current.document.id == entry.document.id)
         .firstOrNull
@@ -496,6 +537,88 @@ class MemoryLibraryCatalog
         );
     }
   }
+
+  @override
+  void savePublicationCover(PublicationId id, Uri? coverUri) {
+    for (var i = 0; i < _entries.length; i++) {
+      final entry = _entries[i];
+      final publication = entry.publication;
+      if (publication.id != id) continue;
+      _entries[i] = LibraryEntry(
+        series: entry.series,
+        publication: Publication(
+          id: publication.id,
+          seriesId: publication.seriesId,
+          title: publication.title,
+          type: publication.type,
+          number: publication.number,
+          sortOrder: publication.sortOrder,
+          releaseDate: publication.releaseDate,
+          coverUri: coverUri,
+        ),
+        document: entry.document,
+        documentPages: entry.documentPages,
+        replica: entry.replica,
+        progress: entry.progress,
+        readOverride: entry.readOverride,
+        edition: entry.edition,
+        editionIsManual: entry.editionIsManual,
+        originLocations: entry.originLocations,
+        isSyncedOnly: entry.isSyncedOnly,
+        baiduUpload: entry.baiduUpload,
+      );
+    }
+  }
+
+  @override
+  void savePublicationTitle(PublicationId id, String title) {
+    final value = title.trim();
+    if (value.isEmpty) throw ArgumentError('请输入卷名');
+    if (!_entries.any((entry) => entry.publication.id == id)) {
+      throw StateError('此卷已不在书库中');
+    }
+    for (var i = 0; i < _entries.length; i++) {
+      final entry = _entries[i];
+      if (entry.publication.id == id) {
+        _entries[i] = _withPublication(
+          entry,
+          _publicationWithTitle(entry.publication, value),
+        );
+      }
+    }
+  }
+
+  static Publication _publicationWithTitle(
+    Publication publication,
+    String title,
+  ) => Publication(
+    id: publication.id,
+    seriesId: publication.seriesId,
+    title: title,
+    type: publication.type,
+    number: publication.number,
+    sortOrder: publication.sortOrder,
+    releaseDate: publication.releaseDate,
+    coverUri: publication.coverUri,
+  );
+
+  static LibraryEntry _withPublication(
+    LibraryEntry entry,
+    Publication publication,
+  ) => LibraryEntry(
+    series: entry.series,
+    publication: publication,
+    document: entry.document,
+    documentPages: entry.documentPages,
+    replica: entry.replica,
+    progress: entry.progress,
+    readOverride: entry.readOverride,
+    edition: entry.edition,
+    editionIsManual: entry.editionIsManual,
+    originLocations: entry.originLocations,
+    isSyncedOnly: entry.isSyncedOnly,
+    baiduUpload: entry.baiduUpload,
+  );
 
   @override
   void movePublication(PublicationId publicationId, Series target) {

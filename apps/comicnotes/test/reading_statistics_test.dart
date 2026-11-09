@@ -1,0 +1,420 @@
+import 'dart:io';
+
+import 'package:comicnotes/features/reading_stats/reading_activity_scope.dart';
+import 'package:comicnotes/features/reading_stats/reading_statistics_page.dart';
+import 'package:comicnotes/features/reading_stats/reading_statistics_store.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+const _minute = 60000;
+const _target = ReadingActivityTarget(
+  documentId: 'volume-a',
+  publicationId: 'publication-a',
+  seriesId: 'series-a',
+  documentTitle: '第一卷',
+  seriesTitle: '系列甲',
+);
+const _other = ReadingActivityTarget(
+  documentId: 'volume-b',
+  publicationId: 'publication-b',
+  seriesId: 'series-b',
+  documentTitle: '第二卷',
+  seriesTitle: '系列乙',
+);
+
+ReadingTimeSession _session(
+  String id,
+  DateTime day,
+  int minutes, {
+  ReadingActivityTarget target = _target,
+}) => ReadingTimeSession(
+  id: id,
+  localDay: readingLocalDay(day),
+  target: target,
+  startedAt: day,
+  updatedAt: day.add(Duration(minutes: minutes)),
+  elapsedMilliseconds: minutes * _minute,
+);
+
+void main() {
+  for (final persistent in [false, true]) {
+    test(
+      'calendar summaries and cumulative checkpoints (${persistent ? 'SQLite' : 'memory'})',
+      () {
+        final db = persistent ? sqlite3.openInMemory() : null;
+        if (db != null) {
+          migrateComicNotesDatabase(db);
+          addTearDown(db.dispose);
+        }
+        final store = ReadingStatisticsStore(db);
+        addTearDown(store.dispose);
+        final now = DateTime(2026, 11, 9, 12);
+        store.save(_session('current', now, 1));
+        store.save(_session('current', now, 2));
+        store.save(_session('current', now, 2));
+        store.save(_session('current', now, 1));
+        store.save(_session('second-session', now, 3));
+        store.save(_session('sunday', DateTime(2026, 11, 8), 7));
+        store.save(
+          _session('october', DateTime(2026, 10, 31), 11, target: _other),
+        );
+        store.save(_session('previous-year', DateTime(2025, 12, 31), 13));
+        final summary = store.summary(now: now);
+        expect([
+          summary.today,
+          summary.week,
+          summary.month,
+          summary.year,
+          summary.total,
+        ], [5, 5, 12, 23, 36].map((value) => value * _minute));
+        final series = store.summary(now: now, seriesId: 'series-a');
+        expect([
+          series.today,
+          series.week,
+          series.month,
+          series.year,
+          series.total,
+        ], [5, 5, 12, 12, 25].map((value) => value * _minute));
+        expect(store.summary(now: now, seriesId: 'missing').total, 0);
+        final week = store.buckets(ReadingStatisticsPeriod.week, now);
+        expect(week, hasLength(7));
+        expect(week.first.key, '2026-11-09');
+        expect(week.first.milliseconds, 5 * _minute);
+        expect(week.last.milliseconds, 0);
+        final month = store.buckets(ReadingStatisticsPeriod.month, now);
+        expect(month, hasLength(30));
+        expect(month[7].milliseconds, 7 * _minute);
+        final year = store.buckets(ReadingStatisticsPeriod.year, now);
+        expect(year, hasLength(12));
+        expect(year[9].milliseconds, 11 * _minute);
+        expect(year[10].milliseconds, 12 * _minute);
+        final all = store.buckets(ReadingStatisticsPeriod.all, now);
+        expect(all.map((item) => item.key), ['2025', '2026']);
+        expect(all.map((item) => item.milliseconds), [
+          13 * _minute,
+          23 * _minute,
+        ]);
+        expect(store.seriesTotals().map((item) => item.seriesId), [
+          'series-a',
+          'series-b',
+        ]);
+        expect(
+          store
+              .seriesTotals(
+                from: DateTime(2026, 11),
+                before: DateTime(2026, 12),
+              )
+              .single
+              .milliseconds,
+          12 * _minute,
+        );
+        expect(store.totalMilliseconds(seriesId: 'series-a'), 25 * _minute);
+      },
+    );
+  }
+
+  test('time history survives restart without a remaining library file', () {
+    final temporary = Directory.systemTemp.createTempSync(
+      'reading-statistics-',
+    );
+    addTearDown(() => temporary.deleteSync(recursive: true));
+    final file = '${temporary.path}/history.sqlite';
+    final db = sqlite3.open(file);
+    migrateComicNotesDatabase(db);
+    final store = ReadingStatisticsStore(db);
+    store.save(_session('stable-session', DateTime(2026, 11, 9), 4));
+    expect(
+      db.select('SELECT COUNT(*) AS count FROM documents').single['count'],
+      0,
+    );
+    store.dispose();
+    db.dispose();
+    final reopened = sqlite3.open(file);
+    addTearDown(reopened.dispose);
+    migrateComicNotesDatabase(reopened);
+    final restored = ReadingStatisticsStore(reopened);
+    addTearDown(restored.dispose);
+    expect(restored.totalMilliseconds(), 4 * _minute);
+    expect(restored.seriesTotals().single.title, '系列甲');
+    expect(reopened.select('PRAGMA foreign_key_check'), isEmpty);
+  });
+
+  test('only an actual frame and an enabled reading surface start timing', () {
+    final clock = _Clock(DateTime(2026, 11, 9, 12));
+    final store = ReadingStatisticsStore();
+    addTearDown(store.dispose);
+    final tracker = _tracker(store, clock)..setReadingEnabled(false);
+    addTearDown(tracker.dispose);
+    clock.advance(const Duration(seconds: 20));
+    tracker.checkpoint();
+    tracker.markFrameReady();
+    clock.advance(const Duration(seconds: 20));
+    tracker.checkpoint();
+    expect(store.totalMilliseconds(), 0);
+    tracker.setReadingEnabled(true);
+    clock.advance(const Duration(seconds: 20));
+    tracker.checkpoint();
+    expect(store.totalMilliseconds(), 20000);
+    for (final pause in <void Function(bool)>[
+      (value) => tracker.setForeground(!value),
+      (value) => tracker.setRouteVisible(!value),
+      tracker.setReaderPaused,
+      tracker.setLoading,
+    ]) {
+      pause(true);
+      clock.advance(const Duration(seconds: 30));
+      tracker.interaction();
+      tracker.checkpoint();
+      expect(store.totalMilliseconds(), 20000);
+      pause(false);
+    }
+    clock.advance(const Duration(seconds: 10));
+    tracker.dispose();
+    expect(store.totalMilliseconds(), 30000);
+    tracker.dispose();
+    expect(store.totalMilliseconds(), 30000);
+  });
+
+  test(
+    'idle time stops at five minutes and deliberate activity resumes it',
+    () {
+      final clock = _Clock(DateTime(2026, 11, 9, 12));
+      final store = ReadingStatisticsStore();
+      addTearDown(store.dispose);
+      final tracker = _tracker(store, clock)..markFrameReady();
+      addTearDown(tracker.dispose);
+      for (var i = 0; i < 12; i++) {
+        clock.advance(const Duration(seconds: 30));
+        tracker.checkpoint();
+      }
+      expect(store.totalMilliseconds(), 5 * _minute);
+      expect(tracker.isCounting, isFalse);
+      tracker.interaction();
+      clock.advance(const Duration(seconds: 15));
+      tracker.checkpoint();
+      expect(store.totalMilliseconds(), 5 * _minute + 15000);
+    },
+  );
+
+  test(
+    'midnight splits the session into local days and Monday starts a new week',
+    () {
+      final clock = _Clock(DateTime(2026, 11, 8, 23, 59, 45));
+      final store = ReadingStatisticsStore();
+      addTearDown(store.dispose);
+      final tracker = _tracker(store, clock)..markFrameReady();
+      addTearDown(tracker.dispose);
+      clock.advance(const Duration(seconds: 30));
+      tracker.checkpoint();
+      final today = store.summary(now: clock.wall);
+      expect(today.today, 15000);
+      expect(today.week, 15000);
+      expect(today.month, 30000);
+      final previous = store.summary(now: DateTime(2026, 11, 8));
+      expect(previous.today, 15000);
+      expect(previous.week, 15000);
+    },
+  );
+
+  test(
+    'clock changes and an unobserved sleep never become extra reading time',
+    () {
+      final clock = _Clock(DateTime(2026, 11, 9, 12));
+      final store = ReadingStatisticsStore();
+      addTearDown(store.dispose);
+      final tracker = _tracker(store, clock)..markFrameReady();
+      addTearDown(tracker.dispose);
+      clock.advance(const Duration(seconds: 30));
+      tracker.checkpoint();
+      clock.wall = clock.wall.subtract(const Duration(hours: 1));
+      clock.advance(const Duration(seconds: 30));
+      tracker.checkpoint();
+      expect(store.totalMilliseconds(), _minute);
+      clock.wall = clock.wall.add(const Duration(days: 1));
+      tracker.checkpoint();
+      expect(store.totalMilliseconds(), _minute);
+      tracker.interaction();
+      clock.advance(const Duration(hours: 2));
+      tracker.checkpoint();
+      expect(store.totalMilliseconds(), _minute);
+      expect(tracker.isCounting, isFalse);
+      tracker.interaction();
+      clock.advance(const Duration(seconds: 20));
+      tracker.dispose();
+      expect(store.totalMilliseconds(), _minute + 20000);
+    },
+  );
+
+  test(
+    'a failed checkpoint retries the cumulative value without double counting',
+    () {
+      final clock = _Clock(DateTime(2026, 11, 9, 12));
+      final store = _FailOnceStore();
+      addTearDown(store.dispose);
+      final tracker = _tracker(store, clock)..markFrameReady();
+      addTearDown(tracker.dispose);
+      clock.advance(const Duration(seconds: 30));
+      tracker.checkpoint();
+      expect(tracker.lastWriteError, isNotNull);
+      expect(store.totalMilliseconds(), 0);
+      clock.advance(const Duration(seconds: 30));
+      tracker.checkpoint();
+      tracker.checkpoint();
+      expect(tracker.lastWriteError, isNull);
+      expect(store.totalMilliseconds(), _minute);
+    },
+  );
+
+  testWidgets(
+    'scope pauses for popup routes and app focus without per-tick rebuilds',
+    (tester) async {
+      final clock = _Clock(DateTime(2026, 11, 9, 12));
+      final store = ReadingStatisticsStore();
+      addTearDown(store.dispose);
+      late ReadingActivityTracker tracker;
+      var builds = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReadingActivityScope(
+            store: store,
+            target: _target,
+            trackerFactory: (changed) =>
+                tracker = _tracker(store, clock, changed: changed),
+            builder: (context, _) {
+              builds++;
+              return Scaffold(
+                body: TextButton(
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    builder: (context) => AlertDialog(
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text('关闭'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  child: const Text('菜单'),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      tracker.markFrameReady();
+      final initialBuilds = builds;
+      for (var i = 0; i < 3; i++) {
+        clock.advance(const Duration(seconds: 30));
+        await tester.pump(const Duration(seconds: 30));
+      }
+      expect(builds, initialBuilds);
+      expect(store.totalMilliseconds(), 90000);
+      await tester.tap(find.text('菜单'));
+      await tester.pumpAndSettle();
+      clock.advance(const Duration(minutes: 1));
+      await tester.pump(const Duration(minutes: 1));
+      expect(store.totalMilliseconds(), 90000);
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+      clock.advance(const Duration(seconds: 30));
+      await tester.pump(const Duration(seconds: 30));
+      expect(store.totalMilliseconds(), 120000);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      clock.advance(const Duration(minutes: 1));
+      await tester.pump(const Duration(minutes: 1));
+      expect(store.totalMilliseconds(), 120000);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      clock.advance(const Duration(seconds: 10));
+      await tester.pumpWidget(const SizedBox());
+      expect(store.totalMilliseconds(), 130000);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'statistics page provides calendar navigation and series drill-down in a narrow view',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final now = DateTime(2026, 11, 9);
+      final store = ReadingStatisticsStore()
+        ..save(_session('current', now, 20))
+        ..save(
+          _session('previous', DateTime(2026, 10, 31), 35, target: _other),
+        );
+      addTearDown(store.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReadingStatisticsPage(store: store, now: now),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final label in ['今日', '本周', '本月', '本年', '累计']) {
+        expect(find.text(label), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('每周'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('每月').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('上一月'));
+      await tester.pumpAndSettle();
+      expect(find.text('2026 年 10 月'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('系列乙'),
+        180,
+        scrollable: find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down,
+        ),
+      );
+      await tester.tap(find.text('系列乙'));
+      await tester.pumpAndSettle();
+      expect(find.text('系列乙 · 阅读统计'), findsOneWidget);
+      expect(find.text('35 分钟'), findsWidgets);
+      expect(find.text('系列甲'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+}
+
+ReadingActivityTracker _tracker(
+  ReadingStatisticsStore store,
+  _Clock clock, {
+  VoidCallback? changed,
+}) => ReadingActivityTracker(
+  store: store,
+  target: _target,
+  wallClock: () => clock.wall,
+  monotonicClock: () => clock.elapsed,
+  onStateChanged: changed,
+);
+
+class _Clock {
+  _Clock(this.wall);
+  DateTime wall;
+  Duration elapsed = Duration.zero;
+  void advance(Duration duration) {
+    wall = wall.add(duration);
+    elapsed += duration;
+  }
+}
+
+class _FailOnceStore extends ReadingStatisticsStore {
+  var fail = true;
+  @override
+  void save(ReadingTimeSession session) {
+    if (fail) {
+      fail = false;
+      throw const FileSystemException('Synthetic write failure');
+    }
+    super.save(session);
+  }
+}

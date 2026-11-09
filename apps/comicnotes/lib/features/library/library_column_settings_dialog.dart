@@ -14,9 +14,15 @@ showLibraryColumnSettings(
   final columns = singleBooks
       ? LibraryListColumn.singleBook
       : LibraryListColumn.series;
+  String columnLabel(LibraryListColumn column) =>
+      singleBooks ? column.label : column.seriesLabel;
   final titleLabel = singleBooks ? '书名' : '作品';
   final selected =
-      initialColumns?.toSet() ?? columns.map((c) => c.name).toSet();
+      initialColumns?.toSet() ??
+      {
+        for (final column in columns)
+          if (column.showAutomatically) column.name,
+      };
   final styles = Map<String, LibraryColumnStyle>.of(initialStyles);
   var automatic = initialColumns == null;
   return showDialog<
@@ -63,7 +69,7 @@ showLibraryColumnSettings(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SwitchListTile(
+                CNSwitchListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   title: const Text('按窗口宽度自动调整'),
@@ -84,16 +90,16 @@ showLibraryColumnSettings(
                   Row(
                     children: [
                       Expanded(
-                        child: CheckboxListTile(
+                        child: CNCheckboxListTile(
                           dense: true,
                           controlAffinity: ListTileControlAffinity.leading,
                           contentPadding: EdgeInsets.zero,
                           title: Text(
-                            styles[column.name]?.title ?? column.label,
+                            styles[column.name]?.title ?? columnLabel(column),
                           ),
                           subtitle: styles[column.name]?.title == null
                               ? null
-                              : Text(column.label),
+                              : Text(columnLabel(column)),
                           value: selected.contains(column.name),
                           onChanged: (checked) => refresh(() {
                             automatic = false;
@@ -105,7 +111,7 @@ showLibraryColumnSettings(
                           }),
                         ),
                       ),
-                      styleButton(column, column.label),
+                      styleButton(column, columnLabel(column)),
                     ],
                   ),
               ],

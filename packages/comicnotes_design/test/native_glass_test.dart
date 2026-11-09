@@ -6,6 +6,130 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   testWidgets(
+    'tracked native menu keeps its identity through rebuild and always releases activity',
+    (tester) async {
+      CNNativeGlass.available = true;
+      addTearDown(() => CNNativeGlass.available = false);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (_) async => null,
+      );
+      const channel = MethodChannel('comicnotes/native-glass/991');
+      final updates = <Map>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'update') updates.add(call.arguments as Map);
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform_views,
+          null,
+        );
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        );
+      });
+      late StateSetter refresh;
+      var revision = 0, cancelled = 0;
+      var throwOnCancel = false;
+      String? selected;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                refresh = setState;
+                final current = revision;
+                return CNGlass(
+                  child: CNPopupMenuButton<String>(
+                    tooltip: '书架',
+                    onSelected: (value) => selected = '$current:$value',
+                    onCanceled: () {
+                      cancelled++;
+                      if (throwOnCancel) throw StateError('cancel handler');
+                    },
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: 'shelf-$current',
+                        child: Row(
+                          children: [Flexible(child: Text('书架 $current'))],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      final view = tester.widget<AppKitView>(find.byType(AppKitView));
+      expect(
+        ((view.creationParams! as Map)['items'] as List)
+            .single['options'][0]['label'],
+        '书架 0',
+      );
+      view.onPlatformViewCreated!(991);
+      Future<void> send(String method, Map<String, Object?> args) async {
+        Object? error;
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          channel.name,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall(method, args),
+          ),
+          (reply) {
+            if (reply != null) {
+              try {
+                const StandardMethodCodec().decodeEnvelope(reply);
+              } catch (value) {
+                error = value;
+              }
+            }
+          },
+        );
+        if (error != null) throw error!;
+      }
+
+      await send('menuOpened', {'id': '0'});
+      expect(CNModalActivity.active.value, isTrue);
+      refresh(() => revision = 1);
+      await tester.pump();
+      expect(updates, isEmpty);
+      await send('action', {'id': '0:0'});
+      expect(selected, '0:shelf-0');
+      await send('menuClosed', {'id': '0', 'selected': true});
+      expect(CNModalActivity.active.value, isFalse);
+      expect(cancelled, 0);
+      expect(updates, hasLength(1));
+      expect(
+        ((updates.single['items'] as List).single['options'] as List)
+            .single['label'],
+        '书架 1',
+      );
+
+      await send('menuOpened', {'id': '0'});
+      refresh(() => revision = 2);
+      await tester.pump();
+      throwOnCancel = true;
+      await expectLater(
+        send('menuClosed', {'id': '0', 'selected': false}),
+        throwsA(isA<PlatformException>()),
+      );
+      expect(CNModalActivity.active.value, isFalse);
+      expect(cancelled, 1);
+      expect(updates, hasLength(2));
+      await send('menuOpened', {'id': '0'});
+      expect(CNModalActivity.active.value, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(CNModalActivity.active.value, isFalse);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
     'plain native volume control uses SF Symbols and dispatches menu actions',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -136,6 +260,31 @@ void main() {
                   onPressed: () {},
                   icon: const Icon(CupertinoIcons.eye),
                 ),
+                IconButton(
+                  tooltip: '开启多选',
+                  onPressed: () {},
+                  icon: const Icon(Icons.checklist_rounded),
+                ),
+                IconButton(
+                  tooltip: '退出多选',
+                  onPressed: () {},
+                  isSelected: true,
+                  icon: const Icon(Icons.checklist_rounded),
+                  selectedIcon: const Icon(CupertinoIcons.xmark),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: '筛选阅读状态',
+                  itemBuilder: (_) => const [],
+                  child: const Padding(
+                    padding: EdgeInsets.all(8),
+                    child: Row(
+                      children: [
+                        Icon(CupertinoIcons.line_horizontal_3_decrease),
+                        Text('全部'),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -154,8 +303,12 @@ void main() {
         'photo.on.rectangle',
         'doc.text',
         'eye',
+        'checklist',
+        'xmark',
+        'line.3.horizontal.decrease',
       ],
     );
+    expect(items[6]['selected'], isTrue);
     final options = items.first['options'] as List;
     expect(options[0]['label'], '书名');
     expect(options[0]['checked'], true);

@@ -117,9 +117,7 @@ class _FolderPicker {
     if (browser.error case final error?) return error;
     if (browser.path.isEmpty) {
       if (hasItems) return null;
-      return browser.restoring
-          ? '正在恢复网盘账号…'
-          : '请在「数据与账号 → 账号连接」中连接$provider账号。';
+      return browser.restoring ? '正在恢复网盘账号…' : '请在「设置 → 账号」中连接$provider账号。';
     }
     if (browser.state == DirectoryState.loading) return '正在读取文件夹…';
     return hasItems ? null : '此处没有子文件夹。';

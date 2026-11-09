@@ -10,15 +10,18 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import '../settings/local_storage_service.dart';
+import 'document_capabilities.dart';
 
 /// Remote PDFs use native random access; legacy full hashes retain validation.
 class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
   const LocalDocumentFactory({
     this.pdfCacheDirectory,
     this.remoteCacheActivity,
+    this.capabilities = DocumentCapabilities.all,
   });
   final String? pdfCacheDirectory;
   final DiskCacheActivity? remoteCacheActivity;
+  final DocumentCapabilities capabilities;
 
   @override
   Future<ComicDocument> open({
@@ -26,6 +29,15 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
     required RandomAccessDataSource source,
     required List<DocumentPage> pageMap,
   }) async {
+    try {
+      capabilities.requireSupported(document.format);
+    } on DocumentCapabilityException {
+      // Factory ownership includes rejecting a format before parsing it.
+      try {
+        await source.close();
+      } catch (_) {}
+      rethrow;
+    }
     if (document.format != DocumentFormat.pdf &&
         document.format != DocumentFormat.epub &&
         document.format != DocumentFormat.mobi) {
@@ -266,6 +278,7 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
     String directory,
     DocumentId id, {
     void Function(String)? onChapterVersion,
+    Future<void> Function(String, String)? copyFile,
   }) async {
     final format = formatForPath(selectedPath);
     if (format == DocumentFormat.cbz) {
@@ -273,6 +286,7 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
         selectedPath,
         directory,
         id: id,
+        copyFile: copyFile,
       );
       return _importSidecar(imported, selectedPath, format, onChapterVersion);
     }
@@ -281,7 +295,11 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
     final owned = await Directory(directory).createTemp('${format.name}-');
     final target = p.join(owned.path, 'original.${format.name}');
     try {
-      await File(selectedPath).copy(target);
+      if (copyFile == null) {
+        await File(selectedPath).copy(target);
+      } else {
+        await copyFile(selectedPath, target);
+      }
       final source = await LocalFileDataSource.open(target);
       final ComicDocument document = format == DocumentFormat.pdf
           ? await PdfComicDocument.open(source, id: id)

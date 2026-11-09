@@ -32,6 +32,7 @@ class DownloadQueue extends ChangeNotifier {
     required this.inspect,
     this.accountActivity,
     this.accountsRestoring,
+    this.sourceNeedsReauthorization,
   }) {
     readingActivity.addListener(_activityChanged);
     accountActivity?.addListener(_activityChanged);
@@ -47,6 +48,7 @@ class DownloadQueue extends ChangeNotifier {
   inspect;
   final Listenable? accountActivity;
   final bool Function()? accountsRestoring;
+  final bool Function(SourceId)? sourceNeedsReauthorization;
   late final StreamSubscription<void> _sourceChanges, _offlineChanges;
   final _items = <DocumentId, DownloadQueueItem>{};
   _DownloadAttempt? _attempt;
@@ -116,6 +118,12 @@ class DownloadQueue extends ChangeNotifier {
   String _sourceProblem(DocumentId id, DocumentReplicaId? requested) =>
       requested == null && offline.remoteCandidates(id).length > 1
       ? 'chooseSource'
+      : 'sourceUnavailable';
+
+  String _unavailableSourceReason(SourceId id) =>
+      !offline.registry.contains(id) &&
+          sourceNeedsReauthorization?.call(id) == true
+      ? 'authRequired'
       : 'sourceUnavailable';
 
   void _storageFailed() {
@@ -494,8 +502,9 @@ class DownloadQueue extends ChangeNotifier {
         continue;
       }
       if (!offline.registry.contains(source.sourceId)) {
-        final restoring = accountsRestoring?.call() == true;
-        final reason = restoring ? 'sourceRestoring' : 'sourceUnavailable';
+        final reason = accountsRestoring?.call() == true
+            ? 'sourceRestoring'
+            : _unavailableSourceReason(source.sourceId);
         if (item.reason != reason) {
           _persist([item.change(DownloadQueueState.waiting, reason: reason)]);
         }
@@ -586,7 +595,7 @@ class DownloadQueue extends ChangeNotifier {
     } else if (attempt.sourceRevoked ||
         phase == OfflinePhase.cancelled ||
         error == 'cancelled') {
-      reason = 'sourceUnavailable';
+      reason = _unavailableSourceReason(attempt.binding.source.id);
     } else if (error == 'alreadyLocal' && _hasLocal(item.documentId)) {
       state = DownloadQueueState.completed;
       reason = 'alreadyLocal';

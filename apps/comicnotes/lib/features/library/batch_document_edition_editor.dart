@@ -119,7 +119,7 @@ class _BatchEditionPickerState extends State<_BatchEditionPicker> {
                   final title = volumeDisplayName(entry);
                   final original =
                       entry.document.title ?? entry.publication.title;
-                  return CheckboxListTile(
+                  return CNCheckboxListTile(
                     key: ValueKey('edition-pick-${id.value}'),
                     controlAffinity: ListTileControlAffinity.leading,
                     contentPadding: EdgeInsets.zero,

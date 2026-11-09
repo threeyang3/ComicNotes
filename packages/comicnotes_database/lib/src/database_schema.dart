@@ -1,6 +1,6 @@
 import 'package:sqlite3/sqlite3.dart';
 
-const comicNotesSchemaVersion = 27;
+const comicNotesSchemaVersion = 30;
 
 void migrateComicNotesDatabase(Database database) {
   final current =
@@ -391,6 +391,81 @@ void migrateComicNotesDatabase(Database database) {
               WHERE quark_login_key IS NOT NULL AND quark_pin_verifier IS NULL
           ''');
           version = 27;
+        case 27:
+          final seriesColumns = database.select('PRAGMA table_info(series)');
+          if (!seriesColumns.any(
+            (row) => row['name'] == 'publication_status',
+          )) {
+            database.execute('''
+            ALTER TABLE series ADD COLUMN publication_status TEXT NOT NULL
+              DEFAULT 'unknown'
+              CHECK(publication_status IN ('unknown','ongoing','completed'))
+          ''');
+            // Adopt known metadata from existing libraries; missing evidence
+            // remains unknown rather than treating every imported book as ended.
+            database.execute('''
+            UPDATE series SET publication_status=COALESCE((
+              SELECT json_extract(data,'\$.publicationStatus')
+              FROM series_metadata WHERE series_id=series.id
+                AND json_valid(data)
+                AND json_extract(data,'\$.publicationStatus') IN ('ongoing','completed')
+            ), 'unknown')
+          ''');
+          }
+          version = 28;
+        case 28:
+          // Personal reading history survives removal of its source file. The
+          // IDs are retained for explicit interoperability, never title joins.
+          database.execute('''
+            CREATE TABLE IF NOT EXISTS reading_time_sessions (
+              session_id TEXT NOT NULL, local_day TEXT NOT NULL,
+              document_id TEXT NOT NULL, publication_id TEXT NOT NULL,
+              series_id TEXT NOT NULL, document_title TEXT NOT NULL,
+              series_title TEXT NOT NULL, started_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              elapsed_milliseconds INTEGER NOT NULL CHECK(elapsed_milliseconds >= 0),
+              PRIMARY KEY(session_id,local_day)
+            );
+            CREATE INDEX IF NOT EXISTS reading_time_day ON reading_time_sessions(local_day);
+            CREATE INDEX IF NOT EXISTS reading_time_series_day ON reading_time_sessions(series_id,local_day);
+            CREATE TABLE IF NOT EXISTS personal_reviews (
+              target_type TEXT NOT NULL, target_id TEXT NOT NULL,
+              revision INTEGER NOT NULL, data TEXT NOT NULL,
+              updated_at TEXT NOT NULL, deleted_at TEXT,
+              PRIMARY KEY(target_type,target_id)
+            );
+            CREATE TABLE IF NOT EXISTS personal_review_links (
+              target_type TEXT NOT NULL, target_id TEXT NOT NULL,
+              provider TEXT NOT NULL, account_scope TEXT NOT NULL,
+              external_type TEXT NOT NULL, external_id TEXT NOT NULL,
+              created_at TEXT NOT NULL,
+              PRIMARY KEY(target_type,target_id,provider,account_scope),
+              UNIQUE(provider,account_scope,external_type,external_id)
+            );
+            CREATE TABLE IF NOT EXISTS personal_review_sources (
+              provider TEXT NOT NULL, account_scope TEXT NOT NULL,
+              external_type TEXT NOT NULL, external_id TEXT NOT NULL,
+              data TEXT NOT NULL, observed_at TEXT NOT NULL,
+              PRIMARY KEY(provider,account_scope,external_type,external_id)
+            );
+          ''');
+          version = 29;
+        case 29:
+          database.execute('''
+            CREATE TABLE IF NOT EXISTS series_remarks (
+              series_id TEXT PRIMARY KEY NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+              body TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS publication_remarks (
+              publication_id TEXT PRIMARY KEY NOT NULL REFERENCES publications(id) ON DELETE CASCADE,
+              body TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS library_remarks_sync (
+              singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+              materialized TEXT NOT NULL, revisions TEXT NOT NULL
+            );
+          ''');
+          version = 30;
         default:
           throw StateError('No migration registered for schema $version');
       }

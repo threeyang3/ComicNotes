@@ -10,14 +10,44 @@ enum ComicNotesKeychain {
   static var usesQuarkExperimentBundle: Bool {
     Bundle.main.bundleIdentifier == "com.example.comicnotes.quark-experiment"
   }
+  static var usesCloudAuthPreviewBundle: Bool {
+    Bundle.main.bundleIdentifier == "com.example.comicnotes.cloud-auth-preview"
+  }
+  private static let cloudAuthScopeInput = ProcessInfo.processInfo.environment["MANJIAN_CLOUD_AUTH_KEYCHAIN_SCOPE"]
+  private static let cloudAuthRunScope = cloudAuthScopeInput.flatMap { UUID(uuidString: $0) }
+  static var cloudAuthPreviewStorage: [String: String]? {
+    guard usesCloudAuthPreviewBundle else { return nil }
+    let workspace = ProcessInfo.processInfo.environment["MANJIAN_CLOUD_AUTH_WORKSPACE"]
+    if workspace != nil || cloudAuthScopeInput != nil {
+      guard cloudAuthRunScope != nil, let workspace else { return nil }
+      return ["acceptanceWorkspace": workspace]
+    }
+    guard let support = FileManager.default.urls(for: .applicationSupportDirectory,
+      in: .userDomainMask).first else { return nil }
+    return ["applicationSupport": support.path]
+  }
 
   private static let quarkRunScope = ProcessInfo.processInfo.environment["MANJIAN_QUARK_KEYCHAIN_SCOPE"]
     .flatMap { UUID(uuidString: $0) }
 
   static var service: String {
+    if usesCloudAuthPreviewBundle {
+      let previewService = "com.example.comicnotes.cloud-auth-preview.credentials.v1"
+      return cloudAuthRunScope.map { "\(previewService).\($0.uuidString)" } ?? previewService
+    }
     guard usesQuarkExperimentBundle else { return "com.example.comicnotes.credentials.v1" }
     let experimentService = "com.example.comicnotes.quark-experiment.credentials.v1"
     return quarkRunScope.map { "\(experimentService).\($0.uuidString)" } ?? experimentService
+  }
+
+  static func clearCloudAuthPreviewRun() -> OSStatus {
+    guard usesCloudAuthPreviewBundle, cloudAuthRunScope != nil else { return errSecParam }
+    return queue.sync {
+      var scope = query("")
+      scope.removeValue(forKey: kSecAttrAccount as String)
+      let status = SecItemDelete(scope as CFDictionary)
+      return status == errSecItemNotFound ? errSecSuccess : status
+    }
   }
 
   #if DEBUG
@@ -59,7 +89,7 @@ enum ComicNotesKeychain {
   }
   #if !MANJIAN_CREDENTIAL_HELPER
   private static func helper(_ method: String, key: String, value: String? = nil, interactive: Bool = false) -> (OSStatus, String?)? {
-    guard !usesQuarkExperimentBundle else { return nil }
+    guard !usesQuarkExperimentBundle && !usesCloudAuthPreviewBundle else { return nil }
     let url = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/ManjianCredentials")
     guard FileManager.default.isExecutableFile(atPath: url.path) else { return nil }
     let process = Process()

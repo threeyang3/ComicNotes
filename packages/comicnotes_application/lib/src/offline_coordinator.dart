@@ -23,6 +23,24 @@ class _DigestSink implements Sink<Digest> {
   void close() {}
 }
 
+class OfflineRecoveryProgress {
+  const OfflineRecoveryProgress({
+    required this.completed,
+    required this.total,
+    this.verifiedBytes = 0,
+    this.fileBytes = 0,
+  });
+
+  final int completed;
+  final int total;
+  final int verifiedBytes;
+  final int fileBytes;
+
+  double get fraction => total == 0
+      ? 1
+      : (completed + (fileBytes == 0 ? 0 : verifiedBytes / fileBytes)) / total;
+}
+
 class OfflineCoordinator {
   OfflineCoordinator({
     required this.store,
@@ -35,6 +53,7 @@ class OfflineCoordinator {
     this.blockSize = 1024 * 1024,
     this.inspector = const DefaultDocumentFactory(),
     this.catalog,
+    this.validateFormat,
   }) {
     if (blockSize <= 0) throw ArgumentError.value(blockSize);
   }
@@ -48,14 +67,17 @@ class OfflineCoordinator {
   final int blockSize;
   final DocumentInspector inspector;
   final LibraryCatalog? catalog;
+  final void Function(DocumentFormat)? validateFormat;
   final _changes = StreamController<void>.broadcast(sync: true);
   Stream<void> get changes => _changes.stream;
   Future<OfflineOperation>? _running;
   DocumentId? _active;
   CancellationController? _cancellation;
+  double? _transferBytesPerSecond;
   bool _recovering = false;
   final Set<DocumentId> _deleting = {};
   DocumentId? get active => _active;
+  double? get transferBytesPerSecond => _transferBytesPerSecond;
   OfflineStatus? status(DocumentId id) => store.summary(id);
   List<DocumentReplica> remoteCandidates(DocumentId id) => replicas
       .replicasForDocument(id)
@@ -121,6 +143,7 @@ class OfflineCoordinator {
         }.contains(document.format)) {
       throw const OfflineException('needsInspection');
     }
+    validateFormat?.call(document.format);
     if (replicas
         .replicasForDocument(id)
         .any(
@@ -169,12 +192,18 @@ class OfflineCoordinator {
     OfflineOperation? operation;
     RandomAccessDataSource? raw;
     OfflineWriter? writer;
+    Timer? transferSampler;
     var committed = false;
     Document? prepared;
     void update(OfflineOperation next) {
       store.save(next);
       operation = next;
       _notify();
+    }
+
+    void stopTransferSampling() {
+      transferSampler?.cancel();
+      _transferBytesPerSecond = null;
     }
 
     try {
@@ -231,6 +260,27 @@ class OfflineCoordinator {
       check();
       final digestResult = _DigestSink();
       final hash = sha256.startChunkedConversion(digestResult);
+      final checkpointClock = Stopwatch()..start();
+      var checkpointWritten = 0;
+      final transferClock = Stopwatch()..start();
+      var sampledWritten = 0;
+      var sampledMicros = 0;
+      transferSampler = Timer.periodic(const Duration(seconds: 1), (_) {
+        final written = operation!.written;
+        final micros = transferClock.elapsedMicroseconds;
+        if (micros <= sampledMicros) return;
+        final intervalRate =
+            (written - sampledWritten) *
+            Duration.microsecondsPerSecond /
+            (micros - sampledMicros);
+        sampledWritten = written;
+        sampledMicros = micros;
+        final previous = _transferBytesPerSecond;
+        _transferBytesPerSecond = previous == null
+            ? intervalRate
+            : (previous + intervalRate) / 2;
+        _notify();
+      });
       await for (final chunk in chunks) {
         check();
         if (chunk.isEmpty) continue;
@@ -242,7 +292,17 @@ class OfflineCoordinator {
         );
         check();
         hash.add(chunk);
-        update(operation!.change(written: operation!.written + chunk.length));
+        final written = operation!.written + chunk.length;
+        operation = operation!.change(written: written);
+        // Recovery uses the durable phase and ownership, not a resume offset.
+        // Save the first bytes promptly and coalesce later progress updates.
+        if (checkpointWritten == 0 ||
+            written - checkpointWritten >= 1024 * 1024 ||
+            checkpointClock.elapsedMilliseconds >= 250) {
+          update(operation!);
+          checkpointWritten = written;
+          checkpointClock.reset();
+        }
       }
       if (operation!.written != operation!.size) {
         throw const OfflineException('invalidLength');
@@ -258,6 +318,7 @@ class OfflineCoordinator {
       raw = null;
       await closingRaw?.close();
       check();
+      stopTransferSampling();
       update(
         operation!.change(
           phase: OfflinePhase.verifying,
@@ -371,6 +432,7 @@ class OfflineCoordinator {
       _notify();
       return operation!;
     } catch (error) {
+      stopTransferSampling();
       if (raw != null) {
         try {
           await raw.close();
@@ -392,16 +454,22 @@ class OfflineCoordinator {
       } catch (_) {
         clean = false;
       }
-      final code = error is OfflineException
-          ? error.code
-          : error is SourceException
-          ? error.kind.name
-          : error is FileSystemException && error.osError?.errorCode == 28
-          ? 'diskFull'
-          : error is FileSystemException &&
-                [1, 13].contains(error.osError?.errorCode)
-          ? 'permissionDenied'
-          : 'ioOrValidation';
+      final code = switch (error) {
+        OfflineException(:final code) => code,
+        SourceException(:final kind) => kind.name,
+        AccountException(
+          problem: AccountProblem.needsReauth || AccountProblem.repairRequired,
+        ) =>
+          'authRequired',
+        AccountException(:final problem)
+            when problem == AccountProblem.offline ||
+                problem == AccountProblem.timeout =>
+          problem.name,
+        FileSystemException(osError: OSError(errorCode: 28)) => 'diskFull',
+        FileSystemException(osError: OSError(errorCode: 1 || 13)) =>
+          'permissionDenied',
+        _ => 'ioOrValidation',
+      };
       final ended = o.change(
         phase: !clean
             ? OfflinePhase.cleanupRequired
@@ -450,24 +518,110 @@ class OfflineCoordinator {
       throw const OfflineException('unknownArtifact');
   }
 
-  Future<void> recover() async {
+  Future<void> _recoverCompleted(
+    OfflineOperation o, {
+    void Function(int)? onVerified,
+  }) async {
+    usage.quarantine(o.replicaId);
+    final length = await files.length(o.target);
+    if (length == null) {
+      store.missing(o);
+      usage.clearQuarantine(o.replicaId);
+      return;
+    }
+    final replica = replicas
+        .replicasForDocument(o.documentId)
+        .where((r) => r.id == o.replicaId)
+        .firstOrNull;
+    if (length != o.size || replica == null) {
+      store.quarantine(o);
+      return;
+    }
+
+    final path = await files.path(o.target);
+    if (replica.location != path) {
+      // A moved app container keeps the relative target and SQLite metadata.
+      // Prove the current target before updating the old absolute locator.
+      final expected = o.digest;
+      if (!o.ownsFinal ||
+          replica.kind != DocumentReplicaKind.managedLocal ||
+          replica.sourceId != const SourceId('local') ||
+          replica.fingerprint != o.fingerprint ||
+          expected == null ||
+          await _recoveryDigest(o, onVerified) != expected) {
+        store.quarantine(o);
+        return;
+      }
+      replicas.saveReplica(
+        DocumentReplica(
+          id: replica.id,
+          documentId: replica.documentId,
+          sourceId: replica.sourceId,
+          location: path,
+          kind: replica.kind,
+          availability: replica.availability,
+          fingerprint: replica.fingerprint,
+          cachedAt: replica.cachedAt,
+          updatedAt: replica.updatedAt,
+        ),
+      );
+    }
+    usage.clearQuarantine(o.replicaId);
+  }
+
+  Future<String> _recoveryDigest(
+    OfflineOperation o,
+    void Function(int)? onVerified,
+  ) async {
+    var verified = 0;
+    final clock = Stopwatch()..start();
+    onVerified?.call(0);
+    final chunks = files.read(o.target, chunkSize: blockSize).map((chunk) {
+      verified += chunk.length;
+      // Coalesce updates while still showing progress within a large file.
+      if (verified >= o.size || clock.elapsedMilliseconds >= 250) {
+        onVerified?.call(verified);
+        clock.reset();
+      }
+      return chunk;
+    });
+    return (await sha256.bind(chunks).first).toString();
+  }
+
+  Future<void> recover({
+    void Function(OfflineRecoveryProgress)? onProgress,
+  }) async {
     if (_running != null || _deleting.isNotEmpty || _recovering)
       throw const OfflineException('busy');
     _recovering = true;
     try {
-      for (final o in store.all()) {
+      final operations = store.all();
+      var completed = 0;
+      void report({int verifiedBytes = 0, int fileBytes = 0}) {
+        try {
+          onProgress?.call(
+            OfflineRecoveryProgress(
+              completed: completed,
+              total: operations.length,
+              verifiedBytes: verifiedBytes,
+              fileBytes: fileBytes,
+            ),
+          );
+        } catch (_) {
+          // An observer failure must not quarantine an intact offline file.
+        }
+      }
+
+      report();
+      for (final o in operations) {
         try {
           if (o.phase == OfflinePhase.completed) {
-            usage.quarantine(o.replicaId);
-            final length = await files.length(o.target);
-            if (length == null) {
-              store.missing(o);
-              usage.clearQuarantine(o.replicaId);
-            } else if (length != o.size) {
-              store.quarantine(o);
-            } else {
-              usage.clearQuarantine(o.replicaId);
-            }
+            await _recoverCompleted(
+              o,
+              onVerified: onProgress == null
+                  ? null
+                  : (bytes) => report(verifiedBytes: bytes, fileBytes: o.size),
+            );
           } else if (o.phase == OfflinePhase.quarantined ||
               o.phase == OfflinePhase.missing) {
             // Published content is retained until the user explicitly deletes it.
@@ -516,6 +670,9 @@ class OfflineCoordinator {
               ),
             );
           } catch (_) {}
+        } finally {
+          completed++;
+          report();
         }
       }
     } finally {

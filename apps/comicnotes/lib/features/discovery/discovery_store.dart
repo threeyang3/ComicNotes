@@ -9,6 +9,7 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 
 import '../library/import_title.dart';
 import 'scan_report.dart';
+import 'publication_status_adoption.dart';
 
 class ComicRoot {
   ComicRoot(
@@ -341,6 +342,7 @@ class DiscoveryStore {
         jsonEncode({...data, 'applied': applied}),
         DateTime.now().toUtc().toIso8601String(),
       ]);
+      adoptPublicationStatus(db, series);
       db.execute('RELEASE adopt_series_metadata');
     } catch (_) {
       db.execute('ROLLBACK TO adopt_series_metadata');
@@ -395,6 +397,8 @@ class DiscoveryStore {
   /// field locks continue to belong to the series.
   void removeMetadata(String series) {
     db.execute('DELETE FROM series_metadata WHERE series_id=?', [series]);
-    if (db.updatedRows > 0) onOrganizationChanged?.call();
+    final removed = db.updatedRows > 0;
+    final changed = adoptPublicationStatus(db, series);
+    if (removed || changed) onOrganizationChanged?.call();
   }
 }

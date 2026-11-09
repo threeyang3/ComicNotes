@@ -1,11 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:archive/archive.dart';
+import 'package:comicnotes/features/documents/local_document_factory.dart';
 import 'package:comicnotes/features/library/volume_display_name.dart';
 import 'package:comicnotes/main.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
@@ -113,9 +117,7 @@ void main() {
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
 
-      await tester.runAsync(
-        () => tester.tap(find.widgetWithText(FilledButton, '导入漫画')),
-      );
+      await _chooseLocalFileImport(tester);
       await _pumpUntil(tester, () => catalog.entries.isNotEmpty);
       await tester.pumpAndSettle();
       final entry = catalog.entries.single;
@@ -140,11 +142,21 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('内嵌漫画系列').first);
       await tester.pumpAndSettle();
-      expect(find.text('第 17 卷 · 内嵌卷册标题'), findsOneWidget);
+      final volumeTitle = find.text('第 17 卷 · 内嵌卷册标题');
+      expect(volumeTitle, findsOneWidget);
+      final metadata = find.byTooltip('文件详情');
+      expect(metadata, findsNothing);
+      final mouse = await tester.createGesture(
+        kind: ui.PointerDeviceKind.mouse,
+      );
+      await mouse.addPointer(location: tester.getCenter(volumeTitle));
+      await tester.pump();
+      expect(metadata, findsOneWidget);
       await tester.runAsync(() async {
-        await tester.tap(find.byTooltip('查看书目信息'));
+        await tester.tap(metadata);
         await tester.pump();
       });
+      await mouse.removePointer();
       final dialog = find.byType(Dialog);
       Finder inDialog(String value) =>
           find.descendant(of: dialog, matching: find.text(value));
@@ -188,6 +200,166 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  for (final outcome in ['success', 'cover-error', 'commit-error']) {
+    testWidgets('local import reuses its opened cover ($outcome)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1350, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final root = Directory.systemTemp.createTempSync('local-cover-import-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final source = File('${root.path}/sample.cbz')
+        ..writeAsBytesSync(
+          ZipEncoder().encodeBytes(
+            Archive()..addFile(
+              ArchiveFile.bytes(
+                '1.png',
+                img.encodePng(img.Image(width: 880, height: 1320)),
+              ),
+            ),
+          ),
+        );
+      final catalog = _ImportCatalog(failCommit: outcome == 'commit-error');
+      _ImportDocument? importedDocument;
+      var imports = 0;
+      var reopens = 0;
+      final covers = Directory('${root.path}/covers');
+      List<File> thumbnails() => !covers.existsSync()
+          ? []
+          : covers
+                .listSync()
+                .whereType<File>()
+                .where((file) => file.path.endsWith('.png'))
+                .toList();
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: catalog,
+          documentsDirectory: '${root.path}/managed',
+          selectCbzPath: () async => source.path,
+          importCbz: (path, managed, id) async {
+            imports++;
+            final imported = await LocalDocumentFactory.importCopy(
+              path,
+              managed,
+              id,
+            );
+            final wrapped = _ImportDocument(
+              imported.document,
+              failCover: outcome == 'cover-error',
+            );
+            importedDocument = wrapped;
+            return ImportedComicDocument(
+              document: wrapped,
+              replicaLocation: imported.replicaLocation,
+            );
+          },
+          openDocument: (_) async {
+            reopens++;
+            throw StateError('An imported cover should not reopen the archive');
+          },
+        ),
+      );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
+      await _chooseLocalFileImport(tester);
+      await _pumpUntil(
+        tester,
+        () =>
+            importedDocument?.closes == 1 &&
+            (outcome == 'commit-error'
+                ? find.text('导入未完成，请检查文件、权限和剩余空间。').evaluate().isNotEmpty
+                : catalog.entries.isNotEmpty),
+      );
+      if (outcome == 'success') {
+        await _pumpUntil(tester, () => thumbnails().isNotEmpty);
+      }
+      await tester.pumpAndSettle();
+      expect(imports, 1);
+      expect(importedDocument!.coverReads, 1);
+      expect(importedDocument!.closes, 1);
+      expect(catalog.entries.length, outcome == 'commit-error' ? 0 : 1);
+      if (outcome == 'success') {
+        expect(reopens, 0);
+        expect(thumbnails(), hasLength(1));
+        await tester.runAsync(() async {
+          final codec = await ui.instantiateImageCodec(
+            thumbnails().single.readAsBytesSync(),
+          );
+          try {
+            final frame = await codec.getNextFrame();
+            try {
+              expect(frame.image.width, 440);
+              expect(frame.image.height, 660);
+            } finally {
+              frame.image.dispose();
+            }
+          } finally {
+            codec.dispose();
+          }
+        });
+      } else {
+        expect(thumbnails(), isEmpty);
+        if (outcome == 'commit-error') expect(reopens, 0);
+      }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+}
+
+class _ImportCatalog extends MemoryLibraryCatalog {
+  _ImportCatalog({required this.failCommit});
+  final bool failCommit;
+  @override
+  void add(LibraryEntry entry) {
+    if (failCommit) {
+      throw StateError('Synthetic catalog write failure');
+    }
+    super.add(entry);
+  }
+}
+
+class _ImportDocument extends ComicDocument implements ComicPresentation {
+  _ImportDocument(this.inner, {required this.failCover});
+  final ComicDocument inner;
+  final bool failCover;
+  int coverReads = 0;
+  int closes = 0;
+  @override
+  DocumentId get id => inner.id;
+  @override
+  String get fingerprint => inner.fingerprint;
+  @override
+  List<ComicPage> get pages => inner.pages;
+  @override
+  List<DocumentPage> get documentPages => inner.documentPages;
+  @override
+  bool get rightToLeft => inner.prefersRightToLeft;
+  @override
+  Future<Uint8List> readCover() async {
+    coverReads++;
+    if (failCover) {
+      throw const ComicDocumentException('Synthetic cover failure');
+    }
+    return inner.coverBytes();
+  }
+
+  @override
+  Future<Uint8List> readPage(int index) => inner.readPage(index);
+  @override
+  Future<void> close() async {
+    closes++;
+    await inner.close();
+  }
+}
+
+Future<void> _chooseLocalFileImport(WidgetTester tester) async {
+  await tester.runAsync(() => tester.tap(find.byTooltip('添加漫画')));
+  await tester.pumpAndSettle();
+  await tester.runAsync(() => tester.tap(find.text('导入本地文件…')));
 }
 
 Future<void> _pumpUntil(WidgetTester tester, bool Function() ready) async {

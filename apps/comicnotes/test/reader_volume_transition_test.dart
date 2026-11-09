@@ -1,9 +1,14 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:comicnotes/features/notes/note_editor.dart';
 import 'package:comicnotes/features/reader/reader_launcher.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
+import 'package:comicnotes/features/reading_stats/reading_statistics_store.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
@@ -11,8 +16,302 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  testWidgets(
+    'actual reading time excludes lookup, splits volumes and flushes on return home',
+    (tester) async {
+      final database = sqlite3.openInMemory();
+      migrateComicNotesDatabase(database);
+      addTearDown(database.dispose);
+      final statistics = ReadingStatisticsStore(database);
+      addTearDown(statistics.dispose);
+      final preferences = ReaderPreferencesStore();
+      final first = _VolumeDocument('timed-first', 1);
+      final second = _VolumeDocument('timed-second', 2);
+      final fixture = _Fixture([first, second]);
+      var returns = 0;
+      await fixture.mount(
+        tester,
+        lookupOnly: true,
+        preferences: preferences,
+        readingStatistics: statistics,
+        onReturnHome: () => returns++,
+      );
+      await _pumpUntil(
+        tester,
+        () => preferences.lastReadDocumentId == first.id.value,
+        'lookup first frame',
+      );
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.tap(find.byTooltip('阅读布局'));
+      await tester.pumpAndSettle();
+      expect(statistics.totalMilliseconds(), 0);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('继续阅读'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await _nextVolume(tester);
+      await _waitForDocument(tester, second);
+      await _pumpUntil(
+        tester,
+        () => preferences.lastReadDocumentId == second.id.value,
+        'next volume first frame',
+      );
+      await tester.pumpAndSettle();
+      final firstRows = database.select(
+        'SELECT elapsed_milliseconds FROM reading_time_sessions WHERE document_id=?',
+        [first.id.value],
+      );
+      expect(firstRows, hasLength(1));
+      expect(firstRows.single['elapsed_milliseconds'], greaterThan(0));
+      await tester.sendKeyEvent(LogicalKeyboardKey.end);
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.tap(find.text('返回主页'));
+      await tester.pumpAndSettle();
+      expect(returns, 1);
+      expect(find.text('Open reader'), findsOneWidget);
+      final rows = database.select(
+        'SELECT session_id,document_id,series_id,elapsed_milliseconds FROM reading_time_sessions ORDER BY document_id',
+      );
+      expect(rows.map((row) => row['document_id']), [
+        first.id.value,
+        second.id.value,
+      ]);
+      expect(rows.map((row) => row['session_id']).toSet(), hasLength(2));
+      expect(
+        rows.every(
+          (row) =>
+              row['series_id'] == 'series' &&
+              (row['elapsed_milliseconds'] as int) > 0,
+        ),
+        isTrue,
+      );
+      expect(
+        statistics.totalMilliseconds(seriesId: 'series'),
+        rows.fold<int>(
+          0,
+          (sum, row) => sum + (row['elapsed_milliseconds'] as int),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'page rotations stay isolated across volume switches and reopening',
+    (tester) async {
+      final temporary = Directory.systemTemp.createTempSync(
+        'reader-page-rotations-',
+      );
+      addTearDown(() => temporary.deleteSync(recursive: true));
+      final file = File('${temporary.path}/preferences.json');
+      final preferences = ReaderPreferencesStore(file: file)
+        ..save(
+          'series',
+          const ReaderPreferences(doublePage: true, coverAlone: false),
+        );
+      final first = _VolumeDocument('first', 1);
+      final second = _VolumeDocument('second', 2);
+      final fixture = _Fixture([first, second]);
+      await fixture.mount(
+        tester,
+        preferences: preferences,
+        openVolumeDocument: (id, _) async =>
+            _VolumeDocument(id.value, id == first.id ? 1 : 2),
+      );
+      await _pumpUntil(
+        tester,
+        () => preferences.lastReadDocumentId == first.id.value,
+        'first page frame',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('旋转当前页'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('向右旋转 90°'));
+      await tester.pumpAndSettle();
+      expect(
+        preferences
+            .rotationsForDocument('first')[const PageId('first-0')]!
+            .quarterTurns,
+        1,
+      );
+      expect(find.text('1 / 3'), findsOneWidget);
+
+      await _nextVolume(tester);
+      await _waitForDocument(tester, second);
+      await _pumpUntil(
+        tester,
+        () => preferences.lastReadDocumentId == second.id.value,
+        'second page frame',
+      );
+      await tester.pumpAndSettle();
+      expect(_reader(tester).pageRotations, isEmpty);
+      expect(find.text('1-2 / 3'), findsOneWidget);
+      await tester.tap(find.byTooltip('旋转当前页'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('旋转 180°'));
+      await tester.pumpAndSettle();
+      expect(
+        preferences
+            .rotationsForDocument('second')[const PageId('second-0')]!
+            .quarterTurns,
+        2,
+      );
+      await tester.tap(find.byTooltip('上一卷'));
+      await _waitForDocument(tester, first);
+      expect(_reader(tester).pageRotations.keys, [const PageId('first-0')]);
+      expect(
+        _reader(tester).pageRotations[const PageId('first-0')]!.quarterTurns,
+        1,
+      );
+      expect(find.text('1 / 3'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      final restored = ReaderPreferencesStore(file: file);
+      final reopened = _Fixture([
+        _VolumeDocument('first', 1),
+        _VolumeDocument('second', 2),
+      ]);
+      await reopened.mount(tester, preferences: restored);
+      expect(
+        _reader(tester).pageRotations[const PageId('first-0')]!.quarterTurns,
+        1,
+      );
+      expect(
+        restored
+            .rotationsForDocument('second')[const PageId('second-0')]!
+            .quarterTurns,
+        2,
+      );
+      expect(restored.forSeries('series').doublePage, isTrue);
+      expect(find.text('1 / 3'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'saved layout and direction survive volume changes and reopening',
+    (tester) async {
+      final temporary = Directory.systemTemp.createTempSync(
+        'reader-preferences-',
+      );
+      addTearDown(() => temporary.deleteSync(recursive: true));
+      final file = File('${temporary.path}/reader-preferences.json');
+      final first = _VolumeDocument('first', 1);
+      final second = _VolumeDocument('second', 2);
+      final fixture = _Fixture([first, second]);
+      await fixture.mount(
+        tester,
+        preferences: ReaderPreferencesStore(file: file),
+      );
+      for (final label in ['连续滚动', '从右向左']) {
+        await tester.tap(find.byTooltip('阅读布局'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text(label));
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+      final saved = ReaderPreferencesStore(file: file).forSeries('series');
+      expect(saved.layout, 'continuous');
+      expect(saved.direction, 'rightToLeft');
+      await _nextVolume(tester);
+      await _waitForDocument(tester, second);
+      expect(_reader(tester).preferences.toJson(), saved.toJson());
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      final reopened = _Fixture([
+        _VolumeDocument('first', 1),
+        _VolumeDocument('second', 2),
+      ]);
+      await reopened.mount(
+        tester,
+        preferences: ReaderPreferencesStore(file: file),
+      );
+      expect(_reader(tester).preferences.toJson(), saved.toJson());
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'Mac reader draft survives resizing and layout changes before switching',
+    (tester) async {
+      final previousToolbar = CNCompactWindowToolbar.available;
+      CNCompactWindowToolbar.available = true;
+      addTearDown(() => CNCompactWindowToolbar.available = previousToolbar);
+      final first = _VolumeDocument('first', 1);
+      final second = _VolumeDocument('second', 2);
+      final fixture = _Fixture([first, second]);
+      await fixture.mount(tester);
+      await _openPageNote(tester);
+      final body = find.byKey(const ValueKey('note-body'));
+      await tester.enterText(body, 'Draft survives layout changes');
+      final editor = tester.state<NoteComposerState>(find.byType(NoteComposer));
+
+      for (final width in [660.0, 1400.0, 660.0, 1400.0]) {
+        tester.view.physicalSize = Size(width, 1000);
+        await tester.pumpAndSettle();
+        expect(
+          tester.state<NoteComposerState>(find.byType(NoteComposer)),
+          same(editor),
+        );
+        expect(
+          tester.widget<TextField>(body).controller?.text,
+          'Draft survives layout changes',
+        );
+        expect(tester.takeException(), isNull);
+      }
+      for (final layout in ['连续滚动', '垂直翻页', '双页', '从右向左']) {
+        await _chooseReaderMenu(tester, '阅读布局', layout);
+        expect(
+          tester.state<NoteComposerState>(find.byType(NoteComposer)),
+          same(editor),
+        );
+        expect(tester.takeException(), isNull);
+      }
+
+      const forms = MethodChannel('comicnotes/forms');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(forms, (call) async {
+        expect(call.method, 'alert');
+        final actions = (call.arguments as Map)['actions'] as List;
+        return actions.cast<Map>().singleWhere(
+          (action) => action['label'] == '放弃并继续',
+        )['id'];
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(forms, null));
+      await _nextVolume(tester);
+      await _waitForDocument(tester, second);
+      expect(first.closes, 1);
+      expect(find.byType(NoteComposer), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(second.closes, 1);
+      expect(find.text('Open reader'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
   for (final (label, size, japanese, saved, spread) in const [
     (
       'wide Japanese CBZ defaults to RTL spreads',
@@ -233,7 +532,7 @@ void main() {
     expect(fixture.progress(second), isNull);
   });
 
-  testWidgets('restart keeps completed progress until the target opens', (
+  testWidgets('restart moves the cursor and preserves the read status', (
     tester,
   ) async {
     final first = _VolumeDocument('first', 1);
@@ -260,7 +559,8 @@ void main() {
     await _waitForDocument(tester, second);
     expect(find.text('1 / 3'), findsOneWidget);
     expect(fixture.progress(second)?.pageId, second.pageAt(0).id);
-    expect(fixture.progress(second)?.completed, isFalse);
+    expect(fixture.progress(second)?.pageIndex, 0);
+    expect(fixture.catalog.browseDocument(second.id)!.isRead, isTrue);
   });
 
   testWidgets('target decode failure leaves current state and zoom intact', (
@@ -429,7 +729,7 @@ void main() {
     );
     expect(find.textContaining('下个已入库卷册：第 4 卷'), findsOneWidget);
     expect(find.textContaining('未登记第 3 卷'), findsOneWidget);
-    await tester.tap(find.textContaining('下个已入库卷册：第 4 卷'));
+    await tester.tap(find.text('继续阅读下一本'));
     await tester.pumpAndSettle();
     expect(find.text('选择下一卷版本'), findsOneWidget);
     expect(opened, isEmpty);
@@ -559,9 +859,37 @@ Future<void> _nextVolume(WidgetTester tester) async {
 }
 
 Future<void> _openPageNote(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('添加笔记'));
+  await _chooseReaderMenu(tester, '添加笔记', '整页笔记');
+}
+
+Future<void> _chooseReaderMenu(
+  WidgetTester tester,
+  String tooltip,
+  String label,
+) async {
+  final button = find.byTooltip(tooltip);
+  if (Theme.of(tester.element(button)).platform == TargetPlatform.macOS) {
+    const channel = MethodChannel('comicnotes/context-menu');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final items = (call.arguments as Map)['items'] as List;
+      return items.cast<Map>().singleWhere((item) {
+        final title = item['label'] as String?;
+        return title == label || title?.startsWith('$label ') == true;
+      })['id'];
+    });
+    try {
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    } finally {
+      messenger.setMockMethodCallHandler(channel, null);
+    }
+    return;
+  }
+  await tester.tap(button);
   await tester.pumpAndSettle();
-  await tester.tap(find.text('整页笔记'));
+  await tester.ensureVisible(find.text(label));
+  await tester.tap(find.text(label));
   await tester.pumpAndSettle();
 }
 
@@ -647,6 +975,8 @@ class _Fixture {
     bool lookupOnly = false,
     Size size = const Size(1400, 1000),
     ReaderPreferencesStore? preferences,
+    ReadingStatisticsStore? readingStatistics,
+    VoidCallback? onReturnHome,
     Future<ComicDocument> Function(DocumentId, CancellationToken)?
     openVolumeDocument,
   }) async {
@@ -660,6 +990,7 @@ class _Fixture {
       openDocument: (id) async => document(id),
       openVolumeDocument: openVolumeDocument,
       preferences: preferences,
+      readingStatistics: readingStatistics,
     );
     await tester.pumpWidget(
       MaterialApp(
@@ -670,6 +1001,7 @@ class _Fixture {
                 context,
                 documents.first.id,
                 lookupOnly: lookupOnly,
+                onReturnHome: onReturnHome,
               ),
               child: const Text('Open reader'),
             ),

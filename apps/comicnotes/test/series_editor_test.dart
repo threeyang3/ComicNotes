@@ -202,21 +202,24 @@ void main() {
           addTearDown(fixture.dispose);
           final remote = RemoteFixture(Uint8List(0));
           fixture.sources.registry.register(remote);
-          fixture.offline.replicas.saveReplica(
-            DocumentReplica(
-              id: const DocumentReplicaId('remote-d2'),
-              documentId: const DocumentId('d2'),
-              sourceId: remote.id,
-              locator: SourceLocator('synthetic-volume2'),
-              kind: DocumentReplicaKind.remote,
-            ),
-          );
+          for (final id in ['d2', 'd3']) {
+            fixture.offline.replicas.saveReplica(
+              DocumentReplica(
+                id: DocumentReplicaId('remote-$id'),
+                documentId: DocumentId(id),
+                sourceId: remote.id,
+                locator: SourceLocator('synthetic-volume-$id'),
+                kind: DocumentReplicaKind.remote,
+              ),
+            );
+          }
           final queue = DownloadQueue(
             store: SqliteDownloadQueueStore(fixture.db),
             offline: fixture.offline,
             readingActivity: const AlwaysStoppedAnimation(false),
             isReading: () => false,
-            inspect: (_, _, _) async => fail('the picker should not download'),
+            inspect: (_, _, _) async =>
+                fail('selecting volumes must not download'),
           );
           addTearDown(queue.dispose);
           final before = fixture.identity();
@@ -284,20 +287,12 @@ void main() {
           expect(find.byTooltip('在线资料选项'), findsNothing);
           final shelfMenu = find.byTooltip('收藏到书架');
           final wantToRead = find.byTooltip('加入欲读清单');
-          final batchDownload = narrow
-              ? find.byTooltip('批量下载')
-              : find.text('批量下载');
-          expect(batchDownload.hitTestable(), findsOneWidget);
+          final multiSelect = find.byTooltip('多选');
+          expect(find.text('批量下载'), findsNothing);
+          expect(find.byTooltip('批量下载'), findsNothing);
           expect(
             find.ancestor(
-              of: batchDownload,
-              matching: find.byType(SeriesDetailHeader),
-            ),
-            findsOneWidget,
-          );
-          expect(
-            find.ancestor(
-              of: batchDownload,
+              of: multiSelect,
               matching: find.byType(CustomScrollView),
             ),
             findsOneWidget,
@@ -327,7 +322,7 @@ void main() {
           expect(relatedLinks.center.dy, closeTo(score.center.dy, 1));
           if (narrow) {
             final resume = find.widgetWithText(FilledButton, '继续阅读');
-            for (final action in [wantToRead, shelfMenu, batchDownload]) {
+            for (final action in [wantToRead, shelfMenu]) {
               expect(
                 tester.getCenter(action).dy,
                 closeTo(tester.getCenter(resume).dy, 2),
@@ -345,27 +340,73 @@ void main() {
             expect(cover.width, closeTo(208, 1));
             expect(score.left, lessThan(cover.right));
             expect(score.top, greaterThan(cover.bottom));
-            expect(
-              tester.getTopLeft(batchDownload).dx,
-              greaterThan(tester.getTopRight(shelfMenu).dx),
-            );
-            expect(
-              tester.getCenter(batchDownload).dy,
-              closeTo(tester.getCenter(shelfMenu).dy, 2),
-            );
           }
           expect(tag.top, greaterThan(cover.bottom));
           expect(tag.left, lessThan(cover.right));
           if (!dark) {
-            await tester.tap(batchDownload);
+            final scrollable = find
+                .descendant(
+                  of: find.byType(CustomScrollView),
+                  matching: find.byType(Scrollable),
+                )
+                .first;
+            final position = tester.state<ScrollableState>(scrollable).position;
+            final initialOffset = position.pixels;
+            await tester.ensureVisible(multiSelect);
             await tester.pumpAndSettle();
-            expect(find.text('选择要下载的文件'), findsOneWidget);
-            expect(
-              find.byKey(const ValueKey('download-pick-d2')),
-              findsOneWidget,
+            expect(find.bySemanticsLabel('多选'), findsOneWidget);
+            await tester.tap(multiSelect);
+            await tester.pumpAndSettle();
+            expect(find.text('已选 0 项'), findsOneWidget);
+            final download = find.widgetWithText(TextButton, '下载所选');
+            final selectAll = find.widgetWithText(TextButton, '全选');
+            final invert = find.widgetWithText(TextButton, '反选');
+            final clear = find.widgetWithText(TextButton, '清空选择');
+            expect(tester.widget<TextButton>(download).onPressed, isNull);
+            expect(tester.widget<TextButton>(clear).onPressed, isNull);
+
+            await tester.ensureVisible(selectAll);
+            await tester.tap(selectAll);
+            await tester.pumpAndSettle();
+            expect(find.text('已选 2 项'), findsOneWidget);
+            expect(tester.widget<TextButton>(selectAll).onPressed, isNull);
+            await tester.tap(invert);
+            await tester.pumpAndSettle();
+            expect(find.text('已选 0 项'), findsOneWidget);
+
+            final volume = find.byKey(const ValueKey(DocumentId('d2')));
+            await tester.scrollUntilVisible(
+              volume,
+              130,
+              scrollable: scrollable,
             );
-            await tester.tap(find.text('取消'));
             await tester.pumpAndSettle();
+            await tester.tap(volume);
+            await tester.pumpAndSettle();
+            expect(find.text('已选 1 项'), findsOneWidget);
+            expect(tester.widget<TextButton>(download).onPressed, isNotNull);
+            final selectedMark = find.descendant(
+              of: volume,
+              matching: find.byIcon(CupertinoIcons.checkmark_square_fill),
+            );
+            expect(selectedMark, findsOneWidget);
+
+            await tester.ensureVisible(invert);
+            await tester.tap(invert);
+            await tester.pumpAndSettle();
+            expect(find.text('已选 1 项'), findsOneWidget);
+            expect(selectedMark, findsNothing);
+            await tester.tap(clear);
+            await tester.pumpAndSettle();
+            expect(find.text('已选 0 项'), findsOneWidget);
+            expect(tester.widget<TextButton>(download).onPressed, isNull);
+            final exit = find.byTooltip('退出多选');
+            await tester.ensureVisible(exit);
+            await tester.pumpAndSettle();
+            await tester.tap(exit);
+            position.jumpTo(initialOffset);
+            await tester.pumpAndSettle();
+            expect(download, findsNothing);
             expect(queue.items, isEmpty);
           }
           final description = find.text(
@@ -437,7 +478,7 @@ void main() {
             find
                 .descendant(
                   of: find.byKey(const ValueKey(DocumentId('d3'))),
-                  matching: find.text('台版 · CBZ · 180 页'),
+                  matching: find.text('台版 · 180 页'),
                 )
                 .hitTestable(),
             findsOneWidget,
@@ -464,6 +505,11 @@ void main() {
             expect(secondVolume.dy, firstVolume.dy);
           }
           expect(tester.takeException(), isNull);
+          await tester.scrollUntilVisible(
+            shelfMenu,
+            -250,
+            scrollable: find.byType(Scrollable).first,
+          );
           await Scrollable.ensureVisible(
             tester.element(shelfMenu),
             alignment: .5,
@@ -611,7 +657,7 @@ void main() {
         expect(
           find.descendant(
             of: row(pair.$1),
-            matching: find.text([?pair.$2, 'CBZ', '10 页'].join(' · ')),
+            matching: find.text([?pair.$2, '10 页'].join(' · ')),
           ),
           findsOneWidget,
         );
@@ -937,7 +983,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('单本加入书架'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(CheckboxListTile, '想读'));
+    await tester.tap(find.widgetWithText(CNCheckboxListTile, '想读'));
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(fixture.catalog.documentsOnShelf(const ShelfId('want')), {
@@ -948,7 +994,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置文件版本'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.byType(CNDropdownButtonFormField<String>));
     await tester.pumpAndSettle();
     expect(find.text('民间版'), findsOneWidget);
     await tester.tap(find.text('连载版').last);
@@ -1183,7 +1229,7 @@ void main() {
     await openReferenceMenu();
     await tester.tap(find.text('解除关联…'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, '解除关联'));
+    await tester.tap(find.text('解除关联'));
     await tester.pumpAndSettle();
     wiki.fail = false;
     wiki.unsupported = true;
@@ -1348,7 +1394,7 @@ void main() {
       await tester.enterText(find.byType(TextFormField).at(0), '自定义系列');
       await tester.enterText(find.byType(TextFormField).at(1), '作者');
       await tester.enterText(find.byType(TextFormField).at(2), '我的简介');
-      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.tap(find.byType(CNDropdownButtonFormField<String>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('第1卷').last);
       await tester.pumpAndSettle();
@@ -1396,7 +1442,11 @@ void main() {
       );
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('我内心的糟糕念头'));
+      await tester.tap(
+        find.byWidgetPredicate(
+          (widget) => widget is CNPosterCard && widget.title == '我内心的糟糕念头',
+        ),
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('编辑系列'));
       await tester.pumpAndSettle();

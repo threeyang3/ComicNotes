@@ -12,6 +12,12 @@ void main() {
     final preferences = AppPreferencesStore(file: file);
     addTearDown(preferences.dispose);
     preferences.setSeriesReadingStatusSource(SeriesReadingStatusSource.bangumi);
+    final widths = {'title': 280.0, 'author': 124.5};
+    preferences.setLibraryColumnWidths(singleBooks: false, widths: widths);
+    preferences.setLibraryColumnWidths(
+      singleBooks: true,
+      widths: {'title': 190},
+    );
     final columns = {'author', 'progress'};
     final styles = <String, LibraryColumnStyle>{
       'author': (title: ' 漫画家 ', template: '  '),
@@ -30,13 +36,14 @@ void main() {
     );
     columns.clear();
     styles.clear();
+    widths.clear();
     preferences.setTheme(ThemeMode.dark);
-    preferences.setStartupPage(AppStartupPage.search);
+    preferences.setStartupPage(AppStartupPage.lastRead);
     preferences.setCommunityTagVisibility(CommunityTagVisibility.alwaysHide);
     final reopened = AppPreferencesStore(file: file);
     addTearDown(reopened.dispose);
     expect(reopened.value.theme, ThemeMode.dark);
-    expect(reopened.value.startupPage, AppStartupPage.search);
+    expect(reopened.value.startupPage, AppStartupPage.lastRead);
     expect(
       reopened.value.seriesReadingStatusSource,
       SeriesReadingStatusSource.bangumi,
@@ -47,6 +54,8 @@ void main() {
     );
     expect(reopened.value.visibleSeriesColumns, {'author', 'progress'});
     expect(reopened.value.visibleSingleBookColumns, isEmpty);
+    expect(reopened.value.seriesColumnWidths, {'title': 280, 'author': 124.5});
+    expect(reopened.value.singleBookColumnWidths, {'title': 190});
     expect(reopened.value.seriesColumnStyles, {
       'author': (title: '漫画家', template: null),
       'progress': (title: null, template: '已读 {值}'),
@@ -68,6 +77,11 @@ void main() {
     addTearDown(reset.dispose);
     expect(reset.value.visibleSeriesColumns, {'author', 'progress'});
     expect(reset.value.visibleSingleBookColumns, isNull);
+    expect(reset.value.seriesColumnWidths, reopened.value.seriesColumnWidths);
+    expect(
+      reset.value.singleBookColumnWidths,
+      reopened.value.singleBookColumnWidths,
+    );
     expect(
       reset.value.singleBookColumnStyles,
       reopened.value.singleBookColumnStyles,
@@ -101,6 +115,8 @@ void main() {
       expect(preferences.value.visibleSingleBookColumns, isNull);
       expect(preferences.value.seriesColumnStyles, isEmpty);
       expect(preferences.value.singleBookColumnStyles, isEmpty);
+      expect(preferences.value.seriesColumnWidths, isEmpty);
+      expect(preferences.value.singleBookColumnWidths, isEmpty);
       preferences.dispose();
     }
     file.writeAsStringSync(
@@ -112,6 +128,12 @@ void main() {
       'author': (title: '漫画家', template: null),
     });
     expect(partial.value.singleBookColumnStyles, isEmpty);
+    final widths = AppPreferences.fromJson({
+      'seriesColumnWidths': {'title': 210, 'author': -1, 'tags': '300'},
+      'singleBookColumnWidths': ['title', 210],
+    });
+    expect(widths.seriesColumnWidths, {'title': 210});
+    expect(widths.singleBookColumnWidths, isEmpty);
   });
 
   test('community visibility reads the former boolean preference', () {

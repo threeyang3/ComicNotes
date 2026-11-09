@@ -37,6 +37,10 @@ class ReadingProgressSyncController extends ChangeNotifier {
   String? folderName;
   String? error;
   DateTime? lastSyncedAt;
+  DateTime? _lastSuccessfulSyncAt;
+
+  /// The most recent complete read or sync for the selected folder.
+  DateTime? get lastSuccessfulSyncAt => _lastSuccessfulSyncAt;
   bool busy = false;
   bool waitingForICloud = false;
   bool librarySyncEnabled = false;
@@ -45,7 +49,18 @@ class ReadingProgressSyncController extends ChangeNotifier {
 
   Future<void> restore() => _run(() async {
     folderName = await _transport.folderName();
+    _lastSuccessfulSyncAt = null;
     if (!_disposed && folderName != null) {
+      final transport = _transport;
+      if (transport is ReadingSyncHistoryPreferences) {
+        try {
+          _lastSuccessfulSyncAt =
+              await (transport as ReadingSyncHistoryPreferences)
+                  .readLastSuccessfulSyncAt();
+        } on Exception {
+          // The optional history must not prevent the folder from restoring.
+        }
+      }
       await _readLibrarySyncPreference();
       _startPolling();
       if (!nutstoreActive) await _sync();
@@ -65,6 +80,7 @@ class ReadingProgressSyncController extends ChangeNotifier {
     folderName = selected;
     librarySyncEnabled = false;
     lastSyncedAt = null;
+    _lastSuccessfulSyncAt = null;
     waitingForICloud = false;
     _startPolling();
     await _sync();
@@ -102,6 +118,7 @@ class ReadingProgressSyncController extends ChangeNotifier {
     folderName = null;
     librarySyncEnabled = false;
     lastSyncedAt = null;
+    _lastSuccessfulSyncAt = null;
     waitingForICloud = false;
   });
 
@@ -156,7 +173,7 @@ class ReadingProgressSyncController extends ChangeNotifier {
   Future<void> _sync() async {
     final batch = await _transport.readSnapshots();
     if (_disposed) return;
-    waitingForICloud = batch.pending;
+    waitingForICloud = batch.pending || batch.ownPending;
     final own = batch.ownSnapshot == null
         ? null
         : decodeReadingSyncSnapshot(batch.ownSnapshot!);
@@ -211,7 +228,20 @@ class ReadingProgressSyncController extends ChangeNotifier {
         }
       }
     }
-    lastSyncedAt = DateTime.now();
+    if (_disposed) return;
+    final completedAt = lastSyncedAt = DateTime.now();
+    if (!waitingForICloud && error == null) {
+      _lastSuccessfulSyncAt = completedAt;
+      final transport = _transport;
+      if (transport is ReadingSyncHistoryPreferences) {
+        try {
+          await (transport as ReadingSyncHistoryPreferences)
+              .writeLastSuccessfulSyncAt(completedAt);
+        } on Exception {
+          // The sync succeeded. Keep its time available in this session.
+        }
+      }
+    }
   }
 
   Map<String, Object?> _exportLibrarySections(List<LibraryEntry> published) {
@@ -275,8 +305,16 @@ abstract interface class LibrarySyncPreferences {
   Future<void> writeLibrarySyncEnabled(bool enabled);
 }
 
+abstract interface class ReadingSyncHistoryPreferences {
+  Future<DateTime?> readLastSuccessfulSyncAt();
+  Future<void> writeLastSuccessfulSyncAt(DateTime value);
+}
+
 class MacReadingProgressSyncTransport
-    implements ReadingProgressSyncTransport, LibrarySyncPreferences {
+    implements
+        ReadingProgressSyncTransport,
+        LibrarySyncPreferences,
+        ReadingSyncHistoryPreferences {
   const MacReadingProgressSyncTransport();
   static const _channel = MethodChannel('comicnotes/reading-progress-sync');
 
@@ -298,6 +336,18 @@ class MacReadingProgressSyncTransport
   @override
   Future<void> writeLibrarySyncEnabled(bool enabled) =>
       _channel.invokeMethod<void>('setLibrarySyncEnabled', enabled);
+  @override
+  Future<DateTime?> readLastSuccessfulSyncAt() async {
+    final value = await _channel.invokeMethod<String>('lastSuccessfulSyncAt');
+    return value == null ? null : DateTime.tryParse(value);
+  }
+
+  @override
+  Future<void> writeLastSuccessfulSyncAt(DateTime value) =>
+      _channel.invokeMethod<void>(
+        'recordSuccessfulSync',
+        value.toUtc().toIso8601String(),
+      );
 
   @override
   Future<ProgressSyncSnapshots> readSnapshots() async {

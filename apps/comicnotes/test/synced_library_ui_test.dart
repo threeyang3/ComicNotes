@@ -1,16 +1,20 @@
 import 'dart:typed_data';
 
 import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/library/library_screen.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
-import 'remote_fixture.dart' show RemoteFixture;
+import 'remote_fixture.dart' show RemoteFixture, remoteArchive;
+import 'source_ui_test.dart' show pumpReal;
 
 void main() {
   testWidgets('an imported book on another Mac shows its original path', (
@@ -162,7 +166,7 @@ void main() {
     registry.unregister(source.id);
     await tester.pumpAndSettle();
     expect(find.text('继续阅读'), findsNothing);
-    expect(find.textContaining('第 2 / 4 页'), findsOneWidget);
+    expect(find.text('第 2 / 4 页'), findsOneWidget);
     expect(find.text('暂不可读 · 来源账号未连接'), findsOneWidget);
     await tester.tap(find.widgetWithText(OutlinedButton, '暂不可读'));
     await tester.pumpAndSettle();
@@ -176,4 +180,152 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('继续阅读'), findsOneWidget);
   });
+
+  for (final initiallyConnected in [false, true]) {
+    testWidgets(
+      initiallyConnected
+          ? 'a Baidu auth error retries the same volume after renewal'
+          : 'a disconnected 115 volume resumes only when its source returns',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1200, 860));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final catalog = SqliteLibraryCatalog(sqlite3.openInMemory());
+        addTearDown(catalog.close);
+        final bytes = remoteArchive(count: 4);
+        final original = RemoteFixture(bytes);
+        final unrelated = RemoteFixture(bytes, id: const SourceId('other'));
+        final registry = SourceRegistry([if (initiallyConnected) original]);
+        final sources = SourcesController(
+          registry: registry,
+          catalog: catalog,
+          importer: AddRemotePublication(
+            catalog: catalog,
+            validateFirstPage: (_) async {},
+          ),
+          describeSources: () => [
+            for (final source in [original, unrelated])
+              BrowseSourceInfo(
+                source.id,
+                source == original ? '原账号' : '其他账号',
+                SourceLocator('root'),
+                '',
+                providerId: initiallyConnected ? 'baidu' : '115',
+              ),
+          ],
+        );
+        addTearDown(sources.dispose);
+        const id = DocumentId('remote-volume');
+        final series = Series(id: const SeriesId('series'), title: '授权测试漫画');
+        final replica = DocumentReplica(
+          id: const DocumentReplicaId('remote-replica'),
+          documentId: id,
+          sourceId: original.id,
+          location: 'book.cbz',
+          kind: DocumentReplicaKind.remote,
+        );
+        catalog.add(
+          LibraryEntry(
+            series: series,
+            publication: Publication(
+              id: const PublicationId('volume'),
+              seriesId: series.id,
+              title: '第一卷',
+            ),
+            document: Document(
+              id: id,
+              format: DocumentFormat.cbz,
+              pageCount: 4,
+            ),
+            replica: replica,
+          ),
+        );
+        catalog.updateProgress(
+          DocumentProgress(
+            documentId: id,
+            pageIndex: 1,
+            updatedAt: DateTime.utc(2026, 11, 1),
+          ),
+        );
+        final opens = <DocumentId>[];
+        final renewals = <SourceId>[];
+        var recoverOriginal = false;
+        var failure = SourceErrorKind.forbidden;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: LibraryScreen(
+              catalog: catalog,
+              sources: sources,
+              onReconnectSource: (id) async {
+                renewals.add(id);
+                if (recoverOriginal) {
+                  registry.unregister(id);
+                  registry.register(RemoteFixture(bytes, id: id));
+                } else {
+                  registry.register(unrelated);
+                }
+              },
+              openDocument: (document) async {
+                opens.add(document);
+                final source = registry.require(original.id);
+                if (identical(source, original)) {
+                  throw SourceException(
+                    kind: failure,
+                    message: 'fixture',
+                    retryable: false,
+                  );
+                }
+                return CbzDocument.openSource(
+                  await source.openRandomAccess(replica.locator),
+                  id: document,
+                );
+              },
+            ),
+          ),
+        );
+        await tester.tap(find.text('全部').first);
+        await tester.pumpAndSettle();
+
+        Future<void> selectVolume({required bool openSeries}) async {
+          if (openSeries) {
+            await tester.tap(find.text('授权测试漫画').first);
+            await tester.pumpAndSettle();
+          }
+          await tester.tap(
+            initiallyConnected
+                ? find.text('继续阅读')
+                : find.widgetWithText(OutlinedButton, '暂不可读'),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        final renew = find.text(initiallyConnected ? '更新授权' : '更新授权…');
+        if (initiallyConnected) {
+          await selectVolume(openSeries: true);
+          expect(renew, findsNothing);
+          failure = SourceErrorKind.unauthorized;
+        }
+        await selectVolume(openSeries: true);
+        expect(renewals, isEmpty);
+        expect(find.textContaining('更新「原账号」'), findsOneWidget);
+        await tester.tap(renew);
+        await tester.pumpAndSettle();
+        expect(renewals, [original.id]);
+        expect(opens, initiallyConnected ? [id, id] : isEmpty);
+        expect(find.byType(ComicReaderScreen), findsNothing);
+
+        recoverOriginal = true;
+        await selectVolume(openSeries: initiallyConnected);
+        await tester.tap(renew);
+        await pumpReal(tester);
+        expect(renewals, [original.id, original.id]);
+        expect(opens, initiallyConnected ? [id, id, id, id] : [id]);
+        expect(find.byType(ComicReaderScreen), findsOneWidget);
+        expect(find.text('2 / 4'), findsOneWidget);
+        expect(catalog.entries.single.replica!.id, replica.id);
+        expect(catalog.entries.single.replica!.sourceId, original.id);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      },
+    );
+  }
 }

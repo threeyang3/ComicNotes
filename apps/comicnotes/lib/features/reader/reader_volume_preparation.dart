@@ -10,18 +10,21 @@ List<int> _firstScreenPages(
   ComicDocument document, {
   required int page,
   required ReaderPreferences preferences,
+  List<int> standalonePages = const [],
 }) {
   final layout = ReaderLayoutEngine(
     mode: preferences.doublePage && preferences.layout != 'continuous'
         ? ReaderPageMode.double
         : ReaderPageMode.single,
     coverAlone: preferences.coverAlone,
+    standalonePages: standalonePages,
   );
-  final start = layout.pageAtPosition(layout.positionForPage(page));
+  final position = layout.positionForPage(page);
+  final start = layout.pageAtPosition(position);
   return [
     start,
     if (layout.mode == ReaderPageMode.double &&
-        !(layout.coverAlone && start == 0) &&
+        layout.pageAtPosition(position + 1) > start + 1 &&
         start + 1 < document.pageCount)
       start + 1,
   ];
@@ -34,11 +37,13 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
   required ReaderPreferences preferences,
   required int decodeWidth,
   required CancellationToken cancellation,
+  List<int> standalonePages = const [],
 }) async {
   final pages = _firstScreenPages(
     document,
     page: page,
     preferences: preferences,
+    standalonePages: standalonePages,
   );
   final bytes = <int, Uint8List>{};
   for (final index in pages) {
@@ -55,8 +60,8 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
       throw const ComicDocumentException('无法读取目标页面。');
     }
     cancellation.throwIfCancelled();
-    final provider = ResizeImage(
-      MemoryImage(data),
+    final provider = readerImageProvider(
+      data,
       width: decodeWidth ~/ pages.length,
     );
     final stream = provider.resolve(ImageConfiguration.empty);
@@ -97,11 +102,13 @@ class PreparedVolumeDocument extends ComicDocument
     this._inner, {
     required int page,
     required ReaderPreferences preferences,
+    List<int> standalonePages = const [],
   }) : _firstScreen = {
          for (final index in _firstScreenPages(
            _inner,
            page: page,
            preferences: preferences,
+           standalonePages: standalonePages,
          ))
            index: Future.sync(() => _inner.readPage(index)),
        } {

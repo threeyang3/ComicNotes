@@ -345,6 +345,233 @@ void main() {
     },
   );
 
+  group('Baidu offline download', () {
+    late BaiduNetdiskStorageSource source;
+    final locator = BaiduLocator.file('1');
+    const payload = [1, 2, 3, 4, 5, 6, 7, 8];
+
+    setUp(() {
+      transport.dispose();
+      transport = HttpBaiduHttpTransport(
+        policy: BaiduRequestPolicy.loopback(server.port),
+        timeout: const Duration(seconds: 3),
+        bodyIdleTimeout: const Duration(seconds: 3),
+      );
+      final credentials = StaticBaiduCredentialProvider('synthetic');
+      source = BaiduNetdiskStorageSource(
+        credentials: credentials,
+        transport: transport,
+        api: BaiduApiClient(
+          credentials: credentials,
+          transport: transport,
+          apiBase: uri,
+        ),
+      );
+      addTearDown(source.dispose);
+    });
+
+    void serveDownload(
+      FutureOr<void> Function(HttpRequest) handler, {
+      String Function(int lookup)? linkPath,
+    }) {
+      var lookups = 0;
+      serve((request) async {
+        if (request.uri.path.endsWith('/multimedia')) {
+          expect(request.uri.queryParameters['dlink'], '1');
+          final path = linkPath?.call(++lookups) ?? '/download';
+          request.response.write(
+            jsonEncode({
+              'errno': 0,
+              'list': [
+                {
+                  'fs_id': 1,
+                  'size': payload.length,
+                  'dlink': uri.resolve(path).toString(),
+                },
+              ],
+            }),
+          );
+          await request.response.close();
+          return;
+        }
+        await handler(request);
+      });
+    }
+
+    test(
+      'streams the whole file through a redirect and keeps Range reads',
+      () async {
+        final finishDownload = Completer<void>();
+        addTearDown(() {
+          if (!finishDownload.isCompleted) finishDownload.complete();
+        });
+        serveDownload((request) async {
+          final response = request.response;
+          expect(
+            request.headers.value(HttpHeaders.userAgentHeader),
+            'pan.baidu.com',
+          );
+          final range = request.headers.value(HttpHeaders.rangeHeader);
+          if (range != null) {
+            expect(request.uri.path, '/download');
+            expect(range, 'bytes=2-3');
+            response.statusCode = HttpStatus.partialContent;
+            response.headers.set(HttpHeaders.contentRangeHeader, 'bytes 2-3/8');
+            response.add(payload.sublist(2, 4));
+          } else if (request.uri.path == '/download') {
+            expect(request.uri.queryParameters['access_token'], 'synthetic');
+            response.statusCode = HttpStatus.found;
+            response.headers.set(
+              HttpHeaders.locationHeader,
+              '/redirected?sig=cdn',
+            );
+          } else {
+            expect(request.uri.path, '/redirected');
+            expect(request.uri.queryParameters, {'sig': 'cdn'});
+            response.contentLength = payload.length;
+            response.bufferOutput = false;
+            response.add(payload.sublist(0, 3));
+            await response.flush();
+            await finishDownload.future;
+            response.add(payload.sublist(3));
+          }
+          await response.close();
+        });
+
+        expect(source.capabilities.download, isTrue);
+        final received = <int>[];
+        final stream = StreamIterator(source.openDownload(locator));
+        addTearDown(stream.cancel);
+        expect(await stream.moveNext(), isTrue);
+        received.addAll(stream.current);
+        expect(received, isNotEmpty);
+        expect(received.length, lessThan(payload.length));
+        finishDownload.complete();
+        while (await stream.moveNext()) {
+          received.addAll(stream.current);
+        }
+        expect(received, payload);
+        expect(requests.map((r) => r.uri.path), [
+          '/rest/2.0/xpan/multimedia',
+          '/download',
+          '/redirected',
+        ]);
+
+        final reader = await source.openRandomAccess(locator);
+        addTearDown(reader.close);
+        expect(await reader.read(2, 2), [3, 4]);
+        expect(
+          requests.last.headers.value(HttpHeaders.rangeHeader),
+          'bytes=2-3',
+        );
+      },
+    );
+
+    for (final bytes in [7, 9]) {
+      test(
+        'rejects a chunked response of $bytes bytes for an 8-byte file',
+        () async {
+          serveDownload((request) async {
+            request.response.headers.chunkedTransferEncoding = true;
+            request.response.add(List.filled(bytes, 1));
+            await request.response.close();
+          });
+          final delivered = <int>[];
+          await expectLater(
+            source.openDownload(locator).forEach(delivered.addAll),
+            kind(SourceErrorKind.integrity),
+          );
+          expect(delivered.length, lessThanOrEqualTo(payload.length));
+        },
+      );
+    }
+
+    test(
+      'refreshes an expired download link before emitting any bytes',
+      () async {
+        serveDownload((request) async {
+          if (request.uri.path == '/download-1') {
+            request.response.statusCode = HttpStatus.forbidden;
+            request.response.write('rejected');
+          } else {
+            expect(request.uri.path, '/download-2');
+            request.response.add(payload);
+          }
+          await request.response.close();
+        }, linkPath: (lookup) => '/download-$lookup');
+
+        final received = <int>[];
+        await source.openDownload(locator).forEach(received.addAll);
+        expect(received, payload);
+        expect(requests.map((r) => r.uri.path), [
+          '/rest/2.0/xpan/multimedia',
+          '/download-1',
+          '/rest/2.0/xpan/multimedia',
+          '/download-2',
+        ]);
+      },
+    );
+
+    test('refuses to follow a redirect outside the Baidu policy', () async {
+      final other = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => other.close(force: true));
+      var otherRequests = 0;
+      other.listen((request) async {
+        otherRequests++;
+        await request.response.close();
+      });
+      serveDownload((request) async {
+        request.response.statusCode = HttpStatus.found;
+        request.response.headers.set(
+          HttpHeaders.locationHeader,
+          'http://127.0.0.1:${other.port}/other',
+        );
+        await request.response.close();
+      });
+
+      await expectLater(
+        source.openDownload(locator).drain<void>(),
+        kind(SourceErrorKind.protocol),
+      );
+      expect(otherRequests, 0);
+    });
+
+    test(
+      'cancelling a stalled transfer closes the underlying socket',
+      () async {
+        final disconnected = Completer<void>();
+        serveDownload((request) async {
+          final socket = await request.response.detachSocket(
+            writeHeaders: false,
+          );
+          addTearDown(socket.destroy);
+          socket.write('HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n');
+          socket.add(payload.sublist(0, 3));
+          await socket.flush();
+          socket.listen(
+            (_) {},
+            onDone: () {
+              if (!disconnected.isCompleted) disconnected.complete();
+            },
+            onError: (Object _) {
+              if (!disconnected.isCompleted) disconnected.complete();
+            },
+          );
+        });
+        final controller = CancellationController();
+        final stream = StreamIterator(
+          source.openDownload(locator, cancellation: controller.token),
+        );
+        addTearDown(stream.cancel);
+        expect(await stream.moveNext(), isTrue);
+        expect(stream.current, isNotEmpty);
+        controller.cancel();
+        await expectLater(stream.moveNext(), kind(SourceErrorKind.cancelled));
+        await disconnected.future.timeout(const Duration(seconds: 3));
+      },
+    );
+  });
+
   test('late request creation is aborted after timeout', () async {
     final socketReady = Completer<ConnectionTask<Socket>>();
     final client = HttpClient()

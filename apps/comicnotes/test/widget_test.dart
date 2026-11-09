@@ -221,7 +221,7 @@ void main() {
       await tester.tap(find.byTooltip('下一页'));
       await tester.pumpAndSettle();
       expect(find.text('继续阅读：Volume 2'), findsOneWidget);
-      await tester.tap(find.text('继续阅读：Volume 2'));
+      await tester.tap(find.text('继续阅读下一本'));
       await _pumpReaderVolume(tester, 'Volume 2');
       expect(find.text('Volume 2'), findsOneWidget);
       expect(find.text('2 / 2'), findsOneWidget);
@@ -247,6 +247,8 @@ void main() {
   testWidgets(
     'two named volumes share a series and retain independent identities',
     (tester) async {
+      final root = Directory.systemTemp.createTempSync('named-volumes-');
+      addTearDown(() => root.deleteSync(recursive: true));
       final database = sqlite3.openInMemory();
       addTearDown(database.dispose);
       final catalog = SqliteLibraryCatalog(database);
@@ -254,7 +256,7 @@ void main() {
       await tester.pumpWidget(
         ComicNotesApp(
           catalog: catalog,
-          documentsDirectory: '/managed',
+          documentsDirectory: '${root.path}/managed',
           selectCbzPath: () async => '/fixtures/我内心的糟糕念头（台版）第0${volume++}卷.cbz',
           importCbz: (source, managed, id) async => ImportedComicDocument(
             document: _TestDocument(source, id: id),
@@ -266,7 +268,13 @@ void main() {
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
       for (var i = 0; i < 2; i++) {
-        await tester.tap(find.byTooltip('导入漫画'));
+        await _chooseLocalFileImport(tester);
+        await _pumpImportUntil(
+          tester,
+          () =>
+              catalog.entries.length == i + 1 &&
+              find.textContaining('已导入 ').evaluate().isNotEmpty,
+        );
         await tester.pumpAndSettle();
       }
       final entries = catalog.entries;
@@ -416,7 +424,7 @@ void main() {
         findsOneWidget,
       );
     }
-    expect(find.text('日版 · CBZ · 2 页'), findsOneWidget);
+    expect(find.text('日版 · 2 页'), findsOneWidget);
     expect(
       find.descendant(
         of: find.byKey(ValueKey(alternateDocument.id)),
@@ -493,6 +501,12 @@ void main() {
     expect(find.text('作品详情'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
+    expect(find.byTooltip('管理书架'), findsNothing);
+    await tester.longPress(find.text('Favorites'));
+    await tester.pumpAndSettle();
+    expect(find.text('重命名书架'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Favorites'));
     await tester.pumpAndSettle();
     expect(find.text('Shelf Series'), findsOneWidget);
@@ -523,7 +537,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(catalog.entries.single.series.title, 'Blue Period');
-    expect(find.text('1 卷 · 未读'), findsOneWidget);
+    expect(find.text('共 1 卷'), findsOneWidget);
+    expect(find.text('系列未读'), findsOneWidget);
     await tester.tap(find.text('Blue Period').first);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, '第 1 卷'));
@@ -617,7 +632,10 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final catalog = MemoryLibraryCatalog();
     const cbzPath = '/fixtures/sample.cbz';
-    const managedDirectory = '/managed';
+    final root = Directory.systemTemp.createTempSync('reader-import-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+    final managedDirectory = '${root.path}/managed';
     var pickerCalls = 0;
     await tester.pumpWidget(
       ComicNotesApp(
@@ -627,11 +645,15 @@ void main() {
           pickerCalls++;
           return cbzPath;
         },
-        importCbz: (source, managed, DocumentId id) async =>
-            ImportedComicDocument(
-              document: _TestDocument('$managed/imported.cbz', id: id),
-              replicaLocation: '$managed/imported.cbz',
-            ),
+        importCbz: (source, managed, DocumentId id) async {
+          final replica = File('$managed/imported.cbz');
+          replica.parent.createSync(recursive: true);
+          replica.writeAsBytesSync([0]);
+          return ImportedComicDocument(
+            document: _TestDocument(replica.path, id: id),
+            replicaLocation: replica.path,
+          );
+        },
         openDocument: (DocumentId id) async =>
             _TestDocument('synthetic', id: id),
       ),
@@ -639,19 +661,21 @@ void main() {
     await tester.tap(find.text('全部').first);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.widgetWithText(FilledButton, '导入漫画'));
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 250)),
+    await _chooseLocalFileImport(tester);
+    await _pumpImportUntil(
+      tester,
+      () =>
+          catalog.entries.isNotEmpty &&
+          find.textContaining('已导入 ').evaluate().isNotEmpty,
     );
-    await tester.pump();
 
     expect(pickerCalls, 1);
 
     final entry = catalog.entries.single;
     expect(entry.document.pageCount, 2);
     expect(entry.replica?.location, isNot(cbzPath));
-    expect(find.text('1 卷 · 未读'), findsOneWidget);
+    expect(find.text('共 1 卷'), findsOneWidget);
+    expect(find.text('系列未读'), findsOneWidget);
 
     await tester.tap(find.text('sample').first);
     await tester.pumpAndSettle();
@@ -679,21 +703,28 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.byType(ComicReaderScreen), findsNothing);
-    expect(find.text('1 卷 · 已读 100%'), findsOneWidget);
+    expect(find.text('100%'), findsOneWidget);
+    expect(find.text('系列 · 1 卷'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('导入漫画'));
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 250)),
+    await _chooseLocalFileImport(tester);
+    await _pumpImportUntil(
+      tester,
+      () => find.text('这本漫画已在书库中。').evaluate().isNotEmpty,
     );
-    await tester.pump();
-    expect(catalog.entries, hasLength(2));
+    expect(pickerCalls, 2);
+    expect(catalog.entries, hasLength(1));
+    expect(catalog.entries.single.document.id, entry.document.id);
+    expect(catalog.entries.single.progress?.pageIndex, 1);
+    expect(find.text('这本漫画已在书库中。'), findsOneWidget);
     expect(
       catalog.entries.map((entry) => entry.series.id).toSet(),
       hasLength(1),
     );
     expect(catalog.seriesSummaries, hasLength(1));
-    expect(catalog.seriesSummaries.single.publicationCount, 2);
+    expect(catalog.seriesSummaries.single.publicationCount, 1);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => Future<void>.value());
+    expect(tester.takeException(), isNull);
   });
 
   for (final nativeEditor in [false, true]) {
@@ -735,7 +766,7 @@ void main() {
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
 
-      await tester.tap(find.widgetWithText(FilledButton, '导入漫画'));
+      await _chooseLocalFileImport(tester);
       await tester.pump();
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 250)),
@@ -894,6 +925,34 @@ void main() {
       ]);
     });
   }
+}
+
+Future<void> _chooseLocalFileImport(WidgetTester tester) async {
+  await tester.runAsync(() => tester.tap(find.byTooltip('添加漫画')));
+  await tester.pumpAndSettle();
+  await tester.runAsync(() => tester.tap(find.text('导入本地文件…')));
+}
+
+Future<void> _pumpImportUntil(
+  WidgetTester tester,
+  bool Function() ready,
+) async {
+  for (var attempt = 0; attempt < 100; attempt++) {
+    if (ready()) return;
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 30)),
+    );
+    await tester.pump(const Duration(milliseconds: 30));
+  }
+  expect(
+    ready(),
+    isTrue,
+    reason: tester
+        .widgetList<Text>(find.byType(Text))
+        .map((widget) => widget.data)
+        .whereType<String>()
+        .join(' · '),
+  );
 }
 
 Future<void> _pumpReaderVolume(WidgetTester tester, String title) async {

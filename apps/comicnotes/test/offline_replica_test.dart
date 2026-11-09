@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:comicnotes/features/offline/download_queue.dart';
 import 'package:comicnotes/features/offline/download_queue_store.dart';
+import 'package:comicnotes/features/offline/download_queue_ui.dart';
 import 'package:comicnotes/features/offline/offline_actions.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
@@ -14,6 +15,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_source_115/comicnotes_source_115.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'remote_fixture.dart';
 
@@ -57,10 +59,12 @@ class ControlledRemote extends RemoteFixture {
 }
 
 class StreamedRemote extends RemoteFixture implements DownloadStorageSource {
-  StreamedRemote(super.bytes, {this.truncated = false})
+  StreamedRemote(super.bytes, {this.truncated = false, this.downloadError})
     : super(id: const SourceId('streamed'));
 
   final bool truncated;
+  final Object? downloadError;
+  static const chunkSize = 8192;
   int downloadOpens = 0;
 
   @override
@@ -90,7 +94,7 @@ class StreamedRemote extends RemoteFixture implements DownloadStorageSource {
     CancellationToken? cancellation,
   }) async* {
     downloadOpens++;
-    const chunkSize = 8192;
+    if (downloadError case final error?) throw error;
     final end = truncated ? bytes.length - 1 : bytes.length;
     for (var start = 0; start < end; start += chunkSize) {
       cancellation?.throwIfCancelled();
@@ -216,7 +220,17 @@ class _FaultWriter extends OfflineWriter {
 class FaultStore extends SqliteOfflineStore {
   FaultStore(super.db);
   bool failPublish = false, failDelete = false;
+  final transferCheckpoints = <int>[];
   void Function()? committed;
+
+  @override
+  void save(OfflineOperation o) {
+    super.save(o);
+    if (o.phase == OfflinePhase.transferring && o.written > 0) {
+      transferCheckpoints.add(o.written);
+    }
+  }
+
   @override
   void publish(OfflineOperation o, String p, void Function() check) {
     if (failPublish) throw StateError('synthetic DB failure');
@@ -291,9 +305,9 @@ class OfflineFixture {
     remote.peakFlight = 0;
   }
 
-  void openDb() {
+  void openDb({String? offlineRoot}) {
     usage = ReplicaUsage();
-    files = FaultFiles('${dir.path}/offline');
+    files = FaultFiles(offlineRoot ?? '${dir.path}/offline');
     db = sqlite3.open('${dir.path}/library.sqlite');
     catalog = SqliteLibraryCatalog(db);
     documents = SqliteDocumentStore(db);
@@ -390,6 +404,11 @@ void main() {
       expect(result.written, source.bytes.length);
       expect(source.downloadOpens, 1);
       expect(source.opens, 0);
+      expect(f.store.transferCheckpoints.first, StreamedRemote.chunkSize);
+      expect(
+        f.store.transferCheckpoints.length,
+        lessThan((source.bytes.length / StreamedRemote.chunkSize).ceil()),
+      );
       f.registry.unregister(source.id);
       f.db.dispose();
       f.openDb();
@@ -422,6 +441,7 @@ void main() {
 
       expect(result.phase, OfflinePhase.failed);
       expect(result.error, 'invalidLength');
+      expect(f.coordinator.status(id)?.written, source.bytes.length - 1);
       expect(source.downloadOpens, 1);
       expect(source.opens, 0);
       expect(await f.files.length(result.staging), isNull);
@@ -437,6 +457,78 @@ void main() {
       );
     },
   );
+  for (final (error, reason, label) in [
+    (
+      Pan115StorageSource.originalUnavailable,
+      'originalUnavailable',
+      '当前来源限制访问此文件的原件',
+    ),
+    (
+      const SourceException(
+        kind: SourceErrorKind.forbidden,
+        message: 'upstream details',
+        retryable: false,
+      ),
+      'forbidden',
+      '当前文件无访问权限',
+    ),
+    (
+      const SourceException(
+        kind: SourceErrorKind.integrity,
+        message: 'upstream details',
+        retryable: false,
+      ),
+      'integrity',
+      '文件内容已改变或校验失败，原阅读记录仍保留',
+    ),
+    (
+      const SourceException(
+        kind: SourceErrorKind.unauthorized,
+        message: 'upstream details',
+        retryable: false,
+      ),
+      'unauthorized',
+      '所选来源需要重新授权',
+    ),
+    (
+      const AccountException(AccountProblem.repairRequired),
+      'authRequired',
+      '所选来源需要重新授权',
+    ),
+    (
+      const AccountException(AccountProblem.offline),
+      'offline',
+      '网络离线，请恢复连接后继续',
+    ),
+    (const AccountException(AccountProblem.timeout), 'timeout', '来源响应超时，请手动重试'),
+  ]) {
+    test('whole-file download preserves and reports $reason', () async {
+      final source = StreamedRemote(
+        remoteArchive(count: 2),
+        downloadError: error,
+      );
+      final registered = await f.registerStreamed(source);
+      final id = registered.document.id;
+      final queue = queueForFixture(f);
+      addTearDown(queue.dispose);
+      expect(queue.enqueue(id), DownloadEnqueueResult.added);
+
+      final failed = queuedState(queue, id, DownloadQueueState.needsAttention);
+      queue.start();
+      await failed.timeout(const Duration(seconds: 8));
+
+      final operation = f.coordinator.status(id)!;
+      expect(operation.phase, OfflinePhase.failed);
+      expect(operation.error, reason);
+      final saved = SqliteDownloadQueueStore(f.db).load().single;
+      expect(saved.reason, reason);
+      expect(downloadQueueReason(saved.reason), label);
+      expect(
+        f.documents.replicasForDocument(id).single.id,
+        registered.replica!.id,
+      );
+    });
+  }
   testWidgets('compact offline actions download and keep cancellation safe', (
     tester,
   ) async {
@@ -459,8 +551,8 @@ void main() {
         ),
       ),
     );
-    expect(find.text('加入队列'), findsOneWidget);
-    await tester.tap(find.text('加入队列'));
+    expect(find.byTooltip('加入队列'), findsOneWidget);
+    await tester.tap(find.byTooltip('加入队列'));
     await tester.pumpAndSettle();
     expect(f.coordinator.active, isNull);
     expect(
@@ -486,8 +578,8 @@ void main() {
       find.textContaining('已下载 · 离线可读', findRichText: true),
       findsOneWidget,
     );
-    expect(find.text('移除下载'), findsOneWidget);
-    await tester.tap(find.text('移除下载'));
+    expect(find.byTooltip('移除下载'), findsOneWidget);
+    await tester.tap(find.byTooltip('移除下载'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
@@ -784,6 +876,89 @@ void main() {
         expect(f.remote.opens, requests);
       },
     );
+  }
+  for (final (altered, observerThrows) in [
+    (false, false),
+    (true, false),
+    (false, true),
+  ]) {
+    test('completed replica recovery in a new storage root '
+        '(altered: $altered, observerThrows: $observerThrows)', () async {
+      final identity = f.identity();
+      final downloaded = await f.download();
+      final id = downloaded.documentId;
+      final original = File(await f.files.path(downloaded.target));
+      final previous = f.documents
+          .replicasForDocument(id)
+          .singleWhere((replica) => replica.id == downloaded.replicaId);
+      final newRoot = '${f.dir.path}/new-container/offline';
+      final target = File('$newRoot/${downloaded.target}');
+      await target.parent.create(recursive: true);
+      await original.copy(target.path);
+      if (altered) {
+        final bytes = await target.readAsBytes();
+        bytes[0] ^= 1;
+        await target.writeAsBytes(bytes);
+      }
+      await original.writeAsString('old path is outside current storage');
+      f.registry.unregister(f.remote.id);
+      f.db.dispose();
+      f.openDb(offlineRoot: newRoot);
+
+      final progress = <OfflineRecoveryProgress>[];
+      await f.coordinator.recover(
+        onProgress: (value) {
+          progress.add(value);
+          if (observerThrows && value.fileBytes > 0) {
+            throw StateError('Synthetic progress observer failure');
+          }
+        },
+      );
+      expect(progress.first.completed, 0);
+      expect(progress.first.total, 1);
+      final hashing = progress.where((p) => p.fileBytes > 0).toList();
+      expect(hashing.first.verifiedBytes, 0);
+      expect(hashing.last.verifiedBytes, downloaded.size);
+      expect(hashing.last.fileBytes, downloaded.size);
+      expect(progress.last.completed, 1);
+      expect(progress.last.fraction, 1);
+
+      final restored = f.documents
+          .replicasForDocument(id)
+          .singleWhere((replica) => replica.id == downloaded.replicaId);
+      expect(
+        await original.readAsString(),
+        'old path is outside current storage',
+      );
+      expect(f.identity(), identity);
+      if (altered) {
+        expect(f.store.latest(id)?.phase, OfflinePhase.quarantined);
+        expect(restored.availability, DocumentAvailability.unavailable);
+        expect(restored.location, previous.location);
+        expect(await target.length(), downloaded.size);
+      } else {
+        expect(f.store.latest(id)?.phase, OfflinePhase.completed);
+        expect(restored.location, target.path);
+        expect(restored.sourceId, previous.sourceId);
+        expect(restored.fingerprint, previous.fingerprint);
+        expect(restored.cachedAt, previous.cachedAt);
+        expect(restored.updatedAt, previous.updatedAt);
+        // A second recovery with the current locator should only check length.
+        f.files.fault = 'digest';
+        progress.clear();
+        await f.coordinator.recover(onProgress: progress.add);
+        expect(progress.every((p) => p.fileBytes == 0), isTrue);
+        expect(progress.last.completed, 1);
+        expect(await target.length(), downloaded.size);
+        final opened = await f.open(id);
+        try {
+          expect(opened.id, id);
+          await checkImage(await opened.readPage(1));
+        } finally {
+          await opened.close();
+        }
+      }
+    });
   }
   test(
     'R1 quarantined published file survives repeated restart recovery',

@@ -15,9 +15,15 @@ Future<bool> openSeriesMetadataLink(Uri link) async =>
     true;
 
 class SeriesCredits extends StatelessWidget {
-  const SeriesCredits({super.key, this.author, this.publisher});
+  const SeriesCredits({
+    super.key,
+    this.author,
+    this.publisher,
+    this.onBrowseAuthor,
+  });
 
   final String? author, publisher;
+  final ValueChanged<String>? onBrowseAuthor;
 
   @override
   Widget build(BuildContext context) {
@@ -28,7 +34,22 @@ class SeriesCredits extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: CNSpace.xxs),
       child: Row(
         children: [
-          if (author.isNotEmpty) Flexible(child: _SeriesCredit.author(author)),
+          if (author.isNotEmpty)
+            Flexible(
+              child: onBrowseAuthor == null
+                  ? _SeriesCredit.author(author)
+                  : TextButton(
+                      key: const ValueKey('series-author-link'),
+                      onPressed: () => onBrowseAuthor!(author),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        minimumSize: const Size(0, 28),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        alignment: Alignment.centerLeft,
+                      ),
+                      child: _SeriesCredit.author(author),
+                    ),
+            ),
           if (author.isNotEmpty && publisher.isNotEmpty)
             const SizedBox(width: CNSpace.xs),
           if (publisher.isNotEmpty)
@@ -180,12 +201,14 @@ class SeriesMetadataPanel extends StatelessWidget {
     required this.seriesId,
     required this.title,
     this.author,
+    this.onBrowseAuthor,
     this.appPreferences,
     this.relatedLinks,
   });
   final ComicDiscovery model;
   final String seriesId, title;
   final String? author;
+  final ValueChanged<String>? onBrowseAuthor;
   final AppPreferencesStore? appPreferences;
   final Widget? relatedLinks;
 
@@ -248,7 +271,11 @@ class SeriesMetadataPanel extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SeriesCredits(author: author, publisher: publisher),
+          SeriesCredits(
+            author: author,
+            publisher: publisher,
+            onBrowseAuthor: onBrowseAuthor,
+          ),
           Wrap(
             spacing: 6,
             runSpacing: 2,
@@ -273,7 +300,7 @@ class SeriesMetadataPanel extends StatelessWidget {
                 )
               else ...[
                 if (canChoose)
-                  PopupMenuButton<SeriesRatingSource>(
+                  CNPopupMenuButton<SeriesRatingSource>(
                     tooltip: '选择评分来源',
                     itemBuilder: (_) => [
                       CheckedPopupMenuItem(
@@ -399,7 +426,7 @@ class SeriesPublicationReferenceDetails extends StatelessWidget {
               when latest > 0)
             Text('条目最高卷号记录：$latest'),
           if (data['releaseDate'] case final String date when date.isNotEmpty)
-            Text('系列条目日期：$date'),
+            Text('条目日期：$date'),
           if (time != null)
             Text(
               '记录于 ${time.toIso8601String().substring(0, 16).replaceFirst('T', ' ')}',

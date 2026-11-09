@@ -8,12 +8,14 @@ import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../covers/comic_cover.dart';
+import '../covers/cover_cache.dart';
 import '../notes/note_editor.dart' show noteTitle;
 import 'global_search_controller.dart';
 
 export 'global_search_controller.dart';
 
-/// Metadata search only: opening this page never reads a comic or its images.
+/// Matches library metadata without opening any comic sources.
 List<LibraryEntry> searchLibraryEntries(
   Iterable<LibraryEntry> entries,
   String text, {
@@ -52,6 +54,49 @@ List<LibraryEntry> searchLibraryEntries(
   });
 }
 
+class GlobalSearchField extends StatelessWidget {
+  const GlobalSearchField({
+    super.key,
+    required this.controller,
+    this.autofocus = false,
+    this.onTap,
+    this.onClear,
+    this.onChanged,
+    this.onSubmitted,
+  });
+
+  final GlobalSearchController controller;
+  final bool autofocus;
+  final VoidCallback? onTap, onClear;
+  final ValueChanged<String>? onChanged, onSubmitted;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: controller.field,
+    builder: (context, value, _) => TextField(
+      key: const ValueKey('global-search-field'),
+      controller: controller.field,
+      focusNode: controller.focusNode,
+      autofocus: autofocus,
+      textInputAction: TextInputAction.search,
+      onTap: onTap,
+      onChanged: onChanged,
+      onSubmitted: onSubmitted,
+      decoration: InputDecoration(
+        hintText: '搜索书库与笔记',
+        prefixIcon: const Icon(CupertinoIcons.search, size: 18),
+        suffixIcon: value.text.isEmpty && onClear == null
+            ? null
+            : IconButton(
+                tooltip: value.text.isEmpty ? '退出搜索' : '清除搜索',
+                onPressed: onClear ?? controller.clear,
+                icon: const Icon(CupertinoIcons.xmark_circle_fill, size: 17),
+              ),
+      ),
+    ),
+  );
+}
+
 class GlobalSearchPage extends StatefulWidget {
   const GlobalSearchPage({
     super.key,
@@ -60,15 +105,19 @@ class GlobalSearchPage extends StatefulWidget {
     required this.controller,
     required this.onOpenBook,
     required this.onOpenNote,
+    this.covers,
     this.tagsBySeries = const {},
+    this.embedded = false,
   });
 
   final LibraryCatalog catalog;
   final AnnotationStore store;
   final GlobalSearchController controller;
+  final CoverCache? covers;
   final Map<String, Set<String>> tagsBySeries;
   final Future<void> Function(LibraryEntry) onOpenBook;
   final Future<void> Function(Annotation) onOpenNote;
+  final bool embedded;
 
   @override
   State<GlobalSearchPage> createState() => _GlobalSearchPageState();
@@ -214,51 +263,39 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     final palette = CNPalette.of(context);
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): controller.clear,
+        if (!widget.embedded)
+          const SingleActivator(LogicalKeyboardKey.escape): controller.clear,
       },
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(32, 24, 24, 20),
+            padding: widget.embedded
+                ? const EdgeInsets.fromLTRB(32, 0, 32, 14)
+                : const EdgeInsets.fromLTRB(32, 24, 24, 20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '搜索',
-                  style: Theme.of(context).textTheme.displaySmall!.copyWith(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 680),
-                  child: TextField(
-                    key: const ValueKey('global-search-field'),
-                    controller: controller.field,
-                    focusNode: controller.focusNode,
-                    autofocus: true,
-                    textInputAction: TextInputAction.search,
-                    onSubmitted: (_) => _load(),
-                    decoration: InputDecoration(
-                      hintText: '搜索书库与笔记',
-                      prefixIcon: const Icon(CupertinoIcons.search, size: 18),
-                      suffixIcon: controller.field.text.isEmpty
-                          ? null
-                          : IconButton(
-                              tooltip: '清除搜索',
-                              onPressed: controller.clear,
-                              icon: const Icon(
-                                CupertinoIcons.xmark_circle_fill,
-                                size: 17,
-                              ),
-                            ),
+                if (!widget.embedded) ...[
+                  Text(
+                    '搜索',
+                    style: Theme.of(context).textTheme.displaySmall!.copyWith(
+                      fontSize: 28,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0,
                     ),
                   ),
-                ),
-                const SizedBox(height: 14),
+                  const SizedBox(height: 16),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 680),
+                    child: GlobalSearchField(
+                      controller: controller,
+                      autofocus: true,
+                      onSubmitted: (_) => _load(),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
                 CupertinoSlidingSegmentedControl<GlobalSearchScope>(
                   groupValue: controller.scope,
                   children: const {
@@ -365,7 +402,21 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
 
   Widget _book(LibraryEntry entry) => _row(
     key: ValueKey('search-book-${entry.document.id.value}'),
-    icon: CupertinoIcons.book,
+    leading: SizedBox(
+      width: 44,
+      height: 44 / CNLayout.posterAspectRatio,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(4),
+        child: ComicCover(
+          document: entry.document,
+          title: entry.series.title,
+          seriesCover: entry.series.coverUri,
+          cache: widget.covers,
+          cachedOnly: true,
+          centerInFrame: true,
+        ),
+      ),
+    ),
     title: entry.series.title,
     subtitle: [
       entry.publication.title,
@@ -387,11 +438,15 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
         : '${entry.series.title} · ${entry.publication.title}';
     return _row(
       key: ValueKey('search-note-${note.id.value}'),
-      icon: switch (note.kind) {
-        AnnotationKind.region => CupertinoIcons.photo,
-        AnnotationKind.pageNote => CupertinoIcons.doc_text,
-        AnnotationKind.bookmark => CupertinoIcons.bookmark,
-      },
+      leading: Icon(
+        switch (note.kind) {
+          AnnotationKind.region => CupertinoIcons.photo,
+          AnnotationKind.pageNote => CupertinoIcons.doc_text,
+          AnnotationKind.bookmark => CupertinoIcons.bookmark,
+        },
+        size: 22,
+        color: CNPalette.of(context).textSecondary,
+      ),
       title: noteTitle(note),
       subtitle:
           '$source${note.pageIndex == null ? '' : ' · 第 ${note.pageIndex! + 1} 页'}${entry == null ? ' · 原作不可用' : ''}',
@@ -406,7 +461,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
 
   Widget _row({
     required Key key,
-    required IconData icon,
+    required Widget leading,
     required String title,
     required String subtitle,
     String? detail,
@@ -423,16 +478,8 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 3),
-                child: Icon(
-                  icon,
-                  size: 22,
-                  color: CNPalette.of(context).textSecondary,
-                ),
-              ),
+              leading,
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -463,10 +510,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
                   ],
                 ),
               ),
-              const Padding(
-                padding: EdgeInsets.only(top: 3),
-                child: Icon(CupertinoIcons.chevron_right, size: 13),
-              ),
+              const Icon(CupertinoIcons.chevron_right, size: 13),
             ],
           ),
         ),

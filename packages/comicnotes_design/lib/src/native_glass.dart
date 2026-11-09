@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/services.dart';
+import 'modal_activity.dart';
 
 /// Slider with non-committing hover/drag preview notifications.
 class CNPreviewSlider extends Slider {
@@ -50,10 +51,13 @@ abstract final class CNNativeGlass {
       if (w is DefaultTextStyle) return text(w.child);
       if (w is Semantics) return text(w.child);
       if (w is Center) return text(w.child);
+      if (w is Flexible) return text(w.child);
+      if (w is SingleChildRenderObjectWidget) return text(w.child);
       return '';
     }
 
     String? symbol(Widget? w) {
+      if (w is Padding) return symbol(w.child);
       if (w is Row) {
         for (final child in w.children) {
           final value = symbol(child);
@@ -67,6 +71,7 @@ abstract final class CNNativeGlass {
         CupertinoIcons.chevron_right: 'chevron.right',
         CupertinoIcons.chevron_down: 'chevron.down',
         CupertinoIcons.sort_down: 'line.3.horizontal.decrease',
+        CupertinoIcons.line_horizontal_3_decrease: 'line.3.horizontal.decrease',
         CupertinoIcons.arrow_up_arrow_down: 'arrow.up.arrow.down',
         CupertinoIcons.slider_horizontal_3: 'slider.horizontal.3',
         CupertinoIcons.square_grid_2x2: 'square.grid.2x2',
@@ -84,13 +89,19 @@ abstract final class CNNativeGlass {
         CupertinoIcons.bookmark: 'bookmark',
         CupertinoIcons.doc_on_doc: 'doc.on.doc',
         CupertinoIcons.doc_text: 'doc.text',
+        CupertinoIcons.link: 'link',
+        CupertinoIcons.search: 'magnifyingglass',
+        CupertinoIcons.arrow_clockwise: 'arrow.clockwise',
         CupertinoIcons.photo_on_rectangle: 'photo.on.rectangle',
         CupertinoIcons.viewfinder: 'viewfinder',
         CupertinoIcons.eye: 'eye',
         CupertinoIcons.square_stack_3d_up: 'square.stack.3d.up',
         CupertinoIcons.cloud_download: 'icloud.and.arrow.down',
+        CupertinoIcons.xmark: 'xmark',
         CupertinoIcons.xmark_circle: 'xmark.circle',
         CupertinoIcons.trash: 'trash',
+        CupertinoIcons.rotate_right: 'rotate.right',
+        Icons.checklist_rounded: 'checklist',
       }[icon];
     }
 
@@ -113,13 +124,15 @@ abstract final class CNNativeGlass {
         callbacks[id] = (_) =>
             (w.onPressed ?? () => Navigator.maybePop(context))();
       } else if (w is IconButton) {
+        final active = w.isSelected == true;
         items.add({
           'id': id,
           'kind': 'button',
           'label': w.tooltip ?? '',
-          'symbol': symbol(w.icon) ?? 'ellipsis',
+          'symbol':
+              symbol(active ? w.selectedIcon ?? w.icon : w.icon) ?? 'ellipsis',
           'enabled': w.onPressed != null,
-          'selected': w.color != null,
+          'selected': active || w.color != null,
         });
         callbacks[id] = (_) => w.onPressed?.call();
       } else if (w is PopupMenuButton) {
@@ -129,6 +142,8 @@ abstract final class CNNativeGlass {
         // which fails for typed menus. Preserve the original function and
         // invoke it with the original entry value.
         final Function? onSelected = (w as dynamic).onSelected;
+        callbacks['$id:opened'] = (_) => w.onOpened?.call();
+        callbacks['$id:canceled'] = (_) => w.onCanceled?.call();
         final options = <Map<String, Object?>>[];
         for (var index = 0; index < entries.length; index++) {
           final entry = entries[index];
@@ -146,6 +161,8 @@ abstract final class CNNativeGlass {
               if (symbol(entry.child) case final value?) 'symbol': value,
             });
             callbacks[optionId] = (_) {
+              if (!entry.enabled) return;
+              entry.onTap?.call();
               if (onSelected != null) Function.apply(onSelected, [entry.value]);
             };
           } else {
@@ -156,7 +173,7 @@ abstract final class CNNativeGlass {
           'id': id,
           'kind': 'menu',
           'label': w.tooltip ?? '',
-          'symbol': symbol(w.icon) ?? 'ellipsis',
+          'symbol': symbol(w.icon) ?? symbol(w.child) ?? 'ellipsis',
           'options': options,
           'enabled': w.enabled,
         });
@@ -223,6 +240,9 @@ class _NativeSurface extends StatefulWidget {
 
 class _NativeSurfaceState extends State<_NativeSurface> {
   MethodChannel? channel;
+  final _openMenus = <String, VoidCallback>{};
+  final _menuCallbacks = <String, Map<String, void Function(Object?)>>{};
+  bool _updatePending = false;
   Map<String, Object?> get params => {
     'items': widget.items,
     'radius': widget.radius,
@@ -231,12 +251,22 @@ class _NativeSurfaceState extends State<_NativeSurface> {
   @override
   void didUpdateWidget(covariant _NativeSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (jsonEncode(oldWidget.items) != jsonEncode(widget.items))
-      channel?.invokeMethod<void>('update', params);
+    if (jsonEncode(oldWidget.items) != jsonEncode(widget.items)) {
+      if (_openMenus.isNotEmpty) {
+        _updatePending = true;
+      } else {
+        channel?.invokeMethod<void>('update', params);
+      }
+    }
   }
 
   @override
   void dispose() {
+    for (final release in _openMenus.values) {
+      release();
+    }
+    _openMenus.clear();
+    _menuCallbacks.clear();
     channel?.setMethodCallHandler(null);
     super.dispose();
   }
@@ -249,9 +279,38 @@ class _NativeSurfaceState extends State<_NativeSurface> {
     onPlatformViewCreated: (id) {
       channel = MethodChannel('comicnotes/native-glass/$id');
       channel!.setMethodCallHandler((call) async {
-        if (!mounted || call.method != 'action') return;
+        if (!mounted) return;
         final args = Map<String, dynamic>.from(call.arguments as Map);
-        widget.callbacks[args['id']]?.call(args['value']);
+        final id = args['id'] as String;
+        if (call.method == 'menuOpened') {
+          if (!_openMenus.containsKey(id)) {
+            _openMenus[id] = CNModalActivity.begin();
+            _menuCallbacks[id] = Map.of(widget.callbacks);
+            widget.callbacks['$id:opened']?.call(null);
+          }
+          return;
+        }
+        if (call.method == 'menuClosed') {
+          final release = _openMenus.remove(id);
+          final callbacks = _menuCallbacks.remove(id) ?? widget.callbacks;
+          try {
+            if (release != null) {
+              if (args['selected'] != true)
+                callbacks['$id:canceled']?.call(null);
+            }
+          } finally {
+            release?.call();
+            if (_openMenus.isEmpty && _updatePending) {
+              _updatePending = false;
+              await channel?.invokeMethod<void>('update', params);
+            }
+          }
+          return;
+        }
+        if (call.method != 'action') return;
+        final callbacks =
+            _menuCallbacks[id.split(':').first] ?? widget.callbacks;
+        callbacks[id]?.call(args['value']);
       });
     },
   );

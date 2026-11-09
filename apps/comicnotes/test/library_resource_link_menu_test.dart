@@ -49,6 +49,17 @@ void main() {
         ),
     ]);
     final opened = <DocumentId>[];
+    void expectMenuIcons() {
+      final items = find.byWidgetPredicate((widget) => widget is PopupMenuItem);
+      expect(items, findsWidgets);
+      for (final item in tester.widgetList<PopupMenuItem<Object?>>(items)) {
+        expect(
+          find.descendant(of: find.byWidget(item), matching: find.byType(Icon)),
+          findsOneWidget,
+        );
+      }
+    }
+
     await tester.pumpWidget(
       ComicNotesApp(
         catalog: catalog,
@@ -69,6 +80,7 @@ void main() {
     );
     await menuGesture.up();
     await tester.pumpAndSettle();
+    expectMenuIcons();
     await tester.tap(find.text('复制作品链接'));
     await tester.pumpAndSettle();
     expect(clipboard.single, 'manjian://series?v=1&series=series-id');
@@ -77,6 +89,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('作品更多操作'));
     await tester.pumpAndSettle();
+    expectMenuIcons();
     await tester.tap(find.text('复制 Markdown 链接'));
     await tester.pumpAndSettle();
     expect(
@@ -87,6 +100,7 @@ void main() {
     for (final (id, option) in [('tw', '复制单本首页链接'), ('jp', '复制 Markdown 链接')]) {
       await tester.longPress(find.byKey(ValueKey(DocumentId(id))));
       await tester.pumpAndSettle();
+      expectMenuIcons();
       await tester.tap(find.text(option));
       await tester.pumpAndSettle();
     }
@@ -147,7 +161,7 @@ void main() {
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text(series.title));
+      await tester.tap(find.byKey(ValueKey(series.id.value)));
       await tester.pumpAndSettle();
 
       final menus = [
@@ -160,6 +174,13 @@ void main() {
       ];
       final menu = menus.single;
       final copy = menu.options.singleWhere((o) => o['label'] == '复制作品链接');
+      expect(copy['symbol'], 'link');
+      expect(
+        menu.options
+            .where((item) => item['separator'] != true)
+            .map((item) => item['symbol']),
+        everyElement(allOf(isA<String>(), isNotEmpty)),
+      );
       menu.view.onPlatformViewCreated!(832);
       await messenger.handlePlatformMessage(
         'comicnotes/native-glass/832',

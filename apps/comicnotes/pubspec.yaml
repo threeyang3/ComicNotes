@@ -11,6 +11,8 @@ environment:
 dependencies:
   comicnotes_source_baidu:
     path: ../../packages/comicnotes_source_baidu
+  comicnotes_source_115:
+    path: ../../packages/comicnotes_source_115
   comicnotes_source_quark:
     path: ../../packages/comicnotes_source_quark
   comicnotes_annotations:
@@ -56,6 +58,11 @@ flutter:
     enable-swift-package-manager: false
   uses-material-design: true
   assets:
+    - assets/cloud_providers/115.png
+    - assets/cloud_providers/baidu.png
+    - assets/cloud_providers/nutstore.png
+    - assets/cloud_providers/onedrive.png
+    - assets/cloud_providers/quark.png
     - assets/series_links/bangumi.png
     - assets/series_links/comicores.png
     - assets/series_links/volmoe.png

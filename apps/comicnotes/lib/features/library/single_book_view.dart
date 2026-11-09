@@ -16,6 +16,7 @@ import 'library_columns.dart';
 import 'library_table.dart';
 import 'shelf_grid.dart';
 import 'volume_display_name.dart';
+import 'publication_status.dart';
 
 class SingleBookView extends StatelessWidget {
   const SingleBookView({
@@ -23,10 +24,18 @@ class SingleBookView extends StatelessWidget {
     required this.entries,
     this.openMetadataDocument,
     this.loadMetadata,
+    this.loadFilePaths,
+    this.onRenameVolume,
+    this.onReview,
+    this.onRemark,
+    this.onFolderSettings,
     required this.listView,
     required this.coverWidth,
     this.visibleColumns,
     this.columnStyles = const {},
+    this.columnWidths = const {},
+    this.onColumnWidthsChanged,
+    this.sortResetKey,
     this.covers,
     required this.onRead,
     required this.onShelves,
@@ -41,14 +50,26 @@ class SingleBookView extends StatelessWidget {
     this.wantToRead = const {},
     this.onToggleWantToRead,
     this.onToggleRead,
+    this.onCropCover,
+    this.onResetCover,
+    this.batchSelection,
+    this.onToggleBatchItem,
   });
   final Future<ComicDocument> Function(DocumentId)? openMetadataDocument;
   final Future<ComicInfo?> Function(DocumentId)? loadMetadata;
+  final Future<List<BookFilePath>> Function(LibraryEntry)? loadFilePaths;
+  final ValueChanged<LibraryEntry>? onRenameVolume;
+  final ValueChanged<LibraryEntry>? onReview;
+  final ValueChanged<LibraryEntry>? onRemark;
+  final ValueChanged<LibraryEntry>? onFolderSettings;
   final List<LibraryEntry> entries;
   final bool listView;
   final double coverWidth;
   final Set<String>? visibleColumns;
   final Map<String, LibraryColumnStyle> columnStyles;
+  final Map<String, double> columnWidths;
+  final ValueChanged<Map<String, double>>? onColumnWidthsChanged;
+  final Object? sortResetKey;
   final CoverCache? covers;
   final ValueChanged<LibraryEntry> onRead, onShelves, onDetails;
   final LibraryFileAvailability Function(LibraryEntry) fileAvailability;
@@ -60,17 +81,21 @@ class SingleBookView extends StatelessWidget {
   final Set<SeriesId> wantToRead;
   final ValueChanged<LibraryEntry>? onToggleWantToRead;
   final ValueChanged<LibraryEntry>? onToggleRead;
+  final ValueChanged<LibraryEntry>? onCropCover, onResetCover;
+  final Set<Object>? batchSelection;
+  final ValueChanged<Object>? onToggleBatchItem;
 
   String _title(LibraryEntry entry) =>
-      volumeDisplayName(entry, includeSeries: true);
+      volumeDisplayName(entry, includeSeries: true, includeVolumeTitle: true);
 
   bool _unavailable(LibraryEntry entry) =>
       fileAvailability(entry) != LibraryFileAvailability.readable;
 
-  String _progress(LibraryEntry entry) => entry.isRead
+  String _progress(LibraryEntry entry) =>
+      entry.progress != null && entry.document.pageCount > 0
+      ? '${(entry.progressFraction * 100).round()}%'
+      : entry.isRead
       ? '已读完'
-      : entry.isReading
-      ? '已读 ${(entry.progressFraction * 100).round()}%'
       : '未读';
 
   String _format(LibraryEntry entry) => switch (entry.document.format) {
@@ -97,6 +122,7 @@ class SingleBookView extends StatelessWidget {
         cover: ComicCover(
           document: entry.document,
           title: entry.series.title,
+          seriesCover: entry.publication.coverUri,
           cache: covers,
           cachedOnly: _unavailable(entry),
           centerInFrame: true,
@@ -105,11 +131,11 @@ class SingleBookView extends StatelessWidget {
         subtitle: entry.series.author,
         description: entry.series.description,
         facts: [
-          ('格式', _format(entry)),
           if (fileEdition(entry) case final edition?) ('版本', edition),
           if (entry.document.pageCount > 0)
             ('页数', '${entry.document.pageCount} 页'),
           ('进度', _progress(entry)),
+          ('连载状态', entry.series.publicationStatus.label),
           if (_location(entry) case final location when location != '—')
             ('文件', location),
           if (_unavailable(entry) && entry.originLocations.isNotEmpty)
@@ -127,8 +153,12 @@ class SingleBookView extends StatelessWidget {
                 entry,
                 openDocument: openMetadataDocument!,
                 loadMetadata: loadMetadata,
+                loadFilePaths: loadFilePaths == null
+                    ? null
+                    : () => loadFilePaths!(entry),
+                covers: covers,
               ),
-              child: const Text('查看书目信息'),
+              child: const Text('文件详情'),
             ),
           TextButton(
             onPressed: () => onDetails(entry),
@@ -143,10 +173,20 @@ class SingleBookView extends StatelessWidget {
       return LibraryTable<LibraryEntry>(
         items: entries,
         itemId: (entry) => entry.document.id,
+        batchSelection: batchSelection,
+        onToggleBatchItem: onToggleBatchItem,
         title: _title,
         visibleColumns: visibleColumns,
         columnStyles: columnStyles,
+        columnWidths: columnWidths,
+        onColumnWidthsChanged: onColumnWidthsChanged,
+        sortResetKey: sortResetKey,
         columns: [
+          LibraryTableColumn(
+            column: LibraryListColumn.publicationStatus,
+            width: 82,
+            value: (entry) => entry.series.publicationStatus.label,
+          ),
           LibraryTableColumn(
             column: LibraryListColumn.author,
             width: 106,
@@ -162,13 +202,18 @@ class SingleBookView extends StatelessWidget {
           LibraryTableColumn(
             column: LibraryListColumn.format,
             width: 62,
-            minTableWidth: 285,
             value: _format,
           ),
           LibraryTableColumn(
             column: LibraryListColumn.progress,
             width: 70,
             value: _progress,
+            sortValue: (entry) =>
+                entry.progress != null && entry.document.pageCount > 0
+                ? entry.progressFraction
+                : entry.isRead
+                ? 1.0
+                : 0.0,
             fields: (entry) => {
               '百分比': '${(entry.progressFraction * 100).round()}',
             },
@@ -189,9 +234,9 @@ class SingleBookView extends StatelessWidget {
 
     Widget item(BuildContext context, int index) {
       final entry = entries[index];
+      final selected = batchSelection?.contains(entry.document.id);
       final subtitle = [
         ?fileEdition(entry),
-        entry.document.format.name.toUpperCase(),
         _progress(entry),
         if (downloaded.contains(entry.document.id)) '已下载',
         if (imported.contains(entry.document.id)) '本地导入',
@@ -200,21 +245,37 @@ class SingleBookView extends StatelessWidget {
       return GestureDetector(
         key: ValueKey(entry.document.id),
         behavior: HitTestBehavior.opaque,
-        onSecondaryTapDown: (details) =>
-            _showContextMenu(context, entry, details.globalPosition),
-        onLongPressStart: (details) =>
-            _showContextMenu(context, entry, details.globalPosition),
-        child: CNPosterCard(
-          alignMetadata: true,
-          cover: ComicCover(
-            document: entry.document,
-            title: entry.series.title,
-            cache: covers,
+        onSecondaryTapDown: selected == null
+            ? (details) =>
+                  _showContextMenu(context, entry, details.globalPosition)
+            : null,
+        onLongPressStart: selected == null
+            ? (details) =>
+                  _showContextMenu(context, entry, details.globalPosition)
+            : null,
+        child: Semantics(
+          checked: selected,
+          child: CNPosterCard(
+            alignMetadata: true,
+            cover: shelfSelectionCover(
+              publicationStatusCover(
+                ComicCover(
+                  document: entry.document,
+                  title: entry.series.title,
+                  seriesCover: entry.publication.coverUri,
+                  cache: covers,
+                ),
+                entry.series.publicationStatus,
+              ),
+              selected,
+            ),
+            title: _title(entry),
+            subtitle: subtitle,
+            placeholderSeed: entry.document.id.value,
+            onTap: selected == null
+                ? () => onRead(entry)
+                : () => onToggleBatchItem?.call(entry.document.id),
           ),
-          title: _title(entry),
-          subtitle: subtitle,
-          placeholderSeed: entry.document.id.value,
-          onTap: () => onRead(entry),
         ),
       );
     }
@@ -228,7 +289,7 @@ class SingleBookView extends StatelessWidget {
 
   Widget _menu(BuildContext context, LibraryEntry entry) => CNGlass(
     background: false,
-    child: PopupMenuButton<String>(
+    child: CNPopupMenuButton<String>(
       tooltip: '单本操作',
       padding: EdgeInsets.zero,
       icon: const Icon(CupertinoIcons.ellipsis, size: 16),
@@ -254,26 +315,83 @@ class SingleBookView extends StatelessWidget {
     BuildContext context,
     LibraryEntry entry,
   ) => [
-    PopupMenuItem(
+    libraryContextMenuItem(
       value: 'read',
-      child: Text(_unavailable(entry) ? '查看文件状态' : '打开阅读'),
+      icon: _unavailable(entry)
+          ? CupertinoIcons.info_circle
+          : CupertinoIcons.book,
+      label: _unavailable(entry) ? '查看文件状态' : '打开阅读',
     ),
     if (onToggleRead != null)
-      PopupMenuItem(
+      libraryContextMenuItem(
         value: 'toggleRead',
-        child: Text(entry.isRead ? '标为未读' : '标为已读'),
+        icon: CupertinoIcons.check_mark_circled,
+        label: entry.isRead ? '标为未读' : '标为已读',
       ),
     if (onToggleWantToRead != null)
-      PopupMenuItem(
+      libraryContextMenuItem(
         value: 'wantToRead',
-        child: Text(wantToRead.contains(entry.series.id) ? '移出欲读清单' : '加入欲读清单'),
+        icon: CupertinoIcons.bookmark,
+        label: wantToRead.contains(entry.series.id) ? '移出欲读清单' : '加入欲读清单',
       ),
-    const PopupMenuItem(value: 'shelves', child: Text('加入书架…')),
-    const PopupMenuItem(value: 'details', child: Text('查看所属系列')),
+    libraryContextMenuItem(
+      value: 'shelves',
+      icon: CupertinoIcons.bookmark,
+      label: '加入书架…',
+    ),
+    libraryContextMenuItem(
+      value: 'details',
+      icon: CupertinoIcons.square_stack_3d_up,
+      label: '查看所属系列',
+    ),
     if (openMetadataDocument != null && canShowBookMetadata(entry))
-      const PopupMenuItem(value: 'bookMetadata', child: Text('查看书目信息…')),
+      libraryContextMenuItem(
+        value: 'bookMetadata',
+        icon: CupertinoIcons.info_circle,
+        label: '文件详情…',
+      ),
+    if (onFolderSettings != null)
+      libraryContextMenuItem(
+        value: 'folderSettings',
+        icon: CupertinoIcons.folder,
+        label: '所属文件夹设置…',
+      ),
+    if (onRemark != null)
+      libraryContextMenuItem(
+        value: 'remark',
+        icon: CupertinoIcons.text_bubble,
+        label: '卷册备注…',
+      ),
+    if (onReview != null)
+      libraryContextMenuItem(
+        value: 'personalReview',
+        icon: CupertinoIcons.star,
+        label: '单本评价…',
+      ),
+    if (onRenameVolume != null)
+      libraryContextMenuItem(
+        value: 'renameVolume',
+        icon: CupertinoIcons.pencil,
+        label: '修改卷名…',
+      ),
+    if (onCropCover != null)
+      libraryContextMenuItem(
+        value: 'cropCover',
+        icon: CupertinoIcons.crop,
+        label: '裁剪单本封面…',
+      ),
+    if (onResetCover != null && entry.publication.coverUri != null)
+      libraryContextMenuItem(
+        value: 'resetCover',
+        icon: CupertinoIcons.arrow_counterclockwise,
+        label: '恢复原漫画封面',
+      ),
     if (remoteRelocationAction?.call(entry) case final relocation?)
-      PopupMenuItem(value: 'relocateRemote', child: Text(relocation.label)),
+      libraryContextMenuItem(
+        value: 'relocateRemote',
+        icon: CupertinoIcons.link,
+        label: relocation.label,
+      ),
     const PopupMenuDivider(),
     ...resourceLinkMenuItems(
       uriAction: copyResourceUri,
@@ -284,17 +402,24 @@ class SingleBookView extends StatelessWidget {
         (imported.contains(entry.document.id) && onRemoveLocal != null))
       const PopupMenuDivider(),
     if (downloaded.contains(entry.document.id) && onRemoveDownload != null)
-      const PopupMenuItem(value: 'removeDownload', child: Text('移除下载…')),
+      libraryContextMenuItem(
+        value: 'removeDownload',
+        icon: CupertinoIcons.minus_circle,
+        label: '移除下载…',
+      ),
     if (imported.contains(entry.document.id) && onRemoveLocal != null)
-      const PopupMenuItem(value: 'removeLocal', child: Text('删除本地文件…')),
+      libraryContextMenuItem(
+        value: 'removeLocal',
+        icon: CupertinoIcons.folder_badge_minus,
+        label: '删除本地文件…',
+      ),
     if (onPermanentlyDelete != null) ...[
       const PopupMenuDivider(),
-      PopupMenuItem(
+      libraryContextMenuItem(
         value: 'permanentlyDelete',
-        child: Text(
-          '永久删除书库记录…',
-          style: TextStyle(color: Theme.of(context).colorScheme.error),
-        ),
+        icon: CupertinoIcons.trash,
+        label: '永久删除书库记录…',
+        foregroundColor: Theme.of(context).colorScheme.error,
       ),
     ],
   ];
@@ -305,6 +430,12 @@ class SingleBookView extends StatelessWidget {
     if (value == 'wantToRead') onToggleWantToRead?.call(entry);
     if (value == 'shelves') onShelves(entry);
     if (value == 'details') onDetails(entry);
+    if (value == 'folderSettings') onFolderSettings?.call(entry);
+    if (value == 'remark') onRemark?.call(entry);
+    if (value == 'personalReview') onReview?.call(entry);
+    if (value == 'renameVolume') onRenameVolume?.call(entry);
+    if (value == 'cropCover') onCropCover?.call(entry);
+    if (value == 'resetCover') onResetCover?.call(entry);
     if (value == 'relocateRemote') remoteRelocationAction?.call(entry)?.run();
     if (value == 'bookMetadata' && openMetadataDocument != null) {
       showBookMetadata(
@@ -312,6 +443,10 @@ class SingleBookView extends StatelessWidget {
         entry,
         openDocument: openMetadataDocument!,
         loadMetadata: loadMetadata,
+        loadFilePaths: loadFilePaths == null
+            ? null
+            : () => loadFilePaths!(entry),
+        covers: covers,
       );
     }
     if (value == copyResourceUri || value == copyResourceMarkdown) {
@@ -391,7 +526,7 @@ Future<void> editBookShelves(
                 children: [
                   const Text(message),
                   for (final shelf in shelves)
-                    CheckboxListTile(
+                    CNCheckboxListTile(
                       title: Text(shelf.title),
                       subtitle: inherited.contains(shelf.id)
                           ? const Text('已由整系列收录')

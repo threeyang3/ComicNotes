@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:comicnotes/features/covers/cover_cache.dart';
 import 'package:comicnotes/features/sources/remote_preparation_controller.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
@@ -95,6 +96,105 @@ void main() {
       expect(db.select('PRAGMA foreign_key_check'), isEmpty);
       db.dispose();
       dir.deleteSync(recursive: true);
+    },
+  );
+
+  test(
+    'background batches avoid per-book library scans and recheck queued work',
+    () async {
+      final dir = await Directory.systemTemp.createTemp(
+        'manjian-batch-covers-',
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final catalog = _CountingCatalog(db);
+      final remote = RemoteFixture(remoteArchive(count: 1));
+      final registry = SourceRegistry([remote]);
+      final importer = AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      );
+      final ids = <DocumentId>[];
+      for (var i = 0; i < 12; i++) {
+        ids.add(
+          (await register(
+            importer,
+            registry,
+            remote,
+            'book-$i',
+          )).entry.document.id,
+        );
+      }
+      final skipped = catalog.summaryEntries[1].document.id;
+      catalog.fullScans = 0;
+      final entered = Completer<void>(), resume = Completer<void>();
+      remote.beforeStat = () async {
+        if (!entered.isCompleted) {
+          entered.complete();
+          await resume.future;
+        }
+      };
+      final coordinator = RemotePreparationController(
+        catalog: catalog,
+        registry: registry,
+        importer: importer,
+        openRaw: (_) => throw StateError('background work opened a reader'),
+        covers: CoverCache(
+          directory: dir.path,
+          openDocument: (_) =>
+              throw StateError('cover reopened an inspected book'),
+        ),
+      );
+      addTearDown(coordinator.dispose);
+      final ready = Completer<void>();
+      coordinator.addListener(() {
+        if (!ready.isCompleted &&
+            ids
+                .where((id) => id != skipped)
+                .every(
+                  (id) =>
+                      !catalog.browseDocument(id)!.document.needsPreparation,
+                )) {
+          ready.complete();
+        }
+      });
+      await entered.future.timeout(const Duration(seconds: 5));
+      try {
+        // Changes after the first snapshot must take effect before work starts.
+        catalog.setPreparationError(skipped, 'requires explicit retry');
+        ids.add(
+          (await register(
+            importer,
+            registry,
+            remote,
+            'late-book',
+          )).entry.document.id,
+        );
+        coordinator.schedule();
+        await Future<void>.delayed(Duration.zero);
+      } finally {
+        resume.complete();
+      }
+      await ready.future.timeout(const Duration(seconds: 10));
+      await Future<void>.delayed(Duration.zero);
+      // Initial batch, late arrival and at most one empty follow-up scan.
+      expect(catalog.fullScans, lessThanOrEqualTo(3));
+      expect(
+        catalog.browseDocument(skipped)!.document.preparationError,
+        'requires explicit retry',
+      );
+      expect(remote.opens, 12);
+      expect(remote.closes, remote.opens);
+      for (final id in ids.where((id) => id != skipped)) {
+        expect(
+          await coordinator.covers!.load(
+            catalog.browseDocument(id)!.document,
+            cachedOnly: true,
+          ),
+          isNotNull,
+        );
+      }
     },
   );
 
@@ -259,6 +359,224 @@ void main() {
   );
 
   test(
+    'detail cover bypasses a blocked batch and uses one source open',
+    () async {
+      final dir = await Directory.systemTemp.createTemp(
+        'manjian-detail-cover-',
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final catalog = SqliteLibraryCatalog(db);
+      final slow = RemoteFixture(
+        remoteArchive(count: 2),
+        id: const SourceId('slow'),
+      );
+      final fast = RemoteFixture(
+        remoteArchive(count: 2),
+        id: const SourceId('fast'),
+      );
+      final registry = SourceRegistry([slow, fast]);
+      final importer = AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      );
+      final first = await register(importer, registry, slow, 'first');
+      final entered = Completer<void>(), release = Completer<void>();
+      slow.beforeStat = () async {
+        if (!entered.isCompleted) entered.complete();
+        await release.future;
+      };
+      late final RemotePreparationController coordinator;
+      var reopened = 0;
+      final covers = CoverCache(
+        directory: dir.path,
+        openDocument: (_) {
+          reopened++;
+          throw StateError('prepared cover must reuse its inspection');
+        },
+        prepareDocument: (id) => coordinator.prepareForCover(id),
+      );
+      coordinator = RemotePreparationController(
+        catalog: catalog,
+        registry: registry,
+        importer: importer,
+        openRaw: (_) => throw StateError('cover must not open a reader'),
+        covers: covers,
+      );
+      addTearDown(() async {
+        // Join the existing inspection so no late work can outlive the DB.
+        final stopped = coordinator
+            .prepareForDownload(
+              first.entry.document.id,
+              first.entry.replica!,
+              CancellationController().token,
+            )
+            .then<void>((_) {}, onError: (_) {});
+        coordinator.dispose();
+        if (!release.isCompleted) release.complete();
+        await stopped;
+      });
+      await entered.future.timeout(const Duration(seconds: 5));
+      final others = <Document>[];
+      for (var i = 0; i < 12; i++) {
+        others.add(
+          (await register(importer, registry, fast, 'book-$i')).entry.document,
+        );
+      }
+      final target = others.last;
+      final loading = covers.load(target, priority: CoverPriority.foreground);
+      expect(
+        covers.load(target, priority: CoverPriority.foreground),
+        same(loading),
+      );
+      final file = await loading.timeout(const Duration(seconds: 5));
+      expect(file, isNotNull);
+      expect(release.isCompleted, isFalse);
+      expect(fast.opens, 1);
+      expect(fast.closes, 1);
+      expect(slow.opens, 0);
+      expect(reopened, 0);
+      expect(
+        others
+            .take(11)
+            .every(
+              (book) =>
+                  catalog.browseDocument(book.id)!.document.needsPreparation,
+            ),
+        isTrue,
+      );
+
+      final prepared = catalog.browseDocument(target.id)!.document;
+      final restarted = CoverCache(
+        directory: dir.path,
+        openDocument: (_) => throw StateError('disk hit opened a source'),
+        prepareDocument: (_) => throw StateError('disk hit prepared a book'),
+      );
+      addTearDown(restarted.dispose);
+      expect(
+        (await restarted.load(
+          prepared,
+          priority: CoverPriority.foreground,
+        ))?.path,
+        file!.path,
+      );
+      // A still-mounted caller can hold the old pending record during rebuild.
+      expect(
+        (await covers.load(target, priority: CoverPriority.foreground))?.path,
+        file.path,
+      );
+      expect(fast.opens, 1);
+    },
+  );
+
+  for (final interruption in [
+    'dispose',
+    'source replacement',
+    'file revision',
+  ]) {
+    test(
+      '$interruption during a shared cover inspection closes without publishing',
+      () async {
+        final dir = await Directory.systemTemp.createTemp(
+          'manjian-cover-close-',
+        );
+        addTearDown(() => dir.delete(recursive: true));
+        final db = sqlite3.openInMemory();
+        addTearDown(db.dispose);
+        final catalog = SqliteLibraryCatalog(db);
+        final remote = RemoteFixture(remoteArchive(count: 2));
+        final registry = SourceRegistry([remote]);
+        final importer = AddRemotePublication(
+          catalog: catalog,
+          validateFirstPage: checkImage,
+        );
+        final added = await register(importer, registry, remote, 'book');
+        final entered = Completer<void>(), release = Completer<void>();
+        Future<void> pause() async {
+          if (!entered.isCompleted) entered.complete();
+          await release.future;
+        }
+
+        if (interruption == 'dispose') {
+          remote.beforeRead = pause;
+        } else {
+          // Cover bytes have already been read and the document closed. They
+          // must still remain unpublished until this final validation succeeds.
+          remote.beforeStat = () async {
+            if (remote.stats == 2) await pause();
+          };
+        }
+        late final RemotePreparationController coordinator;
+        final covers = CoverCache(
+          directory: dir.path,
+          openDocument: (_) =>
+              throw StateError('cancelled cover reopened its source'),
+          prepareDocument: (id) => coordinator.prepareForCover(id),
+        );
+        coordinator = RemotePreparationController(
+          catalog: catalog,
+          registry: registry,
+          importer: importer,
+          openRaw: (_) => throw StateError('cover opened a reader'),
+          covers: covers,
+        );
+        var disposed = false;
+        Future<File?>? loading;
+        Future<void>? inspection;
+        addTearDown(() async {
+          if (!disposed) coordinator.dispose();
+          if (!release.isCompleted) release.complete();
+          await loading;
+          await inspection;
+        });
+        await entered.future.timeout(const Duration(seconds: 5));
+        // The cover may stop waiting as soon as its owner is disposed. Join the
+        // original inspection too, which still owns the late source document.
+        inspection = coordinator
+            .prepareForDownload(
+              added.entry.document.id,
+              added.entry.replica!,
+              CancellationController().token,
+            )
+            .then<void>((_) {}, onError: (_) {});
+        loading = covers.load(
+          added.entry.document,
+          priority: CoverPriority.foreground,
+        );
+        expect(
+          covers.load(added.entry.document, priority: CoverPriority.foreground),
+          same(loading),
+        );
+        final replacement = RemoteFixture(remote.bytes, id: remote.id);
+        if (interruption == 'dispose') {
+          coordinator.dispose();
+          disposed = true;
+        } else if (interruption == 'source replacement') {
+          registry.unregister(remote.id);
+          registry.register(replacement);
+        } else {
+          remote.revision = 'v2';
+        }
+        release.complete();
+        expect(await loading.timeout(const Duration(seconds: 5)), isNull);
+        await inspection.timeout(const Duration(seconds: 5));
+        expect(remote.opens, 1);
+        expect(remote.closes, 1);
+        expect(replacement.opens, 0);
+        expect(
+          catalog
+              .browseDocument(added.entry.document.id)!
+              .document
+              .needsPreparation,
+          isTrue,
+        );
+        expect(dir.listSync(), isEmpty);
+      },
+    );
+  }
+
+  test(
     'failed entry is retained and explicitly opening retries without duplicate',
     () async {
       final db = sqlite3.openInMemory();
@@ -393,6 +711,53 @@ void main() {
     expect(remote.reads, 0);
   });
 
+  test('cover extraction waits until all reader leases are released', () async {
+    final dir = await Directory.systemTemp.createTemp('manjian-cover-reader-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = await File(
+      '${dir.path}/book.cbz',
+    ).writeAsBytes(remoteArchive());
+    final catalog = MemoryLibraryCatalog();
+    final registry = SourceRegistry([]);
+    var coverOpens = 0;
+    final covers = CoverCache(
+      directory: '${dir.path}/covers',
+      openDocument: (id) {
+        coverOpens++;
+        return CbzDocument.open(file.path, id: id);
+      },
+    );
+    addTearDown(covers.dispose);
+    final coordinator = RemotePreparationController(
+      catalog: catalog,
+      registry: registry,
+      importer: AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      ),
+      openRaw: (id) => CbzDocument.open(file.path, id: id),
+      covers: covers,
+    );
+    addTearDown(coordinator.dispose);
+    final first = await coordinator.open(const DocumentId('reader-one'));
+    final second = await coordinator.open(const DocumentId('reader-two'));
+    final cover = Document(
+      id: const DocumentId('waiting-cover'),
+      format: DocumentFormat.cbz,
+      pageCount: 1,
+    );
+    final request = covers.request(cover);
+    await covers.load(cover, cachedOnly: true);
+    expect(coverOpens, 0);
+    await first.close();
+    await covers.load(cover, cachedOnly: true);
+    expect(coverOpens, 0);
+    await second.close();
+    expect(await request.future, isNotNull);
+    expect(coverOpens, 1);
+    request.dispose();
+  });
+
   test(
     'download inspection uses the selected replica without opening a reader',
     () async {
@@ -511,4 +876,20 @@ void main() {
       expect(catalog.entries.single.document.preparationError, isNull);
     },
   );
+}
+
+class _CountingCatalog extends SqliteLibraryCatalog {
+  _CountingCatalog(super.database);
+
+  int fullScans = 0;
+
+  @override
+  List<LibraryEntry> get summaryEntries {
+    fullScans++;
+    return super.summaryEntries;
+  }
+
+  @override
+  List<LibraryEntry> get entries =>
+      throw StateError('background preparation loaded whole-library page maps');
 }

@@ -1,4 +1,6 @@
 import '../features/discovery/comic_discovery.dart';
+import '../features/reading_stats/reading_statistics_store.dart';
+import '../features/reviews/personal_review_store.dart';
 import '../features/automation/agent_library_service.dart';
 import '../features/automation/agent_server.dart';
 import '../features/automation/agent_settings.dart';
@@ -18,9 +20,11 @@ import '../features/offline/download_queue_store.dart';
 import '../features/backup/library_backup.dart';
 import '../features/covers/cover_cache.dart';
 import '../features/documents/local_document_factory.dart';
+import '../features/documents/document_capabilities.dart';
 import '../features/documents/quark_reader_preview.dart';
 import '../features/library/series_link_icons.dart';
 import '../features/library/series_related_links_store.dart';
+import '../features/settings/account_settings_status.dart';
 import '../features/settings/local_storage_service.dart';
 import 'dart:ui' as ui;
 import 'dart:io';
@@ -33,6 +37,7 @@ import 'dart:async';
 import 'account_controller.dart';
 import '../platform/personal_baidu_configuration.dart';
 import '../platform/keychain_credential_store.dart';
+import '../platform/openlist_web_authorization.dart';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
@@ -64,6 +69,8 @@ class AppDependencies {
     required this.agentSettings,
     required this.agentResourceLinks,
     required this.localStorage,
+    required this.readingStatistics,
+    required this.personalReviews,
   });
 
   final RemotePreparationController preparations;
@@ -84,12 +91,32 @@ class AppDependencies {
   final AgentSettings agentSettings;
   final Stream<Uri> agentResourceLinks;
   final LocalStorageService localStorage;
+  final ReadingStatisticsStore readingStatistics;
+  final PersonalReviewStore personalReviews;
 }
 
-Future<AppDependencies> openAppDependencies() async {
-  final directory = quarkExperimentEnabled
-      ? await _quarkExperimentDirectory()
-      : await getApplicationSupportDirectory();
+Future<AppDependencies> openAppDependencies({
+  Directory? isolatedTestDirectory,
+  ValueChanged<OfflineRecoveryProgress>? onOfflineRecovery,
+}) async {
+  final cloudPreview = OpenListWebAuthorization.enabled;
+  if (cloudPreview && quarkExperimentEnabled) {
+    throw StateError('Choose one isolated preview.');
+  }
+  final directory =
+      isolatedTestDirectory ??
+      (quarkExperimentEnabled
+          ? await _quarkExperimentDirectory()
+          : cloudPreview && Platform.isMacOS
+          ? await _cloudPreviewDirectory()
+          : await getApplicationSupportDirectory());
+  final isolated =
+      cloudPreview || quarkExperimentEnabled || isolatedTestDirectory != null;
+  final webAuthorization = cloudPreview
+      ? const OpenListWebAuthorization()
+      : isolated
+      ? null
+      : await OpenListWebAuthorization.forLocalInstall();
   final cacheActivities = {
     for (final kind in StorageCacheKind.values) kind: DiskCacheActivity(),
   };
@@ -100,11 +127,13 @@ Future<AppDependencies> openAppDependencies() async {
     applicationBundle: _applicationBundle(),
     activities: cacheActivities,
   );
-  if (!quarkExperimentEnabled) {
+  if (!isolated) {
     await LibraryBackup(directory.path).applyPendingRestore();
   }
   final database = sqlite3.open(p.join(directory.path, 'comicnotes.sqlite'));
   final catalog = SqliteLibraryCatalog(database);
+  final readingStatistics = ReadingStatisticsStore(database);
+  final personalReviews = PersonalReviewStore(database);
   final annotationStore = SqliteAnnotationStore(database);
   final documents = SqliteDocumentStore(database);
   final documentsDirectory = p.join(directory.path, 'documents');
@@ -112,7 +141,7 @@ Future<AppDependencies> openAppDependencies() async {
   PersonalBaiduConfiguration? personalConfiguration;
   AccountProblem? configurationProblem;
   try {
-    if (!quarkExperimentEnabled) {
+    if (!isolated && Platform.isMacOS) {
       personalConfiguration = await PersonalBaiduConfiguration.load();
     }
   } on AccountException catch (e) {
@@ -124,6 +153,8 @@ Future<AppDependencies> openAppDependencies() async {
     registry: sources,
     personalConfiguration: personalConfiguration,
     configurationProblem: configurationProblem,
+    webAuthorization: webAuthorization,
+    allowDevelopmentAuthorization: !isolated && Platform.isMacOS,
   );
   final baiduImportUpload = BaiduImportUploadController(
     database: database,
@@ -135,7 +166,7 @@ Future<AppDependencies> openAppDependencies() async {
   );
   final readingProgressSync = ReadingProgressSyncController(
     catalog: catalog,
-    enabled: !quarkExperimentEnabled,
+    enabled: !isolated && Platform.isMacOS,
     onLibraryMerged: baiduImportUpload.reconcile,
   );
   final nutstoreSync = NutstoreSyncController(
@@ -149,7 +180,7 @@ Future<AppDependencies> openAppDependencies() async {
     registry: sources,
     onLibraryMerged: baiduImportUpload.reconcile,
     onAccountsMerged: accounts.cloud.runtimeChanged,
-    quarkAccountSyncEnabled: quarkExperimentEnabled,
+    quarkAccountSyncEnabled: quarkEnabled,
   );
   final progressChanged = catalog.onLocalProgressChanged;
   final libraryChanged = catalog.onLocalLibraryChanged;
@@ -173,23 +204,38 @@ Future<AppDependencies> openAppDependencies() async {
   accounts.addListener(nutstoreSync.schedule);
   await nutstoreSync.restore();
   final accountActivity = Listenable.merge([accounts, accounts.cloud]);
+  bool requiresReauthorization(SourceAccount row) =>
+      row.provider == '115' &&
+      row.enabled &&
+      row.lifecycle == SourceLifecycle.repairRequired &&
+      !sources.contains(row.id);
+  final capabilities = Platform.isIOS
+      ? DocumentCapabilities.ipad
+      : DocumentCapabilities.all;
   final factory = LocalDocumentFactory(
+    capabilities: capabilities,
     pdfCacheDirectory: cachePath(StorageCacheKind.remoteDocuments),
     remoteCacheActivity: cacheActivities[StorageCacheKind.remoteDocuments],
   );
   final usage = ReplicaUsage();
+  // iOS may spell its app container through a system path alias. Resolve the
+  // trusted container root before OfflineFiles validates its own directories.
+  final offlineRoot = Platform.isIOS
+      ? await directory.resolveSymbolicLinks()
+      : directory.path;
   final offline = OfflineCoordinator(
     store: SqliteOfflineStore(database),
     catalog: catalog,
     documents: documents,
     replicas: documents,
     registry: sources,
-    files: OfflineFiles(p.join(directory.path, 'offline')),
+    files: OfflineFiles(p.join(offlineRoot, 'offline')),
     usage: usage,
     validateImage: validatePageImage,
     inspector: factory,
+    validateFormat: capabilities.requireSupported,
   );
-  await offline.recover();
+  await offline.recover(onProgress: onOfflineRecovery);
   final opener = OpenDocumentUseCase(
     factory: factory,
     documents: documents,
@@ -204,18 +250,21 @@ Future<AppDependencies> openAppDependencies() async {
     validateFirstPage: validatePageImage,
     inspector: factory,
   );
+  late final RemotePreparationController preparations;
   final covers = CoverCache(
     directory: cachePath(StorageCacheKind.covers),
     cacheActivity: cacheActivities[StorageCacheKind.covers],
     openDocument: (id) => opener.execute(id, includeSidecar: false),
+    prepareDocument: (id) => preparations.prepareForCover(id),
   );
-  final preparations = RemotePreparationController(
+  preparations = RemotePreparationController(
+    capabilities: capabilities,
     catalog: catalog,
     registry: sources,
     importer: importer,
     openRaw: opener.execute,
     openRawCancellable: opener.execute,
-    openPreview: quarkExperimentEnabled
+    openPreview: quarkEnabled
         ? (id, {cancellation, required readMobiByPage}) =>
               openLibraryQuarkPreview(
                 opener,
@@ -234,6 +283,9 @@ Future<AppDependencies> openAppDependencies() async {
     inspect: preparations.prepareForDownload,
     accountActivity: accountActivity,
     accountsRestoring: () => accounts.restoring,
+    sourceNeedsReauthorization: (id) => accounts.accounts.records.all().any(
+      (row) => row.id == id && requiresReauthorization(row),
+    ),
   )..recover();
   final discoveryStore = DiscoveryStore(
     database,
@@ -259,7 +311,7 @@ Future<AppDependencies> openAppDependencies() async {
     onRegistered: preparations.schedule,
     isReading: () => preparations.isReading,
   );
-  if (!quarkExperimentEnabled) {
+  if (!isolated) {
     catalog.onNewSeriesImported = (series) {
       unawaited(discovery.matchOnFirstImport(series));
     };
@@ -283,20 +335,41 @@ Future<AppDependencies> openAppDependencies() async {
             accounts.restoring
                 ? '正在恢复来源'
                 : accounts.rows.firstWhere((r) => r.id == row.id.value).status,
+            providerId: row.provider,
+            accountId: row.accountId,
+            authProfileId: row.authProfileId,
+            providerLabel: '百度网盘',
+            accountName: savedCloudAccountName(row),
+            disconnected: row.lifecycle == SourceLifecycle.disconnected,
+            connectionNeedsAttention:
+                accounts.connectionProblemFor(row.id) != null,
           )
         else if (CloudSourceKind.of(row.provider) case final kind?
             when kind.available)
           BrowseSourceInfo(
             row.id,
-            row.displayName.trim().isEmpty ? kind.label : row.displayName,
+            row.displayName.trim().isEmpty
+                ? (kind == CloudSourceKind.quark ? '夸克网盘' : kind.label)
+                : row.displayName,
             kind.root,
             accounts.restoring ? '正在恢复来源' : accounts.cloud.rowStatus(row),
-            providerLabel: isLocalQuarkSource(row) ? '夸克网盘 · 本机来源' : kind.label,
+            providerId: row.provider,
+            accountId: row.accountId,
+            authProfileId: row.authProfileId,
+            providerLabel: kind == CloudSourceKind.quark ? '夸克网盘' : kind.label,
+            accountName: savedCloudAccountName(row),
+            disconnected: row.lifecycle == SourceLifecycle.disconnected,
+            requiresReauthorization: requiresReauthorization(row),
+            connectionNeedsAttention:
+                accounts.connectionProblemFor(row.id) != null ||
+                (isLocalQuarkSource(row) &&
+                    row.quarkPinVerifier == quarkLegacyPinVerifier &&
+                    row.quarkLoginKey == null),
           ),
     ],
   );
   unawaited(accounts.restore());
-  if (!quarkExperimentEnabled) unawaited(bangumiAccount.restore());
+  if (!isolated) unawaited(bangumiAccount.restore());
   unawaited(readingProgressSync.restore());
   final seriesRelatedLinks = SeriesRelatedLinksStore(
     database,
@@ -304,6 +377,8 @@ Future<AppDependencies> openAppDependencies() async {
   );
   final agentLinks = StreamController<Uri>.broadcast();
   final agent = AgentLibraryService(
+    personalReviews: personalReviews,
+    readingStatistics: readingStatistics,
     catalog: catalog,
     annotations: annotationStore,
     database: database,
@@ -363,6 +438,8 @@ Future<AppDependencies> openAppDependencies() async {
     agentSettings: agentSettings,
     agentResourceLinks: agentLinks.stream,
     localStorage: localStorage,
+    readingStatistics: readingStatistics,
+    personalReviews: personalReviews,
   );
 }
 
@@ -390,6 +467,37 @@ Future<Directory> _quarkExperimentDirectory() async {
     throw StateError('Invalid Quark experiment workspace.');
   }
   return directory;
+}
+
+Future<Directory> _cloudPreviewDirectory() async {
+  final storage = await const MethodChannel(
+    'comicnotes/platform',
+  ).invokeMapMethod<String, String>('cloudAuthPreviewStorage');
+  const container =
+      '/Containers/com.example.comicnotes.cloud-auth-preview/Data';
+  if (storage?['acceptanceWorkspace'] case final workspace?) {
+    if (p.isAbsolute(workspace) &&
+        p.basename(workspace).startsWith('manjian-cloud.') &&
+        p.dirname(workspace).endsWith('$container/tmp') &&
+        await FileSystemEntity.type(workspace, followLinks: false) ==
+            FileSystemEntityType.directory &&
+        await Directory(workspace).resolveSymbolicLinks() == workspace) {
+      return Directory(workspace);
+    }
+  } else if (storage?['applicationSupport'] case final path?) {
+    if (p.isAbsolute(path) &&
+        path.endsWith('$container/Library/Application Support') &&
+        await Directory(path).resolveSymbolicLinks() == path) {
+      final library = Directory(p.join(path, 'ManjianCloudPreview'));
+      final type = await FileSystemEntity.type(
+        library.path,
+        followLinks: false,
+      );
+      if (type == FileSystemEntityType.notFound) return library.create();
+      if (type == FileSystemEntityType.directory) return library;
+    }
+  }
+  throw StateError('Invalid cloud authorization preview storage.');
 }
 
 Directory? _applicationBundle() {

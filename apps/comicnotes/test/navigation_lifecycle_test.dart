@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:comicnotes/app/comicnotes_app.dart';
@@ -24,6 +25,7 @@ class _CommittedImporter extends AddRemotePublication {
     int? volumeNumber,
     SeriesId? seriesId,
     String? newSeriesTitle,
+    Future<void> Function(Document document, Uint8List bytes)? onCoverPrepared,
     required CancellationToken cancellation,
   }) async {
     final result = await super.execute(
@@ -34,6 +36,7 @@ class _CommittedImporter extends AddRemotePublication {
       volumeNumber: volumeNumber,
       seriesId: seriesId,
       newSeriesTitle: newSeriesTitle,
+      onCoverPrepared: onCoverPrepared,
       cancellation: cancellation,
     );
     reached.complete();
@@ -65,7 +68,7 @@ SourcesController controller(
 Future<void> startAdd(WidgetTester tester) async {
   await tester.tap(find.text('网盘来源'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Synthetic · 可浏览'));
+  await tester.tap(find.widgetWithText(TextButton, 'Synthetic'));
   await tester.pumpAndSettle();
   await tester.tap(find.text('Folder'));
   await tester.pumpAndSettle();

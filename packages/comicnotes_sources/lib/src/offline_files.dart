@@ -86,7 +86,7 @@ class OfflineFiles {
     final from = await path(staging), to = await path(target);
     await Directory(p.dirname(to)).create(recursive: true);
     await path(target);
-    if (!Platform.isMacOS && !Platform.isLinux)
+    if (!Platform.isMacOS && !Platform.isIOS && !Platform.isLinux)
       throw UnsupportedError('POSIX offline publication');
     final link = DynamicLibrary.process()
         .lookupFunction<

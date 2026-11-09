@@ -315,6 +315,8 @@ String _organizationFieldLabel(OrganizationConflict conflict) {
       const {
         'series': '作品',
         'publications': '卷册',
+        'series_remarks': '系列备注',
+        'publication_remarks': '卷册备注',
         'documents': '文件',
         'document_editions': '版别',
         'shelves': '书架',
@@ -336,9 +338,11 @@ String _organizationFieldLabel(OrganizationConflict conflict) {
         'title': '标题',
         'author': '作者',
         'description': '简介',
+        'body': '正文',
         'sort_title': '排序名',
         'original_title': '原名',
         'cover_uri': '封面选择',
+        'publication_status': '连载状态',
         'sort_order': '排序',
         'number': '卷号',
         'series_id': '所属作品',
@@ -357,6 +361,7 @@ String _organizationFieldLabel(OrganizationConflict conflict) {
 
 String _organizationValue(Object? value) => switch (value) {
   null => '明确清空',
+  '' => '明确清空',
   true => '保留',
   false => '移除或解除关联',
   _ => value.toString(),
@@ -445,7 +450,7 @@ Future<void> _showNoteVersions(
                       child: Column(
                         children: [
                           for (final version in conflict.contentVersions)
-                            RadioListTile<String>(
+                            CNRadioListTile<String>(
                               value: version.key,
                               title: Text(_noteLabel(version.note)),
                               subtitle: SelectableText(
@@ -469,7 +474,7 @@ Future<void> _showNoteVersions(
                       child: Column(
                         children: [
                           for (final version in conflict.trashVersions)
-                            RadioListTile<String>(
+                            CNRadioListTile<String>(
                               value: version.key,
                               title: Text(switch (version.note.deletedAt) {
                                 final time? => '在回收站 · ${_versionTime(time)}',

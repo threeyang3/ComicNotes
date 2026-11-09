@@ -542,7 +542,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('删除所选…'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, '移入回收站'));
+      await tester.tap(find.text('移入回收站'));
       await tester.pumpAndSettle();
       expect(store.count(AnnotationQuery()), 1);
       expect(
@@ -569,7 +569,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('永久删除所选…'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, '永久删除'));
+      await tester.tap(find.text('永久删除'));
       await tester.pumpAndSettle();
       expect(store.count(AnnotationQuery(deletion: AnnotationDeletion.all)), 2);
       expect(find.text('回收站为空'), findsOneWidget);

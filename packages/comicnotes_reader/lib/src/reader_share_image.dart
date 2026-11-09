@@ -2,8 +2,20 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-/// Encodes one original page or a left-to-right pair without screen overlays.
-Future<Uint8List> encodeReaderShareImage(List<Uint8List> pages) async {
+/// Encodes oriented full pages in physical left-to-right order, without screen
+/// overlays. Rotation is composed directly into the export, never into an
+/// extra full-size intermediate image.
+Future<Uint8List> encodeReaderShareImage(
+  List<Uint8List> pages, {
+  List<int>? quarterTurns,
+}) async {
+  if (pages.isEmpty ||
+      (quarterTurns != null && quarterTurns.length != pages.length)) {
+    throw ArgumentError('Each shared page needs one orientation');
+  }
+  final turns =
+      quarterTurns?.map((turn) => turn % 4).toList() ??
+      List.filled(pages.length, 0);
   final buffers = <ui.ImmutableBuffer>[];
   final descriptors = <ui.ImageDescriptor>[];
   final images = <ui.Image>[];
@@ -13,8 +25,20 @@ Future<Uint8List> encodeReaderShareImage(List<Uint8List> pages) async {
       buffers.add(buffer);
       descriptors.add(await ui.ImageDescriptor.encoded(buffer));
     }
-    final width = descriptors.fold(0, (sum, page) => sum + page.width);
-    final height = descriptors.map((page) => page.height).reduce(math.max);
+    final widths = [
+      for (var index = 0; index < descriptors.length; index++)
+        turns[index].isOdd
+            ? descriptors[index].height
+            : descriptors[index].width,
+    ];
+    final heights = [
+      for (var index = 0; index < descriptors.length; index++)
+        turns[index].isOdd
+            ? descriptors[index].width
+            : descriptors[index].height,
+    ];
+    final width = widths.reduce((a, b) => a + b);
+    final height = heights.reduce(math.max);
     // Keep normal pages at their original size. Bound unusually large pages
     // before decoding and compositing to keep the reader responsive.
     final scale = math.min(
@@ -36,20 +60,40 @@ Future<Uint8List> encodeReaderShareImage(List<Uint8List> pages) async {
       }
     }
 
-    if (images.length == 1) return await _png(images.single);
-    final mergedWidth = images.fold(0, (sum, page) => sum + page.width);
-    final mergedHeight = images.map((page) => page.height).reduce(math.max);
+    if (images.length == 1 && turns.single == 0)
+      return await _png(images.single);
+    final renderedWidths = [
+      for (var index = 0; index < images.length; index++)
+        turns[index].isOdd ? images[index].height : images[index].width,
+    ];
+    final renderedHeights = [
+      for (var index = 0; index < images.length; index++)
+        turns[index].isOdd ? images[index].width : images[index].height,
+    ];
+    final mergedWidth = renderedWidths.reduce((a, b) => a + b);
+    final mergedHeight = renderedHeights.reduce(math.max);
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
     canvas.drawColor(const ui.Color(0xffffffff), ui.BlendMode.src);
     var x = 0.0;
-    for (final page in images) {
-      canvas.drawImage(
-        page,
-        ui.Offset(x, (mergedHeight - page.height) / 2),
-        ui.Paint(),
-      );
-      x += page.width;
+    for (var index = 0; index < images.length; index++) {
+      final page = images[index];
+      canvas.save();
+      canvas.translate(x, (mergedHeight - renderedHeights[index]) / 2);
+      switch (turns[index]) {
+        case 1:
+          canvas.translate(page.height.toDouble(), 0);
+          canvas.rotate(math.pi / 2);
+        case 2:
+          canvas.translate(page.width.toDouble(), page.height.toDouble());
+          canvas.rotate(math.pi);
+        case 3:
+          canvas.translate(0, page.width.toDouble());
+          canvas.rotate(-math.pi / 2);
+      }
+      canvas.drawImage(page, ui.Offset.zero, ui.Paint());
+      canvas.restore();
+      x += renderedWidths[index];
     }
     final picture = recorder.endRecording();
     try {

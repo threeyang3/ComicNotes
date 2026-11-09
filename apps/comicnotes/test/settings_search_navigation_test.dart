@@ -38,7 +38,7 @@ void main() {
         .load();
   });
   testWidgets(
-    'search is above home and opens the exact orphan note without reading a source',
+    'home search keeps the same field and opens the exact orphan note without reading a source',
     (tester) async {
       tester.view.physicalSize = const Size(1320, 900);
       tester.view.devicePixelRatio = 1;
@@ -71,27 +71,18 @@ void main() {
           .widgetList<CNSidebarItem>(find.byType(CNSidebarItem))
           .map((w) => w.label)
           .toList();
-      expect(labels.take(2), ['搜索', '主页']);
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      expect(labels.first, '主页');
+      expect(labels, isNot(contains('搜索')));
+      final field = find.byKey(const ValueKey('global-search-field'));
+      final position = tester.getTopLeft(field);
+      final element = tester.element(field);
+      expect(find.byType(GlobalSearchPage), findsNothing);
+      await tester.enterText(field, '月亮');
       await tester.pumpAndSettle();
       expect(find.byType(GlobalSearchPage), findsOneWidget);
-      expect(
-        tester
-            .widget<TextField>(
-              find.byKey(const ValueKey('global-search-field')),
-            )
-            .focusNode!
-            .hasFocus,
-        isTrue,
-      );
-      await tester.enterText(
-        find.byKey(const ValueKey('global-search-field')),
-        '月亮',
-      );
-      await tester.pump(const Duration(milliseconds: 200));
-      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(field), position);
+      expect(tester.element(field), same(element));
+      expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
       expect(find.text('1 则笔记'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('search-note-orphan')));
       await tester.pumpAndSettle();
@@ -102,7 +93,7 @@ void main() {
       expect(opens, 0);
       await tester.tap(find.byTooltip('关闭详情'));
       await tester.pumpAndSettle();
-      await _section(tester, '搜索');
+      await _searchShortcut(tester);
       expect(
         tester
             .widget<TextField>(
@@ -113,6 +104,10 @@ void main() {
         '月亮',
       );
       expect(find.byKey(const ValueKey('search-note-orphan')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(GlobalSearchPage), findsNothing);
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
       expect(tester.takeException(), isNull);
     },
   );
@@ -140,13 +135,13 @@ void main() {
       );
       await tester.pumpAndSettle();
       // Focus an ordinary sidebar action before invoking the global shortcuts.
-      await _section(tester, '搜索');
+      await _section(tester, '全部');
       await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.comma);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
       await tester.pumpAndSettle();
       expect(find.byType(SettingsPage), findsOneWidget);
-      await _section(tester, '搜索');
+      await _searchShortcut(tester);
       await tester.enterText(
         find.byKey(const ValueKey('global-search-field')),
         '草稿',
@@ -210,7 +205,8 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await _section(tester, '搜索');
+        await tester.tap(find.byKey(const ValueKey('global-search-field')));
+        await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const ValueKey('global-search-field')),
           '保存的感想',
@@ -305,7 +301,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await _section(tester, '搜索');
+        await _searchShortcut(tester);
         await tester.enterText(
           find.byKey(const ValueKey('global-search-field')),
           '雨',
@@ -341,5 +337,12 @@ Future<void> _section(WidgetTester tester, String name) async {
   await tester.tap(
     find.byWidgetPredicate((w) => w is CNSidebarItem && w.label == name),
   );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _searchShortcut(WidgetTester tester) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+  await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
   await tester.pumpAndSettle();
 }

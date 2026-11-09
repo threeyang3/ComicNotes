@@ -146,6 +146,23 @@ export const tools = {
     }),
     annotations: { readOnlyHint: true },
   },
+  get_personal_review: {
+    description: 'Read a volume or whole-series personal review with its local revision, explicit clear marker and separate source snapshots. Uses stable PublicationId or SeriesId, never titles or platform IDs. Read-only interchange data for future MediaCore integration; does not synchronize or write to any platform.',
+    inputSchema: z.strictObject({
+      targetType: z.enum(['publication', 'series']),
+      targetId: id,
+      libraryId: id.optional().describe('Expected libraryId from get_library_info.'),
+    }),
+    annotations: { readOnlyHint: true },
+  },
+  get_reading_statistics: {
+    description: 'Read saved active reading time in milliseconds for today, this Monday-based week, month, year and all time. Optionally restrict by stable series ID. Uses the app local calendar and does not start reading or alter progress.',
+    inputSchema: z.strictObject({
+      seriesId: id.optional(),
+      libraryId: id.optional().describe('Expected libraryId from get_library_info.'),
+    }),
+    annotations: { readOnlyHint: true },
+  },
   preview_imports: {
     description: 'Verify selected Baidu account files or one explicitly scoped directory. Returns a frozen plan with file/version evidence and duplicate candidates. Does not register or download comics.',
     inputSchema: importInput,

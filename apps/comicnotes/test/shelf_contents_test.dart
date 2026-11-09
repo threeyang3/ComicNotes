@@ -16,6 +16,7 @@ LibraryEntry book(
   String series = 's',
   bool read = false,
   bool completed = false,
+  int? pageIndex,
 }) => LibraryEntry(
   series: Series(id: SeriesId(series), title: 'Series $series'),
   publication: Publication(
@@ -31,7 +32,7 @@ LibraryEntry book(
   progress: read
       ? DocumentProgress(
           documentId: DocumentId(id),
-          pageIndex: 3,
+          pageIndex: pageIndex ?? (completed ? 9 : 3),
           completed: completed,
           updatedAt: DateTime.utc(2026, 11, 1),
         )
@@ -109,6 +110,16 @@ void main() {
     expect(filterLibraryEntries(entries, '正在阅读').single.document.id.value, 'a');
     expect(filterLibraryEntries(entries, '已读完').single.document.id.value, 'b');
     expect(filterLibraryEntries(entries, '未读').single.document.id.value, 'c');
+    final rereading = book('reread', read: true, completed: true, pageIndex: 4);
+    expect(LibraryReadingFilter.reading.includes(rereading), isTrue);
+    expect(LibraryReadingFilter.completed.includes(rereading), isTrue);
+    final finalSpread = book(
+      'spread',
+      read: true,
+      completed: true,
+      pageIndex: 8,
+    );
+    expect(LibraryReadingFilter.reading.includes(finalSpread), isFalse);
     final romance = filterLibraryEntries(
       entries,
       'tag:恋爱',
@@ -245,8 +256,8 @@ void main() {
           if (!native) {
             expect(
               tester
-                  .widget<CheckboxListTile>(
-                    find.widgetWithText(CheckboxListTile, 'inherited'),
+                  .widget<CNCheckboxListTile>(
+                    find.widgetWithText(CNCheckboxListTile, 'inherited'),
                   )
                   .onChanged,
               isNull,

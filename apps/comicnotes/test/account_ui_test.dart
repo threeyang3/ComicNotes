@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:comicnotes/app/account_controller.dart';
 import 'package:comicnotes/features/accounts/account_model.dart';
@@ -7,6 +9,7 @@ import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes/platform/keychain_credential_store.dart';
+import 'package:comicnotes/platform/openlist_web_authorization.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/material.dart';
@@ -17,6 +20,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 class UiModel extends AccountModel {
   int connects = 0, cancels = 0, disconnects = 0, browsers = 0, retries = 0;
+  int profileRefreshes = 0;
   String? connectedSourceId, disconnectedSourceId;
   @override
   bool canAuthorize = true;
@@ -69,6 +73,11 @@ class UiModel extends AccountModel {
   Future<void> openBrowser() async {
     browsers++;
   }
+
+  @override
+  Future<void> refreshProfiles() async {
+    profileRefreshes++;
+  }
 }
 
 const _nutstoreSource = SourceId('nutstore-existing');
@@ -101,6 +110,13 @@ AccountController _configuredNutstore() {
   );
   addTearDown(accounts.dispose);
   return accounts;
+}
+
+Future<void> _selectTab(WidgetTester tester, String id) async {
+  final tab = find.byKey(ValueKey('account-tab-$id'));
+  await tester.ensureVisible(tab);
+  await tester.tap(tab);
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -168,8 +184,8 @@ void main() {
       await tester.tap(find.text('取消授权'));
       await tester.pump();
       expect(model.cancels, 1);
-      await tester.ensureVisible(find.text('断开'));
-      await tester.tap(find.text('断开'));
+      await tester.ensureVisible(find.text('断开连接'));
+      await tester.tap(find.text('断开连接'));
       expect(model.disconnects, 1);
       expect(model.disconnectedSourceId, 'id');
       await tester.ensureVisible(find.text('关闭'));
@@ -190,6 +206,130 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     model.dispose();
   });
+  testWidgets('targeted Flutter panel requires an explicit original login', (
+    tester,
+  ) async {
+    final model = UiModel()
+      ..authorization = null
+      ..rows.add(
+        const AccountRow('other', 'Synthetic', '已配置', accountId: '200'),
+      );
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Column(
+              children: [
+                for (final id in ['id', 'missing'])
+                  TextButton(
+                    onPressed: () => showAccountPanel(
+                      context,
+                      model,
+                      reconnectSource: SourceId(id),
+                    ),
+                    child: Text(id),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('id'));
+    await tester.pumpAndSettle();
+    expect(model.connects, 0);
+    expect(model.profileRefreshes, 0);
+    expect(find.text('百度账号 ID：100'), findsOneWidget);
+    expect(find.text('百度账号 ID：200'), findsNothing);
+    expect(find.text('添加其他账号'), findsNothing);
+    await tester.tap(find.text('重新授权'));
+    await tester.pump();
+    expect(model.connects, 1);
+    expect(model.connectedSourceId, 'id');
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('missing'));
+    await tester.pumpAndSettle();
+    expect(find.text('找不到这条已保存的来源，无法更新原账号的授权。'), findsOneWidget);
+    expect(find.text('重新授权'), findsNothing);
+    expect(find.text('添加其他账号'), findsNothing);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    expect(model.connects, 1);
+    expect(model.profileRefreshes, 0);
+    model.dispose();
+    debugDefaultTargetPlatformOverride = null;
+  });
+  testWidgets(
+    'targeted native panel accepts only the original account action',
+    (tester) async {
+      final model = UiModel()
+        ..authorization = null
+        ..rows.add(
+          const AccountRow('other', 'Synthetic', '已配置', accountId: '200'),
+        );
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      const channel = MethodChannel('comicnotes/panel');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final closed = Completer<String?>();
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return call.method == 'show' ? closed.future : null;
+      });
+      addTearDown(() {
+        debugDefaultTargetPlatformOverride = null;
+        messenger.setMockMethodCallHandler(channel, null);
+      });
+      late BuildContext context;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (current) {
+              context = current;
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+      final showing = showAccountPanel(
+        context,
+        model,
+        reconnectSource: const SourceId('id'),
+      );
+      await tester.pump();
+      final items = calls.first.arguments['items'] as List<dynamic>;
+      expect(items.where((item) => item['type'] == 'providerTabs'), isEmpty);
+      final row = items.singleWhere((item) => item['type'] == 'account');
+      expect(row['subtitle'], '百度账号 ID：100');
+      expect(model.connects, 0);
+      expect(model.profileRefreshes, 0);
+
+      for (final id in ['connect', 'connect:other', 'connect:id']) {
+        final dispatched = Completer<void>();
+        // ignore: deprecated_member_use
+        messenger.handlePlatformMessage(
+          channel.name,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('action', {'id': id}),
+          ),
+          (_) => dispatched.complete(),
+        );
+        await tester.pump();
+        await dispatched.future;
+        expect(model.connects, id == 'connect:id' ? 1 : 0);
+      }
+      expect(model.connectedSourceId, 'id');
+      closed.complete(null);
+      await tester.pump();
+      await showing;
+      model.dispose();
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
   testWidgets('each new source shows the right connection fields', (
     tester,
   ) async {
@@ -208,18 +348,15 @@ void main() {
       ),
     );
 
-    Future<void> select(String name) async {
-      final dropdown = find.byWidgetPredicate(
-        (widget) => widget is DropdownButtonFormField,
-      );
-      await tester.ensureVisible(dropdown);
-      await tester.tap(dropdown);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(name).last);
+    Future<void> addAccount(String providerId) async {
+      await _selectTab(tester, providerId);
+      expect(find.text('尚未连接'), findsOneWidget);
+      expect(find.byType(TextFormField), findsNothing);
+      await tester.tap(find.text('添加账号'));
       await tester.pumpAndSettle();
     }
 
-    await select('坚果云');
+    await addAccount('nutstore');
     expect(find.text('https://dav.jianguoyun.com/dav/'), findsOneWidget);
     expect(find.text('坚果云邮箱'), findsOneWidget);
     expect(find.text('服务器地址'), findsNothing);
@@ -228,7 +365,7 @@ void main() {
     );
     expect(tester.widget<TextField>(password).obscureText, isTrue);
 
-    await select('OneDrive');
+    await addAccount('onedrive');
     expect(find.text('应用 Client ID'), findsOneWidget);
     expect(find.text('应用密码'), findsNothing);
     final clientId = find.byWidgetPredicate(
@@ -244,13 +381,147 @@ void main() {
     expect(find.text('请填写有效的应用 Client ID。'), findsOneWidget);
     expect(accounts.accounts.records.all(), isEmpty);
 
-    await select('WebDAV');
+    await addAccount('webdav');
     expect(find.text('服务器地址'), findsOneWidget);
     expect(find.text('用户名'), findsOneWidget);
     expect(find.text('密码'), findsOneWidget);
     expect(find.text('应用 Client ID'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
+  const webAuthorization = OpenListWebAuthorization();
+  testWidgets(
+    '115 retries verification without reopening login and expires the grant',
+    (tester) async {
+      final database = sqlite3.openInMemory();
+      addTearDown(database.dispose);
+      final records = SqliteSourceAccountStore(database);
+      final accounts = AccountController(
+        records: records,
+        credentials: const KeychainCredentialStore(),
+        registry: SourceRegistry(),
+        debug: false,
+        webAuthorization: webAuthorization,
+      );
+      addTearDown(accounts.dispose);
+      const channel = MethodChannel('comicnotes/web-authorization');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      var authorizations = 0;
+      var requests = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'cancel') return null;
+        authorizations++;
+        final fragment = base64Encode(
+          utf8.encode(
+            jsonEncode({
+              'driver_txt': '115cloud_go',
+              'access_token': 'fixture-access',
+              'refresh_token': 'fixture-refresh',
+            }),
+          ),
+        );
+        return 'https://api.oplist.org/#$fragment';
+      });
+
+      await HttpOverrides.runZoned(() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: AccountSheet(model: accounts, cloud: accounts.cloud),
+          ),
+        );
+        await _selectTab(tester, '115');
+        await tester.tap(find.text('添加账号'));
+        await tester.pumpAndSettle();
+        final submit = find.text('继续到115网盘');
+        await tester.ensureVisible(submit);
+        await tester.tap(submit);
+        await tester.pumpAndSettle();
+        expect(authorizations, 1);
+        expect(requests, 1);
+        expect(submit, findsNothing);
+        expect(records.all(), isEmpty);
+
+        await tester.pump(const Duration(minutes: 4));
+        final retry = find.widgetWithText(FilledButton, '重试验证');
+        await tester.tap(retry);
+        await tester.pumpAndSettle();
+        expect(authorizations, 1);
+        expect(requests, 2);
+        expect(records.all(), isEmpty);
+
+        final lateRetry = tester.widget<FilledButton>(retry).onPressed!;
+        await tester.pump(const Duration(minutes: 1));
+        expect(retry, findsNothing);
+        lateRetry();
+        await tester.pumpAndSettle();
+        expect(find.text('这次 115 授权的验证已超时。'), findsOneWidget);
+        expect(authorizations, 1);
+        expect(requests, 2);
+        await tester.pumpWidget(const SizedBox());
+      }, createHttpClient: (_) => _Offline115Client(() => requests++));
+    },
+    skip: !webAuthorization.available,
+  );
+  testWidgets(
+    '115 distinguishes a rejected callback from a failed exchange',
+    (tester) async {
+      final database = sqlite3.openInMemory();
+      addTearDown(database.dispose);
+      final records = SqliteSourceAccountStore(database);
+      final accounts = AccountController(
+        records: records,
+        credentials: const KeychainCredentialStore(),
+        registry: SourceRegistry(),
+        debug: false,
+        webAuthorization: webAuthorization,
+      );
+      addTearDown(accounts.dispose);
+      const channel = MethodChannel('comicnotes/web-authorization');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      var rejectCallback = true;
+      const privateDetails = 'untrusted provider response';
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'cancel') return null;
+        if (rejectCallback) {
+          throw PlatformException(
+            code: 'callback_invalid',
+            details: privateDetails,
+          );
+        }
+        final fragment = base64Encode(
+          utf8.encode(jsonEncode({'message_err': privateDetails})),
+        );
+        return 'https://api.oplist.org/#$fragment';
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AccountSheet(model: accounts, cloud: accounts.cloud),
+        ),
+      );
+      await _selectTab(tester, '115');
+      await tester.tap(find.text('添加账号'));
+      await tester.pumpAndSettle();
+      final submit = find.text('继续到115网盘');
+
+      await tester.ensureVisible(submit);
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(find.text('未能接收有效的 115 授权结果。'), findsOneWidget);
+      expect(records.all(), isEmpty);
+
+      rejectCallback = false;
+      await tester.ensureVisible(submit);
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(find.text('OpenList 未能交换 115 登录凭据，请稍后再试。'), findsOneWidget);
+      expect(find.textContaining(privateDetails), findsNothing);
+      expect(records.all(), isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    },
+    skip: !webAuthorization.available,
+  );
   testWidgets(
     'connected Nutstore opens add and reconnect drafts only on demand',
     (tester) async {
@@ -260,12 +531,7 @@ void main() {
           home: AccountSheet(model: accounts, cloud: accounts.cloud),
         ),
       );
-      await tester.tap(
-        find.byWidgetPredicate((widget) => widget is DropdownButtonFormField),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('坚果云').last);
-      await tester.pumpAndSettle();
+      await _selectTab(tester, 'nutstore');
 
       final username = find.byWidgetPredicate(
         (widget) =>
@@ -277,7 +543,7 @@ void main() {
       );
       expect(find.text('测试坚果云'), findsOneWidget);
       expect(find.text('已连接'), findsOneWidget);
-      expect(find.text('断开此连接'), findsOneWidget);
+      expect(find.text('断开连接'), findsOneWidget);
       expect(username, findsNothing);
       expect(password, findsNothing);
 
@@ -321,22 +587,11 @@ void main() {
         () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
       );
       await tester.pumpWidget(MaterialApp(home: AccountSheet(model: model)));
-      Future<void> select(String name) async {
-        final dropdown = find.byWidgetPredicate(
-          (widget) => widget is DropdownButtonFormField,
-        );
-        await tester.ensureVisible(dropdown);
-        await tester.tap(dropdown);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(name).last);
-        await tester.pumpAndSettle();
-      }
-
-      await select('115网盘');
+      await _selectTab(tester, '115');
       expect(find.text('接入准备中'), findsOneWidget);
       expect(find.textContaining('尚未接通'), findsOneWidget);
       expect(find.text('重新授权'), findsNothing);
-      expect(find.text('断开'), findsNothing);
+      expect(find.text('断开连接'), findsNothing);
       expect(find.text('授权码：USER-CODE'), findsNothing);
       expect(model.cancels, 1);
       expect(model.rows, rows);
@@ -352,7 +607,7 @@ void main() {
         expect(copied, link.value);
         expect(find.text('已复制链接'), findsOneWidget);
       }
-      await select('百度网盘');
+      await _selectTab(tester, 'baidu');
       expect(find.text('接入准备中'), findsNothing);
       expect(find.text('百度账号 ID：100'), findsOneWidget);
       await tester.ensureVisible(find.text('重新授权'));
@@ -423,23 +678,25 @@ void main() {
       }
 
       List<dynamic> items() => calls.last.arguments['items'] as List<dynamic>;
-      Iterable<dynamic> actions() => items().expand(
-        (item) => item['type'] == 'buttonRow'
-            ? item['buttons'] as List<dynamic>
-            : [item],
-      );
-      List<dynamic> buttonsAfterAccount() {
-        final contents = items();
-        final account = contents.indexWhere(
+      Iterable<dynamic> actions() =>
+          items().expand((item) => item['buttons'] as List<dynamic>? ?? [item]);
+      List<dynamic> accountActions() {
+        final account = items().singleWhere(
           (item) => item['type'] == 'account',
         );
-        expect(account, isNonNegative);
-        final row = contents[account + 1];
-        expect(row['type'], 'buttonRow');
-        return row['buttons'] as List<dynamic>;
+        return account['buttons'] as List<dynamic>;
       }
 
+      final tabs = items().first;
+      expect(tabs['type'], 'providerTabs');
+      expect(tabs['value'], 'baidu');
+      expect(
+        (tabs['options'] as List).map((item) => item['value']),
+        containsAll(['baidu', 'nutstore', 'onedrive', 'webdav', '115']),
+      );
+
       await action('provider', '115');
+      expect(items().first['value'], '115');
       expect(items().any((item) => item['label'] == '接入准备中'), isTrue);
       expect(
         actions().any(
@@ -457,7 +714,7 @@ void main() {
       await action('115:docs');
       expect(copied, 'https://open.115.com/developer-doc');
       await action('provider', 'baidu');
-      expect(buttonsAfterAccount().map((item) => item['id']), [
+      expect(accountActions().map((item) => item['id']), [
         'connect:id',
         'disconnect:id',
       ]);
@@ -473,7 +730,7 @@ void main() {
       final account = items().singleWhere((item) => item['type'] == 'account');
       expect(account['label'], '测试坚果云');
       expect(account['status'], '已连接');
-      expect(buttonsAfterAccount().map((item) => item['id']), [
+      expect(accountActions().map((item) => item['id']), [
         'cloud:edit:${_nutstoreSource.value}',
         'cloud:disconnect:${_nutstoreSource.value}',
       ]);
@@ -609,4 +866,26 @@ void main() {
       ),
     );
   });
+}
+
+final class _Offline115Client implements HttpClient {
+  _Offline115Client(this.recordRequest);
+
+  final void Function() recordRequest;
+
+  @override
+  set autoUncompress(bool value) {}
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    expect(url.host, 'proapi.115.com');
+    recordRequest();
+    throw const SocketException('fixture offline');
+  }
+
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

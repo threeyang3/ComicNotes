@@ -9,11 +9,13 @@ class ReaderPreferences {
     this.swapSplitHalves = false,
     this.coverAlone = true,
     this.brightness = 1,
+    this.turnEffect = 'slide',
   });
   final String fit, layout;
   final String? direction;
   final bool doublePage, splitWide, coverAlone, swapSplitHalves;
   final double brightness;
+  final String turnEffect;
   Map<String, Object?> toJson() => {
     'fit': fit,
     'layout': layout,
@@ -23,27 +25,41 @@ class ReaderPreferences {
     'swapSplitHalves': swapSplitHalves,
     'coverAlone': coverAlone,
     'brightness': brightness,
+    'turnEffect': turnEffect,
   };
-  factory ReaderPreferences.fromJson(Map<String, dynamic> json) =>
-      ReaderPreferences(
-        fit: ['page', 'height', 'width'].contains(json['fit'])
-            ? json['fit'] as String
-            : 'page',
-        layout:
-            ['horizontal', 'vertical', 'continuous'].contains(json['layout'])
-            ? json['layout'] as String
-            : 'horizontal',
-        direction: ['leftToRight', 'rightToLeft'].contains(json['direction'])
-            ? json['direction'] as String
-            : null,
-        doublePage: json['doublePage'] == true,
-        splitWide: json['splitWide'] == true,
-        swapSplitHalves: json['swapSplitHalves'] == true,
-        coverAlone: json['coverAlone'] != false,
-        brightness: json['brightness'] is num
-            ? (json['brightness'] as num).toDouble().clamp(.2, 1)
-            : 1,
-      );
+  factory ReaderPreferences.fromJson(
+    Map<String, dynamic> json,
+  ) => ReaderPreferences(
+    fit: ['page', 'height', 'width'].contains(json['fit'])
+        ? json['fit'] as String
+        : 'page',
+    layout: ['horizontal', 'vertical', 'continuous'].contains(json['layout'])
+        ? json['layout'] as String
+        : 'horizontal',
+    direction: ['leftToRight', 'rightToLeft'].contains(json['direction'])
+        ? json['direction'] as String
+        : null,
+    doublePage: json['doublePage'] == true,
+    splitWide: json['splitWide'] == true,
+    swapSplitHalves: json['swapSplitHalves'] == true,
+    coverAlone: json['coverAlone'] != false,
+    brightness: json['brightness'] is num
+        ? (json['brightness'] as num).toDouble().clamp(.2, 1)
+        : 1,
+    turnEffect: ['none', 'slide', 'fade', 'curl'].contains(json['turnEffect'])
+        ? json['turnEffect'] as String
+        : 'slide',
+  );
+}
+
+enum ReaderTurnEffect {
+  none('无动画', '翻页时直接显示下一页'),
+  slide('滑动', '页面沿阅读方向平滑切换'),
+  fade('淡入', '新页面轻柔淡入'),
+  curl('仿真翻页', '纸张弯曲与折回阴影，复用已解码页面');
+
+  const ReaderTurnEffect(this.label, this.description);
+  final String label, description;
 }
 
 /// Reading recipes, not assumptions about a book's country or language.
@@ -64,6 +80,7 @@ enum ReaderPreset {
     splitWide: current.splitWide,
     swapSplitHalves: current.swapSplitHalves,
     brightness: current.brightness,
+    turnEffect: current.turnEffect,
   );
 
   bool matches(ReaderPreferences current) {

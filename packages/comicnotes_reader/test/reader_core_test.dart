@@ -4,6 +4,60 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test(
+    'landscape spreads stay alone without skipping adjacent portrait pages',
+    () {
+      for (final cover in [true, false]) {
+        for (final direction in ReadingDirection.values) {
+          for (final wide in <List<int>>[
+            [0],
+            [1, 2, 6],
+            [2, 5],
+            [0, 1, 2, 3, 4, 5, 6],
+          ]) {
+            final engine = ReaderLayoutEngine(
+              mode: ReaderPageMode.double,
+              coverAlone: cover,
+              direction: direction,
+              standalonePages: wide,
+            );
+            final pages = List.generate(
+              7,
+              (index) => PageReference(
+                documentId: const DocumentId('spreads'),
+                pageId: PageId('page-$index'),
+                pageIndex: index,
+              ),
+            );
+            final seen = <int>[];
+            for (var group = 0; group < engine.displayCount(7); group++) {
+              final start = engine.pageAtPosition(group);
+              final shown = engine.pagesFor(pages, ReaderPosition(start));
+              for (final page in shown) {
+                seen.add(page.pageIndex);
+                expect(engine.positionForPage(page.pageIndex), group);
+                if (wide.contains(page.pageIndex)) expect(shown, hasLength(1));
+              }
+              if (shown.length == 2) {
+                expect(
+                  shown.first.pageIndex < shown.last.pageIndex,
+                  direction == ReadingDirection.ltr,
+                );
+              }
+              if (group > 0) {
+                expect(
+                  engine.previous(ReaderPosition(start)).pageIndex,
+                  engine.pageAtPosition(group - 1),
+                );
+              }
+            }
+            expect(seen..sort(), List.generate(7, (index) => index));
+          }
+        }
+      }
+    },
+  );
+
+  test(
     'both pairing offsets visit every page exactly once in both directions',
     () {
       for (final cover in [true, false]) {

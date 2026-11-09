@@ -35,8 +35,8 @@ void main() {
             cancellation: CancellationController().token,
           ),
         );
-        final initialKey = await ResizeImage(
-          MemoryImage(bytes),
+        final initialKey = await readerImageProvider(
+          bytes,
           width: 2048,
         ).obtainKey(ImageConfiguration.empty);
         expect(cache.loads, [initialKey]);
@@ -67,8 +67,8 @@ void main() {
         tester.view.physicalSize = const Size(1030, 720);
         await tester.pump();
         await tester.pump();
-        final largerKey = await ResizeImage(
-          MemoryImage(bytes),
+        final largerKey = await readerImageProvider(
+          bytes,
           width: 2112,
         ).obtainKey(ImageConfiguration.empty);
         expect(cache.loads, [initialKey, largerKey]);

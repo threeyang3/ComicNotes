@@ -32,6 +32,10 @@ const fixtures = String.fromEnvironment('READER_PERF_FIXTURES');
 const surface = Size(1000, 720);
 const revision = String.fromEnvironment('READER_PERF_REVISION');
 const trials = int.fromEnvironment('READER_PERF_TRIALS', defaultValue: 3);
+const turnEffect = String.fromEnvironment(
+  'READER_PERF_TURN_EFFECT',
+  defaultValue: 'slide',
+);
 
 void main() {
   final binding = _ReaderPerformanceBinding();
@@ -40,6 +44,10 @@ void main() {
     (tester) async {
       expect(fixtures, isNotEmpty, reason: 'Set READER_PERF_FIXTURES.');
       expect(trials, greaterThan(0));
+      expect(
+        ReaderTurnEffect.values.map((value) => value.name),
+        contains(turnEffect),
+      );
       await binding.setSurfaceSize(surface);
       final results = <Map<String, Object?>>[];
       for (final scenario in ['local', 'latency', 'long', 'volumes']) {
@@ -73,11 +81,13 @@ void main() {
             ),
         ]);
         final preferences = ReaderPreferencesStore();
-        if (scenario == 'long') {
-          preferences.setDefaults(
-            const ReaderPreferences(layout: 'continuous', fit: 'width'),
-          );
-        }
+        preferences.setDefaults(
+          ReaderPreferences(
+            layout: scenario == 'long' ? 'continuous' : 'horizontal',
+            fit: scenario == 'long' ? 'width' : 'page',
+            turnEffect: turnEffect,
+          ),
+        );
         final boundary = GlobalKey();
         final layoutSize = ValueNotifier(surface);
         final documents = <_DocumentProbe>[];
@@ -459,6 +469,7 @@ void main() {
             final visited = documents.toList();
             final row = <String, Object?>{
               'scenario': scenario,
+              'configuredTurnEffect': turnEffect,
               'trial': trial,
               'windowWidth': windowSize.width,
               'windowHeight': windowSize.height,

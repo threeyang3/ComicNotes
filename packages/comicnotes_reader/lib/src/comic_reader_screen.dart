@@ -3,10 +3,12 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart'
     show RenderCustomPaint, RenderImage, ScrollCacheExtent;
@@ -17,7 +19,10 @@ import 'reader_core.dart';
 import 'reader_preferences.dart';
 import 'reader_navigator.dart';
 import 'reader_page_cache.dart';
+import 'reader_image.dart';
+import 'reader_page_rotation.dart';
 import 'reader_share_image.dart';
+import 'reader_page_curl.dart';
 
 /// Owns fullscreen for a reading route, including its in-place volume changes.
 class ReaderFullscreenSession {
@@ -83,6 +88,8 @@ class ComicReaderScreen extends StatefulWidget {
     this.onPreferencesChanged,
     this.onSetDefaults,
     this.onResetPreferences,
+    this.pageRotations = const {},
+    this.onPageRotationChanged,
     this.onPreviousVolume,
     this.onNextVolume,
     this.onChooseVolume,
@@ -93,17 +100,27 @@ class ComicReaderScreen extends StatefulWidget {
     this.volumeLoadingLabel,
     this.onCancelVolume,
     this.onReturnFromVolumeEnd,
+    this.onReturnHome,
+    this.onReadingPausedChanged,
     this.fullscreenSession,
   });
 
   final ReaderPreferences preferences;
   final ValueChanged<ReaderPreferences>? onPreferencesChanged, onSetDefaults;
   final ReaderPreferences Function()? onResetPreferences;
+  final Map<PageId, ReaderPageRotation> pageRotations;
+  final void Function(PageId page, ReaderPageRotation? rotation)?
+  onPageRotationChanged;
   final VoidCallback? onPreviousVolume, onNextVolume, onChooseVolume;
   final String? previousVolumeTitle, nextVolumeTitle, nextVolumeWarning;
   final bool showVolumeEnd;
   final String? volumeLoadingLabel;
   final VoidCallback? onCancelVolume, onReturnFromVolumeEnd;
+  final VoidCallback? onReturnHome;
+
+  /// Pauses active reading while an embedded editor or native panel is used.
+  /// Modal Flutter routes and application lifecycle are observed by the host.
+  final ValueChanged<bool>? onReadingPausedChanged;
   final ReaderFullscreenSession? fullscreenSession;
   final ComicDocument document;
   final String? title;
@@ -165,20 +182,30 @@ class ComicReaderScreen extends StatefulWidget {
   State<ComicReaderScreen> createState() => _ComicReaderScreenState();
 }
 
-class _ComicReaderScreenState extends State<ComicReaderScreen> {
+class _ComicReaderScreenState extends State<ComicReaderScreen>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late int _page = widget.initialPage.clamp(
     0,
     widget.document.pages.length - 1,
   );
   ({int? fromPage, int page, Stopwatch clock})? _pageTiming;
+  final _readerImages = ReaderImageScope();
   late final ReaderPageCache _pageCache = ReaderPageCache(
     readPage: widget.document.readPage,
     pageCount: widget.document.pageCount,
+    onEvicted: _readerImages.evict,
   );
 
   @override
   void initState() {
     super.initState();
+    CNModalActivity.active.addListener(_publishReadingPause);
+    _pageReveal = AnimationController(
+      vsync: this,
+      value: 1,
+      duration: const Duration(milliseconds: 150),
+    )..addStatusListener(_pageRevealStatusChanged);
+    WidgetsBinding.instance.addObserver(this);
     _applyPreferences(widget.preferences);
     if (widget.onPageFrameReady != null) {
       _pageTiming = (
@@ -187,7 +214,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         clock: widget.openPageClock ?? (Stopwatch()..start()),
       );
     }
-    if (_volumeBusy) _pageCache.setReadAheadPaused(true);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _applicationActive =
+        lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    _updateReadAheadPause();
     _pageCache.focus(_pagesFor(_page));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _lookupOnly) return;
@@ -199,17 +229,83 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_reducePageMotion &&
+        (_animatedPosition != null ||
+            _revealPage != null ||
+            _pageReveal.isAnimating)) {
+      _stopPageTurn();
+    }
+    // Resume after a popup closes even if the pointer has stopped moving.
+    if (ModalRoute.isCurrentOf(context) != false) _scheduleHoverHide();
+  }
+
+  @override
+  void didChangeAccessibilityFeatures() {
+    if (!mounted) return;
+    setState(() {
+      if (_reducePageMotion) _stopPageTurn();
+    });
+  }
+
+  @override
   void didUpdateWidget(covariant ComicReaderScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if ((oldWidget.volumeLoadingLabel != null) != _volumeBusy) {
-      _pageCache.setReadAheadPaused(_leavingReader || _volumeBusy);
+      if (_volumeBusy) _stopPageTurn();
+      _updateReadAheadPause();
       if (_volumeBusy) _focusNode.requestFocus();
     }
   }
 
+  @override
+  void didHaveMemoryPressure() {
+    if (!mounted) return;
+    _pageCache.trimMemory();
+    setState(() {
+      _curlMemoryPressure = Stopwatch()..start();
+      _stopPageTurn();
+    });
+    _readerImages.clear();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _applicationActive = state == AppLifecycleState.resumed;
+    if (!_applicationActive && mounted) setState(_stopPageTurn);
+    _updateReadAheadPause();
+  }
+
+  void _updateReadAheadPause() => _pageCache.setReadAheadPaused(
+    _leavingReader || _volumeBusy || !_applicationActive || _curlFrame != null,
+  );
+
   late PageController _pageController = PageController(
     initialPage: _positionForPage(_page),
   );
+  late final AnimationController _pageReveal;
+  late final _pageRevealProgress = _pageReveal.drive(
+    CurveTween(curve: Curves.easeOutCubic),
+  );
+  int? _revealPage;
+  Offset _revealOffset = Offset.zero;
+  int _turnGeneration = 0;
+  int? _animatedPosition;
+  final _curlViewportKey = GlobalKey();
+  ReaderCurlFrame? _curlFrame;
+  Rect _curlBounds = Rect.zero;
+  final _curlAwaitingPages = <int>{};
+  Timer? _curlWaitTimer;
+  Stopwatch? _curlMemoryPressure;
+  bool _curlReverse = false;
+  bool _applicationActive = true;
+  double _stepDrag = 0, _endOverscroll = 0;
+  bool _dragStartedAtEnd = false;
+  bool _showingVolumeEnd = false;
+  int _nativePanelDepth = 0;
+  bool? _reportedReadingPaused;
+  bool _readingPauseScheduled = false;
   final _continuousController = ScrollController(keepScrollOffset: false);
   late final List<Annotation> _annotations = [...widget.annotations];
   bool _annotationMode = false;
@@ -222,7 +318,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   bool get _volumeBusy => widget.volumeLoadingLabel != null;
   bool get _canChangeVolume => !_volumeBusy && !_savingCapture;
   bool get _canCapture => _canChangeVolume && _draft == null;
-  bool get _hasVolumeEnd => widget.showVolumeEnd || widget.onNextVolume != null;
+  bool get _hasVolumeEnd =>
+      widget.showVolumeEnd ||
+      widget.onNextVolume != null ||
+      widget.onReturnHome != null;
   late bool _lookupOnly = widget.lookupOnly;
   bool _sourceHighlightVisible = true;
   bool _sourceHighlightStarted = false;
@@ -349,7 +448,48 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
 
   void _pauseReadAheadForExit() {
     _leavingReader = true;
-    _pageCache.setReadAheadPaused(true);
+    _stopPageTurn();
+    _updateReadAheadPause();
+  }
+
+  bool get _readingPaused =>
+      _annotationMode ||
+      _draft != null ||
+      _savingCapture ||
+      _sharingPage ||
+      _pageTiming != null ||
+      _curlFrame != null ||
+      _volumeBusy ||
+      _leavingReader ||
+      CNModalActivity.active.value ||
+      _nativePanelDepth > 0;
+
+  void _reportReadingPause() {
+    if (widget.onReadingPausedChanged == null ||
+        _readingPauseScheduled ||
+        _reportedReadingPaused == _readingPaused) {
+      return;
+    }
+    _readingPauseScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _readingPauseScheduled = false;
+      _publishReadingPause();
+    });
+  }
+
+  void _publishReadingPause() {
+    if (!mounted || _reportedReadingPaused == _readingPaused) return;
+    _reportedReadingPaused = _readingPaused;
+    widget.onReadingPausedChanged?.call(_readingPaused);
+  }
+
+  Future<String?> _showNativePanel(CNNativePanel panel) async {
+    setState(() => _nativePanelDepth++);
+    try {
+      return await panel.show();
+    } finally {
+      if (mounted) setState(() => _nativePanelDepth--);
+    }
   }
 
   Widget _withAnnotationEditor(Widget reader) {
@@ -402,6 +542,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
 
   ReaderFit _fit = ReaderFit.page;
   ReaderLayout _layout = ReaderLayout.horizontal;
+  ReaderTurnEffect _turnEffect = ReaderTurnEffect.slide;
   late ComicReadingDirection _direction = widget.document.prefersRightToLeft
       ? ComicReadingDirection.rightToLeft
       : ComicReadingDirection.leftToRight;
@@ -411,6 +552,19 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   bool _swapSplitHalves = false;
   bool _currentPageIsWide = false;
   int _splitHalf = 0;
+  late final _pageRotations = Map<PageId, ReaderPageRotation>.of(
+    widget.pageRotations,
+  );
+  final _sourceAspectRatios = <int, double>{};
+  late List<int> _standalonePages =
+      _pageRotations.isEmpty
+            ? []
+            : [
+                for (final page in widget.document.documentPages)
+                  if (_pageRotations[page.id]?.isWide ?? false) page.pageIndex,
+              ]
+        ..sort();
+  int _spreadRevision = 0;
   late final FocusNode _focusNode = FocusNode(debugLabel: 'comic-reader');
   final _viewportKey = GlobalKey();
   final _pagedImages = <int, GlobalKey>{};
@@ -432,6 +586,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   Size _viewportSize = Size.zero;
   double _zoomScale = 1, _brightness = 1;
   bool _focusMode = false;
+  bool _hoverControls = false;
+  bool _pointerInControls = false;
+  bool _mouseDown = false;
+  Timer? _hoverHideTimer;
+  bool get _controlsVisible => !_focusMode || _hoverControls;
   bool _sharingPage = false;
   final _shareToolbar = GlobalKey();
   late final _fullscreen =
@@ -451,6 +610,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     swapSplitHalves: _swapSplitHalves,
     coverAlone: _coverAlone,
     brightness: _brightness,
+    turnEffect: _turnEffect.name,
   );
   void _applyPreferences(ReaderPreferences value) {
     _fit = ReaderFit.values.byName(value.fit);
@@ -465,13 +625,84 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     _swapSplitHalves = value.swapSplitHalves;
     _coverAlone = value.coverAlone;
     _brightness = value.brightness;
+    _turnEffect = ReaderTurnEffect.values.byName(value.turnEffect);
   }
 
   void _savePreferences() => widget.onPreferencesChanged?.call(_preferences);
+
+  ReaderPageRotation _rotationFor(int page) {
+    final saved = _pageRotations.isEmpty
+        ? null
+        : _pageRotations[_pageIdAt(page)];
+    return ReaderPageRotation(
+      quarterTurns: saved?.quarterTurns ?? 0,
+      sourceAspectRatio:
+          _sourceAspectRatios[page] ?? saved?.sourceAspectRatio ?? 1,
+    );
+  }
+
+  bool _isSplitPage(int page) =>
+      _splitWidePages &&
+      !_usesSpreads &&
+      _layout != ReaderLayout.continuous &&
+      _rotationFor(page).isWide;
+
+  bool _updateStandalonePage(int page, bool wide) {
+    if (_standalonePages.contains(page) == wide) return false;
+    _standalonePages = [..._standalonePages];
+    wide ? _standalonePages.add(page) : _standalonePages.remove(page);
+    _standalonePages.sort();
+    _spreadRevision++;
+    return true;
+  }
+
+  int _halfForSourcePoint(int page, Offset point) {
+    final display = _rotationFor(
+      page,
+    ).toDisplayPoint(NormalizedPoint(point.dx, point.dy));
+    return _halfFor(display.x);
+  }
+
+  bool get _canRotate =>
+      _canCapture &&
+      !_annotationMode &&
+      !_sharingPage &&
+      !_leavingReader &&
+      (_sourceAspectRatios.containsKey(_page) ||
+          _pageRotations.containsKey(_pageIdAt(_page)));
+
+  void _rotatePage(_ReaderRotation action) {
+    if (!_canRotate) return;
+    final page = _layout == ReaderLayout.continuous
+        ? _capturePosition()?.page ?? _page
+        : _page;
+    final previous = _rotationFor(page);
+    final turns = action == _ReaderRotation.reset
+        ? 0
+        : (previous.quarterTurns + action.turns) % 4;
+    if (turns == previous.quarterTurns) return;
+    final id = _pageIdAt(page);
+    final rotation = ReaderPageRotation(
+      quarterTurns: turns,
+      sourceAspectRatio: previous.sourceAspectRatio,
+    );
+    _changeDisplay(() {
+      if (turns == 0) {
+        _pageRotations.remove(id);
+      } else {
+        _pageRotations[id] = rotation;
+      }
+      _updateStandalonePage(page, rotation.isWide);
+    }, savePreferences: false);
+    widget.onPageRotationChanged?.call(id, turns == 0 ? null : rotation);
+    _focusNode.requestFocus();
+  }
+
   int _spreadStart(int page) =>
       _layoutEngine.pageAtPosition(_layoutEngine.positionForPage(page));
 
   void _zoom(double scale, {Offset? anchor}) {
+    _stopPageTurn();
     _forgetAnchor();
     final target = scale.clamp(1.0, 4.0);
     final point = anchor ?? _viewportSize.center(Offset.zero);
@@ -558,6 +789,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
   }
 
   void _changeDisplay(VoidCallback change, {bool savePreferences = true}) {
+    _stopPageTurn(resumeReadAhead: false);
     _preservePosition();
     final previousPage = _page;
     final wasContinuous = _layout == ReaderLayout.continuous;
@@ -570,9 +802,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         if (!wasContinuous) _continuousOrigin = _page;
         _currentPageIsWide = false;
       } else {
-        if (anchor != null) _splitHalf = _halfFor(anchor.point.dx);
-        _currentPageIsWide =
-            _splitWidePages && !_usesSpreads && _currentPageIsWide;
+        if (anchor != null) {
+          _splitHalf = _halfForSourcePoint(anchor.page, anchor.point);
+        }
+        _currentPageIsWide = _isSplitPage(_page);
         if (_paging != oldPaging) _resetPageController();
       }
       _scrubPage = null;
@@ -582,6 +815,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
     }
     if (savePreferences) _savePreferences();
     _pageCache.focus(_pagesFor(_page));
+    _updateReadAheadPause();
   }
 
   RenderBox? get _viewportBox {
@@ -661,7 +895,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       final continuous = _layout == ReaderLayout.continuous;
       if (!continuous &&
           geometry.source.width == .5 &&
-          _splitHalf != _halfFor(anchor.point.dx)) {
+          _splitHalf != _halfForSourcePoint(anchor.page, anchor.point)) {
         return;
       }
       final center = viewport.size.center(Offset.zero);
@@ -764,7 +998,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
       ],
       onAction: (_, _) async {},
     );
-    final result = await panel.show();
+    final result = await _showNativePanel(panel);
     if (result == null) return null;
     if (!result.startsWith(_annotationActionPrefix))
       return int.tryParse(result);
@@ -833,7 +1067,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
         await panel.update(items());
       },
     );
-    await panel.show();
+    await _showNativePanel(panel);
     if (mounted) _focusNode.requestFocus();
   }
 
@@ -861,7 +1095,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                     children: [
                       const Text('页面适配', style: TextStyle(fontSize: 13)),
                       const SizedBox(height: 8),
-                      SegmentedButton<ReaderFit>(
+                      CNSegmentedButton<ReaderFit>(
                         segments: [
                           for (final fit in ReaderFit.values)
                             ButtonSegment(value: fit, label: Text(fit.label)),
@@ -936,6 +1170,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen> {
                       const Text('''G  章节目录
 ＋ / －  缩放    0  重置
 F  沉浸阅读    Esc  恢复工具栏
+鼠标移到上下边缘，临时显示工具栏
+Shift + ↑ / ↓  左转／右转当前页
 方向键 / PgUp / PgDn  翻页
 双击画面放大，再双击恢复
 触控板双指滑动翻页，捏合缩放
@@ -956,7 +1192,7 @@ F  沉浸阅读    Esc  恢复工具栏
 
   Widget _readingLayoutMenu(
     ButtonStyle? toolbarButton,
-  ) => PopupMenuButton<Object>(
+  ) => CNPopupMenuButton<Object>(
     tooltip: '阅读布局',
     enabled: !_volumeBusy,
     style: toolbarButton,
@@ -1039,6 +1275,11 @@ F  沉浸阅读    Esc  恢复工具栏
           child: Text(preset.label),
         ),
       const PopupMenuDivider(height: 8),
+      const PopupMenuItem(
+        height: 30,
+        value: 'turnEffect',
+        child: Text('翻页动画…'),
+      ),
       const PopupMenuItem(height: 30, value: 'picture', child: Text('画面调整…')),
       if (widget.onSetDefaults != null)
         const PopupMenuItem(
@@ -1050,7 +1291,7 @@ F  沉浸阅读    Esc  恢复工具栏
         const PopupMenuItem(
           height: 30,
           value: 'reset',
-          child: Text('本系列恢复全局默认'),
+          child: Text('本系列恢复继承设置'),
         ),
     ],
   );
@@ -1063,6 +1304,9 @@ F  沉浸阅读    Esc  恢复工具栏
         return;
       case 'picture':
         unawaited(_openPictureTools());
+        return;
+      case 'turnEffect':
+        unawaited(_chooseTurnEffect());
         return;
       case 'defaults':
         widget.onSetDefaults?.call(_preferences);
@@ -1109,6 +1353,83 @@ F  沉浸阅读    Esc  恢复工具栏
     });
   }
 
+  Future<void> _chooseTurnEffect() async {
+    final ReaderTurnEffect? effect;
+    if (CNNativeForms.available) {
+      final result = await CNNativeForms.show(
+        title: '翻页动画',
+        message: [
+          for (final value in ReaderTurnEffect.values)
+            '${value.label}：${value.description}',
+          if (_reducePageMotion) '系统已启用减少动态效果，当前使用无动画翻页。',
+          '连续滚动保持跟手滚动。',
+        ].join('\n'),
+        submit: '应用',
+        fields: [
+          {
+            'id': 'effect',
+            'label': '翻页效果',
+            'value': _turnEffect.name,
+            'options': [
+              for (final value in ReaderTurnEffect.values)
+                {'value': value.name, 'label': value.label},
+            ],
+          },
+        ],
+      );
+      effect = ReaderTurnEffect.values
+          .where((value) => value.name == result?['effect'])
+          .firstOrNull;
+    } else {
+      effect = await showDialog<ReaderTurnEffect>(
+        context: context,
+        builder: (dialogContext) => CNDialog(
+          title: const Text('翻页动画'),
+          content: SizedBox(
+            width: 320,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final effect in ReaderTurnEffect.values)
+                  ListTile(
+                    leading: Icon(
+                      effect == _turnEffect
+                          ? CupertinoIcons.check_mark_circled_solid
+                          : CupertinoIcons.circle,
+                    ),
+                    title: Text(effect.label),
+                    subtitle: Text(effect.description),
+                    onTap: () => Navigator.pop(dialogContext, effect),
+                  ),
+                if (_reducePageMotion)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 12),
+                    child: Text('系统已启用减少动态效果，当前使用无动画翻页。'),
+                  ),
+                const Padding(
+                  padding: EdgeInsets.only(top: 12),
+                  child: Text('连续滚动保持跟手滚动。'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('取消'),
+            ),
+          ],
+        ),
+      );
+    }
+    final selected = effect;
+    if (!mounted || selected == null || selected == _turnEffect) return;
+    _stopPageTurn();
+    setState(() => _turnEffect = selected);
+    _savePreferences();
+    _focusNode.requestFocus();
+  }
+
   void _toggleAnnotationSelection({required bool quick}) {
     setState(() {
       final wasActive = _annotationMode && _quickCapture == quick;
@@ -1116,6 +1437,35 @@ F  沉浸阅读    Esc  恢复工具栏
       _annotationMode = !wasActive;
     });
   }
+
+  Widget _rotationMenu(ButtonStyle? toolbarButton) =>
+      CNPopupMenuButton<_ReaderRotation>(
+        tooltip: '旋转当前页',
+        enabled: _canRotate,
+        style: toolbarButton,
+        padding: toolbarButton == null
+            ? const EdgeInsets.all(8)
+            : EdgeInsets.zero,
+        icon: Icon(
+          CupertinoIcons.rotate_right,
+          size: toolbarButton == null ? null : 14,
+        ),
+        onSelected: _rotatePage,
+        itemBuilder: (_) => [
+          PopupMenuItem<_ReaderRotation>(
+            enabled: false,
+            child: Text('第 ${_page + 1} 页 · 仅调整当前页'),
+          ),
+          for (final action in _ReaderRotation.values)
+            PopupMenuItem(
+              value: action,
+              enabled:
+                  action != _ReaderRotation.reset ||
+                  _rotationFor(_page).quarterTurns != 0,
+              child: Text(action.label),
+            ),
+        ],
+      );
 
   void _selectCaptureAction(_ReaderCapture action) {
     if (!_canCapture) return;
@@ -1151,7 +1501,7 @@ F  沉浸阅读    Esc  恢复工具栏
         ),
       );
     }
-    return PopupMenuButton<_ReaderCapture>(
+    return CNPopupMenuButton<_ReaderCapture>(
       tooltip: '添加笔记',
       enabled: _canCapture,
       style: toolbarButton,
@@ -1231,6 +1581,9 @@ F  沉浸阅读    Esc  恢复工具栏
     key: _viewportKey,
     builder: (context, constraints) {
       if (_viewportSize != constraints.biggest) {
+        // The recorded page uses the old viewport's coordinates. Resizing
+        // settles the page instead of stretching an obsolete turn surface.
+        if (_curlFrame != null) _stopPageTurn();
         _pendingAnchor ??= _heldAnchor ?? _lastAnchor;
       }
       _viewportSize = constraints.biggest;
@@ -1272,6 +1625,7 @@ F  沉浸阅读    Esc  恢复工具栏
                 panEnabled: !_annotationMode && _zoomScale > 1.01,
                 scaleEnabled: !_annotationMode,
                 onInteractionUpdate: (_) {
+                  if (_curlFrame != null) _stopPageTurn();
                   _forgetAnchor();
                   _scheduleRestore();
                   final scale = _transform.value.getMaxScaleOnAxis();
@@ -1304,10 +1658,26 @@ F  沉浸阅读    Esc  恢复工具栏
     int page, {
     int initialSplitHalf = 0,
     bool recordProgress = true,
+    bool animate = false,
+    bool fromScroll = false,
   }) {
     if (page < 0 || page >= widget.document.pages.length || page == _page)
       return;
     final previousPage = _page;
+    final previousPosition = _positionForPage(previousPage);
+    ReaderCurlFrame? outgoing;
+    if (!fromScroll) {
+      // A second input settles the current turn. Do not stack outgoing pages
+      // or capture a target that has not been laid out and painted yet.
+      final alreadyTurning = _curlFrame != null;
+      _stopPageTurn(resumeReadAhead: false);
+      if (animate &&
+          !alreadyTurning &&
+          _effectiveTurnEffect == ReaderTurnEffect.curl &&
+          (_positionForPage(page) - previousPosition).abs() == 1) {
+        outgoing = _captureCurlFrame();
+      }
+    }
     if (widget.onPageFrameReady != null) {
       _pageTiming = (
         fromPage: previousPage,
@@ -1323,16 +1693,33 @@ F  沉浸阅读    Esc  恢复工具栏
       _transform.value = Matrix4.identity();
       _zoomScale = 1;
       _splitHalf = initialSplitHalf;
-      _currentPageIsWide = false;
+      _currentPageIsWide = _isSplitPage(page);
       if (_layout == ReaderLayout.continuous) _continuousOrigin = page;
     });
     if (_pageController.hasClients) {
-      _pageController.jumpToPage(_positionForPage(page));
+      final position = _positionForPage(page);
+      if (!fromScroll) {
+        if (animate &&
+            _effectiveTurnEffect == ReaderTurnEffect.slide &&
+            (position - previousPosition).abs() == 1) {
+          unawaited(_animateToPosition(position));
+        } else {
+          _pageController.jumpToPage(position);
+          if (outgoing != null) {
+            _startPageCurl(outgoing, forward: page > previousPage);
+            outgoing = null;
+          } else if (animate && _effectiveTurnEffect == ReaderTurnEffect.fade) {
+            _startPageReveal(page);
+          }
+        }
+      }
     }
+    outgoing?.dispose();
     if (returningToOrigin && _continuousController.hasClients) {
       _jumpContinuous(0);
     }
     _pageCache.focus(_pagesFor(page), backwards: page < previousPage);
+    _updateReadAheadPause();
     if (recordProgress || _lookupOnly) {
       _reportPage(page);
     } else {
@@ -1343,13 +1730,19 @@ F  沉浸阅读    Esc  恢复工具栏
   void _moveSpread(int delta) {
     final next = _positionForPage(_page) + delta;
     if (next < 0 || next >= _displayCount) return;
-    _setPage(_pageAtPosition(next));
+    _setPage(_pageAtPosition(next), animate: true);
   }
 
   void _nextReadingStep() {
+    if (_volumeBusy || _leavingReader) return;
     if (_splitWidePages && _currentPageIsWide && _splitHalf == 0) {
       _forgetAnchor();
+      _startSplitTurn(1);
       setState(() => _splitHalf = 1);
+      return;
+    }
+    if (_atLastStep) {
+      unawaited(_showVolumeCompletion());
       return;
     }
     _splitHalf = 0;
@@ -1358,23 +1751,304 @@ F  沉浸阅读    Esc  恢复工具栏
   }
 
   void _previousReadingStep() {
+    if (_volumeBusy || _leavingReader) return;
     if (_splitWidePages && _currentPageIsWide && _splitHalf == 1) {
       _forgetAnchor();
+      _startSplitTurn(-1);
       setState(() => _splitHalf = 0);
       return;
     }
     _currentPageIsWide = false;
     final previous = _positionForPage(_page) - 1;
     if (previous < 0) return;
-    _setPage(_pageAtPosition(previous), initialSplitHalf: 1);
+    _setPage(
+      _pageAtPosition(previous),
+      initialSplitHalf: _splitWidePages && !_usesSpreads ? 1 : 0,
+      animate: true,
+    );
   }
 
-  Future<List<Uint8List>> _loadSpreadBytes(int page) =>
-      Future.wait(_pagesFor(page).map(_bytesForPage));
+  bool get _reducePageMotion =>
+      MediaQuery.disableAnimationsOf(context) ||
+      WidgetsBinding
+          .instance
+          .platformDispatcher
+          .accessibilityFeatures
+          .reduceMotion;
+
+  ReaderTurnEffect get _effectiveTurnEffect =>
+      _reducePageMotion || _layout == ReaderLayout.continuous
+      ? ReaderTurnEffect.none
+      : _turnEffect;
+
+  Color get _readerBackground => Theme.of(context).brightness == Brightness.dark
+      ? const Color(0xff191919)
+      : const Color(0xffe9e9e7);
+
+  /// Record drawing commands using the already decoded image handles. No
+  /// viewport screenshot, full-size pixel copy or second document read is
+  /// needed. Only one outgoing spread is retained, for a bounded interval.
+  ReaderCurlFrame? _captureCurlFrame() {
+    if (!_applicationActive ||
+        _annotationMode ||
+        _zoomScale > 1.01 ||
+        _volumeBusy ||
+        _leavingReader ||
+        (_curlMemoryPressure?.elapsed ?? const Duration(seconds: 30)) <
+            const Duration(seconds: 30)) {
+      return null;
+    }
+    final viewport = _curlViewportKey.currentContext?.findRenderObject();
+    if (viewport is! RenderBox ||
+        !viewport.attached ||
+        !viewport.hasSize ||
+        viewport.size.isEmpty) {
+      return null;
+    }
+    final sources =
+        <({RenderBox box, ui.Image image, _SplitHalfPainter? split})>[];
+    var decodedPixels = 0;
+    Rect? paperBounds;
+    for (final page in _pagesFor(_page)) {
+      final box = _pagedImages[page]?.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+      final painter = box is RenderCustomPaint ? box.painter : null;
+      final split = painter is _SplitHalfPainter ? painter : null;
+      final image = box is RenderImage ? box.image : split?.image;
+      if (image == null || box.size.isEmpty) return null;
+      final geometry = _geometryFor(page);
+      if (geometry == null) return null;
+      final visible = MatrixUtils.transformRect(
+        box.getTransformTo(viewport),
+        geometry.destination,
+      ).intersect(Offset.zero & viewport.size);
+      if (visible.isEmpty) return null;
+      paperBounds = paperBounds?.expandToInclude(visible) ?? visible;
+      decodedPixels += image.width * image.height;
+      // Clones share the texture, but retaining an unusually large old spread
+      // while decoding the next is still costly. Use an instant turn there.
+      if (decodedPixels > 16 * 1024 * 1024) return null;
+      sources.add((box: box, image: image, split: split));
+    }
+    if (paperBounds == null) return null;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder, Offset.zero & paperBounds.size);
+    final handles = <ui.Image>[];
+    canvas.drawRect(
+      Offset.zero & paperBounds.size,
+      Paint()..color = _readerBackground,
+    );
+    // Curl the physical page area, keeping a wide window's surrounding matte
+    // stationary. The captured geometry already includes rotation and splits.
+    canvas.translate(-paperBounds.left, -paperBounds.top);
+    try {
+      for (final source in sources) {
+        final image = source.image.clone();
+        handles.add(image);
+        canvas.save();
+        canvas.transform(source.box.getTransformTo(viewport).storage);
+        final split = source.split;
+        if (split != null) {
+          _SplitHalfPainter(
+            image: image,
+            half: split.half,
+            rotation: split.rotation,
+          ).paint(canvas, source.box.size);
+        } else {
+          final box = source.box as RenderImage;
+          paintImage(
+            canvas: canvas,
+            rect: Offset.zero & box.size,
+            image: image,
+            scale: box.scale,
+            fit: box.fit,
+            alignment: box.alignment.resolve(box.textDirection),
+            filterQuality: FilterQuality.low,
+          );
+        }
+        canvas.restore();
+      }
+      _curlBounds = paperBounds;
+      return ReaderCurlFrame(
+        picture: recorder.endRecording(),
+        size: paperBounds.size,
+        images: handles,
+      );
+    } on StateError {
+      // A disposed native image must never prevent navigation.
+      recorder.endRecording().dispose();
+      for (final image in handles) {
+        image.dispose();
+      }
+      return null;
+    }
+  }
+
+  void _startSplitTurn(int direction) {
+    final alreadyTurning = _curlFrame != null;
+    _stopPageTurn(resumeReadAhead: false);
+    final outgoing =
+        !alreadyTurning && _effectiveTurnEffect == ReaderTurnEffect.curl
+        ? _captureCurlFrame()
+        : null;
+    if (outgoing != null) {
+      _startPageCurl(outgoing, forward: direction > 0);
+    } else {
+      _startPageReveal(_page, splitDirection: direction);
+    }
+    _updateReadAheadPause();
+  }
+
+  void _startPageCurl(ReaderCurlFrame outgoing, {required bool forward}) {
+    _curlFrame = outgoing;
+    _curlReverse = forward == (_direction == ComicReadingDirection.rightToLeft);
+    _curlAwaitingPages
+      ..clear()
+      ..addAll(_pagesFor(_page));
+    _pageReveal
+      ..duration = const Duration(milliseconds: 260)
+      ..value = 0;
+    _updateReadAheadPause();
+    // A remote/decode failure should not pin the outgoing texture indefinitely
+    // or obscure the new page's loading/error UI.
+    _curlWaitTimer = Timer(const Duration(milliseconds: 500), () {
+      if (mounted && _curlAwaitingPages.isNotEmpty) {
+        setState(_stopPageTurn);
+      }
+    });
+  }
+
+  void _releasePageCurl({bool resumeReadAhead = true}) {
+    _curlWaitTimer?.cancel();
+    _curlWaitTimer = null;
+    _curlAwaitingPages.clear();
+    final outgoing = _curlFrame;
+    _curlFrame = null;
+    outgoing?.dispose();
+    if (resumeReadAhead) _updateReadAheadPause();
+    if (outgoing != null && mounted && !_leavingReader) _reportReadingPause();
+  }
+
+  void _pageRevealStatusChanged(AnimationStatus status) {
+    if (status != AnimationStatus.completed || _curlFrame == null || !mounted) {
+      return;
+    }
+    setState(_releasePageCurl);
+  }
+
+  void _stopPageTurn({bool resumeReadAhead = true}) {
+    final wasAnimating = _animatedPosition != null;
+    _turnGeneration++;
+    _animatedPosition = null;
+    _revealPage = null;
+    _revealOffset = Offset.zero;
+    if (!resumeReadAhead) _pageCache.setReadAheadPaused(true);
+    _releasePageCurl(resumeReadAhead: resumeReadAhead);
+    _pageReveal
+      ..stop()
+      ..value = 1;
+    if (wasAnimating && _pageController.hasClients) {
+      _pageController.jumpToPage(_positionForPage(_page));
+    }
+  }
+
+  Future<void> _animateToPosition(int position) async {
+    final generation = ++_turnGeneration;
+    _animatedPosition = position;
+    try {
+      await _pageController.animateToPage(
+        position,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+      );
+    } finally {
+      if (mounted && generation == _turnGeneration) _animatedPosition = null;
+    }
+  }
+
+  void _startPageReveal(int page, {int splitDirection = 0}) {
+    final effect = _effectiveTurnEffect;
+    if (effect == ReaderTurnEffect.none || effect == ReaderTurnEffect.curl) {
+      return;
+    }
+    _revealPage = page;
+    final offset =
+        splitDirection *
+        (_direction == ComicReadingDirection.rightToLeft ? -.12 : .12);
+    _revealOffset = effect != ReaderTurnEffect.slide
+        ? Offset.zero
+        : _layout == ReaderLayout.vertical
+        ? Offset(0, offset)
+        : Offset(offset, 0);
+    _pageReveal
+      ..duration = const Duration(milliseconds: 150)
+      ..stop()
+      ..value = 0;
+  }
+
+  Widget _pageTransition(int page, Widget child) => SlideTransition(
+    position: _pageRevealProgress.drive(
+      Tween<Offset>(begin: _revealOffset, end: Offset.zero),
+    ),
+    child: FadeTransition(
+      key: ValueKey('reader-page-fade-$page'),
+      opacity: _turnEffect == ReaderTurnEffect.fade
+          ? _pageRevealProgress
+          : kAlwaysCompleteAnimation,
+      child: RepaintBoundary(child: child),
+    ),
+  );
+
+  void _stepDragEnd(DragEndDetails details) {
+    final distance = _stepDrag;
+    _stepDrag = 0;
+    final velocity = details.primaryVelocity ?? 0;
+    if (distance.abs() < 48 && velocity.abs() < 350) return;
+    final forward =
+        (distance.abs() >= 48 ? distance < 0 : velocity < 0) !=
+        (_direction == ComicReadingDirection.rightToLeft);
+    forward ? _nextReadingStep() : _previousReadingStep();
+  }
+
+  bool _pagingNotification(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is ScrollStartNotification &&
+        notification.dragDetails != null) {
+      _turnGeneration++;
+      _animatedPosition = null;
+      _endOverscroll = 0;
+      _dragStartedAtEnd = _atLastStep;
+    } else if (notification is OverscrollNotification &&
+        notification.dragDetails != null &&
+        notification.overscroll > 0 &&
+        _dragStartedAtEnd) {
+      _endOverscroll += notification.overscroll;
+    } else if (notification is ScrollUpdateNotification &&
+        notification.dragDetails != null &&
+        _dragStartedAtEnd) {
+      // Bouncing scroll physics reports movement beyond the last extent as a
+      // regular update rather than an OverscrollNotification.
+      _endOverscroll = math.max(
+        _endOverscroll,
+        notification.metrics.pixels - notification.metrics.maxScrollExtent,
+      );
+    } else if (notification is ScrollEndNotification) {
+      final showEnd = _dragStartedAtEnd && _endOverscroll >= 48;
+      _endOverscroll = 0;
+      _dragStartedAtEnd = false;
+      if (showEnd) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _atLastStep) unawaited(_showVolumeCompletion());
+        });
+      }
+    }
+    return false;
+  }
 
   Future<Uint8List> _bytesForPage(int page) => _pageCache.get(page);
 
   void _resetPageController() {
+    _stopPageTurn(resumeReadAhead: false);
     final oldController = _pageController;
     _pageController = PageController(initialPage: _positionForPage(_page));
     WidgetsBinding.instance.addPostFrameCallback(
@@ -1382,8 +2056,13 @@ F  沉浸阅读    Esc  恢复工具栏
     );
   }
 
-  (ReaderLayout, ComicReadingDirection, bool, bool) get _paging =>
-      (_layout, _direction, _usesSpreads, _usesSpreads && _coverAlone);
+  (ReaderLayout, ComicReadingDirection, bool, bool, int) get _paging => (
+    _layout,
+    _direction,
+    _usesSpreads,
+    _usesSpreads && _coverAlone,
+    _usesSpreads ? _spreadRevision : 0,
+  );
 
   bool get _usesSpreads => _doublePage && _layout != ReaderLayout.continuous;
 
@@ -1393,6 +2072,7 @@ F  沉浸阅读    Esc  恢复工具栏
         : ReadingDirection.rtl,
     mode: _usesSpreads ? ReaderPageMode.double : ReaderPageMode.single,
     coverAlone: _coverAlone,
+    standalonePages: _standalonePages,
   );
 
   List<int> _pagesFor(int page) {
@@ -1430,12 +2110,95 @@ F  沉浸阅读    Esc  恢复工具栏
 
   void _setFocusMode(bool active) {
     if (active == _focusMode) return;
+    _hoverHideTimer?.cancel();
     setState(() {
       _focusMode = active;
+      _hoverControls = false;
+      _pointerInControls = false;
       _scrubPage = null;
     });
     _focusNode.requestFocus();
   }
+
+  void _scheduleHoverHide() {
+    if (!_hoverControls ||
+        _pointerInControls ||
+        _mouseDown ||
+        (_hoverHideTimer?.isActive ?? false)) {
+      return;
+    }
+    _hoverHideTimer = Timer(const Duration(milliseconds: 350), () {
+      _hoverHideTimer = null;
+      // A menu/dialog still needs the toolbar that owns its pending action.
+      if (!mounted ||
+          _pointerInControls ||
+          _mouseDown ||
+          CNModalActivity.active.value ||
+          ModalRoute.isCurrentOf(context) == false) {
+        return;
+      }
+      setState(() {
+        _hoverControls = false;
+        _scrubPage = null;
+      });
+    });
+  }
+
+  void _hoverAtReaderEdge(PointerEvent event, Size size) {
+    if (event.kind != PointerDeviceKind.mouse || event.buttons != 0) return;
+    _mouseDown = false;
+    if (!_focusMode) return;
+    final y = event.localPosition.dy;
+    if (_canTapForFocusMode && (y <= 24 || y >= size.height - 24)) {
+      _hoverHideTimer?.cancel();
+      // Mouse movement within an edge must not rebuild the reader per pixel.
+      if (!_hoverControls) setState(() => _hoverControls = true);
+    } else {
+      _scheduleHoverHide();
+    }
+  }
+
+  Widget _hoverControlsSurface(Widget child) => MouseRegion(
+    onEnter: (event) {
+      if (event.kind != PointerDeviceKind.mouse) return;
+      _pointerInControls = true;
+      _hoverHideTimer?.cancel();
+    },
+    onExit: (event) {
+      if (event.kind != PointerDeviceKind.mouse) return;
+      _pointerInControls = false;
+      _scheduleHoverHide();
+    },
+    child: child,
+  );
+
+  Widget _readerMouseRegion(Widget child) => KeyboardListener(
+    focusNode: _focusNode,
+    autofocus: true,
+    onKeyEvent: _handleKey,
+    child: LayoutBuilder(
+      builder: (context, constraints) => MouseRegion(
+        onEnter: (event) => _hoverAtReaderEdge(event, constraints.biggest),
+        onHover: (event) => _hoverAtReaderEdge(event, constraints.biggest),
+        onExit: (_) => _scheduleHoverHide(),
+        child: Listener(
+          onPointerDown: (event) {
+            if (event.kind != PointerDeviceKind.mouse) return;
+            _mouseDown = true;
+            _hoverHideTimer?.cancel();
+          },
+          onPointerUp: (event) =>
+              _hoverAtReaderEdge(event, constraints.biggest),
+          onPointerCancel: (event) {
+            if (event.kind != PointerDeviceKind.mouse) return;
+            _mouseDown = false;
+            _scheduleHoverHide();
+          },
+          child: child,
+        ),
+      ),
+    ),
+  );
 
   Future<void> _enterFullscreenFocus() async {
     final fullscreen = _fullscreen;
@@ -1483,12 +2246,24 @@ F  沉浸阅读    Esc  恢复工具栏
         focused?.findAncestorWidgetOfExactType<EditableText>() != null) {
       return;
     }
-    if (event is! KeyDownEvent || ModalRoute.of(context)?.isCurrent == false)
+    if (event is! KeyDownEvent ||
+        CNModalActivity.active.value ||
+        ModalRoute.of(context)?.isCurrent == false)
       return;
     if (HardwareKeyboard.instance.isMetaPressed ||
         HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isAltPressed)
       return;
+    if (HardwareKeyboard.instance.isShiftPressed) {
+      if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+        _rotatePage(_ReaderRotation.left);
+        return;
+      }
+      if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+        _rotatePage(_ReaderRotation.right);
+        return;
+      }
+    }
     switch (event.logicalKey) {
       case LogicalKeyboardKey.keyG:
         if (!_volumeBusy) unawaited(_openNavigator());
@@ -1549,14 +2324,37 @@ F  沉浸阅读    Esc  恢复工具栏
 
   @override
   void dispose() {
+    CNModalActivity.active.removeListener(_publishReadingPause);
+    WidgetsBinding.instance.removeObserver(this);
     if (widget.fullscreenSession == null) _fullscreen.close();
     _sourceHighlightTimer?.cancel();
+    _hoverHideTimer?.cancel();
+    _leavingReader = true;
+    _releasePageCurl();
+    _pageReveal.dispose();
     _transform.dispose();
     _focusNode.dispose();
     _pageController.dispose();
     _continuousController.dispose();
     _pageCache.dispose();
-    widget.document.close();
+    _readerImages.dispose();
+    // Source cleanup can fail synchronously or asynchronously. Keep it from
+    // interrupting the widget tree's disposal, but retain the original error.
+    unawaited(
+      Future<void>.sync(widget.document.close).catchError((
+        Object error,
+        StackTrace stack,
+      ) {
+        FlutterError.reportError(
+          FlutterErrorDetails(
+            exception: error,
+            stack: stack,
+            library: 'comicnotes_reader',
+            context: ErrorDescription('while closing a comic reader document'),
+          ),
+        );
+      }),
+    );
     super.dispose();
   }
 
@@ -1587,6 +2385,7 @@ F  沉浸阅读    Esc  恢复工具栏
         icon: Icon(CupertinoIcons.list_bullet, size: iconSize),
       ),
       _readingLayoutMenu(toolbarButton),
+      _rotationMenu(toolbarButton),
       if (_supportsFullscreen)
         IconButton(
           tooltip: '全屏沉浸',
@@ -1601,65 +2400,64 @@ F  沉浸阅读    Esc  恢复工具栏
       _shareMenu(toolbarButton),
       if (!compact) const SizedBox(width: 12),
     ];
+    final PreferredSizeWidget toolbar;
     if (compact) {
-      return CNCompactWindowToolbar(
+      toolbar = CNCompactWindowToolbar(
         onBack: _closeReader,
         title: heading,
         actions: actions,
         foregroundColor: palette.textPrimary,
       );
-    }
-    return CNGlassAppBar(
-      key: _shareToolbar,
-      leadingBackground: false,
-      child: AppBar(
-        leading: BackButton(onPressed: _closeReader),
-        backgroundColor: Colors.transparent,
-        foregroundColor: palette.textPrimary,
-        titleSpacing: 20,
-        centerTitle: true,
-        title: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            heading,
-            if (widget.subtitle case final String subtitle
-                when subtitle.isNotEmpty) ...[
-              const SizedBox(height: 3),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11, color: palette.textSecondary),
-              ),
+    } else {
+      toolbar = CNGlassAppBar(
+        key: _shareToolbar,
+        leadingBackground: false,
+        child: AppBar(
+          leading: BackButton(onPressed: _closeReader),
+          backgroundColor: Colors.transparent,
+          foregroundColor: palette.textPrimary,
+          titleSpacing: 20,
+          centerTitle: true,
+          title: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              heading,
+              if (widget.subtitle case final String subtitle
+                  when subtitle.isNotEmpty) ...[
+                const SizedBox(height: 3),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: palette.textSecondary),
+                ),
+              ],
             ],
-          ],
+          ),
+          actions: actions,
         ),
-        actions: actions,
-      ),
+      );
+    }
+    return PreferredSize(
+      preferredSize: toolbar.preferredSize,
+      child: _hoverControlsSurface(toolbar),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    _reportReadingPause();
     final current = widget.document.pages[_page];
     final compactToolbar = CNCompactWindowToolbar.available;
-    final background = Theme.of(context).brightness == Brightness.dark
-        ? const Color(0xff191919)
-        : const Color(0xffe9e9e7);
-    final visiblePageIndexes = _layout == ReaderLayout.continuous
-        ? Iterable<int>.generate(widget.document.pages.length)
-        : _pagesFor(_page);
-    final pageRegions = {
-      for (final page in visiblePageIndexes)
-        page: [..._annotations, if (_draft != null) _draft!]
-            .where(
-              (annotation) =>
-                  _annotationMatchesPage(annotation, page) &&
-                  annotation.region != null,
-            )
-            .map((annotation) => annotation.region!)
-            .toList(),
-    };
+    final background = _readerBackground;
+    // Continuous pages are built lazily; group regions by stable identity once
+    // instead of matching every annotation against every page in the book.
+    final pageRegions = <PageId, List<NormalizedRect>>{};
+    for (final annotation in [..._annotations, if (_draft != null) _draft!]) {
+      if (annotation.region case final region?) {
+        (pageRegions[annotation.pageId] ??= []).add(region);
+      }
+    }
     return PopScope(
       canPop: _allowClose || (_draft == null && !_savingCapture),
       onPopInvokedWithResult: (didPop, _) {
@@ -1670,16 +2468,13 @@ F  沉浸阅读    Esc  恢复工具栏
           if (_volumeBusy) widget.onCancelVolume?.call();
         }
       },
-      child: KeyboardListener(
-        focusNode: _focusNode,
-        autofocus: true,
-        onKeyEvent: _handleKey,
-        child: Scaffold(
+      child: _readerMouseRegion(
+        Scaffold(
           extendBodyBehindAppBar: true,
           backgroundColor: background,
-          appBar: _focusMode
-              ? null
-              : _readerToolbar(widget.title ?? current.name, compactToolbar),
+          appBar: _controlsVisible
+              ? _readerToolbar(widget.title ?? current.name, compactToolbar)
+              : null,
           body: _withAnnotationEditor(
             Stack(
               fit: StackFit.expand,
@@ -1706,75 +2501,146 @@ F  沉浸阅读    Esc  恢复工具栏
                           child: _continuousPages(pageRegions),
                         );
                       }
-                      return PageView.builder(
-                        key: ValueKey(_paging),
-                        controller: _pageController,
-                        // The viewport handles trackpad gestures once at their end.
-                        scrollBehavior: const MaterialScrollBehavior().copyWith(
-                          dragDevices: {
-                            PointerDeviceKind.touch,
-                            PointerDeviceKind.mouse,
-                            PointerDeviceKind.stylus,
-                            PointerDeviceKind.invertedStylus,
-                          },
-                        ),
-                        itemCount: _displayCount,
-                        scrollDirection: _layout == ReaderLayout.horizontal
-                            ? Axis.horizontal
-                            : Axis.vertical,
-                        reverse:
-                            _direction == ComicReadingDirection.rightToLeft,
-                        physics:
-                            _annotationMode ||
-                                _zoomScale > 1.01 ||
-                                (_splitWidePages && _currentPageIsWide)
-                            ? const NeverScrollableScrollPhysics()
+                      final stepGestures =
+                          _effectiveTurnEffect != ReaderTurnEffect.slide ||
+                          (_splitWidePages && _currentPageIsWide);
+                      final canSwipeSteps =
+                          stepGestures &&
+                          !_annotationMode &&
+                          _zoomScale <= 1.01 &&
+                          !_volumeBusy &&
+                          !_leavingReader;
+                      final horizontal = _layout == ReaderLayout.horizontal;
+                      return GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onHorizontalDragStart: canSwipeSteps && horizontal
+                            ? (_) => _stepDrag = 0
                             : null,
-                        onPageChanged: (position) {
-                          if (position != _positionForPage(_page)) {
-                            _setPage(_pageAtPosition(position));
-                          }
-                        },
-                        itemBuilder: (context, position) {
-                          final pages = _pagesFor(_pageAtPosition(position));
-                          return Center(
-                            child: Builder(
-                              builder: (context) => FutureBuilder<List<Uint8List>>(
-                                // Each viewport owns bytes for its own page(s).
-                                // A late remote response cannot be relabelled as
-                                // the current page by a shared outer snapshot.
-                                key: ValueKey(pages.join(',')),
-                                future: _loadSpreadBytes(
-                                  _pageAtPosition(position),
-                                ),
-                                builder: (context, pageSnapshot) {
-                                  if (pageSnapshot.hasError) {
-                                    return Center(
-                                      child: Text(
-                                        _pageError(pageSnapshot.error),
+                        onHorizontalDragUpdate: canSwipeSteps && horizontal
+                            ? (details) =>
+                                  _stepDrag += details.primaryDelta ?? 0
+                            : null,
+                        onHorizontalDragEnd: canSwipeSteps && horizontal
+                            ? _stepDragEnd
+                            : null,
+                        onVerticalDragStart: canSwipeSteps && !horizontal
+                            ? (_) => _stepDrag = 0
+                            : null,
+                        onVerticalDragUpdate: canSwipeSteps && !horizontal
+                            ? (details) =>
+                                  _stepDrag += details.primaryDelta ?? 0
+                            : null,
+                        onVerticalDragEnd: canSwipeSteps && !horizontal
+                            ? _stepDragEnd
+                            : null,
+                        child: Stack(
+                          key: _curlViewportKey,
+                          fit: StackFit.expand,
+                          children: [
+                            NotificationListener<ScrollNotification>(
+                              onNotification: _pagingNotification,
+                              child: PageView.builder(
+                                key: ValueKey(_paging),
+                                controller: _pageController,
+                                // The viewport handles trackpad gestures once at their end.
+                                scrollBehavior: const MaterialScrollBehavior()
+                                    .copyWith(
+                                      dragDevices: {
+                                        PointerDeviceKind.touch,
+                                        PointerDeviceKind.mouse,
+                                        PointerDeviceKind.stylus,
+                                        PointerDeviceKind.invertedStylus,
+                                      },
+                                    ),
+                                itemCount: _displayCount,
+                                scrollDirection:
+                                    _layout == ReaderLayout.horizontal
+                                    ? Axis.horizontal
+                                    : Axis.vertical,
+                                reverse:
+                                    _direction ==
+                                    ComicReadingDirection.rightToLeft,
+                                physics:
+                                    _annotationMode ||
+                                        _zoomScale > 1.01 ||
+                                        stepGestures
+                                    ? const NeverScrollableScrollPhysics()
+                                    : const AlwaysScrollableScrollPhysics(),
+                                onPageChanged: (position) {
+                                  if (_animatedPosition == null &&
+                                      position != _positionForPage(_page)) {
+                                    _setPage(
+                                      _pageAtPosition(position),
+                                      fromScroll: true,
+                                    );
+                                  }
+                                },
+                                itemBuilder: (context, position) {
+                                  final pages = _pagesFor(
+                                    _pageAtPosition(position),
+                                  );
+                                  return Center(
+                                    child: Builder(
+                                      builder: (context) => _ViewportPageBytes(
+                                        // Each viewport owns bytes for its own page(s).
+                                        // A late remote response cannot be relabelled as
+                                        // the current page by a shared outer snapshot.
+                                        key: ValueKey(pages.join(',')),
+                                        cache: _pageCache,
+                                        pages: pages,
+                                        builder: (context, pageSnapshot, retry) {
+                                          if (pageSnapshot.hasError) {
+                                            return _pageFailure(
+                                              pageSnapshot.error,
+                                              retry,
+                                            );
+                                          }
+                                          if (!pageSnapshot.hasData) {
+                                            return const Center(
+                                              child:
+                                                  CircularProgressIndicator(),
+                                            );
+                                          }
+                                          return _pageTransition(
+                                            _pageAtPosition(position),
+                                            _pageStrip(
+                                              pages,
+                                              pageSnapshot.data!,
+                                              pageRegions,
+                                            ),
+                                          );
+                                        },
                                       ),
-                                    );
-                                  }
-                                  if (!pageSnapshot.hasData) {
-                                    return const Center(
-                                      child: CircularProgressIndicator(),
-                                    );
-                                  }
-                                  return _pageStrip(
-                                    pages,
-                                    pageSnapshot.data!,
-                                    pageRegions,
+                                    ),
                                   );
                                 },
                               ),
                             ),
-                          );
-                        },
+                            if (_curlFrame case final frame?)
+                              Positioned.fromRect(
+                                rect: _curlBounds,
+                                child: ReaderPageCurl(
+                                  key: const ValueKey('reader-page-curl'),
+                                  outgoing: frame,
+                                  progress: _pageRevealProgress,
+                                  axis: horizontal
+                                      ? Axis.horizontal
+                                      : Axis.vertical,
+                                  reverse: _curlReverse,
+                                  paperColor:
+                                      Theme.of(context).brightness ==
+                                          Brightness.dark
+                                      ? const Color(0xffc9c7c2)
+                                      : const Color(0xfffbfaf6),
+                                ),
+                              ),
+                          ],
+                        ),
                       );
                     },
                   ),
                 ),
-                if (!_focusMode) ...[
+                if (_controlsVisible) ...[
                   Positioned(
                     top: 0,
                     left: 0,
@@ -1802,52 +2668,62 @@ F  沉浸阅读    Esc  恢复工具栏
                     left: 0,
                     right: 0,
                     bottom: 0,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (_layout != ReaderLayout.continuous &&
-                            _atLastStep &&
-                            _hasVolumeEnd)
-                          Material(
-                            color: background.withValues(alpha: .94),
-                            borderRadius: CNRadius.control,
-                            child: _volumeEnd(),
+                    child: _hoverControlsSurface(
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_layout != ReaderLayout.continuous &&
+                              _atLastStep &&
+                              _hasVolumeEnd)
+                            Material(
+                              color: background.withValues(alpha: .94),
+                              borderRadius: CNRadius.control,
+                              child: _volumeEnd(),
+                            ),
+                          _PageScrubber(
+                            loadPreview: _bytesForPage,
+                            imageProvider: (bytes, width) =>
+                                _readerImages.image(bytes, width: width),
+                            onPreviewReleased: (bytes) =>
+                                _readerImages.evict(bytes, width: 280),
+                            rotationFor: (page) =>
+                                _rotationFor(page).quarterTurns,
+                            page: _scrubPage ?? _page,
+                            pageLabel: _scrubPage == null
+                                ? _pageLabel
+                                : '${_scrubPage! + 1} / ${widget.document.pages.length}',
+                            direction: _direction,
+                            showVolumeControls:
+                                widget.onPreviousVolume != null ||
+                                widget.onNextVolume != null ||
+                                widget.onChooseVolume != null,
+                            onPreviousVolume: _canChangeVolume
+                                ? widget.onPreviousVolume
+                                : null,
+                            onNextVolume: _canChangeVolume
+                                ? widget.onNextVolume
+                                : null,
+                            onChooseVolume: _canChangeVolume
+                                ? widget.onChooseVolume
+                                : null,
+                            previousVolumeTitle: widget.previousVolumeTitle,
+                            nextVolumeTitle: widget.nextVolumeTitle,
+                            onPrevious: _atFirstStep
+                                ? null
+                                : _previousReadingStep,
+                            onNext: _atLastStep && !_hasVolumeEnd
+                                ? null
+                                : _nextReadingStep,
+                            pageCount: widget.document.pages.length,
+                            onChanged: (page) =>
+                                setState(() => _scrubPage = page),
+                            onChangeEnd: (page) {
+                              setState(() => _scrubPage = null);
+                              _setPage(page);
+                            },
                           ),
-                        _PageScrubber(
-                          loadPreview: _bytesForPage,
-                          page: _scrubPage ?? _page,
-                          pageLabel: _scrubPage == null
-                              ? _pageLabel
-                              : '${_scrubPage! + 1} / ${widget.document.pages.length}',
-                          direction: _direction,
-                          showVolumeControls:
-                              widget.onPreviousVolume != null ||
-                              widget.onNextVolume != null ||
-                              widget.onChooseVolume != null,
-                          onPreviousVolume: _canChangeVolume
-                              ? widget.onPreviousVolume
-                              : null,
-                          onNextVolume: _canChangeVolume
-                              ? widget.onNextVolume
-                              : null,
-                          onChooseVolume: _canChangeVolume
-                              ? widget.onChooseVolume
-                              : null,
-                          previousVolumeTitle: widget.previousVolumeTitle,
-                          nextVolumeTitle: widget.nextVolumeTitle,
-                          onPrevious: _atFirstStep
-                              ? null
-                              : _previousReadingStep,
-                          onNext: _atLastStep ? null : _nextReadingStep,
-                          pageCount: widget.document.pages.length,
-                          onChanged: (page) =>
-                              setState(() => _scrubPage = page),
-                          onChangeEnd: (page) {
-                            setState(() => _scrubPage = null);
-                            _setPage(page);
-                          },
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -1921,12 +2797,58 @@ F  沉浸阅读    Esc  恢复工具栏
     );
   }
 
+  Future<void> _showVolumeCompletion() async {
+    if (!_hasVolumeEnd ||
+        _lookupOnly ||
+        _showingVolumeEnd ||
+        !_canChangeVolume ||
+        _leavingReader ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    _showingVolumeEnd = true;
+    try {
+      final continueNext = await cnAlert<bool>(
+        context,
+        title: '本卷已读完',
+        message: [
+          widget.onNextVolume == null
+              ? '当前书库没有后续卷册'
+              : widget.nextVolumeTitle ?? '继续阅读同系列的下一本漫画。',
+          if (widget.nextVolumeWarning case final warning?) warning,
+        ].join('\n\n'),
+        actions: [
+          const CNAlertAction(label: '留在当前卷', isCancel: true),
+          CNAlertAction(
+            value: false,
+            label: widget.onReturnHome == null ? '结束阅读' : '返回主页',
+            isDefault: widget.onNextVolume == null,
+          ),
+          if (widget.onNextVolume != null)
+            const CNAlertAction(value: true, label: '继续阅读下一本', isDefault: true),
+        ],
+      );
+      if (!mounted) return;
+      if (continueNext == true && _canChangeVolume) {
+        widget.onNextVolume?.call();
+      } else if (continueNext == false) {
+        await _closeReader(
+          onClose: widget.onReturnHome ?? widget.onReturnFromVolumeEnd,
+        );
+      }
+    } finally {
+      _showingVolumeEnd = false;
+      if (mounted && !_leavingReader) _focusNode.requestFocus();
+    }
+  }
+
   Widget _volumeEnd() {
     final nextTitle = widget.nextVolumeTitle;
     final nextWarning = widget.nextVolumeWarning;
     final next = widget.onNextVolume;
     final choose = widget.onChooseVolume;
     final returnToWork = widget.onReturnFromVolumeEnd;
+    final returnHome = widget.onReturnHome;
     final label = switch ((nextTitle, nextWarning)) {
       (null, _) => '本卷已读完 · 继续下一卷',
       (final title?, null) => '继续阅读：$title',
@@ -1946,7 +2868,7 @@ F  沉浸阅读    Esc  恢复工具栏
                 TextButton.icon(
                   onPressed: _canChangeVolume ? next : null,
                   icon: const Icon(Icons.arrow_forward, size: 16),
-                  label: Text(label),
+                  label: const Text('继续阅读下一本'),
                 )
               else if (choose != null)
                 TextButton(
@@ -1955,13 +2877,26 @@ F  沉浸阅读    Esc  恢复工具栏
                 )
               else
                 const Text('当前书库没有后续卷册'),
-              if (widget.showVolumeEnd)
+              if (widget.showVolumeEnd || returnHome != null)
                 TextButton(
-                  onPressed: () => _closeReader(onClose: returnToWork),
-                  child: Text(returnToWork == null ? '结束阅读' : '返回作品详情'),
+                  onPressed: () =>
+                      _closeReader(onClose: returnHome ?? returnToWork),
+                  child: Text(
+                    returnHome != null
+                        ? '返回主页'
+                        : returnToWork == null
+                        ? '结束阅读'
+                        : '返回作品详情',
+                  ),
                 ),
             ],
           ),
+          if (next != null && nextTitle != null)
+            Text(
+              label,
+              style: Theme.of(context).textTheme.bodySmall,
+              textAlign: TextAlign.center,
+            ),
           if (nextWarning != null)
             Text(
               nextWarning,
@@ -2001,7 +2936,7 @@ F  沉浸阅读    Esc  恢复工具栏
 
   Widget _shareMenu(
     ButtonStyle? toolbarButton,
-  ) => PopupMenuButton<_ReaderShareAction>(
+  ) => CNPopupMenuButton<_ReaderShareAction>(
     key: toolbarButton == null ? null : _shareToolbar,
     tooltip: '分享',
     enabled: !_volumeBusy && !_sharingPage,
@@ -2068,7 +3003,12 @@ F  沉浸阅读    Esc  恢复工具栏
       }
       final bytes = await Future.wait(pages.map(_bytesForPage));
       if (!mounted || _leavingReader || _volumeBusy) return;
-      final png = await encodeReaderShareImage(bytes);
+      final png = await encodeReaderShareImage(
+        bytes,
+        quarterTurns: [
+          for (final page in pages) _rotationFor(page).quarterTurns,
+        ],
+      );
       if (!mounted ||
           _leavingReader ||
           _volumeBusy ||
@@ -2112,31 +3052,16 @@ F  沉浸阅读    Esc  恢复工具栏
     }
   }
 
-  Future<List<int>?> _chooseSharePages(List<int> pages) =>
-      showDialog<List<int>>(
-        context: context,
-        builder: (context) => SimpleDialog(
-          title: const Text('选择漫画页面'),
-          children: [
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, [pages.first]),
-              child: Text('左页（第 ${pages.first + 1} 页）'),
-            ),
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, [pages.last]),
-              child: Text('右页（第 ${pages.last + 1} 页）'),
-            ),
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, pages),
-              child: const Text('双页合并'),
-            ),
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
-            ),
-          ],
-        ),
-      );
+  Future<List<int>?> _chooseSharePages(List<int> pages) => cnAlert<List<int>>(
+    context,
+    title: '选择漫画页面',
+    actions: [
+      CNAlertAction(value: [pages.first], label: '左页（第 ${pages.first + 1} 页）'),
+      CNAlertAction(value: [pages.last], label: '右页（第 ${pages.last + 1} 页）'),
+      CNAlertAction(value: pages, label: '双页合并'),
+      const CNAlertAction(label: '取消', isCancel: true),
+    ],
+  );
 
   String _shareNotes(List<int> pages) {
     final sections = <String>[];
@@ -2201,14 +3126,21 @@ F  沉浸阅读    Esc  恢复工具栏
                     child: Row(
                       textDirection: TextDirection.ltr,
                       children: [
-                        for (final page in snapshot.data!)
+                        for (var index = 0; index < pages.length; index++)
                           Expanded(
                             child: Center(
-                              child: Image.memory(
-                                page,
-                                cacheWidth: width,
-                                fit: BoxFit.contain,
-                                filterQuality: FilterQuality.medium,
+                              child: RotatedBox(
+                                quarterTurns: _rotationFor(
+                                  pages[index],
+                                ).quarterTurns,
+                                child: Image(
+                                  image: _readerImages.image(
+                                    snapshot.data![index],
+                                    width: width,
+                                  ),
+                                  fit: BoxFit.contain,
+                                  filterQuality: FilterQuality.medium,
+                                ),
                               ),
                             ),
                           ),
@@ -2269,7 +3201,7 @@ F  沉浸阅读    Esc  恢复工具栏
         !_annotationMatchesPage(note, page)) {
       return const SizedBox.shrink();
     }
-    final regions = activeSplit ? _displayRegions([region]) : [region];
+    final regions = _displayRegions(page, [region], split: activeSplit);
     if (regions.isEmpty) return const SizedBox.shrink();
     final visible = regions.first;
     return Positioned.fill(
@@ -2354,7 +3286,7 @@ F  沉浸阅读    Esc  恢复工具栏
   Widget _pageStrip(
     List<int> pages,
     List<Uint8List> bytes,
-    Map<int, List<NormalizedRect>> pageRegions,
+    Map<PageId, List<NormalizedRect>> pageRegions,
   ) => Row(
     mainAxisSize: MainAxisSize.min,
     // The layout engine already supplies pages in physical left-to-right order.
@@ -2370,10 +3302,13 @@ F  沉浸阅读    Esc  恢复工具栏
                 child: AnnotationCanvas(
                   enabled: _annotationMode && !_volumeBusy,
                   regions: _displayRegions(
-                    pageRegions[pages[index]] ?? const [],
+                    pages[index],
+                    pageRegions[_pageIdAt(pages[index])] ?? const [],
                   ),
-                  onRegionCreated: (region) =>
-                      _capture(pages[index], _regionOnSourcePage(region)),
+                  onRegionCreated: (region) => _capture(
+                    pages[index],
+                    _regionOnSourcePage(pages[index], region),
+                  ),
                 ),
               ),
               _sourceHighlight(pages[index], split: true),
@@ -2383,12 +3318,20 @@ F  沉浸阅读    Esc  恢复工具栏
     ],
   );
 
-  List<NormalizedRect> _displayRegions(List<NormalizedRect> regions) {
-    if (!_splitWidePages || !_currentPageIsWide) return regions;
+  List<NormalizedRect> _displayRegions(
+    int page,
+    List<NormalizedRect> regions, {
+    bool split = true,
+  }) {
+    final rotation = _rotationFor(page);
+    final displayed = rotation.quarterTurns == 0
+        ? regions
+        : regions.map(rotation.toDisplayRect).toList();
+    if (!split || !_isSplitPage(page)) return displayed;
     final start = _splitSourceStart;
     final end = start + .5;
     return [
-      for (final region in regions)
+      for (final region in displayed)
         if (region.left < end && region.right > start)
           NormalizedRect(
             ((region.left > start ? region.left : start) - start) * 2,
@@ -2399,15 +3342,16 @@ F  沉浸阅读    Esc  恢复工具栏
     ];
   }
 
-  NormalizedRect _regionOnSourcePage(NormalizedRect region) {
-    if (!_splitWidePages || !_currentPageIsWide) return region;
-    final start = _splitSourceStart;
-    return NormalizedRect(
-      start + region.left / 2,
-      region.top,
-      start + region.right / 2,
-      region.bottom,
-    );
+  NormalizedRect _regionOnSourcePage(int page, NormalizedRect region) {
+    final display = _isSplitPage(page)
+        ? NormalizedRect(
+            _splitSourceStart + region.left / 2,
+            region.top,
+            _splitSourceStart + region.right / 2,
+            region.bottom,
+          )
+        : region;
+    return _rotationFor(page).toSourceRect(display);
   }
 
   double get _splitSourceStart {
@@ -2424,60 +3368,118 @@ F  沉浸阅读    Esc  恢复工具栏
     return (originalX < .5) == firstIsLeft ? 0 : 1;
   }
 
-  void _onPageWidthDetected(int page, bool isWide) {
-    if (!mounted || page != _page || _layout == ReaderLayout.continuous) return;
+  void _onPageAspectRatioDetected(int page, double ratio) {
+    if (!mounted || !ratio.isFinite || ratio <= 0) return;
+    final firstDetection = !_sourceAspectRatios.containsKey(page);
+    final rotation = ReaderPageRotation(
+      quarterTurns: _rotationFor(page).quarterTurns,
+      sourceAspectRatio: ratio,
+    );
+    final changedSpread = _standalonePages.contains(page) != rotation.isWide;
+    final currentPaged = page == _page && _layout != ReaderLayout.continuous;
+    final split = _splitWidePages && !_usesSpreads && rotation.isWide;
     final source = widget.sourceAnnotation;
     final sourcePage = source != null && _annotationMatchesPage(source, page);
     final firstSourceDetection = sourcePage && !_sourcePageWidthKnown;
-    if (_currentPageIsWide == isWide && !firstSourceDetection) return;
+    _sourceAspectRatios[page] = ratio;
+    if (!changedSpread &&
+        !(page == _page && firstDetection) &&
+        !(currentPaged && _currentPageIsWide != split) &&
+        !firstSourceDetection)
+      return;
+    if (changedSpread && _usesSpreads) _preservePosition();
     setState(() {
-      _currentPageIsWide = isWide;
+      _updateStandalonePage(page, rotation.isWide);
+      if (changedSpread && _usesSpreads) _resetPageController();
+      if (currentPaged) _currentPageIsWide = split;
       if (sourcePage) _sourcePageWidthKnown = true;
-      if (!isWide) _splitHalf = 0;
+      if (currentPaged && !split) _splitHalf = 0;
       if (source case final source?
-          when isWide &&
+          when currentPaged &&
+              split &&
               firstSourceDetection &&
               source.region != null &&
               _pendingAnchor == null &&
               _heldAnchor == null) {
-        _splitHalf = _halfFor((source.region!.left + source.region!.right) / 2);
+        _splitHalf = _halfForSourcePoint(
+          page,
+          Offset(
+            (source.region!.left + source.region!.right) / 2,
+            (source.region!.top + source.region!.bottom) / 2,
+          ),
+        );
       }
     });
+    if (changedSpread && _usesSpreads) {
+      _pageCache.focus(_pagesFor(_page));
+      _updateReadAheadPause();
+    }
   }
 
   Widget _pageVisual(Uint8List bytes, int pageCount, int pageIndex) {
     final cacheWidth = _cacheWidth(context) ~/ pageCount;
+    final rotation = _rotationFor(pageIndex);
     if (_splitWidePages &&
         !_usesSpreads &&
         pageCount == 1 &&
         _layout != ReaderLayout.continuous) {
       return _SplitWidePageImage(
         imageKey: _pagedImages.putIfAbsent(pageIndex, GlobalKey.new),
-        bytes: bytes,
-        cacheWidth: cacheWidth,
+        imageProvider: _readerImages.image(bytes, width: cacheWidth),
+        rotation: rotation,
         fit: _fit.boxFit,
         direction: _direction,
         swapHalves: _swapSplitHalves,
         half: _splitHalf,
-        onWideChanged: (isWide) => _onPageWidthDetected(pageIndex, isWide),
+        onAspectRatioChanged: (ratio) =>
+            _onPageAspectRatioDetected(pageIndex, ratio),
         onPaintReady: () => _onPagePaintReady(pageIndex),
       );
     }
-    return Image.memory(
-      bytes,
-      key: _pagedImages.putIfAbsent(pageIndex, GlobalKey.new),
-      fit: _fit.boxFit,
-      excludeFromSemantics: true,
-      cacheWidth: cacheWidth,
-      filterQuality: FilterQuality.medium,
-      frameBuilder: (_, child, frame, _) {
-        if (frame != null) _onPagePaintReady(pageIndex);
-        return child;
-      },
+    return RotatedBox(
+      quarterTurns: rotation.quarterTurns,
+      child: Image(
+        image: _readerImages.image(bytes, width: cacheWidth),
+        key: _pagedImages.putIfAbsent(pageIndex, GlobalKey.new),
+        fit: _fitForRotation(_fit.boxFit, rotation.quarterTurns),
+        excludeFromSemantics: true,
+        filterQuality: FilterQuality.medium,
+        frameBuilder: (_, child, frame, _) {
+          if (frame != null) _onPagePaintReady(pageIndex);
+          return child;
+        },
+      ),
     );
   }
 
+  static BoxFit _fitForRotation(BoxFit fit, int turns) => turns.isEven
+      ? fit
+      : switch (fit) {
+          BoxFit.fitWidth => BoxFit.fitHeight,
+          BoxFit.fitHeight => BoxFit.fitWidth,
+          _ => fit,
+        };
+
   void _onPagePaintReady(int page) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_curlFrame != null &&
+          _curlAwaitingPages.remove(page) &&
+          _curlAwaitingPages.isEmpty) {
+        _curlWaitTimer?.cancel();
+        _curlWaitTimer = null;
+        _pageReveal.forward(from: 0);
+      }
+      if (_revealPage == page && _page == page) {
+        _revealPage = null;
+        _pageReveal.forward(from: 0);
+      }
+      final box = _imageKeys[page]?.currentContext?.findRenderObject();
+      if (box is RenderImage && box.image != null) {
+        final image = box.image!;
+        _onPageAspectRatioDetected(page, image.width / image.height);
+      }
+    });
     _scheduleRestore();
     final timing = _pageTiming;
     if (timing == null || timing.page != page || _page != page) return;
@@ -2488,6 +3490,7 @@ F  沉浸阅读    Esc  恢复工具栏
         return;
       }
       _pageTiming = null;
+      _publishReadingPause();
       widget.onPageFrameReady?.call((
         fromPage: timing.fromPage,
         page: page,
@@ -2496,7 +3499,7 @@ F  沉浸阅读    Esc  恢复工具栏
     });
   }
 
-  Widget _continuousPages(Map<int, List<NormalizedRect>> pageRegions) {
+  Widget _continuousPages(Map<PageId, List<NormalizedRect>> pageRegions) {
     final physics = _zoomScale > 1.01
         ? const NeverScrollableScrollPhysics()
         : null;
@@ -2540,20 +3543,22 @@ F  沉浸阅读    Esc  恢复工具栏
 
   Widget _continuousItem(
     int index,
-    Map<int, List<NormalizedRect>> pageRegions,
-  ) => FutureBuilder<Uint8List>(
-    future: _bytesForPage(index),
-    builder: (context, snapshot) {
+    Map<PageId, List<NormalizedRect>> pageRegions,
+  ) => _ViewportPageBytes(
+    key: ValueKey(index),
+    cache: _pageCache,
+    pages: [index],
+    builder: (context, snapshot, retry) {
       if (!snapshot.hasData)
         return SizedBox(
           height: 240,
           child: Center(
             child: snapshot.hasError
-                ? Text(_pageError(snapshot.error))
+                ? _pageFailure(snapshot.error, retry)
                 : const CircularProgressIndicator(),
           ),
         );
-      final page = _continuousPage(index, snapshot.data!, pageRegions);
+      final page = _continuousPage(index, snapshot.data!.single, pageRegions);
       if (!_hasVolumeEnd || index != widget.document.pageCount - 1) return page;
       return Column(
         children: [
@@ -2574,48 +3579,84 @@ F  沉浸阅读    Esc  恢复工具栏
   Widget _continuousPage(
     int page,
     Uint8List bytes,
-    Map<int, List<NormalizedRect>> pageRegions,
+    Map<PageId, List<NormalizedRect>> pageRegions,
   ) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 8),
     child: Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1100),
-        child: Stack(
-          children: [
-            Image.memory(
-              bytes,
-              key: _continuousImages.putIfAbsent(page, GlobalKey.new),
-              fit: BoxFit.fitWidth,
-              excludeFromSemantics: true,
-              width: double.infinity,
-              cacheWidth: _cacheWidth(context),
-              filterQuality: FilterQuality.medium,
-              frameBuilder: (context, child, frame, synchronous) {
-                final ready = frame != null;
-                if (page == widget.document.pageCount - 1 &&
-                    _hasVolumeEnd &&
-                    ready != _continuousLastImageReady) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted && ready != _continuousLastImageReady) {
-                      setState(() => _continuousLastImageReady = ready);
-                    }
-                  });
-                }
-                if (ready) _onPagePaintReady(page);
-                return child;
-              },
-            ),
-            Positioned.fill(
-              child: AnnotationCanvas(
-                enabled: _annotationMode && !_volumeBusy,
-                regions: pageRegions[page] ?? const [],
-                onRegionCreated: (region) => _capture(page, region),
-              ),
-            ),
-            _sourceHighlight(page),
-          ],
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final rotation = _rotationFor(page);
+            return Stack(
+              children: [
+                RotatedBox(
+                  quarterTurns: rotation.quarterTurns,
+                  child: Image(
+                    image: _readerImages.image(
+                      bytes,
+                      width: _cacheWidth(context),
+                    ),
+                    key: _continuousImages.putIfAbsent(page, GlobalKey.new),
+                    fit: _fitForRotation(
+                      BoxFit.fitWidth,
+                      rotation.quarterTurns,
+                    ),
+                    excludeFromSemantics: true,
+                    width: rotation.quarterTurns.isEven
+                        ? double.infinity
+                        : null,
+                    height: rotation.quarterTurns.isOdd
+                        ? constraints.maxWidth
+                        : null,
+                    filterQuality: FilterQuality.medium,
+                    frameBuilder: (context, child, frame, synchronous) {
+                      final ready = frame != null;
+                      if (page == widget.document.pageCount - 1 &&
+                          _hasVolumeEnd &&
+                          ready != _continuousLastImageReady) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted && ready != _continuousLastImageReady) {
+                            setState(() => _continuousLastImageReady = ready);
+                          }
+                        });
+                      }
+                      if (ready) _onPagePaintReady(page);
+                      return child;
+                    },
+                  ),
+                ),
+                Positioned.fill(
+                  child: AnnotationCanvas(
+                    enabled: _annotationMode && !_volumeBusy,
+                    regions: _displayRegions(
+                      page,
+                      pageRegions[_pageIdAt(page)] ?? const [],
+                    ),
+                    onRegionCreated: (region) =>
+                        _capture(page, _regionOnSourcePage(page, region)),
+                  ),
+                ),
+                _sourceHighlight(page),
+              ],
+            );
+          },
         ),
       ),
+    ),
+  );
+
+  static Widget _pageFailure(Object? error, VoidCallback retry) => Center(
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(_pageError(error), textAlign: TextAlign.center),
+        TextButton.icon(
+          onPressed: retry,
+          icon: const Icon(Icons.refresh),
+          label: const Text('重试'),
+        ),
+      ],
     ),
   );
 
@@ -2627,7 +3668,10 @@ F  沉浸阅读    Esc  恢复工具栏
         SourceErrorKind.timeout => '页面加载超时，请重新打开漫画重试。',
         SourceErrorKind.unauthorized => '来源需要重新授权，请检查来源账户。',
         SourceErrorKind.forbidden => '无法访问该文件，书库数据已保留。',
+        SourceErrorKind.originalUnavailable => '当前来源限制访问此文件的原件。',
         SourceErrorKind.notFound => '该文件已不可用，书库数据已保留。',
+        SourceErrorKind.integrity => '文件内容已改变或校验失败，原阅读记录仍保留。',
+        SourceErrorKind.rangeUnsupported => '此文件暂时无法在线读取。可从书库尝试下载整本后阅读。',
         _ => '来源不可用，请检查来源账户后重试。',
       };
     }
@@ -2639,6 +3683,82 @@ F  沉浸阅读    Esc  恢复工具栏
       readerPageDecodeWidth(MediaQuery.sizeOf(context).width);
 }
 
+/// The mounted viewport owns its completed load independently of the LRU.
+/// Rebuilding toolbars, annotations or image geometry must not start another
+/// source read, especially for pages too large to fit in the encoded cache.
+/// This state goes away with its lazy page item; it does not retain the book.
+class _ViewportPageBytes extends StatefulWidget {
+  const _ViewportPageBytes({
+    super.key,
+    required this.cache,
+    required this.pages,
+    required this.builder,
+  });
+
+  final ReaderPageCache cache;
+  final List<int> pages;
+  final Widget Function(
+    BuildContext context,
+    AsyncSnapshot<List<Uint8List>> snapshot,
+    VoidCallback retry,
+  )
+  builder;
+
+  @override
+  State<_ViewportPageBytes> createState() => _ViewportPageBytesState();
+}
+
+class _ViewportPageBytesState extends State<_ViewportPageBytes> {
+  List<ReaderPageRequest> _requests = [];
+  late Future<List<Uint8List>> _bytes = _load();
+
+  Future<List<Uint8List>> _load() {
+    final previous = _requests;
+    // Acquire first so an overlapping spread can adopt the same queued or
+    // in-flight page before the old viewport releases its last interest.
+    _requests = widget.pages.map(widget.cache.request).toList();
+    for (final request in previous) {
+      request.dispose();
+    }
+    final result = Future.wait(_requests.map((request) => request.future));
+    // A retry can fail before the next frame attaches its FutureBuilder, or
+    // be replaced before it is built. Keep the error observable by the view
+    // while also consuming it for detached or not-yet-built attempts.
+    result.ignore();
+    return result;
+  }
+
+  @override
+  void didUpdateWidget(covariant _ViewportPageBytes oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.cache, widget.cache) ||
+        !listEquals(oldWidget.pages, widget.pages)) {
+      _bytes = _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final request in _requests) {
+      request.dispose();
+    }
+    super.dispose();
+  }
+
+  void _retry() {
+    setState(() {
+      _bytes = _load();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<Uint8List>>(
+    key: ObjectKey(_bytes),
+    future: _bytes,
+    builder: (context, snapshot) => widget.builder(context, snapshot, _retry),
+  );
+}
+
 enum _ReaderShareAction {
   image('分享图片…'),
   notes('分享图片和笔记…'),
@@ -2648,6 +3768,17 @@ enum _ReaderShareAction {
 
   const _ReaderShareAction(this.label);
   final String label;
+}
+
+enum _ReaderRotation {
+  left('向左旋转 90°', -1),
+  right('向右旋转 90°', 1),
+  upsideDown('旋转 180°', 2),
+  reset('恢复原始方向', 0);
+
+  const _ReaderRotation(this.label, this.turns);
+  final String label;
+  final int turns;
 }
 
 enum _ReaderCapture {
@@ -2684,11 +3815,17 @@ enum ComicReadingDirection { leftToRight, rightToLeft }
 typedef _ReaderAnchor = ({int page, PageId id, Offset point});
 
 class _ReaderImageGeometry {
-  const _ReaderImageGeometry(this.box, this.source, this.destination);
+  const _ReaderImageGeometry(
+    this.box,
+    this.source,
+    this.destination, {
+    this.rotation,
+  });
 
   final RenderBox box;
   final Rect source;
   final Rect destination;
+  final ReaderPageRotation? rotation;
 
   static _ReaderImageGeometry? from(BuildContext? context) {
     final box = context?.findRenderObject();
@@ -2704,6 +3841,7 @@ class _ReaderImageGeometry {
         box,
         Rect.fromLTWH(painter.half / 2, 0, .5, 1),
         Offset.zero & box.size,
+        rotation: painter.rotation,
       );
     }
     if (box is! RenderImage || box.image == null) return null;
@@ -2731,7 +3869,7 @@ class _ReaderImageGeometry {
 
   Offset pointAt(Offset global) {
     final local = box.globalToLocal(global);
-    return Offset(
+    final display = NormalizedPoint(
       source.left +
           source.width *
               ((local.dx - destination.left) / destination.width).clamp(
@@ -2745,41 +3883,47 @@ class _ReaderImageGeometry {
                 1.0,
               ),
     );
+    final sourcePoint = rotation?.toSourcePoint(display) ?? display;
+    return Offset(sourcePoint.x, sourcePoint.y);
   }
 
-  Offset globalAt(Offset point) => box.localToGlobal(
-    Offset(
-      destination.left +
-          destination.width *
-              ((point.dx - source.left) / source.width).clamp(0.0, 1.0),
-      destination.top +
-          destination.height *
-              ((point.dy - source.top) / source.height).clamp(0.0, 1.0),
-    ),
-  );
+  Offset globalAt(Offset point) {
+    final sourcePoint = NormalizedPoint(point.dx, point.dy);
+    final display = rotation?.toDisplayPoint(sourcePoint) ?? sourcePoint;
+    return box.localToGlobal(
+      Offset(
+        destination.left +
+            destination.width *
+                ((display.x - source.left) / source.width).clamp(0.0, 1.0),
+        destination.top +
+            destination.height *
+                ((display.y - source.top) / source.height).clamp(0.0, 1.0),
+      ),
+    );
+  }
 }
 
 class _SplitWidePageImage extends StatefulWidget {
   const _SplitWidePageImage({
     required this.imageKey,
-    required this.bytes,
-    required this.cacheWidth,
+    required this.imageProvider,
+    required this.rotation,
     required this.fit,
     required this.direction,
     required this.half,
     required this.swapHalves,
-    required this.onWideChanged,
+    required this.onAspectRatioChanged,
     required this.onPaintReady,
   });
 
   final GlobalKey imageKey;
-  final Uint8List bytes;
-  final int cacheWidth;
+  final ImageProvider imageProvider;
+  final ReaderPageRotation rotation;
   final BoxFit fit;
   final ComicReadingDirection direction;
   final int half;
   final bool swapHalves;
-  final ValueChanged<bool> onWideChanged;
+  final ValueChanged<double> onAspectRatioChanged;
   final VoidCallback onPaintReady;
 
   @override
@@ -2798,7 +3942,7 @@ class _SplitWidePageImageState extends State<_SplitWidePageImage> {
       if (mounted) setState(() => _image = image);
       oldImage?.dispose();
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) widget.onWideChanged(image.width > image.height);
+        if (mounted) widget.onAspectRatioChanged(image.width / image.height);
       });
     },
     onError: (Object error, StackTrace? stackTrace) {
@@ -2815,18 +3959,13 @@ class _SplitWidePageImageState extends State<_SplitWidePageImage> {
   @override
   void didUpdateWidget(covariant _SplitWidePageImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.bytes != widget.bytes ||
-        oldWidget.cacheWidth != widget.cacheWidth) {
+    if (oldWidget.imageProvider != widget.imageProvider) {
       _listen();
     }
   }
 
   void _listen() {
-    final provider = ResizeImage(
-      MemoryImage(widget.bytes),
-      width: widget.cacheWidth,
-    );
-    final stream = provider.resolve(const ImageConfiguration());
+    final stream = widget.imageProvider.resolve(const ImageConfiguration());
     if (_stream?.key == stream.key) return;
     _stream?.removeListener(_listener);
     _image?.dispose();
@@ -2853,18 +3992,32 @@ class _SplitWidePageImageState extends State<_SplitWidePageImage> {
       return const Center(child: CircularProgressIndicator());
     }
     widget.onPaintReady();
-    if (image.width <= image.height) {
-      return RawImage(key: widget.imageKey, image: image, fit: widget.fit);
+    final turns = widget.rotation.quarterTurns;
+    final width = (turns.isOdd ? image.height : image.width).toDouble();
+    final height = (turns.isOdd ? image.width : image.height).toDouble();
+    if (width <= height) {
+      return RotatedBox(
+        quarterTurns: turns,
+        child: RawImage(
+          key: widget.imageKey,
+          image: image,
+          fit: _ComicReaderScreenState._fitForRotation(widget.fit, turns),
+        ),
+      );
     }
     return FittedBox(
       fit: widget.fit,
       child: SizedBox(
-        width: image.width / 2,
-        height: image.height.toDouble(),
+        width: width / 2,
+        height: height,
         child: CustomPaint(
           key: widget.imageKey,
           painter: _SplitHalfPainter(
             image: image,
+            rotation: ReaderPageRotation(
+              quarterTurns: turns,
+              sourceAspectRatio: image.width / image.height,
+            ),
             half:
                 (widget.direction == ComicReadingDirection.leftToRight) !=
                     widget.swapHalves
@@ -2878,25 +4031,49 @@ class _SplitWidePageImageState extends State<_SplitWidePageImage> {
 }
 
 class _SplitHalfPainter extends CustomPainter {
-  const _SplitHalfPainter({required this.image, required this.half});
+  const _SplitHalfPainter({
+    required this.image,
+    required this.half,
+    required this.rotation,
+  });
 
   final ui.Image image;
   final int half;
+  final ReaderPageRotation rotation;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final source = Rect.fromLTWH(
-      half * image.width / 2,
-      0,
-      image.width / 2,
-      image.height.toDouble(),
+    final turns = rotation.quarterTurns;
+    final width = (turns.isOdd ? image.height : image.width).toDouble();
+    final height = (turns.isOdd ? image.width : image.height).toDouble();
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    canvas.scale(size.width / (width / 2), size.height / height);
+    canvas.translate(-half * width / 2, 0);
+    switch (turns) {
+      case 1:
+        canvas.translate(image.height.toDouble(), 0);
+        canvas.rotate(math.pi / 2);
+      case 2:
+        canvas.translate(image.width.toDouble(), image.height.toDouble());
+        canvas.rotate(math.pi);
+      case 3:
+        canvas.translate(0, image.width.toDouble());
+        canvas.rotate(-math.pi / 2);
+    }
+    canvas.drawImage(
+      image,
+      Offset.zero,
+      Paint()..filterQuality = FilterQuality.medium,
     );
-    canvas.drawImageRect(image, source, Offset.zero & size, Paint());
+    canvas.restore();
   }
 
   @override
   bool shouldRepaint(_SplitHalfPainter oldDelegate) =>
-      oldDelegate.image != image || oldDelegate.half != half;
+      oldDelegate.image != image ||
+      oldDelegate.half != half ||
+      oldDelegate.rotation.quarterTurns != rotation.quarterTurns;
 }
 
 class _PageScrubber extends StatefulWidget {
@@ -2906,6 +4083,9 @@ class _PageScrubber extends StatefulWidget {
 
   const _PageScrubber({
     required this.loadPreview,
+    required this.imageProvider,
+    required this.onPreviewReleased,
+    required this.rotationFor,
     required this.page,
     required this.pageCount,
     required this.onChanged,
@@ -2923,6 +4103,9 @@ class _PageScrubber extends StatefulWidget {
   });
 
   final Future<Uint8List> Function(int) loadPreview;
+  final ImageProvider Function(Uint8List bytes, int width) imageProvider;
+  final ValueChanged<Uint8List> onPreviewReleased;
+  final int Function(int page) rotationFor;
   final String pageLabel;
   final ComicReadingDirection direction;
   final VoidCallback? onPrevious, onNext;
@@ -2966,14 +4149,23 @@ class _PageScrubberState extends State<_PageScrubber> {
     final page = value?.round().clamp(0, widget.pageCount - 1);
     if (_previewPage == page) return;
     _debounce?.cancel();
+    _releasePreview();
     setState(() {
       _previewPage = page;
-      _previewBytes = null;
       _previewFailed = false;
     });
     if (page != null) {
       _debounce = Timer(const Duration(milliseconds: 100), _loadPreview);
     }
+  }
+
+  void _releasePreview() {
+    final bytes = _previewBytes;
+    _previewBytes = null;
+    // The page may have exceeded the byte budget, or been evicted before its
+    // Future reached this widget. Release the thumbnail's key explicitly so
+    // a tiny decoded preview cannot keep that entire encoded page alive.
+    if (bytes != null) widget.onPreviewReleased(bytes);
   }
 
   Future<void> _loadPreview() async {
@@ -2999,6 +4191,7 @@ class _PageScrubberState extends State<_PageScrubber> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _releasePreview();
     super.dispose();
   }
 
@@ -3040,25 +4233,32 @@ class _PageScrubberState extends State<_PageScrubber> {
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(5),
                       child: _previewBytes != null
-                          ? Image.memory(
-                              _previewBytes!,
-                              key: ValueKey(_previewPage),
-                              cacheWidth: 280,
-                              frameBuilder: (_, child, frame, sync) =>
-                                  frame != null || sync
-                                  ? child
-                                  : const Center(
-                                      child: SizedBox(
-                                        width: 18,
-                                        height: 18,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
+                          ? RotatedBox(
+                              quarterTurns: widget.rotationFor(
+                                _previewPage ?? widget.page,
+                              ),
+                              child: Image(
+                                image: widget.imageProvider(
+                                  _previewBytes!,
+                                  280,
+                                ),
+                                key: ValueKey(_previewPage),
+                                frameBuilder: (_, child, frame, sync) =>
+                                    frame != null || sync
+                                    ? child
+                                    : const Center(
+                                        child: SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                              fit: BoxFit.contain,
-                              errorBuilder: (_, _, _) =>
-                                  const Icon(CupertinoIcons.photo),
+                                fit: BoxFit.contain,
+                                errorBuilder: (_, _, _) =>
+                                    const Icon(CupertinoIcons.photo),
+                              ),
                             )
                           : Center(
                               child: _previewFailed

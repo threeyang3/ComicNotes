@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:comicnotes/features/accounts/cloud_accounts.dart'
-    show quarkExperimentEnabled;
+    show quarkEnabled;
 import 'package:comicnotes/features/library/remote_file_relocation.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
@@ -186,7 +186,7 @@ void main() {
         await reopened.close();
       }
     },
-    skip: !quarkExperimentEnabled ? 'Requires MANJIAN_QUARK_EXPERIMENT' : false,
+    skip: !quarkEnabled ? 'Requires Quark Debug opt-in' : false,
   );
 }
 

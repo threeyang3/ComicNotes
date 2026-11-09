@@ -98,8 +98,12 @@ class BaiduImportUploadController extends ChangeNotifier {
   Iterable<SourceAccount> get _baiduAccounts =>
       accounts.all().where((row) => row.provider == 'baidu');
 
+  static bool _canUpload(SourceAccount row) =>
+      row.authProfileId != BaiduOpenListTokenExchange.authProfileId;
+
   bool canChooseFolder(SourceId id) =>
-      registry.contains(id) && _baiduAccounts.any((row) => row.id == id);
+      registry.contains(id) &&
+      _baiduAccounts.any((row) => row.id == id && _canUpload(row));
 
   String accountLabel(SourceId id) =>
       _baiduAccounts.where((row) => row.id == id).firstOrNull?.displayName ??
@@ -243,6 +247,7 @@ class BaiduImportUploadController extends ChangeNotifier {
       _baiduAccounts.any(
         (row) =>
             row.id == job.sourceId &&
+            _canUpload(row) &&
             accountKey(row.accountId) == job.accountKey,
       );
 

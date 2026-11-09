@@ -302,9 +302,99 @@ void main() {
     addTearDown(document.close);
 
     expect(imported.replicaLocation, isNot(sourcePath));
+    final owned = File(imported.replicaLocation).parent;
+    expect(owned.parent.path, managed);
+    expect(owned.path, startsWith('$managed/cbz-'));
     expect(await File(imported.replicaLocation).exists(), isTrue);
     expect(document.pages, hasLength(3));
   });
+
+  test(
+    'a coordinated CBZ copy can materialize a missing provider placeholder',
+    () async {
+      final placeholder = '${temporaryDirectory.path}/provider/book.cbz';
+      final managed = '${temporaryDirectory.path}/managed';
+      expect(await File(placeholder).exists(), isFalse);
+      await expectLater(
+        CbzDocument.importCopy(
+          placeholder,
+          managed,
+          id: const DocumentId('missing-local'),
+        ),
+        throwsA(isA<ComicDocumentException>()),
+      );
+      expect(await Directory(managed).exists(), isFalse);
+
+      final bytes = await File(sourcePath).readAsBytes();
+      var copies = 0;
+      final imported = await CbzDocument.importCopy(
+        placeholder,
+        managed,
+        id: const DocumentId('materialized'),
+        copyFile: (source, target) async {
+          expect(source, placeholder);
+          copies++;
+          await File(target).writeAsBytes(bytes);
+        },
+      );
+      addTearDown(imported.document.close);
+      expect(copies, 1);
+      expect(await File(imported.replicaLocation).readAsBytes(), bytes);
+      expect(await imported.document.readPage(1), [2, 2]);
+      expect(await File(placeholder).exists(), isFalse);
+    },
+  );
+
+  test(
+    'concurrent CBZ copies own separate directories and clean only failed imports',
+    () async {
+      final managed = '${temporaryDirectory.path}/managed';
+      final original = await File(sourcePath).readAsBytes();
+      final copies = await Future.wait([
+        for (final name in ['first', 'second'])
+          CbzDocument.importCopy(
+            sourcePath,
+            managed,
+            id: DocumentId(name),
+            copyFile: (source, target) async => File(source).copy(target),
+          ),
+      ]);
+      for (final copy in copies) {
+        addTearDown(copy.document.close);
+      }
+      final owned = copies
+          .map((copy) => File(copy.replicaLocation).parent.path)
+          .toSet();
+      expect(owned, hasLength(2));
+      String? failedDirectory;
+      await expectLater(
+        CbzDocument.importCopy(
+          sourcePath,
+          managed,
+          id: const DocumentId('failed'),
+          copyFile: (_, target) async {
+            failedDirectory = File(target).parent.path;
+            await File(target).writeAsBytes([1, 2, 3]);
+            throw const FileSystemException('simulated interrupted copy');
+          },
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(owned, isNot(contains(failedDirectory)));
+      expect(await Directory(failedDirectory!).exists(), isFalse);
+      expect(
+        (await Directory(
+          managed,
+        ).list().toList()).map((item) => item.path).toSet(),
+        owned,
+      );
+      for (final copy in copies) {
+        expect(await File(copy.replicaLocation).readAsBytes(), original);
+        expect(await copy.document.readPage(1), [2, 2]);
+      }
+      expect(await File(sourcePath).readAsBytes(), original);
+    },
+  );
 
   test('opens an archive through random access data source only', () async {
     final bytes = Uint8List.fromList(

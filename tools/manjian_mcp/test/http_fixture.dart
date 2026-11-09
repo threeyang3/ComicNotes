@@ -6,8 +6,14 @@ import '../../../apps/comicnotes/lib/features/automation/agent_server.dart';
 Future<void> main() async {
   final server = AgentServer((tool, arguments) async {
     return switch (tool) {
-      'get_library_info' => {'apiVersion': 1, 'libraryId': 'fixture-library'},
-      'preview_imports' => {'verifiedInput': arguments},
+      'get_library_info' => {
+        'apiVersion': 1,
+        'capabilityVersion': 3,
+        'libraryId': 'fixture-library',
+      },
+      'preview_imports' ||
+      'get_personal_review' ||
+      'get_reading_statistics' => {'verifiedInput': arguments},
       _ => throw const AgentToolException(
         'not_found',
         'The selected fixture does not exist.',

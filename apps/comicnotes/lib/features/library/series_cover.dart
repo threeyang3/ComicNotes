@@ -5,6 +5,12 @@ Uri seriesCoverUri(String documentId) =>
 String? seriesCoverDocumentId(Uri? uri) =>
     uri?.scheme == 'comicnotes-document' ? uri!.path : null;
 
+/// An explicit series asset wins; otherwise follow the selected book's cover.
+Uri? seriesArtworkUri(SeriesSummary summary) =>
+    summary.series.coverUri?.scheme == 'file'
+    ? summary.series.coverUri
+    : seriesCoverEntry(summary).publication.coverUri;
+
 LibraryEntry seriesCoverEntry(SeriesSummary summary) {
   final selected = seriesCoverDocumentId(summary.series.coverUri);
   for (final entry in summary.publications) {

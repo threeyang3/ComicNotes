@@ -3,9 +3,12 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'source_registry.dart';
 
 class AccountRuntime {
-  AccountRuntime(this.source, this.dispose);
+  AccountRuntime(this.source, this.dispose, {this.onRegister});
   final StorageSource source;
   final void Function() dispose;
+
+  /// Publish in-memory provider state only when the account is committed.
+  final void Function()? onRegister;
 }
 
 typedef AccountRuntimeFactory =
@@ -52,170 +55,295 @@ class SourceAccounts {
     required CredentialBundle bundle,
     required CancellationToken operation,
     SourceId? reconnect,
+    bool replaceVerifiedBaiduProfile = false,
     String? quarkLoginKey,
     String? quarkPinVerifier,
-  }) => _commits.run(() async {
-    operation.throwIfCancelled();
-    if ((quarkLoginKey != null || quarkPinVerifier != null) &&
-        (provider != 'quark' ||
-            bundle.authProfileId != quarkLocalAuthProfileId ||
-            !bundle.accountId.startsWith('local:') ||
-            bundle.accountId.length == 'local:'.length ||
-            (quarkLoginKey != null &&
-                (quarkLoginKey.length != 64 ||
-                    !_quarkLoginKeyPattern.hasMatch(quarkLoginKey))) ||
-            (quarkPinVerifier != null &&
-                !isPortableQuarkPinVerifier(quarkPinVerifier)))) {
-      throw const AccountException(AccountProblem.corrupt);
-    }
-    final rows = records.all();
-    SourceAccount? existing;
-    for (final row in rows) {
-      if (row.provider == provider &&
-          row.accountId == bundle.accountId &&
-          row.authProfileId == bundle.authProfileId)
-        existing = row;
-    }
-    final enrolledKey = existing?.quarkLoginKey;
-    final enrolledVerifier = existing?.quarkPinVerifier;
-    if ((reconnect != null && existing?.id != reconnect) ||
-        (enrolledKey != null && enrolledKey != quarkLoginKey) ||
-        (enrolledVerifier == quarkLegacyPinVerifier && enrolledKey == null) ||
-        (enrolledVerifier != null &&
-            enrolledVerifier != quarkLegacyPinVerifier &&
-            enrolledVerifier != quarkPinVerifier) ||
-        (quarkLoginKey != null &&
-            rows.any(
-              (row) =>
-                  row.id != existing?.id && row.quarkLoginKey == quarkLoginKey,
-            ))) {
-      throw const AccountException(AccountProblem.accountMismatch);
-    }
-    final now = DateTime.now().toUtc();
-    final id = existing?.id ?? SourceId(generateUuidV4());
-    final epoch = _epochs[id] ?? 0;
-    final pending =
-        existing?.change(
-          displayName: name,
-          lifecycle: SourceLifecycle.pending,
-          enabled: false,
-          generation: existing.generation + 1,
-        ) ??
-        SourceAccount(
-          id: id,
-          provider: provider,
-          accountId: bundle.accountId,
-          authProfileId: bundle.authProfileId,
-          displayName: name,
-          credentialRef:
-              'comicnotes/$provider/${Uri.encodeComponent(bundle.authProfileId)}/${Uri.encodeComponent(bundle.accountId)}/${id.value}',
-          createdAt: now,
-          updatedAt: now,
-        );
-    CredentialBundle? original;
-    if (existing?.lifecycle == SourceLifecycle.configured) {
-      try {
-        original = await credentials.read(existing!.credentialRef);
-      } on AccountException catch (error) {
-        // Corrupt data cannot serve as a rollback snapshot. A verified new
-        // authorization may replace it; locked/denied must still stop writes.
-        if (error.problem != AccountProblem.corrupt) rethrow;
-      }
-    }
-    // Cancellation before confirmation leaves the old binding intact.
-    operation.throwIfCancelled();
-    _revoke(id);
-    records.save(pending);
-    try {
-      await credentials.write(pending.credentialRef, bundle);
+  }) {
+    final epochs = Map<SourceId, int>.of(_epochs);
+    return _commits.run(() async {
       operation.throwIfCancelled();
-      if ((_epochs[id] ?? 0) != epoch)
-        throw const AccountException(AccountProblem.cancelled);
-      final configured = pending.change(
-        lifecycle: SourceLifecycle.configured,
-        enabled: true,
-        quarkLoginKey: quarkLoginKey,
-        quarkPinVerifier: quarkPinVerifier,
-      );
-      records.save(configured);
-      _register(configured, bundle);
-      return configured;
-    } catch (_) {
-      if (operation.isCancelled &&
-          (_epochs[id] ?? 0) == epoch &&
-          existing != null &&
-          original != null) {
-        // Cancellation of reauthorization restores the previous usable binding.
-        // A concurrent disconnect wins instead and queues deletion below.
-        try {
-          await credentials.write(existing.credentialRef, original);
-          if ((_epochs[id] ?? 0) == epoch) {
-            final restored = existing.change(generation: pending.generation);
-            records.save(restored);
-            _register(restored, original);
-          }
-        } catch (_) {
-          records.save(
-            pending.change(lifecycle: SourceLifecycle.repairRequired),
-          );
-          problems[id] = AccountProblem.writeFailed;
+      if ((quarkLoginKey != null || quarkPinVerifier != null) &&
+          (provider != 'quark' ||
+              bundle.authProfileId != quarkLocalAuthProfileId ||
+              !bundle.accountId.startsWith('local:') ||
+              bundle.accountId.length == 'local:'.length ||
+              (quarkLoginKey != null &&
+                  (quarkLoginKey.length != 64 ||
+                      !_quarkLoginKeyPattern.hasMatch(quarkLoginKey))) ||
+              (quarkPinVerifier != null &&
+                  !isPortableQuarkPinVerifier(quarkPinVerifier)))) {
+        throw const AccountException(AccountProblem.corrupt);
+      }
+      final rows = records.all();
+      SourceAccount? existing;
+      for (final row in rows) {
+        if (row.provider == provider &&
+            row.accountId == bundle.accountId &&
+            row.authProfileId == bundle.authProfileId)
+          existing = row;
+      }
+      if (replaceVerifiedBaiduProfile &&
+          provider == 'baidu' &&
+          reconnect != null &&
+          existing == null) {
+        final prior = rows.where((row) => row.id == reconnect).firstOrNull;
+        if (prior == null ||
+            prior.provider != provider ||
+            prior.accountId != bundle.accountId) {
+          throw const AccountException(AccountProblem.accountMismatch);
         }
-      } else if (operation.isCancelled || (_epochs[id] ?? 0) != epoch) {
-        records.save(
-          pending.change(
-            lifecycle: SourceLifecycle.disconnecting,
-            enabled: false,
-          ),
+        return _replaceAuthorization(
+          prior,
+          bundle,
+          name,
+          operation,
+          epochs[prior.id] ?? 0,
         );
+      }
+      final enrolledKey = existing?.quarkLoginKey;
+      final enrolledVerifier = existing?.quarkPinVerifier;
+      if ((reconnect != null && existing?.id != reconnect) ||
+          (enrolledKey != null && enrolledKey != quarkLoginKey) ||
+          (enrolledVerifier == quarkLegacyPinVerifier && enrolledKey == null) ||
+          (enrolledVerifier != null &&
+              enrolledVerifier != quarkLegacyPinVerifier &&
+              enrolledVerifier != quarkPinVerifier) ||
+          (quarkLoginKey != null &&
+              rows.any(
+                (row) =>
+                    row.id != existing?.id &&
+                    row.quarkLoginKey == quarkLoginKey,
+              ))) {
+        throw const AccountException(AccountProblem.accountMismatch);
+      }
+      final now = DateTime.now().toUtc();
+      final id = existing?.id ?? SourceId(generateUuidV4());
+      final epoch = epochs[id] ?? 0;
+      _checkEpoch(id, epoch);
+      final pending =
+          existing?.change(
+            displayName: name,
+            lifecycle: SourceLifecycle.pending,
+            enabled: false,
+            generation: existing.generation + 1,
+          ) ??
+          SourceAccount(
+            id: id,
+            provider: provider,
+            accountId: bundle.accountId,
+            authProfileId: bundle.authProfileId,
+            displayName: name,
+            credentialRef:
+                'comicnotes/$provider/${Uri.encodeComponent(bundle.authProfileId)}/${Uri.encodeComponent(bundle.accountId)}/${id.value}',
+            createdAt: now,
+            updatedAt: now,
+          );
+      CredentialBundle? original;
+      if (existing?.lifecycle == SourceLifecycle.configured) {
         try {
-          await credentials.delete(pending.credentialRef);
+          original = await credentials.read(existing!.credentialRef);
+        } on AccountException catch (error) {
+          // Corrupt data cannot serve as a rollback snapshot. A verified new
+          // authorization may replace it; locked/denied must still stop writes.
+          if (error.problem != AccountProblem.corrupt) rethrow;
+        }
+      }
+      // Cancellation before confirmation leaves the old binding intact.
+      operation.throwIfCancelled();
+      _checkEpoch(id, epoch);
+      if (existing != null &&
+          (provider == 'baidu' || provider == '115') &&
+          (existing.lifecycle == SourceLifecycle.configured ||
+              existing.lifecycle == SourceLifecycle.repairRequired)) {
+        return _replaceAuthorization(existing, bundle, name, operation, epoch);
+      }
+      records.save(pending);
+      _revoke(id);
+      var credentialWritten = false;
+      try {
+        await credentials.write(pending.credentialRef, bundle);
+        credentialWritten = true;
+        operation.throwIfCancelled();
+        _checkEpoch(id, epoch);
+        final configured = pending.change(
+          lifecycle: SourceLifecycle.configured,
+          enabled: true,
+          quarkLoginKey: quarkLoginKey,
+          quarkPinVerifier: quarkPinVerifier,
+        );
+        records.save(configured);
+        _register(configured, bundle);
+        return configured;
+      } catch (_) {
+        if ((_epochs[id] ?? 0) == epoch &&
+            existing != null &&
+            original != null) {
+          // A failed or cancelled reauthorization restores the usable binding.
+          // A concurrent disconnect wins instead and queues deletion below.
+          try {
+            if (credentialWritten) {
+              await credentials.write(existing.credentialRef, original);
+            }
+            if ((_epochs[id] ?? 0) == epoch) {
+              final restored = existing.change(generation: pending.generation);
+              records.save(restored);
+              _register(restored, original);
+            }
+          } catch (_) {
+            records.save(
+              pending.change(lifecycle: SourceLifecycle.repairRequired),
+            );
+            problems[id] = AccountProblem.writeFailed;
+          }
+        } else if (operation.isCancelled || (_epochs[id] ?? 0) != epoch) {
           records.save(
             pending.change(
-              lifecycle: SourceLifecycle.disconnected,
+              lifecycle: SourceLifecycle.disconnecting,
               enabled: false,
             ),
           );
-        } catch (_) {
-          problems[id] = AccountProblem.deleteFailed;
+          try {
+            await credentials.delete(pending.credentialRef);
+            records.save(
+              pending.change(
+                lifecycle: SourceLifecycle.disconnected,
+                enabled: false,
+              ),
+            );
+          } catch (_) {
+            problems[id] = AccountProblem.deleteFailed;
+          }
         }
+        rethrow;
+      }
+    });
+  }
+
+  void _checkEpoch(SourceId id, int epoch) {
+    if ((_epochs[id] ?? 0) != epoch) {
+      throw const AccountException(AccountProblem.cancelled);
+    }
+  }
+
+  /// Stage the verified credential separately so interruption before updating
+  /// SQLite preserves the old binding and any in-flight renewal intent.
+  Future<SourceAccount> _replaceAuthorization(
+    SourceAccount prior,
+    CredentialBundle bundle,
+    String name,
+    CancellationToken operation,
+    int epoch,
+  ) async {
+    final id = prior.id;
+    final next = SourceAccount(
+      id: id,
+      provider: prior.provider,
+      accountId: prior.accountId,
+      authProfileId: bundle.authProfileId,
+      displayName: name,
+      credentialRef:
+          'comicnotes/${prior.provider}/${id.value}/${generateUuidV4()}',
+      createdAt: prior.createdAt,
+      updatedAt: DateTime.now().toUtc(),
+      generation: prior.generation + 1,
+      lifecycle: SourceLifecycle.configured,
+      enabled: true,
+    );
+    operation.throwIfCancelled();
+    _checkEpoch(id, epoch);
+    late final ({SourceSession session, AccountRuntime runtime}) prepared;
+    try {
+      await credentials.write(next.credentialRef, bundle);
+      operation.throwIfCancelled();
+      _checkEpoch(id, epoch);
+      prepared = _prepareRuntime(next, bundle);
+      try {
+        operation.throwIfCancelled();
+        _checkEpoch(id, epoch);
+        records.save(next);
+      } catch (_) {
+        prepared.session.revoke();
+        prepared.runtime.dispose();
+        rethrow;
+      }
+    } catch (_) {
+      try {
+        await credentials.delete(next.credentialRef);
+      } catch (_) {
+        throw const AccountException(AccountProblem.deleteFailed);
       }
       rethrow;
     }
-  });
+    _installRuntime(id, prepared.session, prepared.runtime);
+    try {
+      await credentials.delete(prior.credentialRef);
+    } catch (_) {
+      problems[id] = AccountProblem.deleteFailed;
+    }
+    return next;
+  }
 
   void _register(SourceAccount account, CredentialBundle bundle) {
+    final prepared = _prepareRuntime(account, bundle);
+    _installRuntime(account.id, prepared.session, prepared.runtime);
+  }
+
+  ({SourceSession session, AccountRuntime runtime}) _prepareRuntime(
+    SourceAccount account,
+    CredentialBundle bundle,
+  ) {
     if (bundle.accountId != account.accountId ||
         bundle.authProfileId != account.authProfileId) {
       throw const AccountException(AccountProblem.corrupt);
     }
-    _revoke(account.id);
     final session = SourceSession();
-    _sessions[account.id] = session;
-    final runtime = factory(
-      account,
-      bundle,
-      session,
-      (next) => _commits.run(() async {
-        session.check();
-        await credentials.write(account.credentialRef, next);
-        session.check();
-        records.save(
-          _record(
-            account.id,
-          ).change(lifecycle: SourceLifecycle.configured, enabled: true),
-        );
-        problems.remove(account.id);
-      }),
-      () => _commits.run(() async {
-        session.check();
-        records.save(
-          _record(account.id).change(lifecycle: SourceLifecycle.repairRequired),
-        );
-      }),
-    );
-    _runtimes[account.id] = runtime;
+    try {
+      final runtime = factory(
+        account,
+        bundle,
+        session,
+        (next) => _commits.run(() async {
+          session.check();
+          if (next.accountId != account.accountId ||
+              next.authProfileId != account.authProfileId) {
+            throw const AccountException(AccountProblem.corrupt);
+          }
+          await credentials.write(account.credentialRef, next);
+          session.check();
+          records.save(
+            _record(
+              account.id,
+            ).change(lifecycle: SourceLifecycle.configured, enabled: true),
+          );
+          problems.remove(account.id);
+        }),
+        () => _commits.run(() async {
+          session.check();
+          records.save(
+            _record(
+              account.id,
+            ).change(lifecycle: SourceLifecycle.repairRequired),
+          );
+        }),
+      );
+      return (session: session, runtime: runtime);
+    } catch (_) {
+      session.revoke();
+      rethrow;
+    }
+  }
+
+  void _installRuntime(
+    SourceId id,
+    SourceSession session,
+    AccountRuntime runtime,
+  ) {
+    _revoke(id);
+    _sessions[id] = session;
+    _runtimes[id] = runtime;
+    runtime.onRegister?.call();
     registry.register(runtime.source);
-    problems.remove(account.id);
+    problems.remove(id);
   }
 
   Future<void> disconnect(SourceId id) {

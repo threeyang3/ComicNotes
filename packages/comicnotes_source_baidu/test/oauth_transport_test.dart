@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
@@ -5,6 +6,7 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:test/test.dart';
 import 'auth_lifecycle_test.dart' show problem;
 import 'http_server_helpers.dart';
+import 'http_transport_test.dart' show SpyClient;
 
 void main() {
   test('QR rejects non-official destinations without breaking fallback', () {
@@ -76,6 +78,76 @@ void main() {
     'scope': 'basic netdisk',
     'expires_in': 31,
   };
+  for (final (failure, expected) in [
+    (const SocketException('fixture offline'), AccountProblem.offline),
+    (TimeoutException('fixture connection timeout'), AccountProblem.timeout),
+  ]) {
+    for (final quick in [true, false]) {
+      test(
+        '${quick ? 'OpenList' : 'personal'} renews after pre-dispatch $expected',
+        () async {
+          payload = valid();
+          final client = _RenewalClient(HttpClient(), server.port)
+            ..openingError = failure;
+          final credentials = _renewal(client, quick: quick);
+          await expectLater(
+            credentials.provider.rejectRevision(1),
+            problem(expected),
+          );
+          expect(requests, isEmpty);
+          client.openingError = null;
+          expect(await credentials.provider.accessToken(), 'opaque-not-jwt');
+          expect(requests, hasLength(1));
+          expect(credentials.persisted.map((pair) => pair.revision), [1, 2]);
+          expect(credentials.provider.problem, isNull);
+          expect(
+            client.lastUri?.host,
+            quick ? 'api.oplist.org' : 'openapi.baidu.com',
+          );
+        },
+      );
+    }
+  }
+  for (final quick in [true, false]) {
+    test(
+      '${quick ? 'OpenList' : 'personal'} source list exposes repair after dispatched renewal loses its reply',
+      () async {
+        payload = {'errno': 110};
+        final client = _RenewalClient(HttpClient(), server.port)
+          ..loseResponse = true;
+        final credentials = _renewal(client, quick: quick);
+        final adapter = BaiduNetdiskStorageSource(
+          credentials: credentials.provider,
+          transport: transport,
+          api: BaiduApiClient(
+            credentials: credentials.provider,
+            transport: transport,
+            apiBase: Uri.http('127.0.0.1:${server.port}'),
+          ),
+        );
+        addTearDown(adapter.dispose);
+        final source = SessionStorageSource(
+          adapter,
+          credentials.provider.session,
+        );
+        final root = BaiduLocator.directory('/');
+
+        await expectLater(
+          source.list(root),
+          problem(AccountProblem.repairRequired),
+        );
+        await expectLater(
+          source.list(root),
+          problem(AccountProblem.repairRequired),
+        );
+
+        expect(credentials.provider.problem, AccountProblem.repairRequired);
+        expect(requests, hasLength(1));
+        expect(client.dispatches, 1);
+        expect(credentials.persisted, isEmpty);
+      },
+    );
+  }
   test(
     'C03 provider-specific device_token GET; opaque strict token fields',
     () async {
@@ -89,7 +161,7 @@ void main() {
       expect(form?['client_secret'], 'synthetic-secret');
       expect(requests.single.method, 'GET');
       expect(result.access, 'opaque-not-jwt');
-      expect(result.expires.difference(result.received).inSeconds, 31);
+      expect(result.expires, result.received.add(const Duration(seconds: 31)));
       expect(result.toString(), isNot(contains('opaque-not-jwt')));
     },
   );
@@ -258,4 +330,84 @@ void main() {
       () => throw const SocketException('reset', osError: OSError('reset', 54)),
     );
   });
+}
+
+({RefreshingBaiduCredentialProvider provider, List<CredentialBundle> persisted})
+_renewal(_RenewalClient client, {required bool quick}) {
+  addTearDown(() => client.close(force: true));
+  final transport = HttpBaiduHttpTransport(client: client);
+  addTearDown(transport.dispose);
+  final now = DateTime.utc(2026);
+  final BaiduTokenRefresh exchange = quick
+      ? BaiduOpenListTokenExchange(
+          configured: true,
+          transport: transport,
+          clock: () => now,
+        )
+      : DevelopmentDirectTokenExchange(
+          clientId: 'synthetic-app',
+          secret: 'synthetic-secret',
+          scope: 'basic netdisk',
+          transport: transport,
+          clock: () => now,
+        );
+  final persisted = <CredentialBundle>[];
+  final provider = RefreshingBaiduCredentialProvider(
+    initial: TokenResult(
+      'old-access',
+      'old-refresh',
+      '',
+      now,
+      null,
+    ).bind('123', exchange.profileId, 1),
+    exchange: exchange,
+    session: SourceSession(),
+    save: (pair) async => persisted.add(pair),
+    markRepair: () async {},
+    clock: () => now,
+  );
+  addTearDown(provider.dispose);
+  return (provider: provider, persisted: persisted);
+}
+
+final class _RenewalClient extends SpyClient {
+  _RenewalClient(super.delegate, this.fixturePort);
+
+  final int fixturePort;
+  Object? openingError;
+  bool loseResponse = false;
+  int dispatches = 0;
+  Uri? lastUri;
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri uri) async {
+    lastUri = uri;
+    if (openingError case final error?) throw error;
+    if (loseResponse) return _LostRenewalResponse(() => dispatches++);
+    return super.openUrl(
+      method,
+      uri.replace(scheme: 'http', host: '127.0.0.1', port: fixturePort),
+    );
+  }
+}
+
+final class _LostRenewalResponse implements HttpClientRequest {
+  _LostRenewalResponse(this.dispatched);
+
+  final void Function() dispatched;
+
+  @override
+  bool followRedirects = true;
+
+  @override
+  Future<HttpClientResponse> close() async {
+    dispatched();
+    throw const SocketException('fixture response lost');
+  }
+
+  @override
+  void abort([Object? exception, StackTrace? stackTrace]) {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

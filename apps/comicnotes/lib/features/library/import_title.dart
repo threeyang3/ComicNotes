@@ -1,5 +1,6 @@
 import 'package:comicnotes_core/comicnotes_core.dart'
     show normalizeDocumentEdition;
+import 'package:path/path.dart' as p;
 
 /// Conservative filename hints. Explicit volume markers, conventional numeric
 /// suffixes, and known edition labels can be removed from the work title.
@@ -17,6 +18,64 @@ class ImportTitle {
 
   static String volumeLabel(int number) => '第 $number 卷';
 
+  static ImportTitle forLocalPath(
+    String file, {
+    bool Function(String)? isKnownSeries,
+  }) {
+    var folder = p.dirname(file);
+    final editions = <String>[];
+    while (p.dirname(folder) != folder) {
+      final name = p.basename(folder);
+      final labels = <String>[];
+      final remaining = _stripEditions(name, labels).trim();
+      if (remaining.isEmpty && labels.isNotEmpty) {
+        editions.addAll(labels);
+      } else if (!RegExp(
+        r'^(CBZ|EPUB|MOBI|PDF)$',
+        caseSensitive: false,
+      ).hasMatch(name)) {
+        break;
+      }
+      folder = p.dirname(folder);
+    }
+    return forScan(
+      p.basename(file),
+      [
+        p.basename(folder),
+        for (final edition in editions) '[$edition]',
+      ].join(' '),
+      isKnownSeries: isKnownSeries,
+    );
+  }
+
+  /// Removes only a confirmed series prefix, never occurrences in a subtitle.
+  /// The original filename is retained separately in Document/originLocations.
+  static String publicationTitle(
+    String? value, {
+    required String series,
+    int? number,
+    String? fallback,
+  }) {
+    var title = fileStem(value ?? '').trim();
+    final stripped = _withoutSeriesPrefix(title, series);
+    if (stripped != null) title = stripped;
+    if (title.isEmpty || _titleKey(title) == _titleKey(series)) {
+      return number == null ? (fallback ?? series) : volumeLabel(number);
+    }
+    final parsed = parse(title);
+    if (parsed.number != null &&
+        (number == null || parsed.number == number) &&
+        (_explicitVolume.firstMatch(title)?.start == 0 ||
+            _titleKey(parsed.series) == _titleKey(series))) {
+      return parsed.publication;
+    }
+    final bare = _bareNumber.firstMatch(title);
+    if (bare != null && _number(bare.group(1)!) == number) {
+      return volumeLabel(number!);
+    }
+    return title;
+  }
+
   static String displayName(String series, String title, int? number) =>
       number == null
       ? title
@@ -24,11 +83,50 @@ class ImportTitle {
       ? volumeLabel(number)
       : '$series · ${volumeLabel(number)}';
 
-  static ImportTitle forScan(String filename, String parent) {
+  static ImportTitle forScan(
+    String filename,
+    String parent, {
+    bool Function(String)? isKnownSeries,
+  }) {
     final folder = parse(
       parent.replaceAll(RegExp(r'\[(?:全|-)?\d+[卷巻册冊]\]$'), '').trim(),
     );
+    final result = parse(
+      filename,
+      isKnownSeries: (series) =>
+          isKnownSeries?.call(series) == true ||
+          series.toLowerCase() == folder.series.toLowerCase(),
+    );
+    // An existing complete title takes precedence over a shorter folder name
+    // (for example, ゴルゴ-13 inside ゴルゴ).
+    if (result.number == null && isKnownSeries?.call(result.series) == true) {
+      return result;
+    }
     final stem = fileStem(filename);
+    final remainder = _withoutSeriesPrefix(stem, folder.series);
+    if (remainder != null && remainder.isNotEmpty) {
+      final numbered = _contextNumber.firstMatch(remainder);
+      if (numbered != null) {
+        final value = _number(numbered.group(1)!);
+        if (value != null && value < 1000) {
+          final rest = numbered.group(2)?.trim();
+          final labels = <String>[];
+          final subtitle = _stripEditions(rest ?? '', labels).trim();
+          final edition =
+              normalizeDocumentEdition(labels.join(' · ')) ?? folder.edition;
+          return ImportTitle(
+            folder.series,
+            _publicationTitle(
+              value,
+              edition,
+              subtitle.isEmpty ? null : subtitle,
+            ),
+            value,
+            edition,
+          );
+        }
+      }
+    }
     final explicit = _explicitVolume.firstMatch(stem);
     final bare = _bareNumber.firstMatch(stem);
     final bareNumber = explicit?.start == 0
@@ -47,11 +145,14 @@ class ImportTitle {
         edition,
       );
     }
-    final result = parse(
-      filename,
-      isKnownSeries: (series) =>
-          series.toLowerCase() == folder.series.toLowerCase(),
-    );
+    if (result.number == null && remainder != null && remainder.isNotEmpty) {
+      return ImportTitle(
+        folder.series,
+        publicationTitle(stem, series: folder.series),
+        null,
+        result.edition ?? folder.edition,
+      );
+    }
     final edition = folder.edition;
     return edition != null && result.number != null && result.edition == null
         ? ImportTitle(
@@ -81,6 +182,7 @@ class ImportTitle {
     } else {
       var suffix =
           _numericSuffix.firstMatch(title) ??
+          _paddedSpaceSuffix.firstMatch(title) ??
           (labels.isEmpty ? null : _editionNumber.firstMatch(title));
       if (suffix == null && isKnownSeries != null) {
         final hyphen = _unpaddedHyphenSuffix.firstMatch(title);
@@ -121,6 +223,10 @@ class ImportTitle {
     String? subtitle,
   ) => [?edition, volumeLabel(number), ?subtitle].join(' · ');
   static final _bareNumber = RegExp(r'^(?:第\s*)?([0-9０-９一二三四五六七八九十百零〇两]+)$');
+  static final _contextNumber = RegExp(
+    r'^[\[(（【]?([0-9０-９]{1,3})(?![0-9０-９])[\])）】]?(?:(?:\s*[·：:_—–-]\s*|\s+)(.*))?$',
+  );
+  static final _paddedSpaceSuffix = RegExp(r'\s+([0０][0-9０-９]{1,2})$');
   // An unpadded hyphenated number can be part of a title, such as ゴルゴ-13.
   static final _numericSuffix = RegExp(r'(?:_|-(?=[0０]))([0-9０-９]{1,3})$');
   static final _unpaddedHyphenSuffix = RegExp(r'-([1-9１-９][0-9０-９]{0,2})$');
@@ -153,6 +259,29 @@ class ImportTitle {
     return cleaned.startsWith('《') && cleaned.endsWith('》')
         ? cleaned.substring(1, cleaned.length - 1).trim()
         : cleaned;
+  }
+
+  static String _titleKey(String value) =>
+      value.toLowerCase().replaceAll(RegExp(r'[\s《》\[\]【】]+'), '');
+
+  static String? _withoutSeriesPrefix(String title, String series) {
+    final known = _cleanSeriesTitle(series);
+    if (known.isEmpty) return null;
+    final pattern = known.split(RegExp(r'\s+')).map(RegExp.escape).join(r'\s+');
+    final match = RegExp(
+      '^\\s*[《\\[【]?$pattern[》\\]】]?',
+      caseSensitive: false,
+    ).firstMatch(title);
+    if (match == null) return null;
+    final tail = title.substring(match.end);
+    if (tail.isNotEmpty &&
+        !RegExp(
+          r'^[\s·._:：—–\-\[(（【]|^(?:第\s*)?[0-9０-９]|^(?:vol(?:ume)?\.?|v)\s*\d',
+          caseSensitive: false,
+        ).hasMatch(tail)) {
+      return null;
+    }
+    return tail.replaceFirst(RegExp(r'^[\s·._:：—–-]+'), '').trim();
   }
 
   static int? _number(String raw) {

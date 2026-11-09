@@ -66,14 +66,18 @@ class FakeExchange implements BaiduTokenExchange {
   ) async => const ProviderIdentity('100', 'Synthetic');
 }
 
-CredentialBundle bundle(DateTime now, {int revision = 1}) => CredentialBundle(
+CredentialBundle bundle(
+  DateTime now, {
+  int revision = 1,
+  String authProfileId = 'development:fixture',
+}) => CredentialBundle(
   accessToken: 'access-old',
   refreshToken: 'refresh-old',
   scope: 'basic netdisk',
   receivedAt: now,
   expiresAt: now.add(const Duration(seconds: 40)),
   accountId: '100',
-  authProfileId: 'development:fixture',
+  authProfileId: authProfileId,
   revision: revision,
 );
 Matcher problem(AccountProblem p) =>
@@ -245,11 +249,16 @@ void main() {
     expect(saved.refreshToken, 'refresh-new');
     expect(exchange.refreshes, 1);
   });
-  for (final error in [
-    AccountProblem.offline,
-    AccountProblem.timeout,
-    AccountProblem.needsReauth,
-    AccountProblem.configurationRequired,
+  for (final (error, expected) in [
+    (AccountProblem.offline, AccountProblem.repairRequired),
+    (AccountProblem.timeout, AccountProblem.repairRequired),
+    (AccountProblem.unavailable, AccountProblem.repairRequired),
+    (AccountProblem.protocol, AccountProblem.repairRequired),
+    (AccountProblem.needsReauth, AccountProblem.needsReauth),
+    (
+      AccountProblem.configurationRequired,
+      AccountProblem.configurationRequired,
+    ),
   ]) {
     test(
       'C07 refresh $error preserves credentials and bounds uncertain replay',
@@ -268,16 +277,27 @@ void main() {
           },
           clock: () => exchange.now,
         );
-        await expectLater(provider.accessToken(), problem(error));
+        await expectLater(provider.accessToken(), problem(expected));
+        expect(provider.problem, expected);
         if (error != AccountProblem.configurationRequired) {
-          await expectLater(provider.accessToken(), problem(error));
+          await expectLater(provider.accessToken(), problem(expected));
           expect(exchange.refreshes, 1);
         }
         expect(repairs, 1);
       },
     );
   }
-  for (final error in [AccountProblem.timeout, AccountProblem.needsReauth]) {
+  for (final (error, expected) in [
+    (
+      const AccountException(AccountProblem.timeout),
+      AccountProblem.repairRequired,
+    ),
+    (
+      const AccountException(AccountProblem.needsReauth),
+      AccountProblem.needsReauth,
+    ),
+    (StateError('synthetic unusable response'), AccountProblem.repairRequired),
+  ]) {
     test('R1 late rejection cannot replay refresh after $error', () async {
       exchange.refreshResult = Completer<TokenResult>();
       final provider = RefreshingBaiduCredentialProvider(
@@ -292,14 +312,14 @@ void main() {
       final b = await provider.lease();
       final first = expectLater(
         provider.rejectRevision(a.revision),
-        problem(error),
+        problem(expected),
       );
       await Future<void>.delayed(Duration.zero);
-      exchange.refreshResult!.completeError(AccountException(error));
+      exchange.refreshResult!.completeError(error);
       await first;
       // The revision did not advance: another in-flight request now fails.
-      await expectLater(provider.rejectRevision(b.revision), problem(error));
-      await expectLater(provider.accessToken(), problem(error));
+      await expectLater(provider.rejectRevision(b.revision), problem(expected));
+      await expectLater(provider.accessToken(), problem(expected));
       expect(exchange.refreshes, 1);
     });
   }

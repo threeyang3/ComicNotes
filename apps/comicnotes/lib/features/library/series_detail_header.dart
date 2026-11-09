@@ -10,6 +10,7 @@ import '../discovery/wikipedia_publication_panel.dart';
 import '../settings/app_preferences.dart';
 import 'library_file_locations.dart';
 import 'series_cover.dart';
+import 'publication_status.dart';
 import 'series_resource_overview.dart';
 import 'volume_display_name.dart';
 
@@ -25,7 +26,6 @@ class SeriesDetailHeader extends StatelessWidget {
     this.wantToRead = false,
     this.onToggleWantToRead,
     this.buildShelfMenu,
-    this.buildBatchDownloadAction,
   });
 
   static const actionHeight = 42.0;
@@ -38,8 +38,7 @@ class SeriesDetailHeader extends StatelessWidget {
   final ValueChanged<Offset>? onContextMenu;
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
-  final Widget? Function(bool compact)? buildShelfMenu,
-      buildBatchDownloadAction;
+  final Widget? Function(bool compact)? buildShelfMenu;
 
   Widget _wantToReadAction(CNPalette palette, {required bool compact}) {
     final tooltip = wantToRead ? '移出欲读清单' : '加入欲读清单';
@@ -129,7 +128,6 @@ class SeriesDetailHeader extends StatelessWidget {
           if (onToggleWantToRead != null)
             _wantToReadAction(palette, compact: compactActions),
           ?buildShelfMenu?.call(compactActions),
-          ?buildBatchDownloadAction?.call(compactActions),
         ];
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -165,6 +163,11 @@ class SeriesDetailHeader extends StatelessWidget {
                         color: palette.textSecondary,
                       ),
                     ),
+                  PublicationStatusBadge(
+                    status: series.publicationStatus,
+                    showPrefix: true,
+                    key: const ValueKey('series-publication-status-label'),
+                  ),
                 ],
               ),
             ),
@@ -287,6 +290,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
     this.cachedCoversOnly = false,
     this.discovery,
     this.appPreferences,
+    this.onBrowseAuthor,
     this.relatedLinks,
     this.onContextMenu,
   });
@@ -298,6 +302,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
   final bool cachedCoversOnly;
   final ComicDiscovery? discovery;
   final AppPreferencesStore? appPreferences;
+  final ValueChanged<String>? onBrowseAuthor;
   final Widget? relatedLinks;
   final ValueChanged<Offset>? onContextMenu;
 
@@ -319,10 +324,12 @@ class SeriesDetailCoverRail extends StatelessWidget {
           borderRadius: BorderRadius.circular(6),
           child: ComicCover(
             title: series.title,
-            seriesCover: series.coverUri,
+            seriesCover: seriesArtworkUri(summary),
+            applyFolderCover: summary.series.coverUri == null,
             document: seriesCoverEntry(summary).document,
             cache: covers,
             cachedOnly: cachedCoversOnly,
+            priority: CoverPriority.foreground,
             adaptiveHeight: true,
           ),
         ),
@@ -337,11 +344,12 @@ class SeriesDetailCoverRail extends StatelessWidget {
             seriesId: series.id.value,
             title: series.title,
             author: series.author,
+            onBrowseAuthor: onBrowseAuthor,
             appPreferences: appPreferences,
             relatedLinks: relatedLinks,
           )
         else ...[
-          SeriesCredits(author: series.author),
+          SeriesCredits(author: series.author, onBrowseAuthor: onBrowseAuthor),
           if (relatedLinks case final links?)
             Padding(padding: const EdgeInsets.only(top: 2), child: links),
         ],

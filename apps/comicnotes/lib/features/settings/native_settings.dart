@@ -1,9 +1,13 @@
+import 'dart:convert';
+
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../reader/reader_preferences_store.dart';
 import 'app_preferences.dart';
+import 'settings_category.dart';
+import 'settings_status.dart';
 
 /// AppKit owns presentation; these same stores remain authoritative everywhere.
 class NativeSettingsController {
@@ -17,12 +21,16 @@ class NativeSettingsController {
     this.onNutstoreSync,
     this.onAgentSettings,
     this.onLocalStorage,
+    this.onFileAssociations,
     this.onBackup,
     this.onNotes,
+    this.readStatuses,
+    this.statusChanges,
     MethodChannel channel = const MethodChannel('comicnotes/settings'),
   }) : _channel = channel {
     _channel.setMethodCallHandler(_handle);
     appPreferences.addListener(_refresh);
+    statusChanges?.addListener(_refreshStatus);
   }
 
   final AppPreferencesStore appPreferences;
@@ -30,8 +38,12 @@ class NativeSettingsController {
   final VoidCallback? onAccounts, onBangumi, onBackup, onNotes, onReadingSync;
   final VoidCallback? onBaiduUpload, onNutstoreSync, onAgentSettings;
   final VoidCallback? onLocalStorage;
+  final VoidCallback? onFileAssociations;
+  final ReadSettingsStatuses? readStatuses;
+  final Listenable? statusChanges;
   final MethodChannel _channel;
   bool _closed = false;
+  String? _sentStatuses;
 
   Map<String, Object?> get snapshot => {
     'appearance': appPreferences.value.theme.name,
@@ -44,6 +56,7 @@ class NativeSettingsController {
       'direction': readerPreferences.defaults.direction ?? 'document',
     },
     'actions': {
+      if (onFileAssociations != null) 'fileAssociations': true,
       'accounts': onAccounts != null,
       'bangumi': onBangumi != null,
       if (onReadingSync != null) 'readingSync': true,
@@ -54,14 +67,21 @@ class NativeSettingsController {
       'backup': onBackup != null,
       'notes': onNotes != null,
     },
+    if (readStatuses case final read?)
+      'statuses': {
+        for (final entry in read().entries)
+          entry.key: [for (final status in entry.value) status.toMessage()],
+      },
   };
 
-  Future<bool> show({bool showData = false}) async {
+  Future<bool> show({SettingsCategory? category}) async {
     if (_closed) return false;
     try {
+      final values = snapshot;
+      _sentStatuses = jsonEncode(values['statuses']);
       return await _channel.invokeMethod<bool>('show', {
-            ...snapshot,
-            if (showData) 'initialCategory': 'data',
+            ...values,
+            if (category != null) 'initialCategory': category.name,
           }) ??
           false;
     } on MissingPluginException {
@@ -71,7 +91,22 @@ class NativeSettingsController {
 
   void _refresh() {
     if (_closed) return;
-    _channel.invokeMethod<void>('update', snapshot).catchError((Object _) {});
+    final values = snapshot;
+    _sentStatuses = jsonEncode(values['statuses']);
+    _sendUpdate(values);
+  }
+
+  void _refreshStatus() {
+    if (_closed) return;
+    final values = snapshot;
+    final signature = jsonEncode(values['statuses']);
+    if (signature == _sentStatuses) return;
+    _sentStatuses = signature;
+    _sendUpdate(values);
+  }
+
+  void _sendUpdate(Map<String, Object?> values) {
+    _channel.invokeMethod<void>('update', values).catchError((Object _) {});
   }
 
   Future<Object?> _handle(MethodCall call) async {
@@ -81,6 +116,7 @@ class NativeSettingsController {
       final arguments = call.arguments;
       final id = arguments is Map ? arguments['id'] : null;
       final callback = switch (id) {
+        'fileAssociations' => onFileAssociations,
         'accounts' => onAccounts,
         'bangumi' => onBangumi,
         'readingSync' => onReadingSync,
@@ -181,6 +217,7 @@ class NativeSettingsController {
     if (_closed) return;
     _closed = true;
     appPreferences.removeListener(_refresh);
+    statusChanges?.removeListener(_refreshStatus);
     _channel.setMethodCallHandler(null);
     _channel.invokeMethod<void>('close').catchError((Object _) {});
   }

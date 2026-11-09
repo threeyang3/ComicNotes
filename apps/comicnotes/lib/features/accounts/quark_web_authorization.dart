@@ -64,7 +64,7 @@ Future<void> authorizeQuarkInWebView({
         AccountProblem.corrupt => '未取得可核验的夸克网页会话，请重试。',
         AccountProblem.locked ||
         AccountProblem.denied ||
-        AccountProblem.writeFailed => '无法保存登录信息，请检查 macOS 钥匙串。',
+        AccountProblem.writeFailed => '无法保存登录信息，请解锁设备后重试。',
         AccountProblem.cancelled => '已取消连接。',
         _ => '夸克网盘暂时无法连接，请重试。',
       };

@@ -12,6 +12,34 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final (kind, label) in [
+    (SourceErrorKind.rangeUnsupported, '此文件暂时无法在线读取。可从书库尝试下载整本后阅读。'),
+    (SourceErrorKind.originalUnavailable, '当前来源限制访问此文件的原件。'),
+    (SourceErrorKind.integrity, '文件内容已改变或校验失败，原阅读记录仍保留。'),
+  ]) {
+    testWidgets('reports $kind when a later page fails', (tester) async {
+      final document = _TestDocument(
+        20,
+        pageFailure: SourceException(
+          kind: kind,
+          message: 'upstream details',
+          retryable: false,
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(home: ComicReaderScreen(document: document)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(label), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.end);
+      await tester.pumpAndSettle();
+
+      expect(find.text(label), findsWidgets);
+      expect(find.textContaining('upstream details'), findsNothing);
+    });
+  }
+
   testWidgets('switch preparation pauses only speculative page reads', (
     tester,
   ) async {
@@ -118,6 +146,64 @@ void main() {
     });
   }
 
+  for (final asynchronous in [false, true]) {
+    testWidgets('source close failure does not interrupt leaving and reopening '
+        '(asynchronous: $asynchronous)', (tester) async {
+      final document = _FailingCloseDocument(asynchronous: asynchronous);
+      final reported = <FlutterErrorDetails>[];
+      final previousErrorHandler = FlutterError.onError;
+      FlutterError.onError = (details) {
+        if (details.library == 'comicnotes_reader' &&
+            details.context?.toDescription() ==
+                'while closing a comic reader document') {
+          reported.add(details);
+        } else {
+          previousErrorHandler?.call(details);
+        }
+      };
+      addTearDown(() => FlutterError.onError = previousErrorHandler);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          home: const Scaffold(body: Text('Library')),
+        ),
+      );
+      unawaited(
+        navigator.currentState!.push<void>(
+          MaterialPageRoute(
+            builder: (_) => ComicReaderScreen(document: document),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final readerState = tester.state(find.byType(ComicReaderScreen));
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(document.closeCount, 1);
+      expect(readerState.mounted, isFalse);
+      expect(find.text('Library'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(reported, hasLength(1));
+      expect(reported.single.exception, isA<StateError>());
+      expect(reported.single.stack, isNotNull);
+
+      unawaited(
+        navigator.currentState!.push<void>(
+          MaterialPageRoute(
+            builder: (_) => ComicReaderScreen(document: _TestDocument(2)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1 / 2'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   Annotation draft(
     int page,
     PageId pageId,
@@ -188,7 +274,8 @@ void main() {
       final editorState = tester.state<EditableTextState>(
         find.byType(EditableText),
       );
-      final endAction = find.text('下个已入库卷册：第 4 卷 · 台版');
+      final endAction = find.text('继续阅读下一本');
+      expect(find.text('下个已入库卷册：第 4 卷 · 台版'), findsOneWidget);
       expect(find.text('当前未登记第 3 卷'), findsOneWidget);
       await tester.tap(endAction);
       await tester.pump();
@@ -401,6 +488,99 @@ void main() {
     expect(drafts.single.kind, AnnotationKind.pageNote);
     expect(drafts.single.pageId, const PageId('page-2'));
     expect(drafts.single.region, isNull);
+  });
+
+  testWidgets('continuous region overlays avoid full-book scans on rebuild', (
+    tester,
+  ) async {
+    await _setViewport(tester);
+    final document = _CountingMetadataDocument(1000);
+    final region = NormalizedRect(.1, .2, .4, .5);
+    final unrelated = NormalizedRect(.6, .2, .9, .5);
+    final now = DateTime.utc(2026);
+    final annotations = [
+      for (var index = 0; index < 240; index++)
+        Annotation(
+          id: 'saved-$index',
+          // A reopened replica may have a different runtime document ID.
+          documentId: 'previous-replica-document',
+          pageId: PageId('page-${index + 1}'),
+          pageIndex: 999,
+          kind: AnnotationKind.region,
+          body: '',
+          region: region,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      Annotation(
+        id: 'missing-stable-page',
+        documentId: document.id,
+        pageId: const PageId('missing-page'),
+        pageIndex: 0,
+        kind: AnnotationKind.region,
+        body: '',
+        region: unrelated,
+        createdAt: now,
+        updatedAt: now,
+      ),
+      Annotation(
+        id: 'page-note-without-region',
+        documentId: document.id,
+        pageId: document.pageAt(0).id,
+        pageIndex: 0,
+        kind: AnnotationKind.pageNote,
+        body: '',
+        createdAt: now,
+        updatedAt: now,
+      ),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: document,
+          preferences: const ReaderPreferences(layout: 'continuous'),
+          annotations: annotations,
+          createAnnotation: draft,
+          annotationEditorBuilder: (_, _, cancel, _) =>
+              TextButton(onPressed: cancel, child: const Text('Dismiss draft')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _decodeVisibleImages(tester);
+    await tester.pumpAndSettle();
+    List<NormalizedRect> firstPageRegions() => tester
+        .widget<AnnotationCanvas>(find.byType(AnnotationCanvas).first)
+        .regions;
+    expect(firstPageRegions(), [region]);
+
+    document.pageLookups = 0;
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.pumpAndSettle();
+    expect(find.byType(AppBar), findsNothing);
+    debugPrint('Region overlay rebuild: ${document.pageLookups} page lookups.');
+    expect(
+      document.pageLookups,
+      lessThan(100),
+      reason:
+          'Rebuilding visible overlays must not scan 1000 pages '
+          'for each saved annotation.',
+    );
+    expect(firstPageRegions(), [region]);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.pumpAndSettle();
+    await _captureAction(tester, '画面笔记');
+    final draftRegion = NormalizedRect(.25, .55, .75, .85);
+    tester
+        .widget<AnnotationCanvas>(find.byType(AnnotationCanvas).first)
+        .onRegionCreated!(draftRegion);
+    await tester.pumpAndSettle();
+    expect(firstPageRegions(), [region, draftRegion]);
+    await tester.tap(find.text('Dismiss draft'));
+    await tester.pumpAndSettle();
+    expect(firstPageRegions(), [region]);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(
@@ -663,7 +843,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ComicReaderScreen(
-          document: _TestDocument(8),
+          document: _TestDocument(8, portrait: true),
           initialPage: 1,
           preferences: const ReaderPreferences(
             doublePage: true,
@@ -737,7 +917,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: ComicReaderScreen(
-            document: _TestDocument(8),
+            document: _TestDocument(8, portrait: true),
             preferences: const ReaderPreferences(brightness: .5),
             onPreferencesChanged: (value) => saved = value,
             onPageChanged: positions.add,
@@ -1101,6 +1281,214 @@ void main() {
     },
   );
 
+  for (final compact in [false, true]) {
+    testWidgets('mouse edges reveal usable controls without pinning them '
+        '(compact: $compact)', (tester) async {
+      await _setViewport(tester);
+      CNCompactWindowToolbar.available = compact;
+      addTearDown(() => CNCompactWindowToolbar.available = false);
+      final document = _CountingMetadataDocument(8);
+      final changed = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            onPageChanged: changed.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final canvas = find.byKey(const ValueKey('reader-trackpad'));
+      final bounds = tester.getRect(canvas);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('阅读布局'), findsNothing);
+      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await pointer.addPointer(location: bounds.center);
+      await pointer.moveTo(Offset(200, bounds.top + 2));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('阅读布局'), findsOneWidget);
+      expect(find.byTooltip('下一页'), findsOneWidget);
+      expect(tester.getRect(canvas), bounds);
+      await pointer.moveTo(tester.getCenter(find.byTooltip('阅读布局')));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byTooltip('阅读布局'), findsOneWidget);
+
+      final lookups = document.pageLookups;
+      for (var pixel = 0; pixel < 40; pixel++) {
+        await pointer.moveTo(Offset(200 + pixel.toDouble(), bounds.top + 2));
+        await tester.pump();
+      }
+      expect(
+        document.pageLookups,
+        lookups,
+        reason: 'Moving along a visible toolbar must not rebuild pages.',
+      );
+      expect(changed, isEmpty);
+      await pointer.moveTo(bounds.center);
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.byTooltip('阅读布局'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byTooltip('阅读布局'), findsNothing);
+
+      await pointer.moveTo(Offset(200, bounds.bottom - 2));
+      await tester.pumpAndSettle();
+      final next = tester.getCenter(find.byTooltip('下一页'));
+      await pointer.moveTo(next);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byTooltip('下一页'), findsOneWidget);
+      await pointer.down(next);
+      await pointer.up();
+      await tester.pumpAndSettle();
+      expect(changed, [1]);
+      expect(find.text('2 / 8'), findsOneWidget);
+      await pointer.moveTo(bounds.center);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byTooltip('下一页'), findsNothing);
+
+      // A center click still pins the controls; later mouse movement does not
+      // silently turn that explicit choice back into temporary hover mode.
+      await tester.tapAt(bounds.center);
+      await tester.pump(kDoubleTapTimeout);
+      await tester.pumpAndSettle();
+      await pointer.moveTo(Offset(200, bounds.top + 2));
+      await pointer.moveTo(bounds.center);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byTooltip('下一页'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.pumpAndSettle();
+      await pointer.moveTo(Offset(200, bounds.bottom - 2));
+      await tester.pump();
+      await pointer.removePointer();
+      // Unmount with a pending hide delay to cover its lifecycle cleanup.
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('hover controls survive popup selection and slider dragging', (
+    tester,
+  ) async {
+    await _setViewport(tester);
+    final preferences = <ReaderPreferences>[];
+    final changed = <int>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: _TestDocument(8),
+          onPreferencesChanged: preferences.add,
+          onPageChanged: changed.add,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final bounds = tester.getRect(
+      find.byKey(const ValueKey('reader-trackpad')),
+    );
+    final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await pointer.addPointer(location: bounds.center);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.pump();
+    await pointer.moveTo(Offset(200, bounds.top + 2));
+    await tester.pump();
+    final menu = tester.getCenter(find.byTooltip('阅读布局'));
+    await pointer.moveTo(menu);
+    await pointer.down(menu);
+    await pointer.up();
+    await tester.pumpAndSettle();
+    final choice = tester.getCenter(find.text('连续滚动'));
+    expect(choice.dy, greaterThan(tester.getRect(find.byType(AppBar)).bottom));
+    await pointer.moveTo(choice);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byTooltip('阅读布局'), findsOneWidget);
+    await pointer.down(choice);
+    await pointer.up();
+    await tester.pumpAndSettle();
+    expect(preferences.single.layout, 'continuous');
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byTooltip('阅读布局'), findsNothing);
+
+    await pointer.moveTo(Offset(200, bounds.bottom - 2));
+    await tester.pumpAndSettle();
+    final slider = tester.getRect(find.byType(CNPreviewSlider));
+    final start = Offset(slider.left + 25, slider.center.dy);
+    await pointer.moveTo(start);
+    await pointer.down(start);
+    await pointer.moveTo(Offset(slider.right - 25, bounds.center.dy));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(CNPreviewSlider), findsOneWidget);
+    expect(changed, isEmpty);
+    await pointer.up();
+    await tester.pumpAndSettle();
+    expect(changed, isNotEmpty);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byTooltip('下一页'), findsNothing);
+    await pointer.removePointer();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('touch and annotation editing do not trigger edge controls', (
+    tester,
+  ) async {
+    await _setViewport(tester);
+    final editor = TextEditingController();
+    addTearDown(editor.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: _TestDocument(4),
+          createAnnotation: draft,
+          annotationEditorBuilder: (_, _, _, _) => TextField(
+            key: const ValueKey('hover-test-editor'),
+            controller: editor,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final bounds = tester.getRect(
+      find.byKey(const ValueKey('reader-trackpad')),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.pumpAndSettle();
+    await tester.tapAt(Offset(200, bounds.top + 2));
+    await tester.pump(kDoubleTapTimeout);
+    await tester.tapAt(Offset(200, bounds.bottom - 2));
+    await tester.pump(kDoubleTapTimeout);
+    expect(find.byTooltip('阅读布局'), findsNothing);
+    await tester.tapAt(bounds.center);
+    await tester.pump(kDoubleTapTimeout);
+    expect(find.byTooltip('阅读布局'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await tester.pumpAndSettle();
+    final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await pointer.addPointer(location: bounds.center);
+    await pointer.moveTo(Offset(200, bounds.top + 2));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('阅读布局'), findsNothing);
+    tester
+        .widget<AnnotationCanvas>(find.byType(AnnotationCanvas).first)
+        .onRegionCreated!(NormalizedRect(.1, .2, .5, .6));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('hover-test-editor')),
+      'Keep draft',
+    );
+    await pointer.moveTo(Offset(200, bounds.bottom - 2));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('阅读布局'), findsNothing);
+    expect(editor.text, 'Keep draft');
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
+      isTrue,
+    );
+    await pointer.removePointer();
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'macOS center tap reveals controls and Escape exits fullscreen',
     (tester) async {
@@ -1129,6 +1517,16 @@ void main() {
       expect(find.byTooltip('下一页'), findsNothing);
       final canvas = find.byKey(const ValueKey('reader-trackpad'));
       final bounds = tester.getRect(canvas);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: bounds.center);
+      await mouse.moveTo(Offset(200, bounds.top + 2));
+      await tester.pumpAndSettle();
+      expect(find.byType(CNCompactWindowToolbar), findsOneWidget);
+      expect(methods, ['enterFullscreen']);
+      await mouse.moveTo(bounds.center);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(CNCompactWindowToolbar), findsNothing);
+      await mouse.removePointer();
       await tester.tapAt(bounds.center);
       await tester.pump(kDoubleTapTimeout);
       await tester.pumpAndSettle();
@@ -1176,7 +1574,7 @@ void main() {
         });
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       }
-      final document = _DelayedDocument()..complete();
+      final document = _DelayedDocument(portrait: true)..complete();
       final now = DateTime.utc(2026);
       await tester.pumpWidget(
         MaterialApp(
@@ -1231,13 +1629,32 @@ void main() {
 
       Future<MethodCall> share(String action, String target) async {
         final count = calls.length;
+        const menu = MethodChannel('comicnotes/context-menu');
+        const forms = MethodChannel('comicnotes/forms');
+        messenger.setMockMethodCallHandler(menu, (call) async {
+          final options = (call.arguments as Map)['items'] as List;
+          return options.cast<Map>().singleWhere(
+            (item) => item['label'] == action,
+          )['id'];
+        });
+        messenger.setMockMethodCallHandler(forms, (call) async {
+          expect(call.method, 'alert');
+          final options = ((call.arguments as Map)['actions'] as List)
+              .cast<Map>();
+          expect(options.map((item) => item['label']), [
+            '左页（第 2 页）',
+            '右页（第 1 页）',
+            '双页合并',
+            '取消',
+          ]);
+          return options.singleWhere((item) => item['label'] == target)['id'];
+        });
+        addTearDown(() {
+          messenger.setMockMethodCallHandler(menu, null);
+          messenger.setMockMethodCallHandler(forms, null);
+        });
         await tester.tap(find.byTooltip('分享'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text(action));
-        await tester.pumpAndSettle();
-        expect(find.text('左页（第 2 页）'), findsOneWidget);
-        expect(find.text('右页（第 1 页）'), findsOneWidget);
-        await tester.tap(find.text(target));
         for (
           var attempt = 0;
           attempt < 100 && calls.length == count;
@@ -1250,6 +1667,7 @@ void main() {
         }
         await tester.pumpAndSettle();
         expect(calls, hasLength(count + 1));
+        expect(CNModalActivity.active.value, isFalse);
         return calls.last;
       }
 
@@ -1261,22 +1679,22 @@ void main() {
       expect(args['anchorX'], closeTo(shareAnchor.dx, .5));
       expect(args['anchorY'], closeTo(shareAnchor.dy, .5));
       final spread = img.decodePng(args['png'] as Uint8List)!;
-      expect((spread.width, spread.height), (8, 2));
+      expect((spread.width, spread.height), (4, 4));
       expect(spread.getPixel(0, 0).r, 10);
-      expect(spread.getPixel(4, 0).r, 0);
+      expect(spread.getPixel(2, 0).r, 0);
 
       final saved = await share('存入相册', '右页（第 1 页）');
       expect(saved.method, 'saveToPhotos');
       final right = img.decodePng(
         (saved.arguments as Map)['png'] as Uint8List,
       )!;
-      expect((right.width, right.height, right.getPixel(0, 0).r), (4, 2, 0));
+      expect((right.width, right.height, right.getPixel(0, 0).r), (2, 4, 0));
       final copied = await share('复制漫画图片', '左页（第 2 页）');
       expect(copied.method, 'writeImage');
       final left = img.decodePng(
         (copied.arguments as Map)['png'] as Uint8List,
       )!;
-      expect((left.width, left.height, left.getPixel(0, 0).r), (4, 2, 10));
+      expect((left.width, left.height, left.getPixel(0, 0).r), (2, 4, 10));
     },
     variant: TargetPlatformVariant({TargetPlatform.macOS}),
   );
@@ -1338,6 +1756,65 @@ void main() {
     },
   );
   testWidgets(
+    'oversized progress previews release their encoded page on replace, exit and hide',
+    (tester) async {
+      await _setViewport(tester);
+      final book = _OversizedPreviewDocument();
+      addTearDown(() {
+        imageCache.clear();
+        imageCache.clearLiveImages();
+      });
+      await tester.pumpWidget(
+        MaterialApp(home: ComicReaderScreen(document: book)),
+      );
+      await tester.pumpAndSettle();
+      final context = tester.element(find.byType(ComicReaderScreen));
+      final key = await readerImageProvider(
+        book.oversized,
+        width: 280,
+      ).obtainKey(ImageConfiguration.empty);
+      Future<void> preview(int page) async {
+        // Native decoding runs outside the test's fake clock.
+        await tester.runAsync(() async {
+          await precacheImage(
+            readerImageProvider(book.oversized, width: 280),
+            context,
+          );
+        });
+        tester
+            .widget<CNPreviewSlider>(find.byType(CNPreviewSlider))
+            .onPreview(page.toDouble());
+        await tester.pump(const Duration(milliseconds: 120));
+        await tester.pumpAndSettle();
+        expect(imageCache.containsKey(key), isTrue);
+      }
+
+      await preview(20);
+      expect(book.readPages, contains(20));
+      tester
+          .widget<CNPreviewSlider>(find.byType(CNPreviewSlider))
+          .onPreview(21);
+      await tester.pump();
+      expect(imageCache.containsKey(key), isFalse);
+      await preview(21);
+      tester
+          .widget<CNPreviewSlider>(find.byType(CNPreviewSlider))
+          .onPreview(null);
+      await tester.pumpAndSettle();
+      expect(imageCache.containsKey(key), isFalse);
+
+      await preview(20);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.pumpAndSettle();
+      expect(find.byType(CNPreviewSlider), findsNothing);
+      expect(imageCache.containsKey(key), isFalse);
+      expect(find.text('1 / 40'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'progress preview reads target without committing until release',
     (tester) async {
       await _setViewport(tester);
@@ -1354,7 +1831,7 @@ void main() {
         for (final page in [2, 3]) {
           final bytes = await book.readPage(page);
           await precacheImage(
-            ResizeImage(MemoryImage(bytes), width: 280),
+            readerImageProvider(bytes, width: 280),
             tester.element(find.byType(ComicReaderScreen)),
           );
         }
@@ -1371,6 +1848,9 @@ void main() {
       expect(find.text('第 4 / 5 页'), findsNothing);
       slider.onChanged!(2);
       await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump();
+      // Leaving the previous preview releases its decode; await the new frame.
+      await _decodeVisibleImages(tester);
       await tester.pumpAndSettle();
       expect(changed, isEmpty);
       slider = tester.widget<CNPreviewSlider>(find.byType(CNPreviewSlider));
@@ -1597,6 +2077,24 @@ Future<void> _decodeVisibleImages(WidgetTester tester) async {
 
 Future<void> _choose(WidgetTester tester, String label) async {
   await _decodeVisibleImages(tester);
+  final button = find.byTooltip('阅读布局');
+  if (Theme.of(tester.element(button)).platform == TargetPlatform.macOS) {
+    const channel = MethodChannel('comicnotes/context-menu');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final items = (call.arguments as Map)['items'] as List;
+      return items.cast<Map>().singleWhere(
+        (item) => item['label'] == label,
+      )['id'];
+    });
+    try {
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    } finally {
+      messenger.setMockMethodCallHandler(channel, null);
+    }
+    return;
+  }
   await tester.tap(find.byTooltip('阅读布局'));
   await tester.pumpAndSettle();
   await tester.ensureVisible(find.text(label));
@@ -1619,7 +2117,7 @@ Future<void> _setViewport(WidgetTester tester) async {
 }
 
 class _TestDocument implements ComicDocument {
-  _TestDocument(int count)
+  _TestDocument(int count, {this.pageFailure, this.portrait = false})
     : pages = List.generate(
         count,
         (index) => ComicPage(
@@ -1640,7 +2138,12 @@ class _TestDocument implements ComicDocument {
   static final _png = Uint8List.fromList(
     img.encodePng(img.Image(width: 4, height: 2)),
   );
+  static final _portraitPng = Uint8List.fromList(
+    img.encodePng(img.Image(width: 2, height: 4)),
+  );
+  final bool portrait;
   final List<int> readPages = [];
+  final SourceException? pageFailure;
 
   @override
   DocumentId get id => const DocumentId('memory-document');
@@ -1671,11 +2174,41 @@ class _TestDocument implements ComicDocument {
   @override
   Future<Uint8List> readPage(int index) async {
     readPages.add(index);
-    return _png;
+    if (pageFailure case final error? when index != 0) throw error;
+    return portrait ? _portraitPng : _png;
   }
 
   @override
   void close() {}
+}
+
+class _OversizedPreviewDocument extends _TestDocument {
+  _OversizedPreviewDocument() : super(40, portrait: true);
+
+  // Valid image plus padding, just beyond the 32 MiB page cache budget.
+  final oversized = Uint8List(32 * 1024 * 1024 + 1)
+    ..setAll(0, _TestDocument._portraitPng);
+
+  @override
+  Future<Uint8List> readPage(int index) async {
+    if (index == 20 || index == 21) {
+      readPages.add(index);
+      return oversized;
+    }
+    return super.readPage(index);
+  }
+}
+
+class _CountingMetadataDocument extends _TestDocument {
+  _CountingMetadataDocument(super.count);
+
+  int pageLookups = 0;
+
+  @override
+  ComicPage pageAt(int index) {
+    pageLookups++;
+    return super.pageAt(index);
+  }
 }
 
 class _ChapterDocument extends _TestDocument implements ComicInfoDocument {
@@ -1691,15 +2224,18 @@ class _ChapterDocument extends _TestDocument implements ComicInfoDocument {
 }
 
 class _DelayedDocument extends _TestDocument {
-  _DelayedDocument() : super(20);
-  final bytes = List.generate(
-    20,
-    (i) => Uint8List.fromList(
-      img.encodePng(
-        img.Image(width: 4, height: 2)..setPixelRgb(0, 0, i * 10, 0, 0),
+  _DelayedDocument({bool portrait = false})
+    : bytes = List.generate(
+        20,
+        (i) => Uint8List.fromList(
+          img.encodePng(
+            img.Image(width: portrait ? 2 : 4, height: portrait ? 4 : 2)
+              ..setPixelRgb(0, 0, i * 10, 0, 0),
+          ),
+        ),
       ),
-    ),
-  );
+      super(20);
+  final List<Uint8List> bytes;
   final ready = Completer<void>();
   void complete() => ready.complete();
   @override
@@ -1725,6 +2261,21 @@ class _PendingReadAheadDocument extends _TestDocument {
 
   @override
   void close() => closeCount++;
+}
+
+class _FailingCloseDocument extends _TestDocument {
+  _FailingCloseDocument({required this.asynchronous}) : super(2);
+
+  final bool asynchronous;
+  int closeCount = 0;
+
+  @override
+  Future<void> close() {
+    closeCount++;
+    final error = StateError('Synthetic source close failure');
+    if (asynchronous) return Future<void>.error(error);
+    throw error;
+  }
 }
 
 class _TallVolumeDocument extends _TestDocument {

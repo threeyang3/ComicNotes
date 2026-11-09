@@ -35,7 +35,7 @@ LibraryFileAvailability libraryFileAvailability(
 bool hasUnavailableLibraryFile(LibraryEntry entry) =>
     libraryFileAvailability(entry) != LibraryFileAvailability.readable;
 
-enum LibraryFileLocationAction { selectLocal, recoverQuark }
+enum LibraryFileLocationAction { selectLocal, recoverQuark, renewAuthorization }
 
 Future<LibraryFileLocationAction?> showLibraryFileLocations(
   BuildContext context,
@@ -43,6 +43,7 @@ Future<LibraryFileLocationAction?> showLibraryFileLocations(
   LibraryFileAvailability? availability,
   bool canSelectFile = false,
   bool canRecoverQuark = false,
+  String? reconnectAccount,
 }) => showDialog<LibraryFileLocationAction>(
   context: context,
   builder: (context) => CNDialog(
@@ -60,6 +61,10 @@ Future<LibraryFileLocationAction?> showLibraryFileLocations(
                 ? '书库记录已同步，此 Mac 暂无可读文件。'
                 : '此 Mac 暂无可读文件。',
           ),
+          if (reconnectAccount != null) ...[
+            const SizedBox(height: 8),
+            Text('更新「$reconnectAccount」的授权后可继续阅读。'),
+          ],
           if (entry.originLocations.isNotEmpty) ...[
             const SizedBox(height: 16),
             Text('原始位置', style: Theme.of(context).textTheme.titleSmall),
@@ -88,6 +93,14 @@ Future<LibraryFileLocationAction?> showLibraryFileLocations(
           onPressed: () =>
               Navigator.pop(context, LibraryFileLocationAction.recoverQuark),
           child: const Text('从夸克恢复此卷…'),
+        ),
+      if (reconnectAccount != null)
+        FilledButton(
+          onPressed: () => Navigator.pop(
+            context,
+            LibraryFileLocationAction.renewAuthorization,
+          ),
+          child: const Text('更新授权…'),
         ),
     ],
   ),

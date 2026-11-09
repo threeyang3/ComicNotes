@@ -1,3 +1,4 @@
+import '../features/folders/folder_settings_scope.dart';
 import '../features/sources/remote_preparation_controller.dart';
 import '../features/offline/download_queue.dart';
 import '../features/documents/local_document_factory.dart';
@@ -23,6 +24,8 @@ import '../features/settings/app_preferences.dart';
 import '../features/settings/local_storage_service.dart';
 import '../features/settings/native_appearance.dart';
 import '../features/reader/reader_preferences_store.dart';
+import '../features/reading_stats/reading_statistics_store.dart';
+import '../features/reviews/personal_review_store.dart';
 import '../features/sync/reading_progress_sync.dart';
 import '../features/sync/nutstore_sync.dart';
 import '../features/upload/baidu_import_upload.dart';
@@ -47,6 +50,8 @@ class ComicNotesApp extends StatefulWidget {
     this.preparations,
     this.appPreferences,
     this.readerPreferences,
+    this.readingStatistics,
+    this.personalReviews,
     this.readingProgressSync,
     this.baiduImportUpload,
     this.nutstoreSync,
@@ -74,6 +79,8 @@ class ComicNotesApp extends StatefulWidget {
   final RemotePreparationController? preparations;
   final AppPreferencesStore? appPreferences;
   final ReaderPreferencesStore? readerPreferences;
+  final ReadingStatisticsStore? readingStatistics;
+  final PersonalReviewStore? personalReviews;
   final ReadingProgressSyncController? readingProgressSync;
   final BaiduImportUploadController? baiduImportUpload;
   final NutstoreSyncController? nutstoreSync;
@@ -158,6 +165,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
     WidgetsBinding.instance.removeObserver(this);
     _appPreferences.removeListener(_syncNativeAppearance);
     if (widget.appPreferences == null) _appPreferences.dispose();
+    if (widget.readerPreferences == null) _readerPreferences.dispose();
     widget.agentSettings?.dispose();
     super.dispose();
   }
@@ -192,46 +200,61 @@ class _ComicNotesAppState extends State<ComicNotesApp>
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: _appPreferences,
-    builder: (context, _) => MaterialApp(
-      title: '漫笺',
-      debugShowCheckedModeBanner: false,
-      theme: CNTheme.light(),
-      darkTheme: CNTheme.dark(),
-      themeMode: _appPreferences.value.theme,
-      home: Builder(
-        builder: (context) => LibraryScreen(
-          onAccounts: widget.accounts == null
-              ? null
-              : () => showAccountPanel(
-                  context,
-                  widget.accounts!,
-                  cloud: widget.cloudAccounts,
-                ),
-          catalog: widget.catalog,
-          annotationStore: widget.annotationStore,
-          documentsDirectory: widget.documentsDirectory,
-          localStorage: widget.localStorage,
-          selectCbzPath: widget.selectCbzPath,
-          importCbz: widget.importCbz,
-          openDocument: _open,
-          openVolumeDocument: (id, token) => _open(id, cancellation: token),
-          chapterOpener: widget.chapterOpener != null
-              ? () => widget.chapterOpener!
-              : widget.openDocument == null && widget.openVolumeDocument == null
-              ? _localOpener
-              : null,
-          sources: widget.sources,
-          offline: widget.offline,
-          downloadQueue: widget.downloadQueue,
-          preparations: widget.preparations,
-          appPreferences: _appPreferences,
-          readerPreferences: _readerPreferences,
-          readingProgressSync: widget.readingProgressSync,
-          baiduImportUpload: widget.baiduImportUpload,
-          nutstoreSync: widget.nutstoreSync,
-          agentSettings: widget.agentSettings,
-          agentResourceLinks: widget.agentResourceLinks,
-          buildSeriesRelatedLinks: widget.buildSeriesRelatedLinks,
+    builder: (context, _) => FolderSettingsScope(
+      store: _readerPreferences,
+      catalog: widget.catalog,
+      child: MaterialApp(
+        title: '漫笺',
+        debugShowCheckedModeBanner: false,
+        theme: CNTheme.light(),
+        darkTheme: CNTheme.dark(),
+        themeMode: _appPreferences.value.theme,
+        home: Builder(
+          builder: (context) => LibraryScreen(
+            onAccounts: widget.accounts == null
+                ? null
+                : () => showAccountPanel(
+                    context,
+                    widget.accounts!,
+                    cloud: widget.cloudAccounts,
+                  ),
+            onReconnectSource: widget.accounts == null
+                ? null
+                : (sourceId) => showAccountPanel(
+                    context,
+                    widget.accounts!,
+                    cloud: widget.cloudAccounts,
+                    reconnectSource: sourceId,
+                  ),
+            catalog: widget.catalog,
+            annotationStore: widget.annotationStore,
+            documentsDirectory: widget.documentsDirectory,
+            localStorage: widget.localStorage,
+            selectCbzPath: widget.selectCbzPath,
+            importCbz: widget.importCbz,
+            openDocument: _open,
+            openVolumeDocument: (id, token) => _open(id, cancellation: token),
+            chapterOpener: widget.chapterOpener != null
+                ? () => widget.chapterOpener!
+                : widget.openDocument == null &&
+                      widget.openVolumeDocument == null
+                ? _localOpener
+                : null,
+            sources: widget.sources,
+            offline: widget.offline,
+            downloadQueue: widget.downloadQueue,
+            preparations: widget.preparations,
+            appPreferences: _appPreferences,
+            readerPreferences: _readerPreferences,
+            readingStatistics: widget.readingStatistics,
+            personalReviews: widget.personalReviews,
+            readingProgressSync: widget.readingProgressSync,
+            baiduImportUpload: widget.baiduImportUpload,
+            nutstoreSync: widget.nutstoreSync,
+            agentSettings: widget.agentSettings,
+            agentResourceLinks: widget.agentResourceLinks,
+            buildSeriesRelatedLinks: widget.buildSeriesRelatedLinks,
+          ),
         ),
       ),
     ),

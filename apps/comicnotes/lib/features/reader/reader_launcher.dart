@@ -8,8 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
-import 'package:comicnotes_design/comicnotes_design.dart'
-    show CNCompactWindowToolbar;
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
@@ -24,6 +23,8 @@ import 'reader_volume_preparation.dart';
 import '../notes/note_previews.dart' show notePageIndex;
 import '../library/document_edition_editor.dart' show fileEdition;
 import '../library/library_file_locations.dart';
+import '../reading_stats/reading_activity_scope.dart';
+import '../reading_stats/reading_statistics_store.dart';
 
 class ReaderLauncher {
   const ReaderLauncher({
@@ -34,9 +35,11 @@ class ReaderLauncher {
     this.openMobiByPage,
     this.preferences,
     this.attachments,
+    this.readingStatistics,
   });
   final ReaderPreferencesStore? preferences;
   final NoteAttachments? attachments;
+  final ReadingStatisticsStore? readingStatistics;
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final Future<ComicDocument> Function(DocumentId) openDocument;
@@ -54,20 +57,29 @@ class ReaderLauncher {
     ValueChanged<bool>? onLoading,
     Annotation? targetAnnotation,
     PageId? targetPageId,
+    int? targetPageIndex,
     bool lookupOnly = false,
     bool fromStart = false,
     Future<void> Function(LibraryEntry)? onUnavailableFile,
     // Null keeps the existing error UI. True retries the same document once.
     Future<bool?> Function(BuildContext, LibraryEntry, Object)? onOpenFailure,
     ValueChanged<Future<bool> Function()>? onSourceCloseAvailable,
+    VoidCallback? onReaderShown,
     VoidCallback? onSourceLocationChanged,
+    VoidCallback? onReturnHome,
   }) async {
     assert(!fromStart || (targetAnnotation == null && targetPageId == null));
+    assert(
+      targetPageIndex == null ||
+          (!fromStart && targetAnnotation == null && targetPageId == null),
+    );
     bool active() => context.mounted && (isCurrent?.call() ?? true);
     final entry = _entry(id);
     if (entry == null) {
       if (active() && (targetPageId != null || targetAnnotation != null)) {
         _message(context, '这则摘录对应的漫画不在当前资料库中。已保存的摘录仍可在 Eagle 查看。');
+      } else if (active() && targetPageIndex != null) {
+        _message(context, '这章所属的卷册已不在当前书库。');
       } else if (active() && fromStart) {
         _message(context, '当前漫笺资料库中找不到链接指定的单本文件。');
       }
@@ -338,6 +350,7 @@ class ReaderLauncher {
           recordProgress: !lookupOnly && !fromStart,
           targetAnnotation: targetAnnotation,
           targetPageId: targetPageId,
+          targetPageIndex: targetPageIndex,
           onOpened: finishLoading,
           restart: fromStart,
           viewport: viewport,
@@ -432,6 +445,13 @@ class ReaderLauncher {
                     )
                   : null,
               loadingLabel: loadingLabel,
+              onReturnHome: onReturnHome == null
+                  ? null
+                  : () {
+                      if (!onReader(readerContext)) return;
+                      navigator.pop();
+                      onReturnHome();
+                    },
               onSourceLocationChanged: onSourceLocationChanged,
               onCancel: pending == null || pending!.token.isCancelled
                   ? null
@@ -465,7 +485,9 @@ class ReaderLauncher {
         navigator.pop();
         return true;
       });
-      await navigator.push<void>(route);
+      final closed = navigator.push<void>(route);
+      onReaderShown?.call();
+      await closed;
     } catch (error) {
       if (context.mounted && active()) {
         final latest = _entry(id);
@@ -575,6 +597,8 @@ class ReaderLauncher {
     return preferences?.forSeries(
           entry.series.id.value,
           automatic: automatic,
+          documentId: entry.document.id.value,
+          folder: preferences?.folderForEntry(entry),
         ) ??
         automatic;
   }
@@ -586,6 +610,7 @@ class ReaderLauncher {
     required Size viewport,
     Annotation? targetAnnotation,
     PageId? targetPageId,
+    int? targetPageIndex,
     VoidCallback? onOpened,
     bool allowAliasedAnnotation = false,
     bool restart = false,
@@ -629,7 +654,8 @@ class ReaderLauncher {
           entry.document.format == DocumentFormat.mobi &&
           recordProgress &&
           targetAnnotation == null &&
-          targetPageId == null) {
+          targetPageId == null &&
+          targetPageIndex == null) {
         document = await openMobi(id, cancellation: cancellation);
       } else {
         document = cancellation != null && openVolumeDocument != null
@@ -643,7 +669,9 @@ class ReaderLauncher {
       }
       final preview = _quarkReaderPreview(document);
       if (preview != null &&
-          (targetAnnotation != null || targetPageId != null)) {
+          (targetAnnotation != null ||
+              targetPageId != null ||
+              targetPageIndex != null)) {
         throw const ReaderSourceUnavailable('请使用原件打开这则摘录或指定页面。');
       }
       final stableIndex = preview == null
@@ -669,7 +697,11 @@ class ReaderLauncher {
           throw const ReaderSourceUnavailable('摘录对应的稳定页面已不可用，未跳到其他页。请检查原文件版本。');
         }
       } else {
-        targetIndex = null;
+        targetIndex = targetPageIndex;
+        if (targetIndex != null &&
+            (targetIndex < 0 || targetIndex >= document.pageCount)) {
+          throw const ReaderSourceUnavailable('目录中的页码已失效，请重新打开聚合目录。');
+        }
       }
       final page = preview != null || restart
           ? 0
@@ -693,11 +725,21 @@ class ReaderLauncher {
         _ => null,
       };
       final readerPreferences = _preferencesFor(entry, document, viewport);
+      final pageRotations =
+          preferences?.rotationsForDocument(id.value) ??
+          const <PageId, ReaderPageRotation>{};
+      final standalonePages = pageRotations.isEmpty
+          ? const <int>[]
+          : ([
+              for (final page in document.documentPages)
+                if (pageRotations[page.id]?.isWide ?? false) page.pageIndex,
+            ]..sort());
       if (cancellation != null) {
         final bytes = await prepareVolumeFirstScreen(
           document,
           page: page,
           preferences: readerPreferences,
+          standalonePages: standalonePages,
           decodeWidth: readerPageDecodeWidth(viewport.width),
           cancellation: cancellation,
         );
@@ -709,6 +751,7 @@ class ReaderLauncher {
           document,
           page: page,
           preferences: readerPreferences,
+          standalonePages: standalonePages,
         );
       }
       if (preview == null) {
@@ -839,7 +882,7 @@ class ReaderLauncher {
     throw const ReaderSourceUnavailable('摘录对应的稳定页面已不可用，未跳到其他页。请检查原文件版本。');
   }
 
-  ComicReaderScreen _readerScreen(
+  Widget _readerScreen(
     BuildContext context,
     _ReaderVolume volume, {
     required ReaderFullscreenSession fullscreenSession,
@@ -854,6 +897,7 @@ class ReaderLauncher {
     String? loadingLabel,
     VoidCallback? onCancel,
     VoidCallback? onSourceLocationChanged,
+    VoidCallback? onReturnHome,
   }) {
     final entry = volume.entry;
     final opened = volume.document;
@@ -879,22 +923,38 @@ class ReaderLauncher {
           ModalRoute.of(context)?.isActive != true) {
         return;
       }
+      final finished =
+          volume.completedReading ||
+          (completed ?? page == opened.pageCount - 1);
       catalog.updateProgress(
         DocumentProgress(
           documentId: entry.document.id,
           pageId: opened.pageAt(page).id,
           pageIndex: page,
           updatedAt: DateTime.now().toUtc(),
-          completed: completed ?? page == opened.pageCount - 1,
+          completed: finished,
         ),
       );
+      volume.completedReading = finished;
     }
 
-    return ComicReaderScreen(
+    Widget buildScreen(ReadingActivityTracker? activity) => ComicReaderScreen(
       key: ValueKey(entry.document.id),
       document: opened,
       fullscreenSession: fullscreenSession,
       preferences: volume.preferences,
+      pageRotations:
+          preferences?.rotationsForDocument(entry.document.id.value) ??
+          const {},
+      onPageRotationChanged: preferences == null
+          ? null
+          : (page, rotation) => updatePreferences(
+              () => preferences!.savePageRotation(
+                entry.document.id.value,
+                page,
+                rotation,
+              ),
+            ),
       onPreferencesChanged: preferences == null
           ? null
           : (value) =>
@@ -915,6 +975,8 @@ class ReaderLauncher {
       nextVolumeWarning: nextWarning,
       onChooseVolume: onChoose,
       showVolumeEnd: true,
+      onReturnHome: onReturnHome,
+      onReadingPausedChanged: activity?.setReaderPaused,
       volumeLoadingLabel: loadingLabel,
       onCancelVolume: onCancel,
       title: preview != null && CNCompactWindowToolbar.available
@@ -927,31 +989,37 @@ class ReaderLauncher {
           : readerVolumeTitle(entry),
       initialPage: volume.page,
       openPageClock: volume.quarkClock,
-      onPageFrameReady: volume.quarkClock == null
-          ? null
-          : (sample) {
-              final from = sample.fromPage;
-              final event = from == null ? 'open' : 'navigate';
-              final position =
-                  'from=${from == null ? 0 : from + 1} page=${sample.page + 1}';
-              final elapsed = sample.elapsed.inMilliseconds;
-              if (preview == null) {
-                final format = entry.document.format.name.toUpperCase();
-                debugPrint(
-                  'Quark $format reader frame event=$event $position '
-                  'count=${opened.pageCount} elapsed_ms=$elapsed',
-                );
-              } else {
-                final transfer = preview.transfer;
-                final format = preview.format.name.toUpperCase();
-                debugPrint(
-                  'Quark $format reader frame event=$event $position '
-                  'count=${opened.pageCount} size=${transfer.size} '
-                  'bytes=${transfer.bytes} requests=${transfer.requests} '
-                  'elapsed_ms=$elapsed',
-                );
-              }
-            },
+      onPageFrameReady: (sample) {
+        activity?.markFrameReady();
+        if (!volume.rememberedAsLastRead &&
+            context.mounted &&
+            ModalRoute.of(context)?.isActive == true) {
+          preferences?.rememberLastRead(entry.document.id.value);
+          volume.rememberedAsLastRead = true;
+        }
+        if (volume.quarkClock == null) return;
+        final from = sample.fromPage;
+        final event = from == null ? 'open' : 'navigate';
+        final position =
+            'from=${from == null ? 0 : from + 1} page=${sample.page + 1}';
+        final elapsed = sample.elapsed.inMilliseconds;
+        if (preview == null) {
+          final format = entry.document.format.name.toUpperCase();
+          debugPrint(
+            'Quark $format reader frame event=$event $position '
+            'count=${opened.pageCount} elapsed_ms=$elapsed',
+          );
+        } else {
+          final transfer = preview.transfer;
+          final format = preview.format.name.toUpperCase();
+          debugPrint(
+            'Quark $format reader frame event=$event $position '
+            'count=${opened.pageCount} size=${transfer.size} '
+            'bytes=${transfer.bytes} requests=${transfer.requests} '
+            'elapsed_ms=$elapsed',
+          );
+        }
+      },
       sourceAnnotation: volume.sourceAnnotation,
       lookupOnly: preview == null && !volume.recordProgress,
       onLookupPageChanged: preview == null ? onSourceLocationChanged : null,
@@ -959,6 +1027,7 @@ class ReaderLauncher {
           ? (page) {
               onSourceLocationChanged?.call();
               volume.recordProgress = true;
+              activity?.setReadingEnabled(true);
               saveProgress(page);
             }
           : null,
@@ -999,6 +1068,22 @@ class ReaderLauncher {
           ? (page, completed) => saveProgress(page, completed: completed)
           : null,
     );
+    final statistics = readingStatistics;
+    if (statistics == null) return buildScreen(null);
+    return ReadingActivityScope(
+      key: ValueKey('reading-activity-${entry.document.id.value}'),
+      store: statistics,
+      target: ReadingActivityTarget(
+        documentId: entry.document.id.value,
+        publicationId: entry.publication.id.value,
+        seriesId: entry.series.id.value,
+        documentTitle: entry.publication.title,
+        seriesTitle: entry.series.title,
+      ),
+      readingEnabled: volume.recordProgress,
+      loading: loadingLabel != null,
+      builder: (_, activity) => buildScreen(activity),
+    );
   }
 
   Future<LibraryEntry?> _chooseVersion(
@@ -1007,19 +1092,24 @@ class ReaderLauncher {
     String title,
   ) => showDialog<LibraryEntry>(
     context: context,
-    builder: (context) => SimpleDialog(
+    builder: (context) => CNDialog(
       title: Text(title),
-      children: [
-        for (final entry in target.candidates)
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, entry),
-            child: ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(readerVolumeTitle(entry)),
-              subtitle: Text(readerVolumeDetails(entry)),
-            ),
-          ),
-        SimpleDialogOption(
+      content: SizedBox(
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final entry in target.candidates)
+              ListTile(
+                onTap: () => Navigator.pop(context, entry),
+                title: Text(readerVolumeTitle(entry)),
+                subtitle: Text(readerVolumeDetails(entry)),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('取消换卷'),
         ),
@@ -1030,48 +1120,34 @@ class ReaderLauncher {
   Future<_SwitchDraft?> _draftChoice(
     BuildContext context, {
     bool externalLink = false,
-  }) => showDialog<_SwitchDraft>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text(externalLink ? '打开链接前处理笔记' : '切换卷册前处理笔记'),
-      content: Text(externalLink ? '当前有一则尚未保存的笔记。' : '放弃草稿会在目标卷成功打开后生效。'),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(externalLink ? '留在当前页' : '取消换卷'),
-        ),
-        TextButton(
-          onPressed: () => Navigator.pop(context, _SwitchDraft.discard),
-          child: const Text('放弃并继续'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, _SwitchDraft.save),
-          child: const Text('保存后继续'),
-        ),
-      ],
-    ),
+  }) => cnAlert<_SwitchDraft>(
+    context,
+    title: externalLink ? '打开链接前处理笔记' : '切换卷册前处理笔记',
+    message: externalLink ? '当前有一则尚未保存的笔记。' : '放弃草稿会在目标卷成功打开后生效。',
+    actions: [
+      CNAlertAction(label: externalLink ? '留在当前页' : '取消换卷', isCancel: true),
+      const CNAlertAction(
+        value: _SwitchDraft.discard,
+        label: '放弃并继续',
+        destructive: true,
+      ),
+      const CNAlertAction(
+        value: _SwitchDraft.save,
+        label: '保存后继续',
+        isDefault: true,
+      ),
+    ],
   );
 
   Future<bool?> _restartChoice(BuildContext context, String title) =>
-      showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text('$title 已读完'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('取消换卷'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('从上次位置打开'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('重新阅读'),
-            ),
-          ],
-        ),
+      cnAlert<bool>(
+        context,
+        title: '$title 已读完',
+        actions: const [
+          CNAlertAction(label: '取消换卷', isCancel: true),
+          CNAlertAction(value: false, label: '从上次位置打开'),
+          CNAlertAction(value: true, label: '重新阅读', isDefault: true),
+        ],
       );
 
   static void _message(BuildContext context, String text) {
@@ -1175,7 +1251,7 @@ class _ReaderVolume {
     required this.sourceAnnotation,
     required this.quarkClock,
     required this.preview,
-  });
+  }) : completedReading = entry.progress?.completed == true;
 
   final LibraryEntry entry;
   final ComicDocument document;
@@ -1187,7 +1263,9 @@ class _ReaderVolume {
   final QuarkReaderPreviewDocument? preview;
   final editorKey = GlobalKey<NoteComposerState>();
   bool recordProgress;
+  bool completedReading;
   bool handedToReader = false;
+  bool rememberedAsLastRead = false;
 
   Future<void> closeIfUnhanded() async {
     if (!handedToReader) await _closeDocument(document);

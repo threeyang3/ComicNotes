@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:archive/archive.dart';
@@ -44,6 +45,53 @@ void main() {
   });
   tearDown(() async => root.delete(recursive: true));
 
+  for (final (width, height, thumbnailWidth, thumbnailHeight) in [
+    (100, 10000, 7, 660),
+    (1800, 100, 440, 24),
+    (800, 1200, 440, 660),
+    (24, 32, 24, 32),
+  ]) {
+    test('bounds $width x $height covers without upscaling', () async {
+      final archive = Archive()
+        ..addFile(
+          ArchiveFile.bytes(
+            'cover.png',
+            img.encodePng(img.Image(width: width, height: height)),
+          ),
+        );
+      await source.writeAsBytes(ZipEncoder().encode(archive));
+      final covers = cache();
+      addTearDown(covers.dispose);
+      final file = (await covers.load(record))!;
+      final thumbnail = img.decodePng(await file.readAsBytes())!;
+      expect(
+        [thumbnail.width, thumbnail.height],
+        [thumbnailWidth, thumbnailHeight],
+      );
+      expect(opens, 1);
+    });
+  }
+
+  test('oversized cached covers are bounded locally while offline', () async {
+    final first = cache();
+    final file = (await first.load(record))!;
+    first.dispose();
+    // Previous versions only constrained width, leaving long strips very tall.
+    await file.writeAsBytes(img.encodePng(img.Image(width: 44, height: 4400)));
+    await source.rename('${source.path}.offline');
+    final restarted = cache();
+    addTearDown(restarted.dispose);
+    final cached = await Future.wait([
+      restarted.load(record, cachedOnly: true),
+      restarted.load(record),
+    ]);
+    expect(cached.map((value) => value?.path), [file.path, file.path]);
+    final thumbnail = img.decodePng(await file.readAsBytes())!;
+    expect([thumbnail.width, thumbnail.height], [7, 660]);
+    expect(opens, 1);
+    expect(File('${file.path}.part').existsSync(), isFalse);
+  });
+
   for (final seriesCover in [true, false]) {
     testWidgets(
       'cover decodes to physical display size and remains sharp after resize (seriesCover=$seriesCover)',
@@ -52,10 +100,21 @@ void main() {
         tester.view.devicePixelRatio = 2;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
-        final covers = cache();
-        addTearDown(covers.dispose);
+        late CoverCache covers;
         late File file;
         await tester.runAsync(() async {
+          covers = cache();
+          addTearDown(covers.dispose);
+          if (!seriesCover) {
+            final archive = Archive()
+              ..addFile(
+                ArchiveFile.bytes(
+                  'cover.png',
+                  img.encodePng(img.Image(width: 640, height: 640)),
+                ),
+              );
+            await source.writeAsBytes(ZipEncoder().encode(archive));
+          }
           file = seriesCover
               ? await File('${root.path}/online-cover.png').writeAsBytes(
                   img.encodePng(img.Image(width: 1600, height: 2400)),
@@ -83,7 +142,7 @@ void main() {
                 ),
               ),
             );
-            await tester.pump();
+            await _waitForImageWidget(tester);
             final image = find.byType(Image);
             await precacheImage(
               tester.widget<Image>(image).image,
@@ -95,12 +154,20 @@ void main() {
             find.byType(RawImage),
           );
           final image = renderImage.image!;
-          expect(image.width, (width * 2).round());
+          // Nearby window sizes share a decode bucket; never undersample the
+          // slot or allocate more than one bucket of additional pixels.
+          expect(
+            image.width,
+            inInclusiveRange((width * 2).round(), (width * 2).round() + 63),
+          );
           expect(
             image.height,
-            seriesCover ? (width * 3).round() : (width * 2).round(),
+            inInclusiveRange(
+              seriesCover ? (width * 3).round() : (width * 2).round(),
+              (seriesCover ? (width * 3).round() : (width * 2).round()) + 63,
+            ),
           );
-          expect(renderImage.fit, seriesCover ? BoxFit.cover : BoxFit.contain);
+          expect(renderImage.fit, BoxFit.contain);
           expect(
             renderImage.alignment,
             seriesCover ? Alignment.center : Alignment.bottomCenter,
@@ -287,7 +354,7 @@ void main() {
                 ),
               ),
             );
-            await tester.pump();
+            await _waitForImageWidget(tester);
             final image = find.byType(Image);
             await precacheImage(
               tester.widget<Image>(image).image,
@@ -459,7 +526,7 @@ void main() {
       expect(opens, 1);
       expect(results[0]!.path, results[1]!.path);
       final thumbnail = img.decodePng(await results.first!.readAsBytes())!;
-      expect(thumbnail.width, 440);
+      expect(thumbnail.width, 256);
       first.dispose();
       // Source can be offline after restart and the cover remains available.
       await source.rename('${source.path}.offline');
@@ -508,6 +575,450 @@ void main() {
     expect(await cached.readAsBytes(), broken);
     expect(opens, 1);
   });
+
+  test('disk hits bypass an unrelated blocked source open', () async {
+    final first = cache();
+    final file = (await first.load(record))!;
+    first.dispose();
+    final entered = Completer<void>(), release = Completer<void>();
+    final requested = <DocumentId>[];
+    final covers = CoverCache(
+      directory: '${root.path}/covers',
+      openDocument: (id) async {
+        requested.add(id);
+        entered.complete();
+        await release.future;
+        return open(id);
+      },
+    );
+    addTearDown(covers.dispose);
+    final slow = covers.load(
+      Document(
+        id: const DocumentId('slow-book'),
+        format: record.format,
+        pageCount: 2,
+      ),
+    );
+    try {
+      await entered.future.timeout(const Duration(seconds: 5));
+      final cached = await covers
+          .load(record)
+          .timeout(const Duration(seconds: 5));
+      expect(cached?.path, file.path);
+      expect(requested, [const DocumentId('slow-book')]);
+      expect(opens, 1); // Only the initial cache creation has read a source.
+    } finally {
+      release.complete();
+      await slow;
+    }
+  });
+
+  test('reading pauses source extraction while cached covers pass', () async {
+    final initial = cache();
+    final thumbnail = (await initial.load(record))!;
+    await initial.dispose();
+    final covers = cache();
+    addTearDown(covers.dispose);
+    covers.setSourceWorkPaused(true);
+    final next = Document(
+      id: const DocumentId('queued-while-reading'),
+      format: record.format,
+      pageCount: 2,
+    );
+    final request = covers.request(next);
+    var completed = false;
+    unawaited(request.future.then((_) => completed = true));
+    expect((await covers.load(record))?.path, thumbnail.path);
+    await covers.load(next, cachedOnly: true);
+    expect(completed, isFalse);
+    expect(opens, 1);
+    covers.setSourceWorkPaused(false);
+    expect(await request.future, isNotNull);
+    expect(opens, 2);
+    request.dispose();
+  });
+
+  test(
+    'disposing a reader-paused queue does not open a source or hang',
+    () async {
+      final covers = cache();
+      covers.setSourceWorkPaused(true);
+      final request = covers.request(record);
+      await covers.load(record, cachedOnly: true);
+      await covers.dispose();
+      expect(await request.future, isNull);
+      expect(opens, 0);
+      request.dispose();
+    },
+  );
+
+  test(
+    'a detail request promotes a queued thumbnail without duplicating it',
+    () async {
+      final entered = Completer<void>(), release = Completer<void>();
+      final requested = <DocumentId>[];
+      final covers = CoverCache(
+        directory: '${root.path}/covers',
+        openDocument: (id) async {
+          requested.add(id);
+          if (!entered.isCompleted) {
+            entered.complete();
+            await release.future;
+          }
+          return open(id);
+        },
+      );
+      addTearDown(covers.dispose);
+      final active = covers.load(record);
+      await entered.future.timeout(const Duration(seconds: 5));
+      final books = [
+        for (var i = 0; i < 12; i++)
+          Document(
+            id: DocumentId('queued-$i'),
+            format: record.format,
+            pageCount: 2,
+          ),
+      ];
+      final queued = books.map(covers.load).toList();
+      try {
+        // Join the cache probes while the source worker remains blocked.
+        await Future.wait(
+          books.map((book) => covers.load(book, cachedOnly: true)),
+        );
+        await Future<void>.delayed(Duration.zero);
+        final foreground = covers.load(
+          books.last,
+          priority: CoverPriority.foreground,
+        );
+        expect(foreground, same(queued.last));
+      } finally {
+        release.complete();
+        await Future.wait([active, ...queued]);
+      }
+      expect(requested[1], books.last.id);
+      expect(requested.toSet(), {record.id, ...books.map((book) => book.id)});
+      expect(opens, 13);
+    },
+  );
+
+  test('releasing the last cover view withdraws queued source work', () async {
+    final entered = Completer<void>(), release = Completer<void>();
+    final requested = <DocumentId>[];
+    final covers = CoverCache(
+      directory: '${root.path}/covers',
+      openDocument: (id) async {
+        requested.add(id);
+        if (!entered.isCompleted) {
+          entered.complete();
+          await release.future;
+        }
+        return open(id);
+      },
+    );
+    addTearDown(covers.dispose);
+    final active = covers.load(record);
+    await entered.future;
+    final next = Document(
+      id: const DocumentId('scrolled-away'),
+      format: record.format,
+      pageCount: 2,
+    );
+    final abandoned = covers.request(next);
+    try {
+      await covers.load(next, cachedOnly: true);
+      abandoned.dispose();
+      abandoned.dispose();
+      expect(await abandoned.future, isNull);
+    } finally {
+      release.complete();
+      await active;
+      await covers.dispose();
+    }
+    expect(requested, [record.id]);
+    expect(opens, 1);
+  });
+
+  for (final persistent in [false, true]) {
+    test(
+      'one released view preserves shared demand (persistent=$persistent)',
+      () async {
+        final covers = cache();
+        addTearDown(covers.dispose);
+        covers.setWindowHidden(true);
+        final first = covers.request(record);
+        final second = persistent ? null : covers.request(record);
+        final retained = second?.future ?? covers.load(record);
+        expect(retained, same(first.future));
+        first.dispose();
+        covers.setWindowHidden(false);
+        expect(await retained, isNotNull);
+        second?.dispose();
+        expect(opens, 1);
+      },
+    );
+  }
+
+  test(
+    'leaving a detail removes its priority without cancelling a grid cover',
+    () async {
+      final entered = Completer<void>(), release = Completer<void>();
+      final requested = <DocumentId>[];
+      final covers = CoverCache(
+        directory: '${root.path}/covers',
+        openDocument: (id) async {
+          requested.add(id);
+          if (!entered.isCompleted) {
+            entered.complete();
+            await release.future;
+          }
+          return open(id);
+        },
+      );
+      addTearDown(covers.dispose);
+      final active = covers.load(record);
+      await entered.future;
+      final books = [
+        for (final name in ['first-visible', 'former-detail'])
+          Document(id: DocumentId(name), format: record.format, pageCount: 2),
+      ];
+      final first = covers.request(books.first);
+      // Complete the first disk probe before queuing the second cover.
+      await covers.load(books.first, cachedOnly: true);
+      final second = covers.request(books.last);
+      await covers.load(books.last, cachedOnly: true);
+      final detail = covers.request(
+        books.last,
+        priority: CoverPriority.foreground,
+      );
+      expect(detail.future, same(second.future));
+      detail.dispose();
+      try {
+        release.complete();
+        expect(await active, isNotNull);
+        expect(await first.future, isNotNull);
+        expect(await second.future, isNotNull);
+        expect(requested, [record.id, books.first.id, books.last.id]);
+      } finally {
+        if (!release.isCompleted) release.complete();
+        first.dispose();
+        second.dispose();
+        await covers.dispose();
+      }
+    },
+  );
+
+  test(
+    'abandoning an in-flight open skips page read and awaits source close',
+    () async {
+      final entered = Completer<void>(), release = Completer<void>();
+      var reads = 0, closes = 0;
+      final covers = CoverCache(
+        directory: '${root.path}/covers',
+        openDocument: (id) async {
+          entered.complete();
+          await release.future;
+          return _ObservedCoverDocument(
+            await open(id),
+            onRead: () => reads++,
+            onClose: () => closes++,
+          );
+        },
+      );
+      addTearDown(covers.dispose);
+      final request = covers.request(record);
+      await entered.future;
+      request.dispose();
+      expect(await request.future, isNull);
+      var finished = false;
+      final disposal = covers.dispose().then((_) => finished = true);
+      await Future<void>.delayed(Duration.zero);
+      expect(finished, isFalse);
+      release.complete();
+      await disposal;
+      expect(reads, 0);
+      expect(closes, 1);
+      expect(Directory('${root.path}/covers').existsSync(), isFalse);
+    },
+  );
+
+  testWidgets('removing a cover widget releases its queued extraction', (
+    tester,
+  ) async {
+    final covers = cache();
+    addTearDown(covers.dispose);
+    covers.setWindowHidden(true);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SizedBox(
+          width: 100,
+          height: 150,
+          child: ComicCover(document: record, title: '离开书架', cache: covers),
+        ),
+      ),
+    );
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(() async {
+      covers.setWindowHidden(false);
+      await covers.dispose();
+    });
+    expect(opens, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  test(
+    'a removed disk thumbnail can reload in the same cache instance',
+    () async {
+      final covers = cache();
+      addTearDown(covers.dispose);
+      final first = (await covers.load(record))!;
+      await first.delete();
+      expect(await covers.load(record, cachedOnly: true), isNull);
+      final second = (await covers.load(record))!;
+      expect(second.path, first.path);
+      expect(await second.exists(), isTrue);
+      expect(opens, 2);
+    },
+  );
+
+  test('warm cover results evict the oldest after 128 entries', () async {
+    final covers = cache();
+    addTearDown(covers.dispose);
+    final first = (await covers.load(record))!;
+    for (var i = 0; i < 128; i++) {
+      final book = Document(
+        id: DocumentId('warm-$i'),
+        format: record.format,
+        pageCount: 2,
+      );
+      expect(await covers.load(book), isNotNull);
+    }
+    expect(opens, 129);
+    // This lookup must probe disk again after LRU eviction, rather than return
+    // the original completed result forever. It then repairs the missing file.
+    await first.delete();
+    expect(await (await covers.load(record))!.exists(), isTrue);
+    expect(opens, 130);
+  });
+
+  test(
+    'pending detail preparations are bounded and abandoned on disposal',
+    () async {
+      final pending = Document(
+        id: record.id,
+        format: record.format,
+        pageCount: 0,
+      );
+      final entered = Completer<void>(), release = Completer<void>();
+      final prepared = <DocumentId>[];
+      final covers = CoverCache(
+        directory: '${root.path}/covers',
+        openDocument: open,
+        prepareDocument: (id) async {
+          prepared.add(id);
+          entered.complete();
+          await release.future;
+          return record;
+        },
+      );
+      addTearDown(covers.dispose);
+      expect(await covers.load(pending), isNull);
+      expect(
+        await covers.load(
+          pending,
+          cachedOnly: true,
+          priority: CoverPriority.foreground,
+        ),
+        isNull,
+      );
+      expect(prepared, isEmpty);
+      final loading = covers.load(pending, priority: CoverPriority.foreground);
+      await entered.future;
+      final next = covers.load(
+        Document(
+          id: const DocumentId('second-detail'),
+          format: record.format,
+          pageCount: 0,
+        ),
+        priority: CoverPriority.foreground,
+      );
+      expect(prepared, [record.id]);
+      covers.dispose();
+      release.complete();
+      expect(await loading, isNull);
+      expect(await next, isNull);
+      expect(prepared, [record.id]);
+      expect(opens, 0);
+    },
+  );
+
+  test('cache cleanup invalidates bytes from an older preparation', () async {
+    final activity = DiskCacheActivity();
+    final covers = CoverCache(
+      directory: '${root.path}/covers',
+      openDocument: open,
+      cacheActivity: activity,
+    );
+    addTearDown(covers.dispose);
+    final before = covers.generation;
+    activity.beginCleanup()!();
+    expect(
+      await covers.storePrepared(
+        record,
+        img.encodePng(img.Image(width: 24, height: 32)),
+        expectedGeneration: before,
+      ),
+      isNull,
+    );
+    expect(await covers.load(record, cachedOnly: true), isNull);
+    expect(opens, 0);
+  });
+
+  testWidgets(
+    'a pending detail displays its completed cover before a catalog rebuild',
+    (tester) async {
+      final pending = Document(
+        id: record.id,
+        format: record.format,
+        pageCount: 0,
+      );
+      var preparations = 0;
+      final covers = CoverCache(
+        directory: '${root.path}/covers',
+        openDocument: open,
+        prepareDocument: (_) async {
+          preparations++;
+          return record;
+        },
+      );
+      addTearDown(covers.dispose);
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: SizedBox(
+              width: 100,
+              height: 150,
+              child: ComicCover(
+                document: pending,
+                title: '新导入漫画',
+                cache: covers,
+                priority: CoverPriority.foreground,
+              ),
+            ),
+          ),
+        );
+        expect(
+          await covers.load(pending, priority: CoverPriority.foreground),
+          isNotNull,
+        );
+      });
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.text('正在准备'), findsNothing);
+      expect(preparations, 1);
+      expect(opens, 1);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   test(
     'cleanup skips queued covers and invalidates completed cover loads',
@@ -597,4 +1108,50 @@ void main() {
       restarted.dispose();
     },
   );
+}
+
+Future<void> _waitForImageWidget(WidgetTester tester) async {
+  for (var attempt = 0; attempt < 100; attempt++) {
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await tester.pump();
+    if (find.byType(Image).evaluate().isNotEmpty) return;
+  }
+  fail('Cover file lookup did not finish');
+}
+
+class _ObservedCoverDocument extends ComicDocument
+    implements ComicPresentation {
+  _ObservedCoverDocument(
+    this.document, {
+    required this.onRead,
+    required this.onClose,
+  });
+
+  final ComicDocument document;
+  final void Function() onRead;
+  final void Function() onClose;
+
+  @override
+  DocumentId get id => document.id;
+  @override
+  String get fingerprint => document.fingerprint;
+  @override
+  List<ComicPage> get pages => document.pages;
+  @override
+  List<DocumentPage> get documentPages => document.documentPages;
+  @override
+  bool get rightToLeft => document.prefersRightToLeft;
+  @override
+  Future<Uint8List> readPage(int index) => document.readPage(index);
+  @override
+  Future<Uint8List> readCover() {
+    onRead();
+    return document.coverBytes();
+  }
+
+  @override
+  Future<void> close() async {
+    await document.close();
+    onClose();
+  }
 }

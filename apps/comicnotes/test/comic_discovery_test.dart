@@ -928,7 +928,7 @@ void main() {
     },
   );
   test(
-    'Bangumi parser filters animation, volumes and novels, retaining version aliases',
+    'Bangumi parser accepts manga volumes and rejects other media, retaining aliases',
     () {
       final data = {
         'id': 240256,
@@ -950,9 +950,11 @@ void main() {
       final parsed = SeriesMetadata.parse(data);
       expect(parsed.author, '桜井のりお');
       expect(parsed.matches('我內心的糟糕念頭'), isTrue);
+      final volume = SeriesMetadata.parse({...data, 'series': false});
+      expect(volume.category, '漫画单行本');
+      expect(volume.matches('我內心的糟糕念頭'), isTrue);
       for (final changes in [
         {'type': 2},
-        {'series': false},
         {'platform': '小说'},
       ]) {
         expect(

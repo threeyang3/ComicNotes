@@ -2,6 +2,7 @@ enum SourceErrorKind {
   notFound,
   unauthorized,
   forbidden,
+  originalUnavailable,
   offline,
   timeout,
   cancelled,

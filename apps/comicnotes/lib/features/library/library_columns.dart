@@ -1,8 +1,10 @@
 enum LibraryListColumn {
   title('书名', '漫笺漫画'),
   author('作者', '示例作者'),
+  publicationStatus('连载状态', '连载中'),
   volumes('库内卷数', '12'),
-  progress('进度', '已读 60%', {'百分比': '60'}),
+  recentPosition('最近读到', '第 5 卷 · 10%'),
+  progress('进度', '60%', {'百分比': '60'}),
   localFiles('本机文件', '3 / 12', {'本机数': '3', '总数': '12'}),
   tags('题材', '冒险、奇幻'),
   edition('版本', '日文版'),
@@ -17,6 +19,10 @@ enum LibraryListColumn {
   final String label;
   final String sampleValue;
   final Map<String, String> sampleFields;
+
+  String get seriesLabel => this == progress ? '系列进度' : label;
+
+  bool get showAutomatically => this != format;
 
   List<String> get tokens => [
     '{值}',
@@ -42,6 +48,21 @@ enum LibraryListColumn {
 
   static final _fieldToken = RegExp(r'\{([^{}]+)\}');
 
-  static const series = [author, volumes, progress, localFiles, tags];
-  static const singleBook = [author, edition, format, progress, file];
+  static const series = [
+    author,
+    volumes,
+    recentPosition,
+    progress,
+    localFiles,
+    tags,
+    publicationStatus,
+  ];
+  static const singleBook = [
+    author,
+    edition,
+    format,
+    progress,
+    file,
+    publicationStatus,
+  ];
 }

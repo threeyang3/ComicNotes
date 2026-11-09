@@ -3,6 +3,7 @@ name: ComicNotes quality
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   workflow_dispatch:
     inputs:
       macos:
@@ -17,7 +18,10 @@ concurrency:
 
 jobs:
   scope:
-    runs-on: ubuntu-latest
+    # Draft pushes stay local; marking the PR ready runs the same quality checks.
+    # converted_to_draft also cancels an older run through workflow concurrency.
+    if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
+    runs-on: ${{ vars.COMICNOTES_QUALITY_RUNNER && format('{0}-linux', vars.COMICNOTES_QUALITY_RUNNER) || 'ubuntu-latest' }}
     outputs:
       dart: ${{ steps.scope.outputs.dart }}
       macos: ${{ steps.scope.outputs.macos }}
@@ -38,11 +42,12 @@ jobs:
             exit 0
           fi
 
-          # Run the required workflow on every PR. Only applicable jobs need a build runner.
+          # Review-ready PRs keep the existing path-scoped quality checks.
           changes="$RUNNER_TEMP/comicnotes-changes"
           git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA" -- \
             ':(glob)apps/comicnotes/**' ':(glob)packages/comicnotes_*/**' \
             ':(glob)pubspec.*' analysis_options.yaml tools/check_comicnotes.sh \
+            tools/check_cloud_auth_macos.sh \
             ':(glob)tools/keychain_smoke/**' ':(glob)tools/keychain_helper/**' \
             tools/install_manjian_local.sh .github/workflows/comicnotes-quality.yml \
             ':(exclude,glob)**/*.md' > "$changes"
@@ -53,8 +58,20 @@ jobs:
 
           git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA" -- \
             ':(glob)apps/comicnotes/macos/**' ':(glob)apps/comicnotes/integration_test/**' \
+            ':(glob)apps/comicnotes/apple/**' \
             ':(glob)apps/comicnotes/lib/platform/**' ':(glob)tools/keychain_smoke/**' \
             ':(glob)tools/keychain_helper/**' ':(glob)**/pubspec.*' \
+            apps/comicnotes/lib/app/account_controller.dart \
+            apps/comicnotes/lib/app/app_dependencies.dart \
+            apps/comicnotes/lib/features/accounts/cloud_accounts.dart \
+            apps/comicnotes/test/account_controller_test.dart \
+            apps/comicnotes/test/pan115_acceptance_test.dart \
+            apps/comicnotes/test/remote_fixture.dart \
+            ':(glob)packages/comicnotes_source_baidu/**' ':(glob)packages/comicnotes_source_115/**' \
+            packages/comicnotes_application/lib/src/source_accounts.dart \
+            packages/comicnotes_sources/lib/src/source_account.dart \
+            packages/comicnotes_sources/lib/src/session_storage_source.dart \
+            tools/check_cloud_auth_macos.sh \
             tools/install_manjian_local.sh .github/workflows/comicnotes-quality.yml \
             ':(exclude,glob)**/*.md' > "$changes"
           echo 'dart=true' >> "$GITHUB_OUTPUT"
@@ -66,10 +83,15 @@ jobs:
   dart:
     needs: scope
     if: needs.scope.outputs.dart == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.COMICNOTES_QUALITY_RUNNER && format('{0}-linux', vars.COMICNOTES_QUALITY_RUNNER) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Verify preinstalled Flutter
+        if: runner.environment == 'self-hosted'
+        run: |
+          flutter --version --machine | jq -e '.frameworkVersion == "3.44.9"'
       - uses: subosito/flutter-action@v2
+        if: runner.environment == 'github-hosted'
         with:
           flutter-version: '3.44.9'
           cache: true
@@ -77,14 +99,20 @@ jobs:
   macos:
     needs: scope
     if: needs.scope.outputs.macos == 'true'
-    runs-on: macos-latest
+    runs-on: ${{ vars.COMICNOTES_QUALITY_RUNNER && format('{0}-macos', vars.COMICNOTES_QUALITY_RUNNER) || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Verify preinstalled Flutter
+        if: runner.environment == 'self-hosted'
+        run: |
+          flutter --version --machine | jq -e '.frameworkVersion == "3.44.9"'
       - uses: subosito/flutter-action@v2
+        if: runner.environment == 'github-hosted'
         with:
           flutter-version: '3.44.9'
           cache: true
       - uses: actions/cache@v4
+        if: runner.environment == 'github-hosted'
         with:
           path: ~/Library/Caches/CocoaPods
           key: pods-${{ runner.os }}-${{ hashFiles('apps/comicnotes/macos/Podfile*', '**/pubspec.yaml', 'pubspec.lock') }}
@@ -95,6 +123,8 @@ jobs:
             tools/keychain_helper/main.swift -o "$RUNNER_TEMP/ManjianCredentials"
           bash -n tools/install_manjian_local.sh
       - run: flutter pub get
+      - name: Verify 115 restart and daily Baidu authorization regressions
+        run: bash tools/check_cloud_auth_macos.sh
       - run: flutter build macos --debug
         working-directory: apps/comicnotes
       - name: Build universal Profile

@@ -65,7 +65,7 @@ Future<void> showReadingProgressSyncPanel(
                     ),
                   ),
                 const Divider(height: 28),
-                SwitchListTile(
+                CNSwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
                   title: const Text(_libraryLabel),

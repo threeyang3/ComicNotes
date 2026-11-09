@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 
 /// A saved annotation and its destination label in the reader's series.
@@ -130,74 +131,93 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
       ],
     );
     final notesTab = _annotationList(notes, '这个系列还没有笔记。');
-    return Dialog(
-      child: SizedBox(
-        width: 520,
-        height: 540,
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: DefaultTabController(
-            length: 3,
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        '章节目录',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: '关闭目录',
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.close, size: 20),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                TabBar(
-                  tabs: [
-                    Tab(text: '目录 ${chapters.length}'),
-                    Tab(text: '笔记 ${notes.length}'),
-                    const Tab(text: '页面'),
-                  ],
-                ),
-                Expanded(
-                  child: TabBarView(
-                    children: [
-                      if (chapters.isEmpty)
-                        const Center(
-                          child: Text(
-                            '此卷没有可用的章节目录',
-                            style: TextStyle(fontSize: 13),
-                          ),
-                        )
-                      else
-                        ListView.builder(
-                          itemCount: chapters.length,
-                          itemBuilder: (context, index) {
-                            final chapter = chapters[index];
-                            return ListTile(
-                              selected: chapter.pageIndex == widget.page,
-                              dense: true,
-                              title: Text(chapter.title),
-                              trailing: Text('第 ${chapter.pageIndex + 1} 页'),
-                              onTap: () =>
-                                  Navigator.pop(context, chapter.pageIndex),
-                            );
-                          },
-                        ),
-                      notesTab,
-                      pagesTab,
-                    ],
-                  ),
-                ),
-              ],
+    return DefaultTabController(
+      length: 3,
+      child: CNDialog(
+        title: Row(
+          children: [
+            const Expanded(child: Text('章节目录')),
+            IconButton(
+              tooltip: '关闭目录',
+              onPressed: () => Navigator.pop(context),
+              icon: const Icon(CupertinoIcons.xmark, size: 16),
             ),
+          ],
+        ),
+        scrollable: false,
+        content: SizedBox(
+          width: 520,
+          height: 440,
+          child: Builder(
+            builder: (context) {
+              final tabs = DefaultTabController.of(context);
+              final apple =
+                  Theme.of(context).platform == TargetPlatform.macOS ||
+                  Theme.of(context).platform == TargetPlatform.iOS;
+              return Column(
+                children: [
+                  if (apple)
+                    AnimatedBuilder(
+                      animation: tabs,
+                      builder: (context, _) => CNSegmentedButton<int>(
+                        segments: [
+                          ButtonSegment(
+                            value: 0,
+                            label: Text('目录 ${chapters.length}'),
+                          ),
+                          ButtonSegment(
+                            value: 1,
+                            label: Text('笔记 ${notes.length}'),
+                          ),
+                          const ButtonSegment(value: 2, label: Text('页面')),
+                        ],
+                        selected: {tabs.index},
+                        onSelectionChanged: (value) =>
+                            tabs.animateTo(value.single),
+                      ),
+                    )
+                  else
+                    TabBar(
+                      tabs: [
+                        Tab(text: '目录 ${chapters.length}'),
+                        Tab(text: '笔记 ${notes.length}'),
+                        const Tab(text: '页面'),
+                      ],
+                    ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: TabBarView(
+                      children: [
+                        if (chapters.isEmpty)
+                          const Center(
+                            child: Text(
+                              '此卷没有可用的章节目录',
+                              style: TextStyle(fontSize: 13),
+                            ),
+                          )
+                        else
+                          ListView.builder(
+                            itemCount: chapters.length,
+                            itemBuilder: (context, index) {
+                              final chapter = chapters[index];
+                              return ListTile(
+                                selected: chapter.pageIndex == widget.page,
+                                dense: true,
+                                title: Text(chapter.title),
+                                trailing: Text('第 ${chapter.pageIndex + 1} 页'),
+                                onTap: () =>
+                                    Navigator.pop(context, chapter.pageIndex),
+                              );
+                            },
+                          ),
+                        notesTab,
+                        pagesTab,
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ),

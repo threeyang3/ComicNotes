@@ -158,7 +158,7 @@ void main() {
     await showActions(edited);
     await tester.tap(find.text('删除书签…'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, '删除'));
+    await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
     expect(store.linksFor(_series).single.url, _secondUrl);
     expect(documentOpens, 0);

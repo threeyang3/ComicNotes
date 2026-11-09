@@ -150,7 +150,8 @@ void main() {
     'filesystem failure keeps the import registration and can be retried',
     () async {
       final before = f.preservedRows();
-      final chmod = await Process.run('chmod', ['500', f.documents.path]);
+      final importDirectory = File(f.imported.location).parent.path;
+      final chmod = await Process.run('chmod', ['500', importDirectory]);
       expect(chmod.exitCode, 0);
       try {
         await expectLater(
@@ -164,7 +165,7 @@ void main() {
           ),
         );
       } finally {
-        final restore = await Process.run('chmod', ['700', f.documents.path]);
+        final restore = await Process.run('chmod', ['700', importDirectory]);
         expect(restore.exitCode, 0);
       }
       expect(await File(f.imported.location).exists(), isTrue);

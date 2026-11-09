@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -76,7 +77,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('下一步'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.tap(find.byType(CNDropdownButtonFormField<String>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('自定义').last);
       await tester.pumpAndSettle();
@@ -94,9 +95,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
-      expect(find.byType(DropdownButtonFormField<String>), findsOneWidget);
+      expect(find.byType(CNDropdownButtonFormField<String>), findsOneWidget);
       expect(catalog.entries.map((entry) => entry.edition).toSet(), {'台版'});
-      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.tap(find.byType(CNDropdownButtonFormField<String>));
       await tester.pumpAndSettle();
       expect(find.text('连载版'), findsOneWidget);
       await tester.tap(find.text('民间版').last);

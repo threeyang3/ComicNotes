@@ -5,6 +5,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import '../covers/cover_cache.dart';
+import '../documents/document_capabilities.dart';
 import 'source_errors.dart';
 
 /// One background inspection at a time. Foreground opens bypass that queue;
@@ -18,6 +19,7 @@ class RemotePreparationController extends ChangeNotifier {
     this.openRawCancellable,
     this.openPreview,
     this.covers,
+    this.capabilities = DocumentCapabilities.all,
   }) {
     _subscription = registry.changes.listen((_) => schedule());
     schedule();
@@ -38,6 +40,7 @@ class RemotePreparationController extends ChangeNotifier {
   })?
   openPreview;
   final CoverCache? covers;
+  final DocumentCapabilities capabilities;
   late final StreamSubscription<void> _subscription;
   final Map<DocumentId, ({DocumentReplicaId source, Future<void> done})>
   _inFlight = {};
@@ -45,16 +48,21 @@ class RemotePreparationController extends ChangeNotifier {
   bool _disposed = false, _running = false;
   bool _windowHidden = false;
   int _foreground = 0;
+  int _readers = 0;
   bool get isReading => _foreground > 0;
   Timer? _timer;
 
-  String status(Document document) => !document.needsPreparation
-      ? '${document.pageCount} 页'
-      : _inFlight.containsKey(document.id)
-      ? '正在解析页数与封面…'
-      : document.preparationError != null
-      ? '解析失败 · 点击重试'
-      : '等待后台解析 · 可直接打开';
+  String status(Document document) {
+    final unavailable = capabilities.unavailableReason(document.format);
+    if (unavailable != null) return unavailable;
+    return !document.needsPreparation
+        ? '${document.pageCount} 页'
+        : _inFlight.containsKey(document.id)
+        ? '正在解析页数与封面…'
+        : document.preparationError != null
+        ? '解析失败 · 点击重试'
+        : '等待后台解析 · 可直接打开';
+  }
 
   LibraryEntry? _entry(DocumentId id) => catalog.browseDocument(id);
   void _changed() {
@@ -83,31 +91,40 @@ class RemotePreparationController extends ChangeNotifier {
     }
   }
 
+  bool get _canPrepareInBackground =>
+      !_disposed && !_windowHidden && _foreground == 0;
+
+  bool _needsBackgroundPreparation(LibraryEntry entry) =>
+      capabilities.supports(entry.document.format) &&
+      entry.document.needsPreparation &&
+      entry.document.preparationError == null &&
+      entry.replica != null &&
+      registry.contains(entry.replica!.sourceId);
+
   Future<void> _drain() async {
-    if (_disposed || _running || _windowHidden || _foreground > 0) return;
+    if (_running || !_canPrepareInBackground) return;
     _running = true;
     try {
-      while (!_disposed && !_windowHidden && _foreground == 0) {
-        final pending = catalog.browseEntries
-            .where(
-              (e) =>
-                  e.document.needsPreparation &&
-                  e.document.preparationError == null &&
-                  e.replica != null &&
-                  registry.contains(e.replica!.sourceId),
-            )
-            .firstOrNull;
-        if (pending == null) break;
-        try {
-          await _prepare(pending.document.id);
-          if (_foreground == 0 && !_windowHidden && !_disposed) {
-            final prepared = _entry(pending.document.id);
-            if (prepared != null && !prepared.document.needsPreparation) {
-              await covers?.load(prepared.document);
-            }
+      while (_canPrepareInBackground) {
+        // Snapshot IDs once per batch instead of materializing the whole
+        // library after each book. The next pass includes arrivals during I/O.
+        final pending = {
+          for (final entry in catalog.browseEntries)
+            if (_needsBackgroundPreparation(entry)) entry.document.id,
+        };
+        if (pending.isEmpty) break;
+        for (final id in pending) {
+          if (!_canPrepareInBackground) return;
+          // A queued entry may have been prepared, removed or disconnected.
+          final current = _entry(id);
+          if (current == null || !_needsBackgroundPreparation(current)) {
+            continue;
           }
-        } catch (_) {
-          /* Persisted error is presented on the library entry. */
+          try {
+            await _prepare(id);
+          } catch (_) {
+            /* Persisted error is presented on the library entry. */
+          }
         }
       }
     } finally {
@@ -121,6 +138,8 @@ class RemotePreparationController extends ChangeNotifier {
     DocumentReplica? sourceReplica,
   }) async {
     cancellation?.throwIfCancelled();
+    final format = _entry(id)?.document.format;
+    if (format != null) capabilities.requireSupported(format);
     if (_inFlight[id] case final pending?) {
       // Only the initiating operation controls a shared inspection.
       try {
@@ -173,6 +192,8 @@ class RemotePreparationController extends ChangeNotifier {
         throw const OfflineException('sourceUnavailable');
       }
       final source = registry.require(replica.sourceId);
+      final coverCache = covers;
+      final coverGeneration = coverCache?.generation;
       final useRegisteredVersion =
           replica.id == entry.replica?.id &&
           (forDownload || entry.document.preparationError == null);
@@ -194,6 +215,15 @@ class RemotePreparationController extends ChangeNotifier {
         title: entry.publication.title,
         seriesId: entry.series.id,
         cancellation: cancellation,
+        onCoverPrepared: coverCache == null
+            ? null
+            : (document, bytes) async {
+                await coverCache.storePrepared(
+                  document,
+                  bytes,
+                  expectedGeneration: coverGeneration!,
+                );
+              },
       );
     } catch (error) {
       if (!_disposed && !cancellation.isCancelled) {
@@ -209,6 +239,28 @@ class RemotePreparationController extends ChangeNotifier {
     CancellationToken cancellation,
   ) => _prepare(id, cancellation: cancellation, sourceReplica: replica);
 
+  /// Prepare only the book whose detail cover is being requested. CoverCache
+  /// serializes these requests and promotes them ahead of queued thumbnails;
+  /// the same inspection is shared with readers, downloads and background work.
+  Future<Document?> prepareForCover(DocumentId id) async {
+    if (_disposed) return null;
+    final entry = _entry(id);
+    if (entry == null || !entry.document.needsPreparation) {
+      return entry?.document;
+    }
+    // Opening a detail page is not an explicit retry of a failed source.
+    if (entry.document.preparationError != null) return null;
+    _foreground++;
+    _changed();
+    try {
+      await _prepare(id, cancellation: _lifetime.token);
+      return _disposed ? null : _entry(id)?.document;
+    } finally {
+      _foreground--;
+      schedule();
+    }
+  }
+
   /// Pause new background work for the entire reader lifetime. An in-flight
   /// background request may finish; it cannot prevent a different book opening.
   Future<ComicDocument> open(
@@ -217,13 +269,19 @@ class RemotePreparationController extends ChangeNotifier {
     bool readMobiByPage = false,
   }) async {
     cancellation?.throwIfCancelled();
+    final entry = _entry(id);
+    if (entry != null) capabilities.requireSupported(entry.document.format);
     _foreground++;
+    _readers++;
+    covers?.setSourceWorkPaused(true);
     _changed();
     var released = false;
     void release() {
       if (released) return;
       released = true;
       _foreground--;
+      _readers--;
+      covers?.setSourceWorkPaused(_readers > 0);
       schedule();
     }
 

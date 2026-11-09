@@ -39,6 +39,7 @@ void main() {
   DownloadQueue openQueue({
     Future<void> Function(DocumentId, DocumentReplica, CancellationToken)?
     inspection,
+    bool Function(SourceId)? sourceNeedsReauthorization,
   }) => DownloadQueue(
     store: SqliteDownloadQueueStore(f.db),
     offline: f.coordinator,
@@ -47,6 +48,7 @@ void main() {
     inspect: inspection ?? inspect,
     accountActivity: restoring,
     accountsRestoring: () => restoring.value,
+    sourceNeedsReauthorization: sourceNeedsReauthorization,
   )..recover();
 
   setUp(() async {
@@ -115,6 +117,31 @@ void main() {
       queue.removeListener(changed);
     }
   }
+
+  test(
+    'live download speed decays during a stall and clears after transfer',
+    () async {
+      final id = f.entry.document.id;
+      final readsBeforeDownload = f.remote.reads;
+      final resume = Completer<void>();
+      f.remote.beforeRead = () async {
+        if (f.remote.reads > readsBeforeDownload) await resume.future;
+      };
+      queue.enqueue(id);
+      queue.start();
+      try {
+        await until(() => (f.coordinator.transferBytesPerSecond ?? 0) > 0);
+        final initialRate = f.coordinator.transferBytesPerSecond!;
+        await until(() => f.coordinator.transferBytesPerSecond! < initialRate);
+        expect(f.coordinator.transferBytesPerSecond, initialRate / 2);
+      } finally {
+        resume.complete();
+        await until(() => queue.active == null);
+      }
+      expect(queue.itemFor(id)?.state, DownloadQueueState.completed);
+      expect(f.coordinator.transferBytesPerSecond, isNull);
+    },
+  );
 
   test(
     'ordered intent, stable source choice, and stop survive reopening',
@@ -338,6 +365,73 @@ void main() {
       expect(queue.itemFor(second)?.reason, 'sourceUnavailable');
       expect(f.store.latest(second)?.phase, OfflinePhase.cancelled);
       expect(queue.itemFor(first)?.state, DownloadQueueState.cancelled);
+    },
+  );
+
+  test(
+    'authorization repair stops the active transfer and keeps waiting intent',
+    () async {
+      final first = f.entry.document.id;
+      final second = await add('second');
+      final firstReplica = f.coordinator.remoteCandidates(first).single;
+      final secondReplica = f.coordinator.remoteCandidates(second).single;
+      var needsRepair = false;
+      queue.dispose();
+      queue = openQueue(
+        sourceNeedsReauthorization: (id) =>
+            id == firstReplica.sourceId && needsRepair,
+      );
+
+      final read = Completer<void>(), release = Completer<void>();
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      f.remote.beforeRead = () {
+        if (!read.isCompleted) read.complete();
+        return release.future;
+      };
+      final opens = f.remote.opens;
+      queue.enqueue(first);
+      queue.enqueue(second);
+      queue.start();
+      await read.future.timeout(const Duration(seconds: 5));
+      final operation = f.store.latest(first)!;
+      expect(operation.phase, OfflinePhase.transferring);
+
+      needsRepair = true;
+      restoring.value = true;
+      f.registry.unregister(firstReplica.sourceId);
+      release.complete();
+      await until(() => queue.itemFor(second)?.reason == 'sourceRestoring');
+      expect(queue.itemFor(first)?.state, DownloadQueueState.needsAttention);
+      expect(queue.itemFor(first)?.reason, 'authRequired');
+      expect(queue.itemFor(first)?.sourceId, firstReplica.sourceId);
+      expect(queue.itemFor(first)?.sourceReplicaId, firstReplica.id);
+      expect(queue.itemFor(first)?.operationId, operation.id);
+      expect(f.store.all().map((item) => item.id), [operation.id]);
+      expect(f.store.latest(first)?.phase, OfflinePhase.cancelled);
+      expect(f.documents.replicasForDocument(first).single.id, firstReplica.id);
+      expect(f.remote.opens, opens + 1);
+
+      restoring.value = false;
+      await until(() => queue.itemFor(second)?.reason == 'authRequired');
+      expect(queue.itemFor(second)?.state, DownloadQueueState.waiting);
+      expect(queue.itemFor(second)?.sourceReplicaId, secondReplica.id);
+      expect(f.store.latest(second), isNull);
+
+      final replacement = RemoteFixture(
+        f.remote.bytes,
+        id: secondReplica.sourceId,
+      );
+      needsRepair = false;
+      f.registry.register(replacement);
+      await until(
+        () => queue.itemFor(second)?.state == DownloadQueueState.completed,
+      );
+      expect(queue.itemFor(second)?.sourceId, secondReplica.sourceId);
+      expect(queue.itemFor(second)?.sourceReplicaId, secondReplica.id);
+      expect(queue.itemFor(first)?.state, DownloadQueueState.needsAttention);
+      expect(replacement.opens, 1);
     },
   );
 

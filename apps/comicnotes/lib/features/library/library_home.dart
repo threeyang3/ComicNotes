@@ -4,12 +4,16 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
+import '../search/global_search_page.dart';
+import 'library_card_hover.dart';
 import 'library_context_menu.dart';
 import 'library_resource_link_menu.dart';
 import 'series_cover.dart';
+import 'publication_status.dart';
 import 'volume_display_name.dart';
 
 /// A reading-focused landing page; collection membership is owned by the caller.
@@ -27,6 +31,10 @@ class LibraryHome extends StatelessWidget {
     required this.onShowReading,
     required this.onShowRecentAdded,
     required this.onImport,
+    this.searchController,
+    this.onSearch,
+    this.onExitSearch,
+    this.searchResults,
     this.opening = false,
   });
 
@@ -37,16 +45,80 @@ class LibraryHome extends StatelessWidget {
   final ValueChanged<SeriesSummary> onShowSeries, onToggleWantToRead;
   final VoidCallback onShowLibrary, onShowWantToRead, onShowReading;
   final VoidCallback onShowRecentAdded, onImport;
+  final GlobalSearchController? searchController;
+  final VoidCallback? onSearch, onExitSearch;
+  final Widget? searchResults;
   final bool opening;
 
   @override
   Widget build(BuildContext context) {
+    final search = searchController;
+    return CallbackShortcuts(
+      bindings: {
+        if (search != null)
+          const SingleActivator(LogicalKeyboardKey.escape):
+              onExitSearch ?? search.clear,
+      },
+      child: ColoredBox(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        child: FocusTraversalGroup(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(32, 24, 32, 16),
+                child: _header(context),
+              ),
+              Expanded(child: searchResults ?? _shelves(context)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _header(BuildContext context) {
+    final title = Text(
+      '主页',
+      style: _text(CNPalette.of(context).textPrimary, 32, FontWeight.w700),
+    );
+    final search = searchController;
+    if (search == null) return title;
+    final field = GlobalSearchField(
+      controller: search,
+      onTap: onSearch,
+      onClear: onExitSearch,
+      onChanged: (text) {
+        if (text.trim().isNotEmpty) onSearch?.call();
+      },
+      onSubmitted: (_) => onSearch?.call(),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) => constraints.maxWidth < 440
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 12,
+              children: [title, field],
+            )
+          : Row(
+              children: [
+                Expanded(child: title),
+                SizedBox(
+                  width: math.min(360, constraints.maxWidth * .62),
+                  child: field,
+                ),
+              ],
+            ),
+    );
+  }
+
+  Widget _shelves(BuildContext context) {
     final available = series
         .where((item) => item.documents.isNotEmpty)
         .toList();
     final reading = <({SeriesSummary series, LibraryEntry entry})>[];
     for (final summary in available) {
-      final entry = _unfinishedEntry(summary);
+      final entry = _resumeEntry(summary);
       if (entry != null) reading.add((series: summary, entry: entry));
     }
     reading.sort((a, b) {
@@ -81,88 +153,76 @@ class LibraryHome extends StatelessWidget {
       covers: covers,
       wanted: wantToRead.contains(summary.series.id),
       opening: opening,
-      onRead: () => onRead(
-        readingEntry ?? _unfinishedEntry(summary) ?? _coverEntry(summary),
-      ),
+      onRead: () =>
+          onRead(readingEntry ?? _resumeEntry(summary) ?? _coverEntry(summary)),
       onShowSeries: () => onShowSeries(summary),
       onToggleWantToRead: () => onToggleWantToRead(summary),
     );
 
-    return ColoredBox(
-      color: Theme.of(context).scaffoldBackgroundColor,
-      child: FocusTraversalGroup(
-        child: SingleChildScrollView(
-          key: const ValueKey('library-home-scroll'),
-          padding: const EdgeInsets.fromLTRB(32, 28, 32, 40),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '主页',
-                style: _text(palette.textPrimary, 32, FontWeight.w700),
-              ),
-              const SizedBox(height: 32),
-              if (available.isEmpty)
-                _EmptyHome(onImport: onImport)
-              else ...[
-                _HomeSection(
-                  id: 'reading',
-                  title: '继续阅读',
-                  onShowAll: reading.isEmpty ? null : onShowReading,
-                  large: true,
-                  empty: _SectionHint(
-                    message: '从书库打开一本漫画，下次就能从这里继续。',
-                    action: TextButton(
-                      key: const ValueKey('home-open-library'),
-                      onPressed: onShowLibrary,
-                      style: TextButton.styleFrom(
-                        textStyle: _text(palette.accent, 13, FontWeight.w500),
-                      ),
-                      child: const Text('浏览书库'),
-                    ),
+    return SingleChildScrollView(
+      key: const ValueKey('library-home-scroll'),
+      padding: const EdgeInsets.fromLTRB(32, 12, 32, 40),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (available.isEmpty)
+            _EmptyHome(onImport: onImport)
+          else ...[
+            _HomeSection(
+              id: 'reading',
+              title: '继续阅读',
+              onShowAll: reading.isEmpty ? null : onShowReading,
+              large: true,
+              empty: _SectionHint(
+                message: '从书库打开一本漫画，下次就能从这里继续。',
+                action: TextButton(
+                  key: const ValueKey('home-open-library'),
+                  onPressed: onShowLibrary,
+                  style: TextButton.styleFrom(
+                    textStyle: _text(palette.accent, 13, FontWeight.w500),
                   ),
-                  children: [
-                    for (final item in reading.take(8))
-                      poster(item.series, 'reading', readingEntry: item.entry),
-                  ],
+                  child: const Text('浏览书库'),
                 ),
-                const SizedBox(height: 34),
-                _HomeSection(
-                  id: 'want-to-read',
-                  title: '欲读清单',
-                  onShowAll: wanted.isEmpty ? null : onShowWantToRead,
-                  empty: const _SectionHint(message: '右键单击或长按作品，选择“加入欲读清单”。'),
-                  children: [
-                    for (final summary in wanted.take(8))
-                      poster(summary, 'want-to-read'),
-                  ],
-                ),
-                const SizedBox(height: 34),
-                _HomeSection(
-                  id: 'recent-added',
-                  title: '最近加入',
-                  onShowAll: onShowRecentAdded,
-                  children: [
-                    for (final summary in recent.take(8))
-                      poster(summary, 'recent-added'),
-                  ],
-                ),
+              ),
+              children: [
+                for (final item in reading.take(8))
+                  poster(item.series, 'reading', readingEntry: item.entry),
               ],
-            ],
-          ),
-        ),
+            ),
+            const SizedBox(height: 34),
+            _HomeSection(
+              id: 'want-to-read',
+              title: '欲读清单',
+              onShowAll: wanted.isEmpty ? null : onShowWantToRead,
+              empty: const _SectionHint(message: '右键单击或长按作品，选择“加入欲读清单”。'),
+              children: [
+                for (final summary in wanted.take(8))
+                  poster(summary, 'want-to-read'),
+              ],
+            ),
+            const SizedBox(height: 34),
+            _HomeSection(
+              id: 'recent-added',
+              title: '最近加入',
+              onShowAll: onShowRecentAdded,
+              children: [
+                for (final summary in recent.take(8))
+                  poster(summary, 'recent-added'),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }
 }
 
-LibraryEntry? _unfinishedEntry(SeriesSummary summary) {
+LibraryEntry? _resumeEntry(SeriesSummary summary) {
   LibraryEntry? selected;
-  // A preferred publication or lastRead may point at a completed edition.
-  // Resume the actual most recently read unfinished document instead.
+  // The most recent edition may still be on the last page.
   for (final entry in summary.documents) {
     final progress = entry.progress;
-    if (progress == null || !entry.isReading) continue;
+    if (progress == null || !entry.hasResumePosition) continue;
     if (selected == null ||
         progress.updatedAt.isAfter(selected.progress!.updatedAt)) {
       selected = entry;
@@ -359,23 +419,23 @@ class _HomePoster extends StatelessWidget {
   final bool wanted, opening;
   final VoidCallback onRead, onShowSeries, onToggleWantToRead;
 
-  List<PopupMenuEntry<_HomeAction>> _menuItems(BuildContext context) => [
-    PopupMenuItem(
+  List<PopupMenuEntry<_HomeAction>> _menuItems() => [
+    libraryContextMenuItem(
       value: _HomeAction.read,
       enabled: !opening,
-      height: 32,
-      child: Text(readingEntry != null ? '继续阅读' : '打开阅读'),
+      icon: CupertinoIcons.book,
+      label: readingEntry != null ? '继续阅读' : '打开阅读',
     ),
-    const PopupMenuItem(
+    libraryContextMenuItem(
       value: _HomeAction.details,
-      height: 32,
-      child: Text('查看作品详情'),
+      icon: CupertinoIcons.info_circle,
+      label: '查看作品详情',
     ),
     const PopupMenuDivider(),
-    PopupMenuItem(
+    libraryContextMenuItem(
       value: _HomeAction.wantToRead,
-      height: 32,
-      child: Text(wanted ? '移出欲读清单' : '加入欲读清单'),
+      icon: CupertinoIcons.bookmark,
+      label: wanted ? '移出欲读清单' : '加入欲读清单',
     ),
     const PopupMenuDivider(),
     ...resourceLinkMenuItems(
@@ -404,12 +464,14 @@ class _HomePoster extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LibraryCardHover(builder: _buildCard);
+
+  Widget _buildCard(BuildContext context, bool showDetails) {
     final palette = CNPalette.of(context);
     final entry = readingEntry ?? _coverEntry(summary);
     final reading = readingEntry != null;
     final primary = reading ? (opening ? null : onRead) : onShowSeries;
-    final volume = volumeDisplayName(entry);
+    final volume = volumeDisplayName(entry, includeVolumeTitle: true);
     final progress = entry.progress;
     final position = !reading
         ? ''
@@ -418,11 +480,7 @@ class _HomePoster extends StatelessWidget {
         : '第 ${progress!.pageIndex + 1} 页';
 
     Future<void> showMenuAt(Offset point) async {
-      final action = await showLibraryContextMenu(
-        context,
-        point,
-        _menuItems(context),
-      );
+      final action = await showLibraryContextMenu(context, point, _menuItems());
       if (context.mounted && action != null) _selectAction(context, action);
     }
 
@@ -442,11 +500,18 @@ class _HomePoster extends StatelessWidget {
               aspectRatio: CNLayout.posterAspectRatio,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(3),
-                child: ComicCover(
-                  document: entry.document,
-                  title: summary.series.title,
-                  cache: covers,
-                  seriesCover: reading ? null : summary.series.coverUri,
+                child: publicationStatusCover(
+                  ComicCover(
+                    document: entry.document,
+                    title: summary.series.title,
+                    cache: covers,
+                    applyFolderCover:
+                        reading || summary.series.coverUri == null,
+                    seriesCover: reading
+                        ? entry.publication.coverUri
+                        : seriesArtworkUri(summary),
+                  ),
+                  summary.series.publicationStatus,
                 ),
               ),
             ),
@@ -470,12 +535,31 @@ class _HomePoster extends StatelessWidget {
                 value: entry.progressFraction,
                 semanticLabel: '${summary.series.title}阅读进度',
               ),
-              const SizedBox(height: 6),
-              Text(
-                position,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: _text(palette.textSecondary, 11),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      position,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _text(palette.textSecondary, 11),
+                    ),
+                  ),
+                  SizedBox.square(
+                    dimension: 30,
+                    child: showDetails
+                        ? IconButton(
+                            tooltip: '查看作品详情',
+                            style: CNCompactWindowToolbar.buttonStyle(context),
+                            onPressed: onShowSeries,
+                            icon: const Icon(
+                              CupertinoIcons.info_circle,
+                              size: 16,
+                            ),
+                          )
+                        : null,
+                  ),
+                ],
               ),
             ],
           ],

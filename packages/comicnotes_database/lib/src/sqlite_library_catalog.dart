@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -32,7 +33,8 @@ class SqliteLibraryCatalog
         LibraryCatalog,
         LibrarySummaryQueries,
         LibraryDocumentAliases,
-        DocumentChapterCacheStore {
+        DocumentChapterCacheStore,
+        LibraryRemarksStore {
   SqliteLibraryCatalog(Database database) : _database = database {
     migrateComicNotesDatabase(_database);
     _database.execute('PRAGMA foreign_keys = ON');
@@ -40,6 +42,7 @@ class SqliteLibraryCatalog
 
   final Database _database;
   late final organization = SqliteLibraryOrganization(_database);
+  late final remarkOrganization = SqliteLibraryOrganization.remarks(_database);
   final _organizationChanges = StreamController<void>.broadcast(sync: true);
   Stream<void> get organizationChanges => _organizationChanges.stream;
   final _chapterDirectoryChanges = StreamController<void>.broadcast(sync: true);
@@ -86,11 +89,74 @@ class SqliteLibraryCatalog
       _pendingOrganizationChange = true;
       return;
     }
-    _organizationChanges.add(null);
-    onLocalLibraryChanged?.call();
+    _notifyAfterCommit(() => _organizationChanges.add(null));
+    _notifyAfterCommit(() => onLocalLibraryChanged?.call());
   }
 
-  void organizationDidMerge() => _organizationChanges.add(null);
+  void organizationDidMerge() =>
+      _notifyAfterCommit(() => _organizationChanges.add(null));
+
+  static void _notifyAfterCommit(void Function() notify) {
+    try {
+      notify();
+    } catch (error, stack) {
+      // Persistence already succeeded. Keep each observer independent so a
+      // failed follow-up cannot trigger file cleanup or skip later observers.
+      developer.log(
+        'Library observer failed after a committed change',
+        name: 'comicnotes_database',
+        error: error,
+        stackTrace: stack,
+      );
+    }
+  }
+
+  @override
+  String remarkFor(LibraryRemarkTarget target) {
+    final (table, identity) = _remarkTable(target);
+    return _database.select('SELECT body FROM $table WHERE $identity=?', [
+              target.id,
+            ]).firstOrNull?['body']
+            as String? ??
+        '';
+  }
+
+  @override
+  void saveRemark(
+    LibraryRemarkTarget target,
+    String text, {
+    String? expectedText,
+  }) {
+    final value = normalizeLibraryRemark(text);
+    final (table, identity) = _remarkTable(target);
+    final parent = target.kind == LibraryRemarkKind.series
+        ? 'series'
+        : 'publications';
+    commitOrganizationChanges(() {
+      if (_database.select('SELECT id FROM $parent WHERE id=?', [
+        target.id,
+      ]).isEmpty) {
+        throw StateError('此作品已不在书库中。');
+      }
+      if (expectedText != null && expectedText != remarkFor(target)) {
+        throw StateError('备注已在其他位置更新，请重新打开后编辑。');
+      }
+      _database.execute(
+        'INSERT INTO $table($identity,body) VALUES (?,?) '
+        'ON CONFLICT($identity) DO UPDATE SET body=excluded.body',
+        [target.id, value],
+      );
+    });
+  }
+
+  static (String, String) _remarkTable(LibraryRemarkTarget target) =>
+      switch (target.kind) {
+        LibraryRemarkKind.series => ('series_remarks', 'series_id'),
+        LibraryRemarkKind.publication => (
+          'publication_remarks',
+          'publication_id',
+        ),
+      };
 
   Map<String, String> organizationDocumentAliases() => {
     for (final row in _database.select(
@@ -128,13 +194,8 @@ class SqliteLibraryCatalog
   /// Reports newly imported local series after the outer transaction commits.
   void Function(Series)? onNewSeriesImported;
 
-  void _reportNewSeries(Series series) {
-    try {
-      onNewSeriesImported?.call(series);
-    } catch (_) {
-      // Optional follow-up work cannot fail an already committed import.
-    }
-  }
+  void _reportNewSeries(Series series) =>
+      _notifyAfterCommit(() => onNewSeriesImported?.call(series));
 
   @override
   List<LibraryEntry> get entries => _readEntries();
@@ -292,6 +353,9 @@ class SqliteLibraryCatalog
           author: row['author'] as String?,
           coverUri: forSync ? null : _uriOrNull(row['cover_uri'] as String?),
           description: row['description'] as String?,
+          publicationStatus: PublicationStatus.fromName(
+            row['publication_status'],
+          ),
           createdAt: DateTime.parse(row['created_at'] as String),
           updatedAt: DateTime.parse(row['updated_at'] as String),
         ),
@@ -906,6 +970,7 @@ class SqliteLibraryCatalog
     author: row['author'] as String?,
     coverUri: _uriOrNull(row['cover_uri'] as String?),
     description: row['description'] as String?,
+    publicationStatus: PublicationStatus.fromName(row['publication_status']),
     createdAt: DateTime.parse(row['created_at'] as String),
     updatedAt: DateTime.parse(row['updated_at'] as String),
   );
@@ -966,6 +1031,7 @@ class SqliteLibraryCatalog
         'author': series.author,
         'description': series.description,
         'cover_uri': series.coverUri?.toString(),
+        'publication_status': series.publicationStatus.name,
       };
       final changed = values.keys.where(
         (field) => lockFields.contains(field) || prior[field] != values[field],
@@ -977,13 +1043,36 @@ class SqliteLibraryCatalog
         );
       }
       _database.execute(
-        'UPDATE series SET title=?, sort_title=?, original_title=?, author=?, description=?, cover_uri=?, updated_at=? WHERE id=?',
+        'UPDATE series SET title=?, sort_title=?, original_title=?, author=?, description=?, cover_uri=?, publication_status=?, updated_at=? WHERE id=?',
         [
           ...values.values,
           series.updatedAt.toUtc().toIso8601String(),
           series.id.value,
         ],
       );
+    });
+  }
+
+  @override
+  void savePublicationCover(PublicationId id, Uri? coverUri) {
+    commitOrganizationChanges(() {
+      _database.execute('UPDATE publications SET cover_uri=? WHERE id=?', [
+        coverUri?.toString(),
+        id.value,
+      ]);
+    });
+  }
+
+  @override
+  void savePublicationTitle(PublicationId id, String title) {
+    final value = title.trim();
+    if (value.isEmpty) throw ArgumentError('请输入卷名');
+    commitOrganizationChanges(() {
+      _database.execute('UPDATE publications SET title=? WHERE id=?', [
+        value,
+        id.value,
+      ]);
+      if (_database.updatedRows == 0) throw StateError('此卷已不在书库中');
     });
   }
 
@@ -999,7 +1088,7 @@ class SqliteLibraryCatalog
         throw StateError('Publication missing');
       }
       _database.execute(
-        'INSERT OR IGNORE INTO series (id,title,sort_title,original_title,author,description,cover_uri,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
+        'INSERT OR IGNORE INTO series (id,title,sort_title,original_title,author,description,cover_uri,publication_status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
         [
           target.id.value,
           target.title.trim(),
@@ -1008,6 +1097,7 @@ class SqliteLibraryCatalog
           target.author,
           target.description,
           target.coverUri?.toString(),
+          target.publicationStatus.name,
           target.createdAt.toUtc().toIso8601String(),
           target.updatedAt.toUtc().toIso8601String(),
         ],
@@ -1713,6 +1803,18 @@ class SqliteLibraryCatalog
     [provider],
   ).isNotEmpty;
 
+  Set<DocumentId> documentsWithRemoteReferences(Iterable<DocumentId> ids) {
+    if (ids.isEmpty) return const {};
+    return {
+      for (final row in _database.select(
+        '''SELECT DISTINCT document_id FROM library_remote_replicas
+          WHERE document_id IN (SELECT value FROM json_each(?))''',
+        [jsonEncode(ids.map((id) => id.value).toList())],
+      ))
+        DocumentId(row['document_id'] as String),
+    };
+  }
+
   /// Export current verified registrations and references received before
   /// this device authorizes the account.
   List<LibraryRemoteReference> exportRemoteReferences({
@@ -2272,8 +2374,8 @@ class SqliteLibraryCatalog
         : _mirrorId('series', [series.id.value, created]);
     _database.execute(
       '''INSERT OR IGNORE INTO series
-      (id, title, sort_title, original_title, author, description, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
+      (id, title, sort_title, original_title, author, description, publication_status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
       [
         seriesId,
         series.title,
@@ -2281,6 +2383,7 @@ class SqliteLibraryCatalog
         series.originalTitle,
         series.author,
         series.description,
+        series.publicationStatus.name,
         created,
         series.updatedAt.toUtc().toIso8601String(),
       ],
@@ -2340,14 +2443,16 @@ class SqliteLibraryCatalog
   /// Preserve legacy same-ID collisions using the established mirror
   /// namespaces and the series' immutable creation evidence.
   OrganizationSnapshot remapOrganizationIdentities(
-    OrganizationSnapshot snapshot,
-  ) {
+    OrganizationSnapshot snapshot, {
+    OrganizationSnapshot? identityEvidence,
+  }) {
+    final identities = identityEvidence ?? snapshot;
     final localSeries = {
       for (final row in _database.select('SELECT id,created_at FROM series'))
         row['id'] as String: row['created_at'] as String,
     };
     final seriesAliases = <String, String>{};
-    for (final entry in snapshot.seriesCreationTimes.entries) {
+    for (final entry in identities.seriesCreationTimes.entries) {
       final id = entry.key;
       final created = entry.value;
       final existing = localSeries[id];
@@ -2370,7 +2475,7 @@ class SqliteLibraryCatalog
         row['id'] as String: row['series_id'] as String,
     };
     final publications = <String, String>{};
-    for (final entry in snapshot.publicationSeries.entries) {
+    for (final entry in identities.publicationSeries.entries) {
       final id = entry.key;
       final series = seriesAliases[entry.value];
       if (series == null || localPublications[id] == series) continue;
@@ -2519,10 +2624,11 @@ class SqliteLibraryCatalog
     if (!existingSeries)
       _database.execute(
         '''INSERT INTO series
-        (id, title, original_title, author, cover_uri, description, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        (id, title, original_title, author, cover_uri, description, publication_status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET title=excluded.title, author=excluded.author,
-          cover_uri=excluded.cover_uri, description=excluded.description, updated_at=excluded.updated_at''',
+          cover_uri=excluded.cover_uri, description=excluded.description,
+          publication_status=excluded.publication_status, updated_at=excluded.updated_at''',
         [
           entry.series.id.value,
           entry.series.title,
@@ -2530,6 +2636,7 @@ class SqliteLibraryCatalog
           entry.series.author,
           entry.series.coverUri?.toString(),
           entry.series.description,
+          entry.series.publicationStatus.name,
           entry.series.createdAt.toUtc().toIso8601String(),
           entry.series.updatedAt.toUtc().toIso8601String(),
         ],
@@ -2539,7 +2646,7 @@ class SqliteLibraryCatalog
         (id, series_id, type, title, sort_order, number, release_date, cover_uri)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET series_id=excluded.series_id, type=excluded.type,
-          title=excluded.title, sort_order=excluded.sort_order, number=excluded.number,
+          sort_order=excluded.sort_order, number=excluded.number,
           release_date=excluded.release_date, cover_uri=excluded.cover_uri''',
       [
         id,

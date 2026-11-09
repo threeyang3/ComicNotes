@@ -9,6 +9,7 @@ import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import '../features/accounts/account_model.dart';
 import '../features/accounts/cloud_accounts.dart';
 import '../platform/personal_baidu_configuration.dart';
+import '../platform/openlist_web_authorization.dart';
 
 /// Returns null without touching environment in Profile/Release.
 DevelopmentDirectTokenExchange? developmentExchange({
@@ -54,6 +55,39 @@ class _UnavailableExchange implements BaiduTokenExchange {
   ) async => _fail();
 }
 
+class _BaiduSessionStorageSource extends SessionStorageSource
+    implements DownloadStorageSource {
+  _BaiduSessionStorageSource(this._source, SourceSession session)
+    : super(_source, session);
+
+  final BaiduNetdiskStorageSource _source;
+
+  @override
+  Stream<List<int>> openDownload(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) async* {
+    session.check();
+    final operation = CancellationController();
+    final stopSession = session.cancellation.onCancel(operation.cancel);
+    final stopCaller = cancellation?.onCancel(operation.cancel);
+    try {
+      operation.token.throwIfCancelled();
+      await for (final chunk in _source.openDownload(
+        locator,
+        cancellation: operation.token,
+      )) {
+        operation.token.throwIfCancelled();
+        yield chunk;
+      }
+      operation.token.throwIfCancelled();
+    } finally {
+      stopSession();
+      stopCaller?.call();
+    }
+  }
+}
+
 class AccountController extends AccountModel {
   AccountController({
     required SourceAccountStore records,
@@ -65,11 +99,14 @@ class AccountController extends AccountModel {
     Future<void> Function(Uri)? browser,
     bool? debug,
     Future<Uint8List> Function(Uri)? qrLoader,
+    OpenListWebAuthorization? webAuthorization,
+    bool allowDevelopmentAuthorization = true,
   }) : _personal = personalConfiguration != null,
        _configurationProblem = configurationProblem,
        _debug = debug ?? kDebugMode,
        _browser = browser ?? _openBrowser,
-       _qrLoader = qrLoader {
+       _qrLoader = qrLoader,
+       _webAuthorization = webAuthorization {
     final authTransport = HttpBaiduHttpTransport();
     _authTransport = authTransport;
     _exchange =
@@ -83,63 +120,89 @@ class AccountController extends AccountModel {
                 transport: authTransport,
               )) ??
         developmentExchange(
-          debug: _debug,
+          debug: _debug && allowDevelopmentAuthorization,
           environment: () => Platform.environment,
           transport: authTransport,
         );
     if (_exchange != null) _authorization = BaiduAuthorization(_exchange!);
+    _openListExchange = BaiduOpenListTokenExchange(
+      transport: authTransport,
+      configured: webAuthorization?.available == true,
+    );
     accounts = SourceAccounts(
       records: records,
       credentials: credentials,
       registry: registry,
       providerAvailable: (provider) =>
-          provider != CloudSourceKind.quark.id || quarkExperimentEnabled,
+          provider != CloudSourceKind.quark.id || quarkEnabled,
       factory: (record, bundle, session, save, repair) {
         if (record.provider != 'baidu') {
-          return CloudAccounts.runtime(record, bundle, session, save, () async {
-            await repair();
-            if (session.active) registry.unregister(record.id);
-            cloud.runtimeChanged();
-          });
+          return CloudAccounts.runtime(
+            record,
+            bundle,
+            session,
+            save,
+            repair,
+            onRepairRequired: () {
+              if (session.active) registry.unregister(record.id);
+              cloud.runtimeChanged();
+            },
+          );
         }
-        final configured = _exchange;
+        final configured = _refreshProfile(record.authProfileId);
         final transport = HttpBaiduHttpTransport();
         final provider = RefreshingBaiduCredentialProvider(
           initial: bundle,
-          exchange: configured?.profileId == record.authProfileId
-              ? configured!
-              : _UnavailableExchange(record.authProfileId),
+          exchange: configured ?? _UnavailableExchange(record.authProfileId),
           session: session,
           save: save,
           markRepair: repair,
         );
-        _providers[record.id] = provider;
         final source = BaiduNetdiskStorageSource(
           id: record.id,
           displayName: record.displayName,
           credentials: provider,
           transport: transport,
+          allowUpload:
+              record.authProfileId != BaiduOpenListTokenExchange.authProfileId,
         );
-        return AccountRuntime(SessionStorageSource(source, session), () {
-          source.dispose();
-          provider.dispose();
-          transport.dispose();
-          _providers.remove(record.id);
-        });
+        return AccountRuntime(
+          _BaiduSessionStorageSource(source, session),
+          () {
+            source.dispose();
+            provider.dispose();
+            transport.dispose();
+            if (identical(_providers[record.id], provider)) {
+              _providers.remove(record.id);
+            }
+          },
+          onRegister: () => _providers[record.id] = provider,
+        );
       },
     );
-    cloud = CloudAccounts(accounts);
+    cloud = CloudAccounts(accounts, webAuthorization: webAuthorization);
   }
   late final SourceAccounts accounts;
   late final CloudAccounts cloud;
   late final HttpBaiduHttpTransport _authTransport;
   late BaiduTokenExchange? _exchange;
+  final OpenListWebAuthorization? _webAuthorization;
+  late final BaiduOpenListTokenExchange _openListExchange;
+  CancellationController? _webOperation;
+  BaiduTokenRefresh? _refreshProfile(String profileId) =>
+      profileId == _openListExchange.profileId
+      ? _openListExchange
+      : _exchange?.profileId == profileId
+      ? _exchange
+      : null;
   BaiduAuthorization? _authorization;
   final bool _debug;
   bool _personal;
   AccountProblem? _configurationProblem;
   final Future<void> Function(Uri) _browser;
   final Map<SourceId, RefreshingBaiduCredentialProvider> _providers = {};
+  AccountProblem? connectionProblemFor(SourceId id) =>
+      _providers[id]?.problem ?? accounts.problems[id];
   final _profiles = <SourceId, ProviderIdentity>{};
   bool _refreshingProfiles = false;
   bool _alive = true;
@@ -209,7 +272,9 @@ class AccountController extends AccountModel {
                 accounts.problems[row.id] == AccountProblem.locked ||
                 accounts.problems[row.id] == AccountProblem.denied,
           )
-      ? '允许读取本机登录信息'
+      ? defaultTargetPlatform == TargetPlatform.iOS
+            ? '解锁后重试'
+            : '允许读取本机登录信息'
       : '重试连接 / 保存';
   String get _restoredStatus => needsRecovery
       ? '登录信息需要处理，请查看下方提示'
@@ -217,12 +282,38 @@ class AccountController extends AccountModel {
       ? '已连接 · 登录状态会自动恢复与续期'
       : '未连接百度账号';
   @override
-  bool get canAuthorize =>
+  bool get canUsePersonalAuthorization =>
       (_debug || _personal) && (_exchange?.configured ?? false);
+  @override
+  bool get canQuickAuthorize => _webAuthorization?.available == true;
+  @override
+  bool get canAuthorize => canQuickAuthorize || canUsePersonalAuthorization;
+  @override
+  bool canReconnect(String sourceId) {
+    final row = _baiduRecords
+        .where((row) => row.id.value == sourceId)
+        .firstOrNull;
+    if (row == null) return false;
+    if (row.authProfileId == _openListExchange.profileId) {
+      return canQuickAuthorize;
+    }
+    return canUsePersonalAuthorization &&
+        row.authProfileId == _exchange?.profileId;
+  }
+
+  @override
+  bool canUpgradeAuthorization(String sourceId) =>
+      canQuickAuthorize &&
+      _baiduRecords.any(
+        (row) =>
+            row.id.value == sourceId &&
+            row.authProfileId != _openListExchange.profileId,
+      );
   @override
   bool get busy => _busy;
   @override
-  bool get authorizing => _authorization?.running ?? false;
+  bool get authorizing =>
+      _webOperation != null || (_authorization?.running ?? false);
   @override
   String get mode => _personal
       ? '已配置本机百度登录'
@@ -249,7 +340,7 @@ class AccountController extends AccountModel {
         row.displayName.trim().isEmpty
             ? '百度账号 ${row.accountId}'
             : row.displayName,
-        _problem(_providers[row.id]?.problem ?? accounts.problems[row.id]) ??
+        _problem(connectionProblemFor(row.id)) ??
             switch (row.lifecycle) {
               SourceLifecycle.pending => '连接保存待完成',
               SourceLifecycle.configured => '已连接',
@@ -263,18 +354,20 @@ class AccountController extends AccountModel {
   ];
   @override
   Future<void> refreshProfiles() async {
-    if (_refreshingProfiles || _busy || _exchange == null) return;
+    if (_refreshingProfiles || _busy) return;
     _refreshingProfiles = true;
     try {
       for (final record in _baiduRecords) {
         final provider = _providers[record.id];
-        if (!record.enabled || provider == null) continue;
+        final identity = record.authProfileId == _openListExchange.profileId
+            ? _openListExchange.identityFor
+            : record.authProfileId == _exchange?.profileId
+            ? _exchange?.identity
+            : null;
+        if (!record.enabled || provider == null || identity == null) continue;
         try {
           final token = await provider.accessToken();
-          final profile = await _exchange!.identity(
-            token,
-            CancellationController().token,
-          );
+          final profile = await identity(token, CancellationController().token);
           if (!_alive) return;
           final current = accounts.records
               .all()
@@ -332,8 +425,78 @@ class AccountController extends AccountModel {
   }
 
   @override
-  Future<void> connect({String? sourceId}) async {
-    if (_busy || !canAuthorize) return;
+  Future<void> connect({String? sourceId}) {
+    if (sourceId == null) {
+      return canQuickAuthorize ? _connectWeb() : _connectPersonal();
+    }
+    if (!canReconnect(sourceId)) return Future.value();
+    final record = _baiduRecords.firstWhere((row) => row.id.value == sourceId);
+    return record.authProfileId == _openListExchange.profileId
+        ? _connectWeb(sourceId: sourceId)
+        : _connectPersonal(sourceId: sourceId);
+  }
+
+  @override
+  Future<void> connectPersonal() => _connectPersonal();
+
+  @override
+  Future<void> upgradeAuthorization(String sourceId) =>
+      canUpgradeAuthorization(sourceId)
+      ? _connectWeb(sourceId: sourceId, replaceProfile: true)
+      : Future.value();
+
+  Future<void> _connectWeb({
+    String? sourceId,
+    bool replaceProfile = false,
+  }) async {
+    if (_busy || !canQuickAuthorize) return;
+    final operation = _webOperation = CancellationController();
+    _busy = true;
+    _status = '正在等待百度网页授权';
+    _notify();
+    try {
+      final result = await _webAuthorization!.authorize(
+        OpenListProvider.baidu,
+        operation.token,
+      );
+      final identity = await _openListExchange.verify(
+        result.accessToken,
+        operation.token,
+      );
+      final row = await accounts.connect(
+        provider: 'baidu',
+        name: identity.name,
+        bundle: CredentialBundle(
+          accessToken: result.accessToken,
+          refreshToken: result.refreshToken,
+          receivedAt: result.receivedAt,
+          expiresAt: result.expiresAt,
+          scope: '',
+          accountId: identity.id,
+          authProfileId: _openListExchange.profileId,
+          revision: 1,
+        ),
+        operation: operation.token,
+        reconnect: sourceId == null ? null : SourceId(sourceId),
+        replaceVerifiedBaiduProfile: replaceProfile,
+      );
+      _profiles[row.id] = identity;
+      _status = '已连接，可以浏览百度网盘';
+    } on AccountException catch (error) {
+      _status = _problem(error.problem)!;
+    } on SourceException catch (error) {
+      _status = _problem(accountNetworkError(error).problem)!;
+    } catch (_) {
+      _status = '授权未完成，请稍后重试';
+    } finally {
+      _webOperation = null;
+      _busy = false;
+      _notify();
+    }
+  }
+
+  Future<void> _connectPersonal({String? sourceId}) async {
+    if (_busy || !canUsePersonalAuthorization) return;
     _busy = true;
     _status = '正在请求授权';
     _notify();
@@ -382,6 +545,7 @@ class AccountController extends AccountModel {
   @override
   void cancel() {
     if (!_busy) return;
+    _webOperation?.cancel();
     _authorization?.cancel();
     unawaited(_closeBrowser());
     _display = null;
@@ -410,7 +574,8 @@ class AccountController extends AccountModel {
     _busy = true;
     _notify();
     try {
-      if (_configurationProblem != null) {
+      final reloadPersonalConfiguration = _configurationProblem != null;
+      if (reloadPersonalConfiguration) {
         _busy = true;
         _status = '请在 macOS 提示中允许漫笺读取登录配置';
         _notify();
@@ -440,7 +605,8 @@ class AccountController extends AccountModel {
                 }.contains(accounts.problems[record.id]),
           )
           .toList();
-      if (deniedRecords.isNotEmpty) {
+      if (deniedRecords.isNotEmpty &&
+          defaultTargetPlatform != TargetPlatform.iOS) {
         _busy = true;
         _status = '请在 macOS 提示中允许读取已保存的百度账号';
         _notify();
@@ -454,7 +620,13 @@ class AccountController extends AccountModel {
           if (p.problem != null) await p.accessToken();
         }
       } else {
-        await accounts.restore();
+        for (final record in _baiduRecords) {
+          if (!accounts.registry.contains(record.id) ||
+              (reloadPersonalConfiguration &&
+                  record.authProfileId == _exchange?.profileId)) {
+            await accounts.restore(sourceId: record.id);
+          }
+        }
       }
       _status = _restoredStatus;
     } on AccountException catch (e) {

@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 
@@ -10,11 +12,12 @@ import 'baidu_locator.dart';
 import 'baidu_random_access_data_source.dart';
 
 final class BaiduNetdiskStorageSource
-    implements StorageSource, SiblingStorageSource {
+    implements StorageSource, SiblingStorageSource, DownloadStorageSource {
   BaiduNetdiskStorageSource({
     required BaiduCredentialProvider credentials,
     this.id = const SourceId('baidu-netdisk'),
     this.displayName = 'Baidu Netdisk',
+    this.allowUpload = true,
     BaiduHttpTransport? transport,
     BaiduApiClient? api,
     BaiduDownloadLinkProvider? downloadLinks,
@@ -33,6 +36,7 @@ final class BaiduNetdiskStorageSource
 
   @override
   final String displayName;
+  final bool allowUpload;
 
   late final bool _ownsTransport;
   late final BaiduHttpTransport _transport;
@@ -52,16 +56,29 @@ final class BaiduNetdiskStorageSource
     required String remotePath,
     CancellationToken? cancellation,
     void Function(int sent, int total)? onProgress,
-  }) => _uploader.uploadFile(
-    localPath: localPath,
-    remotePath: remotePath,
-    cancellation: cancellation,
-    onProgress: onProgress,
-  );
+  }) {
+    if (!allowUpload) {
+      throw const SourceException(
+        kind: SourceErrorKind.forbidden,
+        message: 'This Baidu connection permits reading only in Manjian',
+        retryable: false,
+      );
+    }
+    return _uploader.uploadFile(
+      localPath: localPath,
+      remotePath: remotePath,
+      cancellation: cancellation,
+      onProgress: onProgress,
+    );
+  }
 
   @override
-  SourceCapabilities get capabilities =>
-      const SourceCapabilities(browse: true, stat: true, randomAccess: true);
+  SourceCapabilities get capabilities => SourceCapabilities(
+    browse: true,
+    stat: true,
+    randomAccess: true,
+    download: _transport is BaiduDownloadHttpTransport,
+  );
 
   @override
   Future<List<SourceEntry>> list(
@@ -174,5 +191,82 @@ final class BaiduNetdiskStorageSource
       downloadLinks: _downloadLinks,
       transport: _transport,
     );
+  }
+
+  @override
+  Stream<List<int>> openDownload(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) async* {
+    cancellation?.throwIfCancelled();
+    final transport = _transport;
+    if (transport is! BaiduDownloadHttpTransport) {
+      // An injected transport may only support the original Range interface.
+      final input = await openRandomAccess(locator, cancellation: cancellation);
+      try {
+        final size = await input.length();
+        for (var offset = 0; offset < size;) {
+          final bytes = await input.readCancellable(
+            offset,
+            min(1024 * 1024, size - offset),
+            cancellation: cancellation,
+          );
+          offset += bytes.length;
+          yield bytes;
+        }
+      } finally {
+        await input.close();
+      }
+      return;
+    }
+
+    final fsid = BaiduLocator.fsid(locator);
+    await _downloadLinks.invalidate(fsid);
+    final original = await _downloadLinks.link(
+      fsid,
+      cancellation: cancellation,
+    );
+    var link = original;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      cancellation?.throwIfCancelled();
+      if (link.fsid != fsid ||
+          link.size != original.size ||
+          link.revision != original.revision) {
+        throw const SourceException(
+          kind: SourceErrorKind.integrity,
+          message: 'Remote file changed before downloading',
+          retryable: false,
+        );
+      }
+      final token = await _api.credentials.accessToken(
+        cancellation: cancellation,
+      );
+      var started = false;
+      try {
+        final body = (transport as BaiduDownloadHttpTransport).streamDownload(
+          link.authorizedWith(token),
+          expectedLength: link.size,
+          cancellation: cancellation,
+        );
+        await for (final chunk in body) {
+          cancellation?.throwIfCancelled();
+          started = true;
+          yield chunk;
+        }
+        return;
+      } on SourceException catch (error) {
+        if (attempt != 0 ||
+            started ||
+            !const {
+              SourceErrorKind.unauthorized,
+              SourceErrorKind.forbidden,
+              SourceErrorKind.notFound,
+            }.contains(error.kind)) {
+          rethrow;
+        }
+        await _downloadLinks.invalidateRejected(fsid, link);
+        link = await _downloadLinks.link(fsid, cancellation: cancellation);
+      }
+    }
   }
 }

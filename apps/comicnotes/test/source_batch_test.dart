@@ -7,6 +7,9 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'remote_fixture.dart';
+import 'package:comicnotes/features/folders/folder_settings.dart';
+import 'package:comicnotes/features/reader/reader_preferences_store.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart';
 
 void main() {
   late RemoteFixture remote;
@@ -28,11 +31,176 @@ void main() {
         catalog: catalog,
         validateFirstPage: checkImage,
       ),
-      describeSources: () => [BrowseSourceInfo(remote.id, 'Test', root, '')],
+      describeSources: () => [
+        BrowseSourceInfo(
+          remote.id,
+          'Test',
+          root,
+          '',
+          providerId: 'quark',
+          accountId: 'account-a',
+        ),
+      ],
     );
     await controller.select(controller.sources.single);
   });
   tearDown(() => controller.dispose());
+
+  test(
+    'existing remote books acquire folder defaults without reimport or page reads',
+    () async {
+      await controller.enter(childDirectory);
+      final imported = (await controller.add(
+        candidate,
+        title: 'Volume',
+        newSeriesTitle: 'Series',
+      ))!;
+      final store = ReaderPreferencesStore();
+      final before = remote.opens;
+      store.saveFolder(
+        controller.currentFolder!,
+        const FolderSettings(
+          reading: ReaderPreferences(direction: 'rightToLeft'),
+        ),
+      );
+      controller.rememberExistingFolderSettings(store);
+      expect(
+        store
+            .forSeries(
+              imported.entry.series.id.value,
+              documentId: imported.entry.document.id.value,
+            )
+            .direction,
+        'rightToLeft',
+      );
+      expect(remote.opens, before);
+      expect(catalog.entries.length, 1);
+    },
+  );
+
+  test(
+    'listing an unconfigured folder binds previously imported books without rereading pages',
+    () async {
+      await controller.enter(childDirectory);
+      final book = (await controller.add(
+        candidate,
+        title: 'Volume',
+        newSeriesTitle: 'Series',
+      ))!.entry;
+      final store = ReaderPreferencesStore();
+      addTearDown(store.dispose);
+      expect(store.hasFolderSettings, isFalse);
+      expect(store.folderForDocument(book.document.id.value), isNull);
+      final before = remote.opens;
+      controller.folderPreferences = store;
+
+      await controller.refresh();
+
+      expect(store.folderForEntry(book)!.key, controller.currentFolder!.key);
+      // The detail screen can now edit this directory without first configuring
+      // it in the source browser or importing the same book again.
+      store.saveFolder(
+        store.folderForEntry(book)!,
+        const FolderSettings(reading: ReaderPreferences(layout: 'continuous')),
+      );
+      expect(
+        store
+            .forSeries(book.series.id.value, documentId: book.document.id.value)
+            .layout,
+        'continuous',
+      );
+      expect(remote.opens, before);
+      expect(catalog.entries, hasLength(1));
+    },
+  );
+
+  test(
+    'moving a remote book into an unconfigured folder removes prior folder inheritance',
+    () async {
+      final store = ReaderPreferencesStore();
+      addTearDown(store.dispose);
+      store.setDefaults(const ReaderPreferences(direction: 'leftToRight'));
+      controller.folderPreferences = store;
+      await controller.enter(childDirectory);
+      final oldFolder = controller.currentFolder!;
+      store.saveFolder(
+        oldFolder,
+        const FolderSettings(
+          reading: ReaderPreferences(direction: 'rightToLeft'),
+          cover: FolderCoverPolicy.leftHalf,
+        ),
+      );
+      final book = (await controller.add(
+        candidate,
+        title: 'Volume',
+        newSeriesTitle: 'Series',
+        preferences: store,
+      ))!.entry;
+      expect(store.folderForEntry(book)!.key, oldFolder.key);
+      final before = remote.opens;
+      final destination = SourceEntry(
+        locator: SourceLocator('new-parent'),
+        name: 'Unconfigured folder',
+        kind: SourceEntryKind.directory,
+      );
+      // A cloud move keeps the file's opaque ID while changing its directory.
+      remote.directories[childDirectory.locator] = [];
+      remote.directories[root] = [childDirectory, destination];
+      remote.directories[destination.locator] = [candidate];
+      await controller.goTo(0);
+      await controller.enter(destination);
+
+      final folder = store.folderForEntry(book)!;
+      expect(folder.key, controller.currentFolder!.key);
+      expect(
+        store.forSeries(book.series.id.value, folder: folder).direction,
+        'leftToRight',
+      );
+      expect(store.inheritedFolderSettings(folder).cover, isNull);
+      expect(
+        store.settingsForFolder(oldFolder).cover,
+        FolderCoverPolicy.leftHalf,
+      );
+      expect(remote.opens, before);
+      expect(catalog.entries, hasLength(1));
+    },
+  );
+
+  test(
+    'recursive folder import retains opaque ancestry and inherits settings',
+    () async {
+      final store = ReaderPreferencesStore();
+      final rootFolder = controller.currentFolder!;
+      store.saveFolder(
+        rootFolder,
+        const FolderSettings(reading: ReaderPreferences(layout: 'continuous')),
+      );
+      final collected = (await controller.collectFolder(controller.path.last))!;
+      final results = await controller.addBatch(
+        [for (final item in collected) item.$1],
+        preferences: store,
+        newSeriesTitle: 'Series',
+      );
+      final entry = results.single.result!.entry;
+      final location = store.folderForDocument(entry.document.id.value)!;
+      expect(location.locator, childDirectory.locator.value);
+      expect(location.ancestors, [root.value]);
+      expect(
+        store
+            .forSeries(
+              entry.series.id.value,
+              documentId: entry.document.id.value,
+            )
+            .layout,
+        'continuous',
+      );
+      controller.leave();
+      expect(
+        store.folderForDocument(entry.document.id.value)!.key,
+        location.key,
+      );
+    },
+  );
 
   test(
     'batch shares one series, skips duplicates without remote reads, continues after failure',

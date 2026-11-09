@@ -68,12 +68,18 @@ class ComicDiscovery extends ChangeNotifier {
   final candidates = <String, List<SeriesMetadata>>{};
   final matchingErrors = <String, String>{};
   final selectedMetadata = <String, SeriesMetadata>{};
-  final _initialMatchesInFlight = <String>{};
+  // One automatic request at a time, including artwork. A queued task keeps
+  // only a series identity/title and, after search, its selected candidate.
+  final _initialMatches = <String, _InitialMetadataMatch>{};
+  _InitialMetadataMatch? _activeInitialMatch;
+  Timer? _initialMatchResume;
   String groupKey(String root, String series) => '$root\n$series';
   List<ScanItem> items(String root) =>
       store.items(root).map(ScanItem.new).toList();
   void changed() {
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    notifyListeners();
+    _pumpInitialMatches();
   }
 
   void cancel() => _operation?.cancel();
@@ -449,7 +455,7 @@ class ComicDiscovery extends ChangeNotifier {
   }
 
   String _initialMatchKey(String seriesId, String title) =>
-      'first-import-metadata:$seriesId:$title';
+      'first-import-metadata:v2:$seriesId:$title';
 
   List<SeriesMetadata>? initialMatchCandidates(String seriesId, String title) {
     final cached = store.cached(_initialMatchKey(seriesId, title));
@@ -460,42 +466,100 @@ class ComicDiscovery extends ChangeNotifier {
     ];
   }
 
-  Future<void> matchOnFirstImport(Series series) async {
+  Future<void> matchOnFirstImport(Series series) {
     final id = series.id.value;
     final title = series.title.trim();
-    if (_disposed ||
-        matchName(title).isEmpty ||
-        store.metadata(id) != null ||
-        !_initialMatchesInFlight.add(id)) {
+    if (_disposed || matchName(title).isEmpty || store.metadata(id) != null) {
+      return Future.value();
+    }
+    final existing = _initialMatches[id];
+    if (existing != null && existing.title == title) {
+      return existing.completed.future;
+    }
+    _cancelInitialMatch(id);
+    final task = _InitialMetadataMatch(series.id, title);
+    _initialMatches[id] = task;
+    _pumpInitialMatches();
+    return task.completed.future;
+  }
+
+  bool _initialMatchIsCurrent(_InitialMetadataMatch task) =>
+      !_disposed &&
+      identical(_initialMatches[task.seriesId.value], task) &&
+      catalog.findSeries(task.seriesId)?.title.trim() == task.title &&
+      store.metadata(task.seriesId.value) == null;
+
+  void _cancelInitialMatch(String seriesId) {
+    final task = _initialMatches.remove(seriesId);
+    if (task != null && !task.completed.isCompleted) task.completed.complete();
+  }
+
+  void _pumpInitialMatches() {
+    if (_disposed || _activeInitialMatch != null) return;
+    _initialMatchResume?.cancel();
+    _initialMatchResume = null;
+    while (_initialMatches.isNotEmpty) {
+      final task = _initialMatches.values.first;
+      if (!_initialMatchIsCurrent(task)) {
+        _cancelInitialMatch(task.seriesId.value);
+        continue;
+      }
+      // Reading and explicit scans/matches have priority. The timer exists only
+      // while there is paused work and is cancelled on disposal or resumption.
+      if (busy || isReading?.call() == true) {
+        _initialMatchResume = Timer(
+          const Duration(milliseconds: 250),
+          _pumpInitialMatches,
+        );
+        return;
+      }
+      _activeInitialMatch = task;
+      unawaited(_runInitialMatchStage(task));
       return;
     }
-    bool stillCurrent() =>
-        !_disposed &&
-        _initialMatchesInFlight.contains(id) &&
-        catalog.findSeries(series.id)?.title.trim() == title &&
-        store.metadata(id) == null;
+  }
 
+  Future<void> _runInitialMatchStage(_InitialMetadataMatch task) async {
+    var finished = false;
     try {
-      // A title that looks like a number is still a title on first import.
-      final results = await metadata.search(title);
-      if (!stillCurrent()) return;
-      store.cache(_initialMatchKey(id, title), [
-        for (final result in results) result.data,
-      ]);
-      final exact = {
-        for (final result in results)
-          if (result.matches(title)) result.id: result,
-      };
-      if (exact.length == 1) {
-        final selected = await _completeMetadata(exact.values.single);
-        if (stillCurrent()) {
-          store.applyMetadata(id, selected.data, freshSeries: true);
+      if (task.selected == null) {
+        // A numeric title remains a title, not a Bangumi subject ID.
+        final results = await metadata.search(task.title);
+        if (!_initialMatchIsCurrent(task)) return;
+        store.cache(_initialMatchKey(task.seriesId.value, task.title), [
+          for (final result in results) result.data,
+        ]);
+        final exact = {
+          for (final result in results)
+            if (result.matches(task.title)) result.id: result,
+        };
+        if (exact.length == 1) {
+          task.selected = exact.values.single;
+          // Artwork is a separate stage: do not start a cover download if the
+          // reader or a manual operation became active during the search.
+        } else {
+          finished = true;
         }
+      } else {
+        final selected = await _completeMetadata(task.selected!);
+        if (_initialMatchIsCurrent(task)) {
+          store.applyMetadata(
+            task.seriesId.value,
+            selected.data,
+            freshSeries: true,
+          );
+        }
+        finished = true;
       }
     } catch (_) {
       // The file is already registered. Manual matching remains available.
+      finished = true;
     } finally {
-      _initialMatchesInFlight.remove(id);
+      if (identical(_initialMatches[task.seriesId.value], task) &&
+          (finished || !_initialMatchIsCurrent(task))) {
+        _cancelInitialMatch(task.seriesId.value);
+      }
+      _activeInitialMatch = null;
       changed();
     }
   }
@@ -589,6 +653,9 @@ class ComicDiscovery extends ChangeNotifier {
       }
       final selected = selectedMetadata[groupKey(root.id, title)];
       if (selected != null) {
+        for (final item in group) {
+          if (item.target case final target?) _cancelInitialMatch(target);
+        }
         await _yield(op.token);
         binding.check(op.token);
         final result = await _completeMetadata(selected, op.token);
@@ -613,7 +680,7 @@ class ComicDiscovery extends ChangeNotifier {
 
   Future<void> bindMetadata(String series, SeriesMetadata selected) async {
     if (busy) return;
-    _initialMatchesInFlight.remove(series);
+    _cancelInitialMatch(series);
     final op = _operation = CancellationController();
     error = null;
     changed();
@@ -632,6 +699,7 @@ class ComicDiscovery extends ChangeNotifier {
 
   void removeMetadata(String series) {
     if (busy) return;
+    _cancelInitialMatch(series);
     store.removeMetadata(series);
     changed();
   }
@@ -643,6 +711,7 @@ class ComicDiscovery extends ChangeNotifier {
   Future<void> refreshMetadata(String series) async {
     final old = store.metadata(series);
     if (old == null || busy) return;
+    _cancelInitialMatch(series);
     final op = _operation = CancellationController();
     error = null;
     changed();
@@ -685,6 +754,11 @@ class ComicDiscovery extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _initialMatchResume?.cancel();
+    _initialMatchResume = null;
+    for (final id in _initialMatches.keys.toList()) {
+      _cancelInitialMatch(id);
+    }
     cancel();
     bangumiAccount?.dispose();
     if (metadata is BangumiMetadataProvider) {
@@ -692,4 +766,12 @@ class ComicDiscovery extends ChangeNotifier {
     }
     super.dispose();
   }
+}
+
+final class _InitialMetadataMatch {
+  _InitialMetadataMatch(this.seriesId, this.title);
+  final SeriesId seriesId;
+  final String title;
+  final completed = Completer<void>();
+  SeriesMetadata? selected;
 }

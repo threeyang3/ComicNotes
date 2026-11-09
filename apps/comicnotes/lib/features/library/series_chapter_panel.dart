@@ -19,7 +19,9 @@ bool supportsSeriesChapters(LibraryEntry entry) =>
       _ => false,
     };
 
-Future<void> showSeriesChapters(
+typedef SeriesChapterSelection = ({LibraryEntry entry, int pageIndex});
+
+Future<SeriesChapterSelection?> showSeriesChapters(
   BuildContext context, {
   required SeriesSummary summary,
   required SeriesChapterLoader loader,
@@ -27,7 +29,7 @@ Future<void> showSeriesChapters(
 }) {
   final current =
       initialVolume ?? summary.lastRead ?? firstSeriesEntry(summary);
-  return showDialog<void>(
+  return showDialog<SeriesChapterSelection>(
     context: context,
     builder: (_) => _SeriesChapterPanel(
       title: summary.series.title,
@@ -160,83 +162,74 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      child: SizedBox(
-        width: 560,
-        height: 620,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 20, 24, 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          '聚合目录',
-                          style: TextStyle(
-                            fontSize: 21,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        Text(
-                          widget.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: palette.textSecondary),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: '关闭聚合目录',
-                    onPressed: () {
-                      _request?.cancel();
-                      Navigator.of(context).pop();
-                    },
-                    icon: const Icon(
-                      CupertinoIcons.xmark_circle_fill,
-                      size: 19,
-                    ),
+    return CNDialog(
+      maxWidth: 560,
+      constraints: const BoxConstraints(maxWidth: 560, maxHeight: 620),
+      scrollable: false,
+      title: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('聚合目录'),
+                Text(
+                  widget.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
                     color: palette.textSecondary,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  CupertinoSlidingSegmentedControl<bool>(
-                    groupValue: _showAll,
-                    children: const {true: Text('全部卷册'), false: Text('单卷目录')},
-                    onValueChanged: (value) {
-                      if (value == null || value == _showAll) return;
-                      setState(() => _showAll = value);
-                      _load();
-                    },
-                  ),
-                  if (!_showAll && _files.length > 1) _volumePicker(palette),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Expanded(
-                child: ListView.builder(
-                  key: ValueKey((_showAll, _showAll ? null : _selectedVolume)),
-                  itemCount: _showAll ? _files.length : 1,
-                  itemBuilder: (context, index) => _volumeSection(
-                    context,
-                    _showAll ? index : _selectedVolume,
+                    fontSize: 13,
+                    fontWeight: FontWeight.normal,
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
+          IconButton(
+            tooltip: '关闭聚合目录',
+            onPressed: () {
+              _request?.cancel();
+              Navigator.of(context).pop();
+            },
+            icon: const Icon(CupertinoIcons.xmark_circle_fill, size: 19),
+            color: palette.textSecondary,
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 560,
+        height: 520,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                CupertinoSlidingSegmentedControl<bool>(
+                  groupValue: _showAll,
+                  children: const {true: Text('全部卷册'), false: Text('单卷目录')},
+                  onValueChanged: (value) {
+                    if (value == null || value == _showAll) return;
+                    setState(() => _showAll = value);
+                    _load();
+                  },
+                ),
+                if (!_showAll && _files.length > 1) _volumePicker(palette),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: ListView.builder(
+                key: ValueKey((_showAll, _showAll ? null : _selectedVolume)),
+                itemCount: _showAll ? _files.length : 1,
+                itemBuilder: (context, index) =>
+                    _volumeSection(context, _showAll ? index : _selectedVolume),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -248,7 +241,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
     final textStyle = CNTypography.bodySecondary.copyWith(
       color: palette.textPrimary,
     );
-    return PopupMenuButton<int>(
+    return CNPopupMenuButton<int>(
       tooltip: '选择目录卷册',
       initialValue: _selectedVolume,
       position: PopupMenuPosition.under,
@@ -340,7 +333,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                 ),
               ),
               if (variants.length > 1)
-                PopupMenuButton<LibraryEntry>(
+                CNPopupMenuButton<LibraryEntry>(
                   tooltip: '选择目录版本',
                   initialValue: entry,
                   onSelected: (selected) {
@@ -354,7 +347,12 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                         value: variant,
                         checked: variant.document.id == id,
                         child: Flexible(
-                          child: Text(readerVolumeDetails(variant)),
+                          child: Text(
+                            [
+                              readerVolumeEdition(variant) ?? '未注明版本',
+                              readerVolumeDetails(variant),
+                            ].join(' · '),
+                          ),
                         ),
                       ),
                   ],
@@ -364,7 +362,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                       vertical: 8,
                     ),
                     child: Text(
-                      '${readerVolumeEdition(entry) ?? entry.document.format.name.toUpperCase()} ▾',
+                      '${readerVolumeEdition(entry) ?? '未注明版本'} ▾',
                       style: secondary,
                     ),
                   ),
@@ -374,14 +372,33 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
           Divider(height: 12, color: palette.separator),
           if (chapters != null && chapters.isNotEmpty)
             for (final chapter in chapters)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(
-                  children: [
-                    Expanded(child: Text(chapter.title)),
-                    const SizedBox(width: 12),
-                    Text('第 ${chapter.pageIndex + 1} 页', style: secondary),
-                  ],
+              InkWell(
+                borderRadius: CNRadius.control,
+                onTap: () {
+                  if (ModalRoute.of(context)?.isCurrent != true) return;
+                  _request?.cancel();
+                  Navigator.of(
+                    context,
+                  ).pop((entry: entry, pageIndex: chapter.pageIndex));
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(child: Text(chapter.title)),
+                      const SizedBox(width: 12),
+                      Text('第 ${chapter.pageIndex + 1} 页', style: secondary),
+                      const SizedBox(width: 8),
+                      Icon(
+                        CupertinoIcons.chevron_right,
+                        size: 12,
+                        color: palette.textSecondary,
+                      ),
+                    ],
+                  ),
                 ),
               )
           else if (_errors[id] case final error?)

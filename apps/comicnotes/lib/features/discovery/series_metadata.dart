@@ -70,9 +70,11 @@ DateTime? _wikiDate(Object? value) {
 int? _positiveInt(Object? value) => value is int && value > 0 ? value : null;
 
 bool _isManga(Map raw) {
+  if (raw['type'] != 1) return false;
+  final platform = _text(raw['platform']);
+  if (platform != null) return platform == '漫画';
   final tags = raw['meta_tags'];
-  return raw['type'] == 1 &&
-      (raw['platform'] == '漫画' || (tags is List && tags.contains('漫画')));
+  return tags is List && tags.contains('漫画');
 }
 
 class SeriesMetadata {
@@ -82,7 +84,11 @@ class SeriesMetadata {
   String get originalTitle => _text(data['name']) ?? '';
   String get title => _text(data['name_cn']) ?? originalTitle;
   String get author => _text(data['author']) ?? '';
-  String get category => '漫画系列';
+  String get category => switch (data['series']) {
+    true => '漫画系列',
+    false => '漫画单行本',
+    _ => '漫画',
+  };
   String? get publisher => _text(data['publisher']);
   String? get releaseDate => _text(data['releaseDate']);
   String get url => 'https://bgm.tv/subject/$id';
@@ -101,8 +107,10 @@ class SeriesMetadata {
   ].whereType<String>().any((s) => matchName(s) == matchName(query));
 
   static SeriesMetadata parse(Map<String, dynamic> raw) {
-    if (!_isManga(raw) || raw['series'] != true) {
-      throw const FormatException('请选择漫画系列条目，而非动画、小说或单行本。');
+    // Bangumi's `series` identifies a book series' main entry, not manga.
+    // Standalone works such as Goodbye, Eri legitimately have series: false.
+    if (!_isManga(raw)) {
+      throw const FormatException('请选择漫画条目（系列、单行本或短篇），不支持动画、小说或画集。');
     }
     if (_positiveInt(raw['id']) == null ||
         (_text(raw['name']) == null && _text(raw['name_cn']) == null)) {
@@ -128,6 +136,14 @@ class SeriesMetadata {
       for (final key in ['作者', '作画', '原作']) ..._fieldValues(infobox[key]),
     };
     final metaTags = raw['meta_tags'] is List ? raw['meta_tags'] as List : [];
+    final series = switch (raw['series']) {
+      final bool value => value,
+      _ => switch ((metaTags.contains('系列'), metaTags.contains('单行本'))) {
+        (true, false) => true,
+        (false, true) => false,
+        _ => null,
+      },
+    };
     final volumeText = _text(infobox['册数']) ?? _text(infobox['卷数']) ?? '';
     final volumeMatch = RegExp(
       r'^(?:既刊\s*)?(\d+)\s*(?:[卷巻册冊])?\s*(?:既刊)?$',
@@ -151,6 +167,7 @@ class SeriesMetadata {
       'id': raw['id'],
       'name': raw['name'] ?? '',
       'name_cn': raw['name_cn'] ?? '',
+      'series': series,
       'aliases': aliases.toList(),
       'author': authors.join(' / '),
       'publisher': _publisher(infobox),
@@ -214,11 +231,12 @@ class BangumiMetadataProvider implements SeriesMetadataProvider {
     final response = await request.close().timeout(const Duration(seconds: 20));
     if (response.statusCode != 200) {
       await response.drain<void>();
-      throw HttpException(
-        response.statusCode == 429
-            ? 'Bangumi 请求过于频繁，请稍后重试。'
-            : 'Bangumi 暂不可用（${response.statusCode}）',
-      );
+      throw HttpException(switch (response.statusCode) {
+        429 => 'Bangumi 请求过于频繁，请稍后重试。',
+        404 when uri.path.startsWith('/v0/subjects/') =>
+          '未找到该 Bangumi 条目，请检查链接或 ID；条目也可能尚未公开。',
+        final code => 'Bangumi 暂不可用（$code）',
+      });
     }
     final bytes = <int>[];
     await for (final chunk in response.timeout(const Duration(seconds: 20))) {
@@ -233,7 +251,7 @@ class BangumiMetadataProvider implements SeriesMetadataProvider {
   @override
   Future<List<SeriesMetadata>> search(String query, {bool refresh = false}) =>
       _serial(() async {
-        final key = 'search:v3:${query.trim()}';
+        final key = 'search:v4:${query.trim()}';
         final cached = refresh ? null : store.cached(key);
         if (cached is List) {
           return cached
@@ -277,14 +295,16 @@ class BangumiMetadataProvider implements SeriesMetadataProvider {
         final id =
             int.tryParse(link.trim()) ??
             (uri != null &&
+                    const ['http', 'https'].contains(uri.scheme) &&
+                    uri.userInfo.isEmpty &&
                     ['bgm.tv', 'bangumi.tv', 'chii.in'].contains(uri.host) &&
                     RegExp(r'^/subject/\d+/?$').hasMatch(uri.path)
                 ? int.tryParse(uri.pathSegments[1])
                 : null);
         if (id == null || id <= 0) {
-          throw const FormatException('请输入 Bangumi 漫画系列链接或条目 ID。');
+          throw const FormatException('请输入有效的 Bangumi 漫画条目链接或正整数 ID。');
         }
-        final key = 'subject:v2:$id';
+        final key = 'subject:v3:$id';
         final cached = refresh ? null : store.cached(key);
         if (cached is Map) {
           return SeriesMetadata(Map<String, dynamic>.from(cached));

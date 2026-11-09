@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:comicnotes/app/account_controller.dart';
 import 'package:comicnotes/features/accounts/cloud_accounts.dart';
 import 'package:comicnotes/features/sync/quark_source_sync_configs.dart';
+import 'package:comicnotes/platform/openlist_web_authorization.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -45,6 +48,23 @@ class Credentials implements CredentialStore {
     data.remove(ref);
   }
 }
+
+Future<SourceAccount> _connectFixture115(AccountController controller) =>
+    controller.accounts.connect(
+      provider: CloudSourceKind.pan115.id,
+      name: '115 fixture',
+      bundle: CredentialBundle(
+        accessToken: 'fixture-115-access',
+        refreshToken: 'fixture-115-refresh',
+        receivedAt: DateTime.utc(2026, 1, 1),
+        expiresAt: null,
+        scope: '',
+        accountId: '200',
+        authProfileId: 'openlist:115cloud_go',
+        revision: 1,
+      ),
+      operation: CancellationController().token,
+    );
 
 class Exchange implements BaiduTokenExchange {
   @override
@@ -274,7 +294,7 @@ void main() {
       );
       expect(records.all(), hasLength(3));
     },
-    skip: !quarkExperimentEnabled ? 'Requires MANJIAN_QUARK_EXPERIMENT' : false,
+    skip: !quarkEnabled ? 'Requires Quark Debug opt-in' : false,
   );
 
   test(
@@ -484,7 +504,7 @@ void main() {
       expect(catalog.entries, hasLength(1));
     },
     timeout: const Timeout(Duration(minutes: 2)),
-    skip: !quarkExperimentEnabled ? 'Requires MANJIAN_QUARK_EXPERIMENT' : false,
+    skip: !quarkEnabled ? 'Requires Quark Debug opt-in' : false,
   );
 
   test(
@@ -646,7 +666,7 @@ void main() {
       );
     },
     timeout: const Timeout(Duration(minutes: 2)),
-    skip: !quarkExperimentEnabled ? 'Requires MANJIAN_QUARK_EXPERIMENT' : false,
+    skip: !quarkEnabled ? 'Requires Quark Debug opt-in' : false,
   );
 
   test(
@@ -814,7 +834,7 @@ void main() {
       expect(retained.progress!.pageIndex, 1);
       expect(catalog.entries, hasLength(2));
     },
-    skip: !quarkExperimentEnabled ? 'Requires MANJIAN_QUARK_EXPERIMENT' : false,
+    skip: !quarkEnabled ? 'Requires Quark Debug opt-in' : false,
   );
 
   test(
@@ -947,8 +967,169 @@ void main() {
     },
   );
   test(
-    'explicit retry restores an account after Keychain access consent',
+    'daily quick auth restores a personal Baidu account before any login',
     () async {
+      final records = Records(), credentials = Credentials();
+      final registry = SourceRegistry();
+      final exchange = Exchange();
+      final now = DateTime.utc(2026);
+      final original = SourceAccount(
+        id: const SourceId('legacy-baidu'),
+        provider: 'baidu',
+        accountId: '100',
+        authProfileId: exchange.profileId,
+        displayName: 'Existing account',
+        credentialRef: 'comicnotes/baidu/legacy-baidu',
+        lifecycle: SourceLifecycle.configured,
+        enabled: true,
+        createdAt: now,
+        updatedAt: now,
+      );
+      final credential = CredentialBundle(
+        accessToken: 'legacy-fixture-access',
+        refreshToken: 'legacy-fixture-refresh',
+        receivedAt: now,
+        expiresAt: null,
+        scope: 'basic netdisk',
+        accountId: original.accountId,
+        authProfileId: original.authProfileId,
+        revision: 1,
+      );
+      records.save(original);
+      await credentials.write(original.credentialRef, credential);
+
+      const platform = MethodChannel('comicnotes/platform');
+      const web = MethodChannel('comicnotes/web-authorization');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final started = <String>[];
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        if (call.method == 'closeAuthorization') return null;
+        expect(call.method, 'cloudAuthLocalInstallAvailable');
+        return true;
+      });
+      messenger.setMockMethodCallHandler(web, (call) async {
+        if (call.method == 'start') {
+          started.add(call.arguments['provider'] as String);
+        }
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(web, null);
+        messenger.setMockMethodCallHandler(platform, null);
+      });
+      final controller = AccountController(
+        records: records,
+        credentials: credentials,
+        registry: registry,
+        exchange: exchange,
+        webAuthorization: await OpenListWebAuthorization.forLocalInstall(),
+      );
+      addTearDown(controller.dispose);
+      await controller.restore();
+      expect(controller.canQuickAuthorize, isTrue);
+      expect(controller.canReconnect(original.id.value), isTrue);
+      final existingSource = registry.require(original.id);
+      expect(started, isEmpty);
+
+      await controller.connect();
+      expect(started, ['baidu']);
+      expect(exchange.begins, 0);
+      expect(registry.require(original.id), same(existingSource));
+      expect(records.all().single.authProfileId, original.authProfileId);
+      expect(records.all().single.credentialRef, original.credentialRef);
+      expect(credentials.data, {original.credentialRef: credential});
+    },
+    skip: !Platform.isMacOS || !OpenListWebAuthorization.localInstallEnabled,
+  );
+
+  test('Baidu downloads use the registered account session', () async {
+    final records = Records();
+    final registry = SourceRegistry();
+    final controller = AccountController(
+      records: records,
+      credentials: Credentials(),
+      registry: registry,
+      exchange: Exchange(),
+      debug: true,
+    );
+    addTearDown(controller.dispose);
+    await controller.connect();
+    final id = records.all().single.id;
+    final source = registry.require(id);
+    expect(source.capabilities.randomAccess, isTrue);
+    expect(source.capabilities.download, isTrue);
+    final download = source as DownloadStorageSource;
+    final locator = BaiduLocator.file('1');
+    final cancellation = CancellationController()..cancel();
+    final cancelled = isA<SourceException>().having(
+      (error) => error.kind,
+      'kind',
+      SourceErrorKind.cancelled,
+    );
+    await expectLater(
+      download.openDownload(locator, cancellation: cancellation.token),
+      emitsError(cancelled),
+    );
+
+    await controller.accounts.disconnect(id);
+    expect(registry.contains(id), isFalse);
+    await expectLater(download.openDownload(locator), emitsError(cancelled));
+  });
+
+  test('Baidu Keychain retry preserves an in-flight 115 renewal', () async {
+    final records = Records(), credentials = Credentials();
+    final registry = SourceRegistry();
+    final exchange = Exchange();
+    final controller = AccountController(
+      records: records,
+      credentials: credentials,
+      registry: registry,
+      exchange: exchange,
+      debug: true,
+    );
+    addTearDown(controller.dispose);
+    await controller.connect();
+    final baidu = records.all().single;
+    credentials.error = AccountProblem.denied;
+    await controller.restore();
+    expect(registry.contains(baidu.id), isFalse);
+    expect(controller.needsRecovery, isTrue);
+    expect(controller.recoveryLabel, '允许读取本机登录信息');
+    expect(controller.status, isNot(contains('恢复完成')));
+
+    final pan115 = await _connectFixture115(controller);
+    addTearDown(() => controller.accounts.disconnect(pan115.id));
+    final runtime = registry.require(pan115.id) as SessionBoundSource;
+    // A live 115 session can hold this durable marker until rotation commits.
+    records.save(pan115.change(lifecycle: SourceLifecycle.repairRequired));
+    const channel = MethodChannel('comicnotes/platform');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'closeAuthorization') return null;
+      expect(call.method, 'authorizeAccountCredentials');
+      expect(call.arguments['keys'], [baidu.credentialRef]);
+      credentials.error = null;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await controller.retry();
+    expect(registry.contains(baidu.id), isTrue);
+    expect(runtime.session.active, isTrue);
+    expect(registry.require(pan115.id), same(runtime));
+    expect(records.rows[pan115.id]?.lifecycle, SourceLifecycle.repairRequired);
+    expect(controller.accounts.problems[pan115.id], isNull);
+    expect(exchange.begins, 1);
+    expect(controller.needsRecovery, isFalse);
+    expect(controller.status, contains('已连接'));
+  });
+
+  test(
+    'iPad unlock restores both accounts through the device Keychain',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       final records = Records(), credentials = Credentials();
       final registry = SourceRegistry();
       final exchange = Exchange();
@@ -961,28 +1142,27 @@ void main() {
       );
       addTearDown(controller.dispose);
       await controller.connect();
-      credentials.error = AccountProblem.denied;
+      final baidu = records.all().single;
+      final pan115 = await _connectFixture115(controller);
+      addTearDown(() => controller.accounts.disconnect(pan115.id));
+      credentials.error = AccountProblem.locked;
       await controller.restore();
-      expect(registry.contains(records.all().single.id), isFalse);
-      expect(controller.needsRecovery, isTrue);
-      expect(controller.recoveryLabel, '允许读取本机登录信息');
-      expect(controller.status, isNot(contains('恢复完成')));
-      const channel = MethodChannel('comicnotes/platform');
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        if (call.method == 'closeAuthorization') return null;
-        expect(call.method, 'authorizeAccountCredentials');
-        expect(call.arguments['keys'], [records.all().single.credentialRef]);
-        credentials.error = null;
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      expect(registry.contains(baidu.id), isFalse);
+      expect(registry.contains(pan115.id), isFalse);
+      expect(controller.recoveryLabel, '解锁后重试');
+      expect(controller.cloud.keychainRecoveryLabel, '解锁后重试');
+
+      // The iPad bridge exposes credential reads without a desktop consent
+      // command. An unhandled platform command would leave these rows offline.
+      credentials.error = null;
+      await controller.cloud.allowKeychainAccess(pan115);
+      final runtime = registry.require(pan115.id);
+      expect(registry.contains(baidu.id), isFalse);
       await controller.retry();
-      expect(registry.contains(records.all().single.id), isTrue);
+      expect(registry.contains(baidu.id), isTrue);
+      expect(registry.require(pan115.id), same(runtime));
       expect(exchange.begins, 1);
       expect(controller.needsRecovery, isFalse);
-      expect(controller.status, contains('已连接'));
     },
   );
 
