@@ -55,7 +55,7 @@ void main() {
     );
     expect(gap, findsNothing);
 
-    await tester.tap(find.text('资源详情'));
+    await tester.tap(find.byTooltip('资源详情'));
     await tester.pumpAndSettle();
     expect(tester.getSize(resourceTile).width, availableWidth);
     expect(gap, findsOneWidget);

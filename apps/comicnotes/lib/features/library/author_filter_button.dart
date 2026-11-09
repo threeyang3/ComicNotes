@@ -38,6 +38,11 @@ class LibraryAuthorFilterButton extends StatelessWidget {
         Tooltip(
           message: '筛选作者',
           child: TextButton.icon(
+            style: TextButton.styleFrom(
+              foregroundColor: filter.isAll
+                  ? CNPalette.of(context).textSecondary
+                  : CNPalette.of(context).accent,
+            ),
             onPressed: onChanged == null
                 ? null
                 : () async {

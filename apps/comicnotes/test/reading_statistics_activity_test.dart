@@ -1,6 +1,7 @@
 import 'package:comicnotes/features/reading_stats/reading_statistics_page.dart';
 import 'package:comicnotes/features/reading_stats/reading_statistics_store.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -236,16 +237,26 @@ void main() {
   );
 
   testWidgets(
-    'week bars open the selected calendar date without starting a reading session',
+    'statistics help and macOS day navigation preserve the reading session',
     (tester) async {
+      final previousToolbar = CNCompactWindowToolbar.available;
+      CNCompactWindowToolbar.available = true;
+      addTearDown(() => CNCompactWindowToolbar.available = previousToolbar);
       final now = DateTime(2026, 11, 9);
       final store = _ObservedStore()..save(_session('today', now, 7));
       addTearDown(store.dispose);
       await tester.pumpWidget(
         MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.macOS),
           home: ReadingStatisticsPage(store: store, now: now),
         ),
       );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('连续 5 分钟无操作'), findsNothing);
+      await tester.tap(find.byTooltip('统计说明'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('连续 5 分钟无操作'), findsOneWidget);
+      await tester.tap(find.text('知道了'));
       await tester.pumpAndSettle();
       final bar = find.byKey(const ValueKey('statistics-bar-2026-11-09'));
       await tester.ensureVisible(bar);
@@ -253,10 +264,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('2026-11-09 · 阅读明细'), findsOneWidget);
       expect(find.text('当天阅读 7 分钟 · 1 卷'), findsOneWidget);
+      final back = find.byTooltip('Back');
+      expect(tester.getRect(back).left, greaterThanOrEqualTo(80));
       await tester.pump(const Duration(minutes: 1));
       expect(store.totalMilliseconds(), 7 * _minute);
       expect(store.dayQueries, 1);
       expect(tester.takeException(), isNull);
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(find.text('阅读统计'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );

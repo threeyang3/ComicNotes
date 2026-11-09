@@ -55,9 +55,18 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byType(ComicCover).first);
       await tester.pumpAndSettle();
-      expect(find.text('我的系列评价'), findsOneWidget);
-      await tester.ensureVisible(find.text('本系列已阅读 0 分钟'));
-      await tester.tap(find.text('本系列已阅读 0 分钟'));
+      final activity = find.byKey(const ValueKey('series-personal-activity'));
+      final readingTime = find.byKey(const ValueKey('series-reading-time'));
+      expect(find.text('我的系列评价'), findsNothing);
+      expect(find.text('记录缺漏、整理说明或待办。'), findsNothing);
+      expect(find.byTooltip('添加备注'), findsOneWidget);
+      expect(find.byTooltip('写评价'), findsOneWidget);
+      expect(
+        tester.getRect(activity).right,
+        lessThan(tester.getTopLeft(find.text('卷册与版本')).dx),
+      );
+      await tester.ensureVisible(readingTime);
+      await tester.tap(readingTime);
       await tester.pumpAndSettle();
       expect(
         tester
@@ -67,8 +76,8 @@ void main() {
       );
       await tester.pageBack();
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('写评价'));
-      await tester.tap(find.text('写评价'));
+      await tester.ensureVisible(find.byTooltip('写评价'));
+      await tester.tap(find.byTooltip('写评价'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField).first, '8.5');
       await tester.enterText(find.byType(TextFormField).last, '整部作品的评价');
@@ -76,6 +85,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(reviews.get(ReviewTarget.series(seriesId))!.rating, 8.5);
       expect(reviews.get(ReviewTarget.publication(publicationId)), isNull);
+      expect(
+        find.descendant(of: activity, matching: find.text('整部作品的评价')),
+        findsOneWidget,
+      );
       final volume = find.byType(ListTile).last;
       await tester.ensureVisible(volume);
       await tester.longPress(volume);

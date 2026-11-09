@@ -31,6 +31,7 @@ class AppPreferences {
     this.communityTagVisibility = CommunityTagVisibility.automatic,
     this.seriesRatingSource = SeriesRatingSource.community,
     this.seriesReadingStatusSource = SeriesReadingStatusSource.local,
+    this.showPublicationStatusOnCovers = true,
     this.visibleSeriesColumns,
     this.visibleSingleBookColumns,
     this.seriesColumnStyles = const {},
@@ -44,6 +45,7 @@ class AppPreferences {
   final CommunityTagVisibility communityTagVisibility;
   final SeriesRatingSource seriesRatingSource;
   final SeriesReadingStatusSource seriesReadingStatusSource;
+  final bool showPublicationStatusOnCovers;
   final Set<String>? visibleSeriesColumns;
   final Set<String>? visibleSingleBookColumns;
   final Map<String, LibraryColumnStyle> seriesColumnStyles;
@@ -57,6 +59,7 @@ class AppPreferences {
     CommunityTagVisibility? communityTagVisibility,
     SeriesRatingSource? seriesRatingSource,
     SeriesReadingStatusSource? seriesReadingStatusSource,
+    bool? showPublicationStatusOnCovers,
     Map<String, double>? seriesColumnWidths,
     Map<String, double>? singleBookColumnWidths,
   }) => AppPreferences(
@@ -67,6 +70,8 @@ class AppPreferences {
     seriesRatingSource: seriesRatingSource ?? this.seriesRatingSource,
     seriesReadingStatusSource:
         seriesReadingStatusSource ?? this.seriesReadingStatusSource,
+    showPublicationStatusOnCovers:
+        showPublicationStatusOnCovers ?? this.showPublicationStatusOnCovers,
     visibleSeriesColumns: visibleSeriesColumns,
     visibleSingleBookColumns: visibleSingleBookColumns,
     seriesColumnStyles: seriesColumnStyles,
@@ -86,6 +91,7 @@ class AppPreferences {
     communityTagVisibility: communityTagVisibility,
     seriesRatingSource: seriesRatingSource,
     seriesReadingStatusSource: seriesReadingStatusSource,
+    showPublicationStatusOnCovers: showPublicationStatusOnCovers,
     visibleSeriesColumns: singleBooks ? visibleSeriesColumns : columns,
     visibleSingleBookColumns: singleBooks ? columns : visibleSingleBookColumns,
     seriesColumnStyles: singleBooks
@@ -122,6 +128,8 @@ class AppPreferences {
     seriesReadingStatusSource: json['seriesReadingStatusSource'] == 'bangumi'
         ? SeriesReadingStatusSource.bangumi
         : SeriesReadingStatusSource.local,
+    showPublicationStatusOnCovers:
+        json['showPublicationStatusOnCovers'] != false,
     visibleSeriesColumns: _readVisibleColumns(json['visibleSeriesColumns']),
     visibleSingleBookColumns: _readVisibleColumns(
       json['visibleSingleBookColumns'],
@@ -200,6 +208,7 @@ class AppPreferences {
     'communityTagVisibility': communityTagVisibility.name,
     'seriesRatingSource': seriesRatingSource.name,
     'seriesReadingStatusSource': seriesReadingStatusSource.name,
+    'showPublicationStatusOnCovers': showPublicationStatusOnCovers,
     if (visibleSeriesColumns case final columns?)
       'visibleSeriesColumns': columns.toList()..sort(),
     if (visibleSingleBookColumns case final columns?)
@@ -246,6 +255,8 @@ class AppPreferencesStore extends ChangeNotifier {
       _save(_value.copyWith(seriesRatingSource: value));
   void setSeriesReadingStatusSource(SeriesReadingStatusSource value) =>
       _save(_value.copyWith(seriesReadingStatusSource: value));
+  void setShowPublicationStatusOnCovers(bool value) =>
+      _save(_value.copyWith(showPublicationStatusOnCovers: value));
   void setVisibleLibraryColumns({
     required bool singleBooks,
     required Set<String>? columns,
@@ -276,6 +287,8 @@ class AppPreferencesStore extends ChangeNotifier {
         next.communityTagVisibility == _value.communityTagVisibility &&
         next.seriesRatingSource == _value.seriesRatingSource &&
         next.seriesReadingStatusSource == _value.seriesReadingStatusSource &&
+        next.showPublicationStatusOnCovers ==
+            _value.showPublicationStatusOnCovers &&
         setEquals(next.visibleSeriesColumns, _value.visibleSeriesColumns) &&
         setEquals(
           next.visibleSingleBookColumns,

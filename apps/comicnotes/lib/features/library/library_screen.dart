@@ -636,64 +636,105 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final discovery = widget.sources?.discovery;
     final account = discovery?.bangumiAccount;
     final subjectId = discovery?.store.metadata(id.value)?['id'];
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ListenableBuilder(
-            listenable: _readingStatistics,
-            builder: (context, _) => Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                icon: const Icon(Icons.query_stats),
-                label: Text(
-                  '本系列已阅读 ${formatReadingTime(_readingStatistics.totalMilliseconds(seriesId: id.value))}',
-                ),
-                onPressed: () => Navigator.of(context).push<void>(
-                  MaterialPageRoute(
-                    builder: (_) => ReadingStatisticsPage(
-                      store: _readingStatistics,
-                      seriesId: id.value,
-                      seriesTitle: summary.series.title,
+    final remarkTarget = LibraryRemarkTarget.series(id);
+    final reviewTarget = ReviewTarget.series(id);
+    return ListenableBuilder(
+      listenable: _personalReviews,
+      builder: (context, _) {
+        final palette = CNPalette.of(context);
+        final remarks = _catalog is LibraryRemarksStore
+            ? _catalog as LibraryRemarksStore
+            : null;
+        final hasRemark = remarks?.remarkFor(remarkTarget).isNotEmpty == true;
+        final hasReview =
+            _personalReviews.get(reviewTarget)?.hasContent == true;
+        final remark = remarks == null
+            ? null
+            : LibraryRemarkCard(
+                key: ValueKey('series-remark:${id.value}'),
+                store: remarks,
+                target: remarkTarget,
+                title: summary.series.title,
+                compact: true,
+                onChanged: () {
+                  if (mounted) _refreshStorage();
+                },
+              );
+        final review = PersonalReviewCard(
+          key: ValueKey('series-review:${id.value}'),
+          store: _personalReviews,
+          target: reviewTarget,
+          title: summary.series.title,
+          compact: true,
+          loadBangumi:
+              discovery != null &&
+                  account != null &&
+                  subjectId is int &&
+                  subjectId > 0
+              ? () => loadBangumiPersonalReview(
+                  account: account,
+                  subjectId: subjectId,
+                  isCurrent: () =>
+                      mounted &&
+                      discovery.store.metadata(id.value)?['id'] == subjectId,
+                )
+              : null,
+        );
+        return Padding(
+          key: const ValueKey('series-personal-activity'),
+          padding: const EdgeInsets.only(top: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Divider(height: 1, color: palette.separator),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  ListenableBuilder(
+                    listenable: _readingStatistics,
+                    builder: (context, _) => Tooltip(
+                      message: '阅读时间 · 查看统计',
+                      child: TextButton.icon(
+                        key: const ValueKey('series-reading-time'),
+                        icon: const Icon(CupertinoIcons.clock, size: 14),
+                        label: Text(
+                          formatReadingTime(
+                            _readingStatistics.totalMilliseconds(
+                              seriesId: id.value,
+                            ),
+                          ),
+                        ),
+                        style: TextButton.styleFrom(
+                          foregroundColor: palette.textSecondary,
+                          minimumSize: const Size(0, 32),
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          textStyle: CNTypography.bodySecondary,
+                        ),
+                        onPressed: () => Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => ReadingStatisticsPage(
+                              store: _readingStatistics,
+                              seriesId: id.value,
+                              seriesTitle: summary.series.title,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                  if (!hasRemark && remark != null) remark,
+                  if (!hasReview) review,
+                ],
               ),
-            ),
+              if (hasRemark && remark != null) remark,
+              if (hasReview) review,
+            ],
           ),
-          if (_catalog is LibraryRemarksStore) ...[
-            LibraryRemarkCard(
-              store: _catalog as LibraryRemarksStore,
-              target: LibraryRemarkTarget.series(id),
-              title: summary.series.title,
-              onChanged: () {
-                if (mounted) _refreshStorage();
-              },
-            ),
-            const SizedBox(height: 12),
-          ],
-          PersonalReviewCard(
-            key: ValueKey('series-review:${id.value}'),
-            store: _personalReviews,
-            target: ReviewTarget.series(id),
-            title: summary.series.title,
-            loadBangumi:
-                discovery != null &&
-                    account != null &&
-                    subjectId is int &&
-                    subjectId > 0
-                ? () => loadBangumiPersonalReview(
-                    account: account,
-                    subjectId: subjectId,
-                    isCurrent: () =>
-                        mounted &&
-                        discovery.store.metadata(id.value)?['id'] == subjectId,
-                  )
-                : null,
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -981,6 +1022,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     : _filter == '主页' || _filter == '搜索'
                     ? LibraryHome(
                         series: allSeries,
+                        showPublicationStatusOnCovers:
+                            _appPreferences.value.showPublicationStatusOnCovers,
                         wantToRead: _catalog.wantToReadSeriesIds,
                         covers: _covers,
                         onRead: _openEntry,
@@ -1200,6 +1243,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                     )
                                   : _singleBooks
                                   ? SingleBookView(
+                                      showPublicationStatusOnCovers:
+                                          _appPreferences
+                                              .value
+                                              .showPublicationStatusOnCovers,
                                       onReview: _reviewPublication,
                                       onRemark: _remarkPublication,
                                       onFolderSettings: _entryFolderSettings,
@@ -1290,6 +1337,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                       ),
                                     )
                                   : _PublicationGrid(
+                                      showPublicationStatusOnCovers:
+                                          _appPreferences
+                                              .value
+                                              .showPublicationStatusOnCovers,
                                       batchSelection: batchSelection,
                                       onToggleBatchItem: _toggleBatchItem,
                                       wantToRead: _catalog.wantToReadSeriesIds,
@@ -3642,6 +3693,7 @@ class _EmptyLibrary extends StatelessWidget {
 
 class _PublicationGrid extends StatelessWidget {
   const _PublicationGrid({
+    required this.showPublicationStatusOnCovers,
     required this.wantToRead,
     required this.onToggleWantToRead,
     required this.series,
@@ -3653,6 +3705,7 @@ class _PublicationGrid extends StatelessWidget {
     this.covers,
   });
   final CoverCache? covers;
+  final bool showPublicationStatusOnCovers;
   final double coverWidth;
   final ValueChanged<SeriesSummary> onRead;
 
@@ -3681,6 +3734,7 @@ class _PublicationGrid extends StatelessWidget {
           3,
       itemCount: series.length,
       itemBuilder: (context, index) => _PublicationTile(
+        showPublicationStatusOnCovers: showPublicationStatusOnCovers,
         key: ValueKey(series[index].series.id.value),
         summary: series[index],
         revealTitleOnCover: revealTitleOnCover,
@@ -3699,6 +3753,7 @@ class _PublicationGrid extends StatelessWidget {
 class _PublicationTile extends StatelessWidget {
   const _PublicationTile({
     super.key,
+    required this.showPublicationStatusOnCovers,
     required this.wantToRead,
     required this.onToggleWantToRead,
     required this.summary,
@@ -3710,6 +3765,7 @@ class _PublicationTile extends StatelessWidget {
     this.covers,
   });
   final CoverCache? covers;
+  final bool showPublicationStatusOnCovers;
 
   final bool wantToRead;
   final VoidCallback onToggleWantToRead;
@@ -3766,6 +3822,7 @@ class _PublicationTile extends StatelessWidget {
                 centerLandscapeInFrame: true,
               ),
               summary.series.publicationStatus,
+              showStatus: showPublicationStatusOnCovers,
             ),
             batchSelected,
           ),
@@ -4407,17 +4464,23 @@ class _SeriesDetailScreen extends StatelessWidget {
                     overview: resourceOverview,
                   ),
                 );
-                final coverRail = SeriesDetailCoverRail(
-                  onBrowseAuthor: onBrowseAuthor,
-                  summary: summary,
-                  compact: compact,
-                  readingEditions: resourceOverview.editions,
-                  covers: covers,
-                  cachedCoversOnly: fullSeries,
-                  discovery: discovery,
-                  appPreferences: appPreferences,
-                  relatedLinks: relatedLinks,
-                  onContextMenu: showContextMenu,
+                final coverRail = Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SeriesDetailCoverRail(
+                      onBrowseAuthor: onBrowseAuthor,
+                      summary: summary,
+                      compact: compact,
+                      readingEditions: resourceOverview.editions,
+                      covers: covers,
+                      cachedCoversOnly: fullSeries,
+                      discovery: discovery,
+                      appPreferences: appPreferences,
+                      relatedLinks: relatedLinks,
+                      onContextMenu: showContextMenu,
+                    ),
+                    ?personalActivity,
+                  ],
                 );
                 final rail = SliverToBoxAdapter(
                   child: compact
@@ -4522,10 +4585,6 @@ class _SeriesDetailScreen extends StatelessWidget {
                                       sliver: rail,
                                     ),
                                     resources,
-                                    if (personalActivity != null)
-                                      SliverToBoxAdapter(
-                                        child: personalActivity,
-                                      ),
                                     volumes,
                                   ],
                                 )
@@ -4542,15 +4601,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                                           left: 20,
                                         ),
                                         sliver: SliverMainAxisGroup(
-                                          slivers: [
-                                            header,
-                                            resources,
-                                            if (personalActivity != null)
-                                              SliverToBoxAdapter(
-                                                child: personalActivity,
-                                              ),
-                                            volumes,
-                                          ],
+                                          slivers: [header, resources, volumes],
                                         ),
                                       ),
                                     ),

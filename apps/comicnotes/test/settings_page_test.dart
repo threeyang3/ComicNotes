@@ -304,6 +304,13 @@ void main() {
         app.value.seriesReadingStatusSource,
         SeriesReadingStatusSource.bangumi,
       );
+      final coverStatus = find.byKey(
+        const ValueKey('setting-cover-publication-status'),
+      );
+      await tester.ensureVisible(coverStatus);
+      await tester.tap(coverStatus);
+      await tester.pumpAndSettle();
+      expect(app.value.showPublicationStatusOnCovers, isFalse);
       expect(find.byType(SettingsPage), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpWidget(

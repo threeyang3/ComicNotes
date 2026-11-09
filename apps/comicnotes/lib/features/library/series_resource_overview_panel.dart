@@ -75,110 +75,90 @@ class _SeriesResourceOverviewPanelState
     );
     return Padding(
       padding: const EdgeInsets.only(top: 10),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
-          final showDetailsLabel = constraints.maxWidth >= 385 * textScale;
-          return DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border.all(color: palette.separator),
-              borderRadius: CNRadius.control,
-            ),
-            child: ClipRRect(
-              borderRadius: CNRadius.control,
-              child: ListTileTheme.merge(
-                horizontalTitleGap: 8,
-                child: ExpansionTile(
-                  title: Wrap(
-                    spacing: 12,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      _ResourceCount(
-                        label: '已入库',
-                        count: selected.fileCount,
-                        icon: Icons.layers_outlined,
-                        tone: palette.accent,
-                      ),
-                      _ResourceCount(
-                        label: '本机可读',
-                        count: selected.localFileCount,
-                        icon: Icons.storage_rounded,
-                        tone: localColor,
-                      ),
-                      if (chooseEdition)
-                        CNPopupMenuButton<SeriesResourceEdition>(
-                          tooltip: '资源版本范围',
-                          initialValue: selected,
-                          onSelected: (scope) =>
-                              setState(() => _selectedEdition = scope.edition),
-                          itemBuilder: (_) => [
-                            for (final scope in overview.editions)
-                              CNCheckedMenuItem(
-                                value: scope,
-                                checked: scope == selected,
-                                child: Text(scope.edition ?? '版本未标记'),
-                              ),
-                          ],
-                          child: editionChip,
-                        )
-                      else if (selected.edition != null)
-                        editionChip,
-                    ],
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border.all(color: palette.separator),
+          borderRadius: CNRadius.control,
+        ),
+        child: ClipRRect(
+          borderRadius: CNRadius.control,
+          child: ListTileTheme.merge(
+            horizontalTitleGap: 8,
+            child: ExpansionTile(
+              title: Wrap(
+                spacing: 12,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  _ResourceCount(
+                    label: '已入库',
+                    count: selected.fileCount,
+                    icon: Icons.layers_outlined,
+                    tone: palette.accent,
                   ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (showDetailsLabel) ...[
-                        Text(
-                          '资源详情',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: palette.textSecondary,
+                  _ResourceCount(
+                    label: '本机可读',
+                    count: selected.localFileCount,
+                    icon: Icons.storage_rounded,
+                    tone: localColor,
+                  ),
+                  if (chooseEdition)
+                    CNPopupMenuButton<SeriesResourceEdition>(
+                      tooltip: '资源版本范围',
+                      initialValue: selected,
+                      onSelected: (scope) =>
+                          setState(() => _selectedEdition = scope.edition),
+                      itemBuilder: (_) => [
+                        for (final scope in overview.editions)
+                          CNCheckedMenuItem(
+                            value: scope,
+                            checked: scope == selected,
+                            child: Text(scope.edition ?? '版本未标记'),
                           ),
-                        ),
-                        const SizedBox(width: 4),
                       ],
-                      AnimatedRotation(
-                        turns: _expanded ? .5 : 0,
-                        duration: CNMotion.normal,
-                        child: Icon(
-                          Icons.expand_more,
-                          size: 18,
-                          color: palette.textSecondary,
-                          semanticLabel: showDetailsLabel ? null : '资源详情',
-                        ),
-                      ),
-                    ],
+                      child: editionChip,
+                    )
+                  else if (selected.edition != null)
+                    editionChip,
+                ],
+              ),
+              trailing: Tooltip(
+                message: '资源详情',
+                child: AnimatedRotation(
+                  turns: _expanded ? .5 : 0,
+                  duration: CNMotion.normal,
+                  child: Icon(
+                    Icons.expand_more,
+                    size: 18,
+                    color: palette.textSecondary,
                   ),
-                  minTileHeight: 34,
-                  tilePadding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                  shape: const Border(),
-                  collapsedShape: const Border(),
-                  expandedCrossAxisAlignment: CrossAxisAlignment.start,
-                  onExpansionChanged: (value) =>
-                      setState(() => _expanded = value),
-                  children: _expanded
-                      ? [
-                          Divider(height: 12, color: palette.separator),
-                          _ResourceFiles(
-                            edition: selected,
-                            workFileCount: chooseEdition
-                                ? overview.fileCount
-                                : null,
-                            localColor: localColor,
-                          ),
-                        ]
-                      : const [],
                 ),
               ),
+              minTileHeight: 34,
+              tilePadding: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: 4,
+              ),
+              childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              shape: const Border(),
+              collapsedShape: const Border(),
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
+              onExpansionChanged: (value) => setState(() => _expanded = value),
+              children: _expanded
+                  ? [
+                      Divider(height: 12, color: palette.separator),
+                      _ResourceFiles(
+                        edition: selected,
+                        workFileCount: chooseEdition
+                            ? overview.fileCount
+                            : null,
+                        localColor: localColor,
+                      ),
+                    ]
+                  : const [],
             ),
-          );
-        },
+          ),
+        ),
       ),
     );
   }

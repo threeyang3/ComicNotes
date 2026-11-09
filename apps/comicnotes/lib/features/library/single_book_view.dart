@@ -54,6 +54,7 @@ class SingleBookView extends StatelessWidget {
     this.onResetCover,
     this.batchSelection,
     this.onToggleBatchItem,
+    this.showPublicationStatusOnCovers = true,
   });
   final Future<ComicDocument> Function(DocumentId)? openMetadataDocument;
   final Future<ComicInfo?> Function(DocumentId)? loadMetadata;
@@ -84,6 +85,7 @@ class SingleBookView extends StatelessWidget {
   final ValueChanged<LibraryEntry>? onCropCover, onResetCover;
   final Set<Object>? batchSelection;
   final ValueChanged<Object>? onToggleBatchItem;
+  final bool showPublicationStatusOnCovers;
 
   String _title(LibraryEntry entry) =>
       volumeDisplayName(entry, includeSeries: true, includeVolumeTitle: true);
@@ -266,6 +268,7 @@ class SingleBookView extends StatelessWidget {
                   cache: covers,
                 ),
                 entry.series.publicationStatus,
+                showStatus: showPublicationStatusOnCovers,
               ),
               selected,
             ),

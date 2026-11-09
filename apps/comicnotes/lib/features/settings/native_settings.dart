@@ -51,6 +51,8 @@ class NativeSettingsController {
     'communityTagVisibility': appPreferences.value.communityTagVisibility.name,
     'seriesReadingStatusSource':
         appPreferences.value.seriesReadingStatusSource.name,
+    'showPublicationStatusOnCovers':
+        appPreferences.value.showPublicationStatusOnCovers,
     'reader': {
       ...readerPreferences.defaults.toJson(),
       'direction': readerPreferences.defaults.direction ?? 'document',
@@ -154,6 +156,9 @@ class NativeSettingsController {
         appPreferences.setSeriesReadingStatusSource(
           _enum(SeriesReadingStatusSource.values, value),
         );
+      } else if (key == 'showPublicationStatusOnCovers') {
+        if (value is! bool) throw const FormatException('设置值无效');
+        appPreferences.setShowPublicationStatusOnCovers(value);
       } else if (key.startsWith('reader.')) {
         final field = key.substring('reader.'.length);
         Object? validated;

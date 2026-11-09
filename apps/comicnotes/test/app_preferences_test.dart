@@ -12,6 +12,7 @@ void main() {
     final preferences = AppPreferencesStore(file: file);
     addTearDown(preferences.dispose);
     preferences.setSeriesReadingStatusSource(SeriesReadingStatusSource.bangumi);
+    preferences.setShowPublicationStatusOnCovers(false);
     final widths = {'title': 280.0, 'author': 124.5};
     preferences.setLibraryColumnWidths(singleBooks: false, widths: widths);
     preferences.setLibraryColumnWidths(
@@ -44,6 +45,7 @@ void main() {
     addTearDown(reopened.dispose);
     expect(reopened.value.theme, ThemeMode.dark);
     expect(reopened.value.startupPage, AppStartupPage.lastRead);
+    expect(reopened.value.showPublicationStatusOnCovers, isFalse);
     expect(
       reopened.value.seriesReadingStatusSource,
       SeriesReadingStatusSource.bangumi,
@@ -77,6 +79,7 @@ void main() {
     addTearDown(reset.dispose);
     expect(reset.value.visibleSeriesColumns, {'author', 'progress'});
     expect(reset.value.visibleSingleBookColumns, isNull);
+    expect(reset.value.showPublicationStatusOnCovers, isFalse);
     expect(reset.value.seriesColumnWidths, reopened.value.seriesColumnWidths);
     expect(
       reset.value.singleBookColumnWidths,
@@ -103,6 +106,7 @@ void main() {
       final preferences = AppPreferencesStore(file: file);
       expect(preferences.value.theme, ThemeMode.system);
       expect(preferences.value.startupPage, AppStartupPage.home);
+      expect(preferences.value.showPublicationStatusOnCovers, isTrue);
       expect(
         preferences.value.seriesReadingStatusSource,
         SeriesReadingStatusSource.local,

@@ -36,6 +36,7 @@ class LibraryHome extends StatelessWidget {
     this.onExitSearch,
     this.searchResults,
     this.opening = false,
+    this.showPublicationStatusOnCovers = true,
   });
 
   final List<SeriesSummary> series;
@@ -49,6 +50,7 @@ class LibraryHome extends StatelessWidget {
   final VoidCallback? onSearch, onExitSearch;
   final Widget? searchResults;
   final bool opening;
+  final bool showPublicationStatusOnCovers;
 
   @override
   Widget build(BuildContext context) {
@@ -153,6 +155,7 @@ class LibraryHome extends StatelessWidget {
       covers: covers,
       wanted: wantToRead.contains(summary.series.id),
       opening: opening,
+      showPublicationStatusOnCovers: showPublicationStatusOnCovers,
       onRead: () =>
           onRead(readingEntry ?? _resumeEntry(summary) ?? _coverEntry(summary)),
       onShowSeries: () => onShowSeries(summary),
@@ -406,6 +409,7 @@ class _HomePoster extends StatelessWidget {
     required this.summary,
     required this.wanted,
     required this.opening,
+    required this.showPublicationStatusOnCovers,
     required this.onRead,
     required this.onShowSeries,
     required this.onToggleWantToRead,
@@ -417,6 +421,7 @@ class _HomePoster extends StatelessWidget {
   final LibraryEntry? readingEntry;
   final CoverCache? covers;
   final bool wanted, opening;
+  final bool showPublicationStatusOnCovers;
   final VoidCallback onRead, onShowSeries, onToggleWantToRead;
 
   List<PopupMenuEntry<_HomeAction>> _menuItems() => [
@@ -512,6 +517,7 @@ class _HomePoster extends StatelessWidget {
                         : seriesArtworkUri(summary),
                   ),
                   summary.series.publicationStatus,
+                  showStatus: showPublicationStatusOnCovers,
                 ),
               ),
             ),

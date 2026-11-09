@@ -275,8 +275,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byType(ComicCover).first);
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('添加备注'));
-      await tester.tap(find.text('添加备注'));
+      await tester.ensureVisible(find.byTooltip('添加备注'));
+      await tester.tap(find.byTooltip('添加备注'));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const ValueKey('library-remark-field')),

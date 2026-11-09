@@ -32,10 +32,12 @@ class PublicationStatusBadge extends StatelessWidget {
     super.key,
     required this.status,
     this.showPrefix = false,
+    this.onCover = false,
   });
 
   final PublicationStatus status;
   final bool showPrefix;
+  final bool onCover;
 
   @override
   Widget build(BuildContext context) {
@@ -45,33 +47,72 @@ class PublicationStatusBadge extends StatelessWidget {
         : status == PublicationStatus.unknown
         ? '状态未知'
         : status.label;
+    final color = switch (status) {
+      PublicationStatus.unknown => palette.textSecondary,
+      PublicationStatus.ongoing =>
+        palette.dark ? const Color(0xFFC4AD84) : const Color(0xFF806845),
+      PublicationStatus.completed =>
+        palette.dark ? const Color(0xFF9CB8A9) : const Color(0xFF526B60),
+    };
+    // Small cover labels need contrast even over fully black or white artwork.
+    final foreground = onCover
+        ? switch (status) {
+            PublicationStatus.unknown =>
+              palette.dark ? Colors.white : const Color(0xFF202024),
+            PublicationStatus.ongoing =>
+              palette.dark ? const Color(0xFFFFF4DF) : const Color(0xFF4C3A22),
+            PublicationStatus.completed =>
+              palette.dark ? const Color(0xFFEAF8F0) : const Color(0xFF2E4A3C),
+          }
+        : color;
     return Semantics(
       label: '连载状态：${status.label}',
       excludeSemantics: true,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: palette.surfaceElevated,
+          color: onCover
+              ? palette.surfaceElevated.withValues(
+                  alpha: MediaQuery.highContrastOf(context) ? 1 : .72,
+                )
+              : color.withValues(alpha: .10),
           borderRadius: CNRadius.pill,
         ),
-        child: CNBadge(
-          label: label,
-          color: status == PublicationStatus.unknown
-              ? palette.textSecondary
-              : palette.accent,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: onCover ? 6 : 8,
+            vertical: onCover ? 2 : 3,
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: onCover ? 10 : 11,
+              height: 1.25,
+              fontWeight: FontWeight.w500,
+              color: foreground,
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-Widget publicationStatusCover(Widget cover, PublicationStatus status) => Stack(
-  fit: StackFit.expand,
-  children: [
-    cover,
-    Positioned(
-      top: 8,
-      left: 8,
-      child: IgnorePointer(child: PublicationStatusBadge(status: status)),
-    ),
-  ],
-);
+Widget publicationStatusCover(
+  Widget cover,
+  PublicationStatus status, {
+  bool showStatus = true,
+}) => showStatus
+    ? Stack(
+        fit: StackFit.expand,
+        children: [
+          cover,
+          Positioned(
+            top: 6,
+            left: 6,
+            child: IgnorePointer(
+              child: PublicationStatusBadge(status: status, onCover: true),
+            ),
+          ),
+        ],
+      )
+    : cover;
