@@ -21,7 +21,7 @@ jobs:
     # Draft pushes stay local; marking the PR ready runs the same quality checks.
     # converted_to_draft also cancels an older run through workflow concurrency.
     if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
-    runs-on: ${{ vars.COMICNOTES_QUALITY_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.COMICNOTES_QUALITY_RUNNER && format('{0}-linux', vars.COMICNOTES_QUALITY_RUNNER) || 'ubuntu-latest' }}
     outputs:
       dart: ${{ steps.scope.outputs.dart }}
       macos: ${{ steps.scope.outputs.macos }}
@@ -83,7 +83,7 @@ jobs:
   dart:
     needs: scope
     if: needs.scope.outputs.dart == 'true'
-    runs-on: ${{ vars.COMICNOTES_QUALITY_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.COMICNOTES_QUALITY_RUNNER && format('{0}-linux', vars.COMICNOTES_QUALITY_RUNNER) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Verify preinstalled Flutter
@@ -99,7 +99,7 @@ jobs:
   macos:
     needs: scope
     if: needs.scope.outputs.macos == 'true'
-    runs-on: ${{ vars.COMICNOTES_QUALITY_RUNNER || 'macos-latest' }}
+    runs-on: ${{ vars.COMICNOTES_QUALITY_RUNNER && format('{0}-macos', vars.COMICNOTES_QUALITY_RUNNER) || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Verify preinstalled Flutter

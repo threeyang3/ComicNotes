@@ -32,8 +32,15 @@ void main() {
     expect(find.text('进度'), findsOneWidget);
     expect(find.byType(ComicCover), findsNothing);
 
-    Finder rowTitle(LibraryEntry entry) =>
-        find.text(volumeDisplayName(entry, includeSeries: true)).first;
+    Finder rowTitle(LibraryEntry entry) => find
+        .text(
+          volumeDisplayName(
+            entry,
+            includeSeries: true,
+            includeVolumeTitle: true,
+          ),
+        )
+        .first;
     await tester.tap(rowTitle(entries.first));
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();

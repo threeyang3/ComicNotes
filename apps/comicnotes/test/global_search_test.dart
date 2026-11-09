@@ -241,12 +241,15 @@ void main() {
           covers: covers,
         );
         for (final row in [cachedRow, missingRow]) {
-          final builder = tester.widget<FutureBuilder<File?>>(
-            find.descendant(
-              of: row,
-              matching: find.byType(FutureBuilder<File?>),
-            ),
-          );
+          final builder = tester
+              .widget<FutureBuilder<({File file, bool preferred})?>>(
+                find.descendant(
+                  of: row,
+                  matching: find.byType(
+                    FutureBuilder<({File file, bool preferred})?>,
+                  ),
+                ),
+              );
           await builder.future;
         }
         await tester.pump();

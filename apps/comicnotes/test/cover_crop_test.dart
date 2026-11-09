@@ -532,7 +532,7 @@ void main() {
         contains(reference.substring('manjian-cover:'.length)),
       );
       await tester.tap(find.text('系列'));
-      await tester.pumpAndSettle();
+      await _settleImageWork(tester, until: artwork);
       expect(
         tester.widget<ComicCover>(find.byType(ComicCover)).seriesCover,
         saved,
@@ -653,10 +653,11 @@ Future<void> _choosePreset(WidgetTester tester, String preset) async {
 
 // Native image decoding/encoding finishes outside the fake clock. Let it run
 // between frames instead of spinning pumpAndSettle on the loading indicator.
-Future<void> _settleImageWork(WidgetTester tester) async {
+Future<void> _settleImageWork(WidgetTester tester, {Finder? until}) async {
   for (var attempt = 0; attempt < 200; attempt++) {
     await tester.pump(const Duration(milliseconds: 20));
-    if (find.byType(CircularProgressIndicator).evaluate().isEmpty) {
+    if (find.byType(CircularProgressIndicator).evaluate().isEmpty &&
+        (until == null || until.evaluate().isNotEmpty)) {
       await tester.pumpAndSettle();
       return;
     }

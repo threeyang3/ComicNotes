@@ -84,7 +84,7 @@ void main() {
     'native confirmation uses destructive system button and cancellation is false',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-      Object? result;
+      var result = 0;
       late MethodCall received;
       messenger.setMockMethodCallHandler(channel, (call) async {
         received = call;
@@ -109,8 +109,13 @@ void main() {
         destructive: true,
       );
       expect(await confirm(), isFalse);
-      expect(received.arguments['destructive'], isTrue);
-      result = <String, dynamic>{};
+      expect(received.method, 'alert');
+      final actions = (received.arguments['actions'] as List).cast<Map>();
+      expect(actions.first['cancel'], isTrue);
+      expect(actions.last['label'], '仅删除下载');
+      expect(actions.last['destructive'], isTrue);
+      expect(actions.last['default'], isFalse);
+      result = 1;
       expect(await confirm(), isTrue);
       debugDefaultTargetPlatformOverride = null;
     },
