@@ -414,10 +414,17 @@ void main() {
             fixture.catalog.entries.first.series.description!,
           );
           expect(
-            find.descendant(of: coverRail, matching: description),
+            find.descendant(
+              of: find.byType(SeriesSynopsis),
+              matching: description,
+            ),
             findsOneWidget,
           );
-          expect(tester.getTopLeft(description).dy, greaterThan(tag.bottom));
+          expect(tester.getTopLeft(description).dy, greaterThan(title.bottom));
+          expect(
+            tester.getBottomLeft(description).dy,
+            lessThan(tester.getTopLeft(resourcePanel).dy),
+          );
           expect(tester.widget<Text>(description).maxLines, 3);
           await tester.tap(find.byTooltip('展开简介'));
           await tester.pumpAndSettle();
@@ -817,6 +824,29 @@ void main() {
       final otherOrder = entries.reversed.toList();
       final otherGroups = groupSeriesVolumes(otherOrder, byNumber: false);
       expect(otherGroups.expand((group) => group.entries), otherOrder);
+      final smaller = groupSeriesVolumes(entries, byNumber: true, groupSize: 5);
+      expect(smaller.map((group) => group.label), [
+        '第 1–5 卷',
+        '第 6–10 卷',
+        '第 12 项',
+      ]);
+      expect(
+        smaller[1].entries.last.document.id,
+        const DocumentId('10-alternate'),
+      );
+      expect(smaller.expand((group) => group.entries), entries);
+      expect(
+        groupSeriesVolumes(
+          entries,
+          byNumber: true,
+          groupSize: 20,
+        ).single.entries,
+        entries,
+      );
+      expect(
+        () => groupSeriesVolumes(entries, byNumber: true, groupSize: 0),
+        throwsArgumentError,
+      );
     },
   );
 

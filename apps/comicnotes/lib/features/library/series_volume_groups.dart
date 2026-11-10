@@ -19,8 +19,11 @@ int? seriesVolumeSortNumber(LibraryEntry entry) =>
 List<SeriesVolumeGroup> groupSeriesVolumes(
   List<LibraryEntry> sorted, {
   required bool byNumber,
+  int groupSize = 10,
 }) {
-  const groupSize = 10;
+  if (groupSize < 1) {
+    throw ArgumentError.value(groupSize, 'groupSize', 'must be positive');
+  }
   final spans = byNumber ? sorted.map(_numberSpan).toList() : null;
   final groups = <SeriesVolumeGroup>[];
   var start = 0;

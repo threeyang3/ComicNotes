@@ -162,23 +162,29 @@ class _PageCurlPainter extends CustomPainter {
       ..quadraticBezierTo(innerControl, height / 2, innerTop, 0)
       ..close();
 
-    // Three narrow translucent bands approximate a soft contact shadow without
-    // a blur/saveLayer allocation. Their width and darkness vanish at both ends.
-    for (final shadow in const [(.040, .045), (.021, .065), (.009, .11)]) {
-      final depth = width * shadow.$1 * lift;
-      canvas.drawPath(
-        band(
-          top + depth,
-          control + depth,
-          bottom + depth,
-          top,
-          control,
-          bottom,
-        ),
-        Paint()
-          ..color = const Color(0xff000000).withValues(alpha: shadow.$2 * lift),
-      );
-    }
+    // A tapered contact shadow moves with the lifted sheet. A gradient clipped
+    // to its curved outline stays soft without blur or an offscreen saveLayer.
+    final shadowDepth = width * .050 * lift;
+    final shadowBounds = Rect.fromLTRB(bottom, 0, top + shadowDepth, height);
+    canvas.drawPath(
+      band(
+        top + shadowDepth,
+        control + shadowDepth,
+        bottom + shadowDepth,
+        top,
+        control,
+        bottom,
+      ),
+      Paint()
+        ..shader = LinearGradient(
+          colors: [
+            const Color(0xff000000).withValues(alpha: .22 * lift),
+            const Color(0xff000000).withValues(alpha: .08 * lift),
+            const Color(0xff000000).withValues(alpha: 0),
+          ],
+          stops: const [0, .35, 1],
+        ).createShader(shadowBounds),
+    );
 
     final front = Path()
       ..moveTo(0, 0)
@@ -189,6 +195,29 @@ class _PageCurlPainter extends CustomPainter {
     canvas.save();
     canvas.clipPath(front);
     _drawInFoldCoordinates(canvas, size, width);
+    // The printed face catches light just before bending back. Shading the
+    // face as well as the underside gives the fold a rounded paper thickness.
+    final bendWidth = width * .055 * lift;
+    final bendBounds = Rect.fromLTRB(bottom - bendWidth, 0, top, height);
+    canvas.drawPath(
+      band(
+        top,
+        control,
+        bottom,
+        top - bendWidth,
+        control - bendWidth,
+        bottom - bendWidth,
+      ),
+      Paint()
+        ..shader = LinearGradient(
+          colors: [
+            const Color(0xffffffff).withValues(alpha: 0),
+            const Color(0xffffffff).withValues(alpha: .15 * lift),
+            const Color(0xff000000).withValues(alpha: .12 * lift),
+          ],
+          stops: const [0, .58, 1],
+        ).createShader(bendBounds),
+    );
     canvas.restore();
 
     // A little shadow underneath the returning edge separates the folded
@@ -235,14 +264,14 @@ class _PageCurlPainter extends CustomPainter {
     );
     _drawInFoldCoordinates(canvas, size, width);
     canvas.restore();
-    canvas.drawColor(paperColor.withValues(alpha: .92), BlendMode.srcOver);
+    canvas.drawColor(paperColor.withValues(alpha: .89), BlendMode.srcOver);
     final shadingBounds = Rect.fromLTRB(backBottom, 0, top, height);
     canvas.drawRect(
       shadingBounds,
       Paint()
         ..shader = LinearGradient(
           colors: [
-            const Color(0xff000000).withValues(alpha: .18 * lift),
+            const Color(0xff000000).withValues(alpha: .22 * lift),
             const Color(0xffffffff).withValues(alpha: .05 * lift),
             const Color(0xffffffff).withValues(alpha: .33 * lift),
             const Color(0xff000000).withValues(alpha: .19 * lift),
@@ -261,6 +290,16 @@ class _PageCurlPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = .8
         ..color = const Color(0xffffffff).withValues(alpha: .48 * lift),
+    );
+    final returningEdge = Path()
+      ..moveTo(backTop, 0)
+      ..quadraticBezierTo(backControl, height / 2, backBottom, height);
+    canvas.drawPath(
+      returningEdge,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = .7
+        ..color = paperColor.withValues(alpha: .85 * lift),
     );
     canvas.restore();
   }

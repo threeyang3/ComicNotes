@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -6,6 +7,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:comicnotes_reader/src/reader_page_curl.dart';
+import 'package:comicnotes_reader/src/reader_page_slide.dart';
 import 'package:flutter/cupertino.dart' show CupertinoAlertDialog;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -173,6 +175,191 @@ void main() {
       });
     }
   }
+
+  for (final vertical in [false, true]) {
+    for (final rtl in [false, true]) {
+      testWidgets('split slides retain both halves ($vertical, $rtl)', (
+        tester,
+      ) async {
+        final document = _TurnDocument(2, distinguishHalves: true);
+        final changed = <int>[];
+        final paused = <bool>[];
+        await _mount(
+          tester,
+          document,
+          preferences: ReaderPreferences(
+            layout: vertical ? 'vertical' : 'horizontal',
+            direction: rtl ? 'rightToLeft' : 'leftToRight',
+            splitWide: true,
+          ),
+          rotations: {
+            const PageId('page-0'): const ReaderPageRotation(
+              quarterTurns: 1,
+              sourceAspectRatio: .5,
+            ),
+          },
+          onPageChanged: changed.add,
+          onPaused: paused.add,
+          trackFrames: true,
+        );
+        final reads = List<int>.of(document.reads);
+        final controller = tester
+            .widget<PageView>(find.byType(PageView))
+            .controller;
+        expect(find.text('1a / 2'), findsOneWidget);
+        // A backwards key at the beginning must not discard split-page state.
+        await tester.sendKeyEvent(
+          rtl ? LogicalKeyboardKey.arrowRight : LogicalKeyboardKey.arrowLeft,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('1a / 2'), findsOneWidget);
+        await tester.tap(find.byTooltip('下一页'));
+        await tester.pump();
+        final slide = tester.widget<ReaderPageSlide>(
+          find.byType(ReaderPageSlide),
+        );
+        expect(slide.outgoing, isNotNull);
+        expect(slide.outgoing!.images, hasLength(1));
+        final firstHalfColor = await _frameCenterColor(tester, slide.outgoing!);
+        expect(slide.axis, vertical ? Axis.vertical : Axis.horizontal);
+        expect(slide.reverse, rtl);
+        expect(slide.progress.value, 0);
+        final incoming = tester.widget<SlideTransition>(
+          find.descendant(
+            of: find.byType(ReaderPageSlide),
+            matching: find.byType(SlideTransition),
+          ),
+        );
+        expect(
+          incoming.position.value,
+          vertical ? Offset(0, rtl ? -1 : 1) : Offset(rtl ? -1 : 1, 0),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 90));
+        expect(slide.progress.value, inExclusiveRange(0, 1));
+        expect(paused.last, isTrue);
+        await tester.pumpAndSettle();
+        expect(find.text('1b / 2'), findsOneWidget);
+        expect(slide.outgoing!.isDisposed, isTrue);
+        expect(paused.last, isFalse);
+        expect(
+          tester.widget<PageView>(find.byType(PageView)).controller,
+          same(controller),
+        );
+        expect(controller!.page, 0);
+        expect(document.reads, reads);
+        expect(changed, isEmpty);
+
+        // Leaving the second half must retain that half while the next page
+        // enters; updating the global half must not flash the first half.
+        await tester.tap(find.byTooltip('下一页'));
+        await tester.pump();
+        final departure = tester.widget<ReaderPageSlide>(
+          find.byType(ReaderPageSlide),
+        );
+        expect(departure.outgoing, isNotNull);
+        expect(
+          await _frameCenterColor(tester, departure.outgoing!),
+          isNot(firstHalfColor),
+        );
+        expect(departure.reverse, rtl);
+        await tester.pumpAndSettle();
+        expect(departure.outgoing!.isDisposed, isTrue);
+        expect(find.text('2 / 2'), findsOneWidget);
+        expect(changed, [1]);
+        await tester.tap(find.byTooltip('上一页'));
+        await tester.pump();
+        final returning = tester.widget<ReaderPageSlide>(
+          find.byType(ReaderPageSlide),
+        );
+        expect(returning.outgoing, isNotNull);
+        expect(returning.reverse, !rtl);
+        await tester.pumpAndSettle();
+        expect(find.text('1b / 2'), findsOneWidget);
+        expect(returning.outgoing!.isDisposed, isTrue);
+        expect(document.reads, reads);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+  }
+
+  testWidgets(
+    'rapid slide inputs retarget the current offset without jumping',
+    (tester) async {
+      final document = _TurnDocument(5);
+      final changed = <int>[];
+      await _mount(tester, document, onPageChanged: changed.add);
+      final controller = tester
+          .widget<PageView>(find.byType(PageView))
+          .controller!;
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 70));
+      final firstOffset = controller.page!;
+      expect(firstOffset, inExclusiveRange(0, 1));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      expect(controller.page, closeTo(firstOffset, .001));
+      await tester.pump();
+      expect(controller.page, closeTo(firstOffset, .001));
+      await tester.pump(const Duration(milliseconds: 90));
+      final secondOffset = controller.page!;
+      expect(secondOffset, greaterThan(firstOffset));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      expect(controller.page, closeTo(secondOffset, .001));
+      await tester.pumpAndSettle();
+      expect(controller.page, 1);
+      expect(find.text('2 / 5'), findsOneWidget);
+      expect(changed, [1, 2, 1]);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('rapid split input and memory pressure release outgoing frames', (
+    tester,
+  ) async {
+    final document = _TurnDocument(2);
+    await _mount(
+      tester,
+      document,
+      preferences: const ReaderPreferences(splitWide: true),
+      rotations: {
+        const PageId('page-0'): const ReaderPageRotation(
+          quarterTurns: 1,
+          sourceAspectRatio: .5,
+        ),
+      },
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    final frame = tester
+        .widget<ReaderPageSlide>(find.byType(ReaderPageSlide))
+        .outgoing!;
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(frame.isDisposed, isTrue);
+    expect(find.text('1a / 2'), findsOneWidget);
+    expect(
+      tester.widget<ReaderPageSlide>(find.byType(ReaderPageSlide)).outgoing,
+      isNull,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    final second = tester
+        .widget<ReaderPageSlide>(find.byType(ReaderPageSlide))
+        .outgoing!;
+    tester.binding.handleMemoryPressure();
+    await tester.pumpAndSettle();
+    expect(second.isDisposed, isTrue);
+    expect(find.text('1b / 2'), findsOneWidget);
+    expect(
+      tester.widget<ReaderPageSlide>(find.byType(ReaderPageSlide)).outgoing,
+      isNull,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('rapid input settles curl without retaining older pages', (
     tester,
@@ -888,7 +1075,7 @@ Future<void> _mount(
 }
 
 class _TurnDocument extends ComicDocument {
-  _TurnDocument(int count)
+  _TurnDocument(int count, {bool distinguishHalves = false})
     : pages = List.generate(
         count,
         (index) => ComicPage(
@@ -908,6 +1095,16 @@ class _TurnDocument extends ComicDocument {
       bytes = List.generate(count, (index) {
         final image = img.Image(width: 16, height: 32);
         img.fill(image, color: img.ColorRgba8(index * 40, 40, 160, 255));
+        if (distinguishHalves) {
+          img.fillRect(
+            image,
+            x1: 0,
+            y1: 16,
+            x2: 15,
+            y2: 31,
+            color: img.ColorRgba8(200, 100, 40, 255),
+          );
+        }
         return img.encodePng(image);
       });
 
@@ -938,6 +1135,29 @@ class _TurnDocument extends ComicDocument {
   @override
   void close() {}
 }
+
+Future<List<int>> _frameCenterColor(
+  WidgetTester tester,
+  ReaderCurlFrame frame,
+) async => (await tester.runAsync(() async {
+  final recorder = ui.PictureRecorder();
+  Canvas(recorder)
+    ..scale(16 / frame.size.width, 16 / frame.size.height)
+    ..drawPicture(frame.picture);
+  // Keep the original frame alive; this tiny raster is only a test assertion.
+  final picture = recorder.endRecording();
+  try {
+    final image = await picture.toImage(16, 16);
+    try {
+      final bytes = (await image.toByteData())!.buffer.asUint8List();
+      return bytes.sublist((8 * 16 + 8) * 4, (8 * 16 + 8) * 4 + 4);
+    } finally {
+      image.dispose();
+    }
+  } finally {
+    picture.dispose();
+  }
+}))!;
 
 class _SlowTurnDocument extends _TurnDocument {
   _SlowTurnDocument() : super(4);

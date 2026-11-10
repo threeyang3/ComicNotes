@@ -32,28 +32,27 @@ class SeriesCredits extends StatelessWidget {
     if (author.isEmpty && publisher.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: CNSpace.xxs),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
           if (author.isNotEmpty)
-            Flexible(
-              child: onBrowseAuthor == null
-                  ? _SeriesCredit.author(author)
-                  : TextButton(
-                      key: const ValueKey('series-author-link'),
-                      onPressed: () => onBrowseAuthor!(author),
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        minimumSize: const Size(0, 28),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        alignment: Alignment.centerLeft,
-                      ),
-                      child: _SeriesCredit.author(author),
+            onBrowseAuthor == null
+                ? _SeriesCredit.author(author)
+                : TextButton(
+                    key: const ValueKey('series-author-link'),
+                    onPressed: () => onBrowseAuthor!(author),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      minimumSize: const Size(0, 28),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      alignment: Alignment.centerLeft,
                     ),
-            ),
+                    child: _SeriesCredit.author(author),
+                  ),
           if (author.isNotEmpty && publisher.isNotEmpty)
-            const SizedBox(width: CNSpace.xs),
-          if (publisher.isNotEmpty)
-            Flexible(flex: 2, child: _SeriesCredit.publisher(publisher)),
+            const SizedBox(height: CNSpace.xxs),
+          if (publisher.isNotEmpty) _SeriesCredit.publisher(publisher),
         ],
       ),
     );
@@ -83,6 +82,7 @@ class _SeriesCredit extends StatelessWidget {
       excludeFromSemantics: true,
       child: Row(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
             width: 20,
@@ -104,8 +104,10 @@ class _SeriesCredit extends StatelessWidget {
           Flexible(
             child: Text(
               value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              maxLines: _emphasized ? null : 1,
+              overflow: _emphasized
+                  ? TextOverflow.visible
+                  : TextOverflow.ellipsis,
               semanticsLabel: '$_label，$value',
               style: CNTypography.bodySecondary.copyWith(
                 color: _emphasized

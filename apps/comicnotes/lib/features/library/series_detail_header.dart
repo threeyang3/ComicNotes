@@ -308,7 +308,6 @@ class SeriesDetailCoverRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final series = summary.series;
-    final description = series.description?.trim() ?? '';
     final cover = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onSecondaryTapUp: onContextMenu == null
@@ -385,11 +384,6 @@ class SeriesDetailCoverRail extends StatelessWidget {
             seriesId: series.id.value,
             appPreferences: appPreferences,
           ),
-        if (description.isNotEmpty)
-          Padding(
-            padding: EdgeInsets.only(top: compact ? 10 : 12),
-            child: _SeriesSynopsis(description: description),
-          ),
       ],
     );
   }
@@ -443,16 +437,16 @@ class _LocalReadingStatus extends StatelessWidget {
   }
 }
 
-class _SeriesSynopsis extends StatefulWidget {
-  const _SeriesSynopsis({required this.description});
+class SeriesSynopsis extends StatefulWidget {
+  const SeriesSynopsis({super.key, required this.description});
 
   final String description;
 
   @override
-  State<_SeriesSynopsis> createState() => _SeriesSynopsisState();
+  State<SeriesSynopsis> createState() => _SeriesSynopsisState();
 }
 
-class _SeriesSynopsisState extends State<_SeriesSynopsis> {
+class _SeriesSynopsisState extends State<SeriesSynopsis> {
   static const _previewLines = 3;
   bool _expanded = false;
 

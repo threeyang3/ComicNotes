@@ -39,6 +39,7 @@ void main() {
     controller = null;
     await Future<void>.delayed(Duration.zero);
     app.dispose();
+    reader.dispose();
     messenger.setMockMethodCallHandler(channel, null);
     directory.deleteSync(recursive: true);
   });
@@ -80,6 +81,11 @@ void main() {
     expect(first['communityTagVisibility'], 'automatic');
     expect(first['seriesReadingStatusSource'], 'local');
     expect(first['showPublicationStatusOnCovers'], isTrue);
+    expect(first['libraryCoverWidth'], 160);
+    expect(first['seriesVolumesPerPage'], 10);
+    expect(first['seriesVolumeLayout'], 'adaptive');
+    expect(first['seriesDescriptionPosition'], 'aboveVolumes');
+    expect(first['seriesResourceOverviewPosition'], 'aboveVolumes');
     expect((first['reader'] as Map)['fit'], 'page');
     expect((first['reader'] as Map)['direction'], 'document');
     expect(first['actions'], {
@@ -110,6 +116,39 @@ void main() {
       reopened.value.seriesReadingStatusSource,
       SeriesReadingStatusSource.bangumi,
     );
+  });
+
+  test('native library display choices survive reopening', () async {
+    controller = NativeSettingsController(
+      appPreferences: app,
+      readerPreferences: reader,
+    );
+    // AppKit numeric popups retain numeric representedObject values, while
+    // named layout/placement options use their shared serialized enum names.
+    await change('libraryCoverWidth', 240);
+    await change('seriesVolumesPerPage', 50);
+    await change('seriesVolumeLayout', 'comfortable');
+    await change('seriesDescriptionPosition', 'belowVolumes');
+    final saved = await change('seriesResourceOverviewPosition', 'hidden');
+    expect(saved['libraryCoverWidth'], 240);
+    expect(saved['seriesVolumesPerPage'], 50);
+    expect(saved['seriesVolumeLayout'], 'comfortable');
+    expect(saved['seriesDescriptionPosition'], 'belowVolumes');
+    expect(saved['seriesResourceOverviewPosition'], 'hidden');
+    final restored = AppPreferencesStore(file: app.file);
+    addTearDown(restored.dispose);
+    expect(restored.value.libraryCoverWidth, 240);
+    expect(restored.value.seriesVolumesPerPage, 50);
+    expect(restored.value.seriesVolumeLayout, SeriesVolumeLayout.comfortable);
+    expect(
+      restored.value.seriesDescriptionPosition,
+      SeriesInfoPosition.belowVolumes,
+    );
+    expect(
+      restored.value.seriesResourceOverviewPosition,
+      SeriesInfoPosition.hidden,
+    );
+    expect(restored.value.startupPage, AppStartupPage.home);
   });
 
   test(
@@ -194,6 +233,7 @@ void main() {
       await change('communityTagVisibility', 'alwaysShow');
       await change('reader.fit', 'width');
       await change('reader.layout', 'continuous');
+      await change('reader.turnEffect', 'curl');
       await change('reader.direction', 'leftToRight');
       await change('reader.doublePage', true);
       await change('reader.coverAlone', false);
@@ -210,8 +250,10 @@ void main() {
         CommunityTagVisibility.alwaysShow,
       );
       final restored = ReaderPreferencesStore(file: reader.file);
+      addTearDown(restored.dispose);
       expect(restored.defaults.fit, 'width');
       expect(restored.defaults.layout, 'continuous');
+      expect(restored.defaults.turnEffect, 'curl');
       expect(restored.defaults.direction, 'leftToRight');
       expect(restored.defaults.doublePage, isTrue);
       expect(restored.defaults.coverAlone, isFalse);
@@ -221,6 +263,7 @@ void main() {
       expect(restored.forSeries('specific-series').fit, 'height');
       expect(restored.forSeries('specific-series').direction, 'rightToLeft');
       expect(restored.forSeries('specific-series').brightness, .8);
+      expect(restored.forSeries('specific-series').turnEffect, 'slide');
       final followsDocument = await change('reader.direction', 'document');
       expect(reader.defaults.direction, isNull);
       expect((followsDocument['reader'] as Map)['direction'], 'document');
@@ -264,6 +307,7 @@ void main() {
       );
       expect(reader.defaults.fit, 'height');
       expect(reader.forSeries('series').fit, 'width');
+      expect(calls.where((call) => call.method == 'update'), isEmpty);
       expect(
         ((await native('getSnapshot') as Map)['reader'] as Map)['fit'],
         'height',
@@ -283,8 +327,18 @@ void main() {
       ('communityTagVisibility', false),
       ('seriesReadingStatusSource', 'unknown'),
       ('showPublicationStatusOnCovers', 'false'),
+      ('libraryCoverWidth', 100),
+      ('libraryCoverWidth', '160'),
+      ('libraryCoverWidth', double.nan),
+      ('seriesVolumesPerPage', 0),
+      ('seriesVolumesPerPage', 20.0),
+      ('seriesVolumesPerPage', '20'),
+      ('seriesVolumeLayout', 'unknown'),
+      ('seriesDescriptionPosition', false),
+      ('seriesResourceOverviewPosition', 'unknown'),
       ('reader.fit', 'stretch'),
       ('reader.layout', 'unknown'),
+      ('reader.turnEffect', 'unknown'),
       ('reader.direction', 'unknown'),
       ('reader.doublePage', 1),
       ('reader.brightness', .1),
@@ -381,11 +435,19 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(calls.last.method, 'update');
       expect((calls.last.arguments as Map)['appearance'], 'dark');
+      reader.setDefaults(const ReaderPreferences(turnEffect: 'curl'));
+      await Future<void>.delayed(Duration.zero);
+      expect(calls.last.method, 'update');
+      expect(
+        ((calls.last.arguments as Map)['reader'] as Map)['turnEffect'],
+        'curl',
+      );
       controller!.dispose();
       await Future<void>.delayed(Duration.zero);
       final count = calls.length;
       expect(calls.last.method, 'close');
       app.setTheme(ThemeMode.light);
+      reader.setDefaults(const ReaderPreferences(turnEffect: 'fade'));
       await Future<void>.delayed(Duration.zero);
       expect(calls.length, count);
       expect(await controller!.show(), isFalse);

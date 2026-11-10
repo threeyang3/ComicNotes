@@ -241,6 +241,7 @@ class ReaderPreferencesStore extends ChangeNotifier {
   void setDefaults(ReaderPreferences value) {
     _persist(value, _series);
     _defaults = value;
+    notifyListeners();
   }
 
   void reset(String id) {

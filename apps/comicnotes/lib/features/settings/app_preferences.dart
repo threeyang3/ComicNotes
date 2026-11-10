@@ -10,6 +10,24 @@ enum SeriesRatingSource { community, personal }
 
 enum SeriesReadingStatusSource { local, bangumi }
 
+enum SeriesVolumeLayout {
+  adaptive('双列卡片'),
+  comfortable('单列卡片'),
+  compact('紧凑列表');
+
+  const SeriesVolumeLayout(this.label);
+  final String label;
+}
+
+enum SeriesInfoPosition {
+  aboveVolumes('卷册列表上方'),
+  belowVolumes('卷册列表下方'),
+  hidden('隐藏');
+
+  const SeriesInfoPosition(this.label);
+  final String label;
+}
+
 typedef LibraryColumnStyle = ({String? title, String? template});
 
 enum CommunityTagVisibility {
@@ -32,6 +50,11 @@ class AppPreferences {
     this.seriesRatingSource = SeriesRatingSource.community,
     this.seriesReadingStatusSource = SeriesReadingStatusSource.local,
     this.showPublicationStatusOnCovers = true,
+    this.libraryCoverWidth = 160,
+    this.seriesVolumesPerPage = 10,
+    this.seriesVolumeLayout = SeriesVolumeLayout.adaptive,
+    this.seriesDescriptionPosition = SeriesInfoPosition.aboveVolumes,
+    this.seriesResourceOverviewPosition = SeriesInfoPosition.aboveVolumes,
     this.visibleSeriesColumns,
     this.visibleSingleBookColumns,
     this.seriesColumnStyles = const {},
@@ -46,6 +69,14 @@ class AppPreferences {
   final SeriesRatingSource seriesRatingSource;
   final SeriesReadingStatusSource seriesReadingStatusSource;
   final bool showPublicationStatusOnCovers;
+  static const libraryCoverWidths = [128.0, 160.0, 200.0, 240.0];
+  static const seriesPageSizes = [10, 20, 50, 100];
+
+  final double libraryCoverWidth;
+  final int seriesVolumesPerPage;
+  final SeriesVolumeLayout seriesVolumeLayout;
+  final SeriesInfoPosition seriesDescriptionPosition;
+  final SeriesInfoPosition seriesResourceOverviewPosition;
   final Set<String>? visibleSeriesColumns;
   final Set<String>? visibleSingleBookColumns;
   final Map<String, LibraryColumnStyle> seriesColumnStyles;
@@ -60,6 +91,11 @@ class AppPreferences {
     SeriesRatingSource? seriesRatingSource,
     SeriesReadingStatusSource? seriesReadingStatusSource,
     bool? showPublicationStatusOnCovers,
+    double? libraryCoverWidth,
+    int? seriesVolumesPerPage,
+    SeriesVolumeLayout? seriesVolumeLayout,
+    SeriesInfoPosition? seriesDescriptionPosition,
+    SeriesInfoPosition? seriesResourceOverviewPosition,
     Map<String, double>? seriesColumnWidths,
     Map<String, double>? singleBookColumnWidths,
   }) => AppPreferences(
@@ -72,6 +108,13 @@ class AppPreferences {
         seriesReadingStatusSource ?? this.seriesReadingStatusSource,
     showPublicationStatusOnCovers:
         showPublicationStatusOnCovers ?? this.showPublicationStatusOnCovers,
+    libraryCoverWidth: libraryCoverWidth ?? this.libraryCoverWidth,
+    seriesVolumesPerPage: seriesVolumesPerPage ?? this.seriesVolumesPerPage,
+    seriesVolumeLayout: seriesVolumeLayout ?? this.seriesVolumeLayout,
+    seriesDescriptionPosition:
+        seriesDescriptionPosition ?? this.seriesDescriptionPosition,
+    seriesResourceOverviewPosition:
+        seriesResourceOverviewPosition ?? this.seriesResourceOverviewPosition,
     visibleSeriesColumns: visibleSeriesColumns,
     visibleSingleBookColumns: visibleSingleBookColumns,
     seriesColumnStyles: seriesColumnStyles,
@@ -92,6 +135,11 @@ class AppPreferences {
     seriesRatingSource: seriesRatingSource,
     seriesReadingStatusSource: seriesReadingStatusSource,
     showPublicationStatusOnCovers: showPublicationStatusOnCovers,
+    libraryCoverWidth: libraryCoverWidth,
+    seriesVolumesPerPage: seriesVolumesPerPage,
+    seriesVolumeLayout: seriesVolumeLayout,
+    seriesDescriptionPosition: seriesDescriptionPosition,
+    seriesResourceOverviewPosition: seriesResourceOverviewPosition,
     visibleSeriesColumns: singleBooks ? visibleSeriesColumns : columns,
     visibleSingleBookColumns: singleBooks ? columns : visibleSingleBookColumns,
     seriesColumnStyles: singleBooks
@@ -130,6 +178,19 @@ class AppPreferences {
         : SeriesReadingStatusSource.local,
     showPublicationStatusOnCovers:
         json['showPublicationStatusOnCovers'] != false,
+    libraryCoverWidth: _readCoverWidth(json['libraryCoverWidth']),
+    seriesVolumesPerPage: _readPageSize(json['seriesVolumesPerPage']),
+    seriesVolumeLayout:
+        SeriesVolumeLayout.values
+            .where((value) => value.name == json['seriesVolumeLayout'])
+            .firstOrNull ??
+        SeriesVolumeLayout.adaptive,
+    seriesDescriptionPosition: _readInfoPosition(
+      json['seriesDescriptionPosition'],
+    ),
+    seriesResourceOverviewPosition: _readInfoPosition(
+      json['seriesResourceOverviewPosition'],
+    ),
     visibleSeriesColumns: _readVisibleColumns(json['visibleSeriesColumns']),
     visibleSingleBookColumns: _readVisibleColumns(
       json['visibleSingleBookColumns'],
@@ -139,6 +200,20 @@ class AppPreferences {
     seriesColumnWidths: _readColumnWidths(json['seriesColumnWidths']),
     singleBookColumnWidths: _readColumnWidths(json['singleBookColumnWidths']),
   );
+
+  static double _readCoverWidth(Object? value) =>
+      value is num && libraryCoverWidths.contains(value.toDouble())
+      ? value.toDouble()
+      : 160;
+
+  static int _readPageSize(Object? value) =>
+      value is int && seriesPageSizes.contains(value) ? value : 10;
+
+  static SeriesInfoPosition _readInfoPosition(Object? value) =>
+      SeriesInfoPosition.values
+          .where((item) => item.name == value)
+          .firstOrNull ??
+      SeriesInfoPosition.aboveVolumes;
 
   static Map<String, double> _readColumnWidths(Object? value) {
     if (value is! Map) return const {};
@@ -209,6 +284,11 @@ class AppPreferences {
     'seriesRatingSource': seriesRatingSource.name,
     'seriesReadingStatusSource': seriesReadingStatusSource.name,
     'showPublicationStatusOnCovers': showPublicationStatusOnCovers,
+    'libraryCoverWidth': libraryCoverWidth,
+    'seriesVolumesPerPage': seriesVolumesPerPage,
+    'seriesVolumeLayout': seriesVolumeLayout.name,
+    'seriesDescriptionPosition': seriesDescriptionPosition.name,
+    'seriesResourceOverviewPosition': seriesResourceOverviewPosition.name,
     if (visibleSeriesColumns case final columns?)
       'visibleSeriesColumns': columns.toList()..sort(),
     if (visibleSingleBookColumns case final columns?)
@@ -257,6 +337,18 @@ class AppPreferencesStore extends ChangeNotifier {
       _save(_value.copyWith(seriesReadingStatusSource: value));
   void setShowPublicationStatusOnCovers(bool value) =>
       _save(_value.copyWith(showPublicationStatusOnCovers: value));
+  void setLibraryCoverWidth(double value) => _save(
+    _value.copyWith(libraryCoverWidth: AppPreferences._readCoverWidth(value)),
+  );
+  void setSeriesVolumesPerPage(int value) => _save(
+    _value.copyWith(seriesVolumesPerPage: AppPreferences._readPageSize(value)),
+  );
+  void setSeriesVolumeLayout(SeriesVolumeLayout value) =>
+      _save(_value.copyWith(seriesVolumeLayout: value));
+  void setSeriesDescriptionPosition(SeriesInfoPosition value) =>
+      _save(_value.copyWith(seriesDescriptionPosition: value));
+  void setSeriesResourceOverviewPosition(SeriesInfoPosition value) =>
+      _save(_value.copyWith(seriesResourceOverviewPosition: value));
   void setVisibleLibraryColumns({
     required bool singleBooks,
     required Set<String>? columns,
@@ -289,6 +381,12 @@ class AppPreferencesStore extends ChangeNotifier {
         next.seriesReadingStatusSource == _value.seriesReadingStatusSource &&
         next.showPublicationStatusOnCovers ==
             _value.showPublicationStatusOnCovers &&
+        next.libraryCoverWidth == _value.libraryCoverWidth &&
+        next.seriesVolumesPerPage == _value.seriesVolumesPerPage &&
+        next.seriesVolumeLayout == _value.seriesVolumeLayout &&
+        next.seriesDescriptionPosition == _value.seriesDescriptionPosition &&
+        next.seriesResourceOverviewPosition ==
+            _value.seriesResourceOverviewPosition &&
         setEquals(next.visibleSeriesColumns, _value.visibleSeriesColumns) &&
         setEquals(
           next.visibleSingleBookColumns,

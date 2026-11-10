@@ -342,7 +342,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   _VolumeSort _volumeSort = _VolumeSort.numberAscending;
   final _volumeGroupAnchors =
       <(SeriesId, _VolumeSort, String?, LibraryReadingFilter?), DocumentId>{};
-  double _coverWidth = 160;
+  double get _coverWidth => _appPreferences.value.libraryCoverWidth;
   int _navigation = 0;
   bool _startupRestorePending = false;
   int? _startupRestoreNavigation;
@@ -410,6 +410,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   void initState() {
     super.initState();
+    _appPreferences.addListener(_refreshDisplayPreferences);
     _filter = switch (_appPreferences.value.startupPage) {
       AppStartupPage.home => '主页',
       AppStartupPage.library || AppStartupPage.lastRead => '全部',
@@ -572,6 +573,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   void dispose() {
+    _appPreferences.removeListener(_refreshDisplayPreferences);
     _sourceLinks.dispose();
     _localFiles.dispose();
     unawaited(_agentLinks?.cancel());
@@ -1029,6 +1031,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     : _filter == '主页' || _filter == '搜索'
                     ? LibraryHome(
                         series: allSeries,
+                        coverWidth: _coverWidth,
+                        onCoverWidth: _setCoverWidth,
                         showPublicationStatusOnCovers:
                             _appPreferences.value.showPublicationStatusOnCovers,
                         wantToRead: _catalog.wantToReadSeriesIds,
@@ -1207,8 +1211,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 _sort = value;
                                 _listSortRevision++;
                               }),
-                              onCoverWidth: (value) =>
-                                  setState(() => _coverWidth = value),
+                              onCoverWidth: _setCoverWidth,
                               onAdd: _addPublication,
                               onImport: _addComics,
                               onAddToShelf: selectedShelf == null
@@ -1491,6 +1494,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
       setState(() {});
     } catch (_) {
       _showMessage('列宽未能保存，请重试。');
+    }
+  }
+
+  void _refreshDisplayPreferences() {
+    if (mounted) setState(() {});
+  }
+
+  void _setCoverWidth(double value) {
+    try {
+      _appPreferences.setLibraryCoverWidth(value);
+    } catch (_) {
+      _showMessage('封面尺寸未能保存，请检查本机存储权限后重试。');
     }
   }
 
@@ -1915,6 +1930,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             widget.preparations,
             widget.sources?.discovery,
             _storageRevision,
+            _appPreferences,
           ]),
           builder: (context, _) {
             final catalog = _catalog;
@@ -3512,6 +3528,7 @@ class _LibraryHeader extends StatelessWidget {
                             128: '小',
                             160: '中',
                             200: '大',
+                            240: '特大',
                           }.entries)
                             CNCheckedMenuItem(
                               value: 'size:${size.key}',
@@ -4328,7 +4345,12 @@ class _SeriesDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final documents = [...summary.documents]
       ..sort((a, b) => _compareSeriesVolumes(sort, a, b));
-    final groups = groupSeriesVolumes(documents, byNumber: sort.byNumber);
+    final preferences = appPreferences.value;
+    final groups = groupSeriesVolumes(
+      documents,
+      byNumber: sort.byNumber,
+      groupSize: preferences.seriesVolumesPerPage,
+    );
     final savedGroup = volumeGroupAnchor == null
         ? -1
         : groups.indexWhere(
@@ -4524,9 +4546,18 @@ class _SeriesDetailScreen extends StatelessWidget {
                   ),
                 );
                 final resources = SliverToBoxAdapter(
+                  key: const ValueKey('series-resource-overview'),
                   child: SeriesResourceOverviewPanel(
                     key: ValueKey(summary.series.id),
                     overview: resourceOverview,
+                  ),
+                );
+                final description = summary.series.description?.trim() ?? '';
+                final synopsis = SliverToBoxAdapter(
+                  key: const ValueKey('series-description'),
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 16, bottom: 8),
+                    child: SeriesSynopsis(description: description),
                   ),
                 );
                 final coverRail = Column(
@@ -4585,7 +4616,10 @@ class _SeriesDetailScreen extends StatelessWidget {
                       SliverLayoutBuilder(
                         builder: (context, constraints) {
                           // Leave room for the cover and status in each cell.
-                          final columns = constraints.crossAxisExtent >= 510
+                          final columns =
+                              preferences.seriesVolumeLayout ==
+                                      SeriesVolumeLayout.adaptive &&
+                                  constraints.crossAxisExtent >= 510
                               ? 2
                               : 1;
                           Widget tile(int index) => _volumeTile(
@@ -4651,8 +4685,23 @@ class _SeriesDetailScreen extends StatelessWidget {
                                       padding: const EdgeInsets.only(top: 16),
                                       sliver: rail,
                                     ),
-                                    resources,
+                                    if (description.isNotEmpty &&
+                                        preferences.seriesDescriptionPosition ==
+                                            SeriesInfoPosition.aboveVolumes)
+                                      synopsis,
+                                    if (preferences
+                                            .seriesResourceOverviewPosition ==
+                                        SeriesInfoPosition.aboveVolumes)
+                                      resources,
                                     volumes,
+                                    if (description.isNotEmpty &&
+                                        preferences.seriesDescriptionPosition ==
+                                            SeriesInfoPosition.belowVolumes)
+                                      synopsis,
+                                    if (preferences
+                                            .seriesResourceOverviewPosition ==
+                                        SeriesInfoPosition.belowVolumes)
+                                      resources,
                                   ],
                                 )
                               : SliverCrossAxisGroup(
@@ -4668,7 +4717,30 @@ class _SeriesDetailScreen extends StatelessWidget {
                                           left: 20,
                                         ),
                                         sliver: SliverMainAxisGroup(
-                                          slivers: [header, resources, volumes],
+                                          slivers: [
+                                            header,
+                                            if (description.isNotEmpty &&
+                                                preferences
+                                                        .seriesDescriptionPosition ==
+                                                    SeriesInfoPosition
+                                                        .aboveVolumes)
+                                              synopsis,
+                                            if (preferences
+                                                    .seriesResourceOverviewPosition ==
+                                                SeriesInfoPosition.aboveVolumes)
+                                              resources,
+                                            volumes,
+                                            if (description.isNotEmpty &&
+                                                preferences
+                                                        .seriesDescriptionPosition ==
+                                                    SeriesInfoPosition
+                                                        .belowVolumes)
+                                              synopsis,
+                                            if (preferences
+                                                    .seriesResourceOverviewPosition ==
+                                                SeriesInfoPosition.belowVolumes)
+                                              resources,
+                                          ],
                                         ),
                                       ),
                                     ),
@@ -4705,6 +4777,7 @@ class _SeriesDetailScreen extends StatelessWidget {
       children: [
         Divider(height: 1, color: CNPalette.of(context).separator),
         _SeriesVolumeRow(
+          layout: appPreferences.value.seriesVolumeLayout,
           onFolderSettings: onFolderSettingsVolume == null
               ? null
               : () => onFolderSettingsVolume!(entry),
@@ -4814,7 +4887,7 @@ class _SeriesDetailScreen extends StatelessWidget {
       ],
     );
     final minInlineWidth =
-        (groups.length > 1 ? 345.0 : 195.0) +
+        (groups.length > 1 ? 385.0 : 235.0) +
         (showChapters == null ? 0 : 100) +
         (selectionButton == null ? 0 : 34);
     final controls = Wrap(
@@ -4822,6 +4895,44 @@ class _SeriesDetailScreen extends StatelessWidget {
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 8,
       children: [
+        CNPopupMenuButton<Object>(
+          key: const ValueKey('series-display-settings'),
+          tooltip: '卷册显示设置',
+          icon: const Icon(CupertinoIcons.square_grid_2x2, size: 16),
+          onSelected: (value) {
+            try {
+              if (value is SeriesVolumeLayout) {
+                appPreferences.setSeriesVolumeLayout(value);
+              } else if (value is int) {
+                if (groups.isNotEmpty) {
+                  onVolumeGroupChanged(
+                    groups[activeGroup].entries.first.document.id,
+                  );
+                }
+                appPreferences.setSeriesVolumesPerPage(value);
+              }
+            } catch (_) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('显示设置未能保存，请检查本机存储权限后重试。')),
+              );
+            }
+          },
+          itemBuilder: (_) => [
+            for (final layout in SeriesVolumeLayout.values)
+              CNCheckedMenuItem(
+                value: layout,
+                checked: appPreferences.value.seriesVolumeLayout == layout,
+                child: Text(layout.label),
+              ),
+            const PopupMenuDivider(),
+            for (final size in AppPreferences.seriesPageSizes)
+              CNCheckedMenuItem(
+                value: size,
+                checked: appPreferences.value.seriesVolumesPerPage == size,
+                child: Text('每页 $size 卷'),
+              ),
+          ],
+        ),
         if (groups.length > 1) ...[
           CNPopupMenuButton<int>(
             tooltip: '选择卷册范围',
@@ -5288,6 +5399,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   final Future<ComicInfo?> Function(DocumentId) loadMetadata;
   final Future<List<BookFilePath>> Function()? loadFilePaths;
   const _SeriesVolumeRow({
+    this.layout = SeriesVolumeLayout.adaptive,
     this.onReview,
     this.onRemark,
     this.onFolderSettings,
@@ -5322,6 +5434,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   });
 
   final LibraryEntry entry;
+  final SeriesVolumeLayout layout;
   final VoidCallback? onRenameVolume;
   final VoidCallback? onReview;
   final VoidCallback? onRemark;
@@ -5369,7 +5482,13 @@ class _SeriesVolumeRow extends StatelessWidget {
         ? const Color(0xFF8AC7AC)
         : const Color(0xFF347C68);
     final toggleReadLabel = entry.isRead ? '标为未读' : '标为已读';
-    const coverHeight = 84.0;
+    final compact = layout == SeriesVolumeLayout.compact;
+    final comfortable = layout == SeriesVolumeLayout.comfortable;
+    final coverHeight = compact
+        ? 60.0
+        : comfortable
+        ? 108.0
+        : 84.0;
     const detailFontSize = 11.0;
     const detailLineHeight = 1.25;
     final detailStyle = TextStyle(
@@ -5456,7 +5575,7 @@ class _SeriesVolumeRow extends StatelessWidget {
           ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: SizedBox(
-              width: 56,
+              width: coverHeight * 2 / 3,
               height: coverHeight,
               child: ComicCover(
                 title: entry.publication.title,
@@ -5483,7 +5602,7 @@ class _SeriesVolumeRow extends StatelessWidget {
                         triggerMode: TooltipTriggerMode.manual,
                         child: Text(
                           title,
-                          maxLines: 1,
+                          maxLines: comfortable ? 2 : 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontSize: 14,
@@ -5502,54 +5621,55 @@ class _SeriesVolumeRow extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: detailStyle.copyWith(color: palette.textTertiary),
                   ),
-                SizedBox(
-                  height: progressSlotHeight,
-                  child: currentPage != null
-                      ? LayoutBuilder(
-                          builder: (context, constraints) => Row(
-                            children: [
-                              Flexible(
-                                child: Padding(
-                                  padding: const EdgeInsets.only(right: 6),
-                                  child: SizedBox(
-                                    width: 36,
-                                    child: LinearProgressIndicator(
-                                      value: currentPage / pageCount,
-                                      minHeight: 3,
-                                      borderRadius: BorderRadius.circular(2),
-                                      color: palette.accent,
-                                      backgroundColor: palette.progressTrack,
-                                      semanticsLabel: '阅读进度',
+                if (!compact || currentPage != null || statusLabel != null)
+                  SizedBox(
+                    height: progressSlotHeight,
+                    child: currentPage != null
+                        ? LayoutBuilder(
+                            builder: (context, constraints) => Row(
+                              children: [
+                                Flexible(
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: SizedBox(
+                                      width: 36,
+                                      child: LinearProgressIndicator(
+                                        value: currentPage / pageCount,
+                                        minHeight: 3,
+                                        borderRadius: BorderRadius.circular(2),
+                                        color: palette.accent,
+                                        backgroundColor: palette.progressTrack,
+                                        semanticsLabel: '阅读进度',
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                              ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  maxWidth: constraints.maxWidth,
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: constraints.maxWidth,
+                                  ),
+                                  child: Text(
+                                    '第 $currentPage / $pageCount 页',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: detailStyle,
+                                  ),
                                 ),
-                                child: Text(
-                                  '第 $currentPage / $pageCount 页',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: detailStyle,
-                                ),
-                              ),
-                            ],
+                              ],
+                            ),
+                          )
+                        : statusLabel == null
+                        ? null
+                        : Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              statusLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: detailStyle,
+                            ),
                           ),
-                        )
-                      : statusLabel == null
-                      ? null
-                      : Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            statusLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: detailStyle,
-                          ),
-                        ),
-                ),
+                  ),
                 if (unavailable)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
