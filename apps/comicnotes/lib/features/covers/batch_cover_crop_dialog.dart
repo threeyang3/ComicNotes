@@ -22,6 +22,7 @@ Future<BatchCoverCropResult?> showBatchCoverCropDialog(
   required List<LibraryEntry> entries,
   required Directory applicationSupport,
   Set<DocumentId> availableLocalDocuments = const {},
+  String? scopeNotice,
 }) async {
   final selected = batchCoverEntries(
     entries,
@@ -39,6 +40,7 @@ Future<BatchCoverCropResult?> showBatchCoverCropDialog(
       applicationSupport: applicationSupport,
       availableLocalDocuments: availableLocalDocuments,
       onCompleted: (result) => completed = result,
+      scopeNotice: scopeNotice,
     ),
   );
   return result ?? completed;
@@ -52,6 +54,7 @@ class _BatchCoverCropDialog extends StatefulWidget {
     required this.applicationSupport,
     required this.availableLocalDocuments,
     required this.onCompleted,
+    this.scopeNotice,
   });
 
   final LibraryCatalog catalog;
@@ -60,6 +63,7 @@ class _BatchCoverCropDialog extends StatefulWidget {
   final Directory applicationSupport;
   final Set<DocumentId> availableLocalDocuments;
   final ValueChanged<BatchCoverCropResult> onCompleted;
+  final String? scopeNotice;
 
   @override
   State<_BatchCoverCropDialog> createState() => _BatchCoverCropDialogState();
@@ -210,7 +214,16 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('${widget.entries.length} 卷 · 同卷的不同版本共用封面'),
+              Text(
+                widget.scopeNotice == null
+                    ? '${widget.entries.length} 卷 · 同卷的不同版本共用封面'
+                    : '${widget.entries.length} 卷',
+              ),
+              if (widget.scopeNotice case final notice?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(notice),
+                ),
               const SizedBox(height: 12),
               if (editing) ...[
                 CNSegmentedButton<bool>(

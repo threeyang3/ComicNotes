@@ -1207,6 +1207,8 @@ void main() {
     await tester.tap(find.text('确认并保存'));
     await tester.pumpAndSettle();
     expect(find.text('当前来源：中文维基百科'), findsOneWidget);
+    await tester.tap(find.text('补充链接'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('添加萌娘百科原文链接…'));
     await tester.pumpAndSettle();
     await tester.enterText(
@@ -1231,12 +1233,32 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, '2 卷'));
     await tester.pumpAndSettle();
     expect(wiki.requests, [link]);
+    expect(find.textContaining('上次成功获取'), findsNothing);
+    expect(find.text('正文修订'), findsNothing);
+    expect(find.text('萌娘百科 · 仅原文'), findsNothing);
+    await tester.tap(find.text('资料详情'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('上次成功获取'), findsOneWidget);
-    expect(find.text('正文修订：7'), findsOneWidget);
+    expect(find.text('正文修订'), findsOneWidget);
+    expect(find.text('7'), findsOneWidget);
+    await tester.tap(find.text('资料详情'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('补充链接'));
+    await tester.pumpAndSettle();
     expect(find.text('萌娘百科 · 仅原文'), findsOneWidget);
+    await tester.tap(find.text('补充链接'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('逐卷发行记录'));
     await tester.pumpAndSettle();
-    expect(find.text('第 3 卷 · 2027-01-01 · 预定，待核对'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.widgetWithText(ExpansionTile, '逐卷发行记录'),
+        matching: find.text('第 3 卷'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('2027-01-01'), findsOneWidget);
+    expect(find.text('预定，待核对'), findsOneWidget);
     await tester.tap(find.text('逐卷发行记录'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('查看维基原文'));
@@ -1258,6 +1280,8 @@ void main() {
     await closeReference();
     expectCompactReference(hasCount: true);
     await openReferenceMenu();
+    await tester.tap(find.byTooltip('来源管理'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('解除关联…'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('解除关联'));
@@ -1311,6 +1335,7 @@ void main() {
     await openSeries();
     expect(moegirl.requests, 0);
     await tap(find.widgetWithText(TextButton, '2 卷'));
+    await tap(find.byTooltip('来源管理'));
     await tap(find.text('改选来源…'));
     await tester.enterText(
       find.byType(TextField),

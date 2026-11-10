@@ -12,6 +12,7 @@ Future<bool> editPublicationTitles(
   BuildContext context,
   LibraryCatalog catalog, {
   required List<LibraryEntry> entries,
+  String? scopeNotice,
 }) async {
   final publications = <PublicationId, LibraryEntry>{};
   for (final entry in entries) {
@@ -23,16 +24,22 @@ Future<bool> editPublicationTitles(
         builder: (_) => _BatchTitleEditor(
           catalog: catalog,
           entries: publications.values.toList(),
+          scopeNotice: scopeNotice,
         ),
       ) ??
       false;
 }
 
 class _BatchTitleEditor extends StatefulWidget {
-  const _BatchTitleEditor({required this.catalog, required this.entries});
+  const _BatchTitleEditor({
+    required this.catalog,
+    required this.entries,
+    this.scopeNotice,
+  });
 
   final LibraryCatalog catalog;
   final List<LibraryEntry> entries;
+  final String? scopeNotice;
 
   @override
   State<_BatchTitleEditor> createState() => _BatchTitleEditorState();
@@ -209,6 +216,11 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (widget.scopeNotice case final notice?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(notice),
+              ),
             _rules(),
             Row(
               children: [

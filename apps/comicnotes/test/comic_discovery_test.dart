@@ -270,9 +270,14 @@ void main() {
     await tester.tap(find.text('打开资料'));
     await tester.pumpAndSettle();
     expect(find.text('Bangumi · 已保存资料'), findsOneWidget);
-    expect(find.text('记录于 2026-11-03 14:05'), findsOneWidget);
     expect(find.text('日版普通单行本口径未核实。'), findsOneWidget);
-    expect(find.text('条目最高卷号记录：12'), findsOneWidget);
+    expect(find.text('记录时间'), findsNothing);
+    expect(find.text('条目最高卷号'), findsNothing);
+    await tester.tap(find.text('Bangumi · 已保存资料'));
+    await tester.pumpAndSettle();
+    expect(find.text('2026-11-03 14:05'), findsOneWidget);
+    expect(find.text('条目最高卷号'), findsOneWidget);
+    expect(find.text('12'), findsOneWidget);
     expect(metadata.searches, 0);
     expect(remote.opens, 0);
     expect(remote.reads, 0);

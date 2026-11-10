@@ -1,0 +1,362 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:comicnotes/features/discovery/comic_discovery.dart';
+import 'package:comicnotes/features/discovery/discovery_store.dart';
+import 'package:comicnotes/features/discovery/series_metadata.dart';
+import 'package:comicnotes/features/discovery/wikipedia_publication.dart';
+import 'package:comicnotes/features/discovery/wikipedia_publication_client.dart';
+import 'package:comicnotes/features/discovery/wikipedia_publication_panel.dart';
+import 'package:comicnotes/features/discovery/wikipedia_publication_service.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+const _captureDirectory = String.fromEnvironment(
+  'PUBLICATION_PREVIEW_DIRECTORY',
+);
+const _captureFont = String.fromEnvironment('PUBLICATION_PREVIEW_FONT');
+const _confirmedCount = ValueKey('publication-confirmed-count');
+const _note = '仅采用正篇普通单行本，特装版与画集不计入。';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    if (_captureDirectory.isEmpty || _captureFont.isEmpty) return;
+    await (FontLoader('.AppleSystemUIFont')..addFont(
+          Future.value(
+            ByteData.sublistView(File(_captureFont).readAsBytesSync()),
+          ),
+        ))
+        .load();
+    for (final asset in {
+      'MaterialIcons': 'fonts/MaterialIcons-Regular.otf',
+      'packages/cupertino_icons/CupertinoIcons':
+          'packages/cupertino_icons/assets/CupertinoIcons.ttf',
+    }.entries) {
+      await (FontLoader(
+        asset.key,
+      )..addFont(rootBundle.load(asset.value))).load();
+    }
+  });
+
+  testWidgets(
+    'unassociated reference has a compact usable association action',
+    (tester) async {
+      final fixture = _Fixture();
+      addTearDown(fixture.dispose);
+      final key = await _open(tester, fixture, size: const Size(360, 640));
+
+      expect(find.text('日版发行'), findsOneWidget);
+      expect(find.text('正篇普通单行本 · 出版参考'), findsOneWidget);
+      expect(find.text('尚未关联出版来源'), findsOneWidget);
+      expect(find.byKey(_confirmedCount), findsNothing);
+      expect(find.text('资料详情'), findsNothing);
+      expect(find.text('0 卷'), findsNothing);
+      await _capture(tester, key, 'publication-empty');
+      await tester.tap(find.text('关联出版来源…'));
+      await tester.pumpAndSettle();
+      expect(find.text('关联出版来源'), findsOneWidget);
+      expect(find.text('获取条目'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('a source without a verified range is pending rather than zero', (
+    tester,
+  ) async {
+    final fixture = _Fixture()..saveReference(verified: false);
+    addTearDown(fixture.dispose);
+    final key = await _open(tester, fixture, size: const Size(880, 720));
+
+    expect(find.text('待确认'), findsOneWidget);
+    expect(find.text('当前来源：中文维基百科'), findsOneWidget);
+    expect(find.text('跳跃和乐福鞋'), findsOneWidget);
+    expect(find.byKey(_confirmedCount), findsNothing);
+    expect(find.text('0 卷'), findsNothing);
+    expect(find.text('核对结果'), findsNothing);
+    await _capture(tester, key, 'publication-pending');
+    await tester.tap(find.text('资料详情'));
+    await tester.pumpAndSettle();
+    expect(find.text('未找到普通单行本出版表。'), findsOneWidget);
+    expect(find.text('查看维基原文'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final compact in [false, true]) {
+    testWidgets(
+      '${compact ? 'narrow dark' : 'wide light'} reference prioritizes confirmed count and collapses unverified records',
+      (tester) async {
+        final fixture = _Fixture()
+          ..saveReference()
+          ..saveBangumi();
+        addTearDown(fixture.dispose);
+        final key = await _open(
+          tester,
+          fixture,
+          size: compact ? const Size(360, 720) : const Size(880, 800),
+          dark: compact,
+        );
+
+        final count = tester.widget<Text>(find.byKey(_confirmedCount));
+        expect(count.textSpan!.toPlainText(), '13 卷');
+        expect(find.text('已确认发行'), findsOneWidget);
+        expect(find.text('日版普通单行本口径未核实。'), findsOneWidget);
+        for (final hidden in [
+          '第 1 卷',
+          '条目卷数记录',
+          '99',
+          '记录时间',
+          '上次成功获取',
+          _note,
+        ]) {
+          expect(find.text(hidden), findsNothing);
+        }
+        expect(find.text('重新确认…'), findsNothing);
+        expect(find.text('解除关联…'), findsNothing);
+        expect(
+          tester.getBottomRight(find.text('关闭')).dy,
+          lessThan(tester.view.physicalSize.height),
+        );
+        await _capture(
+          tester,
+          key,
+          compact ? 'publication-narrow-dark' : 'publication-wide-light',
+        );
+
+        await tester.ensureVisible(find.text('逐卷发行记录'));
+        await tester.tap(find.text('逐卷发行记录'));
+        await tester.pumpAndSettle();
+        expect(find.text('第 1 卷'), findsOneWidget);
+        expect(find.text('第 14 卷'), findsOneWidget);
+        expect(find.text('预定，待核对'), findsOneWidget);
+        await tester.ensureVisible(find.text('逐卷发行记录'));
+        await tester.tap(find.text('逐卷发行记录'));
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(find.text('资料详情'));
+        await tester.tap(find.text('资料详情'));
+        await tester.pumpAndSettle();
+        expect(find.text(_note), findsOneWidget);
+        expect(find.text('上次成功获取'), findsOneWidget);
+        await tester.ensureVisible(find.text('资料详情'));
+        await tester.tap(find.text('资料详情'));
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(find.text('Bangumi · 已保存资料'));
+        await tester.tap(find.text('Bangumi · 已保存资料'));
+        await tester.pumpAndSettle();
+        expect(find.text('条目卷数记录'), findsOneWidget);
+        expect(find.text('99'), findsOneWidget);
+        expect(find.text('条目最高卷号'), findsOneWidget);
+        expect(find.text('23'), findsOneWidget);
+        expect(
+          tester
+              .widget<Text>(find.byKey(_confirmedCount))
+              .textSpan!
+              .toPlainText(),
+          '13 卷',
+        );
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.text('关闭'));
+        await tester.pumpAndSettle();
+        expect(find.text('日版发行'), findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets('an open reference follows saved source changes', (tester) async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    await _open(tester, fixture, size: const Size(880, 800));
+    expect(find.text('尚未关联出版来源'), findsOneWidget);
+    fixture.saveReference();
+    fixture.model.changed();
+    await tester.pumpAndSettle();
+    expect(find.byKey(_confirmedCount), findsOneWidget);
+    expect(find.text('尚未关联出版来源'), findsNothing);
+    fixture.service.remove('work');
+    fixture.model.changed();
+    await tester.pumpAndSettle();
+    expect(find.byKey(_confirmedCount), findsNothing);
+    expect(find.text('尚未关联出版来源'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}
+
+Future<GlobalKey> _open(
+  WidgetTester tester,
+  _Fixture fixture, {
+  required Size size,
+  bool dark = false,
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final key = GlobalKey();
+  await tester.pumpWidget(
+    RepaintBoundary(
+      key: key,
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: (dark ? CNTheme.dark() : CNTheme.light()).copyWith(
+          platform: TargetPlatform.macOS,
+        ),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: TextButton(
+                onPressed: () => showSeriesPublicationReferenceDialog(
+                  context,
+                  model: fixture.model,
+                  seriesId: 'work',
+                ),
+                child: const Text('打开出版参考'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('打开出版参考'));
+  await tester.pumpAndSettle();
+  return key;
+}
+
+Future<void> _capture(WidgetTester tester, GlobalKey key, String name) async {
+  if (_captureDirectory.isEmpty) return;
+  final boundary =
+      key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+  await tester.runAsync(() async {
+    final bitmap = await boundary.toImage(pixelRatio: 1);
+    try {
+      final data = await bitmap.toByteData(format: ui.ImageByteFormat.png);
+      await File(
+        '$_captureDirectory/$name.png',
+      ).writeAsBytes(data!.buffer.asUint8List());
+    } finally {
+      bitmap.dispose();
+    }
+  });
+}
+
+class _Fixture {
+  _Fixture() {
+    catalog = SqliteLibraryCatalog(db);
+    catalog.add(
+      LibraryEntry(
+        series: Series(id: const SeriesId('work'), title: '跳跃和乐福鞋'),
+        publication: const Publication(
+          id: PublicationId('volume'),
+          seriesId: SeriesId('work'),
+          title: '第 1 卷',
+        ),
+        document: Document(
+          id: const DocumentId('file'),
+          format: DocumentFormat.cbz,
+          pageCount: 1,
+        ),
+      ),
+    );
+    service = WikipediaPublicationService(
+      db,
+      now: () => DateTime.utc(2026, 11, 8),
+    );
+    store = DiscoveryStore(db);
+    model = ComicDiscovery(
+      store: store,
+      registry: SourceRegistry([]),
+      catalog: catalog,
+      importer: AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: (_) async {},
+      ),
+      metadata: _UnusedMetadata(),
+      wikipedia: service,
+    );
+  }
+
+  final db = sqlite3.openInMemory();
+  late final SqliteLibraryCatalog catalog;
+  late final WikipediaPublicationService service;
+  late final DiscoveryStore store;
+  late final ComicDiscovery model;
+
+  void saveReference({bool verified = true}) {
+    final range = WikipediaPublicationRange(
+      section: ['出版書籍'],
+      headers: ['日本 講談社', '發售日期'],
+      anchor: '出版書籍',
+      japanesePublisher: '講談社',
+      records: [
+        for (var volume = 1; volume <= 13; volume++)
+          WikipediaVolumeRecord(
+            volume: volume,
+            date: '2025-06-23',
+            status: WikipediaVolumeStatus.released,
+          ),
+        const WikipediaVolumeRecord(
+          volume: 14,
+          date: '2027-01-22',
+          status: WikipediaVolumeStatus.scheduled,
+        ),
+      ],
+    );
+    service.save(
+      'work',
+      WikipediaPublicationPreview(
+        page: const WikipediaPageIdentity(pageId: 42, title: '跳跃和乐福鞋'),
+        revision: 42,
+        fetchedAt: DateTime.utc(2026, 11, 8, 14, 30),
+        result: WikipediaPublicationParse(
+          ranges: verified ? [range] : [],
+          reasons: verified ? [] : ['未找到普通单行本出版表。'],
+        ),
+      ),
+      range: verified ? range : null,
+      userLabel: verified ? _note : null,
+    );
+  }
+
+  void saveBangumi() {
+    store.applyMetadata('work', {
+      'id': 123,
+      'volumeCount': 99,
+      'latestVerifiedVolume': 23,
+      'releaseDate': '2018-08-25',
+    });
+  }
+
+  void dispose() {
+    model.dispose();
+    db.dispose();
+  }
+}
+
+class _UnusedMetadata implements SeriesMetadataProvider {
+  @override
+  Future<List<SeriesMetadata>> search(
+    String query, {
+    bool refresh = false,
+  }) async => [];
+
+  @override
+  Future<SeriesMetadata> subject(String link, {bool refresh = false}) async =>
+      throw StateError('Publication display should not request Bangumi data.');
+
+  @override
+  Future<SeriesMetadata> artwork(SeriesMetadata data) async => data;
+}

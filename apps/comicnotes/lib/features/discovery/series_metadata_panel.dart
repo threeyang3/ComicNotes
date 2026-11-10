@@ -414,37 +414,85 @@ class SeriesPublicationReferenceDetails extends StatelessWidget {
       if (record == null) return const SizedBox.shrink();
       final time = DateTime.tryParse(record.recordedAt)?.toLocal();
       final data = record.data;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      final palette = CNPalette.of(context);
+      final fields = <(String, String)>[
+        if (data['volumeCount'] case final int count when count > 0)
+          ('条目卷数记录', '$count'),
+        if (data['legacyVolumeCount'] case final int legacy
+            when legacy > 0 && legacy != data['volumeCount'])
+          ('历史卷数记录', '$legacy'),
+        if (data['latestVerifiedVolume'] case final int latest when latest > 0)
+          ('条目最高卷号', '$latest'),
+        if (data['releaseDate'] case final String date when date.isNotEmpty)
+          ('条目日期', date),
+        if (time != null)
+          (
+            '记录时间',
+            time.toIso8601String().substring(0, 16).replaceFirst('T', ' '),
+          ),
+      ];
+      return ExpansionTile(
+        key: const ValueKey('bangumi-publication-details'),
+        dense: true,
+        minTileHeight: 60,
+        tilePadding: const EdgeInsets.symmetric(horizontal: 2),
+        childrenPadding: const EdgeInsets.fromLTRB(2, 6, 2, 12),
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+        shape: const Border(),
+        collapsedShape: const Border(),
+        title: const Text(
+          'Bangumi · 已保存资料',
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+        subtitle: Text(
+          '日版普通单行本口径未核实。',
+          style: TextStyle(fontSize: 12, color: palette.textSecondary),
+        ),
         children: [
-          const Text('Bangumi · 已保存资料'),
-          const Text('日版普通单行本口径未核实。'),
-          if (data['volumeCount'] case final int count when count > 0)
-            Text('条目卷数记录：$count'),
-          if (data['legacyVolumeCount'] case final int legacy
-              when legacy > 0 && legacy != data['volumeCount'])
-            Text('历史卷数记录：$legacy'),
-          if (data['latestVerifiedVolume'] case final int latest
-              when latest > 0)
-            Text('条目最高卷号记录：$latest'),
-          if (data['releaseDate'] case final String date when date.isNotEmpty)
-            Text('条目日期：$date'),
-          if (time != null)
-            Text(
-              '记录于 ${time.toIso8601String().substring(0, 16).replaceFirst('T', ' ')}',
+          for (final (label, value) in fields)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 90,
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: palette.textSecondary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: SelectableText(
+                      value,
+                      style: const TextStyle(fontSize: 12, height: 1.5),
+                    ),
+                  ),
+                ],
+              ),
             ),
           if (data['id'] case final int id when id > 0)
-            TextButton(
-              onPressed: () async {
-                final link = Uri.https('bgm.tv', '/subject/$id');
-                try {
-                  if (await openSeriesMetadataLink(link)) return;
-                } on MissingPluginException {
-                  // Copy the link when a native opener is unavailable.
-                }
-                await Clipboard.setData(ClipboardData(text: link.toString()));
-              },
-              child: const Text('查看 Bangumi 原文'),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () async {
+                  final link = Uri.https('bgm.tv', '/subject/$id');
+                  try {
+                    if (await openSeriesMetadataLink(link)) return;
+                  } on MissingPluginException {
+                    // Copy the link when a native opener is unavailable.
+                  } on PlatformException {
+                    // Preserve access when the system rejects the opener.
+                  }
+                  await Clipboard.setData(ClipboardData(text: link.toString()));
+                },
+                icon: const Icon(CupertinoIcons.arrow_up_right, size: 14),
+                label: const Text('查看 Bangumi 原文'),
+              ),
             ),
         ],
       );

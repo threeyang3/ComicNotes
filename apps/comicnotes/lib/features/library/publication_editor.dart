@@ -5,12 +5,14 @@ import 'package:flutter/material.dart';
 Future<bool> editPublicationTitle(
   BuildContext context,
   LibraryCatalog catalog,
-  LibraryEntry entry,
-) async {
+  LibraryEntry entry, {
+  String? scopeNotice,
+}) async {
   String? chosen;
   if (CNNativeForms.available) {
     final result = await CNNativeForms.show(
       title: '修改卷名',
+      message: scopeNotice ?? '',
       fields: [
         {
           'id': 'title',
@@ -32,19 +34,29 @@ Future<bool> editPublicationTitle(
           width: 420,
           child: Form(
             key: form,
-            child: TextFormField(
-              key: const ValueKey('publication-title-field'),
-              initialValue: value,
-              autofocus: true,
-              decoration: const InputDecoration(labelText: '卷名'),
-              validator: (text) =>
-                  text == null || text.trim().isEmpty ? '请输入卷名' : null,
-              onChanged: (text) => value = text,
-              onFieldSubmitted: (_) {
-                if (form.currentState!.validate()) {
-                  Navigator.pop(context, value.trim());
-                }
-              },
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (scopeNotice != null) ...[
+                  Text(scopeNotice),
+                  const SizedBox(height: 12),
+                ],
+                TextFormField(
+                  key: const ValueKey('publication-title-field'),
+                  initialValue: value,
+                  autofocus: true,
+                  decoration: const InputDecoration(labelText: '卷名'),
+                  validator: (text) =>
+                      text == null || text.trim().isEmpty ? '请输入卷名' : null,
+                  onChanged: (text) => value = text,
+                  onFieldSubmitted: (_) {
+                    if (form.currentState!.validate()) {
+                      Navigator.pop(context, value.trim());
+                    }
+                  },
+                ),
+              ],
             ),
           ),
         ),

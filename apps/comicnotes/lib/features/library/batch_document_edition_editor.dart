@@ -13,6 +13,7 @@ Future<bool> editDocumentEditions(
   LibraryCatalog catalog, {
   required List<LibraryEntry> entries,
   required Set<DocumentId> currentGroup,
+  String scopeLabel = '全系列',
 }) async {
   final files = <DocumentId, LibraryEntry>{
     for (final entry in entries) entry.document.id: entry,
@@ -23,6 +24,7 @@ Future<bool> editDocumentEditions(
     builder: (_) => _BatchEditionPicker(
       files: files.values.toList(),
       currentGroup: files.keys.toSet().intersection(currentGroup),
+      scopeLabel: scopeLabel,
     ),
   );
   if (selected == null || selected.isEmpty || !context.mounted) return false;
@@ -53,10 +55,15 @@ Future<bool> editDocumentEditions(
 }
 
 class _BatchEditionPicker extends StatefulWidget {
-  const _BatchEditionPicker({required this.files, required this.currentGroup});
+  const _BatchEditionPicker({
+    required this.files,
+    required this.currentGroup,
+    required this.scopeLabel,
+  });
 
   final List<LibraryEntry> files;
   final Set<DocumentId> currentGroup;
+  final String scopeLabel;
 
   @override
   State<_BatchEditionPicker> createState() => _BatchEditionPickerState();
@@ -81,7 +88,9 @@ class _BatchEditionPickerState extends State<_BatchEditionPicker> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('全系列 ${files.length} 个文件，已选 ${_selected.length} 个'),
+            Text(
+              '${widget.scopeLabel} ${files.length} 个文件，已选 ${_selected.length} 个',
+            ),
             Wrap(
               spacing: 4,
               children: [

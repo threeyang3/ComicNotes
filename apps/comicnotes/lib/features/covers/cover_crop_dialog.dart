@@ -18,6 +18,7 @@ Future<Uri?> showCoverCropDialog(
   required Future<Uint8List> Function() loadOriginal,
   required Directory applicationSupport,
   Future<Uint8List> Function()? loadComicOriginal,
+  String? scopeNotice,
 }) => showDialog<Uri>(
   context: context,
   barrierDismissible: false,
@@ -26,6 +27,7 @@ Future<Uri?> showCoverCropDialog(
     loadOriginal: loadOriginal,
     loadComicOriginal: loadComicOriginal,
     applicationSupport: applicationSupport,
+    scopeNotice: scopeNotice,
   ),
 );
 
@@ -36,12 +38,14 @@ class CoverCropDialog extends StatefulWidget {
     required this.loadOriginal,
     required this.applicationSupport,
     this.loadComicOriginal,
+    this.scopeNotice,
   });
 
   final String title;
   final Future<Uint8List> Function() loadOriginal;
   final Future<Uint8List> Function()? loadComicOriginal;
   final Directory applicationSupport;
+  final String? scopeNotice;
 
   @override
   State<CoverCropDialog> createState() => _CoverCropDialogState();
@@ -151,6 +155,11 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (widget.scopeNotice case final notice?)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(notice),
+                ),
               if (widget.loadComicOriginal != null) ...[
                 CNSegmentedButton<bool>(
                   segments: const [
