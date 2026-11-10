@@ -9,6 +9,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import '../notes/note_publication_store.dart';
 import '../notes/saved_note_views.dart';
+import '../automation/agent_credential_store.dart';
 
 /// Same-Mac snapshots. Keychain and replaceable caches are intentionally absent.
 class LibraryBackup {
@@ -340,6 +341,15 @@ class LibraryBackup {
     } else if (!await current.exists()) {
       if (await previous.exists()) await previous.rename(dataDirectory);
       throw StateError('恢复暂存文件缺失，已保留原资料');
+    }
+    // Credentials are not part of a library backup. Keep the currently active
+    // reference, not one from an old snapshot, so restore cannot undo revocation.
+    // The request remains on failure; the same step is safe to retry at startup.
+    if (await previous.exists()) {
+      await AgentCredentialStore.preserveOnRestore(
+        File(p.join(previous.path, AgentCredentialStore.referenceFileName)),
+        File(p.join(current.path, AgentCredentialStore.referenceFileName)),
+      );
     }
     await File(_request).delete();
     return previous.path;
