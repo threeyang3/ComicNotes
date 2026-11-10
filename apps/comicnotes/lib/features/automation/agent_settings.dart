@@ -44,19 +44,33 @@ class AgentSettings extends ChangeNotifier {
 
   Future<void> setEnabled(bool value) => _run(() async {
     if (value) {
-      await _enable();
+      await _enable(createIfMissing: true);
       if (!_closed) await _persistEnabled();
     } else {
-      if (await flag.exists()) await flag.delete();
-      _configured = false;
+      // Stop accepting requests even if persisting the user's choice fails.
       await _server.close();
       _token = null;
+      try {
+        if (await flag.exists()) await flag.delete();
+        _configured = false;
+      } on FileSystemException {
+        error = '本次接入已停止，但关闭设置未能保存；下次启动可能再次启用。请检查资料目录后重试。';
+      }
     }
   });
 
-  Future<void> _enable() async {
+  Future<void> _enable({bool createIfMissing = false}) async {
     if (enabled || _closed) return;
-    _token = await _readToken() ?? await _newToken();
+    final saved = await _readToken();
+    if (_closed) return;
+    if (saved == null && !createIfMissing) {
+      // A restored enable flag is not permission to silently replace a missing
+      // credential. Only an explicit enable or reauthorization may create one.
+      throw const AgentCredentialException(
+        '未找到本机 Agent 凭据。请重新授权并复制新配置；书库和网盘账号不受影响。',
+      );
+    }
+    _token = saved ?? await _newToken();
     if (_closed) return;
     await _server.start(_token!);
     if (_closed) await _server.close();

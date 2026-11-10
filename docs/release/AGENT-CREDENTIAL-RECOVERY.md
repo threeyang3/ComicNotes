@@ -75,15 +75,17 @@ dart format lib/features/automation/agent_credential_store.dart \
   lib/features/automation/agent_settings.dart \
   lib/features/automation/agent_settings_panel.dart \
   lib/app/app_dependencies.dart lib/features/backup/library_backup.dart \
-  test/agent_credential_recovery_test.dart test/agent_credential_backup_test.dart
+  test/agent_credential_recovery_test.dart test/agent_credential_backup_test.dart \
+  test/agent_settings_lifecycle_test.dart
 
 flutter analyze lib/features/automation lib/app/app_dependencies.dart \
   lib/features/backup/library_backup.dart \
-  test/agent_credential_recovery_test.dart test/agent_credential_backup_test.dart
+  test/agent_credential_recovery_test.dart test/agent_credential_backup_test.dart \
+  test/agent_settings_lifecycle_test.dart
 
 flutter test test/agent_credential_recovery_test.dart \
   test/agent_credential_backup_test.dart test/library_backup_test.dart \
-  test/settings_page_test.dart
+  test/settings_page_test.dart test/agent_settings_lifecycle_test.dart
 ```
 
 ## 必须补验的原生步骤
@@ -103,3 +105,25 @@ flutter test test/agent_credential_recovery_test.dart \
 本次没有更改网盘凭据写入路径，不代表真实网盘账号的跨构建重授已验收。
 下载隔离属性下首启、目标平台实机及许可／服务授权关卡仍以 ACCEPTANCE.md 为准。
 PR 保持草稿，不合并、不发布；Agent 阻塞项须在上述原生步骤通过后才能关闭。
+
+## 继续复审：启动与停用边界（2026-11-10）
+
+在 `59253af` 的重授实现上补充两项直接相关修复，不修改任何书库数据格式：
+
+- 自动启动恢复只允许读取已有凭据。若旧 key 已不存在，即使保留或从备份恢复了
+  `agent-enabled`，也停止并提示重授；不再因读取返回 `null` 就自动生成令牌。
+  用户首次显式启用仍可创建凭据，已有可读凭据继续复用。
+- 用户关闭接入时先停止监听、清除内存令牌，再保存关闭设置。删除启用标记失败时，
+  本次服务也保持停止，并明确提示持久设置未保存、下次启动可能再次启用。
+  不把这个失败报告为已经永久关闭，也不删除 Keychain 项。
+
+另外，读取凭据期间退出应用后，不再继续创建新凭据。已开始执行的业务操作仍不
+承诺撤回；不能据此宣称回滚到不含修复的旧应用也会遵守新引用或撤销规则。
+
+新增 `agent_settings_lifecycle_test.dart` 的四个回归：缺失旧项的自动恢复必须等待
+显式重授、首次显式启用及复用、关闭标记删除失败仍停服、待读取期间销毁不再写凭据。
+关闭失败使用定向文件故障注入，不依赖以 root 运行时无效的 chmod 测试。
+
+本次仍只有 Linux 代码复审、修改前 blob SHA 核对和差异空白检查；没有 Dart/Flutter
+或原生运行结果，不能把新增测试算作通过。原生 Agent 重授阻塞仍待隔离 Mac 复验。
+不需要重新执行此前与本次改动无关的全部验收；历史通过结果保留原来的适用范围。
