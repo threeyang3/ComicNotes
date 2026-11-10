@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f5f0"><meta name="description" content="格式支持、测试版本、iPad、更新丢库、原作失联、评分时长和反馈方法。"><title>常见问题 · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script defer src="../site.js"></script></head>
+<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="42" height="42"><span>漫笺 <small>MANJIAN</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#experience">体验特色</a><a href="../index.html#details">细节</a><a href="index.html">使用指南</a><a href="faq.html">常见问题</a><a class="nav-cta" href="getting-started.html">开始使用 ↗</a></nav></div></header>
+<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="library-and-reading.html">书库与阅读</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="features.html">功能地图</a><a href="faq.html" aria-current="page">常见问题</a></nav><p class="sidebar-note">说明核对：2026-11-10<br>macOS 测试分发中<br><br>页面配图为功能示意。进一步参考与源码链接可能需要开发仓库权限。</p></aside><article class="prose"><div class="breadcrumb">MANJIAN / 使用指南</div><h1 id="常见问题">常见问题</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#适不适合我">适不适合我？</a></li><li><a href="#书库与阅读">书库与阅读</a></li><li><a href="#笔记与外部联动">笔记与外部联动</a></li><li><a href="#账号同步与数据">账号、同步与数据</a></li><li><a href="#反馈与后续">反馈与后续</a></li></ul></nav>
+<p><a href="index.html">说明目录</a> · <a href="getting-started.html">快速上手</a> · <a href="features.html">功能总览</a> · <a href="data-and-sync.html">数据、网盘与同步</a></p>
+<h2 id="适不适合我">适不适合我？</h2>
+<h3 id="漫笺适合什么样的阅读方式">漫笺适合什么样的阅读方式？</h3>
+<p>适合管理自己已有的漫画文件，按系列与卷册阅读，同时留下画面摘录、随记与可返回原页的出处。你可以只用本地书库，也可以逐步加入网盘、备份和外部笔记工具。</p>
+<p>它当前重点面向图片漫画与 macOS 使用；如果主要需求是文字 EPUB 的字体排版、朗读、翻译或在线书城，现有功能范围并不覆盖这些体验。<a href="library-and-reading.html">查看格式与阅读能力</a></p>
+<h3 id="有内置漫画资源吗">有内置漫画资源吗？</h3>
+<p>没有内置漫画书城或公共漫画资源库。导入来自你自己选择的本地文件与已授权网盘。Bangumi、维基百科与萌娘百科用于匹配作品资料、提供可核对的出版参考，不能从这些元数据条目直接获得漫画正文。</p>
+<p>系列页的网页图标是手动保存的外部资源书签，点击后打开原网站；它们不会自动代替导入、下载或授权。</p>
+<h3 id="能读-epubmobi-小说或-kindle-加密书吗">能读 EPUB、MOBI 小说或 Kindle 加密书吗？</h3>
+<p>当前 EPUB 和 MOBI 支持面向图片漫画。经典 MOBI 6 的原始或 PalmDOC 压缩可以处理；KF8-only／AZW3、HUFF/CDIC、DRM 和文字书重排不在支持范围。EPUB 的复杂混合排版也不等于已经兼容。</p>
+<p>CBZ 支持 ZIP 内漫画图片；RAR／CBR 不能仅通过改扩展名变成 CBZ。PDF 使用 macOS 原生页面渲染，当前 iPad 试用版不支持 PDF 阅读或离线下载。</p>
+<h3 id="支持-windowsandroidipad-吗">支持 Windows、Android、iPad 吗？</h3>
+<p>当前主要交付和使用平台为 macOS。仓库有 iPad 试用工程和已实现的阅读、账号与同步入口，但与 Mac 的功能、分发和真机验收状态不完全相同。Windows、Android 不能因为项目使用 Flutter 就直接视为已支持的平台。</p>
+<h2 id="书库与阅读">书库与阅读</h2>
+<h3 id="系列卷册版本和文件副本有什么区别">系列、卷册、版本和文件副本有什么区别？</h3>
+<p>系列是一部作品，卷册是其中的第几卷；同一卷可能有不同版别或文件版本，同一份文件又可能同时存在于网盘与本机。漫笺按这些层次管理，避免把多个来源机械地计为多本漫画。</p>
+<p>卷册备注和单本评价可由同卷的文件版本共用；具体页码和笔记出处仍需要对应正确的文件与页面。文件名相似、卷号相同不代表页面内容相同。<a href="library-and-reading.html">查看书库结构</a></p>
+<h3 id="为什么出版了-13-卷我的书库不直接提示缺-13-卷">为什么出版了 13 卷，我的书库不直接提示缺 13 卷？</h3>
+<p>「日版发行」是有来源依据的日本普通单行本出版参考；本地「已入库」「本机可读」反映你的实际文件。缺口提示只在同一明确版本里比较已经确认的普通卷号，不把日版出版总数强行套到台版、合订本、分册或未知版本。</p>
+<p>这样可以区分「作品出了多少」「我收藏了多少」和「这一版本的中间是否漏卷」。特装本、番外与不确定卷号需要单独核对。</p>
+<h3 id="改卷名或裁剪封面会修改漫画原文件吗">改卷名或裁剪封面，会修改漫画原文件吗？</h3>
+<p>这些操作用于书库显示与封面管理。批量修改卷名会先展示预览；封面裁剪改变展示的选区，原漫画页面仍可正常阅读。不要把书库编辑理解成已经将元数据、封面或目录写回 CBZ／EPUB 原文件。</p>
+<h3 id="为什么网盘文件已经入库却显示暂不可读">为什么网盘文件已经入库，却显示暂不可读？</h3>
+<p>书库条目可以先存在，文件准备、来源授权或本机下载可能尚未完成。检查对应账号是否需要重新连接、文件是否移动，以及该设备是否有可读副本。移除本机下载后，如果没有其他可用来源，也会暂不可读；笔记和进度仍然保留。</p>
+<h3 id="阅读过的漫画可以直接断网读完吗">阅读过的漫画，可以直接断网读完吗？</h3>
+<p>不一定。在线阅读缓存只负责减少重复读取，可能只包含部分内容。需要离线使用时，先完成整册下载，并从「已下载」打开确认。队列重启后不会自行继续传输，需点击「继续队列」。<a href="data-and-sync.html#%E5%9C%A8%E7%BA%BF%E9%98%85%E8%AF%BB%E4%B8%8E%E6%95%B4%E5%86%8C%E7%A6%BB%E7%BA%BF">离线阅读说明</a></p>
+<h2 id="笔记与外部联动">笔记与外部联动</h2>
+<h3 id="原漫画被移动或删除画面笔记还在吗">原漫画被移动或删除，画面笔记还在吗？</h3>
+<p>已经保存的持久摘录图片和文字仍可在全局笔记工作区查看、搜索、编辑与导出。回到原页需要能重新找到正确的漫画文件。较早的笔记如果尚未补存持久图片，仍可能需要可读取的原件；页面书签本身只保存位置，没有摘录图片。</p>
+<h3 id="收藏画面时一定要填标题写感想吗">收藏画面时一定要填标题、写感想吗？</h3>
+<p>不需要。「收藏画面」框选后直接保存；标题、正文和标签可以以后再补。待整理与已整理由你主动选择，不会因为正文为空就擅自改变。</p>
+<h3 id="从-eagle-或-obsidian-打开来源会弄乱我的阅读位置吗">从 Eagle 或 Obsidian 打开来源，会弄乱我的阅读位置吗？</h3>
+<p>漫笺的回源链接进入查阅模式，定位原页或选区，默认保留正常阅读进度；选择「继续阅读」后才从当前位置继续记录。作品改名不需要重新制作全部链接，但链接仍需要当前资料库中能识别对应身份与来源。</p>
+<h3 id="可以自动与-obsidianeaglemedia-core-双向同步吗">可以自动与 Obsidian、Eagle、Media Core 双向同步吗？</h3>
+<p>目前可以主动导出 Markdown＋PNG、离线 HTML，以及把图片导入当前打开的 Eagle 资料库；也可以预览后发布到作品随记，识别已发布条目，并保留外部人工编辑。</p>
+<p>这些是具体的导出和发布流程。它们不等于后台自动双向同步。个人评价与阅读时间已有供外部适配器读取的接口，但 Media Core 的自动反向写入与完整双向冲突合并尚未实现。<a href="notes-and-export.html">笔记与导出</a> · <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/reading-stats-and-personal-reviews.md#mediacore-%E8%BA%AB%E4%BB%BD%E4%B8%8E%E4%BA%92%E9%80%9A%E8%BE%B9%E7%95%8C">个人评价互通边界</a></p>
+<h3 id="搜索能识别漫画对白吗">搜索能识别漫画对白吗？</h3>
+<p>当前统一搜索面向已登记书库的元数据和笔记文字，例如标题、作者、标签、感想与出处。尚未实现漫画页面 OCR 或对白全文检索。网盘来源中的搜索也有自己的范围，不能当成已经加入书库的全局内容索引。</p>
+<h2 id="账号同步与数据">账号、同步与数据</h2>
+<h3 id="网盘连接是不是都只需扫码">网盘连接是不是都只需扫码？</h3>
+<p>不是所有来源都采用同一种授权方式。夸克使用应用内网页登录；坚果云使用第三方应用密码；WebDAV 使用服务器凭据；OneDrive 需要对应应用 Client ID。百度和 115 快捷授权取决于测试构建是否启用，普通主线构建不能一概承诺免配置登录。<a href="data-and-sync.html#%E8%BF%9E%E6%8E%A5%E8%87%AA%E5%B7%B1%E7%9A%84%E7%BD%91%E7%9B%98">查看连接表</a></p>
+<h3 id="同步了书库为什么另一台设备还需要登录网盘">同步了书库，为什么另一台设备还需要登录网盘？</h3>
+<p>同步传递书目、稳定来源引用与支持的阅读资料。密码、Token、Cookie 和钥匙串条目留在各设备，新设备仍需授权同一账号。确认账号与文件版本后，漫笺才能接续读取原文件。</p>
+<h3 id="评分短评阅读时长都能跨设备同步吗">评分、短评、阅读时长都能跨设备同步吗？</h3>
+<p>当前个人评分、个人短评和细粒度阅读时间保存在本机资料库，完整资料库备份包含它们，但尚未进入坚果云业务同步。系列／卷册备注、阅读位置、笔记和图片的同步是另一组已实现能力。界面里看起来都属于「阅读记录」，实际同步范围仍需区分。</p>
+<h3 id="为什么我开着漫画很久统计时间却少一些">为什么我开着漫画很久，统计时间却少一些？</h3>
+<p>计时从实际页面显示后开始；应用不在前台、页面加载、批注编辑或长时间没有操作时会暂停。它估计前台阅读时间，不把开着窗口的全部时间都计入，也不根据旧进度虚构历史时长。查阅摘录原页、缩略图预览和预加载不计阅读时间。<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/reading-stats-and-personal-reviews.md#%E9%98%85%E8%AF%BB%E6%97%B6%E9%97%B4">统计说明</a></p>
+<h3 id="覆盖安装新版本会清空书库吗">覆盖安装新版本会清空书库吗？</h3>
+<p>正常覆盖只替换应用程序；在应用身份和资料路径保持一致时，新版沿用已有数据。测试阶段请在更新前备份，退出所有实例，再按本次安装说明更新。隔离试用版和日常版可能使用不同容器；签名变化也可能要求重新授权钥匙串。<a href="getting-started.html#%E8%A6%86%E7%9B%96%E5%AE%89%E8%A3%85%E6%96%B0%E7%89%88%E4%BC%9A%E4%B8%8D%E4%BC%9A%E8%A6%86%E7%9B%96%E6%88%91%E7%9A%84%E6%95%B0%E6%8D%AE">更新步骤与异常处理</a></p>
+<h3 id="完整备份可以在另一台电脑直接恢复全部状态吗">完整备份可以在另一台电脑直接恢复全部状态吗？</h3>
+<p>当前完整资料库恢复针对同一台 Mac、相同资料路径。V3 已包含坚果云同步配置和 Agent 启用标记，但不包括钥匙串凭据、外部原文件和系统授权；旧版 V1/V2 备份可能缺少这些新增设置。带走笔记可以使用独立笔记备份，完整跨机迁移仍需单独处理文件来源、设备标识和权限。<a href="data-and-sync.html#%E5%A4%87%E4%BB%BD%E4%BF%9D%E7%95%99%E5%8F%AF%E4%BB%A5%E6%81%A2%E5%A4%8D%E7%9A%84%E4%B8%80%E4%B8%AA%E6%97%B6%E7%82%B9">备份范围</a></p>
+<h3 id="删除下载删除书目删除笔记是一回事吗">删除下载、删除书目、删除笔记是一回事吗？</h3>
+<p>这三个入口有不同影响。移除下载只清理本机副本；永久删除书目移除书库记录并可能同步该删除，原文件与已有笔记保留；删除笔记先进入回收站，可在重启后恢复。永久删除笔记与附件清理需要明确确认，不能用「清缓存」代替。<a href="data-and-sync.html#%E6%B8%85%E7%90%86%E6%96%87%E4%BB%B6%E6%97%B6%E5%93%AA%E4%BA%9B%E4%BC%9A%E4%BF%9D%E7%95%99">数据操作对照表</a></p>
+<h2 id="反馈与后续">反馈与后续</h2>
+<h3 id="我发现文档和手里的测试包不一致怎么办">我发现文档和手里的测试包不一致，怎么办？</h3>
+<p>记录测试包版本、构建日期与不一致的位置，反馈给维护者。本文核对的是仓库 <code>main</code> 基线 <code>434b44a</code>，本机尚未推送的开发、隔离构建和未合并 PR 都可能具有不同能力。功能在代码中出现、已通过自动化测试与已完成真实设备验收，也分别代表不同进展。</p>
+<h3 id="应该怎样反馈问题">应该怎样反馈问题？</h3>
+<p>提供「系统与芯片 → 应用版本 → 格式与来源 → 操作步骤 → 实际结果」。涉及特定页时补充页码、单／双页、阅读方向和是否开启宽页分半；涉及数据时保留原文件与备份，避免在复现前反复清库。截图中隐藏账号与个人信息，登录凭据不需要发给维护者。</p>
+<hr>
+<h3 id="文档依据">文档依据</h3>
+<ul>
+<li><a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/documents/document_capabilities.dart">格式能力与 iPad 边界</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/documents/local_document_factory.dart">本地文档读取</a></li>
+<li><a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/reading-stats-and-personal-reviews.md">阅读时间与个人评价</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/sync-format.md">书库与同步格式</a></li>
+<li><a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/notes/note_attachments.dart">笔记附件</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/notes/note_backup.dart">独立笔记备份</a></li>
+<li><a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/backup/library_backup.dart">完整资料库备份</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/platform/openlist_web_authorization.dart">快捷授权控制</a></li>
+</ul>
+<div class="guide-end"><a href="index.html">← 返回说明中心</a><a href="../index.html">了解漫笺 ↗</a></div></article></main>
+<footer class="site-footer"><div class="container footer-meta"><span>漫笺 · 阅读漫画，留下自己的注脚。</span><span>具体版本能力以测试包说明为准 · 资料库操作前请确认影响范围</span></div></footer></body></html>

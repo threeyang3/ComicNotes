@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f5f0"><meta name="description" content="产品重点、已实现能力、当前边界、平台差异与代码依据。"><title>功能地图 · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script defer src="../site.js"></script></head>
+<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="42" height="42"><span>漫笺 <small>MANJIAN</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#experience">体验特色</a><a href="../index.html#details">细节</a><a href="index.html">使用指南</a><a href="faq.html">常见问题</a><a class="nav-cta" href="getting-started.html">开始使用 ↗</a></nav></div></header>
+<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="library-and-reading.html">书库与阅读</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="features.html" aria-current="page">功能地图</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">说明核对：2026-11-10<br>macOS 测试分发中<br><br>页面配图为功能示意。进一步参考与源码链接可能需要开发仓库权限。</p></aside><article class="prose"><div class="breadcrumb">MANJIAN / 使用指南</div><h1 id="功能地图从阅读一本漫画到留下自己的收藏与理解">功能地图：从阅读一本漫画，到留下自己的收藏与理解</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#1-一部作品有自己的位置">1. 一部作品，有自己的位置</a></li><li><a href="#2-阅读设置跟着漫画的版式走">2. 阅读设置，跟着漫画的版式走</a></li><li><a href="#3-喜欢的画面可以成为有出处的笔记">3. 喜欢的画面，可以成为有出处的笔记</a></li><li><a href="#4-图片感想和出处可以一起带走">4. 图片、感想和出处，可以一起带走</a></li><li><a href="#5-阅读记录也包含自己的判断">5. 阅读记录，也包含自己的判断</a></li><li><a href="#6-下载同步与备份各有明确作用">6. 下载、同步与备份，各有明确作用</a></li><li><a href="#支持范围先看格式再看平台与来源">支持范围：先看格式，再看平台与来源</a></li><li><a href="#能力状态与实现依据">能力状态与实现依据</a></li></ul></nav>
+<p><a href="index.html">说明目录</a> · <a href="library-and-reading.html">书库与阅读指南</a> · <a href="notes-and-export.html">笔记与导出指南</a></p>
+<p>漫笺围绕三个连续的动作设计：<strong>整理自己的漫画，读得顺手，把值得留下的画面与想法保存下来。</strong> 书库、阅读器和笔记工作区共用作品、卷册与页面的关系，之后回看笔记、打开另一份存储副本，或把摘录带到其他软件时，这些关系仍然可用。</p>
+<p>本页介绍当前代码已经提供的功能。面向测试用户的主要平台是 <strong>macOS</strong>；具体安装包的功能与限制，以该测试版本的说明为准。iPad 工程已有部分界面与流程，仍不能视为与 Mac 完全一致、已完成真机验收的发行版。</p>
+<p><img src="../assets/library-overview.svg" alt="漫笺书库与继续阅读的代码模拟示意"></p>
+<p><em>配图为根据现有代码绘制的界面示意，使用演示内容，并非真机截图。</em></p>
+<h2 id="1-一部作品有自己的位置">1. 一部作品，有自己的位置</h2>
+<h3 id="把系列卷册文件版本和存储位置分清楚">把系列、卷册、文件版本和存储位置分清楚</h3>
+<p>同一作品可能有十几卷，每卷又有电子版、扫描版、不同译版，以及本地与网盘中的副本。漫笺在系列详情中组织这些关系，让“读到哪一卷”“这个版本下载了吗”“这份文件是否可用”分别有明确答案。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>你面对的情况</th>
+<th>漫笺怎样处理</th>
+<th>实际用处</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>一部漫画陆续加入新卷</td>
+<td>系列下组织卷册，卷册下查看文件版本</td>
+<td>从作品继续阅读，逐卷管理资源</td>
+</tr>
+<tr>
+<td>同一文件既在网盘也已下载</td>
+<td>保存同一文档的不同副本</td>
+<td>切换可用副本时沿用该文档的阅读位置与笔记</td>
+</tr>
+<tr>
+<td>同一卷有不同文件版本</td>
+<td>共享卷册标题、封面、备注和个人评价；各文件保留自己的页表</td>
+<td>不把不同扫描版的页码强行混在一起</td>
+</tr>
+<tr>
+<td>想知道还缺哪一卷</td>
+<td>同一明确版别、可比较的卷序内提示未登记的中间卷</td>
+<td>避免把合订本、上下册或不同版本混算</td>
+</tr>
+<tr>
+<td>想知道作品在日本出了多少卷</td>
+<td>单独展示核实后的日版普通单行本出版参考</td>
+<td>出版信息与自己的入库、下载情况各自清楚</td>
+</tr>
+</tbody></table>
+</div>
+<p>主页把“继续阅读”“欲读清单”“最近加入”放在一起；书库可按系列或单本浏览，切换封面网格与列表。作者、连载状态、阅读状态、题材与书架帮助缩小范围。自建书架既能收录整部作品，也能只放某个文件；收录整个系列后，后续入库的新卷也会包含在内。</p>
+<h3 id="大量文件也能逐步整理">大量文件，也能逐步整理</h3>
+<p>本地文件夹导入提供扫描预览、名称核对、逐本导入、重复跳过和失败继续。导入会复制漫画到应用管理的位置，保留外部原文件。卷册名可按前缀、起始序号、补零位数与后缀批量生成，核对后再保存；这项操作修改显示名称，不重命名原文件，也不更改卷号。</p>
+<p>封面可逐本调整，也可批量取左半、右半，或居中裁成 2:3、3:4、1:1。选择“原漫画封面”或“当前封面”，逐卷查看预览，再应用同一规则。裁剪结果独立保存，漫画页面保持原样。</p>
+<p>系列备注与卷册备注用来记录补档计划、某版缺页、扫描质量等个人说明，和简介、短评、页面笔记分别保存。作品详情还能放网页书签，以站点图标快速打开官网或资源页面。</p>
+<p>→ <a href="library-and-reading.html#%E5%85%88%E6%8A%8A%E4%B8%80%E9%83%A8%E4%BD%9C%E5%93%81%E6%95%B4%E7%90%86%E5%A5%BD">完整的导入、卷册整理与资源概览说明</a></p>
+<h2 id="2-阅读设置跟着漫画的版式走">2. 阅读设置，跟着漫画的版式走</h2>
+<p>横向分页、纵向分页与连续滚动，适应页漫和条漫；从右向左或从左向右，适应不同阅读顺序。双页、封面独立、宽页分半、半幅顺序交换、页面适应与亮度调整，可以分别设置。</p>
+<p>这些设置可以记住到系列，也可为某个文件夹及其子目录指定默认预设。明确设置过的系列优先，之后才继承最近的父目录和全局设置。这样，日漫目录与条漫目录可以各用一套习惯，不必每次打开重新调整。</p>
+<p>几个阅读时才会注意到的细节：</p>
+<ul>
+<li><strong>读完一卷，接着下一卷。</strong> 卷尾提供继续阅读与返回主页；宽页拆成两半时，读完第二半才到卷尾。多版本或卷序存在歧义时，需要核对选择。</li>
+<li><strong>快速查看页码位置。</strong> 进度条提供页面缩略图预览，已生成的小图会复用；快速滑过时合并过时请求，正文可见页仍优先加载。</li>
+<li><strong>从目录、书签、笔记找到页面。</strong> 可以输入页码，查看单卷或系列聚合目录，或从同系列笔记跳到对应卷册。</li>
+<li><strong>动画也照顾使用偏好。</strong> 可选滑动、淡入、仿真翻页或无动画；系统启用减少动态效果时使用无动画。</li>
+</ul>
+<p>远程首次打开仍受文件结构、服务支持与网络影响。页面缓存与整册离线下载是两回事：准备断网阅读时，需要确认该卷的完整本机副本已经下载完成。</p>
+<p>→ <a href="library-and-reading.html#%E8%AE%A9%E9%98%85%E8%AF%BB%E6%96%B9%E5%BC%8F%E9%80%82%E5%90%88%E8%BF%99%E9%83%A8%E6%BC%AB%E7%94%BB">阅读方式、预览与换卷的具体设置</a></p>
+<h2 id="3-喜欢的画面可以成为有出处的笔记">3. 喜欢的画面，可以成为有出处的笔记</h2>
+<p>“收藏画面”适合先留下片段；“画面笔记”在选区旁记录想法；“整页笔记”保存当前页面；“页面书签”只记录位置。标题、正文与标签可以稍后整理，草稿始终保留创建时的出处。</p>
+<p>画面摘录和整页图片保存为持久附件。原漫画暂时失联，仍可在笔记工作区查看已经保存的图片与文字。筛选作品、卷册、页面、类型、标签和整理状态，可以把零散摘录变成一次集中回顾；笔记还能批量整理标签、进入回收站后恢复，以及独立备份。</p>
+<p>笔记与原页之间保留稳定链接。回到漫画查看摘录，默认进入查阅模式，保留日常阅读进度；选择“继续阅读”后，再开始记录新的阅读位置。作品改名不会让已有链接仅因名称变化而失效。</p>
+<p><img src="../assets/reader-annotation.svg" alt="阅读时收藏画面并留下出处的代码模拟示意"></p>
+<p><em>代码模拟示意，并非真机截图；具体布局与按钮以当前测试版为准。</em></p>
+<p>→ <a href="notes-and-export.html">从第一则摘录到集中回顾</a></p>
+<h2 id="4-图片感想和出处可以一起带走">4. 图片、感想和出处，可以一起带走</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>你准备在哪里使用</th>
+<th>当前提供的方式</th>
+<th>需要了解的边界</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Obsidian 等 Markdown 软件</td>
+<td>导出 Markdown、原图和清单；主动发布到选定的作品随记</td>
+<td>需要选择目标、核对预览，不是后台双向同步</td>
+</tr>
+<tr>
+<td>浏览器、打印或离线留存</td>
+<td>导出内嵌图片的独立 HTML 图文快照</td>
+<td>快照记录导出时的内容，不自动追随后续编辑</td>
+</tr>
+<tr>
+<td>Eagle 素材库</td>
+<td>主动导入摘录图片、文字与来源链接</td>
+<td>使用 Eagle 当前打开的资料库；后续编辑不会自动覆盖 Eagle</td>
+</tr>
+<tr>
+<td>聊天、写作或其他编辑软件</td>
+<td>macOS 直接复制完整摘录图片</td>
+<td>正在编辑文字时，复制仍按普通文本操作处理</td>
+</tr>
+<tr>
+<td>自己配置的本机 Agent</td>
+<td>启用 MCP 后查询或整理授权范围内的书库资料</td>
+<td>需要用户主动启用；不是应用内自带的通用 AI 助手</td>
+</tr>
+</tbody></table>
+</div>
+<p>Markdown 随记发布会先显示预览，识别已经发布的条目与外部修改。Eagle 导入也会核对当前资料库和已有条目，保留人工整理。Markdown、作品随记、HTML 与 Eagle 结果附带 <code>manjian://</code> 来源链接，方便从外部材料回到原漫画；直接复制只复制图片，链接需另行复制。</p>
+<p>→ <a href="notes-and-export.html">导出、作品随记与 Eagle 操作指南</a> · <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/manjian-agent.md">本机 Agent 指南</a></p>
+<h2 id="5-阅读记录也包含自己的判断">5. 阅读记录，也包含自己的判断</h2>
+<p>作品与单卷都能记录个人评分和短评，支持 0–10 分及小数。系列评分单独填写，不自动取卷册平均值。读取自己的 Bangumi 评分与短评后，先作为来源候选展示，确认采纳才改变本地评价。</p>
+<p>阅读统计提供日、周、月、年与累计视图，以及年度活动热力图、单日明细和系列统计。它从页面真正显示后计时，在后台、遮挡、加载、编辑批注或长时间无操作时暂停；不会把导入时已有的阅读进度换算成过去的时长。</p>
+<p>这些统计是前台阅读时间的估计。它们帮助回看自己的阅读节奏，不代表软件能够判断视线一直停留在哪里。</p>
+<p>→ <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/reading-stats-and-personal-reviews.md">阅读统计与个人评价</a></p>
+<h2 id="6-下载同步与备份各有明确作用">6. 下载、同步与备份，各有明确作用</h2>
+<p><strong>下载</strong>准备可以离线打开的漫画副本；<strong>同步</strong>在已配置的设备之间接续支持的数据；<strong>备份</strong>为恢复资料保留独立副本。</p>
+<p>下载队列支持选择具体版本、调序、停止后续任务、取消与重试。应用重启后保留队列顺序，点击“继续队列”才开始传输。移除本机下载会保留书库记录、阅读进度与笔记；网盘原文件不随这项操作删除。</p>
+<p>坚果云同步已覆盖书库整理、笔记及附件、阅读进度等数据；离线产生冲突时，可检查并选择版本。各来源账号需要分别授权，登录凭据不会随书库同步。目录阅读预设目前保留在本机。完整备份与独立笔记备份的范围不同，恢复前应按对应说明操作。</p>
+<p>→ <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/manjian-internal-test.md">使用、来源连接与备份说明</a> · <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/sync-format.md">同步范围</a></p>
+<h2 id="支持范围先看格式再看平台与来源">支持范围：先看格式，再看平台与来源</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>内容</th>
+<th>当前支持</th>
+<th>主要边界</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>CBZ</td>
+<td>ZIP 内的漫画图片</td>
+<td>不等同于 CBR／RAR 支持</td>
+</tr>
+<tr>
+<td>EPUB</td>
+<td>以位图图片为主的漫画</td>
+<td>不提供文字书重排、任意 CSS 复合排版或 DRM 支持</td>
+</tr>
+<tr>
+<td>MOBI</td>
+<td>未加密的经典 MOBI 6 图片漫画；双格式文件中的经典部分</td>
+<td>不支持 KF8-only／AZW3、HUFF/CDIC、DRM 或文字书重排</td>
+</tr>
+<tr>
+<td>PDF</td>
+<td>macOS 原生页面渲染</td>
+<td>iPad 尚无对应原生 PDF 通道；文件结构会影响远程读取</td>
+</tr>
+</tbody></table>
+</div>
+<p>macOS 是当前测试分发的重点。网盘能力应按具体服务和测试构建查看说明，不能把“已经有适配代码”理解为每种账号、每台设备均已验证。搜索覆盖已登记书库的元数据与笔记文字；漫画页面全文／OCR 搜索、自动翻译、文字书阅读、MediaCore 完整双向同步与通用内置 AI 助手不在当前功能承诺内。</p>
+<h2 id="能力状态与实现依据">能力状态与实现依据</h2>
+<p>“已实现”表示在核对的主分支中存在实际入口与处理流程，不替代所有平台、服务和真实账号的验收。以下入口方便维护者更新文档时继续核对。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>能力组</th>
+<th>状态与边界</th>
+<th>实现依据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>系列、卷册、版本与副本</td>
+<td>已实现；副本切换与不同文件版本要分别理解</td>
+<td><a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/adr/0002-series-publication-document-replica.md">身份设计</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/packages/comicnotes_library/lib/src/library_entry.dart">书库模型</a></td>
+</tr>
+<tr>
+<td>批量卷名与封面</td>
+<td>已实现；修改显示资料，不改原漫画文件</td>
+<td><a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/library/batch_publication_title_editor.dart">卷名编辑</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/covers/batch_cover_crop.dart">封面处理</a></td>
+</tr>
+<tr>
+<td>资源概览与日版参考</td>
+<td>已实现；卷序不明确时不猜缺口，出版参考单独核对</td>
+<td><a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/library/series_resource_overview.dart">资源概览</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/discovery/wikipedia_publication_panel.dart">出版参考</a></td>
+</tr>
+<tr>
+<td>布局与缩略图预览</td>
+<td>已实现；冷页面仍需要读取和解码</td>
+<td><a href="https://github.com/threeyang3/ComicNotes/blob/main/packages/comicnotes_reader/lib/src/reader_preferences.dart">阅读偏好</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/packages/comicnotes_reader/lib/src/reader_preview_cache.dart">预览缓存</a></td>
+</tr>
+<tr>
+<td>笔记、回源和导出</td>
+<td>已实现；对外导出由用户主动发起</td>
+<td><a href="notes-and-export.html">使用与实现依据</a></td>
+</tr>
+<tr>
+<td>阅读统计与个人评价</td>
+<td>已实现；有效前台时间为估计，外部评价需确认采纳</td>
+<td><a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/reading_stats/reading_activity_scope.dart">计时逻辑</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/reading-stats-and-personal-reviews.md">评价范围</a></td>
+</tr>
+<tr>
+<td>来源与同步</td>
+<td>已有实现；按服务、设备与构建确认验收范围</td>
+<td><a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/sync-format.md">同步数据格式</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/development-status.md">开发状态</a></td>
+</tr>
+<tr>
+<td>iPad、OCR、通用 AI 与完整双向互通</td>
+<td>iPad 工程已有部分流程；其余能力不列为当前分发承诺</td>
+<td><a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/development-status.md">开发状态</a></td>
+</tr>
+</tbody></table>
+</div>
+<div class="guide-end"><a href="index.html">← 返回说明中心</a><a href="../index.html">了解漫笺 ↗</a></div></article></main>
+<footer class="site-footer"><div class="container footer-meta"><span>漫笺 · 阅读漫画，留下自己的注脚。</span><span>具体版本能力以测试包说明为准 · 资料库操作前请确认影响范围</span></div></footer></body></html>

@@ -1,9 +1,0 @@
-name: comicnotes_workspace
-publish_to: none
-
-workspace:
-  - apps/*
-  - packages/*
-
-environment:
-  sdk: '>=3.11.1 <4.0.0'
