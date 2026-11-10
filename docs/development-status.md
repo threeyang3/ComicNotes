@@ -2,9 +2,9 @@
 
 ## 当前文档核对基线｜2026-11-10
 
-- 仓库 `main` 基线为 [`0c9d1537`](https://github.com/threeyang3/ComicNotes/commit/0c9d1537bf64994fa12a4ba998fecc08b7a32204)，包含 PR #48 的系列界面简化、卷册批量编辑与阅读预览改进。当前功能与使用边界统一从[说明目录](README.md)及[功能地图](guide/features.md)进入。
+- 仓库 `main` 基线为 [`434b44a`](https://github.com/threeyang3/ComicNotes/commit/434b44a670bfc15a0468dd68990b8546f711a14e)，包含 PR #48 的系列界面、批量编辑和预览改进，以及 PR #49 的发行保护准备。当前功能与使用边界统一从[说明目录](README.md)及[功能地图](guide/features.md)进入。
 - 项目已开始 macOS 测试分发。测试包的版本、架构、签名与真实升级验收，以各次分发说明为准；仓库尚无可供所有访客下载的 GitHub Release。源码已实现、自动化测试通过、真实设备验收完成和安装包已分发分别记录。
-- [PR #49](https://github.com/threeyang3/ComicNotes/pull/49) 的发行保护准备在本次核对时仍为未合并草稿，提交 `1d5844f`。其中的启动保护、升级前数据库恢复点与 DMG 候选工具不列为当前 main 已交付能力，也不能替代覆盖安装与钥匙串的真实升级验收。
+- [PR #49](https://github.com/threeyang3/ComicNotes/pull/49) 已合并到 `main`（`434b44a`），实现数据库异常启动保护、仅数据库升级前恢复点、完整备份 V3 的坚果云配置与 Agent 启用标记保存，以及未公证 DMG 候选工具。代码合并不等于公众发行已通过验收；实际跨版本更新、Keychain 权限和授权接续仍应以[发行验收记录](release/README.md)为准。
 - 用户说明已按[快速上手](guide/getting-started.md)、[书库与阅读](guide/library-and-reading.md)、[笔记与导出](guide/notes-and-export.md)、[数据与同步](guide/data-and-sync.md)及[常见问题](guide/faq.md)重新组织。下方保留各阶段证据，历史测试数不累加为当前全仓结果。
 
 ## 以下为历史记录

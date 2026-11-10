@@ -88,7 +88,7 @@
 
 隔离测试包可以使用其他容器，因此这个路径不适用于所有构建。把旧版与新版名称、版本和现象反馈给维护者；保留现有资料目录和备份，便于核对。
 
-钥匙串登录与书库数据是两套存储。签名身份变化可能引起系统重新询问钥匙串访问，或要求更新网盘授权；这并不等于阅读记录被删除。当前主线的覆盖安装规则也不等于已经完成所有测试包之间的真实升级验收。升级前数据库恢复点等发行保护仍在独立准备中，不能代替你主动创建的完整备份。
+钥匙串登录与书库数据是两套存储。签名身份变化可能引起系统重新询问钥匙串访问，或要求更新网盘授权；这并不等于阅读记录被删除。当前主线已包含数据库异常启动保护和需要升级 schema 时的数据库恢复点，但它只保护数据库，不包含漫画和笔记附件，不能替代你主动创建的完整资料库备份。已有隔离环境的覆盖更新测试仍不能保证所有实际测试包及 Keychain 凭据之间无感升级；请以[发行验收记录](../release/README.md)为准。
 
 ## 提交一次有用的反馈
 
@@ -98,9 +98,9 @@
 
 ### 文档依据
 
-本文按 `main` 基线 `0c9d1537` 核对，安装包自身的版本说明优先。
+本文按 `main` 基线 `434b44a` 核对，安装包自身的版本说明优先。
 
 - [应用初始化与资料路径](../../apps/comicnotes/lib/app/app_dependencies.dart)、[应用身份](../../apps/comicnotes/macos/Runner/Configs/AppInfo.xcconfig)
 - [资料库备份实现](../../apps/comicnotes/lib/features/backup/library_backup.dart)、[平台格式边界](../../apps/comicnotes/lib/features/documents/document_capabilities.dart)
 - [macOS 通用构建记录](../validation/macos-universal-build.md)、[网盘与 iPad 试用记录](../validation/cloud-auth-ipad.md)
-- [发行保护准备 PR #49](https://github.com/threeyang3/ComicNotes/pull/49)：本文核对时仍为未合并草稿，不作为已发布能力。
+- [已合并的发行保护 PR #49](https://github.com/threeyang3/ComicNotes/pull/49)及[发行准备与验收说明](../release/README.md)：候选构建工具与启动保护已进入主线，公众发布仍须完成验收。

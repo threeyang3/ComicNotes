@@ -8,7 +8,7 @@
 
 把散落在文件夹和网盘中的漫画整理成作品与卷册；读到喜欢的分镜，留下画面和想法；日后从笔记、作品随记或 Eagle，回到原来的那一页。
 
-**当前状态：已开始测试分发。** 安装包由维护者提供。仓库目前仍为私有，尚无公开 GitHub Release；不同测试构建的网盘授权能力可能不同。下文依据 `main` 的 [`0c9d1537`](https://github.com/threeyang3/ComicNotes/commit/0c9d1537bf64994fa12a4ba998fecc08b7a32204) 梳理，核对日期为 **2026-11-10**。
+**当前状态：已开始测试分发。** 安装包由维护者提供。仓库目前仍为私有，尚无公开 GitHub Release；不同测试构建的网盘授权能力可能不同。下文依据 `main` 的 [`434b44a`](https://github.com/threeyang3/ComicNotes/commit/434b44a670bfc15a0468dd68990b8546f711a14e) 梳理，核对日期为 **2026-11-10**。
 
 [在线说明网站](https://manjian-reading-notes.threeyang9.chatgpt.site) · [开始使用](docs/guide/getting-started.md) · [完整说明目录](docs/README.md) · [功能地图](docs/guide/features.md) · [数据与同步](docs/guide/data-and-sync.md) · [静态网站源码](website/README.md)
 
