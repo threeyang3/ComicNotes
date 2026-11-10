@@ -6,6 +6,83 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   testWidgets(
+    'stale native close cannot end a reopened menu session',
+    (tester) async {
+      CNNativeGlass.available = true;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (_) async => null,
+      );
+      const channel = MethodChannel('comicnotes/native-glass/992');
+      final updates = <Map>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'update') updates.add(call.arguments as Map);
+        return null;
+      });
+      addTearDown(() {
+        CNNativeGlass.available = false;
+        messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+        messenger.setMockMethodCallHandler(channel, null);
+      });
+      late StateSetter refresh;
+      var revision = 0;
+      final selections = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                refresh = setState;
+                final current = revision;
+                return CNGlass(
+                  child: CNPopupMenuButton<int>(
+                    onSelected: selections.add,
+                    itemBuilder: (_) => [
+                      PopupMenuItem(value: current, child: Text('笔记 $current')),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      tester.widget<AppKitView>(find.byType(AppKitView)).onPlatformViewCreated!(
+        992,
+      );
+      Future<void> send(String method, Map<String, Object?> args) =>
+          messenger.handlePlatformMessage(
+            channel.name,
+            const StandardMethodCodec().encodeMethodCall(
+              MethodCall(method, args),
+            ),
+            (_) {},
+          );
+      await send('menuOpened', {'id': '0', 'session': 1});
+      refresh(() => revision = 1);
+      await tester.pump();
+      await send('menuOpened', {'id': '0', 'session': 2});
+      await send('menuClosed', {'id': '0', 'session': 1});
+      final activeAfterStaleClose = CNModalActivity.active.value;
+      final updatesAfterStaleClose = updates.length;
+      await send('action', {'id': '0:0', 'menuId': '0', 'session': 1});
+      final staleSelections = selections.length;
+      await send('action', {'id': '0:0', 'menuId': '0', 'session': 2});
+      await send('menuClosed', {'id': '0', 'session': 2, 'selected': true});
+      expect(activeAfterStaleClose, isTrue);
+      expect(updatesAfterStaleClose, 0);
+      expect(staleSelections, 0);
+      // Native controls have not received the deferred item replacement yet.
+      expect(selections, [0]);
+      expect(updates, hasLength(1));
+      expect(CNModalActivity.active.value, isFalse);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
     'tracked native menu keeps its identity through rebuild and always releases activity',
     (tester) async {
       CNNativeGlass.available = true;
@@ -272,6 +349,16 @@ void main() {
                   icon: const Icon(Icons.checklist_rounded),
                   selectedIcon: const Icon(CupertinoIcons.xmark),
                 ),
+                IconButton(
+                  tooltip: '返回笔记',
+                  onPressed: () {},
+                  icon: const Icon(CupertinoIcons.square_stack),
+                ),
+                IconButton(
+                  tooltip: '更多操作',
+                  onPressed: () {},
+                  icon: const Icon(CupertinoIcons.ellipsis_circle),
+                ),
                 PopupMenuButton<String>(
                   tooltip: '筛选阅读状态',
                   itemBuilder: (_) => const [],
@@ -305,6 +392,8 @@ void main() {
         'eye',
         'checklist',
         'xmark',
+        'square.stack',
+        'ellipsis.circle',
         'line.3.horizontal.decrease',
       ],
     );

@@ -1,0 +1,343 @@
+import 'dart:io';
+
+import 'package:comicnotes/features/notes/note_editor.dart';
+import 'package:comicnotes/features/notes/note_gallery_layout.dart';
+import 'package:comicnotes/features/notes/notes_gallery.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  testWidgets(
+    'explicit selection, range selection and keyboard actions work without opening cards',
+    (tester) async {
+      _viewport(tester);
+      final store = _store();
+      await _mount(tester, store);
+      await tester.tap(find.byKey(const ValueKey('notes-multi-select')));
+      await tester.tap(_card(0));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.tap(_card(2));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      expect(_checked(tester), 3);
+      expect(find.byType(NoteComposer), findsNothing);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(_checked(tester), 6);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(_checked(tester), 0);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.tap(_card(1));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(_checked(tester), 1);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.tap(find.byKey(const ValueKey('note-search')));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(_checked(tester), 0);
+      expect(store.count(AnnotationQuery()), 6);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'delete key recycles selected notes and undo notice expires after navigating away',
+    (tester) async {
+      _viewport(tester);
+      final store = _store();
+      await _mount(tester, store);
+      await tester.tap(find.byKey(const ValueKey('check-note-0')));
+      await tester.tap(find.byKey(const ValueKey('check-note-1')));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移入回收站'));
+      await tester.pumpAndSettle();
+      expect(store.count(AnnotationQuery()), 4);
+      expect(find.text('已移入回收站 2 则'), findsOneWidget);
+      await tester.tap(find.byTooltip('离开工作区测试'));
+      await tester.pumpAndSettle();
+      expect(find.text('其他页面'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 7));
+      await tester.pumpAndSettle();
+      expect(find.text('已移入回收站 2 则'), findsNothing);
+      expect(
+        store.count(AnnotationQuery(deletion: AnnotationDeletion.deleted)),
+        2,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'context rename preserves concurrent edits and copies a stable note link',
+    (tester) async {
+      _viewport(tester);
+      final store = _store();
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await _mount(tester, store);
+      await _context(tester, 0, '重命名…');
+      await tester.enterText(find.byType(TextFormField), '真正想保留的一页');
+      final latest = _byId(store, 0);
+      store.save(
+        Annotation.fromJson({
+          ...latest.toJson(),
+          'body': '另一入口的新正文',
+          'tags': ['已更新'],
+        }),
+      );
+      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      await tester.pumpAndSettle();
+      expect(_byId(store, 0).title, '真正想保留的一页');
+      expect(_byId(store, 0).body, '另一入口的新正文');
+      expect(_byId(store, 0).tags, ['已更新']);
+      await _context(tester, 0, '复制笔记链接');
+      final link = Uri.parse(copied!);
+      expect(link.scheme, 'manjian');
+      expect(link.queryParameters['annotation'], 'note-0');
+      expect(link.queryParameters['page'], 'page-0');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'context menu applies organization and recycling to selected notes',
+    (tester) async {
+      _viewport(tester);
+      final store = _store();
+      await _mount(tester, store);
+      await tester.tap(find.byKey(const ValueKey('check-note-0')));
+      await tester.tap(find.byKey(const ValueKey('check-note-1')));
+      await tester.pumpAndSettle();
+      await _context(tester, 0, '标为已整理');
+      expect(_byId(store, 0).reviewStatus, AnnotationReviewStatus.organized);
+      expect(_byId(store, 1).reviewStatus, AnnotationReviewStatus.organized);
+      expect(_byId(store, 2).reviewStatus, AnnotationReviewStatus.inbox);
+      await tester.tap(find.byKey(const ValueKey('check-note-0')));
+      await tester.tap(find.byKey(const ValueKey('check-note-1')));
+      await tester.pumpAndSettle();
+      await _context(tester, 0, '将所选 2 则移入回收站…');
+      await tester.tap(find.text('移入回收站'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('回收站'));
+      await tester.pumpAndSettle();
+      await _context(tester, 0, '恢复笔记');
+      expect(store.count(AnnotationQuery()), 5);
+      expect(
+        store.count(AnnotationQuery(deletion: AnnotationDeletion.deleted)),
+        1,
+      );
+      expect(_byId(store, 0).body, '正文 0');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'card size and four layouts persist and series headings filter by identity',
+    (tester) async {
+      _viewport(tester);
+      final directory = Directory.systemTemp.createTempSync('notes-layout-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final file = File('${directory.path}/preferences.json');
+      final preferences = AppPreferencesStore(file: file);
+      addTearDown(preferences.dispose);
+      final store = _store();
+      await _mount(tester, store, preferences: preferences);
+      final initialWidth = tester.getSize(_card(0)).width;
+      await tester.tap(find.byTooltip('卡片大小'));
+      await tester.pumpAndSettle();
+      await tester.tap(_menuItem('小 · 160'));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(_card(0)).width, lessThan(initialWidth));
+      for (final layout in NoteGalleryLayout.values) {
+        await tester.tap(find.byTooltip('笔记显示方式'));
+        await tester.pumpAndSettle();
+        await tester.tap(_menuItem(layout.label));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<NoteGalleryLayoutView>(find.byType(NoteGalleryLayoutView))
+              .layout,
+          layout,
+        );
+        expect(tester.takeException(), isNull);
+      }
+      expect(find.text('本页 3 则'), findsNWidgets(2));
+      await tester.enterText(find.byKey(const ValueKey('note-search')), '笔记 0');
+      await tester.pump(const Duration(milliseconds: 220));
+      await tester.pumpAndSettle();
+      expect(find.text('1 则笔记'), findsOneWidget);
+      await tester.tap(find.text('查看整个系列'));
+      await tester.pumpAndSettle();
+      expect(find.text('3 则笔记'), findsOneWidget);
+      expect(find.byKey(const ValueKey('note-card-note-3')), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      final reopened = AppPreferencesStore(file: file);
+      addTearDown(reopened.dispose);
+      expect(reopened.value.noteGalleryCardWidth, 160);
+      expect(reopened.value.noteGalleryLayout, NoteGalleryLayout.series);
+      await _mount(tester, store, preferences: reopened);
+      expect(
+        tester
+            .widget<NoteGalleryLayoutView>(find.byType(NoteGalleryLayoutView))
+            .layout,
+        NoteGalleryLayout.series,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'rapid detail requests create one dialog and leave the workspace responsive',
+    (tester) async {
+      _viewport(tester, width: 760);
+      await _mount(tester, _store());
+      final state = tester.state<NotesGalleryState>(find.byType(NotesGallery));
+      for (var index = 0; index < 3; index++) {
+        final first = state.openAnnotation(const AnnotationId('note-0'));
+        final second = state.openAnnotation(const AnnotationId('note-1'));
+        await tester.pumpAndSettle();
+        expect(find.byType(NoteComposer), findsOneWidget);
+        expect(find.byType(Dialog), findsOneWidget);
+        await tester.tap(find.byTooltip('关闭详情'));
+        await tester.pumpAndSettle();
+        await Future.wait([first, second]);
+        expect(find.byType(Dialog), findsNothing);
+      }
+      await tester.tap(find.byKey(const ValueKey('notes-multi-select')));
+      await tester.tap(_card(0));
+      await tester.pumpAndSettle();
+      expect(_checked(tester), 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
+
+void _viewport(WidgetTester tester, {double width = 1320}) {
+  tester.view.physicalSize = Size(width, 1050);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+MemoryAnnotationStore _store() => MemoryAnnotationStore([
+  for (var index = 0; index < 6; index++)
+    Annotation(
+      id: 'note-$index',
+      documentId: index < 3 ? 'doc-a' : 'doc-b',
+      pageId: 'page-$index',
+      pageIndex: index,
+      kind: AnnotationKind.bookmark,
+      title: '笔记 $index',
+      body: '正文 $index',
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+    ),
+]);
+
+Annotation _byId(MemoryAnnotationStore store, int index) => store
+    .query(AnnotationQuery(annotationIds: [AnnotationId('note-$index')]))
+    .single;
+Finder _card(int index) => find.byKey(ValueKey('note-card-note-$index'));
+Finder _menuItem(String label) => find
+    .ancestor(
+      of: find.text(label),
+      matching: find.byWidgetPredicate((widget) => widget is PopupMenuItem),
+    )
+    .last;
+int _checked(WidgetTester tester) => tester
+    .widgetList<Checkbox>(find.byType(Checkbox))
+    .where((checkbox) => checkbox.value == true)
+    .length;
+
+Future<void> _context(WidgetTester tester, int index, String action) async {
+  await tester.tap(
+    _card(index),
+    kind: PointerDeviceKind.mouse,
+    buttons: kSecondaryMouseButton,
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(action).last);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _mount(
+  WidgetTester tester,
+  MemoryAnnotationStore store, {
+  AppPreferencesStore? preferences,
+}) async {
+  final catalog = MemoryLibraryCatalog([
+    for (final (suffix, title) in [('a', '系列甲'), ('b', '系列乙')])
+      LibraryEntry(
+        series: Series(id: SeriesId('series-$suffix'), title: title),
+        publication: Publication(
+          id: PublicationId('volume-$suffix'),
+          seriesId: SeriesId('series-$suffix'),
+          title: '第 1 卷',
+        ),
+        document: Document(
+          id: DocumentId('doc-$suffix'),
+          format: DocumentFormat.cbz,
+          pageCount: 10,
+        ),
+      ),
+  ]);
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: ThemeData(platform: TargetPlatform.windows),
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: NotesGallery(
+            catalog: catalog,
+            store: store,
+            preferences: preferences,
+            openDocument: (_) async =>
+                throw StateError('unused bookmark source'),
+            onRead: (_, _) async {},
+          ),
+          floatingActionButton: IconButton(
+            tooltip: '离开工作区测试',
+            icon: const Icon(Icons.home),
+            onPressed: () => Navigator.push<void>(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const Scaffold(body: Text('其他页面')),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}

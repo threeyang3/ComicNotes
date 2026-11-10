@@ -18,6 +18,8 @@ void main() {
     preferences.setSeriesVolumeLayout(SeriesVolumeLayout.comfortable);
     preferences.setSeriesDescriptionPosition(SeriesInfoPosition.belowVolumes);
     preferences.setSeriesResourceOverviewPosition(SeriesInfoPosition.hidden);
+    preferences.setNoteGalleryLayout(NoteGalleryLayout.masonry);
+    preferences.setNoteGalleryCardWidth(220);
     final widths = {'title': 280.0, 'author': 124.5};
     preferences.setLibraryColumnWidths(singleBooks: false, widths: widths);
     preferences.setLibraryColumnWidths(
@@ -54,6 +56,8 @@ void main() {
     expect(reopened.value.libraryCoverWidth, 240);
     expect(reopened.value.seriesVolumesPerPage, 50);
     expect(reopened.value.seriesVolumeLayout, SeriesVolumeLayout.comfortable);
+    expect(reopened.value.noteGalleryLayout, NoteGalleryLayout.masonry);
+    expect(reopened.value.noteGalleryCardWidth, 220);
     expect(
       reopened.value.seriesDescriptionPosition,
       SeriesInfoPosition.belowVolumes,
@@ -99,6 +103,8 @@ void main() {
     expect(reset.value.libraryCoverWidth, 240);
     expect(reset.value.seriesVolumesPerPage, 50);
     expect(reset.value.seriesVolumeLayout, SeriesVolumeLayout.comfortable);
+    expect(reset.value.noteGalleryLayout, NoteGalleryLayout.masonry);
+    expect(reset.value.noteGalleryCardWidth, 220);
     expect(
       reset.value.seriesDescriptionPosition,
       SeriesInfoPosition.belowVolumes,
@@ -127,6 +133,8 @@ void main() {
       '[]',
       '{"theme":"unknown","startupPage":"unknown"}',
       '{"seriesReadingStatusSource":"unknown"}',
+      '{"noteGalleryLayout":"unknown","noteGalleryCardWidth":-1}',
+      '{"noteGalleryLayout":null,"noteGalleryCardWidth":"220"}',
       '{"visibleSeriesColumns":false,"visibleSingleBookColumns":[1]}',
       '{"libraryCoverWidth":-1,"seriesVolumesPerPage":0,"seriesVolumeLayout":"new-layout","seriesDescriptionPosition":false,"seriesResourceOverviewPosition":null}',
     ]) {
@@ -138,6 +146,8 @@ void main() {
       expect(preferences.value.libraryCoverWidth, 160);
       expect(preferences.value.seriesVolumesPerPage, 10);
       expect(preferences.value.seriesVolumeLayout, SeriesVolumeLayout.adaptive);
+      expect(preferences.value.noteGalleryLayout, NoteGalleryLayout.grid);
+      expect(preferences.value.noteGalleryCardWidth, 280);
       expect(
         preferences.value.seriesDescriptionPosition,
         SeriesInfoPosition.aboveVolumes,
@@ -224,6 +234,12 @@ void main() {
         throwsA(isA<FileSystemException>()),
       );
       expect(preferences.value.libraryCoverWidth, 160);
+      expect(
+        () => preferences.setNoteGalleryLayout(NoteGalleryLayout.series),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(preferences.value.noteGalleryLayout, NoteGalleryLayout.grid);
+      expect(preferences.value.noteGalleryCardWidth, 280);
       expect(preferences.value.startupPage, AppStartupPage.home);
       expect(notifications, 0);
       expect(File('${file.path}.tmp').existsSync(), isFalse);

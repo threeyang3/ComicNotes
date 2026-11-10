@@ -28,6 +28,16 @@ enum SeriesInfoPosition {
   final String label;
 }
 
+enum NoteGalleryLayout {
+  grid('网格'),
+  masonry('瀑布流'),
+  list('列表'),
+  series('按系列');
+
+  const NoteGalleryLayout(this.label);
+  final String label;
+}
+
 typedef LibraryColumnStyle = ({String? title, String? template});
 
 enum CommunityTagVisibility {
@@ -55,6 +65,8 @@ class AppPreferences {
     this.seriesVolumeLayout = SeriesVolumeLayout.adaptive,
     this.seriesDescriptionPosition = SeriesInfoPosition.aboveVolumes,
     this.seriesResourceOverviewPosition = SeriesInfoPosition.aboveVolumes,
+    this.noteGalleryLayout = NoteGalleryLayout.grid,
+    this.noteGalleryCardWidth = 280,
     this.visibleSeriesColumns,
     this.visibleSingleBookColumns,
     this.seriesColumnStyles = const {},
@@ -71,12 +83,15 @@ class AppPreferences {
   final bool showPublicationStatusOnCovers;
   static const libraryCoverWidths = [128.0, 160.0, 200.0, 240.0];
   static const seriesPageSizes = [10, 20, 50, 100];
+  static const noteGalleryCardWidths = [160.0, 220.0, 280.0, 360.0];
 
   final double libraryCoverWidth;
   final int seriesVolumesPerPage;
   final SeriesVolumeLayout seriesVolumeLayout;
   final SeriesInfoPosition seriesDescriptionPosition;
   final SeriesInfoPosition seriesResourceOverviewPosition;
+  final NoteGalleryLayout noteGalleryLayout;
+  final double noteGalleryCardWidth;
   final Set<String>? visibleSeriesColumns;
   final Set<String>? visibleSingleBookColumns;
   final Map<String, LibraryColumnStyle> seriesColumnStyles;
@@ -96,6 +111,8 @@ class AppPreferences {
     SeriesVolumeLayout? seriesVolumeLayout,
     SeriesInfoPosition? seriesDescriptionPosition,
     SeriesInfoPosition? seriesResourceOverviewPosition,
+    NoteGalleryLayout? noteGalleryLayout,
+    double? noteGalleryCardWidth,
     Map<String, double>? seriesColumnWidths,
     Map<String, double>? singleBookColumnWidths,
   }) => AppPreferences(
@@ -115,6 +132,8 @@ class AppPreferences {
         seriesDescriptionPosition ?? this.seriesDescriptionPosition,
     seriesResourceOverviewPosition:
         seriesResourceOverviewPosition ?? this.seriesResourceOverviewPosition,
+    noteGalleryLayout: noteGalleryLayout ?? this.noteGalleryLayout,
+    noteGalleryCardWidth: noteGalleryCardWidth ?? this.noteGalleryCardWidth,
     visibleSeriesColumns: visibleSeriesColumns,
     visibleSingleBookColumns: visibleSingleBookColumns,
     seriesColumnStyles: seriesColumnStyles,
@@ -140,6 +159,8 @@ class AppPreferences {
     seriesVolumeLayout: seriesVolumeLayout,
     seriesDescriptionPosition: seriesDescriptionPosition,
     seriesResourceOverviewPosition: seriesResourceOverviewPosition,
+    noteGalleryLayout: noteGalleryLayout,
+    noteGalleryCardWidth: noteGalleryCardWidth,
     visibleSeriesColumns: singleBooks ? visibleSeriesColumns : columns,
     visibleSingleBookColumns: singleBooks ? columns : visibleSingleBookColumns,
     seriesColumnStyles: singleBooks
@@ -191,6 +212,12 @@ class AppPreferences {
     seriesResourceOverviewPosition: _readInfoPosition(
       json['seriesResourceOverviewPosition'],
     ),
+    noteGalleryLayout:
+        NoteGalleryLayout.values
+            .where((value) => value.name == json['noteGalleryLayout'])
+            .firstOrNull ??
+        NoteGalleryLayout.grid,
+    noteGalleryCardWidth: _readNoteCardWidth(json['noteGalleryCardWidth']),
     visibleSeriesColumns: _readVisibleColumns(json['visibleSeriesColumns']),
     visibleSingleBookColumns: _readVisibleColumns(
       json['visibleSingleBookColumns'],
@@ -208,6 +235,11 @@ class AppPreferences {
 
   static int _readPageSize(Object? value) =>
       value is int && seriesPageSizes.contains(value) ? value : 10;
+
+  static double _readNoteCardWidth(Object? value) =>
+      value is num && noteGalleryCardWidths.contains(value.toDouble())
+      ? value.toDouble()
+      : 280;
 
   static SeriesInfoPosition _readInfoPosition(Object? value) =>
       SeriesInfoPosition.values
@@ -289,6 +321,8 @@ class AppPreferences {
     'seriesVolumeLayout': seriesVolumeLayout.name,
     'seriesDescriptionPosition': seriesDescriptionPosition.name,
     'seriesResourceOverviewPosition': seriesResourceOverviewPosition.name,
+    'noteGalleryLayout': noteGalleryLayout.name,
+    'noteGalleryCardWidth': noteGalleryCardWidth,
     if (visibleSeriesColumns case final columns?)
       'visibleSeriesColumns': columns.toList()..sort(),
     if (visibleSingleBookColumns case final columns?)
@@ -349,6 +383,13 @@ class AppPreferencesStore extends ChangeNotifier {
       _save(_value.copyWith(seriesDescriptionPosition: value));
   void setSeriesResourceOverviewPosition(SeriesInfoPosition value) =>
       _save(_value.copyWith(seriesResourceOverviewPosition: value));
+  void setNoteGalleryLayout(NoteGalleryLayout value) =>
+      _save(_value.copyWith(noteGalleryLayout: value));
+  void setNoteGalleryCardWidth(double value) => _save(
+    _value.copyWith(
+      noteGalleryCardWidth: AppPreferences._readNoteCardWidth(value),
+    ),
+  );
   void setVisibleLibraryColumns({
     required bool singleBooks,
     required Set<String>? columns,
@@ -387,6 +428,8 @@ class AppPreferencesStore extends ChangeNotifier {
         next.seriesDescriptionPosition == _value.seriesDescriptionPosition &&
         next.seriesResourceOverviewPosition ==
             _value.seriesResourceOverviewPosition &&
+        next.noteGalleryLayout == _value.noteGalleryLayout &&
+        next.noteGalleryCardWidth == _value.noteGalleryCardWidth &&
         setEquals(next.visibleSeriesColumns, _value.visibleSeriesColumns) &&
         setEquals(
           next.visibleSingleBookColumns,

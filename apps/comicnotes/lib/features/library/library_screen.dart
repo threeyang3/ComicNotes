@@ -1084,6 +1084,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         attachments: _noteAttachments,
                         savedViews: _savedNoteViews,
                         publications: _notePublications,
+                        preferences: _appPreferences,
                         openDocument: widget.openDocument,
                         onRead: (entry, note) => _openEntry(
                           entry,

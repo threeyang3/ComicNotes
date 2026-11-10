@@ -96,6 +96,31 @@ void main() {
     expect(store.forDocument('doc').single.toJson(), original.toJson());
   });
 
+  test(
+    'rename preserves intervening content edits and source identity',
+    () async {
+      final original = note();
+      await service.save(original);
+      final editedNote = service.update(
+        original,
+        body: '另一入口保存的正文',
+        tags: ['新标签'],
+        reviewStatus: AnnotationReviewStatus.organized,
+      );
+      final renamed = service.rename(original, '  新名称  ');
+      expect(renamed.title, '新名称');
+      expect({
+        ...renamed.toJson(),
+        'title': editedNote.title,
+      }, editedNote.toJson());
+      expect(store.forDocument('doc').single.title, '新名称');
+      expect(() => service.rename(renamed, '  '), throwsArgumentError);
+      service.delete(renamed);
+      expect(() => service.rename(renamed, '不能恢复已删除项'), throwsStateError);
+      expect(store.forDocument('doc'), isEmpty);
+    },
+  );
+
   test('invalid content edits leave the existing note intact', () async {
     final original = note();
     await service.save(original);

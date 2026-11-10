@@ -100,6 +100,7 @@ class _NativeNotePopupState<T> extends State<_NativeNotePopup<T>> {
   VoidCallback? _releaseMenu;
   List<T>? _menuOptions;
   ValueChanged<T>? _menuSelection;
+  Object? _menuSession;
   bool _pendingUpdate = false;
 
   void _menuClosed({bool flushUpdate = true}) {
@@ -107,6 +108,7 @@ class _NativeNotePopupState<T> extends State<_NativeNotePopup<T>> {
     _releaseMenu = null;
     _menuOptions = null;
     _menuSelection = null;
+    _menuSession = null;
     if (_pendingUpdate && flushUpdate) {
       _pendingUpdate = false;
       _channel?.invokeMethod<void>('update', _params(widget));
@@ -166,21 +168,29 @@ class _NativeNotePopupState<T> extends State<_NativeNotePopup<T>> {
         _channel = MethodChannel('comicnotes/native-glass/$id');
         _channel!.setMethodCallHandler((call) async {
           if (!mounted) return;
+          final arguments = call.arguments;
+          final session = arguments is Map ? arguments['session'] : null;
           if (call.method == 'menuOpened') {
-            if (_releaseMenu == null) {
-              _releaseMenu = CNModalActivity.begin();
+            final previous = _releaseMenu;
+            if (previous != null && _menuSession == session) return;
+            _releaseMenu = CNModalActivity.begin();
+            _menuSession = session;
+            if (previous == null) {
               _menuOptions = widget.options.keys.toList(growable: false);
               _menuSelection = widget.onSelected;
             }
+            previous?.call();
             return;
           }
           if (call.method == 'menuClosed') {
+            if (_releaseMenu == null || session != _menuSession) return;
             _menuClosed();
             return;
           }
           if (call.method != 'action' || call.arguments is! Map) {
             return;
           }
+          if (session != null && session != _menuSession) return;
           final options = _menuOptions ?? widget.options.keys.toList();
           final onSelected = _menuSelection ?? widget.onSelected;
           final index = int.tryParse('${(call.arguments as Map)['id']}');

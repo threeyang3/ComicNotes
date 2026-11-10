@@ -84,6 +84,7 @@ class ComicReaderScreen extends StatefulWidget {
     this.onRegionCreated,
     this.createAnnotation,
     this.onSaveAnnotation,
+    this.onQuickAnnotationSaved,
     this.annotationEditorBuilder,
     this.confirmDiscardAnnotation,
     this.preferences = const ReaderPreferences(),
@@ -171,6 +172,16 @@ class ComicReaderScreen extends StatefulWidget {
   )?
   createAnnotation;
   final Future<void> Function(Annotation)? onSaveAnnotation;
+
+  /// Presents an optional non-modal naming prompt after a quick capture has
+  /// been persisted. The update callback refreshes saved navigation data only;
+  /// it never clears a newer annotation draft or captures the image again.
+  final void Function(
+    Annotation note,
+    ValueChanged<Annotation> onRenamed,
+    VoidCallback returnFocus,
+  )?
+  onQuickAnnotationSaved;
   final Widget Function(
     BuildContext context,
     Annotation draft,
@@ -405,21 +416,43 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (!saveImmediately) return;
     try {
       await widget.onSaveAnnotation!(draft);
-      if (!mounted) return;
-      _savedAnnotation(draft);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(kind == AnnotationKind.bookmark ? '已添加页面书签' : '已收藏画面'),
-          duration: const Duration(seconds: 2),
-        ),
-      );
     } catch (_) {
       if (!mounted) return;
       setState(() => _savingCapture = false);
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('未能保存，已保留选区。请在侧栏重试。')));
+      return;
     }
+    if (!mounted) return;
+    _savedAnnotation(draft);
+    final showNamingPrompt = widget.onQuickAnnotationSaved;
+    if (showNamingPrompt != null) {
+      showNamingPrompt(
+        draft,
+        (saved) {
+          if (!mounted ||
+              saved.id != draft.id ||
+              saved.documentId != draft.documentId) {
+            return;
+          }
+          setState(() {
+            _annotations.removeWhere((note) => note.id == saved.id);
+            _annotations.add(saved);
+          });
+        },
+        () {
+          if (mounted) _focusNode.requestFocus();
+        },
+      );
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(kind == AnnotationKind.bookmark ? '已添加页面书签' : '已收藏画面'),
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   void _savedAnnotation(Annotation note) {

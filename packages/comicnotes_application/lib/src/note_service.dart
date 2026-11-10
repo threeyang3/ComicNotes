@@ -44,6 +44,23 @@ class NoteService {
     return edited;
   }
 
+  /// Rename the current record without replacing edits made since the capture
+  /// prompt or workspace card was opened.
+  Annotation rename(Annotation note, String title) {
+    final name = title.trim();
+    if (name.isEmpty) throw ArgumentError.value(title, 'title');
+    final current = _reload([note]);
+    if (current.isEmpty) throw StateError('笔记已删除或不存在');
+    if (current.single.title == name) return current.single;
+    final renamed = Annotation.fromJson({
+      ...current.single.toJson(),
+      'title': name,
+      'updatedAt': _now().toUtc().toIso8601String(),
+    });
+    store.save(renamed);
+    return renamed;
+  }
+
   void delete(Annotation note) => deleteAll([note]);
 
   void restore(Annotation note) => restoreAll([note]);

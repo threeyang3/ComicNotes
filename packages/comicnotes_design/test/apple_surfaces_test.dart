@@ -28,6 +28,71 @@ void main() {
     }
   });
 
+  testWidgets('native context menus reject overlapping tracking requests', (
+    tester,
+  ) async {
+    final requests = <Completer<int?>>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(menu, (
+      call,
+    ) {
+      final request = Completer<int?>();
+      requests.add(request);
+      return request.future;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        menu,
+        null,
+      ),
+    );
+    late BuildContext context;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CNTheme.light().copyWith(platform: TargetPlatform.macOS),
+        home: Builder(
+          builder: (value) {
+            context = value;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    Future<int?> open() => cnShowMenu<int>(
+      context: context,
+      items: const [PopupMenuItem(value: 7, child: Text('查看笔记'))],
+    );
+    final first = open();
+    final duplicate = open();
+    await tester.pump();
+    final overlappingRequests = requests.length;
+    expect(CNModalActivity.active.value, isTrue);
+    for (final request in requests) {
+      request.complete(0);
+    }
+    await tester.pump();
+    final firstResult = await first;
+    final duplicateResult = await duplicate;
+    expect(CNModalActivity.active.value, isFalse);
+    expect(overlappingRequests, 1);
+    expect(firstResult, 7);
+    expect(duplicateResult, isNull);
+
+    final failed = open();
+    final failure = expectLater(failed, throwsA(isA<PlatformException>()));
+    await tester.pump();
+    requests.last.completeError(PlatformException(code: 'window_closed'));
+    await tester.pump();
+    await failure;
+    expect(CNModalActivity.active.value, isFalse);
+
+    final reopened = open();
+    await tester.pump();
+    requests.last.complete(null);
+    await tester.pump();
+    expect(await reopened, isNull);
+    expect(CNModalActivity.active.value, isFalse);
+  });
+
   testWidgets(
     'macOS menu keeps typed identities, disabled entries and cancellation without glass',
     (tester) async {

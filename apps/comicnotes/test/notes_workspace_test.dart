@@ -154,7 +154,7 @@ void main() {
           );
         },
       );
-      await tester.tap(find.byTooltip('切换列表'));
+      await _listView(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilterChip, '表情'));
       await tester.pumpAndSettle();
@@ -210,7 +210,7 @@ void main() {
       ]);
       Annotation? opened;
       await _mount(tester, store, onRead: (_, note) async => opened = note);
-      await tester.tap(find.byTooltip('切换列表'));
+      await _listView(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilterChip, '保留'));
       await tester.pumpAndSettle();
@@ -551,6 +551,7 @@ void main() {
       );
       await tester.pump(const Duration(seconds: 8));
       await tester.pumpAndSettle();
+      expect(find.text('已移入回收站 2 则'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
       await _mount(tester, store);
       await tester.tap(find.byTooltip('回收站'));
@@ -710,6 +711,20 @@ void _viewport(WidgetTester tester, {Size size = const Size(1320, 900)}) {
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+Future<void> _listView(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('笔记显示方式'));
+  await tester.pumpAndSettle();
+  await tester.tap(
+    find
+        .ancestor(
+          of: find.text('列表'),
+          matching: find.byWidgetPredicate((widget) => widget is PopupMenuItem),
+        )
+        .last,
+  );
+  await tester.pumpAndSettle();
 }
 
 Future<void> _mount(

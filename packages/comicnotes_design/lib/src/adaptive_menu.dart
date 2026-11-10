@@ -9,6 +9,10 @@ import 'package:flutter/services.dart';
 
 import 'modal_activity.dart';
 
+// AppKit menu tracking runs a nested event loop. A second right-click can
+// reach another card before the first request returns; never nest popUp calls.
+bool _nativeMenuShowing = false;
+
 String _menuText(Widget? child, BuildContext context) {
   if (child is Text) return child.data ?? child.textSpan?.toPlainText() ?? '';
   if (child is RichText) return child.text.toPlainText();
@@ -51,6 +55,7 @@ Future<T?> cnShowMenu<T>({
     (item) => item is PopupMenuItem<T> || item is PopupMenuDivider,
   );
   if (!kIsWeb && platform == TargetPlatform.macOS && supported) {
+    if (_nativeMenuShowing) return null;
     final overlay =
         Navigator.of(
               context,
@@ -61,36 +66,40 @@ Future<T?> cnShowMenu<T>({
         globalPosition ??
         overlay.localToGlobal(Offset(position?.left ?? 0, position?.top ?? 0));
     try {
-      final selected = await CNModalActivity.during(
-        () => const MethodChannel('comicnotes/context-menu').invokeMethod<int>(
-          'show',
-          {
-            'x': origin.dx,
-            'y': origin.dy,
-            'label': semanticLabel ?? '',
-            'items': [
-              for (var index = 0; index < items.length; index++)
-                if (items[index] case final PopupMenuItem<T> item)
-                  {
-                    'id': index,
-                    'label': _menuText(item.child, context),
-                    'enabled': item.enabled,
-                    'checked': item is CheckedPopupMenuItem<T>
-                        ? item.checked
-                        : item.child is Semantics &&
-                                  (item.child as Semantics)
-                                          .properties
-                                          .checked ==
-                                      true ||
-                              initialValue != null &&
-                                  item.value == initialValue,
-                  }
-                else
-                  {'separator': true},
-            ],
-          },
-        ),
-      );
+      int? selected;
+      _nativeMenuShowing = true;
+      try {
+        selected = await CNModalActivity.during(
+          () => const MethodChannel('comicnotes/context-menu')
+              .invokeMethod<int>('show', {
+                'x': origin.dx,
+                'y': origin.dy,
+                'label': semanticLabel ?? '',
+                'items': [
+                  for (var index = 0; index < items.length; index++)
+                    if (items[index] case final PopupMenuItem<T> item)
+                      {
+                        'id': index,
+                        'label': _menuText(item.child, context),
+                        'enabled': item.enabled,
+                        'checked': item is CheckedPopupMenuItem<T>
+                            ? item.checked
+                            : item.child is Semantics &&
+                                      (item.child as Semantics)
+                                              .properties
+                                              .checked ==
+                                          true ||
+                                  initialValue != null &&
+                                      item.value == initialValue,
+                      }
+                    else
+                      {'separator': true},
+                ],
+              }),
+        );
+      } finally {
+        _nativeMenuShowing = false;
+      }
       if (selected == null || selected < 0 || selected >= items.length)
         return null;
       final item = items[selected];
@@ -219,9 +228,9 @@ class _CNPopupMenuButtonState<T> extends PopupMenuButtonState<T> {
     final origin =
         box.localToGlobal(Offset(0, box.size.height)) + widget.offset;
     _showing = true;
-    widget.onOpened?.call();
     T? value;
     try {
+      widget.onOpened?.call();
       value = await cnShowMenu<T>(
         context: context,
         items: entries,

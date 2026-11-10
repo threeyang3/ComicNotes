@@ -824,8 +824,11 @@ private final class ManjianGlassView: NSView, NSMenuDelegate {
   let channel: FlutterMethodChannel
   var menus: [String: NSMenu] = [:]
   private var menuIDs: [ObjectIdentifier: String] = [:]
-  private var selectedMenus: Set<String> = []
+  private var selectedMenus: Set<Int> = []
   private var trackingMenus: Set<ObjectIdentifier> = []
+  private var menuSessions: [ObjectIdentifier: Int] = [:]
+  private var nextMenuSession = 0
+  private var pendingUpdate: [String: Any]?
   init(messenger: FlutterBinaryMessenger, viewId: Int64, args: [String:Any]) {
     channel = FlutterMethodChannel(name: "comicnotes/native-glass/\(viewId)", binaryMessenger: messenger)
     let background = args["background"] as? Bool ?? true
@@ -855,6 +858,10 @@ private final class ManjianGlassView: NSView, NSMenuDelegate {
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
   deinit { channel.setMethodCallHandler(nil) }
   func update(_ args: [String:Any]) {
+    // Flutter can rebuild before the asynchronous menuOpened message reaches
+    // Dart. Keep tracked AppKit controls alive until their close/action pair.
+    guard trackingMenus.isEmpty else { pendingUpdate = args; return }
+    pendingUpdate = nil
     glass?.cornerRadius = args["radius"] as? CGFloat ?? 20
     for view in stack.arrangedSubviews { stack.removeArrangedSubview(view); view.removeFromSuperview() }
     menus.removeAll()
@@ -947,33 +954,62 @@ private final class ManjianGlassView: NSView, NSMenuDelegate {
   }
   @objc func press(_ sender: NSButton) {
     let id = sender.identifier!.rawValue
-    if let menu = menus[id] { menu.popUp(positioning: nil, at: NSPoint(x: sender.bounds.maxX - menu.size.width, y: sender.bounds.maxY + 5), in: sender) }
-    else { channel.invokeMethod("action", arguments: ["id":id]) }
+    if let menu = menus[id] {
+      guard trackingMenus.isEmpty else { return }
+      menu.popUp(positioning: nil, at: NSPoint(x: sender.bounds.maxX - menu.size.width, y: sender.bounds.maxY + 5), in: sender)
+    } else { channel.invokeMethod("action", arguments: ["id":id]) }
   }
   func menuWillOpen(_ menu: NSMenu) {
-    guard let id = menuIDs[ObjectIdentifier(menu)] else { return }
-    trackingMenus.insert(ObjectIdentifier(menu))
-    selectedMenus.remove(id)
-    channel.invokeMethod("menuOpened", arguments: ["id": id])
+    let identity = ObjectIdentifier(menu)
+    guard let id = menuIDs[identity] else { return }
+    nextMenuSession += 1
+    let session = nextMenuSession
+    menuSessions[identity] = session
+    trackingMenus.insert(identity)
+    channel.invokeMethod("menuOpened", arguments: ["id": id, "session": session])
   }
   func menuDidClose(_ menu: NSMenu) {
-    guard let id = menuIDs[ObjectIdentifier(menu)] else { return }
-    trackingMenus.remove(ObjectIdentifier(menu))
+    let identity = ObjectIdentifier(menu)
+    guard let id = menuIDs[identity], let session = menuSessions[identity] else { return }
     // AppKit may send the selected control's action after menuDidClose.
-    // Resolve cancellation on the next turn, once that action is delivered.
+    // Keep the tracking lease until that action is delivered. A delayed close
+    // must never remove a later opening of this same logical menu.
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
-      let selected = self.selectedMenus.remove(id) != nil
-      self.channel.invokeMethod("menuClosed", arguments: ["id": id, "selected": selected])
+      if self.menuSessions[identity] == session {
+        self.trackingMenus.remove(identity)
+        self.menuSessions.removeValue(forKey: identity)
+      }
+      let selected = self.selectedMenus.remove(session) != nil
+      self.channel.invokeMethod("menuClosed", arguments: ["id": id, "session": session, "selected": selected]) { [weak self] _ in
+        // Dart can send a newer deferred update while handling this close.
+        // Prefer that update over an earlier one queued during tracking.
+        guard let self, self.trackingMenus.isEmpty, let pending = self.pendingUpdate else { return }
+        self.update(pending)
+      }
     }
   }
   @objc func choose(_ sender: NSMenuItem) {
-    if let menu = sender.menu, let id = menuIDs[ObjectIdentifier(menu)] { selectedMenus.insert(id) }
-    channel.invokeMethod("action", arguments: ["id": sender.representedObject as? String ?? ""])
+    var arguments: [String: Any] = ["id": sender.representedObject as? String ?? ""]
+    if let menu = sender.menu {
+      let identity = ObjectIdentifier(menu)
+      if let id = menuIDs[identity], let session = menuSessions[identity] {
+        selectedMenus.insert(session)
+        arguments["menuId"] = id
+        arguments["session"] = session
+      }
+    }
+    channel.invokeMethod("action", arguments: arguments)
   }
   @objc func choosePopup(_ sender: NSPopUpButton) {
-    if let id = sender.identifier?.rawValue { selectedMenus.insert(id) }
-    channel.invokeMethod("action", arguments: ["id": sender.selectedItem?.representedObject as? String ?? ""])
+    var arguments: [String: Any] = ["id": sender.selectedItem?.representedObject as? String ?? ""]
+    if let id = sender.identifier?.rawValue, let menu = sender.menu,
+       let session = menuSessions[ObjectIdentifier(menu)] {
+      selectedMenus.insert(session)
+      arguments["menuId"] = id
+      arguments["session"] = session
+    }
+    channel.invokeMethod("action", arguments: arguments)
   }
   @objc func slide(_ sender: NSSlider) { channel.invokeMethod("action", arguments: ["id":sender.identifier!.rawValue,"value":sender.doubleValue]) }
 }
@@ -983,7 +1019,12 @@ private final class ManjianContextMenuSelection: NSObject {
   @objc func choose(_ sender: NSMenuItem) { selected = sender.representedObject as? Int }
 }
 
+private var manjianContextMenuTracking = false
+
 private func showManjianContextMenu(view: NSView, args: [String: Any], result: FlutterResult) {
+  guard !manjianContextMenuTracking else { result(nil); return }
+  manjianContextMenuTracking = true
+  defer { manjianContextMenuTracking = false }
   let menu = NSMenu(title: args["label"] as? String ?? "")
   menu.autoenablesItems = false
   let selection = ManjianContextMenuSelection()
