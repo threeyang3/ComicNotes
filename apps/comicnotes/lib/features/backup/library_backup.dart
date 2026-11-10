@@ -9,6 +9,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import '../notes/note_publication_store.dart';
 import '../notes/saved_note_views.dart';
+import '../automation/agent_credential_store.dart';
 
 /// Same-Mac snapshots. Keychain and replaceable caches are intentionally absent.
 class LibraryBackup {
@@ -18,8 +19,11 @@ class LibraryBackup {
   String get _request => p.join(_parent, '.manjian-restore-request.json');
   bool get hasPendingRestore => File(_request).existsSync();
   static const _format = 'manjian-library-backup';
-  static const _version = 2;
+  static const _version = 3;
   static const _databaseFile = 'comicnotes.sqlite';
+  static const _syncSettings = 'nutstore-sync.json';
+  static const _agentFlag = 'agent-enabled';
+  static const _settings = [_syncSettings, _agentFlag];
   static final _sha256 = RegExp(r'^[a-f0-9]{64}$');
   static const _files = [
     _databaseFile,
@@ -82,6 +86,7 @@ class LibraryBackup {
           await _copy(path, p.join(stage.path, name));
         }
       }
+      await _copyAutomationSettings(stage.path);
       await _copyReferencedMetadataCovers(targetPath, stage.path);
       final hashes = await _hashes(stage.path);
       await File(p.join(stage.path, 'backup.json')).writeAsString(
@@ -103,6 +108,59 @@ class LibraryBackup {
       if (!published && await stage.exists()) {
         await stage.delete(recursive: true);
       }
+    }
+  }
+
+  Future<void> _copyAutomationSettings(String stage) async {
+    for (final name in _settings) {
+      final source = File(p.join(dataDirectory, name));
+      final type = await FileSystemEntity.type(source.path, followLinks: false);
+      if (type == FileSystemEntityType.notFound) continue;
+      if (type != FileSystemEntityType.file) {
+        throw StateError('备份设置不是普通文件');
+      }
+      final target = File(p.join(stage, name));
+      if (name == _agentFlag) {
+        // AgentSettings only checks existence; its token lives in Keychain.
+        await target.writeAsString('enabled\n', flush: true);
+        continue;
+      }
+      final settings = jsonDecode(await source.readAsString());
+      if (settings case {
+        'version': 1,
+        'source': final String sourceId,
+        'directory': final String directory,
+        'device': final String device,
+      }) {
+        final locator = Uri.tryParse(directory);
+        if (locator != null &&
+            locator.scheme == 'webdav' &&
+            !locator.hasAuthority &&
+            locator.path.startsWith('/') &&
+            !locator.hasQuery &&
+            !locator.hasFragment) {
+          final lastSuccess = settings['lastSuccessfulSyncAt'];
+          final timestamp = lastSuccess is String
+              ? DateTime.tryParse(lastSuccess)
+              : null;
+          // Export only the persisted target and device identity. Do not copy
+          // unrecognized fields or an endpoint with embedded credentials.
+          await target.writeAsString(
+            jsonEncode({
+              'version': 1,
+              'source': sourceId,
+              'directory': directory,
+              'device': device,
+              'enabled': settings['enabled'] != false,
+              if (timestamp != null)
+                'lastSuccessfulSyncAt': timestamp.toUtc().toIso8601String(),
+            }),
+            flush: true,
+          );
+          continue;
+        }
+      }
+      throw StateError('坚果云同步设置无效，无法安全备份');
     }
   }
 
@@ -156,7 +214,12 @@ class LibraryBackup {
     }
     final files = switch (json['version']) {
       int v when v == 1 => _readFiles(json['files'], _v1Folders),
-      int v when v == _version => _readFiles(json['files'], _v2Folders),
+      int v when v == 2 => _readFiles(json['files'], _v2Folders),
+      int v when v == _version => _readFiles(
+        json['files'],
+        _v2Folders,
+        includeSettings: true,
+      ),
       _ => throw const FormatException('不支持的资料库备份版本'),
     };
     if (json['dataDirectory'] != p.normalize(p.absolute(dataDirectory))) {
@@ -180,7 +243,11 @@ class LibraryBackup {
     return {...json, 'files': files};
   }
 
-  static Map<String, String> _readFiles(Object? value, List<String> folders) {
+  static Map<String, String> _readFiles(
+    Object? value,
+    List<String> folders, {
+    bool includeSettings = false,
+  }) {
     if (value is! Map<String, dynamic> || !value.containsKey(_databaseFile)) {
       throw const FormatException('无效的备份文件清单');
     }
@@ -192,6 +259,7 @@ class LibraryBackup {
           parts.contains('..') ||
           p.normalize(name) != name ||
           !(_files.contains(name) ||
+              (includeSettings && _settings.contains(name)) ||
               (parts.length > 1 && folders.contains(parts.first)))) {
         throw FormatException('备份包含不支持的路径: $name');
       }
@@ -220,7 +288,7 @@ class LibraryBackup {
       await _verifyHashes(stage.path, files);
       await _validateStagedSnapshot(stage.path);
       final request = {
-        'version': 2,
+        'version': _version,
         'id': id,
         'dataDirectory': dataDirectory,
         'files': files,
@@ -274,6 +342,15 @@ class LibraryBackup {
       if (await previous.exists()) await previous.rename(dataDirectory);
       throw StateError('恢复暂存文件缺失，已保留原资料');
     }
+    // Credentials are not part of a library backup. Keep the currently active
+    // reference, not one from an old snapshot, so restore cannot undo revocation.
+    // The request remains on failure; the same step is safe to retry at startup.
+    if (await previous.exists()) {
+      await AgentCredentialStore.preserveOnRestore(
+        File(p.join(previous.path, AgentCredentialStore.referenceFileName)),
+        File(p.join(current.path, AgentCredentialStore.referenceFileName)),
+      );
+    }
     await File(_request).delete();
     return previous.path;
   }
@@ -290,6 +367,11 @@ class LibraryBackup {
       null when !request.containsKey('version') => null,
       int v when v == 1 => _readFiles(request['files'], _v1Folders),
       int v when v == 2 => _readFiles(request['files'], _v2Folders),
+      int v when v == _version => _readFiles(
+        request['files'],
+        _v2Folders,
+        includeSettings: true,
+      ),
       _ => throw const FormatException('不支持的恢复请求版本'),
     };
     return (id: request['id'] as String, files: files);

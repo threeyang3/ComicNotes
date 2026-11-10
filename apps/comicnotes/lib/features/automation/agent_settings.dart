@@ -3,11 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/foundation.dart';
 
+import 'agent_credential_store.dart';
 import 'agent_server.dart';
 
-/// Only the enable flag is persisted with local application settings.
+/// The enable flag is separate from the selected Keychain credential reference.
 class AgentSettings extends ChangeNotifier {
   AgentSettings({
     required AgentToolHandler handle,
@@ -42,24 +44,33 @@ class AgentSettings extends ChangeNotifier {
 
   Future<void> setEnabled(bool value) => _run(() async {
     if (value) {
-      await _enable();
-      try {
-        await flag.writeAsString('enabled\n', flush: true);
-        _configured = true;
-      } catch (_) {
-        await _server.close();
-        rethrow;
-      }
+      await _enable(createIfMissing: true);
+      if (!_closed) await _persistEnabled();
     } else {
-      if (await flag.exists()) await flag.delete();
-      _configured = false;
+      // Stop accepting requests even if persisting the user's choice fails.
       await _server.close();
+      _token = null;
+      try {
+        if (await flag.exists()) await flag.delete();
+        _configured = false;
+      } on FileSystemException {
+        error = '本次接入已停止，但关闭设置未能保存；下次启动可能再次启用。请检查资料目录后重试。';
+      }
     }
   });
 
-  Future<void> _enable() async {
+  Future<void> _enable({bool createIfMissing = false}) async {
     if (enabled || _closed) return;
-    _token = await _readToken() ?? await _newToken();
+    final saved = await _readToken();
+    if (_closed) return;
+    if (saved == null && !createIfMissing) {
+      // A restored enable flag is not permission to silently replace a missing
+      // credential. Only an explicit enable or reauthorization may create one.
+      throw const AgentCredentialException(
+        '未找到本机 Agent 凭据。请重新授权并复制新配置；书库和网盘账号不受影响。',
+      );
+    }
+    _token = saved ?? await _newToken();
     if (_closed) return;
     await _server.start(_token!);
     if (_closed) await _server.close();
@@ -67,9 +78,49 @@ class AgentSettings extends ChangeNotifier {
 
   Future<void> revoke() => _run(() async {
     final token = await _newToken();
+    if (_closed) return;
     _token = token;
     if (enabled) _server.rotateToken(token);
   });
+
+  /// Explicit user action; do not read, overwrite, or delete the denied item.
+  Future<void> reauthorize() => _run(() async {
+    final token = await _newToken();
+    if (_closed) return;
+    _token = token;
+    if (enabled) {
+      _server.rotateToken(token);
+    } else {
+      await _server.start(token);
+    }
+    if (_closed) {
+      await _server.close();
+      return;
+    }
+    await _persistEnabled();
+  });
+
+  Future<void> _persistEnabled() async {
+    try {
+      final stage = await flag.parent.createTemp('.manjian-agent-enabled-');
+      try {
+        final pending = File('${stage.path}/enabled');
+        await pending.writeAsString('enabled\n', flush: true);
+        await pending.rename(flag.path);
+        _configured = true;
+      } finally {
+        try {
+          await stage.delete(recursive: true);
+        } on FileSystemException {
+          // Flag publication succeeded independently of staging cleanup.
+        }
+      }
+    } catch (_) {
+      await _server.close();
+      _token = null;
+      rethrow;
+    }
+  }
 
   Future<String> _newToken() async {
     final random = Random.secure();
@@ -106,6 +157,14 @@ MANJIAN_AGENT_TOKEN = ${jsonEncode(token)}
     notifyListeners();
     try {
       await work();
+    } on AgentCredentialException catch (failure) {
+      error = failure.message;
+    } on AccountException catch (failure) {
+      error = switch (failure.problem) {
+        AccountProblem.locked => '无法访问 Agent 凭据。请先解锁钥匙串后重试；升级后仍不可用时，可重新授权。',
+        AccountProblem.denied => '此版本未获准访问原 Agent 凭据。请重新授权并复制新配置；书库和网盘账号不受影响。',
+        _ => '无法读写 Agent 凭据。请检查钥匙串后重试，原有数据未删除。',
+      };
     } on SocketException {
       error = '无法监听本机端口。请关闭占用该端口的程序后重试。';
     } catch (_) {

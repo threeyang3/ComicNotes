@@ -1,5 +1,21 @@
 # ComicNotes
 
+## macOS Beta release preparation
+
+See the [release preparation index](../../docs/release/README.md) for the
+[build procedure](../../docs/release/BUILD.md),
+[installation and data-safe update guide](../../docs/release/INSTALL.zh-CN.md),
+and [required acceptance evidence](../../docs/release/ACCEPTANCE.md).
+No public-ready DMG has been certified by this work. The personal installation
+script remains separate and is not used by the candidate packager.
+
+The text below records the early F3D/F4A implementation. For current features,
+use the repository root README. ComicNotes' distribution terms are pending.
+See the [release acceptance record](../../docs/release/ACCEPTANCE.md) for the
+code, dependency, and asset provenance checks required before distribution.
+
+## Historical implementation notes
+
 ComicNotes is the start of a standalone comic library, reader, and annotation
 application. This app tree does not import VeneraNext code. The existing
 VeneraNext checkout remains a reference for product experiments and migration
@@ -45,7 +61,3 @@ separate authorization. See [F4A validation](../../docs/validation/f4a-offline-r
 - `comicnotes_annotations` defines normalized page-region annotations without
   depending on Flutter or the reader.
 - `apps/comicnotes` composes the application and owns platform startup.
-
-The current checkout is still under the repository's GPL-3.0 license. Decide
-and record the product license when this app tree is moved into its own Git
-repository, before distributing it under different terms.

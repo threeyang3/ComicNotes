@@ -2,6 +2,7 @@ import '../features/discovery/comic_discovery.dart';
 import '../features/reading_stats/reading_statistics_store.dart';
 import '../features/reviews/personal_review_store.dart';
 import '../features/automation/agent_library_service.dart';
+import '../features/automation/agent_credential_store.dart';
 import '../features/automation/agent_server.dart';
 import '../features/automation/agent_settings.dart';
 import '../features/discovery/bangumi_account.dart';
@@ -35,6 +36,7 @@ import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import '../features/sources/sources_controller.dart';
 import 'dart:async';
 import 'account_controller.dart';
+import 'library_startup.dart';
 import '../platform/personal_baidu_configuration.dart';
 import '../platform/keychain_credential_store.dart';
 import '../platform/openlist_web_authorization.dart';
@@ -130,7 +132,9 @@ Future<AppDependencies> openAppDependencies({
   if (!isolated) {
     await LibraryBackup(directory.path).applyPendingRestore();
   }
-  final database = sqlite3.open(p.join(directory.path, 'comicnotes.sqlite'));
+  final database = !isolated && Platform.isMacOS
+      ? await openLibraryDatabase(directory)
+      : sqlite3.open(p.join(directory.path, 'comicnotes.sqlite'));
   final catalog = SqliteLibraryCatalog(database);
   final readingStatistics = ReadingStatisticsStore(database);
   final personalReviews = PersonalReviewStore(database);
@@ -409,11 +413,19 @@ Future<AppDependencies> openAppDependencies({
   const credentials = KeychainCredentialStore();
   final agentKey =
       'comicnotes/agent/v1/${sha256.convert(utf8.encode(directory.path))}';
+  final agentCredentials = AgentCredentialStore(
+    reference: File(
+      p.join(directory.path, AgentCredentialStore.referenceFileName),
+    ),
+    legacyKey: agentKey,
+    readSecret: credentials.readSecret,
+    writeSecret: credentials.writeSecret,
+  );
   final agentSettings = AgentSettings(
     handle: agent.call,
     flag: File(p.join(directory.path, 'agent-enabled')),
-    readToken: () => credentials.readSecret(agentKey),
-    saveToken: (token) => credentials.writeSecret(agentKey, token),
+    readToken: agentCredentials.readToken,
+    saveToken: agentCredentials.saveToken,
   );
   unawaited(agentSettings.restore());
   return AppDependencies(

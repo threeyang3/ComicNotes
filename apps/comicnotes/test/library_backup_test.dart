@@ -286,6 +286,61 @@ void main() {
     );
   });
 
+  test(
+    'full backup restores sync identity and only the Agent enable flag',
+    () async {
+      final settings = {
+        'version': 1,
+        'source': 'test-webdav-source',
+        'directory': 'webdav:/Test%20Sync/',
+        'device': '00000000-0000-4000-8000-000000000001',
+        'enabled': false,
+        'lastSuccessfulSyncAt': '2026-11-01T12:00:00.000Z',
+      };
+      final sync = File('${data.path}/nutstore-sync.json')
+        ..writeAsStringSync(
+          jsonEncode({...settings, 'password': 'fixture-secret'}),
+        );
+      final agent = File('${data.path}/agent-enabled')
+        ..writeAsStringSync('unexpected fixture secret');
+      final backup = await service.create(destination.path);
+      final manifest = await service.inspect(backup);
+      expect(manifest['version'], 3);
+      expect(manifest['includesCredentials'], false);
+      expect(
+        jsonDecode(File('$backup/nutstore-sync.json').readAsStringSync()),
+        settings,
+      );
+      expect(File('$backup/agent-enabled').readAsStringSync(), 'enabled\n');
+
+      await service.prepareRestore(backup);
+      sync.deleteSync();
+      agent.deleteSync();
+      database.dispose();
+      await service.applyPendingRestore();
+      database = sqlite3.open('${data.path}/comicnotes.sqlite');
+      expect(jsonDecode(sync.readAsStringSync()), settings);
+      expect(agent.readAsStringSync(), 'enabled\n');
+    },
+  );
+
+  test('a V2 backup without sync settings remains restorable', () async {
+    final backup = await service.create(destination.path);
+    final manifestFile = File('$backup/backup.json');
+    final manifest = jsonDecode(manifestFile.readAsStringSync()) as Map;
+    manifestFile.writeAsStringSync(jsonEncode({...manifest, 'version': 2}));
+    await service.prepareRestore(backup);
+    database.dispose();
+    await service.applyPendingRestore();
+    database = sqlite3.open('${data.path}/comicnotes.sqlite');
+    expect(
+      database.select('SELECT value FROM backup_probe').single['value'],
+      'before',
+    );
+    expect(File('${data.path}/nutstore-sync.json').existsSync(), isFalse);
+    expect(File('${data.path}/agent-enabled').existsSync(), isFalse);
+  });
+
   for (final version in [99, 1.0, '1', null]) {
     test(
       'invalid backup version ${jsonEncode(version)} preserves live data',

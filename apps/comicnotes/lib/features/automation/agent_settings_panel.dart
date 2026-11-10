@@ -67,6 +67,29 @@ class _AgentSettingsPanelState extends State<_AgentSettingsPanel> {
     }
   }
 
+  Future<void> _replaceCredential() async {
+    final settings = widget.settings;
+    final recover = !settings.enabled;
+    final accepted = await cnConfirm(
+      context,
+      title: recover ? '重新授权本机 Agent？' : '撤销旧 Agent 凭据？',
+      message:
+          '仅重新生成本机 Agent 连接凭据，不修改书库、网盘账号或下载。'
+          '现有客户端需要复制新配置后重新连接。',
+      confirm: recover ? '重新授权并启用' : '撤销并生成新凭据',
+    );
+    if (!mounted || !accepted || settings.busy) return;
+    setState(() => _message = null);
+    if (recover) {
+      await settings.reauthorize();
+    } else {
+      await settings.revoke();
+    }
+    if (mounted && settings.error == null) {
+      setState(() => _message = '新凭据已生效。请复制新配置并重新连接 MCP 客户端。');
+    }
+  }
+
   @override
   void dispose() {
     _nodeCommand.dispose();
@@ -95,7 +118,7 @@ class _AgentSettingsPanelState extends State<_AgentSettingsPanel> {
                     settings.enabled
                         ? '正在监听 ${settings.endpoint}'
                         : settings.configured
-                        ? '已启用，服务未连接'
+                        ? '接入未启动，需恢复授权或检查本机端口'
                         : '接入已关闭',
                   ),
                   value: settings.configured,
@@ -140,15 +163,8 @@ class _AgentSettingsPanelState extends State<_AgentSettingsPanel> {
         ),
         actions: [
           TextButton(
-            onPressed: !settings.enabled || settings.busy
-                ? null
-                : () async {
-                    await settings.revoke();
-                    if (mounted && settings.error == null) {
-                      setState(() => _message = '旧凭据已撤销，请复制新配置。');
-                    }
-                  },
-            child: const Text('撤销旧凭据'),
+            onPressed: settings.busy ? null : _replaceCredential,
+            child: Text(settings.enabled ? '撤销旧凭据' : '重新授权并启用'),
           ),
           FilledButton.tonal(
             onPressed: settings.enabled && !settings.busy
