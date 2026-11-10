@@ -77,53 +77,59 @@ void main() {
     );
   });
 
-  test('first enable creates a token and subsequent enables reuse it', () async {
-    final model = settings();
-    await model.restore();
-    expect(model.error, isNull);
-    expect(model.configured, isFalse);
-    expect(model.enabled, isFalse);
-    expect(writes, 0);
+  test(
+    'first enable creates a token and subsequent enables reuse it',
+    () async {
+      final model = settings();
+      await model.restore();
+      expect(model.error, isNull);
+      expect(model.configured, isFalse);
+      expect(model.enabled, isFalse);
+      expect(writes, 0);
 
-    await model.setEnabled(true);
-    expect(model.error, isNull);
-    expect(model.enabled, isTrue);
-    expect(model.configured, isTrue);
-    expect(writes, 1);
-    final saved = token;
-    await model.setEnabled(false);
-    expect(await flag.exists(), isFalse);
-    await model.setEnabled(true);
-    expect(model.error, isNull);
-    expect(model.enabled, isTrue);
-    expect(token, saved);
-    expect(writes, 1);
-  });
+      await model.setEnabled(true);
+      expect(model.error, isNull);
+      expect(model.enabled, isTrue);
+      expect(model.configured, isTrue);
+      expect(writes, 1);
+      final saved = token;
+      await model.setEnabled(false);
+      expect(await flag.exists(), isFalse);
+      await model.setEnabled(true);
+      expect(model.error, isNull);
+      expect(model.enabled, isTrue);
+      expect(token, saved);
+      expect(writes, 1);
+    },
+  );
 
-  test('disable write failure still stops access and warns about restart', () async {
-    await flag.writeAsString('enabled\n');
-    token = 'synthetic-existing-agent-token';
-    final deniedFlag = _DeleteDeniedFlag(flag);
-    final model = settings(enabledFlag: deniedFlag);
-    await model.restore();
-    expect(model.error, isNull);
-    expect(model.enabled, isTrue);
+  test(
+    'disable write failure still stops access and warns about restart',
+    () async {
+      await flag.writeAsString('enabled\n');
+      token = 'synthetic-existing-agent-token';
+      final deniedFlag = _DeleteDeniedFlag(flag);
+      final model = settings(enabledFlag: deniedFlag);
+      await model.restore();
+      expect(model.error, isNull);
+      expect(model.enabled, isTrue);
 
-    await model.setEnabled(false);
-    expect(deniedFlag.deletes, 1);
-    expect(model.enabled, isFalse);
-    expect(model.endpoint, isNull);
-    expect(model.configured, isTrue);
-    expect(model.error, contains('已停止'));
-    expect(model.error, contains('下次启动可能再次启用'));
-    expect(await flag.readAsString(), 'enabled\n');
-    expect(token, 'synthetic-existing-agent-token');
-    expect(writes, 0);
-    expect(
-      () => model.codexConfiguration(adapterPath: '/synthetic/server.mjs'),
-      throwsStateError,
-    );
-  });
+      await model.setEnabled(false);
+      expect(deniedFlag.deletes, 1);
+      expect(model.enabled, isFalse);
+      expect(model.endpoint, isNull);
+      expect(model.configured, isTrue);
+      expect(model.error, contains('已停止'));
+      expect(model.error, contains('下次启动可能再次启用'));
+      expect(await flag.readAsString(), 'enabled\n');
+      expect(token, 'synthetic-existing-agent-token');
+      expect(writes, 0);
+      expect(
+        () => model.codexConfiguration(adapterPath: '/synthetic/server.mjs'),
+        throwsStateError,
+      );
+    },
+  );
 
   test('disposing during a pending read never creates credentials', () async {
     final reading = Completer<void>();

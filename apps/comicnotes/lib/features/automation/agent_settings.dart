@@ -161,10 +161,8 @@ MANJIAN_AGENT_TOKEN = ${jsonEncode(token)}
       error = failure.message;
     } on AccountException catch (failure) {
       error = switch (failure.problem) {
-        AccountProblem.locked =>
-          '无法访问 Agent 凭据。请先解锁钥匙串后重试；升级后仍不可用时，可重新授权。',
-        AccountProblem.denied =>
-          '此版本未获准访问原 Agent 凭据。请重新授权并复制新配置；书库和网盘账号不受影响。',
+        AccountProblem.locked => '无法访问 Agent 凭据。请先解锁钥匙串后重试；升级后仍不可用时，可重新授权。',
+        AccountProblem.denied => '此版本未获准访问原 Agent 凭据。请重新授权并复制新配置；书库和网盘账号不受影响。',
         _ => '无法读写 Agent 凭据。请检查钥匙串后重试，原有数据未删除。',
       };
     } on SocketException {
