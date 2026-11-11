@@ -50,7 +50,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ReadingStatisticsPage), findsOneWidget);
       expect(find.text('今日'), findsOneWidget);
-      expect(find.text('累计'), findsOneWidget);
+      final timeSummary = find
+          .ancestor(of: find.text('今日'), matching: find.byType(Wrap))
+          .first;
+      expect(
+        find.descendant(of: timeSummary, matching: find.text('累计')),
+        findsOneWidget,
+      );
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
       await tester.tap(find.byType(ComicCover).first);

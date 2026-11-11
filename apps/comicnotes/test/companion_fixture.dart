@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:archive/archive.dart';
 import 'package:comicnotes/features/companions/companion_model.dart';
@@ -45,9 +46,18 @@ class CompanionFixture {
       'manjian-companion-flow-',
     );
     try {
+      final random = Random(718);
+      // Incompressible non-page bytes ensure ZIP metadata + two tiny pages
+      // remain a strict fraction of the source. Small-file refusal has its own test.
       final archive = Archive()
         ..addFile(ArchiveFile.bytes('0.jpg', [1, 2, 3, 4]))
-        ..addFile(ArchiveFile.bytes('1.jpg', [5, 6, 7, 8]));
+        ..addFile(ArchiveFile.bytes('1.jpg', [5, 6, 7, 8]))
+        ..addFile(
+          ArchiveFile.bytes(
+            'unread.bin',
+            List<int>.generate(1024 * 1024, (_) => random.nextInt(256)),
+          ),
+        );
       final bytes = ZipEncoder().encode(archive);
       final file = await File(
         p.join(root.path, 'original.cbz'),
