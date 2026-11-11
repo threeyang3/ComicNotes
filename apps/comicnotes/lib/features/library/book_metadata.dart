@@ -94,6 +94,7 @@ Future<void> showBookMetadata(
   Future<ComicInfo?> Function(DocumentId)? loadMetadata,
   CoverCache? covers,
   Future<List<BookFilePath>> Function()? loadFilePaths,
+  VoidCallback? onEditEditorial,
 }) async {
   final knownPaths = knownBookFilePaths(entry);
   final embedded = _canReadEmbeddedMetadata(entry)
@@ -106,7 +107,7 @@ Future<void> showBookMetadata(
   final paths = Future<List<BookFilePath>>.sync(
     () => loadFilePaths?.call() ?? knownPaths,
   );
-  await showDialog<void>(
+  final edit = await showDialog<bool>(
     context: context,
     builder: (context) => CNDialog(
       title: const Text('文件详情'),
@@ -133,6 +134,11 @@ Future<void> showBookMetadata(
         ),
       ),
       actions: [
+        if (onEditEditorial != null)
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('编辑章节与资料…'),
+          ),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('完成'),
@@ -140,6 +146,7 @@ Future<void> showBookMetadata(
       ],
     ),
   );
+  if (edit == true && context.mounted) onEditEditorial?.call();
 }
 
 class _BookMetadataContent extends StatelessWidget {

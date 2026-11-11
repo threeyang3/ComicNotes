@@ -1,5 +1,7 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 
+import 'editorial_model.dart';
+
 /// Portable chapter metadata. The local replica stamp is never published.
 final class LibraryChapterDirectory {
   LibraryChapterDirectory({
@@ -9,6 +11,7 @@ final class LibraryChapterDirectory {
     required this.pageCount,
     required this.updatedAt,
     required Iterable<({String title, int pageIndex})> chapters,
+    this.editorial,
   }) : chapters = List.unmodifiable(chapters);
 
   final DocumentId documentId;
@@ -17,6 +20,7 @@ final class LibraryChapterDirectory {
   final int pageCount;
   final DateTime updatedAt;
   final List<({String title, int pageIndex})> chapters;
+  final EditorialState? editorial;
 
   static final _cbzFingerprint = RegExp(r'^[a-f0-9]{64}$');
   static final _epubFingerprint = RegExp(r'^epub-v1:[a-f0-9]{64}$');
@@ -26,6 +30,9 @@ final class LibraryChapterDirectory {
       documentId.value.length <= 512 &&
       !documentId.value.contains('\u0000') &&
       pageCount > 0 &&
+      (editorial == null ||
+          editorial!.fingerprint == fingerprint &&
+              editorial!.pageCount == pageCount) &&
       switch (format) {
         DocumentFormat.cbz => _cbzFingerprint.hasMatch(fingerprint),
         DocumentFormat.epub => _epubFingerprint.hasMatch(fingerprint),
@@ -43,6 +50,35 @@ final class LibraryChapterDirectory {
     updatedAt.toUtc().toIso8601String(),
     chaptersToJson(chapters),
   ];
+
+  /// The established six-element directory stays readable by old clients.
+  /// New clients carry this optional companion through the same chapter sync
+  /// process in a separate chapter-edits file. The legacy manifest retains its
+  /// exact two-key envelope and six-element rows for older readers.
+  Object? toEditorialJson() => editorial == null
+      ? null
+      : {'directory': toJson(), 'state': editorial!.toJson()};
+
+  factory LibraryChapterDirectory.fromEditorialJson(Object? value) {
+    if (value is! Map<String, Object?>) {
+      throw const FormatException('Invalid editorial chapter directory');
+    }
+    final base = LibraryChapterDirectory.fromJson(value['directory']);
+    final state = EditorialState.fromJson(value['state']);
+    final directory = LibraryChapterDirectory(
+      documentId: base.documentId,
+      format: base.format,
+      fingerprint: base.fingerprint,
+      pageCount: base.pageCount,
+      updatedAt: base.updatedAt,
+      chapters: base.chapters,
+      editorial: state,
+    );
+    if (!directory.valid) {
+      throw const FormatException('Editorial directory identity mismatch');
+    }
+    return directory;
+  }
 
   factory LibraryChapterDirectory.fromJson(Object? value) {
     if (value case [

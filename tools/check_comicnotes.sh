@@ -2,7 +2,7 @@
 # Pure checks never require a browser or platform Keychain. Native smoke is explicit.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-paths=(packages/comicnotes_{core,sources,application,annotations,library,documents,database,reader,design,source_baidu,source_115,source_quark} apps/comicnotes)
+paths=(packages/comicnotes_{core,sources,application,annotations,library,documents,database,reader,design,editorial_native,source_baidu,source_115,source_quark} apps/comicnotes)
 format_paths=()
 for item in "${paths[@]}"; do format_paths+=("$item/lib" "$item/test"); done
 flutter pub get
@@ -13,6 +13,7 @@ for package in core sources application annotations library documents database s
 done
 flutter test packages/comicnotes_reader/test --reporter expanded
 flutter test packages/comicnotes_design/test --reporter expanded
+flutter test packages/comicnotes_editorial_native/test --reporter expanded
 (cd apps/comicnotes && flutter test test --reporter expanded)
 # Quark is included in the normal build and the app suite above. Its isolated
 # diagnostic workspace does not need a second run of the same Dart tests.

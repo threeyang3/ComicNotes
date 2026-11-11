@@ -13,6 +13,7 @@ import 'author_filter.dart';
 import 'author_filter_button.dart';
 import 'publication_status.dart';
 import 'publication_editor.dart';
+import '../editorial/editorial_entry.dart';
 import '../covers/cover_crop.dart';
 import '../covers/cover_crop_dialog.dart';
 import '../covers/batch_cover_crop_dialog.dart';
@@ -1269,6 +1270,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                       onRemark: _remarkPublication,
                                       onFolderSettings: _entryFolderSettings,
                                       onRenameVolume: _renamePublication,
+                                      onEditEditorial:
+                                          _catalog is SqliteLibraryCatalog
+                                          ? (entry) =>
+                                                _editEditorial(context, entry)
+                                          : null,
                                       loadFilePaths: _loadFilePaths,
                                       onCropCover: _canCropCovers
                                           ? (entry) => _cropCover(entry)
@@ -1739,6 +1745,39 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (mounted) setState(() {});
   }
 
+  bool _editorialOpening = false;
+  Future<void> _editEditorial(
+    BuildContext location,
+    LibraryEntry entry, {
+    Future<void> Function(int page)? onJump,
+  }) async {
+    final catalog = _catalog;
+    if (_editorialOpening || catalog is! SqliteLibraryCatalog) return;
+    _editorialOpening = true;
+    try {
+      final result = await openLibraryEditorial(
+        location,
+        catalog: catalog,
+        entry: entry,
+        openDocument: widget.preparations?.openRaw ?? widget.openDocument,
+        suggestions: editorialSourceSuggestions(
+          widget.sources?.discovery?.store.metadata(entry.series.id.value),
+        ),
+      );
+      if (!mounted || !location.mounted) return;
+      setState(() {});
+      if (result?.pageIndex case final page?) {
+        if (onJump != null) {
+          await onJump(page);
+        } else {
+          await _openEntry(entry, targetPageIndex: page);
+        }
+      }
+    } finally {
+      _editorialOpening = false;
+    }
+  }
+
   bool _toggleVolumeRead(BuildContext context, LibraryEntry entry) {
     try {
       _catalog.setDocumentRead(entry.document.id, !entry.isRead);
@@ -2075,6 +2114,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 entry,
                 scopeNotice: sharedScopeNotice([entry], '卷名'),
               ),
+              onEditEditorial: _catalog is SqliteLibraryCatalog
+                  ? (entry) => _editEditorial(
+                      context,
+                      entry,
+                      onJump: (page) => open(entry, pageIndex: page),
+                    )
+                  : null,
               onRenameVolumes: (entries) => _renamePublications(
                 entries,
                 scopeNotice: sharedScopeNotice(entries, '卷名'),
@@ -4335,6 +4381,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     this.loadFilePaths,
     this.onRenameVolume,
     this.onRenameVolumes,
+    this.onEditEditorial,
     this.onCropVolumes,
     this.onShowChapters,
     this.wantToRead = false,
@@ -4406,6 +4453,7 @@ class _SeriesDetailScreen extends StatelessWidget {
   final VoidCallback? onCropSeriesCover, onResetSeriesCover;
   final ValueChanged<LibraryEntry>? onCropBookCover, onResetBookCover;
   final ValueChanged<LibraryEntry>? onRenameVolume;
+  final ValueChanged<LibraryEntry>? onEditEditorial;
   final Future<bool> Function(List<LibraryEntry>)? onRenameVolumes,
       onCropVolumes;
   final ValueChanged<LibraryEntry>? onReviewVolume;
@@ -4908,6 +4956,9 @@ class _SeriesDetailScreen extends StatelessWidget {
           onRenameVolume: onRenameVolume == null
               ? null
               : () => onRenameVolume!(entry),
+          onEditEditorial: onEditEditorial == null
+              ? null
+              : () => onEditEditorial!(entry),
           loadFilePaths: loadFilePaths == null
               ? null
               : () => loadFilePaths!(entry),
@@ -5542,6 +5593,7 @@ class _SeriesVolumeRow extends StatelessWidget {
     required this.loadMetadata,
     this.loadFilePaths,
     this.onRenameVolume,
+    this.onEditEditorial,
     required this.entry,
     required this.availability,
     this.covers,
@@ -5571,6 +5623,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   final LibraryEntry entry;
   final SeriesVolumeLayout layout;
   final VoidCallback? onRenameVolume;
+  final VoidCallback? onEditEditorial;
   final VoidCallback? onReview;
   final VoidCallback? onRemark;
   final VoidCallback? onFolderSettings;
@@ -5915,11 +5968,14 @@ class _SeriesVolumeRow extends StatelessWidget {
         onReview?.call();
       case 'renameVolume':
         onRenameVolume?.call();
+      case 'editorial':
+        onEditEditorial?.call();
       case 'bookMetadata':
         showBookMetadata(
           context,
           entry,
           openDocument: openMetadataDocument,
+          onEditEditorial: onEditEditorial,
           loadMetadata: loadMetadata,
           loadFilePaths: loadFilePaths,
           covers: covers,
@@ -5972,6 +6028,8 @@ class _SeriesVolumeRow extends StatelessWidget {
         if (onReview != null) ('personalReview', '单本评价…', CupertinoIcons.star),
         if (onRenameVolume != null)
           ('renameVolume', '修改卷名…', CupertinoIcons.pencil),
+        if (onEditEditorial != null)
+          ('editorial', '整理章节与资料…', CupertinoIcons.doc_text),
         if (onCropCover != null) ('cropCover', '裁剪单本封面…', CupertinoIcons.crop),
         if (onResetCover != null && entry.publication.coverUri != null)
           (

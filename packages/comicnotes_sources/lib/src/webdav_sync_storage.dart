@@ -14,6 +14,9 @@ final class WebDavSyncStorage {
   static final _chapterManifestName = RegExp(
     r'^manjian-chapters-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
   );
+  static final _chapterEditsManifestName = RegExp(
+    r'^manjian-chapter-edits-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
+  );
   static final _remarkManifestName = RegExp(
     r'^manjian-remarks-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
   );
@@ -81,6 +84,7 @@ final class WebDavSyncStorage {
     ({
       List<String> library,
       List<String> chapters,
+      List<String> chapterEdits,
       List<String> remarks,
       List<String> relocations,
       List<String> quark,
@@ -102,6 +106,7 @@ final class WebDavSyncStorage {
     return (
       library: names.where(_manifestName.hasMatch).toList(),
       chapters: names.where(_chapterManifestName.hasMatch).toList(),
+      chapterEdits: names.where(_chapterEditsManifestName.hasMatch).toList(),
       remarks: names.where(_remarkManifestName.hasMatch).toList(),
       relocations: names.where(_relocationManifestName.hasMatch).toList(),
       quark: names.where(_quarkManifestName.hasMatch).toList(),
@@ -143,6 +148,16 @@ final class WebDavSyncStorage {
     cancellation,
   );
 
+  Future<Uint8List?> readChapterEditsManifest(
+    String name, {
+    CancellationToken? cancellation,
+  }) => _read(
+    _directory,
+    _checkManifest(name, _chapterEditsManifestName),
+    maximumManifestBytes,
+    cancellation,
+  );
+
   Future<Uint8List?> readRemarkManifest(
     String name, {
     CancellationToken? cancellation,
@@ -172,6 +187,18 @@ final class WebDavSyncStorage {
     CancellationToken? cancellation,
   }) async => _writeManifest(
     _checkManifest(name, _chapterManifestName),
+    bytes,
+    replaceExisting: replaceExisting,
+    cancellation: cancellation,
+  );
+
+  Future<void> writeChapterEditsManifest(
+    String name,
+    Uint8List bytes, {
+    bool replaceExisting = false,
+    CancellationToken? cancellation,
+  }) => _writeManifest(
+    _checkManifest(name, _chapterEditsManifestName),
     bytes,
     replaceExisting: replaceExisting,
     cancellation: cancellation,

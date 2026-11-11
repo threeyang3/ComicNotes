@@ -39,10 +39,12 @@ class ReaderNavigator extends StatefulWidget {
     required this.document,
     required this.page,
     required this.annotations,
+    this.chapters,
   });
   final ComicDocument document;
   final int page;
   final List<ReaderNavigatorAnnotation> annotations;
+  final List<ComicChapter>? chapters;
   @override
   State<ReaderNavigator> createState() => _ReaderNavigatorState();
 }
@@ -117,7 +119,10 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
         item,
       );
     }
-    final chapters = widget.document.embeddedComicInfo?.chapters ?? const [];
+    final chapters =
+        widget.chapters ??
+        widget.document.embeddedComicInfo?.chapters ??
+        const [];
     final pagesTab = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

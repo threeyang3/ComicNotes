@@ -1,0 +1,103 @@
+# 漫笺原生整理支持
+
+本包提供按需调用的 Apple Vision OCR、macOS CBZ 新副本写入与 JSON 导出。
+创建 Dart 对象和注册插件均不会载入图片、预热识别模型、启动子进程或扫描书库。
+不新增 Python、Qt、OCR 模型、PDFium 或其他运行时。Python 测试脚本仅是开发工具。
+
+## 平台和入口约定
+
+通过 `comicnotes/editorial` 平台通道调用 `NativeEditorial`。平台源码使用 Flutter
+正式的 `sharedDarwinSource: true`，由 CocoaPods 的生成注册器接入，不需要手工修改 Runner。
+当前应用关闭 Swift Package Manager，沿用其 CocoaPods 构建方式。
+
+| 能力 | macOS 12+ | iOS/iPadOS 15+ |
+| --- | --- | --- |
+| 查询实际 Vision 语言与 revision | 支持 | 支持 |
+| 单页/选区 OCR、文本/置信度/框 | 支持 | 支持 |
+| 库内编辑和章节导航 | 应用/数据库层实现 | 共用业务实现 |
+| CBZ ComicInfo/Bookmark 新副本 | 支持受限 ZIP32 | 当前不开放 |
+| JSON 另存/系统分享 | 支持 | 支持 |
+
+OCR 能力必须以 `capabilities()` 返回值为准。每次请求只使用一个系统实际支持的语言，
+不静默降级到英语或其他引擎。用户主动请求后才执行，编码图像最多 32 MiB，原始像素
+最多 64 Mi 像素，单边最多 65536。ImageIO 下采样后的最长边为 2400。
+插件只有一个有界串行任务；取消请求后等待该任务释放资源，再接受下一项。
+Vision 不保证立即终止正在进行的识别，Dart 和 Swift 都会丢弃已取消的结果。
+
+## 坐标契约
+
+1. ImageIO 应用 EXIF 方向，得到正向图像。
+2. 按 `quarterTurns` 顺时针旋转，形成与阅读编辑浮层一致的完整页面预览。
+3. `region: [x, y, width, height]` 是该预览的左上角归一化坐标。
+4. 原生按整数像素取选区，Vision 返回选区内左下角坐标。
+5. 返回的 `OcrLine.box` 已转换回**完整旋转预览**的左上角归一化坐标。
+
+结果的 `coordinateSpace` 固定为 `normalized-top-left-displayed-page`，附有 requestId、
+revision、实际语言、预览像素大小和实际取整后的选区。OCR 边框不是原文件的永久页面锚点。
+双页/拆页阅读必须先选择实际文档页，编辑面板显示该页完整预览；不能把阅读窗口坐标直接传入。
+
+关闭 OCR 面板或切换页面时，调用方应只取消自己保存的 `requestId`，并用会话/页面代数
+丢弃旧结果。不要取消同一 `NativeEditorial` 对象中另一个界面刚发起的文件任务。
+
+## CBZ 副本的实际边界
+
+写入只接受普通本地文件，不跟随原件符号链接；源文件只读。支持小于 4 GiB 的 ZIP32，
+仅 stored/deflate 压缩，ComicInfo 必须是无 DTD/实体声明的有效 UTF-8 XML，最多 1 MiB。
+不支持 ZIP64、加密、多磁盘、重复资源路径、特殊压缩或自定义 ComicInfo 根命名空间。
+目录最多 4096 个平面书签；不能无损表达的章节层级应导出完整 JSON。
+
+原本地 ZIP 记录逐块复制并逐字节回读校验，不解码或重编码图像。中央目录中的非元数据
+记录与资源顺序保持不变；未知 XML 节点、封面、DoublePage 等已有页面属性保留。
+明确区分省略 `chapters`（不改书签）与空数组（用户清空书签），以及字段省略与 null（清空）。
+
+每块最多 512 KiB；源身份核对设备/inode/大小及纳秒级 mtime/ctime，打开后再次核验 inode。
+写入失败、取消、来源变更、XML/归档不一致均放弃新副本。创建输出使用 O_EXCL，竞争创建
+不会覆盖或误删另一任务成功的文件。应用层还要重新打开副本核对内容指纹、页面映射和目录。
+
+`stageCBZ` 只在私有临时目录生成候选，不改变书库、阅读进度或笔记。`publishCBZ` 再由系统
+另存对话框选择新文件名；分块复制、回读验证后用不覆盖目标的硬链接原子发布。没有硬链接
+能力的目标文件系统会失败，用户可先保存到本机 APFS 再自行复制。临时空间和目标空间都
+需要接近源文件大小。已有目标，包括指向其他文件的符号链接，绝不覆盖。
+
+本包没有 EPUB/PDF 原生重写器、MangaTag 子进程启动器或远端上传器。相应资料可以由
+应用层库内编辑及 JSON 交换保存，不能将此描述为所有格式的无损文件写回。
+
+## 本轮验证（2026-11-11）
+
+Linux，Flutter 3.44.9 / Dart 3.12.2 / Swift 6.0.3，所有样本位于自动清理的临时目录。
+
+- Dart 平台通道 14 项通过：实际能力、旋转/选区传递、输入边界、旧响应拒绝、取消后结果
+  丢弃、单任务限制、取消作用域、暂存副本清理、显式清空与失败后重试。
+- Swift CBZ writer/publisher 37 项通过，0 跳过：包含原图与顺序/属性保真、归档及 XML
+  损坏拒绝、重复路径、数据描述符、ZIP64 扩展、符号链接、纳秒修订检测、并发目标争用、
+  写入及发布取消，以及 1 GiB 合成文件。writer 的实际代码以 Swift 编译执行。
+- 1 GiB 样例：源 1,073,788,950 字节，输出 1,073,789,230 字节；本次 3.955 秒，
+  writer 进程峰值 RSS 25,984 KiB。时间随主机与缓存改变，只说明该次合成样例。
+  RSS 通过 `wait4` 获取该 writer 进程，排除 Swift 编译器、Python 夹具及其他任务。
+- Vision 和 Flutter Apple 插件完成 Swift 语法解析；Linux 没有 Apple SDK，未完成这些
+  API 的类型检查、链接、AppKit/UIKit 交互或实际识别。
+
+复跑方式：
+
+```sh
+CI=true FLUTTER_SUPPRESS_ANALYTICS=true flutter test --no-pub packages/comicnotes_editorial_native/test
+python3 tools/test_native_editorial_writer.py --large
+```
+
+Mac/iPad 仍须验证 CocoaPods/Swift 构建、实际语言、EXIF/四方向/选区像素对应、取消与关闭、
+沙箱授权、新副本另存/系统分享、真实漫画、Release 包体、闲置 RSS 与 OCR 峰值/回落。
+上面的 writer RSS 不能用作 App 或 OCR 内存结论。没有派发或重跑 GitHub Actions。
+
+## MangaTag 参考核对
+
+2026-11-11 只读核对了 MangaTag 的当前仓库和 PR。默认分支 `mangatag/develop` 是旧 CLI
+实现；原生宿主集成内容位于开放 PR #1 的 `codex/stabilize-mangatag-20261109`，当时 HEAD
+为 `db85c44289dcdde2153a96256fd5950fd7bb951f`，和恢复文件中的参考提交一致。
+
+- [集成说明](https://github.com/threeyang3/MangaTag/blob/db85c44289dcdde2153a96256fd5950fd7bb951f/docs/manjian-native-integration.md)
+- [Vision 参考](https://github.com/threeyang3/MangaTag/blob/db85c44289dcdde2153a96256fd5950fd7bb951f/comicapi/book/vision_ocr.swift)，Git blob `64ed2530286027828badd149091a38d60fa1469d`
+- [参考项目许可证](https://github.com/threeyang3/MangaTag/blob/db85c44289dcdde2153a96256fd5950fd7bb951f/LICENSE)
+
+参考的能力查询、ImageIO 下采样与原生宿主职责保持一致；漫笺增加单语言明确选择、取消、
+裁剪、用户旋转及完整预览坐标映射。来源声明与 Apache-2.0 文本保留在本包和 Apple 资源中，
+不改变漫笺主项目授权方式，也没有修改或合并 MangaTag。
