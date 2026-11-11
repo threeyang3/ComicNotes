@@ -7,6 +7,8 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
+import 'schema_test_utils.dart';
+
 const fingerprint =
     'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const changedFingerprint =
@@ -104,9 +106,10 @@ void main() {
       }
       db.execute('DROP TABLE document_editorial_drafts');
       db.execute('DROP TABLE document_editorial_state');
+      dropCompanionSchema(db);
       db.userVersion = 30;
       migrateComicNotesDatabase(db);
-      expect(db.userVersion, 31);
+      expect(db.userVersion, comicNotesSchemaVersion);
       for (final table in prior.entries) {
         expect(
           db.select('SELECT * FROM ${table.key} ORDER BY rowid'),

@@ -5,6 +5,8 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
+import 'schema_test_utils.dart';
+
 Annotation note(String id, {DateTime? deletedAt}) => Annotation(
   id: id,
   documentId: 'document',
@@ -213,6 +215,7 @@ void main() {
       }
       db.execute('DROP TABLE download_queue_items');
       db.execute('DROP TABLE comic_scan_reports');
+      dropCompanionSchema(db);
       db.execute('PRAGMA user_version = 12');
 
       final migrated = SqliteAnnotationStore(db).forDocument('document').single;

@@ -10,6 +10,8 @@ import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
+import 'schema_test_utils.dart';
+
 const _fingerprint =
     'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const _differentFingerprint =
@@ -417,6 +419,7 @@ void main() {
     database.execute('DROP TABLE library_synced_documents');
     database.execute('DROP TABLE library_synced_aliases');
     database.execute('DROP TABLE library_deleted_documents');
+    dropCompanionSchema(database);
     database.execute('PRAGMA user_version = 15');
 
     final migrated = SqliteLibraryCatalog(database);
