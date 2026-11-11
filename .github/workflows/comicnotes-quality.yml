@@ -59,6 +59,7 @@ jobs:
           git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA" -- \
             ':(glob)apps/comicnotes/macos/**' ':(glob)apps/comicnotes/integration_test/**' \
             ':(glob)apps/comicnotes/apple/**' \
+            ':(glob)packages/comicnotes_editorial_native/**' \
             ':(glob)apps/comicnotes/lib/platform/**' ':(glob)tools/keychain_smoke/**' \
             ':(glob)tools/keychain_helper/**' ':(glob)**/pubspec.*' \
             apps/comicnotes/lib/app/account_controller.dart \

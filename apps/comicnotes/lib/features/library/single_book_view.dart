@@ -26,6 +26,7 @@ class SingleBookView extends StatelessWidget {
     this.loadMetadata,
     this.loadFilePaths,
     this.onRenameVolume,
+    this.onEditEditorial,
     this.onReview,
     this.onRemark,
     this.onFolderSettings,
@@ -60,6 +61,7 @@ class SingleBookView extends StatelessWidget {
   final Future<ComicInfo?> Function(DocumentId)? loadMetadata;
   final Future<List<BookFilePath>> Function(LibraryEntry)? loadFilePaths;
   final ValueChanged<LibraryEntry>? onRenameVolume;
+  final ValueChanged<LibraryEntry>? onEditEditorial;
   final ValueChanged<LibraryEntry>? onReview;
   final ValueChanged<LibraryEntry>? onRemark;
   final ValueChanged<LibraryEntry>? onFolderSettings;
@@ -160,6 +162,9 @@ class SingleBookView extends StatelessWidget {
                 context,
                 entry,
                 openDocument: openMetadataDocument!,
+                onEditEditorial: onEditEditorial == null
+                    ? null
+                    : () => onEditEditorial!(entry),
                 loadMetadata: loadMetadata,
                 loadFilePaths: loadFilePaths == null
                     ? null
@@ -383,6 +388,12 @@ class SingleBookView extends StatelessWidget {
         icon: CupertinoIcons.pencil,
         label: '修改卷名…',
       ),
+    if (onEditEditorial != null)
+      libraryContextMenuItem(
+        value: 'editorial',
+        icon: CupertinoIcons.doc_text,
+        label: '整理章节与资料…',
+      ),
     if (onCropCover != null)
       libraryContextMenuItem(
         value: 'cropCover',
@@ -443,6 +454,7 @@ class SingleBookView extends StatelessWidget {
     if (value == 'remark') onRemark?.call(entry);
     if (value == 'personalReview') onReview?.call(entry);
     if (value == 'renameVolume') onRenameVolume?.call(entry);
+    if (value == 'editorial') onEditEditorial?.call(entry);
     if (value == 'cropCover') onCropCover?.call(entry);
     if (value == 'resetCover') onResetCover?.call(entry);
     if (value == 'relocateRemote') remoteRelocationAction?.call(entry)?.run();
@@ -451,6 +463,9 @@ class SingleBookView extends StatelessWidget {
         context,
         entry,
         openDocument: openMetadataDocument!,
+        onEditEditorial: onEditEditorial == null
+            ? null
+            : () => onEditEditorial!(entry),
         loadMetadata: loadMetadata,
         loadFilePaths: loadFilePaths == null
             ? null

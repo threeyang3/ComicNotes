@@ -1,4 +1,8 @@
 import '../notes/note_attachments.dart';
+import '../editorial/editorial_dialog.dart';
+import '../editorial/editorial_entry.dart';
+import '../editorial/editorial_session.dart';
+import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import '../notes/note_export_service.dart';
 import '../notes/note_capture_prompt.dart';
 import 'dart:async';
@@ -397,6 +401,10 @@ class ReaderLauncher {
             return _readerScreen(
               readerContext,
               current,
+              isCurrentVolume: () =>
+                  identical(volume, current) &&
+                  !switching &&
+                  onReader(readerContext),
               fullscreenSession: fullscreen,
               navigatorAnnotations: () => _seriesAnnotations(current, sequence),
               onNavigateToAnnotation: (annotation) => navigateToAnnotation(
@@ -886,6 +894,7 @@ class ReaderLauncher {
   Widget _readerScreen(
     BuildContext context,
     _ReaderVolume volume, {
+    required bool Function() isCurrentVolume,
     required ReaderFullscreenSession fullscreenSession,
     required List<ReaderNavigatorAnnotation> Function() navigatorAnnotations,
     required Future<int?> Function(Annotation) onNavigateToAnnotation,
@@ -950,6 +959,38 @@ class ReaderLauncher {
       child: ComicReaderScreen(
         key: ValueKey(entry.document.id),
         document: opened,
+        chapterProvider: catalog is SqliteLibraryCatalog
+            ? () => editorialReaderChapters(
+                catalog as SqliteLibraryCatalog,
+                opened,
+              )
+            : null,
+        onEditDocument: preview == null && catalog is SqliteLibraryCatalog
+            ? (page, turns) async {
+                try {
+                  if (!isCurrentVolume()) return null;
+                  final localPath = await editorialLocalPath(entry);
+                  if (!context.mounted || !isCurrentVolume()) return null;
+                  final result = await showEditorialDialog(
+                    context,
+                    EditorialSession(
+                      catalog: catalog as SqliteLibraryCatalog,
+                      document: opened,
+                      native: NativeEditorial(),
+                      localPath: localPath,
+                    ),
+                    pageIndex: page,
+                    quarterTurns: turns,
+                  );
+                  return result?.pageIndex;
+                } catch (error) {
+                  if (context.mounted) {
+                    _message(context, '无法打开整理工具：$error');
+                  }
+                  return null;
+                }
+              }
+            : null,
         fullscreenSession: fullscreenSession,
         preferences: volume.preferences,
         pageRotations:

@@ -78,6 +78,226 @@ const _oldFile =
 
 void main() {
   test(
+    'chapter edit companions preserve legacy payloads and relay metadata',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('nutstore-edits-');
+      addTearDown(() => temp.delete(recursive: true));
+      final dav = await _DavFixture.start();
+      final a = _device(temp, dav.endpoint, 'edits-a');
+      final b = _device(temp, dav.endpoint, 'edits-b');
+      a.catalog.add(_editorialBook());
+      _saveEditorial(a, _editorialContent('第一话', publisher: '人工出版社'));
+      a.catalog.updateProgress(
+        DocumentProgress(
+          documentId: _document,
+          pageIndex: 2,
+          updatedAt: DateTime.utc(2026, 11, 10),
+        ),
+      );
+      await a.chooseFolder(const SourceId('edits-a'), _target);
+      expect(a.message, isNull);
+      final legacyPath = _chapterPath(a);
+      final editPath = _chapterEditsPath(a);
+      final legacy = jsonDecode(utf8.decode(dav.files[legacyPath]!)) as Map;
+      expect(legacy.keys, unorderedEquals(['version', 'directories']));
+      final tuple = (legacy['directories'] as List).single as List;
+      expect(tuple, hasLength(6));
+      expect(
+        LibraryChapterDirectory.fromJson(tuple).chapters.single.title,
+        '第一话',
+      );
+      expect(jsonEncode(legacy), isNot(contains('人工出版社')));
+      final edits = jsonDecode(utf8.decode(dav.files[editPath]!)) as Map;
+      final decoded = LibraryChapterDirectory.fromEditorialJson(
+        (edits['directories'] as List).single,
+      );
+      expect(
+        decoded.editorial!.heads.single.content.metadata[EditorialField
+            .publisher],
+        '人工出版社',
+      );
+      expect(
+        decoded.editorial!.heads.single.content.chapters.single.evidence,
+        '人工核对 OCR 候选',
+      );
+      expect(utf8.decode(dav.files[editPath]!), isNot(contains(temp.path)));
+      final store =
+          (a.registry.require(const SourceId('edits-a')) as WebDavStorageSource)
+              .syncStorage(_target);
+      final names = await store.listSyncManifests();
+      expect(names.chapters, [legacyPath.split('/').last]);
+      expect(names.chapterEdits, [editPath.split('/').last]);
+      expect(await store.listManifests(), [
+        'manjian-progress-${a.target!.deviceId}.json',
+      ]);
+
+      await b.chooseFolder(const SourceId('edits-b'), _target);
+      expect(b.message, isNull);
+      expect(b.catalog.pagesForDocument(_document), isEmpty);
+      final received = b.catalog.editorialContent(_document)!;
+      expect(received.metadata[EditorialField.publisher], '人工出版社');
+      expect(
+        received.metadata[EditorialField.japaneseReleaseDate],
+        '2020-01-02',
+      );
+      expect(received.chapters.single.id, 'edited-chapter');
+      expect(received.chapters.single.source, 'ocr-title');
+      expect(b.catalog.entries.single.progress?.pageIndex, 2);
+      final relayed =
+          jsonDecode(utf8.decode(dav.files[_chapterPath(b)]!)) as Map;
+      expect((relayed['directories'] as List).single, tuple);
+
+      // A new device can recover all accepted edits from a receiver which has
+      // not downloaded the comic, even after the original sender is absent.
+      dav.files.remove(
+        '${_directory}manjian-progress-${a.target!.deviceId}.json',
+      );
+      dav.files.remove(legacyPath);
+      dav.files.remove(editPath);
+      final c = _device(temp, dav.endpoint, 'edits-c');
+      await c.chooseFolder(const SourceId('edits-c'), _target);
+      expect(c.message, isNull);
+      expect(
+        c.catalog.editorialState(_document).revision,
+        b.catalog.editorialState(_document).revision,
+      );
+      expect(c.catalog.entries.single.progress?.pageIndex, 2);
+    },
+  );
+
+  test(
+    'chapter edits retain offline conflicts and manual deletions over stale snapshots',
+    () async {
+      final temp = await Directory.systemTemp.createTemp(
+        'nutstore-edit-conflict-',
+      );
+      addTearDown(() => temp.delete(recursive: true));
+      final dav = await _DavFixture.start();
+      final a = _device(temp, dav.endpoint, 'conflicts-a');
+      final b = _device(temp, dav.endpoint, 'conflicts-b');
+      a.catalog.add(_editorialBook());
+      _saveEditorial(a, _editorialContent('原章节'));
+      await a.chooseFolder(const SourceId('conflicts-a'), _target);
+      await b.chooseFolder(const SourceId('conflicts-b'), _target);
+      b.catalog.saveDocumentPages(_document, _editorialPages());
+      final oldLegacy = List<int>.of(dav.files[_chapterPath(a)]!);
+      final oldEdits = List<int>.of(dav.files[_chapterEditsPath(a)]!);
+
+      _saveEditorial(a, _editorialContent('Mac 修订', publisher: '甲出版社'));
+      _saveEditorial(b, _editorialContent('iPad 修订', publisher: '乙出版社'));
+      await a.syncNow();
+      await b.syncNow();
+      await a.syncNow();
+      expect(a.catalog.editorialState(_document).hasConflicts, isTrue);
+      expect(b.catalog.editorialState(_document).heads, hasLength(2));
+      expect(b.message, contains('并发修订'));
+      expect(
+        b.catalog
+            .editorialState(_document)
+            .heads
+            .map((h) => h.content.chapters.single.title),
+        unorderedEquals(['Mac 修订', 'iPad 修订']),
+      );
+      expect(
+        () => _saveEditorial(b, EditorialContent(overridesChapters: true)),
+        throwsStateError,
+      );
+      b.catalog.saveEditorial(
+        _document,
+        EditorialContent(
+          overridesChapters: true,
+          metadata: {EditorialField.publisher: '确认出版社'},
+        ),
+        actor: 'resolve-device',
+        expectedRevision: b.catalog.editorialState(_document).revision,
+        resolveConflicts: true,
+      );
+      await b.syncNow();
+      await a.syncNow();
+      expect(a.catalog.editorialState(_document).hasConflicts, isFalse);
+      expect(a.catalog.editorialContent(_document)!.chapters, isEmpty);
+
+      // Neither an older reader's legacy projection nor a stale causal edit
+      // may resurrect a chapter the user explicitly removed.
+      dav.files[_chapterPath(a)] = oldLegacy;
+      dav.files[_chapterEditsPath(a)] = oldEdits;
+      await b.syncNow();
+      await a.syncNow();
+      expect(a.message, isNull);
+      expect(b.message, isNull);
+      expect(a.catalog.chapterCache(_document)!.chapters, isEmpty);
+      expect(b.catalog.editorialContent(_document)!.chapters, isEmpty);
+      expect(
+        b.catalog
+            .editorialContent(_document)!
+            .metadata[EditorialField.publisher],
+        '确认出版社',
+      );
+    },
+  );
+
+  test(
+    'invalid own chapter edit companion survives while progress still synchronizes',
+    () async {
+      final temp = await Directory.systemTemp.createTemp(
+        'nutstore-edit-invalid-',
+      );
+      addTearDown(() => temp.delete(recursive: true));
+      final dav = await _DavFixture.start();
+      final a = _device(temp, dav.endpoint, 'invalid-a');
+      final b = _device(temp, dav.endpoint, 'invalid-b');
+      a.catalog.add(_editorialBook());
+      _saveEditorial(a, _editorialContent('保留章节', publisher: '保留出版社'));
+      await a.chooseFolder(const SourceId('invalid-a'), _target);
+      await b.chooseFolder(const SourceId('invalid-b'), _target);
+      final valid = utf8.decode(dav.files[_chapterEditsPath(a)]!);
+      final changedRevision = jsonDecode(valid) as Map;
+      final changedDirectory =
+          (changedRevision['directories'] as List).single as Map;
+      final revision =
+          ((changedDirectory['state'] as Map)['heads'] as List).single as Map;
+      ((revision['content'] as Map)['metadata'] as Map)['publisher'] =
+          '同一修订冒名修改';
+      final wrongIdentity = jsonDecode(valid) as Map;
+      final wrongDirectory =
+          (wrongIdentity['directories'] as List).single as Map;
+      (wrongDirectory['state'] as Map)['fingerprint'] = 'b' * 64;
+      final damagedCases = [
+        '{"version":99,"directories":[]}',
+        jsonEncode(wrongIdentity),
+        jsonEncode(changedRevision),
+      ];
+      for (var index = 0; index < damagedCases.length; index++) {
+        final damaged = damagedCases[index];
+        dav.files[_chapterEditsPath(a)] = utf8.encode(damaged);
+        a.catalog.updateProgress(
+          DocumentProgress(
+            documentId: _document,
+            pageIndex: index,
+            updatedAt: DateTime.utc(2026, 11, 11, 0, 0, index),
+          ),
+        );
+        await a.syncNow();
+        await b.syncNow();
+        expect(a.message, contains('章节目录未能同步'));
+        expect(b.message, contains('章节目录未能同步'));
+        expect(utf8.decode(dav.files[_chapterEditsPath(a)]!), damaged);
+        expect(b.catalog.entries.single.progress?.pageIndex, index);
+        expect(
+          b.catalog
+              .editorialContent(_document)!
+              .metadata[EditorialField.publisher],
+          '保留出版社',
+        );
+        expect(
+          b.catalog.editorialContent(_document)!.chapters.single.title,
+          '保留章节',
+        );
+      }
+    },
+  );
+
+  test(
     'remark sidecars sync independent notes and preserve V2 compatibility',
     () async {
       final temp = await Directory.systemTemp.createTemp('nutstore-remarks-');
@@ -2221,6 +2441,73 @@ final class _QuarkReaderTransport implements QuarkTransport {
   @override
   void close() {}
 }
+
+List<DocumentPage> _editorialPages() => [
+  for (var index = 0; index < 3; index++)
+    DocumentPage(
+      id: PageId('editorial-page-$index'),
+      pageIndex: index,
+      sourceName: '$index.jpg',
+      locator: SourcePageLocator(
+        entryName: '$index.jpg',
+        entryOccurrence: 0,
+        archiveOrder: index,
+        uncompressedSize: 10,
+        crc32: index + 1,
+      ),
+    ),
+];
+
+LibraryEntry _editorialBook() => LibraryEntry(
+  series: Series(id: _series, title: '资料修订测试'),
+  publication: const Publication(
+    id: _publication,
+    seriesId: _series,
+    title: '第一卷',
+  ),
+  document: Document(
+    id: _document,
+    format: DocumentFormat.cbz,
+    fingerprint: 'a' * 64,
+    pageCount: 3,
+    pages: _editorialPages(),
+  ),
+);
+
+EditorialContent _editorialContent(String title, {String publisher = '出版社'}) =>
+    EditorialContent(
+      overridesChapters: true,
+      metadata: {
+        EditorialField.publisher: publisher,
+        EditorialField.isbn: '9780306406157',
+        EditorialField.releaseDate: '2022-03-04',
+        EditorialField.japaneseReleaseDate: '2020-01-02',
+      },
+      chapters: [
+        EditorialChapter(
+          id: 'edited-chapter',
+          title: title,
+          pageIndex: 1,
+          pageId: 'editorial-page-1',
+          resource: '1.jpg',
+          source: 'ocr-title',
+          evidence: '人工核对 OCR 候选',
+        ),
+      ],
+    );
+
+void _saveEditorial(NutstoreSyncController device, EditorialContent content) =>
+    device.catalog.saveEditorial(
+      _document,
+      content,
+      actor: device.registry.sources.single.id.value,
+      expectedRevision: device.catalog.editorialState(_document).revision,
+    );
+
+String _chapterPath(NutstoreSyncController device) =>
+    '${_directory}manjian-chapters-${device.target!.deviceId}.json';
+String _chapterEditsPath(NutstoreSyncController device) =>
+    '${_directory}manjian-chapter-edits-${device.target!.deviceId}.json';
 
 NutstoreSyncController _device(
   Directory temp,

@@ -1,0 +1,564 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
+
+import '../documents/local_document_factory.dart';
+
+class MetadataSuggestion {
+  const MetadataSuggestion(
+    this.field,
+    this.value,
+    this.source, {
+    this.url,
+    this.evidence,
+  });
+  final EditorialField field;
+  final String value, source;
+  final String? url, evidence;
+}
+
+/// A session pins the existing content fingerprint, but not a fresh document ID.
+/// Saving does not rewrite files; exporting never changes catalog ownership.
+class EditorialSession {
+  EditorialSession({
+    required this.catalog,
+    required this.document,
+    required this.native,
+    required this.localPath,
+    this.readable = true,
+    this.actorNamespace = '',
+    this.suggestions = const [],
+  }) {
+    final entry = catalog.browseDocument(document.id);
+    if (entry == null ||
+        entry.document.fingerprint != document.fingerprint ||
+        entry.document.pageCount != document.pageCount) {
+      throw StateError('打开的文件与书库版本不一致，未进入编辑。');
+    }
+    initialEntry = entry;
+    if (readable) {
+      catalog.saveChapterCache(
+        document.id,
+        DocumentChapterCacheEntry(
+          sourceVersion: '',
+          fingerprint: document.fingerprint,
+          pageCount: document.pageCount,
+          chapters:
+              (document.embeddedComicInfo?.chapters ?? const <ComicChapter>[])
+                  .map((c) => (title: c.title, pageIndex: c.pageIndex)),
+        ),
+      );
+    }
+    state = catalog.editorialState(document.id);
+    expectedLibraryFields = catalog.libraryEditorialFields(document.id);
+    final saved = catalog.editorialContent(document.id);
+    final initial = saved ?? EditorialContent();
+    history = EditorialHistory(
+      initial.copyWith(
+        chapters: initial.overridesChapters || !canAnchorPages
+            ? initial.chapters
+            : nativeChapters(document),
+        metadata: {
+          ...initial.metadata,
+          for (final field in initial.metadata.keys)
+            if (field.hasLibraryField) field: expectedLibraryFields[field],
+        },
+      ),
+    );
+    _initial = jsonEncode(history.current.toJson());
+  }
+  final SqliteLibraryCatalog catalog;
+  final ComicDocument document;
+  final NativeEditorial native;
+  final String? localPath;
+  final String actorNamespace;
+  final bool readable;
+  final List<MetadataSuggestion> suggestions;
+  late final LibraryEntry initialEntry;
+  late EditorialState state;
+  late EditorialHistory history;
+  late Map<EditorialField, String?> expectedLibraryFields;
+  late String _initial;
+  bool get dirty => jsonEncode(history.current.toJson()) != _initial;
+  DocumentId get id => document.id;
+  LibraryEntry get entry =>
+      catalog.browseDocument(id) ?? (throw StateError('书库记录已移除。'));
+  bool get canAnchorPages =>
+      document.documentPages.length == document.pageCount;
+  bool get documentIsCurrent {
+    final current = catalog.summaryForDocument(id)?.document;
+    return current?.fingerprint == document.fingerprint &&
+        current?.pageCount == document.pageCount;
+  }
+
+  Map<EditorialField, String?> get displayedFields => {
+    ...documentEditorialFields(document),
+    ...expectedLibraryFields,
+    ...history.current.metadata,
+  };
+
+  static List<EditorialChapter> nativeChapters(ComicDocument document) => [
+    for (final (index, chapter)
+        in (document.embeddedComicInfo?.chapters ?? const <ComicChapter>[])
+            .indexed)
+      if (chapter.pageIndex >= 0 &&
+          chapter.pageIndex < document.pageCount &&
+          document.documentPages.length == document.pageCount)
+        EditorialChapter(
+          id: 'native-${sha256.convert(utf8.encode('${document.fingerprint}|$index|${chapter.pageIndex}|${chapter.title}'))}',
+          title: chapter.title,
+          pageIndex: chapter.pageIndex,
+          pageId: document.pageAt(chapter.pageIndex).id.value,
+          resource: document.pageAt(chapter.pageIndex).sourceName,
+          source: 'native',
+          evidence: '文件或兼容侧车中的章节目录',
+        ),
+  ];
+
+  void replaceChapters(Iterable<EditorialChapter> chapters) => history.push(
+    history.current.copyWith(overridesChapters: true, chapters: chapters),
+  );
+  void setField(EditorialField field, String? value) => history.push(
+    history.current.copyWith(
+      metadata: {
+        ...history.current.metadata,
+        field: normalizeEditorialValue(field, value),
+      },
+      provenance: {...history.current.provenance, field: '用户手动编辑'},
+    ),
+  );
+  void useFileChapters() => history.push(
+    history.current.copyWith(
+      overridesChapters: false,
+      chapters: nativeChapters(document),
+    ),
+  );
+  void saveDraft() => catalog.saveEditorialDraft(
+    id,
+    history.current,
+    fingerprint: document.fingerprint,
+    baseRevision: state.revision,
+  );
+
+  bool restoreDraft({bool acceptStaleBase = false}) {
+    final draft = catalog.editorialDraft(id);
+    if (draft == null) return false;
+    if (draft.baseRevision != state.revision && !acceptStaleBase) {
+      throw StateError('草稿基于较早修订，请先比较差异并明确确认。');
+    }
+    history.push(draft.content);
+    return true;
+  }
+
+  Future<void> save({bool resolveConflicts = false}) async {
+    // Obtaining a device actor may await a platform call: recheck the document
+    // and optimistic revision inside the transaction after that await.
+    final actor = await native.installationId(namespace: actorNamespace);
+    final current = entry;
+    if (current.document.fingerprint != document.fingerprint ||
+        current.document.pageCount != document.pageCount) {
+      throw StateError('保存期间文件版本变化；没有把旧章节绑定到新页面。');
+    }
+    final changes = <EditorialField, String?>{
+      for (final item in history.current.metadata.entries)
+        if (item.key.hasLibraryField) item.key: item.value,
+    };
+    state = catalog.saveEditorial(
+      id,
+      history.current,
+      actor: actor,
+      expectedRevision: state.revision,
+      libraryChanges: changes,
+      expectedLibraryFields: expectedLibraryFields,
+      resolveConflicts: resolveConflicts,
+    );
+    history.push(state.heads.single.content);
+    expectedLibraryFields = catalog.libraryEditorialFields(id);
+    _initial = jsonEncode(history.current.toJson());
+  }
+
+  /// Full-fidelity exchange remains independent from MangaTag's simple v1 view.
+  String exportJSON() => const JsonEncoder.withIndent('  ').convert({
+    'version': 1,
+    'application': 'manjian',
+    'kind': 'editorial-review',
+    'documentId': id.value,
+    'format': entry.document.format.name,
+    'fingerprint': document.fingerprint,
+    'pageCount': document.pageCount,
+    'baseRevision': state.revision,
+    'content': history.current.toJson(),
+    'displayedMetadata': {
+      for (final field in displayedFields.entries) field.key.name: field.value,
+    },
+    'conflicts': state.hasConflicts
+        ? state.heads.map((h) => h.toJson()).toList()
+        : [],
+    'unmatchedContentRevisions': catalog
+        .unmatchedEditorialStates(id)
+        .map((s) => s.toJson())
+        .toList(),
+  });
+
+  /// Imported proposals are drafts, never trusted causal revisions or DB writes.
+  ({String revision, EditorialContent content}) reviewProposal(String text) {
+    if (utf8.encode(text).length > 8 * 1024 * 1024) {
+      throw const FormatException('JSON 提案超过 8 MiB。');
+    }
+    final raw = jsonDecode(text);
+    if (raw is! Map<String, dynamic> ||
+        raw['version'] != 1 ||
+        raw['kind'] != 'editorial-review' ||
+        raw['documentId'] != id.value ||
+        raw['format'] != entry.document.format.name ||
+        raw['fingerprint'] != document.fingerprint ||
+        raw['pageCount'] != document.pageCount ||
+        raw['baseRevision'] is! String ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(raw['baseRevision'] as String)) {
+      throw const FormatException('提案不属于当前文档与内容版本，未按标题自动关联。');
+    }
+    final content = EditorialContent.fromJson(raw['content']);
+    for (final chapter in content.chapters) {
+      if (resolveEditorialPage(chapter, document.documentPages) == null) {
+        throw const FormatException('提案有不能核实的页面锚点。请先修正，不会自动跳转到其他页。');
+      }
+    }
+    return (revision: raw['baseRevision'] as String, content: content);
+  }
+
+  void loadProposal(String text, {bool acceptStaleBase = false}) {
+    final proposal = reviewProposal(text);
+    if (proposal.revision != state.revision && !acceptStaleBase) {
+      throw StateError('整理提案基于较早修订，请先比较差异并明确确认。');
+    }
+    history.push(proposal.content);
+  }
+
+  /// MangaTag v1 is a compatibility projection, not a deletion/sync protocol.
+  /// An exact file hash is mandatory before emitting a .mangatag.json sidecar.
+  Future<String> mangaTagJSON({bool Function()? isCurrent}) async {
+    _ensureExportActive(isCurrent);
+    final snapshot = _exportSnapshot();
+    final path = localPath;
+    if (path == null || !await File(path).exists()) {
+      throw StateError('兼容侧车需要可校验的本地副本；远端书目可导出完整章节 JSON。');
+    }
+    if (document.fingerprint.startsWith('pdf-range-v1:')) {
+      throw StateError('此 PDF 目前只有抽样内容指纹；兼容侧车需要完整内容核验。请先导出库内 JSON。');
+    }
+    final before = await File(path).stat();
+    final verified = await const LocalDocumentFactory().open(
+      document: entry.document,
+      source: await LocalFileDataSource.open(path),
+      pageMap: document.documentPages,
+    );
+    try {
+      if (verified.fingerprint != document.fingerprint ||
+          verified.pageCount != document.pageCount) {
+        throw StateError('本地副本与当前内容版本不一致，未导出错误绑定的侧车。');
+      }
+    } finally {
+      await verified.close();
+    }
+    final digest = await native.fileDigest(path);
+    final after = await File(path).stat();
+    if (before.size != after.size ||
+        before.modified != after.modified ||
+        before.changed != after.changed) {
+      throw StateError('计算摘要期间文件发生变化。');
+    }
+    _checkExportSnapshot(snapshot);
+    _ensureExportActive(isCurrent);
+    final metadata = displayedFields;
+    final fields = <String, Object?>{};
+    const mapping = {
+      EditorialField.title: 'title',
+      EditorialField.seriesTitle: 'series',
+      EditorialField.originalTitle: 'original_title',
+      EditorialField.writer: 'author',
+      EditorialField.penciller: 'artist',
+      EditorialField.number: 'volume',
+      EditorialField.edition: 'edition',
+      EditorialField.publisher: 'publisher',
+      EditorialField.releaseDate: 'publication_date',
+      EditorialField.japaneseReleaseDate: 'original_publication_date',
+      EditorialField.isbn: 'isbn',
+      EditorialField.summary: 'description',
+      EditorialField.language: 'language',
+      EditorialField.originalLanguage: 'original_language',
+      EditorialField.sourceLinks: 'url',
+    };
+    for (final item in mapping.entries) {
+      final value = metadata[item.key];
+      if (value != null) {
+        fields[item.value] = {
+          'value': value,
+          'source': 'manjian-user-reviewed',
+        };
+      }
+    }
+    final text = const JsonEncoder.withIndent('  ').convert({
+      'version': 1,
+      'format': entry.document.format.name,
+      'sha256': digest,
+      'fields': fields,
+      'chapters': [
+        for (final chapter in _resolvedChapters(snapshot.content))
+          {
+            'title': chapter.displayTitle,
+            'start': {
+              'index': chapter.pageIndex,
+              if (chapter.pageIndex < document.pages.length)
+                'resource':
+                    document.pageAt(chapter.pageIndex).chapterResource ??
+                    document.pageAt(chapter.pageIndex).locator.entryName,
+            },
+          },
+      ],
+    });
+    if (utf8.encode(text).length > mangaTagSidecarMaxBytes) {
+      throw const FormatException('兼容侧车超过 1 MiB，请使用完整章节 JSON。');
+    }
+    return text;
+  }
+
+  Future<StagedComicCopy> stageCopy({bool Function()? isCurrent}) async {
+    _ensureExportActive(isCurrent);
+    final snapshot = _exportSnapshot();
+    final path = localPath;
+    if (!readable ||
+        entry.document.format != DocumentFormat.cbz ||
+        path == null) {
+      throw StateError('此格式或来源目前只提供库内编辑与 JSON 侧车，不会覆盖远端原件。');
+    }
+    final chapters = _resolvedChapters(snapshot.content);
+    if (chapters.any((c) => c.parentId != null)) {
+      throw const FormatException(
+        'ComicInfo Bookmark 不能保留章节层级；请导出完整 JSON，或显式整理为平面目录。',
+      );
+    }
+    // Pin the source again; a different replica must not receive this edit.
+    final original = await CbzDocument.open(
+      path,
+      id: id,
+      pageMap: document.documentPages,
+      expectedFingerprint: document.fingerprint,
+    );
+    await original.close();
+    _checkExportSnapshot(snapshot);
+    _ensureExportActive(isCurrent);
+    final links = snapshot.content.metadata[EditorialField.sourceLinks];
+    if (links != null && links.contains('\n')) {
+      throw const FormatException(
+        'ComicInfo Web 只写入一个来源链接；多个来源请保留在完整 JSON，或先明确选择单一链接。',
+      );
+    }
+    final fields = comicInfoWriteFields(snapshot.content.metadata);
+    final staged = await native.stageCBZ(
+      source: path,
+      pageCount: document.pageCount,
+      fields: fields,
+      chapters: snapshot.content.overridesChapters
+          ? [
+              for (final c in chapters)
+                {'title': c.displayTitle, 'page': c.pageIndex},
+            ]
+          : null,
+    );
+    try {
+      _checkExportSnapshot(snapshot);
+      _ensureExportActive(isCurrent);
+      final checked = await CbzDocument.open(
+        staged.path,
+        id: id,
+        pageMap: document.documentPages,
+        expectedFingerprint: document.fingerprint,
+      );
+      try {
+        final before = document.documentPages, after = checked.documentPages;
+        if (before.length != after.length ||
+            before.asMap().entries.any(
+              (item) =>
+                  item.value.id != after[item.key].id ||
+                  item.value.sourceName != after[item.key].sourceName ||
+                  item.value.pageIndex != after[item.key].pageIndex,
+            )) {
+          throw StateError('副本的稳定页面映射验证失败。');
+        }
+        if (fields.isNotEmpty && checked.embeddedComicInfo == null) {
+          throw StateError('新副本缺少可读的 ComicInfo 资料。');
+        }
+        final readback = documentEditorialFields(checked);
+        for (final field in snapshot.content.metadata.entries) {
+          // Only the explicitly supported ComicInfo projection is written.
+          // Extension fields remain in the library and full JSON proposal.
+          if (comicInfoWriteFields({field.key: field.value}).isEmpty) continue;
+          if (_comicInfoComparableValue(readback[field.key]) !=
+              _comicInfoComparableValue(field.value)) {
+            throw StateError('新副本的“${field.key.label}”回读不一致。');
+          }
+        }
+        if (snapshot.content.overridesChapters) {
+          final expected = [...chapters]
+            ..sort((a, b) => a.pageIndex.compareTo(b.pageIndex));
+          final actual =
+              checked.embeddedComicInfo?.chapters ?? const <ComicChapter>[];
+          if (actual.length != expected.length ||
+              expected.asMap().entries.any(
+                (item) =>
+                    item.value.displayTitle != actual[item.key].title ||
+                    item.value.pageIndex != actual[item.key].pageIndex,
+              )) {
+            throw StateError('新副本目录回读不一致。');
+          }
+        }
+      } finally {
+        await checked.close();
+      }
+      _checkExportSnapshot(snapshot);
+      _ensureExportActive(isCurrent);
+      return staged;
+    } catch (_) {
+      await native.discard(staged);
+      rethrow;
+    }
+  }
+
+  void _ensureExportActive(bool Function()? isCurrent) {
+    if (isCurrent?.call() == false) {
+      throw StateError('已取消导出，未发布临时副本。');
+    }
+  }
+
+  ({EditorialContent content, String revision, String draft})
+  _exportSnapshot() {
+    if (state.hasConflicts) {
+      throw StateError('请先比较并确认并发修订，再导出文件。');
+    }
+    final snapshot = (
+      content: history.current,
+      revision: state.revision,
+      draft: jsonEncode(history.current.toJson()),
+    );
+    _checkExportSnapshot(snapshot);
+    return snapshot;
+  }
+
+  void _checkExportSnapshot(
+    ({EditorialContent content, String revision, String draft}) snapshot,
+  ) {
+    final current = entry.document;
+    final libraryFields = catalog.libraryEditorialFields(id);
+    if (current.fingerprint != document.fingerprint ||
+        current.pageCount != document.pageCount ||
+        catalog.editorialState(id).revision != snapshot.revision ||
+        jsonEncode(history.current.toJson()) != snapshot.draft ||
+        expectedLibraryFields.entries.any(
+          (field) => libraryFields[field.key] != field.value,
+        )) {
+      throw StateError('导出期间文件或资料已变化，临时副本将丢弃。请重新核对预览。');
+    }
+  }
+
+  List<EditorialChapter> _resolvedChapters(EditorialContent content) {
+    final resolver = EditorialPageResolver(document.documentPages);
+    return [
+      for (final chapter in content.chapters)
+        (() {
+          final index = resolver.resolve(chapter);
+          if (index == null) {
+            throw StateError('章节“${chapter.title}”的页面锚点失效，请先修正。');
+          }
+          return chapter.copyWith(pageIndex: index);
+        })(),
+    ];
+  }
+
+  String get suggestedFileName {
+    final name = p.basename(localPath ?? '${entry.publication.title}.cbz');
+    return '${p.basenameWithoutExtension(name)}-edited.cbz';
+  }
+}
+
+/// Reading direction is carried by ComicPresentation, not ComicInfo itself.
+/// A missing Manga tag has the reader's default LTR presentation, but does not
+/// represent an explicitly authored left-to-right metadata value.
+Map<EditorialField, String?> documentEditorialFields(ComicDocument document) {
+  final info = document.embeddedComicInfo;
+  return {
+    ...comicInfoFields(info),
+    if (document is ComicPresentation &&
+        (document.prefersRightToLeft || info?.isManga == true))
+      EditorialField.readingDirection: document.prefersRightToLeft
+          ? 'rightToLeft'
+          : 'leftToRight',
+  };
+}
+
+String? _comicInfoComparableValue(String? value) {
+  // XML readers normalize CR/CRLF text to LF; that is not lost metadata.
+  final text = value?.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim();
+  return text == null || text.isEmpty ? null : text;
+}
+
+Map<EditorialField, String?> comicInfoFields(ComicInfo? info) => {
+  if (info != null) ...{
+    EditorialField.seriesTitle: info.series,
+    EditorialField.originalTitle: info.originalTitle,
+    EditorialField.writer: info.writer,
+    EditorialField.penciller: info.penciller,
+    EditorialField.title: info.title,
+    EditorialField.number: info.number,
+    EditorialField.edition: info.edition,
+    EditorialField.publisher: info.publisher,
+    EditorialField.releaseDate: editorialDate(info.releaseDate),
+    if (const {'ja', 'jpn', 'ja-JP'}.contains(info.originalLanguageIso))
+      EditorialField.japaneseReleaseDate: editorialDate(
+        info.originalReleaseDate,
+      ),
+    EditorialField.isbn: info.gtin,
+    EditorialField.summary: info.summary,
+    EditorialField.language: info.languageIso,
+    EditorialField.originalLanguage: info.originalLanguageIso,
+    EditorialField.sourceLinks: info.web,
+  },
+};
+String? editorialDate(DateTime? date) =>
+    date?.toIso8601String().split('T').first;
+
+Map<String, String?> comicInfoWriteFields(Map<EditorialField, String?> values) {
+  const names = {
+    EditorialField.title: 'Title',
+    EditorialField.seriesTitle: 'Series',
+    EditorialField.writer: 'Writer',
+    EditorialField.penciller: 'Penciller',
+    EditorialField.number: 'Number',
+    EditorialField.publisher: 'Publisher',
+    EditorialField.summary: 'Summary',
+    EditorialField.isbn: 'GTIN',
+    EditorialField.language: 'LanguageISO',
+    EditorialField.sourceLinks: 'Web',
+  };
+  return {
+    for (final item in names.entries)
+      if (values.containsKey(item.key)) item.value: values[item.key],
+    if (values.containsKey(EditorialField.releaseDate)) ...{
+      'Year': values[EditorialField.releaseDate]?.split('-')[0],
+      'Month': values[EditorialField.releaseDate]?.split('-')[1],
+      'Day': values[EditorialField.releaseDate]?.split('-')[2],
+    },
+    if (values.containsKey(EditorialField.readingDirection))
+      'Manga': switch (values[EditorialField.readingDirection]) {
+        'rightToLeft' => 'YesAndRightToLeft',
+        'leftToRight' => 'Yes',
+        _ => null,
+      },
+  };
+}

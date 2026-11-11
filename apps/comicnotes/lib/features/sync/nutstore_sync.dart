@@ -770,6 +770,8 @@ class NutstoreSyncController extends ChangeNotifier {
         names.chapters,
         'manjian-chapters-$device.json',
         token,
+        editorialNames: names.chapterEdits,
+        ownEditorialName: 'manjian-chapter-edits-$device.json',
       );
     } catch (_) {
       token.throwIfCancelled();
@@ -1147,57 +1149,99 @@ class NutstoreSyncController extends ChangeNotifier {
     WebDavSyncStorage store,
     List<String> names,
     String ownName,
-    CancellationToken token,
-  ) async {
-    // Keep the V2 library manifest usable by clients that ignore this sidecar.
-    if (names.isEmpty && catalog.exportChapterDirectories().isEmpty) {
+    CancellationToken token, {
+    required List<String> editorialNames,
+    required String ownEditorialName,
+  }) async {
+    // Both existing formats are strict: the V2 library manifest and the
+    // six-element chapter tuples must remain readable by older clients. The
+    // optional edit companion uses this same worker, identity and merge path.
+    if (names.isEmpty &&
+        editorialNames.isEmpty &&
+        catalog.exportChapterDirectories().isEmpty) {
       return true;
     }
     final incoming = <LibraryChapterDirectory>[];
-    String? ownText;
-    var canPublish = true;
     var pending = false;
-    for (final name in {...names, ownName}) {
-      try {
-        final bytes = await store.readChapterManifest(
-          name,
-          cancellation: token,
-        );
-        if (bytes == null) continue;
-        final text = utf8.decode(bytes);
-        final directories = _decodeChapterManifest(text);
-        if (name == ownName) ownText = text;
-        incoming.addAll(directories);
-      } on FormatException {
-        pending = true;
-        if (name == ownName) canPublish = false;
-      } on SourceException {
-        token.throwIfCancelled();
-        pending = true;
-        if (name == ownName) canPublish = false;
+
+    Future<({String? ownText, bool canPublish})> readDirectories(
+      List<String> listed,
+      String own, {
+      required bool editorial,
+    }) async {
+      String? ownText;
+      var canPublish = true;
+      for (final name in {...listed, own}) {
+        try {
+          final bytes = editorial
+              ? await store.readChapterEditsManifest(name, cancellation: token)
+              : await store.readChapterManifest(name, cancellation: token);
+          if (bytes == null) continue;
+          final text = utf8.decode(bytes);
+          final directories = editorial
+              ? _decodeChapterEditsManifest(text)
+              : _decodeChapterManifest(text);
+          if (name == own) ownText = text;
+          incoming.addAll(directories);
+        } on FormatException {
+          pending = true;
+          if (name == own) canPublish = false;
+        } on SourceException {
+          token.throwIfCancelled();
+          pending = true;
+          if (name == own) canPublish = false;
+        }
       }
+      return (ownText: ownText, canPublish: canPublish);
     }
+
+    final legacy = await readDirectories(names, ownName, editorial: false);
+    final edits = await readDirectories(
+      editorialNames,
+      ownEditorialName,
+      editorial: true,
+    );
     token.throwIfCancelled();
     if (incoming.isNotEmpty && catalog.mergeChapterDirectories(incoming) > 0) {
       libraryRevision++;
       catalog.organizationDidMerge();
     }
-    if (canPublish) {
-      final outgoing = catalog.exportChapterDirectories();
-      if (outgoing.isEmpty && ownText == null) return !pending;
+    final outgoing = catalog.exportChapterDirectories();
+    if (legacy.canPublish && (outgoing.isNotEmpty || legacy.ownText != null)) {
       final text = jsonEncode({
         'version': 1,
         'directories': outgoing.map((directory) => directory.toJson()).toList(),
       });
-      if (text != ownText) {
+      if (text != legacy.ownText) {
         _decodeChapterManifest(text);
         await store.writeChapterManifest(
           ownName,
           utf8.encode(text),
-          replaceExisting: ownText != null,
+          replaceExisting: legacy.ownText != null,
           cancellation: token,
         );
       }
+    }
+    final editorial = [
+      for (final directory in outgoing) ?directory.toEditorialJson(),
+    ];
+    if (edits.canPublish && (editorial.isNotEmpty || edits.ownText != null)) {
+      final text = jsonEncode({'version': 1, 'directories': editorial});
+      if (text != edits.ownText) {
+        _decodeChapterEditsManifest(text);
+        await store.writeChapterEditsManifest(
+          ownEditorialName,
+          utf8.encode(text),
+          replaceExisting: edits.ownText != null,
+          cancellation: token,
+        );
+      }
+    }
+    if (outgoing.any(
+      (directory) => directory.editorial?.hasConflicts == true,
+    )) {
+      const warning = '检测到目录或资料的并发修订，已保留各版本，请在「整理资料与目录」中比较并确认。';
+      message = message == null ? warning : '$message\n$warning';
     }
     return !pending;
   }
@@ -1330,6 +1374,24 @@ List<LibraryChapterDirectory> _decodeChapterManifest(String text) {
     }
   }
   throw const FormatException('Invalid chapter directory manifest');
+}
+
+List<LibraryChapterDirectory> _decodeChapterEditsManifest(String text) {
+  final payload = jsonDecode(text);
+  if (payload
+      case final Map<String, Object?> object &&
+          {'version': 1, 'directories': final List<Object?> directories}
+      when object.length == 2) {
+    final result = directories
+        .map(LibraryChapterDirectory.fromEditorialJson)
+        .toList();
+    if (result.every((directory) => directory.editorial!.heads.isNotEmpty) &&
+        result.map((directory) => directory.documentId).toSet().length ==
+            result.length) {
+      return result;
+    }
+  }
+  throw const FormatException('Invalid chapter edits manifest');
 }
 
 class _NutstoreSnapshot {

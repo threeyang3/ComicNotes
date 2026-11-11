@@ -1,0 +1,14 @@
+The Apple Vision integration was designed with reference to MangaTag's
+comicapi/book/vision_ocr.swift at commit
+db85c44289dcdde2153a96256fd5950fd7bb951f:
+https://github.com/threeyang3/MangaTag
+
+MangaTag is derived from ComicTagger and distributed under Apache-2.0.
+This package does not bundle or execute MangaTag, Python, Qt, OCR models,
+or a second document rendering engine.
+
+Apple Vision, ImageIO, CoreGraphics, CryptoKit, Foundation and system zlib
+are provided by the operating system. This package's new implementation
+is part of the private ComicNotes project; no separate license is granted.
+The MangaTag reference license and attribution are included in the Apple
+resource bundle. They do not relicense the ComicNotes application.

@@ -1,0 +1,10 @@
+Apple Vision integration design reference:
+MangaTag, derived from ComicTagger, licensed under Apache License 2.0.
+https://github.com/threeyang3/MangaTag
+comicapi/book/vision_ocr.swift at db85c44289dcdde2153a96256fd5950fd7bb951f
+
+ComicNotes adapts the system-framework approach with its own Flutter plugin,
+single-language requests, request cancellation, bounded preview loading,
+crop/rotation handling and top-left full-preview result coordinates.
+MangaTag's CLI, Python/Qt runtime and recognition models are not bundled.
+The associated reference license is in MangaTag-LICENSE.txt.
