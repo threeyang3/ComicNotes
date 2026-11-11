@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'chapter_candidates.dart';
 import 'editorial_ocr_panel.dart';
 import 'editorial_session.dart';
+import 'online_metadata_dialog.dart';
 
 class EditorialResult {
   const EditorialResult({this.saved = false, this.pageIndex});
@@ -618,6 +619,19 @@ class _EditorialDialogState extends State<EditorialDialog> {
     _invalid.remove(suggestion.field);
   }
 
+  Future<void> _onlineMetadata() async {
+    if (_busy || !session.documentIsCurrent) return;
+    final accepted = await _inputDialog<bool>(
+      (context) => OnlineMetadataReviewDialog(session: session),
+    );
+    if (accepted == true && mounted) {
+      setState(() {
+        _syncControllers();
+        _message = '已将在线候选加入整理草稿，请核对字段后保存到书库。';
+      });
+    }
+  }
+
   Future<void> _sourceDifferences() async {
     await showDialog<void>(
       context: context,
@@ -698,6 +712,13 @@ class _EditorialDialogState extends State<EditorialDialog> {
                     },
               icon: const Icon(Icons.auto_fix_high),
               label: const Text('补全缺失资料'),
+            ),
+            TextButton.icon(
+              onPressed: _busy || !session.documentIsCurrent
+                  ? null
+                  : _onlineMetadata,
+              icon: const Icon(Icons.travel_explore),
+              label: const Text('在线匹配单本资料'),
             ),
             TextButton(
               onPressed: _busy ? null : _sourceDifferences,
