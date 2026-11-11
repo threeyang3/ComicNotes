@@ -2,122 +2,15 @@ import 'dart:convert';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
-import 'package:crypto/crypto.dart';
 
-const companionSuffix = '.manjian.json';
-const companionMaxBytes = 8 * 1024 * 1024;
-const companionMaxRevisions = 64;
-const companionBundleMaxBytes = 32 * 1024 * 1024;
-final _sha = RegExp(r'^[a-f0-9]{64}$');
+import 'companion_codec.dart';
+import 'companion_identity.dart';
 
-/// Canonical JSON is a checksum, not a signature or a grant of authority.
-String companionCanonical(Object? value) {
-  Object? sorted(Object? v) {
-    if (v is Map) {
-      if (v.keys.any((key) => key is! String)) {
-        throw const FormatException('资料对象的键必须为文字。');
-      }
-      final keys = v.keys.cast<String>().toList()..sort();
-      return {for (final key in keys) key: sorted(v[key])};
-    }
-    if (v is List) return v.map(sorted).toList();
-    return v;
-  }
-  return jsonEncode(sorted(value));
-}
+export 'companion_codec.dart';
+export 'companion_identity.dart';
 
-String companionDigest(Object? value) =>
-    sha256.convert(utf8.encode(companionCanonical(value))).toString();
-
-Map<String, Object?> _object(Object? value, Set<String> keys) {
-  if (value is! Map || value.keys.any((key) => !keys.contains(key))) {
-    throw const FormatException('外挂资料包含未知结构；已保留原文件。');
-  }
-  return Map<String, Object?>.from(value);
-}
-
-String _text(Object? value, {int limit = 2048}) {
-  if (value is! String || value.isEmpty || value.length > limit ||
-      value.contains('\u0000')) {
-    throw const FormatException('外挂资料文字无效。');
-  }
-  return value;
-}
-
-String _digest(Object? value) {
-  final text = _text(value, limit: 64);
-  if (!_sha.hasMatch(text)) throw const FormatException('外挂资料摘要无效。');
-  return text;
-}
-
-/// Portable page evidence. Internal UUIDs and physical ZIP offsets are not
-/// needed to recover chapters in a new library. Duplicate entries use index.
-List<Object?> companionPageMap(List<DocumentPage> pages) => [
-  for (final page in pages)
-    [page.pageIndex, page.sourceName, page.locator.entryName,
-      page.locator.uncompressedSize, page.locator.crc32],
-];
-
-final class CompanionIdentity {
-  CompanionIdentity({
-    required this.format,
-    required this.fingerprint,
-    required this.pageCount,
-    required this.pageMapDigest,
-    required this.fileSha256,
-    this.pageContentDigest,
-  }) {
-    if (!const {'cbz', 'epub', 'pdf', 'mobi'}.contains(format) ||
-        fingerprint.isEmpty || fingerprint.length > 512 ||
-        fingerprint.contains('\u0000') || pageCount < 1 ||
-        pageCount > 1000000 || !_sha.hasMatch(pageMapDigest) ||
-        !_sha.hasMatch(fileSha256) ||
-        (pageContentDigest != null && !_sha.hasMatch(pageContentDigest!))) {
-      throw const FormatException('漫画内容身份证据不完整。');
-    }
-  }
-
-  final String format, fingerprint, pageMapDigest, fileSha256;
-  final int pageCount;
-  final String? pageContentDigest;
-
-  /// The indexed fingerprint is only a filter. Full byte equality, or both
-  /// CBZ page-content equality AND identical page mapping, is required.
-  bool sameContent(CompanionIdentity other) {
-    if (format != other.format || fingerprint != other.fingerprint ||
-        pageCount != other.pageCount || pageMapDigest != other.pageMapDigest) {
-      return false;
-    }
-    return fileSha256 == other.fileSha256 ||
-        (format == 'cbz' && pageContentDigest != null &&
-            pageContentDigest == other.pageContentDigest);
-  }
-
-  Map<String, Object?> toJson() => {
-    'format': format, 'fingerprint': fingerprint, 'pageCount': pageCount,
-    'pageMapDigest': pageMapDigest, 'fileSha256': fileSha256,
-    if (pageContentDigest != null) 'pageContentDigest': pageContentDigest,
-  };
-
-  factory CompanionIdentity.fromJson(Object? value) {
-    final raw = _object(value, {'format', 'fingerprint', 'pageCount',
-      'pageMapDigest', 'fileSha256', 'pageContentDigest'});
-    if (raw['pageCount'] is! int) {
-      throw const FormatException('外挂资料缺少有效页数。');
-    }
-    return CompanionIdentity(
-      format: _text(raw['format']), fingerprint: _text(raw['fingerprint']),
-      pageCount: raw['pageCount'] as int,
-      pageMapDigest: _digest(raw['pageMapDigest']),
-      fileSha256: _digest(raw['fileSha256']),
-      pageContentDigest: raw['pageContentDigest'] == null
-          ? null : _digest(raw['pageContentDigest']),
-    );
-  }
-}
-
-/// Public editorial snapshot only: no notes, ratings, progress, accounts,
-/// absolute paths, access tokens, sync clocks or executable instructions.
+/// Public editorial snapshot only. Sampled evidence uses v2 so an older client
+/// cannot mistake a sample digest for a whole-file SHA-256. V1 remains readable.
 final class ManjianCompanion {
   ManjianCompanion._(this.identity, this.documentHint, this.content,
       this.parents, this.revision);
@@ -128,10 +21,10 @@ final class ManjianCompanion {
     required EditorialContent content,
     Iterable<String> parents = const [],
   }) {
-    _text(documentHint, limit: 128);
+    companionText(documentHint, limit: 128);
     final ancestry = parents.toSet().toList()..sort();
     if (ancestry.length > companionMaxRevisions ||
-        ancestry.any((v) => !_sha.hasMatch(v))) {
+        ancestry.any((value) => !companionShaPattern.hasMatch(value))) {
       throw const FormatException('外挂资料修订关系无效。');
     }
     final portable = _portableContent(content, identity.pageCount);
@@ -145,7 +38,6 @@ final class ManjianCompanion {
   }
 
   final CompanionIdentity identity;
-  /// Only a hint. Never reuse an ID or import a causal clock from this value.
   final String documentHint;
   final EditorialContent content;
   final List<String> parents;
@@ -154,9 +46,12 @@ final class ManjianCompanion {
 
   static Map<String, Object?> _payload(CompanionIdentity identity,
       String hint, EditorialContent content, List<String> parents) => {
-    'schema': 'manjian-sidecar', 'version': 1,
-    'documentHint': hint, 'identity': identity.toJson(),
-    'content': content.toJson(), 'parents': parents,
+    'schema': 'manjian-sidecar',
+    'version': identity.isSampled ? 2 : 1,
+    'documentHint': hint,
+    'identity': identity.toJson(),
+    'content': content.toJson(),
+    'parents': parents,
   };
 
   String encode() => companionCanonical({
@@ -168,49 +63,52 @@ final class ManjianCompanion {
     if (utf8.encode(text).length > companionMaxBytes) {
       throw const FormatException('外挂资料超过 8 MiB。');
     }
-    final raw = _object(jsonDecode(text), {'schema', 'version',
-      'documentHint', 'identity', 'content', 'parents', 'revision'});
-    if (raw['schema'] != 'manjian-sidecar' || raw['version'] != 1) {
+    final raw = companionObject(jsonDecode(text), {
+      'schema', 'version', 'documentHint', 'identity', 'content', 'parents', 'revision',
+    });
+    if (raw['schema'] != 'manjian-sidecar' ||
+        !const {1, 2}.contains(raw['version'])) {
       throw const FormatException('外挂资料版本不受支持，未覆盖或降级写入。');
     }
     final identity = CompanionIdentity.fromJson(raw['identity']);
-    final hint = _text(raw['documentHint'], limit: 128);
+    if ((raw['version'] == 2) != identity.isSampled) {
+      throw const FormatException('外挂版本与核验证据类型不一致。');
+    }
+    final hint = companionText(raw['documentHint'], limit: 128);
     if (raw['parents'] is! List ||
         (raw['parents'] as List).length > companionMaxRevisions) {
       throw const FormatException('外挂资料修订关系无效。');
     }
-    final parents = (raw['parents'] as List).map(_digest).toList();
+    final parents = (raw['parents'] as List).map(companionHash).toList();
     if (parents.toSet().length != parents.length) {
       throw const FormatException('外挂资料父修订重复。');
     }
-    // Verify the exact supported data; do not discard unknown future fields.
-    final contentRaw = _object(raw['content'],
-        {'overridesChapters', 'chapters', 'metadata', 'provenance'});
+    final contentRaw = companionObject(raw['content'], {
+      'overridesChapters', 'chapters', 'metadata', 'provenance',
+    });
     if (contentRaw['chapters'] is! List ||
         (contentRaw['chapters'] as List).length > maximumEditorialChapters) {
       throw const FormatException('外挂目录无效。');
     }
     for (final chapter in contentRaw['chapters'] as List) {
-      _object(chapter, {'id', 'title', 'page', 'resource', 'number',
-        'parent', 'source', 'evidence'});
+      companionObject(chapter, {
+        'id', 'title', 'page', 'resource', 'number', 'parent', 'source', 'evidence',
+      });
     }
     final content = EditorialContent.fromJson(contentRaw);
-    final revision = _digest(raw['revision']);
+    final revision = companionHash(raw['revision']);
     final payload = Map<String, Object?>.from(raw)..remove('revision');
     if (companionDigest(payload) != revision || parents.contains(revision)) {
       throw const FormatException('外挂资料摘要或修订关系校验失败。');
     }
     final portable = _portableContent(content, identity.pageCount);
-    if (companionCanonical(portable.toJson()) !=
-        companionCanonical(contentRaw)) {
+    if (companionCanonical(portable.toJson()) != companionCanonical(contentRaw)) {
       throw const FormatException('外挂资料不是可移植的章节快照。');
     }
     return ManjianCompanion._(identity, hint, portable,
         List.unmodifiable(parents), revision);
   }
 
-  /// Resolve page UUIDs only after content verification. Do not trust IDs
-  /// created by another library or carry an old page UUID into a new one.
   EditorialContent forPages(List<DocumentPage> pages) {
     if (pages.length != identity.pageCount ||
         companionDigest(companionPageMap(pages)) != identity.pageMapDigest) {
@@ -225,19 +123,27 @@ final class ManjianCompanion {
 }
 
 EditorialContent _portableContent(EditorialContent content, int count) {
-  if (content.chapters.any((c) => c.pageIndex < 0 || c.pageIndex >= count)) {
+  if (content.chapters.any((chapter) =>
+      chapter.pageIndex < 0 || chapter.pageIndex >= count)) {
     throw const FormatException('外挂目录页码越界。');
   }
   return content.copyWith(chapters: [
-    for (final c in content.chapters)
-      EditorialChapter(id: c.id, title: c.title, pageIndex: c.pageIndex,
-        resource: c.resource, number: c.number, parentId: c.parentId,
-        source: c.source, evidence: c.evidence),
+    for (final chapter in content.chapters)
+      EditorialChapter(
+        id: chapter.id,
+        title: chapter.title,
+        pageIndex: chapter.pageIndex,
+        resource: chapter.resource,
+        number: chapter.number,
+        parentId: chapter.parentId,
+        source: chapter.source,
+        evidence: chapter.evidence,
+      ),
   ]);
 }
 
 String companionRevisionName(String bookName, String revision) {
-  if (!_sha.hasMatch(revision)) throw ArgumentError('Invalid revision');
+  if (!companionShaPattern.hasMatch(revision)) throw ArgumentError('Invalid revision');
   return '$bookName.manjian.$revision.json';
 }
 
@@ -246,12 +152,11 @@ bool isCompanionName(String name, String bookName) =>
     RegExp('^${RegExp.escape(bookName)}\\.manjian\\.[a-f0-9]{64}\\.json\$')
         .hasMatch(name);
 
-/// An immutable revision set is safe even without server compare-and-swap.
-/// Children supersede parents; wall-clock timestamps never pick a winner.
+/// Immutable revisions retain old data even without server compare-and-swap.
 final class CompanionBundle {
-  CompanionBundle(Iterable<ManjianCompanion> records,
-      {Map<String, String> names = const {}})
-      : records = List.unmodifiable(records), names = Map.unmodifiable(names) {
+  CompanionBundle(Iterable<ManjianCompanion> records, {
+    Map<String, String> names = const {},
+  }) : records = List.unmodifiable(records), names = Map.unmodifiable(names) {
     if (this.records.length > companionMaxRevisions) {
       throw StateError('外挂修订过多，请先人工整理；不会忽略较旧文件后覆盖。');
     }
@@ -263,22 +168,28 @@ final class CompanionBundle {
       }
       unique[record.revision] = record;
     }
-    final parents = {for (final r in unique.values) ...r.parents};
-    heads = List.unmodifiable(unique.values
-        .where((r) => !parents.contains(r.revision)));
+    final parents = {for (final record in unique.values) ...record.parents};
+    heads = List.unmodifiable(unique.values.where(
+      (record) => !parents.contains(record.revision),
+    ));
     if (unique.isNotEmpty && heads.isEmpty) {
       throw StateError('外挂资料修订存在循环。');
     }
   }
+
   final List<ManjianCompanion> records;
   final Map<String, String> names;
   late final List<ManjianCompanion> heads;
-  Set<String> get headIds => heads.map((r) => r.revision).toSet();
+  Set<String> get headIds => heads.map((record) => record.revision).toSet();
   bool get hasConflicts => heads.length > 1;
 
   void verify(CompanionIdentity current) {
-    if (records.any((r) => !r.identity.sameContent(current))) {
-      throw StateError('同目录外挂资料对应不同漫画内容，已停止自动处理。');
+    if (current.isSampled && records.any((record) => !record.identity.isSampled)) {
+      throw StateError('此位置包含旧版全文件校验快照。旧文件已保留；'
+          '抽样不能证明其 SHA-256，不会下载整本或静默转换旧证据。');
+    }
+    if (records.any((record) => !record.identity.sameContent(current))) {
+      throw StateError('外挂资料与当前漫画的核验证据不符，已停止处理。');
     }
   }
 }

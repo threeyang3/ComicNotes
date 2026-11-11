@@ -1,8 +1,9 @@
 import Cocoa
 import FlutterMacOS
 
-/// An AppKit preferences window backed by the app's settings and service state.
-final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate {
+/// AppKit presents the shared Dart catalogue. It does not persist preferences
+/// or alter global UserDefaults; NSApp.appearance is owned by the app bridge.
+final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate, NSSearchFieldDelegate {
   private enum Category: String, CaseIterable {
     case general, reading, accounts, data
     var title: String {
@@ -21,51 +22,32 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       case .data: return "externaldrive"
       }
     }
-    var identifier: NSToolbarItem.Identifier { NSToolbarItem.Identifier("manjian.settings.\(rawValue)") }
-  }
-
-  private struct ActionStatus: Equatable {
-    let text: String
-    let tone: String
-    let label: String?
-    let providerId: String?
-    let details: [String]
-    let accountNames: [String]
-
-    init?(_ value: [String: Any]) {
-      guard let text = value["text"] as? String, !text.isEmpty else { return nil }
-      self.text = text
-      tone = value["tone"] as? String ?? "neutral"
-      label = value["label"] as? String
-      providerId = value["providerId"] as? String
-      details = value["details"] as? [String] ?? []
-      accountNames = value["accountNames"] as? [String] ?? []
-    }
+    var identifier: NSToolbarItem.Identifier { .init("manjian.settings.\(rawValue)") }
   }
 
   private let channel: FlutterMethodChannel
-  private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 560),
-                                styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                                backing: .buffered, defer: false)
+  private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 620),
+    styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+  private let search = NSSearchField()
   private let scroll = NSScrollView()
   private let errorLabel = NSTextField(wrappingLabelWithString: "")
-  private lazy var errorHeight = errorLabel.heightAnchor.constraint(equalToConstant: 0)
-  private var stack = NSStackView()
-  private var category = Category.general
   private var snapshot: [String: Any] = [:]
+  private var category = Category.general
   private var controls: [String: NSControl] = [:]
-  private var statusRows: [String: (
-    summary: NSStackView, fallback: NSTextField, titleNames: NSStackView?, shown: [ActionStatus]
-  )] = [:]
   private var brightnessLabel: NSTextField?
+  private var systemLabel: NSTextField?
+  private var bridgeId: String?
+  private var revision = -1
   private var saving = false
+  private var requestGeneration = 0
   private var hasShown = false
+  private var observer: NSObjectProtocol?
 
   init(channel: FlutterMethodChannel) {
     self.channel = channel
     super.init()
     window.title = "漫笺设置"
-    window.identifier = NSUserInterfaceItemIdentifier("manjian-settings-window")
+    window.identifier = .init("manjian-settings-window")
     window.isReleasedWhenClosed = false
     window.minSize = NSSize(width: 570, height: 440)
     window.delegate = self
@@ -74,42 +56,55 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     toolbar.delegate = self
     toolbar.displayMode = .iconAndLabel
     toolbar.allowsUserCustomization = false
-    toolbar.selectedItemIdentifier = Category.general.identifier
+    toolbar.selectedItemIdentifier = category.identifier
     window.toolbar = toolbar
     window.toolbarStyle = .preference
-
     let root = NSView()
     window.contentView = root
+    search.placeholderString = "搜索外观、阅读、账号或数据设置"
+    search.delegate = self
+    search.sendsSearchStringImmediately = true
+    search.translatesAutoresizingMaskIntoConstraints = false
     scroll.translatesAutoresizingMaskIntoConstraints = false
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
     scroll.drawsBackground = false
-    root.addSubview(scroll)
     errorLabel.translatesAutoresizingMaskIntoConstraints = false
     errorLabel.font = .systemFont(ofSize: 12)
     errorLabel.textColor = .systemRed
     errorLabel.maximumNumberOfLines = 2
-    errorLabel.isHidden = true
+    root.addSubview(search)
+    root.addSubview(scroll)
     root.addSubview(errorLabel)
     NSLayoutConstraint.activate([
-      scroll.topAnchor.constraint(equalTo: root.topAnchor),
+      search.topAnchor.constraint(equalTo: root.topAnchor, constant: 14),
+      search.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
+      search.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
+      scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 8),
       scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
       scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-      scroll.bottomAnchor.constraint(equalTo: errorLabel.topAnchor, constant: -4),
-      errorLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 28),
-      errorLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -28),
+      scroll.bottomAnchor.constraint(equalTo: errorLabel.topAnchor, constant: -6),
+      errorLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
+      errorLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
       errorLabel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
-      errorHeight,
     ])
+    observer = NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+      object: nil, queue: .main) { [weak self] _ in self?.refreshSystemLabel() }
+  }
+
+  deinit {
+    if let observer { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
   }
 
   func show(_ arguments: [String: Any]) {
-    snapshot = arguments
-    if let initial = arguments["initialCategory"] as? String, let selected = Category(rawValue: initial) {
-      category = selected
-      window.toolbar?.selectedItemIdentifier = selected.identifier
+    accept(arguments, opening: true)
+    if let name = arguments["initialCategory"] as? String, let next = Category(rawValue: name) {
+      category = next
+      window.toolbar?.selectedItemIdentifier = next.identifier
+      search.stringValue = ""
     }
-    showError()
+    errorLabel.stringValue = ""
     render()
     if !hasShown { window.center(); hasShown = true }
     window.makeKeyAndOrderFront(nil)
@@ -117,18 +112,46 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
   }
 
   func update(_ arguments: [String: Any]) {
-    snapshot = arguments
-    applyValues()
-  }
-
-  func close() { window.close() }
-
-  func windowDidBecomeKey(_ notification: Notification) {
-    channel.invokeMethod("getSnapshot", arguments: nil) { [weak self] result in
-      guard let self, let values = result as? [String: Any] else { return }
-      self.update(values)
+    let prior = snapshot["statuses"] as? NSDictionary
+    let priorActions = snapshot["actions"] as? NSDictionary
+    guard accept(arguments, opening: false) else { return }
+    if prior != (snapshot["statuses"] as? NSDictionary) ||
+       priorActions != (snapshot["actions"] as? NSDictionary) {
+      render(preserveScroll: true)
+    } else {
+      applyValues()
     }
   }
+
+  /// Reject late responses from a closed bridge or an older request. Device
+  /// clocks are not involved in ordering a window's preference snapshots.
+  @discardableResult
+  private func accept(_ arguments: [String: Any], opening: Bool) -> Bool {
+    let epoch = arguments["bridgeId"] as? String ?? "legacy"
+    let next = (arguments["snapshotRevision"] as? NSNumber)?.intValue ?? 0
+    if !opening && bridgeId != nil && epoch != bridgeId { return false }
+    if epoch == bridgeId && next < revision { return false }
+    bridgeId = epoch
+    revision = next
+    snapshot = arguments
+    return true
+  }
+
+  func close() { requestGeneration += 1; saving = false; window.close() }
+  func windowWillClose(_ notification: Notification) {
+    requestGeneration += 1
+    saving = false
+  }
+  func windowDidBecomeKey(_ notification: Notification) {
+    let generation = requestGeneration
+    channel.invokeMethod("getSnapshot", arguments: nil) { [weak self] result in
+      guard let self, self.requestGeneration == generation,
+            let values = result as? [String: Any] else { return }
+      self.update(values)
+    }
+    refreshSystemLabel()
+  }
+  func controlTextDidChange(_ obj: Notification) { render() }
 
   func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
     Category.allCases.map(\.identifier)
@@ -141,32 +164,97 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
   }
   func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
                willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-    guard let category = Category.allCases.first(where: { $0.identifier == identifier }) else { return nil }
+    guard let value = Category.allCases.first(where: { $0.identifier == identifier }) else { return nil }
     let item = NSToolbarItem(itemIdentifier: identifier)
-    item.label = category.title
-    item.paletteLabel = category.title
-    item.image = NSImage(systemSymbolName: category.symbol, accessibilityDescription: category.title)
+    item.label = value.title
+    item.paletteLabel = value.title
+    item.image = NSImage(systemSymbolName: value.symbol, accessibilityDescription: value.title)
     item.target = self
     item.action = #selector(selectCategory(_:))
     return item
   }
-
-  @objc private func selectCategory(_ item: NSToolbarItem) {
-    guard let selected = Category.allCases.first(where: { $0.identifier == item.itemIdentifier }) else { return }
-    category = selected
-    window.toolbar?.selectedItemIdentifier = selected.identifier
+  @objc private func selectCategory(_ sender: NSToolbarItem) {
+    guard let next = Category.allCases.first(where: { $0.identifier == sender.itemIdentifier }) else { return }
+    category = next
+    window.toolbar?.selectedItemIdentifier = next.identifier
+    search.stringValue = ""
     render()
   }
 
-  private func render() {
-    controls.removeAll()
-    statusRows.removeAll()
-    brightnessLabel = nil
-    stack = NSStackView()
+  private func label(_ text: String, small: Bool = false) -> NSTextField {
+    let view = NSTextField(wrappingLabelWithString: text)
+    view.font = .systemFont(ofSize: small ? 12 : 13)
+    if small { view.textColor = .secondaryLabelColor }
+    return view
+  }
+  private func vertical(_ views: [NSView], spacing: CGFloat = 10,
+      insets: NSEdgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)) -> NSStackView {
+    let stack = NSStackView(views: views)
     stack.orientation = .vertical
     stack.alignment = .leading
-    stack.spacing = 16
-    stack.edgeInsets = NSEdgeInsets(top: 22, left: 28, bottom: 16, right: 28)
+    stack.spacing = spacing
+    stack.edgeInsets = insets
+    for view in views {
+      view.widthAnchor.constraint(equalTo: stack.widthAnchor,
+        constant: -(insets.left + insets.right)).isActive = true
+    }
+    return stack
+  }
+
+  private func render(preserveScroll: Bool = false) {
+    let oldPoint = scroll.contentView.bounds.origin
+    controls.removeAll()
+    brightnessLabel = nil
+    systemLabel = nil
+    let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let actions = snapshot["actions"] as? [String: Bool] ?? [:]
+    var views: [NSView] = []
+    for section in snapshot["sections"] as? [[String: Any]] ?? [] {
+      let group = section["category"] as? String ?? ""
+      if query.isEmpty && group != category.rawValue { continue }
+      let title = section["title"] as? String ?? ""
+      let description = section["description"] as? String ?? ""
+      let items = (section["items"] as? [[String: Any]] ?? []).filter { item in
+        let id = item["id"] as? String ?? ""
+        if item["kind"] as? String == "action" && actions[id] != true &&
+           !["accounts", "backup", "notes"].contains(id) { return false }
+        let choices = (item["options"] as? [[String: String]] ?? []).compactMap { $0["label"] }.joined(separator: " ")
+        let haystack = [title, description, item["title"] as? String ?? "", item["detail"] as? String ?? "", choices].joined(separator: " ")
+        return query.isEmpty || haystack.lowercased().contains(query)
+      }
+      let system = section["id"] as? String == "system"
+      if items.isEmpty && !(system && (query.isEmpty || description.lowercased().contains(query))) { continue }
+      let header = label(query.isEmpty ? title : "\(Category(rawValue: group)?.title ?? group) · \(title)")
+      header.font = .systemFont(ofSize: 14, weight: .semibold)
+      views.append(header)
+      var rows = items.map(makeRow)
+      if system {
+        let status = label("", small: true)
+        systemLabel = status
+        let open = NSButton(title: "打开 macOS 系统设置…", target: self, action: #selector(openSystemSettings))
+        open.bezelStyle = .rounded
+        let row = NSStackView(views: [status, open])
+        row.orientation = .horizontal
+        row.spacing = 12
+        rows.append(row)
+      }
+      let box = ManjianSettingsSectionView()
+      let content = vertical(rows, spacing: 12,
+        insets: NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16))
+      content.translatesAutoresizingMaskIntoConstraints = false
+      box.addSubview(content)
+      NSLayoutConstraint.activate([
+        content.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+        content.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+        content.topAnchor.constraint(equalTo: box.topAnchor),
+        content.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+      ])
+      views.append(box)
+      if !description.isEmpty { views.append(label(description, small: true)) }
+    }
+    if views.isEmpty { views.append(label("没有匹配的设置。尝试“外观”“亮度”或“同步”。")) }
+    let stack = vertical(views, spacing: 12,
+      insets: NSEdgeInsets(top: 12, left: 24, bottom: 24, right: 24))
     stack.translatesAutoresizingMaskIntoConstraints = false
     let document = ManjianSettingsDocumentView()
     document.translatesAutoresizingMaskIntoConstraints = false
@@ -179,523 +267,182 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       stack.topAnchor.constraint(equalTo: document.topAnchor),
       stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
     ])
-    switch category {
-    case .general:
-      section("外观与启动", [
-        choice("外观", symbol: "circle.lefthalf.filled", key: "appearance",
-               options: [("system", "跟随系统"), ("light", "浅色"), ("dark", "深色")]),
-        choice("启动页面", symbol: "house", key: "startupPage",
-               options: [("home", "主页"), ("library", "全部漫画"), ("lastRead", "上次阅读"), ("search", "搜索"), ("notes", "笔记")]),
-      ])
-      explanation("启动页面在下次打开漫笺时生效。")
-      if (snapshot["actions"] as? [String: Bool])?["fileAssociations"] == true {
-        section("系统集成", [
-          actionRow("漫画文件的默认打开方式", symbol: "doc", detail: "从 Finder 双击漫画即可用漫笺阅读。",
-                    id: "fileAssociations", button: "设置…"),
-        ])
-      }
-      section("书库与作品", [
-        toggle("封面连载状态", symbol: "tag", key: "showPublicationStatusOnCovers"),
-        choice("作品阅读状况", symbol: "book.closed", key: "seriesReadingStatusSource", options: [
-          ("local", "漫笺阅读记录"), ("bangumi", "Bangumi 收藏"),
-        ]),
-        choice("社区标签", symbol: "tag", key: "communityTagVisibility", options: [
-          ("automatic", "自动（有个人标签时隐藏）"), ("alwaysShow", "始终显示"), ("alwaysHide", "始终隐藏"),
-        ]),
-      ])
-    case .reading:
-      section("默认阅读方式", [
-        choice("页面适应", symbol: "arrow.up.left.and.arrow.down.right", key: "reader.fit",
-               options: [("page", "整页"), ("height", "适合高度"), ("width", "适合宽度")]),
-        choice("翻页方式", symbol: "doc.on.doc", key: "reader.layout",
-               options: [("horizontal", "横向翻页"), ("vertical", "纵向翻页"), ("continuous", "连续滚动")]),
-        choice("阅读方向", symbol: "arrow.left.and.right", key: "reader.direction",
-               options: [("document", "跟随原作"), ("rightToLeft", "从右往左"), ("leftToRight", "从左往右")]),
-      ])
-      section("页面显示", [
-        toggle("双页显示", symbol: "book", key: "reader.doublePage"),
-        toggle("封面独立显示", symbol: "book.closed", key: "reader.coverAlone"),
-        toggle("宽页分半", symbol: "rectangle.split.2x1", key: "reader.splitWide"),
-        toggle("交换分半顺序", symbol: "arrow.left.arrow.right", key: "reader.swapSplitHalves"),
-        brightness(),
-      ])
-      explanation("默认值用于未单独设置阅读偏好的作品。")
-    case .accounts:
-      let available = snapshot["actions"] as? [String: Bool] ?? [:]
-      var accounts = [
-        statusCard("网盘账号", symbol: "cloud", detail: "连接网盘，在「网盘来源」浏览漫画。",
-                   id: "accounts", button: "管理网盘账号…"),
-      ]
-      if available["bangumi"] == true {
-        accounts.append(statusCard("Bangumi 账号", symbol: "star", detail: "查看收藏、个人标签和追读进度。",
-                                   id: "bangumi", button: "管理 Bangumi…"))
-      }
-      section("连接服务", accounts, separated: true)
-    case .data:
-      let available = snapshot["actions"] as? [String: Bool] ?? [:]
-      var sync: [NSView] = []
-      if available["nutstoreSync"] == true {
-        sync.append(statusCard("坚果云同步", symbol: "arrow.triangle.2.circlepath", detail: "同步书库、进度、笔记和来源配置。",
-                               id: "nutstoreSync", button: "管理坚果云同步…"))
-      }
-      if available["readingSync"] == true {
-        sync.append(statusCard("iCloud 旧版同步", symbol: "icloud.and.arrow.down", detail: "读取旧版书库和阅读进度。",
-                               id: "readingSync", button: "查看 iCloud 旧记录…"))
-      }
-      if !sync.isEmpty { section("同步与迁移", sync, separated: true) }
-      var files: [NSView] = []
-      if available["baiduUpload"] == true {
-        files.append(actionRow("百度网盘上传", symbol: "icloud.and.arrow.up", detail: "设置上传目录，查看任务。",
-                               id: "baiduUpload", button: "管理上传…"))
-      }
-      if available["localStorage"] == true {
-        files.append(actionRow("空间占用与缓存", symbol: "internaldrive", detail: "查看本机占用，清理缓存。",
-                               id: "localStorage", button: "管理存储…"))
-      }
-      if !files.isEmpty { section("文件与存储", files) }
-      section("备份与恢复", [
-        actionRow("完整资料库", symbol: "archivebox", detail: "备份书库、进度、笔记和设置。",
-                  id: "backup", button: "备份与恢复…"),
-        actionRow("笔记独立备份", symbol: "note.text", detail: "备份笔记及其附件。",
-                  id: "notes", button: "前往笔记…"),
-      ])
-      if available["agentSettings"] == true {
-        section("自动化", [
-          actionRow("Agent 接入", symbol: "terminal", detail: "允许本机客户端查询和整理书库。",
-                    id: "agentSettings", button: "管理 Agent 接入…"),
-        ])
-      }
-    }
     applyValues()
-    window.contentView?.layoutSubtreeIfNeeded()
-    scroll.contentView.scroll(to: .zero)
-    scroll.reflectScrolledClipView(scroll.contentView)
+    if preserveScroll { scroll.contentView.scroll(to: oldPoint); scroll.reflectScrolledClipView(scroll.contentView) }
   }
 
-  private func section(_ title: String, _ rows: [NSView], separated: Bool = false) {
-    let group = NSStackView()
-    group.orientation = .vertical
-    group.alignment = .leading
-    group.spacing = separated ? 12 : 7
-    let heading = NSTextField(labelWithString: title)
-    heading.font = .systemFont(ofSize: separated ? 15 : 13, weight: .semibold)
-    group.addArrangedSubview(heading)
-    for rows in separated ? rows.map({ [$0] }) : [rows] {
-      let box = settingsBox(rows)
-      group.addArrangedSubview(box)
-      box.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
-    }
-    stack.addArrangedSubview(group)
-    group.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
-  }
-
-  private func settingsBox(_ rows: [NSView]) -> NSBox {
-    let box = NSBox()
-    box.boxType = .custom
-    box.borderWidth = 0.5
-    box.borderColor = .separatorColor
-    box.fillColor = .controlBackgroundColor
-    box.cornerRadius = 8
-    let body = NSStackView()
-    body.orientation = .vertical
-    body.alignment = .leading
-    body.spacing = 0
-    body.edgeInsets = NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
-    body.translatesAutoresizingMaskIntoConstraints = false
-    box.addSubview(body)
-    NSLayoutConstraint.activate([
-      body.leadingAnchor.constraint(equalTo: box.leadingAnchor),
-      body.trailingAnchor.constraint(equalTo: box.trailingAnchor),
-      body.topAnchor.constraint(equalTo: box.topAnchor),
-      body.bottomAnchor.constraint(equalTo: box.bottomAnchor),
-    ])
-    for (index, row) in rows.enumerated() {
-      if index > 0 {
-        let divider = NSBox()
-        divider.boxType = .separator
-        body.addArrangedSubview(divider)
-        divider.widthAnchor.constraint(equalTo: body.widthAnchor, constant: -32).isActive = true
-        divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
+  private func makeRow(_ item: [String: Any]) -> NSView {
+    let id = item["id"] as? String ?? ""
+    let title = item["title"] as? String ?? ""
+    let kind = item["kind"] as? String ?? ""
+    let image = NSImageView(image: NSImage(systemSymbolName: item["symbol"] as? String ?? "gearshape",
+      accessibilityDescription: nil) ?? NSImage())
+    image.widthAnchor.constraint(equalToConstant: 20).isActive = true
+    image.heightAnchor.constraint(equalToConstant: 20).isActive = true
+    let name = label(title)
+    name.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    let control: NSControl
+    switch kind {
+    case "choice":
+      let menu = NSPopUpButton(frame: .zero, pullsDown: false)
+      for choice in item["options"] as? [[String: String]] ?? [] {
+        menu.addItem(withTitle: choice["label"] ?? "")
+        menu.lastItem?.representedObject = choice["value"]
       }
-      body.addArrangedSubview(row)
-      row.widthAnchor.constraint(equalTo: body.widthAnchor, constant: -32).isActive = true
+      menu.widthAnchor.constraint(equalToConstant: 220).isActive = true
+      control = menu
+    case "toggle": control = NSSwitch()
+    case "slider":
+      let slider = NSSlider(value: 1, minValue: 0.2, maxValue: 1, target: nil, action: nil)
+      slider.isContinuous = false
+      slider.widthAnchor.constraint(equalToConstant: 160).isActive = true
+      control = slider
+    default:
+      let button = NSButton(title: item["button"] as? String ?? "管理…", target: self, action: #selector(action(_:)))
+      button.bezelStyle = .rounded
+      control = button
     }
-    return box
-  }
-
-  private func icon(_ symbol: String, pointSize: CGFloat = 16, slot: CGFloat = 22) -> NSImageView {
-    let icon = NSImageView()
-    icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-      .withSymbolConfiguration(.init(pointSize: pointSize, weight: .regular))
-    icon.contentTintColor = .secondaryLabelColor
-    icon.imageScaling = .scaleNone
-    icon.widthAnchor.constraint(equalToConstant: slot).isActive = true
-    icon.heightAnchor.constraint(equalToConstant: slot).isActive = true
-    icon.setAccessibilityElement(false)
-    return icon
-  }
-
-  private func row(_ title: String, symbol: String, control: NSView) -> NSView {
-    let label = NSTextField(labelWithString: title)
-    label.font = .systemFont(ofSize: 13)
-    label.setContentHuggingPriority(.defaultLow, for: .horizontal)
-    let row = NSStackView(views: [icon(symbol), label, control])
-    row.orientation = .horizontal
-    row.alignment = .centerY
-    row.spacing = 12
-    row.edgeInsets = NSEdgeInsets(top: 9, left: 0, bottom: 9, right: 0)
-    control.setContentHuggingPriority(.required, for: .horizontal)
+    control.identifier = .init(id)
     control.setAccessibilityLabel(title)
-    return row
-  }
-
-  private func choice(_ title: String, symbol: String, key: String, options: [(String, String)]) -> NSView {
-    let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-    popup.identifier = NSUserInterfaceItemIdentifier(key)
-    popup.font = .systemFont(ofSize: 13)
-    popup.target = self
-    popup.action = #selector(changeChoice(_:))
-    for (value, label) in options {
-      popup.addItem(withTitle: label)
-      popup.lastItem?.representedObject = value
+    control.target = self
+    control.action = kind == "action" ? #selector(action(_:)) : #selector(change(_:))
+    controls[id] = control
+    var rowViews: [NSView] = [image, name, control]
+    if kind == "slider" {
+      let value = label("100%", small: true)
+      value.widthAnchor.constraint(equalToConstant: 40).isActive = true
+      brightnessLabel = value
+      rowViews.append(value)
     }
-    popup.widthAnchor.constraint(equalToConstant: 220).isActive = true
-    controls[key] = popup
-    return row(title, symbol: symbol, control: popup)
-  }
-
-  private func toggle(_ title: String, symbol: String, key: String) -> NSView {
-    let toggle = NSSwitch()
-    toggle.target = self
-    toggle.action = #selector(changeToggle(_:))
-    toggle.identifier = NSUserInterfaceItemIdentifier(key)
-    toggle.controlSize = .small
-    controls[key] = toggle
-    return row(title, symbol: symbol, control: toggle)
-  }
-
-  private func brightness() -> NSView {
-    let slider = NSSlider(value: 1, minValue: 0.2, maxValue: 1, target: self, action: #selector(changeBrightness(_:)))
-    slider.identifier = NSUserInterfaceItemIdentifier("reader.brightness")
-    slider.setAccessibilityLabel("画面亮度")
-    slider.isContinuous = false
-    slider.widthAnchor.constraint(equalToConstant: 170).isActive = true
-    let percent = NSTextField(labelWithString: "100%")
-    percent.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-    percent.textColor = .secondaryLabelColor
-    percent.alignment = .right
-    percent.widthAnchor.constraint(equalToConstant: 42).isActive = true
-    brightnessLabel = percent
-    controls["reader.brightness"] = slider
-    let sliderRow = NSStackView(views: [slider, percent])
-    sliderRow.orientation = .horizontal
-    sliderRow.spacing = 8
-    return row("画面亮度", symbol: "sun.max", control: sliderRow)
-  }
-
-  private func actionRow(_ title: String, symbol: String, detail: String, id: String, button: String) -> NSView {
-    let text = NSStackView()
-    text.orientation = .vertical
-    text.alignment = .leading
-    text.spacing = 2
-    text.setContentHuggingPriority(.defaultLow, for: .horizontal)
-    let titleLabel = NSTextField(labelWithString: title)
-    titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
-    let detailLabel = NSTextField(wrappingLabelWithString: detail)
-    detailLabel.font = .systemFont(ofSize: 12)
-    detailLabel.textColor = .secondaryLabelColor
-    detailLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    text.addArrangedSubview(titleLabel)
-    text.addArrangedSubview(detailLabel)
-    let row = NSStackView(views: [icon(symbol), text, actionButton(button, id: id)])
+    let row = NSStackView(views: rowViews)
     row.orientation = .horizontal
     row.alignment = .centerY
-    row.distribution = .fill
     row.spacing = 12
-    row.edgeInsets = NSEdgeInsets(top: 11, left: 0, bottom: 11, right: 0)
-    return row
-  }
-
-  private func actionButton(_ button: String, id: String, prominent: Bool = false) -> NSButton {
-    let action = NSButton(title: button, target: self, action: #selector(performAction(_:)))
-    action.bezelStyle = .rounded
-    action.controlSize = prominent ? .regular : .small
-    action.identifier = NSUserInterfaceItemIdentifier(id)
-    action.font = .systemFont(ofSize: prominent ? 13 : 12)
-    action.setContentHuggingPriority(.required, for: .horizontal)
-    action.setContentCompressionResistancePriority(.required, for: .horizontal)
-    controls["action.\(id)"] = action
-    return action
-  }
-
-  private func statusCard(_ title: String, symbol: String, detail: String, id: String, button: String) -> NSView {
-    let label = NSTextField(labelWithString: title)
-    label.font = .systemFont(ofSize: 16, weight: .semibold)
-    let titleGroup = NSStackView(views: [icon(symbol, pointSize: 20, slot: 26), label])
-    titleGroup.orientation = .horizontal
-    titleGroup.alignment = .centerY
-    titleGroup.spacing = 12
-    let titleNames = id == "bangumi" ? accountNameStack() : nil
-    if let titleNames {
-      titleNames.isHidden = true
-      titleGroup.addArrangedSubview(titleNames)
-    }
-    let header = alignedRow(
-      leading: titleGroup,
-      trailing: actionButton(button, id: id, prominent: true),
-      minimumHeight: 34
-    )
-
-    let fallback = NSTextField(wrappingLabelWithString: detail)
-    fallback.font = .systemFont(ofSize: 14)
-    fallback.textColor = .secondaryLabelColor
-    let summary = NSStackView()
-    summary.orientation = .vertical
-    summary.alignment = .leading
-    summary.spacing = 0
-    summary.isHidden = true
-    statusRows[id] = (summary, fallback, titleNames, [])
-
-    let card = NSStackView(views: [header, fallback, summary])
-    card.orientation = .vertical
-    card.alignment = .leading
-    card.spacing = 10
-    card.edgeInsets = NSEdgeInsets(top: 14, left: 4, bottom: 14, right: 4)
-    for view in [header, fallback, summary] as [NSView] {
-      view.widthAnchor.constraint(equalTo: card.widthAnchor, constant: -8).isActive = true
-    }
-    return card
-  }
-
-  private func statusView(_ status: ActionStatus, id: String) -> NSView {
-    let identity = NSStackView()
-    identity.orientation = .horizontal
-    identity.alignment = .centerY
-    identity.spacing = 12
-    if let providerId = status.providerId {
-      let mark = NSImageView()
-      mark.image = ManjianCloudProviderMark.image(for: providerId, size: 26)
-      mark.imageScaling = .scaleNone
-      mark.widthAnchor.constraint(equalToConstant: 26).isActive = true
-      mark.heightAnchor.constraint(equalToConstant: 26).isActive = true
-      mark.setAccessibilityElement(false)
-      identity.addArrangedSubview(mark)
-    }
-    if let label = status.label ?? (id == "bangumi" ? "连接状态" : nil) {
-      let labelView = NSTextField(labelWithString: label)
-      labelView.font = .systemFont(ofSize: 15, weight: .medium)
-      labelView.setContentCompressionResistancePriority(.required, for: .horizontal)
-      identity.addArrangedSubview(labelView)
-    }
-    let showsAccountNames = id != "bangumi" && !status.accountNames.isEmpty
-    if showsAccountNames {
-      let names = accountNameStack()
-      showAccountNames(status.accountNames, in: names)
-      identity.addArrangedSubview(names)
-    }
-    let (symbol, tint): (String, NSColor)
-    switch status.tone {
-    case "good": (symbol, tint) = ("checkmark.circle.fill", .systemGreen)
-    case "caution": (symbol, tint) = ("exclamationmark.circle.fill", .systemOrange)
-    case "busy": (symbol, tint) = ("clock", .controlAccentColor)
-    default: (symbol, tint) = ("minus.circle", .secondaryLabelColor)
-    }
-    let indicator = NSImageView()
-    indicator.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-      .withSymbolConfiguration(.init(pointSize: 16, weight: .medium))
-    indicator.contentTintColor = tint
-    indicator.imageScaling = .scaleNone
-    indicator.setAccessibilityElement(false)
-    let state = NSTextField(labelWithString: status.text)
-    state.font = .systemFont(ofSize: 14, weight: .medium)
-    state.textColor = status.tone == "neutral" ? .secondaryLabelColor : .labelColor
-    let badge = NSStackView(views: [indicator, state])
-    badge.orientation = .horizontal
-    badge.alignment = .centerY
-    badge.spacing = 7
-    let hasIdentity = !identity.arrangedSubviews.isEmpty
-    let heading = alignedRow(
-      leading: hasIdentity ? identity : badge,
-      trailing: hasIdentity ? badge : nil,
-      minimumHeight: status.providerId != nil ? 48 : 34,
-      verticalPadding: showsAccountNames ? 8 : 0
-    )
-    if status.details.isEmpty { return heading }
-
-    let summary = NSStackView(views: [heading])
-    summary.orientation = .vertical
-    summary.alignment = .leading
-    summary.spacing = 6
-    heading.widthAnchor.constraint(equalTo: summary.widthAnchor).isActive = true
-    for detail in status.details {
-      let label = NSTextField(wrappingLabelWithString: detail)
-      label.font = .systemFont(ofSize: 14)
-      label.textColor = .secondaryLabelColor
-      summary.addArrangedSubview(label)
-      label.widthAnchor.constraint(equalTo: summary.widthAnchor).isActive = true
-    }
-    return summary
-  }
-
-  private func accountNameStack() -> NSStackView {
-    let names = NSStackView()
-    names.orientation = .vertical
-    names.alignment = .leading
-    names.spacing = 3
-    return names
-  }
-
-  private func showAccountNames(_ values: [String], in names: NSStackView) {
-    for view in names.arrangedSubviews {
-      names.removeArrangedSubview(view)
-      view.removeFromSuperview()
-    }
-    for value in values {
-      let label = NSTextField(wrappingLabelWithString: value)
-      label.font = .systemFont(ofSize: 14)
-      label.textColor = .secondaryLabelColor
-      label.lineBreakMode = .byCharWrapping
-      label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-      names.addArrangedSubview(label)
-      label.widthAnchor.constraint(equalTo: names.widthAnchor).isActive = true
-    }
-    names.isHidden = values.isEmpty
-  }
-
-  private func alignedRow(
-    leading: NSView, trailing: NSView?, minimumHeight: CGFloat, verticalPadding: CGFloat = 0
-  ) -> NSView {
-    let row = NSView()
-    leading.translatesAutoresizingMaskIntoConstraints = false
-    row.addSubview(leading)
-    NSLayoutConstraint.activate([
-      row.heightAnchor.constraint(greaterThanOrEqualToConstant: minimumHeight),
-      leading.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-      leading.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-      leading.topAnchor.constraint(greaterThanOrEqualTo: row.topAnchor, constant: verticalPadding),
-      leading.bottomAnchor.constraint(lessThanOrEqualTo: row.bottomAnchor, constant: -verticalPadding),
-    ])
-    if let trailing {
-      trailing.translatesAutoresizingMaskIntoConstraints = false
-      row.addSubview(trailing)
-      NSLayoutConstraint.activate([
-        trailing.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-        trailing.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-        trailing.topAnchor.constraint(greaterThanOrEqualTo: row.topAnchor),
-        trailing.bottomAnchor.constraint(lessThanOrEqualTo: row.bottomAnchor),
-        leading.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -12),
-      ])
-    } else {
-      leading.trailingAnchor.constraint(lessThanOrEqualTo: row.trailingAnchor).isActive = true
-    }
-    return row
-  }
-
-  private func applyStatuses() {
-    let statuses = snapshot["statuses"] as? [String: [[String: Any]]] ?? [:]
-    for (id, row) in statusRows {
-      let items = (statuses[id] ?? []).compactMap(ActionStatus.init)
-      guard row.shown != items else { continue }
-      if let names = row.titleNames {
-        showAccountNames(items.first?.accountNames ?? [], in: names)
+    var contents: [NSView] = [row]
+    if kind == "action" {
+      let statuses = (snapshot["statuses"] as? [String: [[String: Any]]])?[id] ?? []
+      if statuses.isEmpty {
+        contents.append(label((snapshot["actions"] as? [String: Bool])?[id] == true
+          ? item["detail"] as? String ?? "" : "当前不可用", small: true))
       }
-      for view in row.summary.arrangedSubviews {
-        row.summary.removeArrangedSubview(view)
-        view.removeFromSuperview()
-      }
-      for (index, item) in items.enumerated() {
-        if index > 0 {
-          let divider = NSBox()
-          divider.boxType = .separator
-          row.summary.addArrangedSubview(divider)
-          divider.widthAnchor.constraint(equalTo: row.summary.widthAnchor).isActive = true
-          divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
-        }
-        let view = statusView(item, id: id)
-        row.summary.addArrangedSubview(view)
-        view.widthAnchor.constraint(equalTo: row.summary.widthAnchor).isActive = true
-      }
-      row.summary.isHidden = items.isEmpty
-      row.fallback.isHidden = !items.isEmpty
-      statusRows[id]?.shown = items
+      for status in statuses { contents.append(statusRow(status)) }
     }
+    return vertical(contents, spacing: 8)
   }
 
-  private func showError(_ message: String = "") {
-    errorLabel.stringValue = message
-    errorLabel.isHidden = message.isEmpty
-    errorHeight.constant = message.isEmpty ? 0 : 30
+  private func statusRow(_ status: [String: Any]) -> NSView {
+    var pieces: [NSView] = []
+    if let provider = status["providerId"] as? String,
+       let image = ManjianCloudProviderMark.image(for: provider, size: 24) {
+      let icon = NSImageView(image: image)
+      icon.widthAnchor.constraint(equalToConstant: 24).isActive = true
+      icon.heightAnchor.constraint(equalToConstant: 24).isActive = true
+      pieces.append(icon)
+    }
+    let names = (status["accountNames"] as? [String] ?? []).joined(separator: "、")
+    let identity = [status["label"] as? String ?? "", names].filter { !$0.isEmpty }.joined(separator: " · ")
+    if !identity.isEmpty { pieces.append(label(identity)) }
+    let text = label(status["text"] as? String ?? "", small: true)
+    switch status["tone"] as? String {
+    case "good": text.textColor = .systemGreen
+    case "caution": text.textColor = .systemOrange
+    case "busy": text.textColor = .controlAccentColor
+    default: break
+    }
+    pieces.append(text)
+    let row = NSStackView(views: pieces)
+    row.spacing = 10
+    var lines: [NSView] = [row]
+    lines += (status["details"] as? [String] ?? []).map { label($0, small: true) }
+    return vertical(lines, spacing: 5)
   }
 
-  private func explanation(_ text: String) {
-    let label = NSTextField(wrappingLabelWithString: text)
-    label.font = .systemFont(ofSize: 12)
-    label.textColor = .secondaryLabelColor
-    stack.addArrangedSubview(label)
-    label.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
+  private func value(_ id: String) -> Any? {
+    id.hasPrefix("reader.") ? (snapshot["reader"] as? [String: Any])?[String(id.dropFirst(7))] : snapshot[id]
   }
-
-  private func value(for key: String) -> Any? {
-    if key.hasPrefix("reader.") { return (snapshot["reader"] as? [String: Any])?[String(key.dropFirst(7))] }
-    return snapshot[key]
-  }
-
   private func applyValues() {
-    applyStatuses()
-    for (key, control) in controls {
-      if key.hasPrefix("action.") {
-        let id = String(key.dropFirst(7))
-        control.isEnabled = !saving && ((snapshot["actions"] as? [String: Bool])?[id] ?? false)
-        continue
+    for (id, control) in controls {
+      if let menu = control as? NSPopUpButton {
+        if let item = menu.itemArray.first(where: { $0.representedObject as? String == value(id) as? String }) { menu.select(item) }
+      } else if let toggle = control as? NSSwitch {
+        toggle.state = value(id) as? Bool == true ? .on : .off
+      } else if let slider = control as? NSSlider {
+        slider.doubleValue = (value(id) as? NSNumber)?.doubleValue ?? 1
+        brightnessLabel?.stringValue = "\(Int((slider.doubleValue * 100).rounded()))%"
       }
-      control.isEnabled = !saving
-      if let popup = control as? NSPopUpButton, let selected = value(for: key) as? String,
-         let item = popup.itemArray.first(where: { $0.representedObject as? String == selected }) {
-        popup.select(item)
-      } else if let slider = control as? NSSlider, let number = value(for: key) as? NSNumber {
-        slider.doubleValue = number.doubleValue
-        brightnessLabel?.stringValue = "\(Int((number.doubleValue * 100).rounded()))%"
-      } else if let toggle = control as? NSSwitch, let selected = value(for: key) as? Bool {
-        toggle.state = selected ? .on : .off
-      }
+      control.isEnabled = !saving && (settingIsAction(id)
+        ? (snapshot["actions"] as? [String: Bool])?[id] == true : true)
+    }
+    refreshSystemLabel()
+  }
+  private func settingIsAction(_ id: String) -> Bool {
+    (snapshot["actions"] as? [String: Bool])?.keys.contains(id) == true
+  }
+  private func refreshSystemLabel() {
+    let motion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? "开启" : "关闭"
+    let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? "开启" : "关闭"
+    systemLabel?.stringValue = "系统辅助功能：减少动态效果 \(motion) · 高对比度 \(contrast)"
+  }
+  @objc private func openSystemSettings() {
+    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.systempreferences"),
+          NSWorkspace.shared.open(url) else {
+      errorLabel.stringValue = "无法打开系统设置，请从 Apple 菜单进入。"
+      return
     }
   }
 
-  private func change(_ key: String?, _ value: Any) {
-    guard let key, !saving else { return }
+  @objc private func action(_ sender: NSControl) {
+    guard !saving, let id = sender.identifier?.rawValue else { return }
+    channel.invokeMethod("action", arguments: ["id": id]) { [weak self] response in
+      if let error = response as? FlutterError { self?.errorLabel.stringValue = error.message ?? "操作暂不可用。" }
+    }
+  }
+  @objc private func change(_ sender: NSControl) {
+    guard !saving, let id = sender.identifier?.rawValue else { return }
+    let next: Any
+    if let menu = sender as? NSPopUpButton { next = menu.selectedItem?.representedObject as? String ?? "" }
+    else if let toggle = sender as? NSSwitch { next = toggle.state == .on }
+    else if let slider = sender as? NSSlider { next = slider.doubleValue }
+    else { return }
     saving = true
-    showError()
+    requestGeneration += 1
+    let generation = requestGeneration
     applyValues()
-    channel.invokeMethod("change", arguments: ["key": key, "value": value]) { [weak self] result in
-      guard let self else { return }
+    channel.invokeMethod("change", arguments: ["key": id, "value": next]) { [weak self] result in
+      guard let self, generation == self.requestGeneration else { return }
       self.saving = false
-      if let saved = result as? [String: Any] {
-        self.snapshot = saved
-        self.applyValues()
+      if let values = result as? [String: Any] {
+        self.errorLabel.stringValue = ""
+        self.update(values)
       } else {
-        self.showError((result as? FlutterError)?.message ?? "设置未能保存，请重试。")
-        self.applyValues()
-        self.channel.invokeMethod("getSnapshot", arguments: nil) { [weak self] current in
-          guard let self, let saved = current as? [String: Any] else { return }
-          self.update(saved)
-        }
+        self.errorLabel.stringValue = (result as? FlutterError)?.message ?? "设置未能保存，请重试。"
       }
+      self.applyValues()
     }
-  }
-
-  @objc private func changeChoice(_ control: NSPopUpButton) {
-    change(control.identifier?.rawValue, control.selectedItem?.representedObject ?? "")
-  }
-  @objc private func changeToggle(_ control: NSSwitch) { change(control.identifier?.rawValue, control.state == .on) }
-  @objc private func changeBrightness(_ control: NSSlider) { change(control.identifier?.rawValue, control.doubleValue) }
-  @objc private func performAction(_ control: NSButton) {
-    guard let id = control.identifier?.rawValue,
-          ((snapshot["actions"] as? [String: Bool])?[id] ?? false), !saving else { return }
-    close()
-    channel.invokeMethod("action", arguments: ["id": id])
   }
 }
 
 private final class ManjianSettingsDocumentView: NSView {
   override var isFlipped: Bool { true }
+}
+
+private final class ManjianSettingsSectionView: NSView {
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+  }
+  required init?(coder: NSCoder) { super.init(coder: coder); wantsLayer = true }
+  override var wantsUpdateLayer: Bool { true }
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsDisplay = true
+  }
+  override func updateLayer() {
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+      layer?.borderColor = NSColor.separatorColor.cgColor
+      layer?.borderWidth = 0.5
+      layer?.cornerRadius = 10
+    }
+  }
 }

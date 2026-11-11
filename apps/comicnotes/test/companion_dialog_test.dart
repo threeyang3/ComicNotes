@@ -9,7 +9,7 @@ import 'editorial_fixture.dart';
 
 void main() {
   for (final width in [1000.0, 390.0]) {
-    testWidgets('companion target UI fits ${width.toInt()}px without network on open', (tester) async {
+    testWidgets('companion UI fits ${width.toInt()}px without network on open', (tester) async {
       await tester.binding.setSurfaceSize(Size(width, 844));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final f = await CompanionFixture.create();
@@ -23,7 +23,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('外挂资料与文件位置'), findsOneWidget);
       expect(find.textContaining('有未保存草稿'), findsOneWidget);
-      expect(tester.widget<FilledButton>(find.ancestor(of: find.text('写入所选位置'),
+      expect(tester.widget<FilledButton>(find.ancestor(of: find.text('写入 0 个位置'),
           matching: find.byWidgetPredicate((widget) => widget is FilledButton))).onPressed, isNull);
       expect(f.remote.requestCount, requests);
       expect(f.storage.creates, 0);
@@ -34,7 +34,7 @@ void main() {
     });
   }
 
-  testWidgets('isolated editor without composition does not invent a writable cloud target', (tester) async {
+  testWidgets('isolated editor does not invent a writable cloud target', (tester) async {
     final fixture = EditorialFixture();
     addTearDown(fixture.close);
     final session = EditorialSession(catalog: fixture.catalog, document: fixture.document,
