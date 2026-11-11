@@ -56,7 +56,8 @@ class SeriesCredits extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (author.isNotEmpty)
-                Expanded(
+                Flexible(
+                  fit: FlexFit.loose,
                   child: KeyedSubtree(
                     key: const ValueKey('series-author'),
                     child: authorCredit,

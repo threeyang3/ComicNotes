@@ -4329,6 +4329,8 @@ enum _VolumeSort {
   bool get byNumber => this == numberAscending || this == numberDescending;
 }
 
+enum _VolumeMenuAction { chapters }
+
 int _compareSeriesVolumes(_VolumeSort sort, LibraryEntry a, LibraryEntry b) {
   final aTitle = a.document.title ?? a.publication.title;
   final bTitle = b.document.title ?? b.publication.title;
@@ -4827,90 +4829,97 @@ class _SeriesDetailScreen extends StatelessWidget {
                     ],
                   ),
                 );
-                return Align(
-                  alignment: Alignment.topCenter,
-                  child: SizedBox(
-                    width: width,
-                    child: CustomScrollView(
-                      slivers: [
-                        SliverPadding(
-                          padding: EdgeInsets.fromLTRB(
-                            compact ? 16 : 24,
-                            MediaQuery.paddingOf(context).top,
-                            compact ? 16 : 24,
-                            32,
-                          ),
-                          sliver: compact
-                              ? SliverMainAxisGroup(
-                                  slivers: [
-                                    header,
-                                    SliverPadding(
-                                      padding: const EdgeInsets.only(top: 16),
-                                      sliver: rail,
-                                    ),
-                                    if (description.isNotEmpty &&
-                                        preferences.seriesDescriptionPosition ==
-                                            SeriesInfoPosition.aboveVolumes)
-                                      synopsis,
-                                    if (preferences
-                                            .seriesResourceOverviewPosition ==
-                                        SeriesInfoPosition.aboveVolumes)
-                                      resources,
-                                    volumes,
-                                    if (description.isNotEmpty &&
-                                        preferences.seriesDescriptionPosition ==
-                                            SeriesInfoPosition.belowVolumes)
-                                      synopsis,
-                                    if (preferences
-                                            .seriesResourceOverviewPosition ==
-                                        SeriesInfoPosition.belowVolumes)
-                                      resources,
-                                  ],
-                                )
-                              : SliverCrossAxisGroup(
-                                  slivers: [
-                                    SliverConstrainedCrossAxis(
-                                      maxExtent: railWidth + 16,
-                                      sliver: rail,
-                                    ),
-                                    SliverCrossAxisExpanded(
-                                      flex: 1,
-                                      sliver: SliverPadding(
-                                        padding: const EdgeInsets.only(
-                                          left: 20,
-                                        ),
-                                        sliver: SliverMainAxisGroup(
-                                          slivers: [
-                                            header,
-                                            if (description.isNotEmpty &&
-                                                preferences
-                                                        .seriesDescriptionPosition ==
-                                                    SeriesInfoPosition
-                                                        .aboveVolumes)
-                                              synopsis,
-                                            if (preferences
-                                                    .seriesResourceOverviewPosition ==
-                                                SeriesInfoPosition.aboveVolumes)
-                                              resources,
-                                            volumes,
-                                            if (description.isNotEmpty &&
-                                                preferences
-                                                        .seriesDescriptionPosition ==
-                                                    SeriesInfoPosition
-                                                        .belowVolumes)
-                                              synopsis,
-                                            if (preferences
-                                                    .seriesResourceOverviewPosition ==
-                                                SeriesInfoPosition.belowVolumes)
-                                              resources,
-                                          ],
+                return _SeriesDetailScrollView(
+                  builder: (scrollController) => Align(
+                    alignment: Alignment.topCenter,
+                    child: SizedBox(
+                      width: width,
+                      child: CustomScrollView(
+                        controller: scrollController,
+                        slivers: [
+                          SliverPadding(
+                            padding: EdgeInsets.fromLTRB(
+                              compact ? 16 : 24,
+                              MediaQuery.paddingOf(context).top,
+                              compact ? 16 : 24,
+                              32,
+                            ),
+                            sliver: compact
+                                ? SliverMainAxisGroup(
+                                    slivers: [
+                                      header,
+                                      SliverPadding(
+                                        padding: const EdgeInsets.only(top: 16),
+                                        sliver: rail,
+                                      ),
+                                      if (description.isNotEmpty &&
+                                          preferences
+                                                  .seriesDescriptionPosition ==
+                                              SeriesInfoPosition.aboveVolumes)
+                                        synopsis,
+                                      if (preferences
+                                              .seriesResourceOverviewPosition ==
+                                          SeriesInfoPosition.aboveVolumes)
+                                        resources,
+                                      volumes,
+                                      if (description.isNotEmpty &&
+                                          preferences
+                                                  .seriesDescriptionPosition ==
+                                              SeriesInfoPosition.belowVolumes)
+                                        synopsis,
+                                      if (preferences
+                                              .seriesResourceOverviewPosition ==
+                                          SeriesInfoPosition.belowVolumes)
+                                        resources,
+                                    ],
+                                  )
+                                : SliverCrossAxisGroup(
+                                    slivers: [
+                                      SliverConstrainedCrossAxis(
+                                        maxExtent: railWidth + 16,
+                                        sliver: rail,
+                                      ),
+                                      SliverCrossAxisExpanded(
+                                        flex: 1,
+                                        sliver: SliverPadding(
+                                          padding: const EdgeInsets.only(
+                                            left: 20,
+                                          ),
+                                          sliver: SliverMainAxisGroup(
+                                            slivers: [
+                                              header,
+                                              if (description.isNotEmpty &&
+                                                  preferences
+                                                          .seriesDescriptionPosition ==
+                                                      SeriesInfoPosition
+                                                          .aboveVolumes)
+                                                synopsis,
+                                              if (preferences
+                                                      .seriesResourceOverviewPosition ==
+                                                  SeriesInfoPosition
+                                                      .aboveVolumes)
+                                                resources,
+                                              volumes,
+                                              if (description.isNotEmpty &&
+                                                  preferences
+                                                          .seriesDescriptionPosition ==
+                                                      SeriesInfoPosition
+                                                          .belowVolumes)
+                                                synopsis,
+                                              if (preferences
+                                                      .seriesResourceOverviewPosition ==
+                                                  SeriesInfoPosition
+                                                      .belowVolumes)
+                                                resources,
+                                            ],
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  ],
-                                ),
-                        ),
-                      ],
+                                    ],
+                                  ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 );
@@ -5027,7 +5036,11 @@ class _SeriesDetailScreen extends StatelessWidget {
         onVolumeGroupChanged(groups[index].entries.first.document.id);
     final showChapters = onShowChapters;
     final selectionButton = selection.buildToggle(context);
-    Widget heading({required bool compact}) => Row(
+    final editionOptions = seriesEditionOptions(
+      summary.documents,
+      selected: editionFilter,
+    );
+    final heading = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         const Text(
@@ -5038,45 +5051,14 @@ class _SeriesDetailScreen extends StatelessWidget {
           const SizedBox(width: 4),
           selectionButton,
         ],
-        if (showChapters != null) ...[
-          const SizedBox(width: 8),
-          Tooltip(
-            message: '聚合目录',
-            child: TextButton(
-              key: const ValueKey('series-chapters-button'),
-              onPressed: () => showChapters(null),
-              style: TextButton.styleFrom(
-                foregroundColor: palette.accent,
-                textStyle: Theme.of(
-                  context,
-                ).textTheme.labelLarge?.copyWith(fontSize: 13),
-                minimumSize: const Size(0, 32),
-                padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 8),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(CupertinoIcons.list_bullet, size: 15),
-                  if (!compact) ...[
-                    const SizedBox(width: 5),
-                    const Text('聚合目录'),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        ],
       ],
     );
-    final minInlineWidth =
-        (groups.length > 1 ? 385.0 : 235.0) +
-        (showChapters == null ? 0 : 100) +
-        (selectionButton == null ? 0 : 34);
-    final controls = Wrap(
+
+    Widget controls({required bool compact}) => Wrap(
       alignment: WrapAlignment.end,
       crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 8,
+      spacing: 6,
+      runSpacing: 4,
       children: [
         CNPopupMenuButton<Object>(
           key: const ValueKey('series-display-settings'),
@@ -5116,89 +5098,116 @@ class _SeriesDetailScreen extends StatelessWidget {
               ),
           ],
         ),
+        SeriesEditionFilterMenu(
+          options: editionOptions,
+          selected: editionFilter,
+          onChanged: onEditionFilterChanged,
+        ),
         if (groups.length > 1) ...[
-          CNPopupMenuButton<int>(
-            tooltip: '选择卷册范围',
-            initialValue: activeGroup,
-            onSelected: selectGroup,
-            itemBuilder: (_) => [
-              for (final (index, group) in groups.indexed)
-                CNCheckedMenuItem(
-                  value: index,
-                  checked: index == activeGroup,
-                  child: Text(group.label),
-                ),
-            ],
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    groups[activeGroup].label,
-                    style: TextStyle(fontSize: 13, color: palette.accent),
+          if (compact)
+            CNPopupMenuButton<int>(
+              key: const ValueKey('series-group-menu'),
+              tooltip: '选择卷册范围',
+              initialValue: activeGroup,
+              onSelected: selectGroup,
+              icon: const Icon(CupertinoIcons.square_stack_3d_up, size: 16),
+              itemBuilder: (_) => [
+                for (final (index, group) in groups.indexed)
+                  CNCheckedMenuItem(
+                    value: index,
+                    checked: index == activeGroup,
+                    child: Text(group.label),
                   ),
-                  Icon(Icons.arrow_drop_down, size: 16, color: palette.accent),
-                ],
+              ],
+            )
+          else
+            CNPopupMenuButton<int>(
+              key: const ValueKey('series-group-menu'),
+              tooltip: '选择卷册范围',
+              initialValue: activeGroup,
+              onSelected: selectGroup,
+              itemBuilder: (_) => [
+                for (final (index, group) in groups.indexed)
+                  CNCheckedMenuItem(
+                    value: index,
+                    checked: index == activeGroup,
+                    child: Text(group.label),
+                  ),
+              ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      groups[activeGroup].label,
+                      style: TextStyle(fontSize: 13, color: palette.accent),
+                    ),
+                    Icon(
+                      Icons.arrow_drop_down,
+                      size: 16,
+                      color: palette.accent,
+                    ),
+                  ],
+                ),
               ),
             ),
+          IconButton(
+            tooltip: '上一组卷册',
+            constraints: const BoxConstraints.tightFor(width: 30, height: 34),
+            onPressed: activeGroup > 0
+                ? () => selectGroup(activeGroup - 1)
+                : null,
+            icon: const Icon(CupertinoIcons.chevron_left, size: 14),
           ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '${activeGroup + 1} / ${groups.length}',
-                style: TextStyle(fontSize: 12, color: palette.textSecondary),
-              ),
-              IconButton(
-                tooltip: '上一组卷册',
-                constraints: const BoxConstraints.tightFor(
-                  width: 30,
-                  height: 34,
-                ),
-                onPressed: activeGroup > 0
-                    ? () => selectGroup(activeGroup - 1)
-                    : null,
-                icon: const Icon(CupertinoIcons.chevron_left, size: 14),
-              ),
-              IconButton(
-                tooltip: '下一组卷册',
-                constraints: const BoxConstraints.tightFor(
-                  width: 30,
-                  height: 34,
-                ),
-                onPressed: activeGroup < groups.length - 1
-                    ? () => selectGroup(activeGroup + 1)
-                    : null,
-                icon: const Icon(CupertinoIcons.chevron_right, size: 14),
-              ),
-            ],
-          ),
-        ],
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
+          if (!compact)
             Text(
-              sort.label,
+              '${activeGroup + 1} / ${groups.length}',
               style: TextStyle(fontSize: 12, color: palette.textSecondary),
             ),
-            const SizedBox(width: 6),
-            CNGlass(
-              background: false,
-              child: CNPopupMenuButton<_VolumeSort>(
-                tooltip: '卷册排序',
-                icon: const Icon(CupertinoIcons.arrow_up_arrow_down, size: 16),
-                onSelected: onSort,
-                itemBuilder: (_) => [
-                  for (final value in _VolumeSort.values)
-                    CNCheckedMenuItem(
-                      value: value,
-                      checked: value == sort,
-                      child: Text(value.label),
-                    ),
-                ],
+          IconButton(
+            tooltip: '下一组卷册',
+            constraints: const BoxConstraints.tightFor(width: 30, height: 34),
+            onPressed: activeGroup < groups.length - 1
+                ? () => selectGroup(activeGroup + 1)
+                : null,
+            icon: const Icon(CupertinoIcons.chevron_right, size: 14),
+          ),
+        ],
+        CNPopupMenuButton<Object>(
+          key: const ValueKey('series-volume-actions'),
+          tooltip: '卷册操作',
+          icon: const Icon(CupertinoIcons.ellipsis, size: 17),
+          onSelected: (value) {
+            if (value is _VolumeSort) {
+              onSort(value);
+            } else if (value == _VolumeMenuAction.chapters) {
+              showChapters?.call(null);
+            }
+          },
+          itemBuilder: (_) => [
+            for (final value in _VolumeSort.values)
+              CNCheckedMenuItem(
+                value: value,
+                checked: value == sort,
+                child: Text(value.label),
               ),
-            ),
+            if (showChapters != null) ...[
+              const PopupMenuDivider(),
+              PopupMenuItem<Object>(
+                key: const ValueKey('series-chapters-menu-item'),
+                value: _VolumeMenuAction.chapters,
+                child: const Row(
+                  children: [
+                    SizedBox(
+                      width: 24,
+                      child: Icon(CupertinoIcons.list_bullet, size: 16),
+                    ),
+                    Text('聚合目录'),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ],
@@ -5218,39 +5227,34 @@ class _SeriesDetailScreen extends StatelessWidget {
             ),
           LayoutBuilder(
             builder: (context, constraints) {
-              final stacked = constraints.maxWidth < minInlineWidth;
-              final compactHeading = constraints.maxWidth < 620;
-              final rowHeading = heading(compact: compactHeading);
-              return stacked
+              final compact = constraints.maxWidth < 620;
+              final inline =
+                  constraints.maxWidth >= (groups.length > 1 ? 540 : 430);
+              final controlRow = controls(compact: compact);
+              return !inline
                   ? Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        rowHeading,
+                        heading,
                         Align(
                           alignment: Alignment.centerRight,
-                          child: controls,
+                          child: controlRow,
                         ),
                       ],
                     )
                   : Row(
                       children: [
-                        rowHeading,
+                        heading,
                         const SizedBox(width: 8),
-                        Expanded(child: controls),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: controlRow,
+                          ),
+                        ),
                       ],
                     );
             },
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: 6, bottom: 6),
-            child: SeriesEditionFilterBar(
-              options: seriesEditionOptions(
-                summary.documents,
-                selected: editionFilter,
-              ),
-              selected: editionFilter,
-              onChanged: onEditionFilterChanged,
-            ),
           ),
           if (selection.active) selection.buildActions(context),
         ],
@@ -5322,6 +5326,40 @@ class _SeriesDetailScreen extends StatelessWidget {
             ),
     );
   }
+}
+
+class _SeriesDetailScrollView extends StatefulWidget {
+  const _SeriesDetailScrollView({required this.builder});
+
+  final Widget Function(ScrollController controller) builder;
+
+  @override
+  State<_SeriesDetailScrollView> createState() =>
+      _SeriesDetailScrollViewState();
+}
+
+class _SeriesDetailScrollViewState extends State<_SeriesDetailScrollView> {
+  final _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RawScrollbar(
+    key: const ValueKey('series-detail-scrollbar'),
+    controller: _controller,
+    thumbVisibility: true,
+    interactive: true,
+    scrollbarOrientation: ScrollbarOrientation.right,
+    crossAxisMargin: 0,
+    mainAxisMargin: 4,
+    thickness: 6,
+    radius: const Radius.circular(3),
+    child: widget.builder(_controller),
+  );
 }
 
 class _SeriesVolumeSelection extends StatefulWidget {

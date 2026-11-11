@@ -481,7 +481,7 @@ void main() {
             scrollable: find.byType(Scrollable).first,
           );
           await tester.pumpAndSettle();
-          expect(find.byTooltip('卷册操作'), findsNothing);
+          expect(find.byTooltip('卷册操作').hitTestable(), findsOneWidget);
           expect(
             find
                 .descendant(
@@ -671,7 +671,7 @@ void main() {
         );
       }
       expect(order(), ['a', 'b', 'd', 'c', 'e']);
-      await tester.tap(find.byTooltip('卷册排序'));
+      await tester.tap(find.byTooltip('卷册操作'));
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
@@ -683,14 +683,14 @@ void main() {
         ('文件名', ['c', 'd', 'a', 'b', 'e']),
         ('卷号升序', ['a', 'b', 'd', 'c', 'e']),
       ]) {
-        await tester.tap(find.byTooltip('卷册排序'));
+        await tester.tap(find.byTooltip('卷册操作'));
         await tester.pumpAndSettle();
         await tester.tap(find.text(choice.$1).last);
         await tester.pumpAndSettle();
         expect(order(), choice.$2, reason: choice.$1);
         expect(identity(), before);
       }
-      await tester.tap(find.byTooltip('卷册排序'));
+      await tester.tap(find.byTooltip('卷册操作'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('卷号降序').last);
       await tester.pumpAndSettle();
@@ -699,7 +699,8 @@ void main() {
       await tester.tap(find.text(series.title));
       await tester.pumpAndSettle();
       expect(order(), ['c', 'd', 'b', 'a', 'e']);
-      expect(find.text('卷号降序'), findsOneWidget);
+      expect(find.text('卷号降序'), findsNothing);
+      expect(find.byTooltip('卷册操作'), findsOneWidget);
       expect(identity(), before);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
@@ -750,7 +751,7 @@ void main() {
     for (final control in [
       selector,
       find.text('1 / 3'),
-      find.byTooltip('卷册排序'),
+      find.byTooltip('卷册操作'),
     ]) {
       expect(tester.getCenter(control).dy, closeTo(toolbarY, 1));
     }
@@ -778,7 +779,7 @@ void main() {
     await tester.tap(find.byTooltip('上一组卷册'));
     await tester.pumpAndSettle();
     expect(find.text('第101–200话'), findsOneWidget);
-    await tester.tap(find.byTooltip('卷册排序'));
+    await tester.tap(find.byTooltip('卷册操作'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('卷号降序'));
     await tester.pumpAndSettle();
@@ -790,7 +791,9 @@ void main() {
     tester.view.physicalSize = const Size(360, 1000);
     await tester.pumpAndSettle();
     expect(selector.hitTestable(), findsOneWidget);
-    expect(find.byTooltip('卷册排序').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('卷册操作').hitTestable(), findsOneWidget);
+    expect(find.text('1 / 3'), findsNothing);
+    expect(find.text('卷号升序'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

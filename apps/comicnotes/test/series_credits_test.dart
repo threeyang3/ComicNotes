@@ -29,6 +29,9 @@ void main() {
         tester.getTopLeft(publisherText).dy,
         lessThanOrEqualTo(tester.getTopLeft(authorText).dy + 4),
       );
+      final authorRect = tester.getRect(authorText);
+      final publisherRect = tester.getRect(publisherText);
+      expect(publisherRect.left - authorRect.right, inInclusiveRange(2, 40));
       final widget = tester.widget<Text>(publisherText);
       expect(widget.maxLines, 1);
       expect(widget.overflow, TextOverflow.ellipsis);
