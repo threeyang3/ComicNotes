@@ -758,49 +758,67 @@ void main() {
     await tester.pumpAndSettle();
 
     final selector = find.byTooltip('选择卷册范围');
-    expect(find.text('第001–100话'), findsOneWidget);
+    Finder row(String id) => find.byKey(ValueKey(DocumentId(id)));
+    expect(row('${series.id.value}-file-1'), findsOneWidget);
     expect(find.text('第001–010话'), findsOneWidget);
     final toolbarY = tester.getCenter(find.text('卷册列表')).dy;
     for (final control in [
       find.byKey(const ValueKey('series-display-settings')),
       find.byKey(const ValueKey('series-edition-filter-menu')),
       selector,
-      find.text('1 / 3'),
       find.byTooltip('卷册操作'),
     ]) {
       expect(tester.getCenter(control).dy, closeTo(toolbarY, 1));
     }
+    final toolbarRect = tester.getRect(
+      find.byKey(const ValueKey('series-volume-toolbar')),
+    );
+    expect(
+      tester.getRect(find.byTooltip('卷册操作')).right,
+      closeTo(toolbarRect.right, 1),
+    );
+    for (final menu in [
+      find.byKey(const ValueKey('series-display-settings')),
+      find.byKey(const ValueKey('series-edition-filter-menu')),
+      selector,
+      find.byTooltip('卷册操作'),
+    ]) {
+      expect(tester.getSize(menu), const Size(32, 32));
+    }
+    expect(find.byIcon(CupertinoIcons.doc_on_doc), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.list_bullet_indent), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.arrow_up_arrow_down), findsOneWidget);
+    expect(find.text('1 / 3'), findsNothing);
     await tester.tap(selector);
     await tester.pumpAndSettle();
     await tester.tap(find.text('第201–230话'));
     await tester.pumpAndSettle();
-    expect(find.text('第001–010话'), findsNothing);
-    expect(find.text('第221–230话'), findsOneWidget);
-    expect(find.text('3 / 3'), findsOneWidget);
+    expect(row('${series.id.value}-file-1'), findsNothing);
+    expect(row('${series.id.value}-file-22'), findsOneWidget);
+    expect(find.text('3 / 3'), findsNothing);
 
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.tap(find.text(other.title));
     await tester.pumpAndSettle();
-    expect(find.text('第001–100话'), findsOneWidget);
-    expect(find.text('1 / 3'), findsOneWidget);
+    expect(row('${other.id.value}-file-1'), findsOneWidget);
+    expect(find.text('1 / 3'), findsNothing);
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.tap(find.text(series.title));
     await tester.pumpAndSettle();
-    expect(find.text('第201–230话'), findsOneWidget);
-    expect(find.text('第221–230话'), findsOneWidget);
+    expect(row('${series.id.value}-file-21'), findsOneWidget);
+    expect(row('${series.id.value}-file-22'), findsOneWidget);
 
     await tester.tap(find.byTooltip('上一组卷册'));
     await tester.pumpAndSettle();
-    expect(find.text('第101–200话'), findsOneWidget);
+    expect(row('${series.id.value}-file-11'), findsOneWidget);
     await tester.tap(find.byTooltip('卷册操作'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('卷号降序'));
     await tester.pumpAndSettle();
-    expect(find.text('1 / 3'), findsOneWidget);
-    expect(find.text('第131–230话'), findsOneWidget);
-    expect(find.text('第221–230话'), findsOneWidget);
+    expect(find.text('1 / 3'), findsNothing);
+    expect(row('${series.id.value}-file-22'), findsOneWidget);
     expect(catalog.entries, hasLength(46));
 
     tester.view.physicalSize = const Size(360, 1000);
@@ -823,6 +841,13 @@ void main() {
     }
     expect(find.text('1 / 3'), findsNothing);
     expect(find.text('卷号升序'), findsNothing);
+    final compactToolbar = tester.getRect(
+      find.byKey(const ValueKey('series-volume-toolbar')),
+    );
+    expect(
+      tester.getRect(find.byTooltip('卷册操作')).right,
+      closeTo(compactToolbar.right, 1),
+    );
     expect(tester.takeException(), isNull);
   });
 

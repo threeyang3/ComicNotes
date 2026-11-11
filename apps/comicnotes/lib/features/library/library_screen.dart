@@ -980,6 +980,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           body: Row(
             children: [
               ResizableSidebar(
+                collapsed: _appPreferences.value.sidebarCollapsed,
                 preferencesFile: widget.documentsDirectory == null
                     ? null
                     : File(
@@ -988,8 +989,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           'sidebar-width.txt',
                         ),
                       ),
-                builder: (width) => _LibraryRail(
+                builder: (width, collapsed) => _LibraryRail(
                   width: width,
+                  collapsed: collapsed,
+                  onToggleCollapsed: _toggleSidebar,
                   selected: _filter,
                   onSelected: _selectSection,
                   onSources: widget.sources == null
@@ -1534,6 +1537,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _appPreferences.setLibraryCoverWidth(value);
     } catch (_) {
       _showMessage('封面尺寸未能保存，请检查本机存储权限后重试。');
+    }
+  }
+
+  void _toggleSidebar() {
+    try {
+      _appPreferences.setSidebarCollapsed(
+        !_appPreferences.value.sidebarCollapsed,
+      );
+    } catch (_) {
+      _showMessage('侧栏状态未能保存，请检查本机存储权限后重试。');
     }
   }
 
@@ -3292,6 +3305,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
 class _LibraryRail extends StatelessWidget {
   const _LibraryRail({
     required this.width,
+    required this.collapsed,
+    required this.onToggleCollapsed,
     this.onSources,
     required this.selected,
     required this.onSelected,
@@ -3305,6 +3320,8 @@ class _LibraryRail extends StatelessWidget {
   });
 
   final double width;
+  final bool collapsed;
+  final VoidCallback onToggleCollapsed;
   final VoidCallback? onSources;
   final String selected;
   final ValueChanged<String> onSelected;
@@ -3317,100 +3334,229 @@ class _LibraryRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    CNSidebarItem item(
+      String label,
+      IconData icon,
+      bool selected,
+      VoidCallback onTap, {
+      bool compact = false,
+    }) => CNSidebarItem(
+      label: label,
+      icon: icon,
+      selected: selected,
+      onTap: onTap,
+      compact: compact,
+    );
+    final libraryItems = [
+      item(
+        '全部',
+        CupertinoIcons.book,
+        selected == '全部',
+        () => onSelected('全部'),
+        compact: collapsed,
+      ),
+      item(
+        '欲读清单',
+        CupertinoIcons.bookmark,
+        selected == '欲读清单',
+        () => onSelected('欲读清单'),
+        compact: collapsed,
+      ),
+      item(
+        '已下载',
+        CupertinoIcons.cloud_download,
+        selected == '已下载',
+        () => onSelected('已下载'),
+        compact: collapsed,
+      ),
+      item(
+        '本地导入',
+        CupertinoIcons.folder,
+        selected == '本地导入',
+        () => onSelected('本地导入'),
+        compact: collapsed,
+      ),
+      item(
+        '题材标签',
+        CupertinoIcons.tag,
+        selected == '题材标签' || selected.startsWith('tag:'),
+        () => onSelected('题材标签'),
+        compact: collapsed,
+      ),
+    ];
+    final workspaceItems = [
+      item(
+        '阅读统计',
+        CupertinoIcons.chart_bar,
+        selected == '阅读统计',
+        () => onSelected('阅读统计'),
+        compact: collapsed,
+      ),
+      item(
+        '笔记',
+        CupertinoIcons.square_grid_2x2,
+        selected == '笔记',
+        () => onSelected('笔记'),
+        compact: collapsed,
+      ),
+      if (onSources != null)
+        item(
+          '网盘来源',
+          CupertinoIcons.cloud,
+          selected == '网盘来源',
+          onSources!,
+          compact: collapsed,
+        ),
+    ];
+    final home = item(
+      '主页',
+      CupertinoIcons.house,
+      selected == '主页' || selected == '搜索',
+      () => onSelected('主页'),
+      compact: collapsed,
+    );
+    final settings = item(
+      '设置',
+      CupertinoIcons.gear,
+      selected == '设置',
+      () => onSelected('设置'),
+      compact: collapsed,
+    );
+    final collapseButton = IconButton(
+      key: ValueKey(collapsed ? 'sidebar-expand' : 'sidebar-collapse'),
+      tooltip: collapsed ? '展开侧栏' : '收起侧栏',
+      onPressed: onToggleCollapsed,
+      padding: EdgeInsets.zero,
+      visualDensity: VisualDensity.compact,
+      constraints: const BoxConstraints.tightFor(width: 32, height: 30),
+      style: IconButton.styleFrom(
+        foregroundColor: palette.textSecondary,
+        hoverColor: palette.hover,
+      ),
+      icon: Icon(
+        collapsed ? CupertinoIcons.sidebar_right : CupertinoIcons.sidebar_left,
+        size: 16,
+      ),
+    );
+    Widget divider() =>
+        Divider(height: 13, indent: 7, endIndent: 7, color: palette.separator);
     return CNSidebar(
       width: width,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (CNCompactWindowToolbar.available) const SizedBox(height: 16),
-          Expanded(
-            child: ScrollConfiguration(
-              behavior: ScrollConfiguration.of(
-                context,
-              ).copyWith(scrollbars: false),
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    CNSidebarItem(
-                      label: '主页',
-                      icon: CupertinoIcons.house,
-                      selected: selected == '主页' || selected == '搜索',
-                      onTap: () => onSelected('主页'),
+      child: collapsed
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (CNCompactWindowToolbar.available)
+                  const SizedBox(height: 14),
+                Center(child: collapseButton),
+                const SizedBox(height: 4),
+                Expanded(
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(
+                      context,
+                    ).copyWith(scrollbars: false),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          home,
+                          divider(),
+                          ...libraryItems,
+                          divider(),
+                          ...workspaceItems,
+                          divider(),
+                          _collapsedShelfMenu(context),
+                        ],
+                      ),
                     ),
-                    CNSidebarSection(
-                      title: '书库',
-                      children: [
-                        for (final label in [
-                          '全部',
-                          '欲读清单',
-                          '已下载',
-                          '本地导入',
-                          '题材标签',
-                        ])
-                          CNSidebarItem(
-                            label: label,
-                            icon: switch (label) {
-                              '全部' => CupertinoIcons.book,
-                              '欲读清单' => CupertinoIcons.bookmark,
-                              '已下载' => CupertinoIcons.cloud_download,
-                              '本地导入' => CupertinoIcons.folder,
-                              _ => CupertinoIcons.tag,
-                            },
-                            selected:
-                                selected == label ||
-                                (label == '题材标签' &&
-                                    selected.startsWith('tag:')),
-                            onTap: () => onSelected(label),
-                          ),
-                      ],
-                    ),
-                    CNSidebarSection(
-                      title: '工作区',
-                      children: [
-                        CNSidebarItem(
-                          label: '阅读统计',
-                          icon: CupertinoIcons.chart_bar,
-                          selected: selected == '阅读统计',
-                          onTap: () => onSelected('阅读统计'),
-                        ),
-                        CNSidebarItem(
-                          label: '笔记',
-                          icon: CupertinoIcons.square_grid_2x2,
-                          selected: selected == '笔记',
-                          onTap: () => onSelected('笔记'),
-                        ),
-                        if (onSources != null)
-                          CNSidebarItem(
-                            label: '网盘来源',
-                            icon: CupertinoIcons.cloud,
-                            selected: selected == '网盘来源',
-                            onTap: onSources!,
-                          ),
-                      ],
-                    ),
-                    CNSidebarSection(
-                      title: '我的书架',
-                      children: [
-                        for (final shelf in shelves) _shelfItem(context, shelf),
-                        CNSidebarItem(
-                          label: '新建书架',
-                          icon: CupertinoIcons.plus,
-                          selected: false,
-                          onTap: onCreateShelf,
-                        ),
-                      ],
-                    ),
-                  ],
+                  ),
                 ),
-              ),
+                settings,
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (CNCompactWindowToolbar.available)
+                  const SizedBox(height: 16),
+                Align(alignment: Alignment.centerRight, child: collapseButton),
+                Expanded(
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(
+                      context,
+                    ).copyWith(scrollbars: false),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          home,
+                          CNSidebarSection(title: '书库', children: libraryItems),
+                          CNSidebarSection(
+                            title: '工作区',
+                            children: workspaceItems,
+                          ),
+                          CNSidebarSection(
+                            title: '我的书架',
+                            children: [
+                              for (final shelf in shelves)
+                                _shelfItem(context, shelf),
+                              item(
+                                '新建书架',
+                                CupertinoIcons.plus,
+                                false,
+                                onCreateShelf,
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                settings,
+              ],
             ),
-          ),
-          CNSidebarItem(
-            label: '设置',
-            icon: CupertinoIcons.gear,
-            selected: selected == '设置',
-            onTap: () => onSelected('设置'),
+    );
+  }
+
+  Widget _collapsedShelfMenu(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final active = selected.startsWith('shelf:');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 3),
+      child: CNPopupMenuButton<String>(
+        key: const ValueKey('collapsed-shelf-menu'),
+        tooltip: '书架',
+        initialValue: active ? selected : null,
+        padding: EdgeInsets.zero,
+        style: IconButton.styleFrom(
+          fixedSize: const Size.square(36),
+          minimumSize: const Size.square(36),
+          backgroundColor: active ? palette.selected : Colors.transparent,
+          foregroundColor: active ? palette.textPrimary : palette.textSecondary,
+          hoverColor: palette.hover,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        icon: const Icon(CupertinoIcons.collections, size: 17),
+        onSelected: (value) {
+          if (value == '__create_shelf__') {
+            onCreateShelf();
+          } else {
+            onSelected(value);
+          }
+        },
+        itemBuilder: (_) => [
+          for (final shelf in shelves)
+            CNCheckedMenuItem(
+              value: 'shelf:${shelf.id.value}',
+              checked: selected == 'shelf:${shelf.id.value}',
+              child: Text(shelf.title),
+            ),
+          if (shelves.isNotEmpty) const PopupMenuDivider(),
+          const PopupMenuItem<String>(
+            value: '__create_shelf__',
+            child: Text('新建书架…'),
           ),
         ],
       ),
@@ -5067,60 +5213,14 @@ class _SeriesDetailScreen extends StatelessWidget {
     Widget controls({required bool compact}) {
       final gap = compact ? 1.0 : 4.0;
       Widget controlGap() => SizedBox(width: gap);
-      Widget groupMenu() {
-        final items = [
-          for (final (index, group) in groups.indexed)
-            CNCheckedMenuItem(
-              value: index,
-              checked: index == activeGroup,
-              child: Text(group.label),
-            ),
-        ];
-        if (compact) {
-          return CNPopupMenuButton<int>(
-            key: const ValueKey('series-group-menu'),
-            tooltip: '选择卷册范围',
-            initialValue: activeGroup,
-            constraints: const BoxConstraints.tightFor(width: 30, height: 32),
-            padding: EdgeInsets.zero,
-            onSelected: selectGroup,
-            icon: const Icon(CupertinoIcons.square_stack_3d_up, size: 16),
-            itemBuilder: (_) => items,
-          );
-        }
-        return CNPopupMenuButton<int>(
-          key: const ValueKey('series-group-menu'),
-          tooltip: '选择卷册范围',
-          initialValue: activeGroup,
-          onSelected: selectGroup,
-          itemBuilder: (_) => items,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  groups[activeGroup].label,
-                  style: TextStyle(fontSize: 13, color: palette.accent),
-                ),
-                Icon(Icons.arrow_drop_down, size: 16, color: palette.accent),
-              ],
-            ),
-          ),
-        );
-      }
-
       return Row(
+        key: const ValueKey('series-volume-tools'),
         mainAxisSize: MainAxisSize.min,
         children: [
-          CNPopupMenuButton<Object>(
+          SeriesVolumeMenuButton<Object>(
             key: const ValueKey('series-display-settings'),
             tooltip: '卷册显示设置',
-            constraints: compact
-                ? const BoxConstraints.tightFor(width: 30, height: 32)
-                : null,
-            padding: EdgeInsets.zero,
-            icon: const Icon(CupertinoIcons.square_grid_2x2, size: 16),
+            icon: CupertinoIcons.square_grid_2x2,
             onSelected: (value) {
               try {
                 if (value is SeriesVolumeLayout) {
@@ -5160,40 +5260,48 @@ class _SeriesDetailScreen extends StatelessWidget {
             options: editionOptions,
             selected: editionFilter,
             onChanged: onEditionFilterChanged,
-            compact: compact,
           ),
           if (groups.length > 1) ...[
             controlGap(),
-            groupMenu(),
+            SeriesVolumeMenuButton<int>(
+              key: const ValueKey('series-group-menu'),
+              tooltip: '选择卷册范围',
+              icon: CupertinoIcons.list_bullet_indent,
+              initialValue: activeGroup,
+              onSelected: selectGroup,
+              itemBuilder: (_) => [
+                for (final (index, group) in groups.indexed)
+                  CNCheckedMenuItem(
+                    value: index,
+                    checked: index == activeGroup,
+                    child: Text(group.label),
+                  ),
+              ],
+            ),
             controlGap(),
             IconButton(
               tooltip: '上一组卷册',
               padding: EdgeInsets.zero,
               visualDensity: VisualDensity.compact,
-              constraints: BoxConstraints.tightFor(
-                width: compact ? 24 : 30,
-                height: 32,
+              constraints: const BoxConstraints.tightFor(width: 28, height: 32),
+              style: IconButton.styleFrom(
+                foregroundColor: palette.textSecondary,
+                hoverColor: palette.hover,
               ),
               onPressed: activeGroup > 0
                   ? () => selectGroup(activeGroup - 1)
                   : null,
               icon: const Icon(CupertinoIcons.chevron_left, size: 14),
             ),
-            if (!compact) ...[
-              controlGap(),
-              Text(
-                '${activeGroup + 1} / ${groups.length}',
-                style: TextStyle(fontSize: 12, color: palette.textSecondary),
-              ),
-            ],
             controlGap(),
             IconButton(
               tooltip: '下一组卷册',
               padding: EdgeInsets.zero,
               visualDensity: VisualDensity.compact,
-              constraints: BoxConstraints.tightFor(
-                width: compact ? 24 : 30,
-                height: 32,
+              constraints: const BoxConstraints.tightFor(width: 28, height: 32),
+              style: IconButton.styleFrom(
+                foregroundColor: palette.textSecondary,
+                hoverColor: palette.hover,
               ),
               onPressed: activeGroup < groups.length - 1
                   ? () => selectGroup(activeGroup + 1)
@@ -5202,14 +5310,10 @@ class _SeriesDetailScreen extends StatelessWidget {
             ),
           ],
           controlGap(),
-          CNPopupMenuButton<Object>(
+          SeriesVolumeMenuButton<Object>(
             key: const ValueKey('series-volume-actions'),
             tooltip: '卷册操作',
-            constraints: compact
-                ? const BoxConstraints.tightFor(width: 30, height: 32)
-                : null,
-            padding: EdgeInsets.zero,
-            icon: const Icon(CupertinoIcons.arrow_up_arrow_down, size: 16),
+            icon: CupertinoIcons.arrow_up_arrow_down,
             onSelected: (value) {
               if (value is _VolumeSort) {
                 onSort(value);
@@ -5264,19 +5368,11 @@ class _SeriesDetailScreen extends StatelessWidget {
               final compact = constraints.maxWidth < 560;
               final controlRow = controls(compact: compact);
               return Row(
+                key: const ValueKey('series-volume-toolbar'),
                 children: [
-                  Flexible(child: heading),
+                  Expanded(child: heading),
                   const SizedBox(width: 8),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
-                        child: controlRow,
-                      ),
-                    ),
-                  ),
+                  controlRow,
                 ],
               );
             },

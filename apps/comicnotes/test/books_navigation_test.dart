@@ -98,6 +98,52 @@ void main() {
     },
   );
 
+  testWidgets('sidebar collapses to icons and keeps shelves in one menu', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final catalog = MemoryLibraryCatalog([book('a')]);
+    catalog.saveShelf(Shelf(id: const ShelfId('favorite'), title: 'Favorite'));
+    await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+
+    await tester.tap(find.byTooltip('收起侧栏'));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(CNSidebar)).width, 64);
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is CNSidebarItem && widget.compact,
+      ),
+      findsWidgets,
+    );
+    expect(find.byType(CNSidebarSection), findsNothing);
+    expect(find.text('Favorite'), findsNothing);
+    expect(find.byTooltip('书架'), findsOneWidget);
+    expect(find.byTooltip('主页'), findsOneWidget);
+    expect(find.byTooltip('设置'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('collapsed-shelf-menu')));
+    await tester.pumpAndSettle();
+    final shelfMenuItem = find.text('Favorite').last;
+    expect(shelfMenuItem, findsOneWidget);
+    await tester.tap(shelfMenuItem);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('展开侧栏'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSize(find.byType(CNSidebar)).width,
+      greaterThanOrEqualTo(180),
+    );
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is CNSidebarItem && widget.label == 'Favorite',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(CNSidebarSection), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'manual series list adds and removes from menus; progress does not remove it',
     (tester) async {

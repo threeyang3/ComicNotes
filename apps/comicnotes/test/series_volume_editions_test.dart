@@ -63,7 +63,7 @@ void main() {
     },
   );
 
-  testWidgets('version selector is one compact menu at narrow windows', (
+  testWidgets('version selector matches the icon-only volume tools', (
     tester,
   ) async {
     _viewport(tester, const Size(280, 640));
@@ -91,8 +91,12 @@ void main() {
       findsOneWidget,
     );
     expect(find.byType(ChoiceChip), findsNothing);
-    expect(find.text('版本'), findsOneWidget);
-    expect(tester.getSize(_filter(edition)).width, lessThanOrEqualTo(120));
+    expect(find.text('版本'), findsNothing);
+    expect(find.byIcon(CupertinoIcons.doc_on_doc), findsOneWidget);
+    expect(
+      tester.getSize(find.byKey(const ValueKey('series-edition-filter-menu'))),
+      const Size(32, 32),
+    );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -125,36 +129,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(selected, SeriesEditionFilter.only('台版'));
     expect(_filter('台版'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets('compact version selector keeps a descriptive icon only', (
-    tester,
-  ) async {
-    _viewport(tester, const Size(360, 640));
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SeriesEditionFilterMenu(
-            compact: true,
-            options: seriesEditionOptions([
-              _entry('taiwan', 1, edition: '台版'),
-              _entry('japan', 2, edition: '日版'),
-            ]),
-            selected: const SeriesEditionFilter.all(),
-            onChanged: (_) {},
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('版本'), findsNothing);
-    expect(find.byIcon(Icons.layers_outlined), findsOneWidget);
-    expect(
-      tester.getSize(find.byKey(const ValueKey('series-edition-filter-menu'))),
-      const Size(32, 32),
-    );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -230,36 +204,32 @@ void main() {
       addTearDown(preferences.dispose);
       await _open(tester, catalog, preferences: preferences);
       await _chooseFilter(tester, '台版');
-      expect(find.text('1 / 3'), findsOneWidget);
+      expect(find.text('1 / 3'), findsNothing);
       await tester.tap(find.byTooltip('下一组卷册'));
       await tester.pumpAndSettle();
-      expect(find.text('第 11–20 卷'), findsOneWidget);
       expect(_row('taiwan-11'), findsOneWidget);
       await _chooseFilter(tester, '日版');
       expect(find.byTooltip('选择卷册范围'), findsNothing);
       expect(_row('japan-1'), findsOneWidget);
       await _chooseFilter(tester, '台版');
-      expect(find.text('2 / 3'), findsOneWidget);
+      expect(find.text('2 / 3'), findsNothing);
       expect(_row('taiwan-11'), findsOneWidget);
       await tester.tap(find.byTooltip('卷册显示设置'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('每页 20 卷'));
       await tester.pumpAndSettle();
-      expect(find.text('1 / 2'), findsOneWidget);
-      expect(find.text('第 1–20 卷'), findsOneWidget);
+      expect(find.text('1 / 2'), findsNothing);
       await tester.tap(find.byTooltip('卷册操作'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('卷号降序').last);
       await tester.pumpAndSettle();
       expect(_row('taiwan-23'), findsOneWidget);
-      expect(find.text('第 4–23 卷'), findsOneWidget);
       expect(_row('japan-1'), findsNothing);
       tester.view.physicalSize = const Size(360, 1000);
       await tester.pumpAndSettle();
       expect(find.text('聚合目录'), findsNothing);
       expect(find.byTooltip('卷册操作'), findsOneWidget);
       expect(find.text('卷号升序'), findsNothing);
-      expect(find.text('第 4–23 卷'), findsNothing);
       expect(find.text('1 / 2'), findsNothing);
       expect(
         find.byKey(const ValueKey('series-edition-filter-menu')),

@@ -142,6 +142,20 @@ void main() {
       expect(_byId(store, 0).reviewStatus, AnnotationReviewStatus.organized);
       expect(_byId(store, 1).reviewStatus, AnnotationReviewStatus.organized);
       expect(_byId(store, 2).reviewStatus, AnnotationReviewStatus.inbox);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<Checkbox>(find.byKey(const ValueKey('check-note-0')))
+            .value,
+        isFalse,
+      );
+      expect(
+        tester
+            .widget<Checkbox>(find.byKey(const ValueKey('check-note-1')))
+            .value,
+        isFalse,
+      );
       await tester.tap(find.byKey(const ValueKey('check-note-0')));
       await tester.tap(find.byKey(const ValueKey('check-note-1')));
       await tester.pumpAndSettle();

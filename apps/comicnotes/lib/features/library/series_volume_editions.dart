@@ -83,21 +83,21 @@ class SeriesEditionFilterMenu extends StatelessWidget {
     required this.options,
     required this.selected,
     required this.onChanged,
-    this.compact = false,
   });
 
   final List<SeriesEditionOption> options;
   final SeriesEditionFilter selected;
   final ValueChanged<SeriesEditionFilter> onChanged;
-  final bool compact;
 
   @override
-  Widget build(BuildContext context) {
-    final palette = CNPalette.of(context);
-    return CNPopupMenuButton<SeriesEditionFilter>(
+  Widget build(BuildContext context) => KeyedSubtree(
+    key: ValueKey(selected),
+    child: SeriesVolumeMenuButton<SeriesEditionFilter>(
       key: const ValueKey('series-edition-filter-menu'),
       tooltip: '版本筛选',
+      icon: CupertinoIcons.doc_on_doc,
       initialValue: selected,
+      active: !selected.isAll,
       onSelected: onChanged,
       itemBuilder: (_) => [
         for (final option in options)
@@ -107,57 +107,49 @@ class SeriesEditionFilterMenu extends StatelessWidget {
             child: Text('${option.filter.label} · ${option.count} 个文件'),
           ),
       ],
-      child: Container(
-        key: ValueKey(selected),
-        height: 32,
-        width: compact ? 32 : null,
-        padding: compact
-            ? EdgeInsets.zero
-            : const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(
-          color: selected.isAll
-              ? palette.surfaceElevated
-              : Color.alphaBlend(
-                  palette.accent.withValues(alpha: .1),
-                  palette.surfaceElevated,
-                ),
-          border: Border.all(
-            color: selected.isAll
-                ? palette.separator
-                : palette.accent.withValues(alpha: .38),
-          ),
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.layers_outlined,
-              size: compact ? 15 : 14,
-              color: selected.isAll ? palette.textSecondary : palette.accent,
-            ),
-            if (!compact) ...[
-              const SizedBox(width: 6),
-              Text(
-                '版本',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: selected.isAll
-                      ? palette.textSecondary
-                      : palette.accent,
-                ),
-              ),
-            ],
-            SizedBox(width: compact ? 1 : 4),
-            Icon(
-              CupertinoIcons.chevron_down,
-              size: compact ? 8 : 10,
-              color: selected.isAll ? palette.textSecondary : palette.accent,
-            ),
-          ],
-        ),
+    ),
+  );
+}
+
+class SeriesVolumeMenuButton<T> extends StatelessWidget {
+  const SeriesVolumeMenuButton({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.itemBuilder,
+    required this.onSelected,
+    this.initialValue,
+    this.active = false,
+    this.enabled = true,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final PopupMenuItemBuilder<T> itemBuilder;
+  final PopupMenuItemSelected<T> onSelected;
+  final T? initialValue;
+  final bool active;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    return CNPopupMenuButton<T>(
+      tooltip: tooltip,
+      initialValue: initialValue,
+      enabled: enabled,
+      padding: EdgeInsets.zero,
+      style: IconButton.styleFrom(
+        fixedSize: const Size.square(32),
+        minimumSize: const Size.square(32),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        backgroundColor: active ? palette.selected : Colors.transparent,
+        foregroundColor: active ? palette.accent : palette.textSecondary,
+        hoverColor: palette.hover,
       ),
+      icon: Icon(icon, size: 16),
+      onSelected: onSelected,
+      itemBuilder: itemBuilder,
     );
   }
 }

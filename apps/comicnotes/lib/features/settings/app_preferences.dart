@@ -65,6 +65,7 @@ class AppPreferences {
     this.seriesVolumeLayout = SeriesVolumeLayout.adaptive,
     this.seriesDescriptionPosition = SeriesInfoPosition.aboveVolumes,
     this.seriesResourceOverviewPosition = SeriesInfoPosition.aboveVolumes,
+    this.sidebarCollapsed = false,
     this.noteGalleryLayout = NoteGalleryLayout.grid,
     this.noteGalleryCardWidth = 280,
     this.visibleSeriesColumns,
@@ -90,6 +91,7 @@ class AppPreferences {
   final SeriesVolumeLayout seriesVolumeLayout;
   final SeriesInfoPosition seriesDescriptionPosition;
   final SeriesInfoPosition seriesResourceOverviewPosition;
+  final bool sidebarCollapsed;
   final NoteGalleryLayout noteGalleryLayout;
   final double noteGalleryCardWidth;
   final Set<String>? visibleSeriesColumns;
@@ -111,6 +113,7 @@ class AppPreferences {
     SeriesVolumeLayout? seriesVolumeLayout,
     SeriesInfoPosition? seriesDescriptionPosition,
     SeriesInfoPosition? seriesResourceOverviewPosition,
+    bool? sidebarCollapsed,
     NoteGalleryLayout? noteGalleryLayout,
     double? noteGalleryCardWidth,
     Map<String, double>? seriesColumnWidths,
@@ -132,6 +135,7 @@ class AppPreferences {
         seriesDescriptionPosition ?? this.seriesDescriptionPosition,
     seriesResourceOverviewPosition:
         seriesResourceOverviewPosition ?? this.seriesResourceOverviewPosition,
+    sidebarCollapsed: sidebarCollapsed ?? this.sidebarCollapsed,
     noteGalleryLayout: noteGalleryLayout ?? this.noteGalleryLayout,
     noteGalleryCardWidth: noteGalleryCardWidth ?? this.noteGalleryCardWidth,
     visibleSeriesColumns: visibleSeriesColumns,
@@ -159,6 +163,7 @@ class AppPreferences {
     seriesVolumeLayout: seriesVolumeLayout,
     seriesDescriptionPosition: seriesDescriptionPosition,
     seriesResourceOverviewPosition: seriesResourceOverviewPosition,
+    sidebarCollapsed: sidebarCollapsed,
     noteGalleryLayout: noteGalleryLayout,
     noteGalleryCardWidth: noteGalleryCardWidth,
     visibleSeriesColumns: singleBooks ? visibleSeriesColumns : columns,
@@ -212,6 +217,7 @@ class AppPreferences {
     seriesResourceOverviewPosition: _readInfoPosition(
       json['seriesResourceOverviewPosition'],
     ),
+    sidebarCollapsed: json['sidebarCollapsed'] == true,
     noteGalleryLayout:
         NoteGalleryLayout.values
             .where((value) => value.name == json['noteGalleryLayout'])
@@ -321,6 +327,7 @@ class AppPreferences {
     'seriesVolumeLayout': seriesVolumeLayout.name,
     'seriesDescriptionPosition': seriesDescriptionPosition.name,
     'seriesResourceOverviewPosition': seriesResourceOverviewPosition.name,
+    'sidebarCollapsed': sidebarCollapsed,
     'noteGalleryLayout': noteGalleryLayout.name,
     'noteGalleryCardWidth': noteGalleryCardWidth,
     if (visibleSeriesColumns case final columns?)
@@ -383,6 +390,8 @@ class AppPreferencesStore extends ChangeNotifier {
       _save(_value.copyWith(seriesDescriptionPosition: value));
   void setSeriesResourceOverviewPosition(SeriesInfoPosition value) =>
       _save(_value.copyWith(seriesResourceOverviewPosition: value));
+  void setSidebarCollapsed(bool value) =>
+      _save(_value.copyWith(sidebarCollapsed: value));
   void setNoteGalleryLayout(NoteGalleryLayout value) =>
       _save(_value.copyWith(noteGalleryLayout: value));
   void setNoteGalleryCardWidth(double value) => _save(
@@ -428,6 +437,7 @@ class AppPreferencesStore extends ChangeNotifier {
         next.seriesDescriptionPosition == _value.seriesDescriptionPosition &&
         next.seriesResourceOverviewPosition ==
             _value.seriesResourceOverviewPosition &&
+        next.sidebarCollapsed == _value.sidebarCollapsed &&
         next.noteGalleryLayout == _value.noteGalleryLayout &&
         next.noteGalleryCardWidth == _value.noteGalleryCardWidth &&
         setEquals(next.visibleSeriesColumns, _value.visibleSeriesColumns) &&

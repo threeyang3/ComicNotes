@@ -1041,7 +1041,18 @@ private func showManjianContextMenu(view: NSView, args: [String: Any], result: F
   let x = min(max(CGFloat(args["x"] as? Double ?? 0), 0), view.bounds.width)
   let top = min(max(CGFloat(args["y"] as? Double ?? 0), 0), view.bounds.height)
   let point = NSPoint(x: x, y: view.isFlipped ? top : view.bounds.height - top)
+  let window = view.window
+  let previousResponder = window?.firstResponder
   withExtendedLifetime(selection) { _ = menu.popUp(positioning: nil, at: point, in: view) }
+  // NSMenu owns a nested event loop. Some macOS versions leave the menu window
+  // as first responder, which prevents Flutter from receiving subsequent keys.
+  if let window {
+    if previousResponder == nil ||
+      !window.makeFirstResponder(previousResponder!) {
+      _ = window.makeFirstResponder(view)
+    }
+    window.makeKey()
+  }
   result(selection.selected)
 }
 

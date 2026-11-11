@@ -74,6 +74,7 @@ class CNSidebarItem extends StatelessWidget {
     required this.onTap,
     this.badge,
     this.trailing,
+    this.compact = false,
   });
   final IconData icon;
   final String label;
@@ -81,51 +82,78 @@ class CNSidebarItem extends StatelessWidget {
   final VoidCallback onTap;
   final String? badge;
   final Widget? trailing;
+  final bool compact;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 2),
-    child: Material(
-      color: selected ? CNPalette.of(context).selected : Colors.transparent,
-      borderRadius: CNRadius.item,
-      child: ListTile(
-        dense: true,
-        minTileHeight: 32,
-        minLeadingWidth: 18,
-        horizontalTitleGap: 9,
-        contentPadding: const EdgeInsets.symmetric(horizontal: CNSpace.xs),
-        visualDensity: const VisualDensity(vertical: -2),
-        selected: selected,
-        selectedTileColor: CNPalette.of(context).selected,
-        hoverColor: CNPalette.of(context).hover,
-        shape: const RoundedRectangleBorder(borderRadius: CNRadius.item),
-        leading: Icon(
-          icon,
-          size: 17,
-          color: selected
-              ? CNPalette.of(context).textPrimary
-              : CNPalette.of(context).textSecondary,
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final icon = Icon(
+      this.icon,
+      size: 17,
+      color: selected ? palette.textPrimary : palette.textSecondary,
+    );
+    if (compact) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 3),
+        child: Semantics(
+          button: true,
+          selected: selected,
+          label: label,
+          child: Tooltip(
+            message: label,
+            child: Material(
+              color: selected ? palette.selected : Colors.transparent,
+              borderRadius: CNRadius.item,
+              child: InkWell(
+                key: ValueKey('compact-sidebar-$label'),
+                borderRadius: CNRadius.item,
+                hoverColor: palette.hover,
+                onTap: onTap,
+                child: SizedBox(height: 36, child: Center(child: icon)),
+              ),
+            ),
+          ),
         ),
-        title: Text(
-          label,
-          style: selected
-              ? Theme.of(
-                  context,
-                ).textTheme.bodyLarge!.copyWith(fontWeight: FontWeight.w600)
-              : Theme.of(context).textTheme.bodyMedium!,
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Material(
+        color: selected ? palette.selected : Colors.transparent,
+        borderRadius: CNRadius.item,
+        child: ListTile(
+          dense: true,
+          minTileHeight: 32,
+          minLeadingWidth: 18,
+          horizontalTitleGap: 9,
+          contentPadding: const EdgeInsets.symmetric(horizontal: CNSpace.xs),
+          visualDensity: const VisualDensity(vertical: -2),
+          selected: selected,
+          selectedTileColor: palette.selected,
+          hoverColor: palette.hover,
+          shape: const RoundedRectangleBorder(borderRadius: CNRadius.item),
+          leading: icon,
+          title: Text(
+            label,
+            style: selected
+                ? Theme.of(
+                    context,
+                  ).textTheme.bodyLarge!.copyWith(fontWeight: FontWeight.w600)
+                : Theme.of(context).textTheme.bodyMedium!,
+          ),
+          trailing:
+              trailing ??
+              (badge == null
+                  ? null
+                  : Text(
+                      badge!,
+                      style: Theme.of(context).textTheme.labelMedium!,
+                    )),
+          onTap: onTap,
         ),
-        trailing:
-            trailing ??
-            (badge == null
-                ? null
-                : Text(
-                    badge!,
-                    style: Theme.of(context).textTheme.labelMedium!,
-                  )),
-        onTap: onTap,
       ),
-    ),
-  );
+    );
+  }
 }
 
 class CNToolbar extends StatelessWidget {

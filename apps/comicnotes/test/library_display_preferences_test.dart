@@ -106,17 +106,17 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('1 / 3'), findsOneWidget);
+      expect(find.byKey(const ValueKey(DocumentId('d1'))), findsOneWidget);
       await tester.tap(find.byTooltip('下一组卷册'));
       await tester.pumpAndSettle();
-      expect(find.text('2 / 3'), findsOneWidget);
+      expect(find.byKey(const ValueKey(DocumentId('d11'))), findsOneWidget);
       await tester.tap(find.byTooltip('卷册显示设置'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('每页 20 卷'));
       await tester.pumpAndSettle();
       expect(preferences.value.seriesVolumesPerPage, 20);
-      expect(find.text('1 / 2'), findsOneWidget);
-      expect(find.text('第 1–20 卷'), findsOneWidget);
+      expect(find.text('1 / 2'), findsNothing);
+      expect(find.byKey(const ValueKey(DocumentId('d1'))), findsOneWidget);
 
       preferences.setSeriesVolumeLayout(SeriesVolumeLayout.comfortable);
       await tester.pumpAndSettle();
@@ -131,7 +131,7 @@ void main() {
       preferences.setSeriesVolumeLayout(SeriesVolumeLayout.compact);
       await tester.pumpAndSettle();
       expect(tester.getSize(first).height, lessThan(comfortableHeight));
-      expect(find.text('1 / 2'), findsOneWidget);
+      expect(find.text('1 / 2'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

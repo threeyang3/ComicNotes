@@ -3376,80 +3376,91 @@ class NotesGalleryState extends State<NotesGallery> {
         ? _checked.values.toList()
         : [item.note];
     final multiple = notes.length > 1;
-    final action = await cnShowMenu<String>(
-      context: context,
-      globalPosition: position,
-      semanticLabel: '笔记操作',
-      items: [
-        const PopupMenuItem(value: 'detail', height: 30, child: Text('查看笔记')),
-        if (!_trash) ...[
+    String? action;
+    try {
+      action = await cnShowMenu<String>(
+        context: context,
+        globalPosition: position,
+        semanticLabel: '笔记操作',
+        items: [
+          const PopupMenuItem(value: 'detail', height: 30, child: Text('查看笔记')),
+          if (!_trash) ...[
+            PopupMenuItem(
+              value: 'read',
+              enabled: item.sourceAvailable,
+              height: 30,
+              child: const Text('回到漫画'),
+            ),
+            PopupMenuItem(
+              value: 'rename',
+              enabled: !multiple,
+              height: 30,
+              child: const Text('重命名…'),
+            ),
+          ],
           PopupMenuItem(
-            value: 'read',
-            enabled: item.sourceAvailable,
+            value: 'select',
             height: 30,
-            child: const Text('回到漫画'),
-          ),
-          PopupMenuItem(
-            value: 'rename',
-            enabled: !multiple,
-            height: 30,
-            child: const Text('重命名…'),
-          ),
-        ],
-        PopupMenuItem(
-          value: 'select',
-          height: 30,
-          child: Text(_checked.containsKey(item.note.id) ? '取消选择此笔记' : '选择此笔记'),
-        ),
-        const PopupMenuDivider(),
-        PopupMenuItem(
-          value: 'copy',
-          enabled:
-              NoteImageClipboard.supported &&
-              item.note.kind != AnnotationKind.bookmark,
-          height: 30,
-          child: const Text('复制图片'),
-        ),
-        const PopupMenuItem(value: 'text', height: 30, child: Text('复制笔记文字')),
-        const PopupMenuItem(value: 'link', height: 30, child: Text('复制笔记链接')),
-        const PopupMenuDivider(),
-        if (_trash) ...[
-          PopupMenuItem(
-            value: 'restore',
-            height: 30,
-            child: Text(multiple ? '恢复所选 ${notes.length} 则笔记' : '恢复笔记'),
-          ),
-          PopupMenuItem(
-            value: 'permanentDelete',
-            height: 30,
-            child: Text(multiple ? '永久删除所选 ${notes.length} 则笔记…' : '永久删除…'),
-          ),
-        ] else ...[
-          PopupMenuItem(
-            value: 'tags',
-            height: 30,
-            child: Text(multiple ? '为所选 ${notes.length} 则添加标签…' : '添加标签…'),
-          ),
-          const PopupMenuItem(
-            value: 'organized',
-            height: 30,
-            child: Text('标为已整理'),
-          ),
-          const PopupMenuItem(value: 'inbox', height: 30, child: Text('标为待整理')),
-          const PopupMenuItem(
-            value: 'series',
-            height: 30,
-            child: Text('仅查看这个系列'),
+            child: Text(
+              _checked.containsKey(item.note.id) ? '取消选择此笔记' : '选择此笔记',
+            ),
           ),
           const PopupMenuDivider(),
           PopupMenuItem(
-            value: 'delete',
+            value: 'copy',
+            enabled:
+                NoteImageClipboard.supported &&
+                item.note.kind != AnnotationKind.bookmark,
             height: 30,
-            child: Text(multiple ? '将所选 ${notes.length} 则移入回收站…' : '移入回收站…'),
+            child: const Text('复制图片'),
           ),
+          const PopupMenuItem(value: 'text', height: 30, child: Text('复制笔记文字')),
+          const PopupMenuItem(value: 'link', height: 30, child: Text('复制笔记链接')),
+          const PopupMenuDivider(),
+          if (_trash) ...[
+            PopupMenuItem(
+              value: 'restore',
+              height: 30,
+              child: Text(multiple ? '恢复所选 ${notes.length} 则笔记' : '恢复笔记'),
+            ),
+            PopupMenuItem(
+              value: 'permanentDelete',
+              height: 30,
+              child: Text(multiple ? '永久删除所选 ${notes.length} 则笔记…' : '永久删除…'),
+            ),
+          ] else ...[
+            PopupMenuItem(
+              value: 'tags',
+              height: 30,
+              child: Text(multiple ? '为所选 ${notes.length} 则添加标签…' : '添加标签…'),
+            ),
+            const PopupMenuItem(
+              value: 'organized',
+              height: 30,
+              child: Text('标为已整理'),
+            ),
+            const PopupMenuItem(
+              value: 'inbox',
+              height: 30,
+              child: Text('标为待整理'),
+            ),
+            const PopupMenuItem(
+              value: 'series',
+              height: 30,
+              child: Text('仅查看这个系列'),
+            ),
+            const PopupMenuDivider(),
+            PopupMenuItem(
+              value: 'delete',
+              height: 30,
+              child: Text(multiple ? '将所选 ${notes.length} 则移入回收站…' : '移入回收站…'),
+            ),
+          ],
         ],
-      ],
-    );
+      );
+    } finally {
+      if (mounted) FocusScope.of(context).requestFocus(_focus);
+    }
     if (!mounted) return;
     switch (action) {
       case 'copy':

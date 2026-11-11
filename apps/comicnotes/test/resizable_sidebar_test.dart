@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:comicnotes/features/library/resizable_sidebar.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -14,7 +15,7 @@ void main() {
           children: [
             ResizableSidebar(
               preferencesFile: file,
-              builder: (width) =>
+              builder: (width, _) =>
                   SizedBox(key: const ValueKey('rail'), width: width),
             ),
             const Expanded(child: SizedBox()),
@@ -55,6 +56,38 @@ void main() {
     await tester.tap(handle);
     await tester.pumpAndSettle();
     expect(width(), initial);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('collapsed sidebar animates to icon width without a handle', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Row(
+            children: [
+              ResizableSidebar(
+                collapsed: true,
+                builder: (width, collapsed) => SizedBox(
+                  key: const ValueKey('collapsed-rail'),
+                  width: width,
+                  child: Text('$collapsed'),
+                ),
+              ),
+              const Expanded(child: SizedBox()),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSize(find.byKey(const ValueKey('collapsed-rail'))).width,
+      CNLayout.collapsedSidebarWidth,
+    );
+    expect(find.text('true'), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar-resize-handle')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }
