@@ -115,7 +115,6 @@ void main() {
       _prepareMac(tester);
       final fixture = await _fixture(tester);
       final clipboard = _ClipboardSpy()..fail = true;
-      _selectNativeMenu(tester, '复制图片');
       messenger.setMockMethodCallHandler(imageChannel, clipboard.handle);
       addTearDown(() => messenger.setMockMethodCallHandler(imageChannel, null));
       try {
@@ -125,6 +124,8 @@ void main() {
             find.text(fixture.note.body),
             buttons: kSecondaryMouseButton,
           );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('复制图片').last);
         });
         _expectOriginalPNG(clipboard.calls.single, fixture);
         expect(find.text('已复制完整图片'), findsNothing);

@@ -3376,11 +3376,19 @@ class NotesGalleryState extends State<NotesGallery> {
         ? _checked.values.toList()
         : [item.note];
     final multiple = notes.length > 1;
+    final overlay =
+        Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
+    final localPosition = overlay.globalToLocal(position);
     String? action;
     try {
-      action = await cnShowMenu<String>(
+      action = await showMenu<String>(
         context: context,
-        globalPosition: position,
+        position: RelativeRect.fromLTRB(
+          localPosition.dx,
+          localPosition.dy,
+          overlay.size.width - localPosition.dx,
+          overlay.size.height - localPosition.dy,
+        ),
         semanticLabel: '笔记操作',
         items: [
           const PopupMenuItem(value: 'detail', height: 30, child: Text('查看笔记')),
@@ -3459,7 +3467,12 @@ class NotesGalleryState extends State<NotesGallery> {
         ],
       );
     } finally {
-      if (mounted) FocusScope.of(context).requestFocus(_focus);
+      if (mounted) {
+        _focus.unfocus(disposition: UnfocusDisposition.scope);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) FocusScope.of(context).requestFocus(_focus);
+        });
+      }
     }
     if (!mounted) return;
     switch (action) {

@@ -175,6 +175,29 @@ void main() {
     },
   );
 
+  testWidgets('context menu returns keyboard focus to the workspace', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final store = _store();
+    await _mount(tester, store);
+    await _context(tester, 1, '标为待整理');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pumpAndSettle();
+    for (var index = 0; index < 3; index++) {
+      expect(
+        tester
+            .widget<Checkbox>(find.byKey(ValueKey('check-note-$index')))
+            .value,
+        isTrue,
+      );
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'card size and four layouts persist and series headings filter by identity',
     (tester) async {
