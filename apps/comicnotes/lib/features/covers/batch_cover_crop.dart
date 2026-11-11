@@ -63,12 +63,20 @@ Future<Uint8List> readBatchCoverCropSource(
   LibraryEntry entry, {
   Set<DocumentId> availableLocalDocuments = const {},
   bool useCurrentCover = false,
+  bool preferCachedThumbnail = true,
 }) {
   if (useCurrentCover && entry.publication.coverUri?.scheme == 'file') {
     return readCoverCropSource(
       covers,
       entry.document.id,
       coverUri: entry.publication.coverUri,
+    );
+  }
+  if (preferCachedThumbnail) {
+    return _readCachedBatchCover(
+      covers,
+      entry,
+      availableLocalDocuments: availableLocalDocuments,
     );
   }
   // MOBI and legacy PDF validation can read/cache an entire remote file. A
@@ -82,8 +90,35 @@ Future<Uint8List> readBatchCoverCropSource(
   return readCoverCropSource(covers, entry.document.id);
 }
 
-/// Sequential work holds one bounded decoded image at a time. Each successful
-/// publication is durable immediately; stopping leaves later items untouched.
+const batchCoverPreviewMaxEdge = 880;
+
+Future<Uint8List> _readCachedBatchCover(
+  CoverCache covers,
+  LibraryEntry entry, {
+  required Set<DocumentId> availableLocalDocuments,
+}) async {
+  // Batch presets export at no more than 440 x 660, so the original document
+  // thumbnail already has enough pixels while avoiding an archive reopen.
+  final cached = await covers.load(
+    entry.document,
+    cachedOnly: true,
+    priority: CoverPriority.foreground,
+  );
+  if (cached != null) return cached.readAsBytes();
+  // MOBI and legacy PDF validation can read/cache an entire remote file. A
+  // cache miss must not turn a batch cover action into a full-book download.
+  if ((entry.document.format == DocumentFormat.pdf ||
+          entry.document.format == DocumentFormat.mobi) &&
+      entry.replica?.kind == DocumentReplicaKind.remote &&
+      !_hasLocalCoverSource(entry, availableLocalDocuments)) {
+    throw const FormatException('请先下载此卷，再批量裁剪原漫画封面。');
+  }
+  return readCoverCropSource(covers, entry.document.id);
+}
+
+/// A small bounded pool overlaps source I/O and image encoding without keeping
+/// the whole publication batch decoded in memory. Each successful publication
+/// is durable immediately; stopping leaves later items untouched.
 Future<BatchCoverCropResult> cropPublicationCovers({
   required LibraryCatalog catalog,
   required List<LibraryEntry> entries,
@@ -92,59 +127,78 @@ Future<BatchCoverCropResult> cropPublicationCovers({
   required Future<Uint8List> Function(LibraryEntry) loadOriginal,
   bool Function()? isCancelled,
   void Function(int processed, int total)? onProgress,
+  int parallelism = 2,
 }) async {
   if (preset == CoverCropPreset.free) {
     throw ArgumentError.value(preset, 'preset', '批量裁剪需要选择裁剪规则');
   }
+  if (parallelism < 1) {
+    throw ArgumentError.value(parallelism, 'parallelism');
+  }
   final selected = batchCoverEntries(entries);
-  final failures = <BatchCoverCropFailure>[];
+  final failures = List<BatchCoverCropFailure?>.filled(selected.length, null);
   var saved = 0;
   var processed = 0;
-  for (final entry in selected) {
-    if (isCancelled?.call() == true) break;
-    ui.Image? image;
-    try {
-      final before = catalog.browseDocument(entry.document.id);
-      if (before == null || before.publication.id != entry.publication.id) {
-        throw const FormatException('此卷已不在原书库位置。');
-      }
-      final bytes = await loadOriginal(before);
-      if (isCancelled?.call() == true) break;
-      image = await decodeCoverCropPreview(bytes);
-      if (isCancelled?.call() == true) break;
-      final crop = coverCropForPreset(
-        preset,
-        ui.Size(image.width.toDouble(), image.height.toDouble()),
-      );
-      final output = await encodeCoverCrop(image, crop);
-      if (isCancelled?.call() == true) break;
-      final current = catalog.browseDocument(entry.document.id);
-      if (current == null || current.publication.id != entry.publication.id) {
-        throw const FormatException('此卷已不在原书库位置。');
-      }
-      if (current.publication.coverUri != before.publication.coverUri) {
-        throw const FormatException('封面已在其他位置修改，请重新选择后再试。');
-      }
-      _saveCrop(catalog, current, output, applicationSupport);
-      saved++;
-    } catch (error) {
-      failures.add(
-        BatchCoverCropFailure(
+  var next = 0;
+
+  Future<void> worker() async {
+    while (isCancelled?.call() != true) {
+      final index = next++;
+      if (index >= selected.length) return;
+      final entry = selected[index];
+      ui.Image? image;
+      var completed = false;
+      try {
+        final before = catalog.browseDocument(entry.document.id);
+        if (before == null || before.publication.id != entry.publication.id) {
+          throw const FormatException('此卷已不在原书库位置。');
+        }
+        final bytes = await loadOriginal(before);
+        if (isCancelled?.call() == true) return;
+        image = await decodeCoverCropPreview(
+          bytes,
+          maxEdge: batchCoverPreviewMaxEdge,
+        );
+        if (isCancelled?.call() == true) return;
+        final crop = coverCropForPreset(
+          preset,
+          ui.Size(image.width.toDouble(), image.height.toDouble()),
+        );
+        final output = await encodeCoverCrop(image, crop);
+        if (isCancelled?.call() == true) return;
+        final current = catalog.browseDocument(entry.document.id);
+        if (current == null || current.publication.id != entry.publication.id) {
+          throw const FormatException('此卷已不在原书库位置。');
+        }
+        if (current.publication.coverUri != before.publication.coverUri) {
+          throw const FormatException('封面已在其他位置修改，请重新选择后再试。');
+        }
+        _saveCrop(catalog, current, output, applicationSupport);
+        saved++;
+        completed = true;
+      } catch (error) {
+        if (isCancelled?.call() == true) return;
+        failures[index] = BatchCoverCropFailure(
           entry,
           error is FormatException
               ? error.message
               : '无法读取原漫画封面或保存裁剪结果，请检查来源和可用空间。',
-        ),
-      );
-    } finally {
-      image?.dispose();
+        );
+        completed = true;
+      } finally {
+        image?.dispose();
+      }
+      if (completed) {
+        processed++;
+        onProgress?.call(processed, selected.length);
+      }
     }
-    processed++;
-    onProgress?.call(processed, selected.length);
   }
+
+  await Future.wait([for (var lane = 0; lane < parallelism; lane++) worker()]);
   return BatchCoverCropResult(
     saved: saved,
-    failures: List.unmodifiable(failures),
+    failures: List.unmodifiable(failures.nonNulls),
     remaining: selected.length - processed,
   );
 }
