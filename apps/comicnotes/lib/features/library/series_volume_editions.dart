@@ -93,51 +93,117 @@ class SeriesEditionFilterBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     return LayoutBuilder(
-      builder: (context, constraints) => Wrap(
-        spacing: 6,
-        runSpacing: 4,
-        children: [
-          for (final option in options)
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: constraints.maxWidth),
-              child: Tooltip(
-                message: '${option.filter.label} · ${option.count} 个文件',
-                child: ChoiceChip(
-                  key: ValueKey(option.filter),
-                  selected: option.filter == selected,
-                  showCheckmark: false,
-                  onSelected: (_) => onChanged(option.filter),
-                  label: Text(
-                    '${option.filter.label} ${option.count}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+      builder: (context, constraints) {
+        final selectedOption = options.firstWhere(
+          (option) => option.filter == selected,
+          orElse: () => options.first,
+        );
+        if (constraints.maxWidth < 520) {
+          final menuWidth = constraints.maxWidth > 280
+              ? 280.0
+              : constraints.maxWidth;
+          return Align(
+            alignment: Alignment.centerLeft,
+            child: CNPopupMenuButton<SeriesEditionFilter>(
+              key: const ValueKey('series-edition-filter-menu'),
+              tooltip: '版本筛选',
+              onSelected: onChanged,
+              itemBuilder: (_) => [
+                for (final option in options)
+                  CNCheckedMenuItem(
+                    value: option.filter,
+                    checked: option.filter == selected,
+                    child: Text('${option.filter.label} · ${option.count} 个文件'),
                   ),
-                  labelStyle: TextStyle(
-                    fontSize: 12,
-                    color: option.filter == selected
-                        ? palette.accent
-                        : palette.textSecondary,
+              ],
+              child: SizedBox(
+                width: menuWidth,
+                child: Container(
+                  key: ValueKey(selected),
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: palette.surfaceElevated,
+                    border: Border.all(
+                      color: palette.accent.withValues(alpha: .3),
+                    ),
+                    borderRadius: BorderRadius.circular(16),
                   ),
-                  backgroundColor: palette.surfaceElevated,
-                  selectedColor: Color.alphaBlend(
-                    palette.accent.withValues(alpha: .1),
-                    palette.surfaceElevated,
+                  child: Row(
+                    children: [
+                      Icon(
+                        CupertinoIcons.line_horizontal_3,
+                        size: 14,
+                        color: palette.accent,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '${selectedOption.filter.label} ${selectedOption.count}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: palette.accent),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        CupertinoIcons.chevron_down,
+                        size: 10,
+                        color: palette.accent,
+                      ),
+                    ],
                   ),
-                  surfaceTintColor: Colors.transparent,
-                  side: BorderSide(
-                    color: option.filter == selected
-                        ? palette.accent.withValues(alpha: .3)
-                        : palette.separator,
-                  ),
-                  shape: const StadiumBorder(),
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
               ),
             ),
-        ],
-      ),
+          );
+        }
+        return Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            for (final option in options)
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+                child: Tooltip(
+                  message: '${option.filter.label} · ${option.count} 个文件',
+                  child: ChoiceChip(
+                    key: ValueKey(option.filter),
+                    selected: option.filter == selected,
+                    showCheckmark: false,
+                    onSelected: (_) => onChanged(option.filter),
+                    label: Text(
+                      '${option.filter.label} ${option.count}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    labelStyle: TextStyle(
+                      fontSize: 12,
+                      color: option.filter == selected
+                          ? palette.accent
+                          : palette.textSecondary,
+                    ),
+                    backgroundColor: palette.surfaceElevated,
+                    selectedColor: Color.alphaBlend(
+                      palette.accent.withValues(alpha: .1),
+                      palette.surfaceElevated,
+                    ),
+                    surfaceTintColor: Colors.transparent,
+                    side: BorderSide(
+                      color: option.filter == selected
+                          ? palette.accent.withValues(alpha: .3)
+                          : palette.separator,
+                    ),
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }

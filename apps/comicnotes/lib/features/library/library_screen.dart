@@ -5027,7 +5027,7 @@ class _SeriesDetailScreen extends StatelessWidget {
         onVolumeGroupChanged(groups[index].entries.first.document.id);
     final showChapters = onShowChapters;
     final selectionButton = selection.buildToggle(context);
-    final heading = Row(
+    Widget heading({required bool compact}) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         const Text(
@@ -5040,19 +5040,31 @@ class _SeriesDetailScreen extends StatelessWidget {
         ],
         if (showChapters != null) ...[
           const SizedBox(width: 8),
-          TextButton.icon(
-            onPressed: () => showChapters(null),
-            style: TextButton.styleFrom(
-              foregroundColor: palette.accent,
-              textStyle: Theme.of(
-                context,
-              ).textTheme.labelLarge?.copyWith(fontSize: 13),
-              minimumSize: const Size(0, 32),
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          Tooltip(
+            message: '聚合目录',
+            child: TextButton(
+              key: const ValueKey('series-chapters-button'),
+              onPressed: () => showChapters(null),
+              style: TextButton.styleFrom(
+                foregroundColor: palette.accent,
+                textStyle: Theme.of(
+                  context,
+                ).textTheme.labelLarge?.copyWith(fontSize: 13),
+                minimumSize: const Size(0, 32),
+                padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 8),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(CupertinoIcons.list_bullet, size: 15),
+                  if (!compact) ...[
+                    const SizedBox(width: 5),
+                    const Text('聚合目录'),
+                  ],
+                ],
+              ),
             ),
-            icon: const Icon(CupertinoIcons.list_bullet, size: 15),
-            label: const Text('聚合目录'),
           ),
         ],
       ],
@@ -5205,22 +5217,29 @@ class _SeriesDetailScreen extends StatelessWidget {
               ),
             ),
           LayoutBuilder(
-            builder: (context, constraints) =>
-                constraints.maxWidth < minInlineWidth
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      heading,
-                      Align(alignment: Alignment.centerRight, child: controls),
-                    ],
-                  )
-                : Row(
-                    children: [
-                      heading,
-                      const SizedBox(width: 8),
-                      Expanded(child: controls),
-                    ],
-                  ),
+            builder: (context, constraints) {
+              final stacked = constraints.maxWidth < minInlineWidth;
+              final compactHeading = constraints.maxWidth < 620;
+              final rowHeading = heading(compact: compactHeading);
+              return stacked
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        rowHeading,
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: controls,
+                        ),
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        rowHeading,
+                        const SizedBox(width: 8),
+                        Expanded(child: controls),
+                      ],
+                    );
+            },
           ),
           Padding(
             padding: const EdgeInsets.only(top: 6, bottom: 6),

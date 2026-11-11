@@ -32,28 +32,53 @@ class SeriesCredits extends StatelessWidget {
     if (author.isEmpty && publisher.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: CNSpace.xxs),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (author.isNotEmpty)
-            onBrowseAuthor == null
-                ? _SeriesCredit.author(author)
-                : TextButton(
-                    key: const ValueKey('series-author-link'),
-                    onPressed: () => onBrowseAuthor!(author),
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      minimumSize: const Size(0, 28),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      alignment: Alignment.centerLeft,
-                    ),
-                    child: _SeriesCredit.author(author),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final both = author.isNotEmpty && publisher.isNotEmpty;
+          final publisherIconOnly = both && constraints.maxWidth < 150;
+          final publisherWidth = both
+              ? (constraints.maxWidth * .38).clamp(56.0, 140.0).toDouble()
+              : constraints.maxWidth;
+          final authorCredit = onBrowseAuthor == null
+              ? _SeriesCredit.author(author)
+              : TextButton(
+                  key: const ValueKey('series-author-link'),
+                  onPressed: () => onBrowseAuthor!(author),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    minimumSize: const Size(0, 26),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    alignment: Alignment.centerLeft,
                   ),
-          if (author.isNotEmpty && publisher.isNotEmpty)
-            const SizedBox(height: CNSpace.xxs),
-          if (publisher.isNotEmpty) _SeriesCredit.publisher(publisher),
-        ],
+                  child: _SeriesCredit.author(author),
+                );
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (author.isNotEmpty)
+                Expanded(
+                  child: KeyedSubtree(
+                    key: const ValueKey('series-author'),
+                    child: authorCredit,
+                  ),
+                ),
+              if (both) const SizedBox(width: CNSpace.xs),
+              if (publisher.isNotEmpty)
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: publisherIconOnly ? 20 : publisherWidth,
+                  ),
+                  child: KeyedSubtree(
+                    key: const ValueKey('series-publisher'),
+                    child: _SeriesCredit.publisher(
+                      publisher,
+                      showText: !publisherIconOnly,
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -63,16 +88,19 @@ class _SeriesCredit extends StatelessWidget {
   const _SeriesCredit.author(this.value)
     : _label = '作者',
       _icon = CupertinoIcons.person_crop_circle,
-      _emphasized = true;
+      _emphasized = true,
+      _showText = true;
 
-  const _SeriesCredit.publisher(this.value)
+  const _SeriesCredit.publisher(this.value, {required bool showText})
     : _label = '出版社',
       _icon = CupertinoIcons.book,
-      _emphasized = false;
+      _emphasized = false,
+      _showText = showText;
 
   final String value, _label;
   final IconData _icon;
   final bool _emphasized;
+  final bool _showText;
 
   @override
   Widget build(BuildContext context) {
@@ -100,23 +128,25 @@ class _SeriesCredit extends StatelessWidget {
               color: _emphasized ? palette.accent : palette.textSecondary,
             ),
           ),
-          const SizedBox(width: CNSpace.xxs),
-          Flexible(
-            child: Text(
-              value,
-              maxLines: _emphasized ? null : 1,
-              overflow: _emphasized
-                  ? TextOverflow.visible
-                  : TextOverflow.ellipsis,
-              semanticsLabel: '$_label，$value',
-              style: CNTypography.bodySecondary.copyWith(
-                color: _emphasized
-                    ? palette.textPrimary
-                    : palette.textSecondary,
-                fontWeight: _emphasized ? FontWeight.w600 : FontWeight.w400,
+          if (_showText) ...[
+            const SizedBox(width: CNSpace.xxs),
+            Flexible(
+              child: Text(
+                value,
+                maxLines: _emphasized ? null : 1,
+                overflow: _emphasized
+                    ? TextOverflow.visible
+                    : TextOverflow.ellipsis,
+                semanticsLabel: '$_label，$value',
+                style: CNTypography.bodySecondary.copyWith(
+                  color: _emphasized
+                      ? palette.textPrimary
+                      : palette.textSecondary,
+                  fontWeight: _emphasized ? FontWeight.w600 : FontWeight.w400,
+                ),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );

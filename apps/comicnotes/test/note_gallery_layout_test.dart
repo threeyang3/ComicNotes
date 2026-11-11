@@ -177,6 +177,41 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('grid cards keep their natural content height', (tester) async {
+    _viewport(tester, const Size(760, 600));
+    final items = [_item('short'), _item('tall')];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: NoteGalleryLayoutView(
+            items: items,
+            layout: NoteGalleryLayout.grid,
+            cardWidth: 300,
+            itemBuilder: (context, item, metrics) => SizedBox(
+              key: ValueKey('natural-${item.note.id.value}'),
+              height: item.note.id.value == 'short' ? 140 : 240,
+              child: ColoredBox(
+                color: Colors.teal,
+                child: Text(item.note.id.value),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSize(find.byKey(const ValueKey('natural-short'))).height,
+      140,
+    );
+    expect(
+      tester.getSize(find.byKey(const ValueKey('natural-tall'))).height,
+      240,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('series headings and cards are lazy for many small groups', (
     tester,
   ) async {

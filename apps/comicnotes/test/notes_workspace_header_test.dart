@@ -7,6 +7,7 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -56,7 +57,7 @@ void main() {
       _viewport(tester);
       final repaint = GlobalKey();
       await _mount(tester, repaint: repaint);
-      for (final width in [1320.0, 760.0, 640.0, 600.0, 360.0, 320.0]) {
+      for (final width in [1320.0, 760.0, 600.0, 520.0, 500.0, 360.0, 320.0]) {
         tester.view.physicalSize = Size(width, 900);
         await tester.pumpAndSettle();
         final title = tester.getRect(find.byKey(_title));
@@ -74,9 +75,9 @@ void main() {
         expect(count.center.dy, closeTo(title.center.dy, 1));
         expect(count.left, greaterThan(title.right));
         expect(search.left, closeTo(title.left, .1));
-        expect(search.width, greaterThanOrEqualTo(280));
+        expect(search.width, greaterThanOrEqualTo(width >= 512 ? 180 : 280));
         expect(actions.right, lessThanOrEqualTo(width - 16));
-        if (width >= 640) {
+        if (width >= 512) {
           expect(actions.center.dy, closeTo(search.center.dy, .1));
           expect(search.right, lessThan(actions.left));
           expect(header.height, lessThan(130));
@@ -88,7 +89,6 @@ void main() {
         }
         for (final tooltip in [
           '已保存视图',
-          '筛选',
           '笔记显示方式',
           '卡片大小',
           '回收站',
@@ -97,12 +97,69 @@ void main() {
         ]) {
           expect(find.byTooltip(tooltip).hitTestable(), findsOneWidget);
         }
+        final layoutIcon = tester.widget<Icon>(
+          find.descendant(
+            of: find.byTooltip('笔记显示方式'),
+            matching: find.byType(Icon),
+          ),
+        );
+        final sizeIcon = tester.widget<Icon>(
+          find.descendant(
+            of: find.byTooltip('卡片大小'),
+            matching: find.byType(Icon),
+          ),
+        );
+        expect(layoutIcon.icon, CupertinoIcons.rectangle_3_offgrid);
+        expect(sizeIcon.icon, CupertinoIcons.arrow_up_left_arrow_down_right);
+        expect(
+          find.byKey(const ValueKey('notes-results-scrollbar')),
+          findsOneWidget,
+        );
+        expect(
+          tester
+              .widget<RawScrollbar>(
+                find.byKey(const ValueKey('notes-results-scrollbar')),
+              )
+              .crossAxisMargin,
+          0,
+        );
         expect(tester.takeException(), isNull, reason: 'width $width');
         await _capture(tester, repaint, 'light-${width.toInt()}');
       }
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('wide filter rail can be closed and reopened', (tester) async {
+    _viewport(tester);
+    await _mount(tester);
+    expect(find.text('筛选笔记'), findsOneWidget);
+    expect(
+      tester
+          .widget<IconButton>(find.byKey(const ValueKey('notes-filter-action')))
+          .tooltip,
+      '关闭筛选栏',
+    );
+
+    await tester.tap(find.byKey(const ValueKey('notes-filter-action')));
+    await tester.pumpAndSettle();
+    expect(find.text('筛选笔记'), findsNothing);
+    expect(
+      tester
+          .widget<IconButton>(find.byKey(const ValueKey('notes-filter-action')))
+          .tooltip,
+      '打开筛选栏',
+    );
+
+    await tester.tap(find.byKey(const ValueKey('notes-filter-action')));
+    await tester.pumpAndSettle();
+    expect(find.text('筛选笔记'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('notes-filters-close')));
+    await tester.pumpAndSettle();
+    expect(find.text('筛选笔记'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('compact saved views, search and trash survive header reflow', (
     tester,

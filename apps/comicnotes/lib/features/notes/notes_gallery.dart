@@ -152,6 +152,7 @@ class NotesGalleryState extends State<NotesGallery> {
   bool get _reviewing => _reviewIds.isNotEmpty;
   bool _repairing = false;
   bool _inlineDetail = false;
+  bool _wideFiltersOpen = true;
   StateSetter? _filtersRefresh;
 
   @override
@@ -1251,7 +1252,7 @@ class NotesGalleryState extends State<NotesGallery> {
     ),
   );
 
-  Widget _filters({bool heading = true}) {
+  Widget _filters({bool heading = true, VoidCallback? onClose}) {
     final available = {..._tags, ..._recentTags}.toList()..sort();
     final pages = _reference == null
         ? const <NoteFilterPage>[]
@@ -1264,15 +1265,33 @@ class NotesGalleryState extends State<NotesGallery> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (heading) ...[
-              Text(
-                '筛选笔记',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: CNPalette.of(context).textPrimary,
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '筛选笔记',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: CNPalette.of(context).textPrimary,
+                      ),
+                    ),
+                  ),
+                  if (onClose != null)
+                    IconButton(
+                      key: const ValueKey('notes-filters-close'),
+                      tooltip: '关闭筛选栏',
+                      constraints: const BoxConstraints.tightFor(
+                        width: 28,
+                        height: 28,
+                      ),
+                      padding: EdgeInsets.zero,
+                      onPressed: onClose,
+                      icon: const Icon(CupertinoIcons.xmark, size: 14),
+                    ),
+                ],
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 14),
             ],
             NotePopup<_Scope>(
               label: '来源范围',
@@ -1722,6 +1741,44 @@ class NotesGalleryState extends State<NotesGallery> {
           icon: const Icon(CupertinoIcons.doc_on_doc, size: 15),
         );
 
+  double _noteCardFooterExtent(NoteGalleryItem item, double width) {
+    final textWidth = width > 16 ? width - 16 : 1.0;
+    final scaler = MediaQuery.textScalerOf(context);
+    final direction = Directionality.of(context);
+    final bodySmall =
+        Theme.of(context).textTheme.bodySmall ?? const TextStyle(fontSize: 12);
+    double measure(String text, TextStyle style, {int maxLines = 1}) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: direction,
+        textScaler: scaler,
+        maxLines: maxLines,
+      )..layout(maxWidth: textWidth);
+      return painter.height;
+    }
+
+    final titleStyle = const TextStyle(
+      fontSize: 14,
+      height: 1.4,
+      fontWeight: FontWeight.w500,
+    );
+    var height = 16.0 + 10.0;
+    height += measure(noteTitle(item.note), titleStyle, maxLines: 2);
+    height += 6;
+    height += measure(item.entry.series.title, bodySmall);
+    height += measure(_caption(item), bodySmall);
+    if (!item.sourceAvailable) {
+      height += measure('原作不可用 · 摘录已独立保留', bodySmall);
+    }
+    if (item.note.tags.isNotEmpty) {
+      height += measure(
+        item.note.tags.join('、'),
+        const TextStyle(fontSize: 11),
+      );
+    }
+    return height;
+  }
+
   Widget _results(bool wide) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
@@ -1877,62 +1934,78 @@ class NotesGalleryState extends State<NotesGallery> {
                   textAlign: TextAlign.center,
                 ),
               )
-            : NoteGalleryLayoutView(
-                items: _items,
-                layout: _preferences.value.noteGalleryLayout,
-                cardWidth: _preferences.value.noteGalleryCardWidth,
-                controller: _scroll,
-                cardFooterExtent:
-                    40 + MediaQuery.textScalerOf(context).scale(104),
-                aspectRatioFor: (item) => _previewRatios[item.note.id],
-                seriesIdentityFor: (item) =>
-                    _seriesGroups[item.note.documentId],
-                groupHeaderBuilder: (context, group) => Padding(
-                  padding: const EdgeInsets.only(top: 8, bottom: 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
+            : ScrollConfiguration(
+                behavior: ScrollConfiguration.of(
+                  context,
+                ).copyWith(scrollbars: false),
+                child: RawScrollbar(
+                  key: const ValueKey('notes-results-scrollbar'),
+                  controller: _scroll,
+                  thumbVisibility: true,
+                  interactive: true,
+                  scrollbarOrientation: ScrollbarOrientation.right,
+                  crossAxisMargin: 0,
+                  mainAxisMargin: 4,
+                  thickness: 6,
+                  radius: const Radius.circular(3),
+                  child: NoteGalleryLayoutView(
+                    items: _items,
+                    layout: _preferences.value.noteGalleryLayout,
+                    cardWidth: _preferences.value.noteGalleryCardWidth,
+                    controller: _scroll,
+                    cardFooterExtent: 112,
+                    footerExtentFor: _noteCardFooterExtent,
+                    aspectRatioFor: (item) => _previewRatios[item.note.id],
+                    seriesIdentityFor: (item) =>
+                        _seriesGroups[item.note.documentId],
+                    groupHeaderBuilder: (context, group) => Padding(
+                      padding: const EdgeInsets.only(top: 8, bottom: 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Expanded(
-                            child: Text(
-                              group.title,
-                              style: Theme.of(context).textTheme.titleSmall,
-                            ),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  group.title,
+                                  style: Theme.of(context).textTheme.titleSmall,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                '本页 ${group.items.length} 则',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: 8),
-                          Text(
-                            '本页 ${group.items.length} 则',
-                            style: Theme.of(context).textTheme.bodySmall,
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              TextButton(
+                                onPressed: () => _showSeries(group.items.first),
+                                child: const Text('查看整个系列'),
+                              ),
+                              TextButton(
+                                onPressed: () {
+                                  _focus.requestFocus();
+                                  setState(() {
+                                    _selectionMode = true;
+                                    for (final item in group.items) {
+                                      _checked[item.note.id] = item.note;
+                                    }
+                                  });
+                                },
+                                child: const Text('选择本页系列'),
+                              ),
+                            ],
                           ),
                         ],
                       ),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          TextButton(
-                            onPressed: () => _showSeries(group.items.first),
-                            child: const Text('查看整个系列'),
-                          ),
-                          TextButton(
-                            onPressed: () {
-                              _focus.requestFocus();
-                              setState(() {
-                                _selectionMode = true;
-                                for (final item in group.items) {
-                                  _checked[item.note.id] = item.note;
-                                }
-                              });
-                            },
-                            child: const Text('选择本页系列'),
-                          ),
-                        ],
-                      ),
-                    ],
+                    ),
+                    itemBuilder: (context, item, metrics) =>
+                        _result(item, wide, metrics),
                   ),
                 ),
-                itemBuilder: (context, item, metrics) =>
-                    _result(item, wide, metrics),
               ),
       ),
       if (_total > _pageSize)
@@ -2543,20 +2616,24 @@ class NotesGalleryState extends State<NotesGallery> {
     ),
   );
 
-  Widget _workspaceActions() => CNGlass(
+  Widget _workspaceActions({required bool wideFilters}) => CNGlass(
     key: const ValueKey('notes-workspace-actions'),
     radius: 18,
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         IconButton(
-          tooltip: '筛选',
-          onPressed: _showFilters,
+          key: const ValueKey('notes-filter-action'),
+          tooltip: wideFilters ? (_wideFiltersOpen ? '关闭筛选栏' : '打开筛选栏') : '筛选',
+          onPressed: wideFilters
+              ? () => setState(() => _wideFiltersOpen = !_wideFiltersOpen)
+              : _showFilters,
+          isSelected: wideFilters && _wideFiltersOpen,
           icon: const Icon(CupertinoIcons.slider_horizontal_3, size: 17),
         ),
         CNPopupMenuButton<NoteGalleryLayout>(
           tooltip: '笔记显示方式',
-          icon: const Icon(CupertinoIcons.rectangle_grid_2x2, size: 17),
+          icon: const Icon(CupertinoIcons.rectangle_3_offgrid, size: 17),
           onSelected: _setLayout,
           itemBuilder: (_) => [
             for (final layout in NoteGalleryLayout.values)
@@ -2569,7 +2646,10 @@ class NotesGalleryState extends State<NotesGallery> {
         ),
         CNPopupMenuButton<double>(
           tooltip: '卡片大小',
-          icon: const Icon(CupertinoIcons.square_grid_2x2, size: 17),
+          icon: const Icon(
+            CupertinoIcons.arrow_up_left_arrow_down_right,
+            size: 17,
+          ),
           onSelected: _setCardWidth,
           itemBuilder: (_) => [
             for (final (index, size)
@@ -2654,9 +2734,11 @@ class NotesGalleryState extends State<NotesGallery> {
   );
 
   Widget _toolbar(double width) {
-    // Keep a useful search field beside all six toolbar controls. On
-    // smaller windows the search gets its own row instead of being squeezed.
-    final inlineActions = width >= 640;
+    // Six compact icon controls occupy roughly this width. Only stack at the
+    // point where the toolbar would otherwise take most of the search field.
+    const actionsWidth = 256.0;
+    final inlineActions = width >= actionsWidth * 2;
+    final wideFilters = width >= 800;
     return Padding(
       key: const ValueKey('notes-workspace-header'),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
@@ -2709,7 +2791,7 @@ class NotesGalleryState extends State<NotesGallery> {
               children: [
                 Expanded(child: _workspaceSearch()),
                 const SizedBox(width: 12),
-                _workspaceActions(),
+                _workspaceActions(wideFilters: wideFilters),
               ],
             )
           else ...[
@@ -2719,7 +2801,7 @@ class NotesGalleryState extends State<NotesGallery> {
             // only needed when a window is narrower than the toolbar itself.
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              child: _workspaceActions(),
+              child: _workspaceActions(wideFilters: wideFilters),
             ),
           ],
           if (_exporting)
@@ -2813,6 +2895,7 @@ class NotesGalleryState extends State<NotesGallery> {
     builder: (context, constraints) {
       final wide = constraints.maxWidth >= 1050,
           filters = constraints.maxWidth >= 800;
+      final showFilters = filters && _wideFiltersOpen;
       return _keyboard(
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2833,8 +2916,15 @@ class NotesGalleryState extends State<NotesGallery> {
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              if (filters) ...[
-                                SizedBox(width: 210, child: _filters()),
+                              if (showFilters) ...[
+                                SizedBox(
+                                  width: 210,
+                                  child: _filters(
+                                    onClose: () => setState(
+                                      () => _wideFiltersOpen = false,
+                                    ),
+                                  ),
+                                ),
                                 const VerticalDivider(width: 1),
                               ],
                               Expanded(child: _results(wide)),

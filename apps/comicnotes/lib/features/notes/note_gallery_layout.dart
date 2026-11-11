@@ -137,6 +137,7 @@ class NoteGalleryLayoutView extends StatelessWidget {
     this.seriesIdentityFor,
     this.groupHeaderBuilder,
     this.cardFooterExtent = 144,
+    this.footerExtentFor,
     this.padding = const EdgeInsets.all(16),
     this.spacing = 12,
   }) : assert(cardWidth > 0),
@@ -146,6 +147,7 @@ class NoteGalleryLayoutView extends StatelessWidget {
   final List<NoteGalleryItem> items;
   final NoteGalleryLayout layout;
   final double cardWidth, cardFooterExtent, spacing;
+  final double Function(NoteGalleryItem item, double width)? footerExtentFor;
   final EdgeInsets padding;
   final ScrollController? controller;
   final NoteGalleryItemBuilder itemBuilder;
@@ -195,33 +197,60 @@ class NoteGalleryLayoutView extends StatelessWidget {
       if (layout == NoteGalleryLayout.series) {
         return _seriesView(context, columns, gridMetrics);
       }
+      if (layout == NoteGalleryLayout.grid) {
+        return ListView.builder(
+          key: const PageStorageKey('note-grid'),
+          controller: controller,
+          padding: padding,
+          itemCount: (items.length / columns).ceil(),
+          findChildIndexCallback: (key) {
+            final index = findIndex(key);
+            return index == null ? null : index ~/ columns;
+          },
+          itemBuilder: (context, row) {
+            final start = row * columns;
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: start + columns < items.length ? spacing : 0,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var column = 0; column < columns; column++) ...[
+                    if (column > 0) SizedBox(width: spacing),
+                    Expanded(
+                      child: start + column < items.length
+                          ? _item(
+                              context,
+                              items[start + column],
+                              _metrics(width, null, items[start + column]),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
+        );
+      }
       final metrics = [
         for (final item in items)
-          layout == NoteGalleryLayout.masonry
-              ? _metrics(
-                  width,
-                  aspectRatioFor?.call(item) ?? _defaultRatio(item),
-                )
-              : gridMetrics,
+          _metrics(
+            width,
+            aspectRatioFor?.call(item) ?? _defaultRatio(item),
+            item,
+          ),
       ];
       return GridView.builder(
-        key: PageStorageKey(
-          layout == NoteGalleryLayout.grid ? 'note-grid' : 'note-masonry',
-        ),
+        key: const PageStorageKey('note-masonry'),
         controller: controller,
         padding: padding,
-        gridDelegate: layout == NoteGalleryLayout.masonry
-            ? _MasonryDelegate(
-                columns: columns,
-                heights: [for (final item in metrics) item.height],
-                spacing: spacing,
-              )
-            : SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: columns,
-                mainAxisExtent: gridMetrics.height,
-                mainAxisSpacing: spacing,
-                crossAxisSpacing: spacing,
-              ),
+        gridDelegate: _MasonryDelegate(
+          columns: columns,
+          heights: [for (final item in metrics) item.height],
+          spacing: spacing,
+        ),
         itemCount: items.length,
         findChildIndexCallback: findIndex,
         itemBuilder: (context, index) =>
@@ -230,7 +259,11 @@ class NoteGalleryLayoutView extends StatelessWidget {
     },
   );
 
-  NoteGalleryTileMetrics _metrics(double width, double? aspectRatio) {
+  NoteGalleryTileMetrics _metrics(
+    double width,
+    double? aspectRatio, [
+    NoteGalleryItem? item,
+  ]) {
     final ratio = aspectRatio != null && aspectRatio.isFinite && aspectRatio > 0
         ? aspectRatio
         : 1.0;
@@ -242,7 +275,11 @@ class NoteGalleryLayoutView extends StatelessWidget {
     return NoteGalleryTileMetrics(
       width: width,
       previewHeight: preview,
-      height: preview + cardFooterExtent,
+      height:
+          preview +
+          (item == null
+              ? cardFooterExtent
+              : footerExtentFor?.call(item, width) ?? cardFooterExtent),
     );
   }
 
@@ -322,7 +359,6 @@ class NoteGalleryLayoutView extends StatelessWidget {
                 if (column > 0) SizedBox(width: spacing),
                 SizedBox(
                   width: metrics.width,
-                  height: metrics.height,
                   child: start + column < row.group.items.length
                       ? _item(context, row.group.items[start + column], metrics)
                       : null,

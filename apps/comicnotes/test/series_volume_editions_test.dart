@@ -63,9 +63,7 @@ void main() {
     },
   );
 
-  testWidgets('filter chips fit narrow windows and long custom names', (
-    tester,
-  ) async {
+  testWidgets('version selector collapses on narrow windows', (tester) async {
     _viewport(tester, const Size(280, 640));
     final edition = '自定义版本${'长名称' * 22}';
     final selected = SeriesEditionFilter.only(edition);
@@ -86,8 +84,46 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(tester.widget<ChoiceChip>(_filter(edition)).selected, isTrue);
+    expect(
+      find.byKey(const ValueKey('series-edition-filter-menu')),
+      findsOneWidget,
+    );
+    expect(find.byType(ChoiceChip), findsNothing);
     expect(tester.getSize(_filter(edition)).width, lessThanOrEqualTo(280));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('collapsed version selector changes the current version', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(360, 640));
+    final options = seriesEditionOptions([
+      _entry('taiwan-1', 1, edition: '台版'),
+      _entry('taiwan-2', 2, edition: '台版'),
+      _entry('japan-1', 1, edition: '日版'),
+    ]);
+    var selected = const SeriesEditionFilter.all();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, update) => SeriesEditionFilterBar(
+              options: options,
+              selected: selected,
+              onChanged: (value) => update(() => selected = value),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('series-edition-filter-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('台版 · 2 个文件'));
+    await tester.pumpAndSettle();
+    expect(selected, SeriesEditionFilter.only('台版'));
+    expect(_filter('台版'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -171,6 +207,12 @@ void main() {
       expect(_row('japan-1'), findsNothing);
       tester.view.physicalSize = const Size(360, 1000);
       await tester.pumpAndSettle();
+      expect(find.text('聚合目录'), findsNothing);
+      expect(find.byTooltip('聚合目录'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('series-edition-filter-menu')),
+        findsOneWidget,
+      );
       await tester.ensureVisible(_filter('台版'));
       expect(_filter('台版').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
