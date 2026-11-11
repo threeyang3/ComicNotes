@@ -12,6 +12,7 @@ import 'chapter_candidates.dart';
 import 'editorial_ocr_panel.dart';
 import 'editorial_session.dart';
 import 'online_metadata_dialog.dart';
+import '../companions/companion_dialog.dart';
 
 class EditorialResult {
   const EditorialResult({this.saved = false, this.pageIndex});
@@ -629,6 +630,24 @@ class _EditorialDialogState extends State<EditorialDialog> {
         _syncControllers();
         _message = '已将在线候选加入整理草稿，请核对字段后保存到书库。';
       });
+    }
+  }
+
+  Future<void> _companions() async {
+    if (_busy || _invalid.isNotEmpty || !session.documentIsCurrent) return;
+    try {
+      await showCompanionDialog(context, session);
+      if (mounted) {
+        setState(() {
+          _syncControllers();
+          if (session.dirty) {
+            _tab = 1;
+            _message = '外挂资料已载入草稿，请核对后保存到书库。';
+          }
+        });
+      }
+    } catch (error) {
+      _error(error);
     }
   }
 
@@ -1301,9 +1320,15 @@ class _EditorialDialogState extends State<EditorialDialog> {
             tooltip: '导入与导出',
             enabled: !_busy && _invalid.isEmpty && documentIsCurrent,
             icon: const Icon(Icons.ios_share),
-            onSelected: (value) =>
-                value == 'import' ? _importProposal() : _export(value),
+            onSelected: (value) => switch (value) {
+              'import' => _importProposal(),
+              'companions' => _companions(),
+              _ => _export(value),
+            },
             itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: 'companions', child: Text('外挂资料与文件位置…')),
+              const PopupMenuDivider(),
               const PopupMenuItem(value: 'json', child: Text('导出完整整理 JSON…')),
               if (session.localPath != null)
                 const PopupMenuItem(value: 'mangatag', child: Text('导出兼容侧车…')),
