@@ -126,6 +126,8 @@ void main() {
     await tester.tap(find.text('全部').first);
     await tester.pumpAndSettle();
     final title = find.text('我内心的糟糕念头');
+    await tester.ensureVisible(title);
+    await tester.pumpAndSettle();
     await tester.tap(title);
     await tester.pumpAndSettle();
 
@@ -331,6 +333,17 @@ void main() {
             expect(title.bottom, lessThan(cover.top));
             expect(rail.bottom, lessThanOrEqualTo(resources.top));
             expect(score.left, greaterThan(cover.right));
+            expect(tag.left, greaterThan(cover.right));
+            expect(cover.width, greaterThanOrEqualTo(rail.width / 3 - 1));
+            final activity = find.byKey(
+              const ValueKey('series-personal-activity'),
+            );
+            expect(activity, findsOneWidget);
+            expect(tester.getTopLeft(activity).dx, greaterThan(cover.right));
+            expect(
+              tester.getTopLeft(activity).dy,
+              greaterThan(relatedLinks.bottom),
+            );
           } else {
             expect(title.top, closeTo(cover.top, 1));
             expect(title.left, greaterThan(cover.right));
@@ -340,9 +353,9 @@ void main() {
             expect(cover.width, closeTo(208, 1));
             expect(score.left, lessThan(cover.right));
             expect(score.top, greaterThan(cover.bottom));
+            expect(tag.top, greaterThan(cover.bottom));
+            expect(tag.left, lessThan(cover.right));
           }
-          expect(tag.top, greaterThan(cover.bottom));
-          expect(tag.left, lessThan(cover.right));
           if (!dark) {
             final scrollable = find
                 .descendant(
@@ -747,8 +760,10 @@ void main() {
     final selector = find.byTooltip('选择卷册范围');
     expect(find.text('第001–100话'), findsOneWidget);
     expect(find.text('第001–010话'), findsOneWidget);
-    final toolbarY = tester.getCenter(find.text('卷册与版本')).dy;
+    final toolbarY = tester.getCenter(find.text('卷册列表')).dy;
     for (final control in [
+      find.byKey(const ValueKey('series-display-settings')),
+      find.byKey(const ValueKey('series-edition-filter-menu')),
       selector,
       find.text('1 / 3'),
       find.byTooltip('卷册操作'),
@@ -792,6 +807,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(selector.hitTestable(), findsOneWidget);
     expect(find.byTooltip('卷册操作').hitTestable(), findsOneWidget);
+    expect(find.text('卷册列表'), findsOneWidget);
+    expect(find.text('版本'), findsNothing);
+    expect(find.byIcon(CupertinoIcons.arrow_up_arrow_down), findsOneWidget);
+    final compactY = tester.getCenter(find.text('卷册列表')).dy;
+    for (final control in [
+      find.byKey(const ValueKey('series-display-settings')),
+      find.byKey(const ValueKey('series-edition-filter-menu')),
+      selector,
+      find.byTooltip('上一组卷册'),
+      find.byTooltip('下一组卷册'),
+      find.byTooltip('卷册操作'),
+    ]) {
+      expect(tester.getCenter(control).dy, closeTo(compactY, 2));
+    }
     expect(find.text('1 / 3'), findsNothing);
     expect(find.text('卷号升序'), findsNothing);
     expect(tester.takeException(), isNull);

@@ -83,11 +83,13 @@ class SeriesEditionFilterMenu extends StatelessWidget {
     required this.options,
     required this.selected,
     required this.onChanged,
+    this.compact = false,
   });
 
   final List<SeriesEditionOption> options;
   final SeriesEditionFilter selected;
   final ValueChanged<SeriesEditionFilter> onChanged;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -108,7 +110,10 @@ class SeriesEditionFilterMenu extends StatelessWidget {
       child: Container(
         key: ValueKey(selected),
         height: 32,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
+        width: compact ? 32 : null,
+        padding: compact
+            ? EdgeInsets.zero
+            : const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
           color: selected.isAll
               ? palette.surfaceElevated
@@ -125,24 +130,29 @@ class SeriesEditionFilterMenu extends StatelessWidget {
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(
-              CupertinoIcons.line_horizontal_3,
-              size: 14,
+              Icons.layers_outlined,
+              size: compact ? 15 : 14,
               color: selected.isAll ? palette.textSecondary : palette.accent,
             ),
-            const SizedBox(width: 6),
-            Text(
-              '版本',
-              style: TextStyle(
-                fontSize: 12,
-                color: selected.isAll ? palette.textSecondary : palette.accent,
+            if (!compact) ...[
+              const SizedBox(width: 6),
+              Text(
+                '版本',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: selected.isAll
+                      ? palette.textSecondary
+                      : palette.accent,
+                ),
               ),
-            ),
-            const SizedBox(width: 4),
+            ],
+            SizedBox(width: compact ? 1 : 4),
             Icon(
               CupertinoIcons.chevron_down,
-              size: 10,
+              size: compact ? 8 : 10,
               color: selected.isAll ? palette.textSecondary : palette.accent,
             ),
           ],

@@ -267,6 +267,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  VoidCallback? get _syncNutstoreNow {
+    final model = widget.nutstoreSync;
+    if (model == null || model.target == null || model.busy) return null;
+    return () {
+      if (model.target != null && !model.busy) unawaited(model.syncNow());
+    };
+  }
+
   VoidCallback? get _openAgentSettings {
     final settings = widget.agentSettings;
     return settings == null ? null : () => showAgentSettings(context, settings);
@@ -308,6 +316,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         onReadingSync: _openReadingSync,
         onBaiduUpload: _openBaiduUpload,
         onNutstoreSync: _openNutstoreSync,
+        onNutstoreSyncNow: _syncNutstoreNow,
         onAgentSettings: _openAgentSettings,
         onLocalStorage: _openLocalStorage,
         onFileAssociations: _useNativeSettings
@@ -1022,6 +1031,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onReadingSync: _openReadingSync,
                         onBaiduUpload: _openBaiduUpload,
                         onNutstoreSync: _openNutstoreSync,
+                        onNutstoreSyncNow: _syncNutstoreNow,
                         onAgentSettings: _openAgentSettings,
                         onLocalStorage: _openLocalStorage,
                         onFileAssociations: _useNativeSettings
@@ -4704,23 +4714,18 @@ class _SeriesDetailScreen extends StatelessWidget {
                     child: SeriesSynopsis(description: description),
                   ),
                 );
-                final coverRail = Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SeriesDetailCoverRail(
-                      onBrowseAuthor: onBrowseAuthor,
-                      summary: summary,
-                      compact: compact,
-                      readingEditions: resourceOverview.editions,
-                      covers: covers,
-                      cachedCoversOnly: fullSeries,
-                      discovery: discovery,
-                      appPreferences: appPreferences,
-                      relatedLinks: relatedLinks,
-                      onContextMenu: showContextMenu,
-                    ),
-                    ?personalActivity,
-                  ],
+                final coverRail = SeriesDetailCoverRail(
+                  onBrowseAuthor: onBrowseAuthor,
+                  summary: summary,
+                  compact: compact,
+                  readingEditions: resourceOverview.editions,
+                  covers: covers,
+                  cachedCoversOnly: fullSeries,
+                  discovery: discovery,
+                  appPreferences: appPreferences,
+                  relatedLinks: relatedLinks,
+                  activity: personalActivity,
+                  onContextMenu: showContextMenu,
                 );
                 final rail = SliverToBoxAdapter(
                   child: compact
@@ -5043,9 +5048,14 @@ class _SeriesDetailScreen extends StatelessWidget {
     final heading = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Text(
-          '卷册与版本',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        const Flexible(
+          child: Text(
+            '卷册列表',
+            key: ValueKey('series-volume-list-heading'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          ),
         ),
         if (selectionButton != null) ...[
           const SizedBox(width: 4),
@@ -5054,164 +5064,188 @@ class _SeriesDetailScreen extends StatelessWidget {
       ],
     );
 
-    Widget controls({required bool compact}) => Wrap(
-      alignment: WrapAlignment.end,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 6,
-      runSpacing: 4,
-      children: [
-        CNPopupMenuButton<Object>(
-          key: const ValueKey('series-display-settings'),
-          tooltip: '卷册显示设置',
-          icon: const Icon(CupertinoIcons.square_grid_2x2, size: 16),
-          onSelected: (value) {
-            try {
-              if (value is SeriesVolumeLayout) {
-                appPreferences.setSeriesVolumeLayout(value);
-              } else if (value is int) {
-                if (groups.isNotEmpty) {
-                  onVolumeGroupChanged(
-                    groups[activeGroup].entries.first.document.id,
-                  );
+    Widget controls({required bool compact}) {
+      final gap = compact ? 1.0 : 4.0;
+      Widget controlGap() => SizedBox(width: gap);
+      Widget groupMenu() {
+        final items = [
+          for (final (index, group) in groups.indexed)
+            CNCheckedMenuItem(
+              value: index,
+              checked: index == activeGroup,
+              child: Text(group.label),
+            ),
+        ];
+        if (compact) {
+          return CNPopupMenuButton<int>(
+            key: const ValueKey('series-group-menu'),
+            tooltip: '选择卷册范围',
+            initialValue: activeGroup,
+            constraints: const BoxConstraints.tightFor(width: 30, height: 32),
+            padding: EdgeInsets.zero,
+            onSelected: selectGroup,
+            icon: const Icon(CupertinoIcons.square_stack_3d_up, size: 16),
+            itemBuilder: (_) => items,
+          );
+        }
+        return CNPopupMenuButton<int>(
+          key: const ValueKey('series-group-menu'),
+          tooltip: '选择卷册范围',
+          initialValue: activeGroup,
+          onSelected: selectGroup,
+          itemBuilder: (_) => items,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  groups[activeGroup].label,
+                  style: TextStyle(fontSize: 13, color: palette.accent),
+                ),
+                Icon(Icons.arrow_drop_down, size: 16, color: palette.accent),
+              ],
+            ),
+          ),
+        );
+      }
+
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CNPopupMenuButton<Object>(
+            key: const ValueKey('series-display-settings'),
+            tooltip: '卷册显示设置',
+            constraints: compact
+                ? const BoxConstraints.tightFor(width: 30, height: 32)
+                : null,
+            padding: EdgeInsets.zero,
+            icon: const Icon(CupertinoIcons.square_grid_2x2, size: 16),
+            onSelected: (value) {
+              try {
+                if (value is SeriesVolumeLayout) {
+                  appPreferences.setSeriesVolumeLayout(value);
+                } else if (value is int) {
+                  if (groups.isNotEmpty) {
+                    onVolumeGroupChanged(
+                      groups[activeGroup].entries.first.document.id,
+                    );
+                  }
+                  appPreferences.setSeriesVolumesPerPage(value);
                 }
-                appPreferences.setSeriesVolumesPerPage(value);
+              } catch (_) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('显示设置未能保存，请检查本机存储权限后重试。')),
+                );
               }
-            } catch (_) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('显示设置未能保存，请检查本机存储权限后重试。')),
-              );
-            }
-          },
-          itemBuilder: (_) => [
-            for (final layout in SeriesVolumeLayout.values)
-              CNCheckedMenuItem(
-                value: layout,
-                checked: appPreferences.value.seriesVolumeLayout == layout,
-                child: Text(layout.label),
-              ),
-            const PopupMenuDivider(),
-            for (final size in AppPreferences.seriesPageSizes)
-              CNCheckedMenuItem(
-                value: size,
-                checked: appPreferences.value.seriesVolumesPerPage == size,
-                child: Text('每页 $size 卷'),
-              ),
-          ],
-        ),
-        SeriesEditionFilterMenu(
-          options: editionOptions,
-          selected: editionFilter,
-          onChanged: onEditionFilterChanged,
-        ),
-        if (groups.length > 1) ...[
-          if (compact)
-            CNPopupMenuButton<int>(
-              key: const ValueKey('series-group-menu'),
-              tooltip: '选择卷册范围',
-              initialValue: activeGroup,
-              onSelected: selectGroup,
-              icon: const Icon(CupertinoIcons.square_stack_3d_up, size: 16),
-              itemBuilder: (_) => [
-                for (final (index, group) in groups.indexed)
-                  CNCheckedMenuItem(
-                    value: index,
-                    checked: index == activeGroup,
-                    child: Text(group.label),
-                  ),
-              ],
-            )
-          else
-            CNPopupMenuButton<int>(
-              key: const ValueKey('series-group-menu'),
-              tooltip: '选择卷册范围',
-              initialValue: activeGroup,
-              onSelected: selectGroup,
-              itemBuilder: (_) => [
-                for (final (index, group) in groups.indexed)
-                  CNCheckedMenuItem(
-                    value: index,
-                    checked: index == activeGroup,
-                    child: Text(group.label),
-                  ),
-              ],
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      groups[activeGroup].label,
-                      style: TextStyle(fontSize: 13, color: palette.accent),
-                    ),
-                    Icon(
-                      Icons.arrow_drop_down,
-                      size: 16,
-                      color: palette.accent,
-                    ),
-                  ],
+            },
+            itemBuilder: (_) => [
+              for (final layout in SeriesVolumeLayout.values)
+                CNCheckedMenuItem(
+                  value: layout,
+                  checked: appPreferences.value.seriesVolumeLayout == layout,
+                  child: Text(layout.label),
                 ),
-              ),
-            ),
-          IconButton(
-            tooltip: '上一组卷册',
-            constraints: const BoxConstraints.tightFor(width: 30, height: 34),
-            onPressed: activeGroup > 0
-                ? () => selectGroup(activeGroup - 1)
-                : null,
-            icon: const Icon(CupertinoIcons.chevron_left, size: 14),
-          ),
-          if (!compact)
-            Text(
-              '${activeGroup + 1} / ${groups.length}',
-              style: TextStyle(fontSize: 12, color: palette.textSecondary),
-            ),
-          IconButton(
-            tooltip: '下一组卷册',
-            constraints: const BoxConstraints.tightFor(width: 30, height: 34),
-            onPressed: activeGroup < groups.length - 1
-                ? () => selectGroup(activeGroup + 1)
-                : null,
-            icon: const Icon(CupertinoIcons.chevron_right, size: 14),
-          ),
-        ],
-        CNPopupMenuButton<Object>(
-          key: const ValueKey('series-volume-actions'),
-          tooltip: '卷册操作',
-          icon: const Icon(CupertinoIcons.ellipsis, size: 17),
-          onSelected: (value) {
-            if (value is _VolumeSort) {
-              onSort(value);
-            } else if (value == _VolumeMenuAction.chapters) {
-              showChapters?.call(null);
-            }
-          },
-          itemBuilder: (_) => [
-            for (final value in _VolumeSort.values)
-              CNCheckedMenuItem(
-                value: value,
-                checked: value == sort,
-                child: Text(value.label),
-              ),
-            if (showChapters != null) ...[
               const PopupMenuDivider(),
-              PopupMenuItem<Object>(
-                key: const ValueKey('series-chapters-menu-item'),
-                value: _VolumeMenuAction.chapters,
-                child: const Row(
-                  children: [
-                    SizedBox(
-                      width: 24,
-                      child: Icon(CupertinoIcons.list_bullet, size: 16),
-                    ),
-                    Text('聚合目录'),
-                  ],
+              for (final size in AppPreferences.seriesPageSizes)
+                CNCheckedMenuItem(
+                  value: size,
+                  checked: appPreferences.value.seriesVolumesPerPage == size,
+                  child: Text('每页 $size 卷'),
                 ),
+            ],
+          ),
+          controlGap(),
+          SeriesEditionFilterMenu(
+            options: editionOptions,
+            selected: editionFilter,
+            onChanged: onEditionFilterChanged,
+            compact: compact,
+          ),
+          if (groups.length > 1) ...[
+            controlGap(),
+            groupMenu(),
+            controlGap(),
+            IconButton(
+              tooltip: '上一组卷册',
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
+              constraints: BoxConstraints.tightFor(
+                width: compact ? 24 : 30,
+                height: 32,
+              ),
+              onPressed: activeGroup > 0
+                  ? () => selectGroup(activeGroup - 1)
+                  : null,
+              icon: const Icon(CupertinoIcons.chevron_left, size: 14),
+            ),
+            if (!compact) ...[
+              controlGap(),
+              Text(
+                '${activeGroup + 1} / ${groups.length}',
+                style: TextStyle(fontSize: 12, color: palette.textSecondary),
               ),
             ],
+            controlGap(),
+            IconButton(
+              tooltip: '下一组卷册',
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
+              constraints: BoxConstraints.tightFor(
+                width: compact ? 24 : 30,
+                height: 32,
+              ),
+              onPressed: activeGroup < groups.length - 1
+                  ? () => selectGroup(activeGroup + 1)
+                  : null,
+              icon: const Icon(CupertinoIcons.chevron_right, size: 14),
+            ),
           ],
-        ),
-      ],
-    );
+          controlGap(),
+          CNPopupMenuButton<Object>(
+            key: const ValueKey('series-volume-actions'),
+            tooltip: '卷册操作',
+            constraints: compact
+                ? const BoxConstraints.tightFor(width: 30, height: 32)
+                : null,
+            padding: EdgeInsets.zero,
+            icon: const Icon(CupertinoIcons.arrow_up_arrow_down, size: 16),
+            onSelected: (value) {
+              if (value is _VolumeSort) {
+                onSort(value);
+              } else if (value == _VolumeMenuAction.chapters) {
+                showChapters?.call(null);
+              }
+            },
+            itemBuilder: (_) => [
+              for (final value in _VolumeSort.values)
+                CNCheckedMenuItem(
+                  value: value,
+                  checked: value == sort,
+                  child: Text(value.label),
+                ),
+              if (showChapters != null) ...[
+                const PopupMenuDivider(),
+                PopupMenuItem<Object>(
+                  key: const ValueKey('series-chapters-menu-item'),
+                  value: _VolumeMenuAction.chapters,
+                  child: const Row(
+                    children: [
+                      SizedBox(
+                        width: 24,
+                        child: Icon(CupertinoIcons.list_bullet, size: 16),
+                      ),
+                      Text('聚合目录'),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.only(top: 10, bottom: 3),
       child: Column(
@@ -5227,33 +5261,24 @@ class _SeriesDetailScreen extends StatelessWidget {
             ),
           LayoutBuilder(
             builder: (context, constraints) {
-              final compact = constraints.maxWidth < 620;
-              final inline =
-                  constraints.maxWidth >= (groups.length > 1 ? 540 : 430);
+              final compact = constraints.maxWidth < 560;
               final controlRow = controls(compact: compact);
-              return !inline
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        heading,
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: controlRow,
-                        ),
-                      ],
-                    )
-                  : Row(
-                      children: [
-                        heading,
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Align(
-                            alignment: Alignment.centerRight,
-                            child: controlRow,
-                          ),
-                        ),
-                      ],
-                    );
+              return Row(
+                children: [
+                  Flexible(child: heading),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: controlRow,
+                      ),
+                    ),
+                  ),
+                ],
+              );
             },
           ),
           if (selection.active) selection.buildActions(context),

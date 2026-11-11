@@ -18,6 +18,7 @@ class SettingsPage extends StatefulWidget {
     this.onReadingSync,
     this.onBaiduUpload,
     this.onNutstoreSync,
+    this.onNutstoreSyncNow,
     this.onAgentSettings,
     this.onLocalStorage,
     this.onFileAssociations,
@@ -32,6 +33,7 @@ class SettingsPage extends StatefulWidget {
   final VoidCallback? onAccounts, onBangumi, onBackup, onNotes, onReadingSync;
   final VoidCallback? onBaiduUpload,
       onNutstoreSync,
+      onNutstoreSyncNow,
       onAgentSettings,
       onLocalStorage;
   final VoidCallback? onFileAssociations;
@@ -61,6 +63,7 @@ class _SettingsPageState extends State<SettingsPage>
     'readingSync': widget.onReadingSync,
     'baiduUpload': widget.onBaiduUpload,
     'nutstoreSync': widget.onNutstoreSync,
+    'nutstoreSyncNow': widget.onNutstoreSyncNow,
     'agentSettings': widget.onAgentSettings,
     'localStorage': widget.onLocalStorage,
     'fileAssociations': widget.onFileAssociations,
@@ -116,7 +119,12 @@ class _SettingsPageState extends State<SettingsPage>
           final items = section.items.where((item) {
             if (item.control == SettingsControl.action &&
                 actions[item.id] == null &&
-                !const {'accounts', 'backup', 'notes'}.contains(item.id)) {
+                !const {
+                  'accounts',
+                  'backup',
+                  'notes',
+                  'nutstoreSyncNow',
+                }.contains(item.id)) {
               return false;
             }
             return query.isEmpty ||
@@ -485,6 +493,7 @@ class _SettingsPageState extends State<SettingsPage>
     'sun.max' => Icons.brightness_6_outlined,
     'command' => Icons.terminal,
     'arrow.triangle.2.circlepath' => Icons.sync,
+    'arrow.clockwise' => Icons.refresh,
     'book' || 'book.closed' => Icons.menu_book_outlined,
     _ => Icons.tune,
   };

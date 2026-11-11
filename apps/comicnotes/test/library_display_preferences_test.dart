@@ -181,7 +181,7 @@ void main() {
     expect(find.byType(SeriesResourceOverviewPanel), findsOneWidget);
     expect(
       tester.getTopLeft(find.text('作品简介')).dy,
-      greaterThan(tester.getTopLeft(find.text('卷册与版本')).dy),
+      greaterThan(tester.getTopLeft(find.text('卷册列表')).dy),
     );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());

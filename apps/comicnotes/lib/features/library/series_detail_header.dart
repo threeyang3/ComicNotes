@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
@@ -291,6 +293,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
     this.appPreferences,
     this.onBrowseAuthor,
     this.relatedLinks,
+    this.activity,
     this.onContextMenu,
   });
 
@@ -303,36 +306,12 @@ class SeriesDetailCoverRail extends StatelessWidget {
   final AppPreferencesStore? appPreferences;
   final ValueChanged<String>? onBrowseAuthor;
   final Widget? relatedLinks;
+  final Widget? activity;
   final ValueChanged<Offset>? onContextMenu;
 
   @override
   Widget build(BuildContext context) {
     final series = summary.series;
-    final cover = GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onSecondaryTapUp: onContextMenu == null
-          ? null
-          : (details) => onContextMenu!(details.globalPosition),
-      onLongPressStart: onContextMenu == null
-          ? null
-          : (details) => onContextMenu!(details.globalPosition),
-      child: SizedBox(
-        width: compact ? 88 : double.infinity,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(6),
-          child: ComicCover(
-            title: series.title,
-            seriesCover: seriesArtworkUri(summary),
-            applyFolderCover: summary.series.coverUri == null,
-            document: seriesCoverEntry(summary).document,
-            cache: covers,
-            cachedOnly: cachedCoversOnly,
-            priority: CoverPriority.foreground,
-            adaptiveHeight: true,
-          ),
-        ),
-      ),
-    );
     final sources = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -353,23 +332,10 @@ class SeriesDetailCoverRail extends StatelessWidget {
         ],
       ],
     );
-    return Column(
+    final details = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (compact)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              cover,
-              const SizedBox(width: 12),
-              Expanded(child: sources),
-            ],
-          )
-        else ...[
-          cover,
-          const SizedBox(height: 10),
-          sources,
-        ],
+        sources,
         ListenableBuilder(
           listenable: Listenable.merge([appPreferences]),
           builder: (context, _) =>
@@ -384,7 +350,53 @@ class SeriesDetailCoverRail extends StatelessWidget {
             seriesId: series.id.value,
             appPreferences: appPreferences,
           ),
+        ?activity,
       ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final coverWidth = compact
+            ? math.max(112.0, constraints.maxWidth / 3)
+            : double.infinity;
+        final cover = GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onSecondaryTapUp: onContextMenu == null
+              ? null
+              : (details) => onContextMenu!(details.globalPosition),
+          onLongPressStart: onContextMenu == null
+              ? null
+              : (details) => onContextMenu!(details.globalPosition),
+          child: SizedBox(
+            width: coverWidth,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: ComicCover(
+                title: series.title,
+                seriesCover: seriesArtworkUri(summary),
+                applyFolderCover: summary.series.coverUri == null,
+                document: seriesCoverEntry(summary).document,
+                cache: covers,
+                cachedOnly: cachedCoversOnly,
+                priority: CoverPriority.foreground,
+                adaptiveHeight: true,
+              ),
+            ),
+          ),
+        );
+        return compact
+            ? Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  cover,
+                  const SizedBox(width: 12),
+                  Expanded(child: details),
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [cover, const SizedBox(height: 10), details],
+              );
+      },
     );
   }
 }

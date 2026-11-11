@@ -78,7 +78,11 @@ void main() {
           expect(sample(.9, .4), _rgba(_incoming));
           expect(sample(.1, .4), isNot(_rgba(_incoming)));
           final back = sample(.42, .5);
-          expect(back.take(3), everyElement(greaterThan(180)));
+          expect(back, isNot(_rgba(_incoming)));
+          final channels = back.take(3).toList()..sort();
+          // The verso keeps visible, mirrored ink from the departing page.
+          // An opaque paper fill would collapse these channels toward grey.
+          expect(channels.last - channels.first, greaterThan(20));
           // The turned bottom corner has advanced farther than the top corner.
           // A flat wipe or slide cannot satisfy these two samples together.
           expect(sample(.51, .9), _rgba(_incoming));

@@ -26,7 +26,10 @@ class ShelfGrid extends StatelessWidget {
       final available = math.max(1.0, constraints.maxWidth - margin * 2);
       final columns = math.max(
         1,
-        ((available + gap) / (coverWidth + gap)).round(),
+        // Keep each cell at least as wide as the selected preset, then cap the
+        // expansion below. Rounding to the nearest capacity previously let
+        // adjacent presets collapse onto the same final width.
+        ((available + gap) / (coverWidth + gap)).floor(),
       );
       final width = math.min(
         coverWidth * 1.15,

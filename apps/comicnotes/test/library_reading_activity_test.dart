@@ -69,7 +69,7 @@ void main() {
       expect(find.byTooltip('写评价'), findsOneWidget);
       expect(
         tester.getRect(activity).right,
-        lessThan(tester.getTopLeft(find.text('卷册与版本')).dx),
+        lessThan(tester.getTopLeft(find.text('卷册列表')).dx),
       );
       await tester.ensureVisible(readingTime);
       await tester.tap(readingTime);

@@ -2154,6 +2154,42 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+
+  testWidgets(
+    'plain drag previews a curl turn without waiting for long press',
+    (tester) async {
+      await _setViewport(tester);
+      final changed = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TestDocument(4),
+            preferences: const ReaderPreferences(turnEffect: 'curl'),
+            onPageChanged: changed.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _decodeVisibleImages(tester);
+      final bounds = tester.getRect(
+        find.byKey(const ValueKey('reader-trackpad')),
+      );
+      final drag = await tester.startGesture(
+        Offset(bounds.left + 120, bounds.center.dy),
+      );
+      await drag.moveBy(const Offset(-150, 0));
+      await drag.moveBy(const Offset(-150, 0));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('reader-page-curl')), findsOneWidget);
+      expect(changed, isEmpty);
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(changed, [1]);
+      expect(find.text('2 / 4'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }
 
 Future<void> _awaitProgressPreview(WidgetTester tester, int page) async {

@@ -129,6 +129,36 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('compact version selector keeps a descriptive icon only', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(360, 640));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SeriesEditionFilterMenu(
+            compact: true,
+            options: seriesEditionOptions([
+              _entry('taiwan', 1, edition: '台版'),
+              _entry('japan', 2, edition: '日版'),
+            ]),
+            selected: const SeriesEditionFilter.all(),
+            onChanged: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('版本'), findsNothing);
+    expect(find.byIcon(Icons.layers_outlined), findsOneWidget);
+    expect(
+      tester.getSize(find.byKey(const ValueKey('series-edition-filter-menu'))),
+      const Size(32, 32),
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'filter survives detail rebuild and reopening without changing data',
     (tester) async {
