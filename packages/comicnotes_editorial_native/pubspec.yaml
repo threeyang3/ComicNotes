@@ -1,0 +1,28 @@
+name: comicnotes_editorial_native
+description: On-demand Apple Vision OCR and verified copy-only CBZ editing.
+publish_to: 'none'
+version: 0.1.0
+resolution: workspace
+
+environment:
+  sdk: '>=3.11.1 <4.0.0'
+  flutter: '>=3.44.9'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  plugin:
+    platforms:
+      ios:
+        pluginClass: ComicNotesEditorialPlugin
+        sharedDarwinSource: true
+      macos:
+        pluginClass: ComicNotesEditorialPlugin
+        sharedDarwinSource: true

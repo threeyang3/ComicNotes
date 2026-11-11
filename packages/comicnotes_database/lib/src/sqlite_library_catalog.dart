@@ -14,10 +14,13 @@ import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'database_schema.dart';
+import 'editorial_model.dart';
 import 'library_chapter_directory.dart';
 import 'library_remote_reference.dart';
 import 'library_remote_relocation.dart';
 import 'sqlite_library_organization.dart';
+
+part 'sqlite_editorial_catalog.dart';
 
 typedef _RemoteVersionKey = ({
   String provider,
@@ -49,12 +52,14 @@ class SqliteLibraryCatalog
   Stream<void> get chapterDirectoryChanges => _chapterDirectoryChanges.stream;
   int _organizationDepth = 0;
   bool _pendingOrganizationChange = false;
+  bool _pendingChapterDirectoryChange = false;
   final _pendingNewSeries = <Series>[];
 
   /// A batch of existing UI and Agent writers can share this transaction.
   T commitOrganizationChanges<T>(T Function() changes, {bool notify = true}) {
     final savepoint = 'catalog_organization_$_organizationDepth';
     final pendingBefore = _pendingOrganizationChange;
+    final pendingChaptersBefore = _pendingChapterDirectoryChange;
     final newSeriesBefore = _pendingNewSeries.length;
     _database.execute('SAVEPOINT $savepoint');
     _organizationDepth++;
@@ -67,6 +72,7 @@ class SqliteLibraryCatalog
       _database.execute('ROLLBACK TO $savepoint');
       _database.execute('RELEASE $savepoint');
       _pendingOrganizationChange = pendingBefore;
+      _pendingChapterDirectoryChange = pendingChaptersBefore;
       _pendingNewSeries.length = newSeriesBefore;
       rethrow;
     } finally {
@@ -80,6 +86,10 @@ class SqliteLibraryCatalog
       for (final series in newSeries) {
         _reportNewSeries(series);
       }
+    }
+    if (_organizationDepth == 0 && _pendingChapterDirectoryChange) {
+      _pendingChapterDirectoryChange = false;
+      chapterDirectoryDidChange();
     }
     return result;
   }
@@ -527,6 +537,7 @@ class SqliteLibraryCatalog
           "UPDATE document_replicas SET fingerprint=? WHERE document_id=? AND kind='remote'",
           [document.fingerprint, document.id.value],
         );
+        _reprojectEditorial(document.id);
       }
       _database.execute('COMMIT');
     } catch (_) {
@@ -562,6 +573,8 @@ class SqliteLibraryCatalog
     bool offline = false,
   }) {
     final local = _localChapterCache(id);
+    final manual = _manualChapterCache(id, local);
+    if (manual != null) return manual;
     if (local != null && !offline) return local;
     final shared = _sharedChapterDirectory(id);
     if (shared == null) return local;
@@ -610,60 +623,74 @@ class SqliteLibraryCatalog
   @override
   void saveChapterCache(DocumentId id, DocumentChapterCacheEntry entry) {
     final published = commitOrganizationChanges(() {
-      final identity = _chapterIdentity(id);
-      if (identity == null) return false;
-      final previous = _localChapterCache(id);
-      final chapters = jsonEncode(chaptersToJson(entry.chapters));
-      final now = DateTime.now().toUtc();
-      _database.execute(
-        '''INSERT INTO document_chapter_cache
+      final published = _saveNativeChapterCache(id, entry);
+      _reprojectEditorial(id);
+      return published;
+    }, notify: false);
+    if (published) chapterDirectoryDidChange();
+  }
+
+  bool _saveNativeChapterCache(DocumentId id, DocumentChapterCacheEntry entry) {
+    final identity = _chapterIdentity(id);
+    if (identity == null) return false;
+    final previous = _localChapterCache(id);
+    final chapters = jsonEncode(chaptersToJson(entry.chapters));
+    final now = DateTime.now().toUtc();
+    _database.execute(
+      '''INSERT INTO document_chapter_cache
           (document_id, source_version, chapters, fingerprint, page_count, observed_at)
         VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(document_id) DO UPDATE SET
           source_version=excluded.source_version, chapters=excluded.chapters,
           fingerprint=excluded.fingerprint, page_count=excluded.page_count,
           observed_at=excluded.observed_at''',
-        [
-          id.value,
-          entry.sourceVersion,
-          chapters,
-          entry.fingerprint,
-          entry.pageCount,
-          now.toIso8601String(),
-        ],
-      );
-      if (entry.fingerprint == null ||
-          entry.pageCount == null ||
-          identity['fingerprint'] != entry.fingerprint ||
-          identity['page_count'] != entry.pageCount) {
+      [
+        id.value,
+        entry.sourceVersion,
+        chapters,
+        entry.fingerprint,
+        entry.pageCount,
+        now.toIso8601String(),
+      ],
+    );
+    if (entry.fingerprint == null ||
+        entry.pageCount == null ||
+        identity['fingerprint'] != entry.fingerprint ||
+        identity['page_count'] != entry.pageCount) {
+      return false;
+    }
+    final shared = _sharedChapterDirectory(id);
+    if (shared != null) {
+      if (chapters == jsonEncode(chaptersToJson(shared.chapters))) {
         return false;
       }
-      final shared = _sharedChapterDirectory(id);
-      if (shared != null) {
-        if (chapters == jsonEncode(chaptersToJson(shared.chapters))) {
-          return false;
-        }
-        // A first read on a receiving device might see a different or missing
-        // companion file. Publish a change only after this device had a baseline.
-        if (previous == null ||
-            chapters == jsonEncode(chaptersToJson(previous.chapters))) {
-          return false;
-        }
+      // A first read on a receiving device might see a different or missing
+      // companion file. Publish a change only after this device had a baseline.
+      if (previous == null ||
+          chapters == jsonEncode(chaptersToJson(previous.chapters))) {
+        return false;
       }
-      final directory = LibraryChapterDirectory(
-        documentId: id,
-        format: DocumentFormat.values.byName(identity['format'] as String),
-        fingerprint: entry.fingerprint!,
-        pageCount: entry.pageCount!,
-        updatedAt: shared != null && !now.isAfter(shared.updatedAt)
-            ? shared.updatedAt.add(const Duration(microseconds: 1))
-            : now,
-        chapters: entry.chapters,
-      );
-      if (!directory.valid) return false;
-      _writeSharedChapterDirectory(directory, id, chapters);
-      return true;
-    }, notify: false);
-    if (published) _chapterDirectoryChanges.add(null);
+    }
+    final directory = LibraryChapterDirectory(
+      documentId: id,
+      format: DocumentFormat.values.byName(identity['format'] as String),
+      fingerprint: entry.fingerprint!,
+      pageCount: entry.pageCount!,
+      updatedAt: shared != null && !now.isAfter(shared.updatedAt)
+          ? shared.updatedAt.add(const Duration(microseconds: 1))
+          : now,
+      chapters: entry.chapters,
+    );
+    if (!directory.valid) return false;
+    _writeSharedChapterDirectory(directory, id, chapters);
+    return true;
+  }
+
+  void chapterDirectoryDidChange() {
+    if (_organizationDepth != 0) {
+      _pendingChapterDirectoryChange = true;
+      return;
+    }
+    _notifyAfterCommit(() => _chapterDirectoryChanges.add(null));
   }
 
   Row? _chapterIdentity(DocumentId id) => _database
@@ -699,10 +726,12 @@ class SqliteLibraryCatalog
     return row == null ? null : _readSharedChapterDirectory(row);
   }
 
-  List<LibraryChapterDirectory> exportChapterDirectories() => _database
-      .select('$_currentSharedChapters ORDER BY c.document_id')
-      .map(_readSharedChapterDirectory)
-      .toList();
+  List<LibraryChapterDirectory> exportChapterDirectories() =>
+      _withEditorialStates(
+        _database
+            .select('$_currentSharedChapters ORDER BY c.document_id')
+            .map(_readSharedChapterDirectory),
+      );
 
   int mergeChapterDirectories(Iterable<LibraryChapterDirectory> directories) =>
       commitOrganizationChanges(() {
@@ -719,6 +748,11 @@ class SqliteLibraryCatalog
               identity['fingerprint'] != directory.fingerprint ||
               identity['page_count'] != directory.pageCount)
             continue;
+          final beforeEditorial = editorialState(id).revision;
+          if (_mergeEditorialDirectory(directory, id)) {
+            if (editorialState(id).revision != beforeEditorial) changed++;
+            continue;
+          }
           final existing = _sharedChapterDirectory(id);
           final chapters = jsonEncode(chaptersToJson(directory.chapters));
           if (existing != null) {
@@ -778,6 +812,7 @@ class SqliteLibraryCatalog
     _database.execute('BEGIN IMMEDIATE');
     try {
       _replaceDocumentPages(documentId, incoming);
+      _reprojectEditorial(documentId);
       _database.execute('COMMIT');
     } catch (_) {
       _database.execute('ROLLBACK');
@@ -2620,6 +2655,7 @@ class SqliteLibraryCatalog
         'DELETE FROM library_synced_documents WHERE document_id=?',
         [id.value],
       );
+      _reprojectEditorial(id);
       _database.execute('COMMIT');
     } catch (_) {
       _database.execute('ROLLBACK');
@@ -2645,14 +2681,26 @@ class SqliteLibraryCatalog
     final importedAt = document.createdAt.toUtc().toIso8601String();
     final id = publication.id.value;
     final documentId = document.id.value;
+    final preserveNumber = _hasEditorialPublicationNumber(publication.id)
+        ? 1
+        : 0;
     if (!existingSeries)
       _database.execute(
         '''INSERT INTO series
         (id, title, original_title, author, cover_uri, description, publication_status, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET title=excluded.title, author=excluded.author,
-          cover_uri=excluded.cover_uri, description=excluded.description,
-          publication_status=excluded.publication_status, updated_at=excluded.updated_at''',
+        ON CONFLICT(id) DO UPDATE SET
+          title=CASE WHEN EXISTS(SELECT 1 FROM series_field_locks WHERE series_id=series.id AND field='title')
+            THEN series.title ELSE excluded.title END,
+          author=CASE WHEN EXISTS(SELECT 1 FROM series_field_locks WHERE series_id=series.id AND field='author')
+            THEN series.author ELSE excluded.author END,
+          cover_uri=CASE WHEN EXISTS(SELECT 1 FROM series_field_locks WHERE series_id=series.id AND field='cover_uri')
+            THEN series.cover_uri ELSE excluded.cover_uri END,
+          description=CASE WHEN EXISTS(SELECT 1 FROM series_field_locks WHERE series_id=series.id AND field='description')
+            THEN series.description ELSE excluded.description END,
+          publication_status=CASE WHEN EXISTS(SELECT 1 FROM series_field_locks WHERE series_id=series.id AND field='publication_status')
+            THEN series.publication_status ELSE excluded.publication_status END,
+          updated_at=excluded.updated_at''',
         [
           entry.series.id.value,
           entry.series.title,
@@ -2670,7 +2718,8 @@ class SqliteLibraryCatalog
         (id, series_id, type, title, sort_order, number, release_date, cover_uri)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET series_id=excluded.series_id, type=excluded.type,
-          sort_order=excluded.sort_order, number=excluded.number,
+          sort_order=CASE WHEN $preserveNumber=1 THEN publications.sort_order ELSE excluded.sort_order END,
+          number=CASE WHEN $preserveNumber=1 THEN publications.number ELSE excluded.number END,
           release_date=excluded.release_date, cover_uri=excluded.cover_uri''',
       [
         id,
@@ -2714,6 +2763,7 @@ class SqliteLibraryCatalog
         : document.pages;
     if (pages.isNotEmpty) {
       _replaceDocumentPages(DocumentId(documentId), pages);
+      _reprojectEditorial(document.id);
     }
     if (entry.replica case final replica?) {
       _writeReplica(replica, documentId: document.id);

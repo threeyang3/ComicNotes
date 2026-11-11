@@ -96,10 +96,12 @@ void main() {
       const quark = 'manjian-quark-$device.json';
       const quarkLocal = 'manjian-quark-local-$device.json';
       const quarkAccounts = 'manjian-quark-accounts-$device.json';
+      const chapterEdits = 'manjian-chapter-edits-$device.json';
       const invalidLocal = 'manjian-quark-local-not-a-device.json';
       const writableManifests = {
         '$directory$manifest',
         '$directory$quarkLocal',
+        '$directory$chapterEdits',
       };
       final directories = {parent};
       final files = <String, List<int>>{};
@@ -260,6 +262,30 @@ void main() {
       }
       expect(updatedInPlace.last, '$directory$quarkLocal');
       expect(files['$directory$invalidLocal'], [6]);
+
+      // The edit companion is a separate, bounded manifest in the same sync
+      // directory. Existing library/chapter name filters must ignore it.
+      expect(await sync.readChapterEditsManifest(chapterEdits), isNull);
+      await sync.writeChapterEditsManifest(chapterEdits, bytes);
+      await sync.writeChapterEditsManifest(
+        chapterEdits,
+        updated,
+        replaceExisting: true,
+      );
+      expect(await sync.readChapterEditsManifest(chapterEdits), updated);
+      final withEdits = await sync.listSyncManifests();
+      expect(withEdits.chapterEdits, [chapterEdits]);
+      expect(withEdits.chapters, isEmpty);
+      expect(withEdits.library, [manifest]);
+      expect(updatedInPlace.last, '$directory$chapterEdits');
+      expect(() => sync.readChapterManifest(chapterEdits), throwsArgumentError);
+      for (final name in [manifest, quark, '../$chapterEdits']) {
+        expect(() => sync.readChapterEditsManifest(name), throwsArgumentError);
+        expect(
+          () => sync.writeChapterEditsManifest(name, bytes),
+          throwsArgumentError,
+        );
+      }
     },
   );
 

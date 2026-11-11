@@ -80,6 +80,8 @@ class ComicReaderScreen extends StatefulWidget {
     this.annotations = const [],
     this.navigatorAnnotations,
     this.onNavigateToAnnotation,
+    this.chapterProvider,
+    this.onEditDocument,
     this.onRegionCreated,
     this.createAnnotation,
     this.onSaveAnnotation,
@@ -153,6 +155,8 @@ class ComicReaderScreen extends StatefulWidget {
 
   /// Returns a page in this document, or null after handling a volume switch.
   final Future<int?> Function(Annotation)? onNavigateToAnnotation;
+  final List<ComicChapter> Function()? chapterProvider;
+  final Future<int?> Function(int pageIndex, int quarterTurns)? onEditDocument;
   final Future<Annotation?> Function(
     int pageIndex,
     PageId pageId,
@@ -460,6 +464,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _draft != null ||
       _savingCapture ||
       _sharingPage ||
+      _editorialOpen ||
       _pageTiming != null ||
       _curlFrame != null ||
       _volumeBusy ||
@@ -724,6 +729,28 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   static const _navigatorTitle = '章节目录';
   static const _annotationActionPrefix = 'annotation:';
+  bool _editorialOpen = false;
+
+  Future<void> _editDocument() async {
+    if (_editorialOpen || _volumeBusy || widget.onEditDocument == null) return;
+    _editorialOpen = true;
+    _publishReadingPause();
+    try {
+      final page = await widget.onEditDocument!(
+        _page,
+        _rotationFor(_page).quarterTurns,
+      );
+      if (!mounted || _leavingReader || _volumeBusy) return;
+      if (page != null && page >= 0 && page < widget.document.pageCount) {
+        _setPage(page);
+      }
+      setState(() {});
+      _focusNode.requestFocus();
+    } finally {
+      _editorialOpen = false;
+      if (mounted) _publishReadingPause();
+    }
+  }
 
   Future<void> _openNavigator() async {
     final annotations =
@@ -736,6 +763,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
               document: widget.document,
               page: _page,
               annotations: annotations,
+              chapters: widget.chapterProvider?.call(),
             ),
           );
     if (!mounted || _leavingReader || _volumeBusy) return;
@@ -970,7 +998,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   Future<Object?> _nativeNavigator(
     List<ReaderNavigatorAnnotation> annotations,
   ) async {
-    final chapters = widget.document.embeddedComicInfo?.chapters ?? const [];
+    final chapters =
+        widget.chapterProvider?.call() ??
+        widget.document.embeddedComicInfo?.chapters ??
+        const [];
     final notes = <Map<String, Object?>>[];
     final bookmarks = <Map<String, Object?>>[];
     for (final (index, item) in annotations.indexed) {
@@ -1284,6 +1315,12 @@ Shift + ↑ / ↓  左转／右转当前页
         child: Text('翻页动画…'),
       ),
       const PopupMenuItem(height: 30, value: 'picture', child: Text('画面调整…')),
+      if (widget.onEditDocument != null)
+        const PopupMenuItem(
+          height: 30,
+          value: 'editorial',
+          child: Text('整理章节、资料与文字识别…'),
+        ),
       if (widget.onSetDefaults != null)
         const PopupMenuItem(
           height: 30,
@@ -1307,6 +1344,9 @@ Shift + ↑ / ↓  左转／右转当前页
         return;
       case 'picture':
         unawaited(_openPictureTools());
+        return;
+      case 'editorial':
+        unawaited(_editDocument());
         return;
       case 'turnEffect':
         unawaited(_chooseTurnEffect());

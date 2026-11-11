@@ -69,7 +69,9 @@ class SeriesChapterLoader {
         pageCount: snapshot.pageCount,
       ),
     );
-    return snapshot.chapters;
+    // File refreshes must retain a reviewed library overlay. The catalog
+    // projects it onto the existing chapter cache after checking its anchors.
+    return _chapters(cache?.chapterCache(id)) ?? snapshot.chapters;
   }
 
   List<ComicChapter>? _chapters(DocumentChapterCacheEntry? entry) => entry
