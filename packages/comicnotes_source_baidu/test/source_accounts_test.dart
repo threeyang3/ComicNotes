@@ -852,6 +852,9 @@ void main() {
     ]) {
       db.execute('DROP TABLE $table');
     }
+    db.execute('DROP INDEX IF EXISTS documents_companion_identity');
+    db.execute('DROP TABLE IF EXISTS document_companion_publications');
+    db.execute('DROP TABLE IF EXISTS document_companion_identities');
     db.execute('PRAGMA user_version=4');
     db.execute(
       "INSERT INTO documents (id,format,title,page_count,fingerprint,created_at,updated_at) VALUES ('document','cbz','fixture',1,NULL,'2026-01-01','2026-01-01')",

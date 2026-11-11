@@ -12,6 +12,7 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'database_schema_fixture.dart';
 import 'offline_replica_test.dart'
     show OfflineFixture, StreamedRemote, queueForFixture, queuedState;
 import 'remote_fixture.dart';
@@ -292,6 +293,7 @@ void main() {
       ]) {
         f.db.execute('DROP TABLE $table');
       }
+      dropCompanionSchema(f.db);
       f.db.execute('PRAGMA user_version=5');
       f.db.dispose();
       f.openDb();

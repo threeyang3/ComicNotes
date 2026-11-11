@@ -11,6 +11,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'database_schema_fixture.dart';
+
 LibraryEntry book(
   String id, {
   String series = 's',
@@ -93,6 +95,7 @@ void main() {
     db.execute('DROP TABLE shelf_documents');
     db.execute('DROP TABLE download_queue_items');
     db.execute('DROP TABLE comic_scan_reports');
+    dropCompanionSchema(db);
     db.execute('PRAGMA user_version=9');
     catalog = SqliteLibraryCatalog(db);
     expect(db.userVersion, comicNotesSchemaVersion);

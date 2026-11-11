@@ -1,20 +1,21 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
-import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
-import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/material.dart';
 
 import '../../platform/local_file_access.dart';
 import '../editorial/editorial_session.dart';
+import 'companion_cloud_picker.dart';
 import 'companion_model.dart';
+import 'companion_review_dialog.dart';
 import 'companion_service.dart';
 import 'companion_storage.dart';
+import 'companion_ui.dart';
 
 Future<void> showCompanionDialog(
   BuildContext context,
@@ -47,6 +48,7 @@ class CompanionDialog extends StatefulWidget {
   });
   final EditorialSession session;
   final CompanionEnvironment environment;
+
   @override
   State<CompanionDialog> createState() => _CompanionDialogState();
 }
@@ -65,22 +67,27 @@ class _CompanionDialogState extends State<CompanionDialog> {
   String? _message, _progress;
   bool _picking = false;
   bool get busy => _operation != null || _picking;
+  bool get _supported => const {
+    DocumentFormat.cbz,
+    DocumentFormat.epub,
+  }.contains(session.initialEntry.document.format);
 
   @override
   void dispose() {
     _operation?.cancel();
     final selections = [..._leases];
-    // Keep a selected folder's security scope until in-flight IO has unwound.
     unawaited(
       _running.whenComplete(() async {
         for (final selection in selections) {
           try {
             await _access.release(selection);
-          } catch (_) {}
+          } catch (_) {
+            /* Scope cleanup. */
+          }
         }
       }),
     );
-    // This picker did not register a Finder inbox. Do not pause the app inbox.
+    // This picker does not own the application's Finder inbox/channel handler.
     super.dispose();
   }
 
@@ -95,7 +102,7 @@ class _CompanionDialogState extends State<CompanionDialog> {
       try {
         await body(cancellation.token);
       } catch (error) {
-        if (mounted) setState(() => _message = _safeError(error));
+        if (mounted) setState(() => _message = companionUserError(error));
       } finally {
         if (mounted) {
           setState(() {
@@ -110,7 +117,7 @@ class _CompanionDialogState extends State<CompanionDialog> {
   }
 
   void _onProgress(String value) {
-    if (mounted) setState(() => _progress = value);
+    if (mounted && value != _progress) setState(() => _progress = value);
   }
 
   Future<LocalFileSelection?> _pick({bool folder = false}) async {
@@ -119,53 +126,53 @@ class _CompanionDialogState extends State<CompanionDialog> {
     try {
       return await _access.pick(folder: folder);
     } catch (error) {
-      if (mounted) setState(() => _message = _safeError(error));
+      if (mounted) setState(() => _message = companionUserError(error));
       return null;
     } finally {
       if (mounted) setState(() => _picking = false);
     }
   }
 
-  Future<void> _authorizeFolder() async {
-    final selected = await _pick(folder: true);
-    if (selected == null) return;
+  Future<bool> _retain(LocalFileSelection? selection) async {
+    if (selection == null) return false;
     if (!mounted) {
-      await _access.release(selected);
-      return;
+      await _access.release(selection);
+      return false;
     }
-    _leases.add(selected);
-    setState(() => _message = '已在本窗口内授权所选目录。只会写入明确勾选的漫画旁，不会扫描或改动漫画。');
+    _leases.add(selection);
+    return true;
+  }
+
+  Future<void> _authorizeFolder() async {
+    if (!await _retain(await _pick(folder: true))) return;
+    setState(() => _message = '已在本窗口内授权所选目录。只会写入勾选的漫画旁，不扫描或改动漫画。');
   }
 
   Future<void> _linkLocal() async {
-    final selected = await _pick();
-    if (selected == null) return;
-    if (!mounted) {
-      await _access.release(selected);
-      return;
-    }
-    _leases.add(selected);
-    if (selected.paths.length != 1 ||
-        !selected.paths.single.toLowerCase().endsWith(
+    final selection = await _pick();
+    if (!await _retain(selection)) return;
+    if (selection!.paths.length != 1 ||
+        !selection.paths.single.toLowerCase().endsWith(
           '.${session.initialEntry.document.format.name}',
         ) ||
         !env.registry.contains(const SourceId('local'))) {
-      setState(() => _message = '请选择一份与当前卷册相同的漫画文件。');
+      setState(() => _message = '请选择一份与当前卷册同格式的漫画文件。');
       return;
     }
-    final target = CompanionTarget(
-      source: env.registry.require(const SourceId('local')),
-      locator: SourceLocator(selected.paths.single),
-      label: '本地外部副本',
+    await _link(
+      CompanionTarget(
+        source: env.registry.require(const SourceId('local')),
+        locator: SourceLocator(selection.paths.single),
+        label: '本地外部副本',
+      ),
     );
-    await _link(target);
   }
 
   Future<void> _linkCloud() async {
     final target = await showDialog<CompanionTarget>(
       context: context,
-      builder: (_) => _CloudFilePicker(
-        environment: env,
+      builder: (_) => CompanionCloudPicker(
+        registry: env.registry,
         extension: session.initialEntry.document.format.name,
       ),
     );
@@ -173,18 +180,58 @@ class _CompanionDialogState extends State<CompanionDialog> {
   }
 
   Future<void> _link(CompanionTarget target) async {
+    CompanionLinkReview? review;
+    await _run((token) async {
+      review = await env.previewLink(
+        session,
+        target,
+        token,
+        progress: _onProgress,
+      );
+    });
+    final checked = review;
+    if (!mounted || checked == null) return;
+    final file = checked.file;
     final yes = await _confirm(
-      '核验并关联副本？',
-      '会完整核验候选文件；首次还需要核验一个已有副本。可能需要传输整本漫画。'
-          '验证一致后只增加文件位置，不新建文档、不迁移或覆盖笔记。',
+      '抽样相符，关联为同一漫画？',
+      '${file.location.path}\n\n'
+          '大小：${companionBytes(file.identity.fileSize!)}\n'
+          '修改时间：${file.location.bookStat.modifiedAt?.toLocal() ?? '来源未提供'}\n'
+          '候选读取预算：${companionBytes(file.sampledBytes)} · ${file.sampleRequests} 次读取\n\n'
+          '文件大小、页面索引和前 ${file.identity.firstPageDigests.length} 页内容相符。'
+          '这不是整文件一致证明，后续未抽样页面仍可能不同。'
+          '确认后沿用原文档及阅读记录，不合并另一条已有书目。',
     );
     if (!yes || !mounted) return;
     await _run((token) async {
-      await env.link(session, target, token, progress: _onProgress);
-      if (mounted) {
-        setState(() => _message = '已关联到原有书库文档。阅读进度、页面身份、笔记与整理记录保持原样。');
-      }
+      await env.confirmLink(session, checked, token);
+      if (mounted) setState(() => _message = '已按确认的抽样结果关联。原文档、进度、笔记和目录保持不变。');
     });
+  }
+
+  Future<void> _review(
+    VerifiedCompanionRead result,
+    CancellationToken token,
+  ) async {
+    if (!mounted) return;
+    if (result.bundle.heads.isEmpty) {
+      setState(() => _message = '该漫画旁没有漫笺外挂资料。MangaTag 兼容资料仍沿用原读取路径。');
+      return;
+    }
+    final choice = await showDialog<CompanionImportChoice>(
+      context: context,
+      builder: (_) => CompanionReviewDialog(session: session, read: result),
+    );
+    if (choice == null || !mounted) return;
+    await env.adopt(
+      session,
+      result,
+      choice.snapshot,
+      choice.fields,
+      choice.chapters,
+      token,
+    );
+    if (mounted) setState(() => _message = '已载入可撤销草稿，请返回编辑器核对并保存到书库。');
   }
 
   Future<void> _read(CompanionTarget target) => _run((token) async {
@@ -197,42 +244,18 @@ class _CompanionDialogState extends State<CompanionDialog> {
     if (!mounted) return;
     _paths[target.key] = result.file.location.path;
     _reviewedHeads[target.key] = result.bundle.headIds;
-    if (result.bundle.heads.isEmpty) {
-      setState(() => _message = '该漫画旁没有漫笺外挂资料。MangaTag 兼容资料仍由原有读取路径处理。');
-      return;
-    }
-    final choice = await showDialog<_ImportChoice>(
-      context: context,
-      builder: (_) => _CompanionReview(session: session, read: result),
-    );
-    if (choice == null || !mounted) return;
-    await env.adopt(
-      session,
-      result,
-      choice.snapshot,
-      choice.fields,
-      choice.chapters,
-      token,
-    );
-    if (mounted) {
-      setState(() => _message = '已载入整理草稿，可撤销；请返回编辑器核对并保存到书库。');
-    }
+    await _review(result, token);
   });
 
   Future<void> _importFile() async {
-    final selected = await _pick();
-    if (selected == null) return;
-    if (!mounted) {
-      await _access.release(selected);
-      return;
-    }
-    _leases.add(selected);
-    if (selected.paths.length != 1) {
+    final selection = await _pick();
+    if (!await _retain(selection)) return;
+    if (selection!.paths.length != 1) {
       setState(() => _message = '请选择一份漫笺外挂 JSON。');
       return;
     }
     await _run((token) async {
-      final path = selected.paths.single;
+      final path = selection.paths.single;
       if (!path.toLowerCase().endsWith('.json') ||
           await FileSystemEntity.type(path, followLinks: false) !=
               FileSystemEntityType.file) {
@@ -258,21 +281,7 @@ class _CompanionDialogState extends State<CompanionDialog> {
         token,
         progress: _onProgress,
       );
-      if (!mounted) return;
-      final choice = await showDialog<_ImportChoice>(
-        context: context,
-        builder: (_) => _CompanionReview(session: session, read: result),
-      );
-      if (choice == null || !mounted) return;
-      await env.adopt(
-        session,
-        result,
-        choice.snapshot,
-        choice.fields,
-        choice.chapters,
-        token,
-      );
-      if (mounted) setState(() => _message = '外挂文件已核验并载入草稿；请返回编辑器保存。');
+      await _review(result, token);
     });
   }
 
@@ -283,21 +292,24 @@ class _CompanionDialogState extends State<CompanionDialog> {
     }
     final targets = env
         .targets(session)
-        .where((t) => _selected.contains(t.key))
+        .where((target) => _selected.contains(target.key))
         .toList();
     if (targets.isEmpty) return;
     var previewed = false;
     await _run((token) async {
       for (final target in targets) {
-        final location = await env.previewLocation(session, target, token);
-        _paths[target.key] = location.path;
+        _paths[target.key] = (await env.previewLocation(
+          session,
+          target,
+          token,
+        )).path;
       }
       previewed = true;
     });
     if (!mounted || !previewed) return;
     var resolve = false;
     final reviewed = targets.any(
-      (t) => _reviewedHeads[t.key]?.isNotEmpty == true,
+      (target) => _reviewedHeads[target.key]?.isNotEmpty == true,
     );
     final confirmed = await showDialog<bool>(
       context: context,
@@ -309,34 +321,25 @@ class _CompanionDialogState extends State<CompanionDialog> {
             height: math.min(420.0, MediaQuery.sizeOf(context).height * .55),
             child: ListView(
               children: [
-                Text(
-                  '将写出已保存的公开元数据与 ${session.history.current.chapters.length} 项目录。'
-                  '不包含笔记、评分、阅读进度或账号。公开字段中的文字与链接仍请自行核对。',
-                ),
+                const CompanionPolicyNotice(),
                 const SizedBox(height: 12),
+                Text(
+                  '写出已保存元数据与 ${session.history.current.chapters.length} 项目录。'
+                  '不包含私人笔记、评分、进度或账号；公开文字和链接请自行核对。',
+                ),
                 for (final target in targets)
                   ListTile(
                     dense: true,
                     title: Text(target.label),
-                    subtitle: Text(
-                      _paths[target.key] ??
-                          (target.local
-                              ? target.locator.value
-                              : '将用文件 ID 查询实际同目录位置'),
-                    ),
+                    subtitle: Text(_paths[target.key]!),
                   ),
-                const Text(
-                  '首次建立「漫画完整文件名.manjian.json」，更新采用同目录的摘要命名修订。'
-                  '已有侧车不会被覆盖。每个修订是完整快照；恢复时读取整个修订集合。',
-                ),
+                const Text('首次建立 .manjian.json；更新写入同目录的新修订文件，不覆盖旧文件。'),
                 if (reviewed)
                   CheckboxListTile(
                     value: resolve,
                     onChanged: (value) => change(() => resolve = value == true),
-                    title: const Text('用已保存的书库内容更新已查看的外挂修订／解决分叉'),
-                    subtitle: const Text(
-                      '会以当前书库选择为准，仅确认本窗口已查看的那些修订；新到达的修改会再次阻止发布。',
-                    ),
+                    title: const Text('使用已保存书库内容更新已查看修订／解决分叉'),
+                    subtitle: const Text('只确认本窗口已经查看的修订；新到达的修改会再次阻止发布。'),
                   ),
               ],
             ),
@@ -348,7 +351,7 @@ class _CompanionDialogState extends State<CompanionDialog> {
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('核验并写入所选位置'),
+              child: const Text('抽样核验并写入'),
             ),
           ],
         ),
@@ -371,7 +374,7 @@ class _CompanionDialogState extends State<CompanionDialog> {
         } catch (error) {
           token.throwIfCancelled();
           if (mounted) {
-            setState(() => _messages[target.key] = _safeError(error));
+            setState(() => _messages[target.key] = companionUserError(error));
           }
         }
       }
@@ -383,7 +386,7 @@ class _CompanionDialogState extends State<CompanionDialog> {
         context: context,
         builder: (context) => CNDialog(
           title: Text(title),
-          content: Text(body),
+          content: SingleChildScrollView(child: Text(body)),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -391,7 +394,7 @@ class _CompanionDialogState extends State<CompanionDialog> {
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('确认'),
+              child: const Text('确认关联'),
             ),
           ],
         ),
@@ -401,7 +404,7 @@ class _CompanionDialogState extends State<CompanionDialog> {
   @override
   Widget build(BuildContext context) {
     final current = session.documentIsCurrent;
-    final disabled = busy || !current;
+    final disabled = busy || !current || !_supported;
     final targets = env.targets(session);
     return PopScope(
       canPop: !busy,
@@ -417,17 +420,14 @@ class _CompanionDialogState extends State<CompanionDialog> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (!current) const Text('书库记录已移除或文件版本变化，请返回编辑器重新打开。'),
               Text(
-                session.dirty
-                    ? '有未保存草稿：可读取比较，写出前请先保存到书库。'
-                    : '书库内容已保存；外挂资料按文件位置单独发布。',
+                session.dirty ? '有未保存草稿 · 写出前先保存到书库' : '书库已保存 · 各文件位置独立发布',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
-                runSpacing: 6,
+                runSpacing: 4,
                 children: [
                   TextButton.icon(
                     onPressed: disabled ? null : _linkCloud,
@@ -439,30 +439,52 @@ class _CompanionDialogState extends State<CompanionDialog> {
                     icon: const Icon(Icons.link),
                     label: const Text('关联本地副本'),
                   ),
-                  TextButton(
-                    onPressed: disabled ? null : _authorizeFolder,
-                    child: const Text('授权本地文件夹…'),
-                  ),
-                  TextButton(
-                    onPressed: disabled ? null : _importFile,
-                    child: const Text('导入外挂文件…'),
+                  PopupMenuButton<String>(
+                    tooltip: '更多文件操作',
+                    enabled: !disabled,
+                    onSelected: (value) => value == 'authorize'
+                        ? _authorizeFolder()
+                        : _importFile(),
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: 'authorize',
+                        child: Text('授权本地文件夹…'),
+                      ),
+                      PopupMenuItem(value: 'import', child: Text('导入外挂文件…')),
+                    ],
+                    icon: const Icon(Icons.more_horiz),
                   ),
                 ],
               ),
               if (busy) const LinearProgressIndicator(),
               if (_progress != null)
-                Text(_progress!, style: Theme.of(context).textTheme.bodySmall),
-              if (_message != null)
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Text(_message!),
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Text(
+                    _progress!,
+                    maxLines: 2,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ),
               const Divider(),
               Expanded(
                 child: ListView(
                   children: [
-                    if (targets.isEmpty) const Text('没有已连接的本地或百度网盘位置。请先恢复来源。'),
-                    for (final target in targets) _targetCard(target),
+                    const CompanionPolicyNotice(),
+                    const SizedBox(height: 12),
+                    if (!current) const Text('书库记录已移除或版本变化，请重新打开。'),
+                    if (!_supported) const Text('此格式暂无有界前两页核验，相关操作已停用，不会下载整本。'),
+                    if (_message != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: SelectableText(_message!),
+                      ),
+                    if (targets.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Text('没有已连接的位置。可先关联本地或百度网盘副本。'),
+                      ),
+                    for (final target in targets) _targetCard(target, disabled),
                   ],
                 ),
               ),
@@ -484,24 +506,29 @@ class _CompanionDialogState extends State<CompanionDialog> {
                 ? null
                 : _publish,
             icon: const Icon(Icons.save_outlined),
-            label: const Text('写入所选位置'),
+            label: Text('写入 ${_selected.length} 个位置'),
           ),
         ],
       ),
     );
   }
 
-  Widget _targetCard(CompanionTarget target) {
+  Widget _targetCard(CompanionTarget target, bool disabled) {
     final latest = env.journal.latest(session.id, target);
-    final lastState = latest == null
-        ? '未发布外挂资料'
-        : latest.state == 'verified'
-        ? latest.libraryRevision == session.state.revision
-              ? '上次已发布并回读验证'
-              : '书库已更新，外挂待更新'
+    final pending =
+        latest != null && latest.libraryRevision != session.state.revision;
+    final state = !target.writable
+        ? '只读'
+        : latest == null
+        ? '未发布'
         : latest.state == 'conflict'
-        ? '修订冲突，待比较'
-        : '上次结果待核对／可重试';
+        ? '待解决冲突'
+        : latest.state != 'verified'
+        ? '待核对结果'
+        : pending
+        ? '待更新'
+        : '外挂已回读';
+    final colors = Theme.of(context).colorScheme;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -517,9 +544,14 @@ class _CompanionDialogState extends State<CompanionDialog> {
                     (target.local
                         ? target.locator.value
                         : '文件 ID：${target.locator.value}'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              secondary: Icon(
+                target.local ? Icons.folder_outlined : Icons.cloud_outlined,
               ),
               value: _selected.contains(target.key),
-              onChanged: busy || !target.writable
+              onChanged: disabled || !target.writable
                   ? null
                   : (value) => setState(() {
                       if (value == true) {
@@ -529,15 +561,25 @@ class _CompanionDialogState extends State<CompanionDialog> {
                       }
                     }),
             ),
-            Text(
-              target.writable ? lastState : '$lastState · 当前连接只读',
-              style: Theme.of(context).textTheme.bodySmall,
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Chip(
+                  label: Text(state),
+                  visualDensity: VisualDensity.compact,
+                  backgroundColor: latest?.state == 'conflict'
+                      ? colors.errorContainer
+                      : colors.surfaceContainerHigh,
+                ),
+                if (latest != null)
+                  Text(
+                    '最近记录：${latest.updatedAt.toLocal()}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+              ],
             ),
-            if (latest != null)
-              Text(
-                '最近记录：${latest.updatedAt.toLocal()}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
             if (_messages[target.key] case final message?)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
@@ -548,14 +590,14 @@ class _CompanionDialogState extends State<CompanionDialog> {
               runSpacing: 4,
               children: [
                 TextButton(
-                  onPressed: busy ? null : () => _read(target),
-                  child: const Text('核验、读取与比较'),
+                  onPressed: disabled ? null : () => _read(target),
+                  child: const Text('抽样、读取与比较'),
                 ),
                 if (latest != null &&
                     latest.state != 'verified' &&
                     target.writable)
                   TextButton(
-                    onPressed: busy || session.dirty
+                    onPressed: disabled || session.dirty
                         ? null
                         : () => _run((token) async {
                             final message = await env.retry(
@@ -569,7 +611,7 @@ class _CompanionDialogState extends State<CompanionDialog> {
                               setState(() => _messages[target.key] = message);
                             }
                           }),
-                    child: const Text('核对／重试上次发布'),
+                    child: const Text('核对／重试'),
                   ),
               ],
             ),
@@ -578,294 +620,4 @@ class _CompanionDialogState extends State<CompanionDialog> {
       ),
     );
   }
-}
-
-class _ImportChoice {
-  const _ImportChoice(this.snapshot, this.fields, this.chapters);
-  final ManjianCompanion snapshot;
-  final Set<EditorialField> fields;
-  final bool chapters;
-}
-
-class _CompanionReview extends StatefulWidget {
-  const _CompanionReview({required this.session, required this.read});
-  final EditorialSession session;
-  final VerifiedCompanionRead read;
-  @override
-  State<_CompanionReview> createState() => _CompanionReviewState();
-}
-
-class _CompanionReviewState extends State<_CompanionReview> {
-  ManjianCompanion? _head;
-  final _fields = <EditorialField>{};
-  bool _chapters = false;
-  @override
-  void initState() {
-    super.initState();
-    if (widget.read.bundle.heads.length == 1) {
-      _choose(widget.read.bundle.heads.single);
-    }
-  }
-
-  void _choose(ManjianCompanion head) {
-    _head = head;
-    _fields.clear();
-    _chapters = false;
-    // Nothing is selected implicitly: a shared field may have been explicitly
-    // cleared outside this editor, where its protection is not in this draft.
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final head = _head;
-    return CNDialog(
-      title: const Text('比较外挂资料与书库'),
-      maxWidth: 800,
-      content: SizedBox(
-        width: 680,
-        height: math.min(540.0, MediaQuery.sizeOf(context).height * .62),
-        child: ListView(
-          children: [
-            Text(
-              widget.read.bundle.hasConflicts
-                  ? '存在多个并发修订。逐个查看，不会按时间挑选胜者。'
-                  : '内容身份已校验。选择字段仅载入草稿，不立即覆盖书库。',
-            ),
-            const SizedBox(height: 12),
-            for (final candidate in widget.read.bundle.heads)
-              ListTile(
-                selected: head?.revision == candidate.revision,
-                leading: Icon(
-                  head?.revision == candidate.revision
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_unchecked,
-                ),
-                title: Text('修订 ${candidate.revision.substring(0, 12)}'),
-                subtitle: Text(
-                  '${candidate.content.metadata.length} 个字段 · '
-                  '${candidate.content.chapters.length} 项目录',
-                ),
-                onTap: () => setState(() => _choose(candidate)),
-              ),
-            if (head != null) ...[
-              const Divider(),
-              for (final entry in head.content.metadata.entries)
-                CheckboxListTile(
-                  value: _fields.contains(entry.key),
-                  onChanged: (value) => setState(() {
-                    if (value == true) {
-                      _fields.add(entry.key);
-                    } else {
-                      _fields.remove(entry.key);
-                    }
-                  }),
-                  title: Text(entry.key.label),
-                  subtitle: Text(
-                    '书库：${widget.session.displayedFields[entry.key] ?? '空'}\n'
-                    '外挂：${entry.value ?? '（明确清空）'}',
-                    maxLines: 8,
-                  ),
-                ),
-              const Divider(),
-              CheckboxListTile(
-                value: _chapters,
-                onChanged: (value) => setState(() => _chapters = value == true),
-                title: const Text('采用这份目录设置（替换当前目录设置）'),
-                subtitle: Text(
-                  head.content.overridesChapters
-                      ? '${head.content.chapters.length} 项人工目录；空目录表示明确清空。'
-                      : '该快照选择跟随文件原生目录，不是清空原文件目录。',
-                ),
-              ),
-              for (final chapter in head.content.chapters.take(80))
-                Text('第 ${chapter.pageIndex + 1} 页 · ${chapter.displayTitle}'),
-              if (head.content.chapters.length > 80) const Text('此处仅预览前 80 项。'),
-            ],
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('仅查看／返回'),
-        ),
-        FilledButton(
-          onPressed: head == null || (_fields.isEmpty && !_chapters)
-              ? null
-              : () => Navigator.pop(
-                  context,
-                  _ImportChoice(head, {..._fields}, _chapters),
-                ),
-          child: const Text('采用所选到草稿'),
-        ),
-      ],
-    );
-  }
-}
-
-class _CloudFilePicker extends StatefulWidget {
-  const _CloudFilePicker({required this.environment, required this.extension});
-  final CompanionEnvironment environment;
-  final String extension;
-  @override
-  State<_CloudFilePicker> createState() => _CloudFilePickerState();
-}
-
-class _CloudFilePickerState extends State<_CloudFilePicker> {
-  StorageSource? _source;
-  String _directory = '/';
-  final _stack = <String>[];
-  List<SourceEntry> _files = const [];
-  CancellationController? _request;
-  String? _message;
-  @override
-  void dispose() {
-    _request?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _load(StorageSource source, String directory) async {
-    _request?.cancel();
-    final request = CancellationController();
-    setState(() {
-      _request = request;
-      _source = source;
-      _directory = directory;
-      _files = const [];
-      _message = null;
-    });
-    try {
-      final files = await source.list(
-        BaiduLocator.directory(directory),
-        cancellation: request.token,
-      );
-      if (!mounted || !identical(_request, request)) return;
-      setState(
-        () => _files = files
-            .where(
-              (file) =>
-                  file.kind == SourceEntryKind.directory ||
-                  file.name.toLowerCase().endsWith('.${widget.extension}'),
-            )
-            .toList(),
-      );
-    } catch (error) {
-      if (mounted && identical(_request, request)) {
-        setState(() => _message = _safeError(error));
-      }
-    } finally {
-      if (mounted && identical(_request, request)) {
-        setState(() => _request = null);
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final sources = widget.environment.registry.sources
-        .where(
-          (source) =>
-              CompanionTarget(
-                source: source,
-                locator: SourceLocator('/'),
-                label: '',
-              ).baidu !=
-              null,
-        )
-        .toList();
-    return CNDialog(
-      title: const Text('选择同一漫画的百度网盘文件'),
-      maxWidth: 720,
-      content: SizedBox(
-        width: 620,
-        height: math.min(500.0, MediaQuery.sizeOf(context).height * .62),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (sources.isEmpty) const Text('请先连接百度网盘账号。只读账号也可以关联和阅读。'),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final source in sources)
-                  ChoiceChip(
-                    label: Text(source.displayName),
-                    selected: identical(_source, source),
-                    onSelected: (_) {
-                      _stack.clear();
-                      unawaited(_load(source, '/'));
-                    },
-                  ),
-              ],
-            ),
-            Row(
-              children: [
-                IconButton(
-                  tooltip: '上一级',
-                  icon: const Icon(Icons.arrow_back),
-                  onPressed: _stack.isEmpty || _request != null
-                      ? null
-                      : () => _load(_source!, _stack.removeLast()),
-                ),
-                Expanded(child: Text(_directory, maxLines: 2)),
-              ],
-            ),
-            if (_request != null) const LinearProgressIndicator(),
-            if (_message != null) Text(_message!),
-            Expanded(
-              child: ListView.builder(
-                itemCount: _files.length,
-                itemBuilder: (context, index) {
-                  final file = _files[index];
-                  final folder = file.kind == SourceEntryKind.directory;
-                  return ListTile(
-                    leading: Icon(
-                      folder ? Icons.folder_outlined : Icons.menu_book,
-                    ),
-                    title: Text(file.name),
-                    onTap: _request != null
-                        ? null
-                        : () {
-                            if (folder) {
-                              final path = file.path;
-                              if (path == null) {
-                                setState(() => _message = '来源没有返回目录路径。');
-                                return;
-                              }
-                              _stack.add(_directory);
-                              unawaited(_load(_source!, path));
-                            } else {
-                              Navigator.pop(
-                                context,
-                                CompanionTarget(
-                                  source: _source!,
-                                  locator: file.locator,
-                                  label: _source!.displayName,
-                                ),
-                              );
-                            }
-                          },
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
-        ),
-      ],
-    );
-  }
-}
-
-String _safeError(Object error) {
-  if (error is SourceException) {
-    return '来源操作未完成（${error.kind.name}）。请检查授权或网络；结果可重新核对。';
-  }
-  if (error is StateError) return error.message.toString();
-  if (error is FormatException) return error.message;
-  return '操作未完成。未覆盖漫画或已有外挂资料；请检查位置权限后重试。';
 }

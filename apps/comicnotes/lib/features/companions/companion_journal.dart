@@ -14,6 +14,8 @@ final class CompanionPublication {
   String get filename => data['filename'] as String;
   String get revision => data['revision'] as String;
   String get libraryRevision => data['library_revision'] as String;
+  String get verificationKind =>
+      data['verification_kind'] as String? ?? 'full-v1';
   String? get error => data['error'] as String?;
   DateTime get updatedAt => DateTime.parse(data['updated_at'] as String);
   ManjianCompanion get snapshot =>
@@ -22,9 +24,8 @@ final class CompanionPublication {
       (jsonDecode(data['parents'] as String) as List).cast<String>().toSet();
 }
 
-/// Durable publication intent, independent of the library save transaction.
-/// Startup never resumes cloud writes. A publishing/failed row can be retried
-/// explicitly with the exact same payload/name, making late success idempotent.
+/// Publication intent is independent of the library save transaction. Startup
+/// never resumes cloud writes; retries use the same persisted payload and name.
 class CompanionJournal {
   CompanionJournal(this.database);
   final Database database;
@@ -65,31 +66,22 @@ class CompanionJournal {
       '''INSERT INTO document_companion_publications
       (operation_id,document_id,source_id,locator,comic_path,source_stamp,
        file_sha256,library_revision,library_fields,filename,revision,parents,
-       payload,state,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'prepared',?)''',
+       payload,state,updated_at,verification_kind,evidence_digest)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'prepared',?,?,?)''',
       [
-        operation,
-        id.value,
-        location.target.source.id.value,
-        location.target.locator.value,
-        location.path,
-        location.stamp,
-        snapshot.identity.fileSha256,
-        libraryRevision,
-        libraryFields,
-        filename,
-        snapshot.revision,
-        jsonEncode(snapshot.parents),
-        snapshot.encode(),
-        DateTime.now().toUtc().toIso8601String(),
+        operation, id.value, location.target.source.id.value,
+        location.target.locator.value, location.path, location.stamp,
+        // Empty means unknown; never put a sample digest in a file-SHA column.
+        snapshot.identity.fileSha256 ?? '', libraryRevision, libraryFields,
+        filename, snapshot.revision, jsonEncode(snapshot.parents),
+        snapshot.encode(), DateTime.now().toUtc().toIso8601String(),
+        snapshot.identity.verificationKind, snapshot.identity.evidenceDigest,
       ],
     );
     return find(operation)!;
   }
 
   void mark(String operation, String state, [String? error]) {
-    // Error strings are product messages only; provider errors may contain
-    // URLs or credentials and must not be persisted verbatim here.
     database.execute(
       '''UPDATE document_companion_publications
       SET state=?,error=?,updated_at=? WHERE operation_id=?''',

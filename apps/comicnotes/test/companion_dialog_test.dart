@@ -10,7 +10,7 @@ import 'editorial_fixture.dart';
 void main() {
   for (final width in [1000.0, 390.0]) {
     testWidgets(
-      'companion target UI fits ${width.toInt()}px without network on open',
+      'companion UI fits ${width.toInt()}px without network on open',
       (tester) async {
         await tester.binding.setSurfaceSize(Size(width, 844));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -42,7 +42,7 @@ void main() {
           tester
               .widget<FilledButton>(
                 find.ancestor(
-                  of: find.text('写入所选位置'),
+                  of: find.text('写入 0 个位置'),
                   matching: find.byWidgetPredicate(
                     (widget) => widget is FilledButton,
                   ),
@@ -61,35 +61,34 @@ void main() {
     );
   }
 
-  testWidgets(
-    'isolated editor without composition does not invent a writable cloud target',
-    (tester) async {
-      final fixture = EditorialFixture();
-      addTearDown(fixture.close);
-      final session = EditorialSession(
-        catalog: fixture.catalog,
-        document: fixture.document,
-        native: EditorialTestNative(),
-        localPath: null,
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Builder(
-              builder: (context) => TextButton(
-                onPressed: () => showCompanionDialog(context, session),
-                child: const Text('open'),
-              ),
+  testWidgets('isolated editor does not invent a writable cloud target', (
+    tester,
+  ) async {
+    final fixture = EditorialFixture();
+    addTearDown(fixture.close);
+    final session = EditorialSession(
+      catalog: fixture.catalog,
+      document: fixture.document,
+      native: EditorialTestNative(),
+      localPath: null,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showCompanionDialog(context, session),
+              child: const Text('open'),
             ),
           ),
         ),
-      );
-      await tester.tap(find.text('open'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('没有装配文件来源服务'), findsOneWidget);
-      await tester.tap(find.text('关闭'));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-    },
-  );
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('没有装配文件来源服务'), findsOneWidget);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 }

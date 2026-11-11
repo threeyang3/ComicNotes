@@ -8,6 +8,8 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes/features/library/document_edition_editor.dart';
 import 'package:comicnotes/features/library/import_title.dart';
 
+import 'database_schema_fixture.dart';
+
 LibraryEntry entry(String id) => LibraryEntry(
   series: Series(id: const SeriesId('s'), title: 'Series'),
   publication: const Publication(
@@ -86,6 +88,7 @@ void main() {
     db.execute('DROP TABLE document_editions');
     db.execute('DROP TABLE download_queue_items');
     db.execute('DROP TABLE comic_scan_reports');
+    dropCompanionSchema(db);
     db.execute('PRAGMA user_version=8');
     catalog = SqliteLibraryCatalog(db);
     expect(catalog.entries.single.document.id, const DocumentId('a'));

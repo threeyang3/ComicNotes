@@ -21,6 +21,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'database_schema_fixture.dart';
 import 'remote_fixture.dart';
 
 SourceEntry file(String id, String name) => SourceEntry(
@@ -478,6 +479,7 @@ void main() {
     ]) {
       db.execute('DROP TABLE $table');
     }
+    dropCompanionSchema(db);
     db.execute('PRAGMA user_version=7');
     final migrated = SqliteLibraryCatalog(db);
     expect(
