@@ -1,0 +1,189 @@
+import 'dart:io';
+
+import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/library/library_home.dart';
+import 'package:comicnotes/features/library/series_resource_overview_panel.dart';
+import 'package:comicnotes/features/library/shelf_grid.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  void viewport(WidgetTester tester) {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+  }
+
+  MemoryLibraryCatalog catalog() {
+    final series = Series(
+      id: const SeriesId('display-series'),
+      title: '布局验证作品',
+      description: '这是一段需要保留的作品简介。',
+    );
+    return MemoryLibraryCatalog([
+      for (var number = 1; number <= 23; number++)
+        LibraryEntry(
+          series: series,
+          publication: Publication(
+            id: PublicationId('v$number'),
+            seriesId: series.id,
+            title: '第 $number 卷',
+            number: number,
+          ),
+          document: Document(
+            id: DocumentId('d$number'),
+            format: DocumentFormat.cbz,
+            pageCount: 20,
+          ),
+        ),
+    ]);
+  }
+
+  testWidgets('home size is shared with the library and survives restart', (
+    tester,
+  ) async {
+    viewport(tester);
+    final directory = Directory.systemTemp.createTempSync(
+      'display-preferences-',
+    );
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final file = File('${directory.path}/app-preferences.json');
+    final preferences = AppPreferencesStore(file: file);
+    addTearDown(preferences.dispose);
+    final data = catalog();
+    await tester.pumpWidget(
+      ComicNotesApp(catalog: data, appPreferences: preferences),
+    );
+    await tester.pumpAndSettle();
+    final poster = find.byKey(
+      const ValueKey('home-recent-added:display-series'),
+    );
+    final before = tester.getSize(poster).width;
+    await tester.tap(find.byTooltip('主页封面尺寸'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('封面尺寸：特大'));
+    await tester.pumpAndSettle();
+    expect(preferences.value.libraryCoverWidth, 240);
+    expect(tester.getSize(poster).width, closeTo(before * 1.5, .01));
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
+    expect(tester.widget<ShelfGrid>(find.byType(ShelfGrid)).coverWidth, 240);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    final restored = AppPreferencesStore(file: file);
+    addTearDown(restored.dispose);
+    await tester.pumpWidget(
+      ComicNotesApp(catalog: data, appPreferences: restored),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<LibraryHome>(find.byType(LibraryHome)).coverWidth,
+      240,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'detail keeps the current volume when changing page size and layout',
+    (tester) async {
+      viewport(tester);
+      final preferences = AppPreferencesStore()
+        ..setStartupPage(AppStartupPage.library);
+      addTearDown(preferences.dispose);
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: catalog(), appPreferences: preferences),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byWidgetPredicate(
+          (widget) => widget is CNPosterCard && widget.title == '布局验证作品',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1 / 3'), findsOneWidget);
+      await tester.tap(find.byTooltip('下一组卷册'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 3'), findsOneWidget);
+      await tester.tap(find.byTooltip('卷册显示设置'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('每页 20 卷'));
+      await tester.pumpAndSettle();
+      expect(preferences.value.seriesVolumesPerPage, 20);
+      expect(find.text('1 / 2'), findsOneWidget);
+      expect(find.text('第 1–20 卷'), findsOneWidget);
+
+      preferences.setSeriesVolumeLayout(SeriesVolumeLayout.comfortable);
+      await tester.pumpAndSettle();
+      final first = find.byKey(const ValueKey(DocumentId('d1')));
+      final second = find.byKey(const ValueKey(DocumentId('d2')));
+      expect(tester.getTopLeft(first).dx, tester.getTopLeft(second).dx);
+      expect(
+        tester.getBottomLeft(first).dy,
+        lessThanOrEqualTo(tester.getTopLeft(second).dy),
+      );
+      final comfortableHeight = tester.getSize(first).height;
+      preferences.setSeriesVolumeLayout(SeriesVolumeLayout.compact);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(first).height, lessThan(comfortableHeight));
+      expect(find.text('1 / 2'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('detail sections can move or hide without editing the series', (
+    tester,
+  ) async {
+    viewport(tester);
+    final preferences = AppPreferencesStore()
+      ..setStartupPage(AppStartupPage.library);
+    addTearDown(preferences.dispose);
+    final data = catalog();
+    await tester.pumpWidget(
+      ComicNotesApp(catalog: data, appPreferences: preferences),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is CNPosterCard && widget.title == '布局验证作品',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('作品简介'), findsOneWidget);
+    expect(find.byType(SeriesResourceOverviewPanel), findsOneWidget);
+    preferences.setSeriesDescriptionPosition(SeriesInfoPosition.hidden);
+    preferences.setSeriesResourceOverviewPosition(SeriesInfoPosition.hidden);
+    await tester.pumpAndSettle();
+    expect(find.text('作品简介'), findsNothing);
+    expect(find.byType(SeriesResourceOverviewPanel), findsNothing);
+    expect(
+      data.findSeries(const SeriesId('display-series'))!.description,
+      '这是一段需要保留的作品简介。',
+    );
+    preferences.setSeriesDescriptionPosition(SeriesInfoPosition.belowVolumes);
+    preferences.setSeriesResourceOverviewPosition(
+      SeriesInfoPosition.belowVolumes,
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('作品简介'),
+      400,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('作品简介'), findsOneWidget);
+    expect(find.byType(SeriesResourceOverviewPanel), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('作品简介')).dy,
+      greaterThan(tester.getTopLeft(find.text('卷册与版本')).dy),
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}

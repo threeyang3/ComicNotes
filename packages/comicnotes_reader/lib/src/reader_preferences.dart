@@ -56,7 +56,7 @@ enum ReaderTurnEffect {
   none('无动画', '翻页时直接显示下一页'),
   slide('滑动', '页面沿阅读方向平滑切换'),
   fade('淡入', '新页面轻柔淡入'),
-  curl('仿真翻页', '纸张弯曲与折回阴影，复用已解码页面');
+  curl('仿真翻页', '弯曲纸张、透印背面与柔和折痕阴影');
 
   const ReaderTurnEffect(this.label, this.description);
   final String label, description;

@@ -19,10 +19,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
-  testWidgets('credits stay on one line and show the full name on hover', (
+  testWidgets('credits wrap the author before abbreviating the publisher', (
     tester,
   ) async {
-    const author = '许辰';
+    const author = '许辰与一位名字较长的共同作者';
     const publisher = '吉林美术出版社、湖南美术出版社';
     await tester.pumpWidget(
       const MaterialApp(
@@ -39,7 +39,12 @@ void main() {
     );
     final authorText = find.text(author);
     final publisherText = find.text(publisher);
-    expect(tester.getCenter(authorText).dy, tester.getCenter(publisherText).dy);
+    expect(
+      tester.getBottomLeft(authorText).dy,
+      lessThan(tester.getTopLeft(publisherText).dy),
+    );
+    expect(tester.widget<Text>(authorText).maxLines, isNull);
+    expect(tester.widget<Text>(authorText).overflow, TextOverflow.visible);
     expect(tester.widget<Text>(publisherText).maxLines, 1);
     expect(tester.widget<Text>(publisherText).overflow, TextOverflow.ellipsis);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -48,6 +53,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('出版社\n$publisher'), findsOneWidget);
     await mouse.removePointer();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(

@@ -38,6 +38,7 @@ import 'series_chapter_panel.dart';
 import 'series_resource_overview.dart';
 import 'series_resource_overview_panel.dart';
 import 'series_volume_groups.dart';
+import 'series_volume_editions.dart';
 import 'shelf_grid.dart';
 import 'series_cover.dart';
 import 'resizable_sidebar.dart';
@@ -340,9 +341,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
   _LibrarySort _sort = _LibrarySort.recentRead;
   int _listSortRevision = 0;
   _VolumeSort _volumeSort = _VolumeSort.numberAscending;
+  final _seriesEditionFilters = <SeriesId, SeriesEditionFilter>{};
   final _volumeGroupAnchors =
-      <(SeriesId, _VolumeSort, String?, LibraryReadingFilter?), DocumentId>{};
-  double _coverWidth = 160;
+      <
+        (
+          SeriesId,
+          _VolumeSort,
+          String?,
+          LibraryReadingFilter?,
+          SeriesEditionFilter,
+        ),
+        DocumentId
+      >{};
+  double get _coverWidth => _appPreferences.value.libraryCoverWidth;
   int _navigation = 0;
   bool _startupRestorePending = false;
   int? _startupRestoreNavigation;
@@ -410,6 +421,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   void initState() {
     super.initState();
+    _appPreferences.addListener(_refreshDisplayPreferences);
     _filter = switch (_appPreferences.value.startupPage) {
       AppStartupPage.home => '主页',
       AppStartupPage.library || AppStartupPage.lastRead => '全部',
@@ -572,6 +584,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   void dispose() {
+    _appPreferences.removeListener(_refreshDisplayPreferences);
     _sourceLinks.dispose();
     _localFiles.dispose();
     unawaited(_agentLinks?.cancel());
@@ -1029,6 +1042,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     : _filter == '主页' || _filter == '搜索'
                     ? LibraryHome(
                         series: allSeries,
+                        coverWidth: _coverWidth,
+                        onCoverWidth: _setCoverWidth,
                         showPublicationStatusOnCovers:
                             _appPreferences.value.showPublicationStatusOnCovers,
                         wantToRead: _catalog.wantToReadSeriesIds,
@@ -1080,6 +1095,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         attachments: _noteAttachments,
                         savedViews: _savedNoteViews,
                         publications: _notePublications,
+                        preferences: _appPreferences,
                         openDocument: widget.openDocument,
                         onRead: (entry, note) => _openEntry(
                           entry,
@@ -1207,8 +1223,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 _sort = value;
                                 _listSortRevision++;
                               }),
-                              onCoverWidth: (value) =>
-                                  setState(() => _coverWidth = value),
+                              onCoverWidth: _setCoverWidth,
                               onAdd: _addPublication,
                               onImport: _addComics,
                               onAddToShelf: selectedShelf == null
@@ -1491,6 +1506,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
       setState(() {});
     } catch (_) {
       _showMessage('列宽未能保存，请重试。');
+    }
+  }
+
+  void _refreshDisplayPreferences() {
+    if (mounted) setState(() {});
+  }
+
+  void _setCoverWidth(double value) {
+    try {
+      _appPreferences.setLibraryCoverWidth(value);
+    } catch (_) {
+      _showMessage('封面尺寸未能保存，请检查本机存储权限后重试。');
     }
   }
 
@@ -1791,11 +1818,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool get _canCropCovers =>
       _covers != null && widget.documentsDirectory != null;
 
-  Future<void> _renamePublication(LibraryEntry entry) async {
+  Future<void> _renamePublication(
+    LibraryEntry entry, {
+    String? scopeNotice,
+  }) async {
     final current = _catalog.browseDocument(entry.document.id);
     if (current == null) return;
     try {
-      if (await editPublicationTitle(context, _catalog, current) && mounted) {
+      if (await editPublicationTitle(
+            context,
+            _catalog,
+            current,
+            scopeNotice: scopeNotice,
+          ) &&
+          mounted) {
         _refreshStorage();
       }
     } on Exception {
@@ -1803,17 +1839,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  Future<bool> _renamePublications(List<LibraryEntry> entries) async {
+  Future<bool> _renamePublications(
+    List<LibraryEntry> entries, {
+    String? scopeNotice,
+  }) async {
     final saved = await editPublicationTitles(
       context,
       _catalog,
       entries: entries,
+      scopeNotice: scopeNotice,
     );
     if (mounted && saved) _refreshStorage();
     return saved;
   }
 
-  Future<bool> _cropPublications(List<LibraryEntry> entries) async {
+  Future<bool> _cropPublications(
+    List<LibraryEntry> entries, {
+    String? scopeNotice,
+  }) async {
     final covers = _covers;
     final documentsDirectory = widget.documentsDirectory;
     if (covers == null || documentsDirectory == null) return false;
@@ -1827,6 +1870,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         offline: widget.offline,
       ).availableLocal,
       applicationSupport: Directory(p.dirname(documentsDirectory)),
+      scopeNotice: scopeNotice,
     );
     if (result == null) return false;
     if (mounted && result.saved > 0) _refreshStorage();
@@ -1866,7 +1910,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _refreshStorage();
   }
 
-  Future<void> _cropCover(LibraryEntry entry, {SeriesSummary? series}) async {
+  Future<void> _cropCover(
+    LibraryEntry entry, {
+    SeriesSummary? series,
+    String? scopeNotice,
+  }) async {
     final covers = _covers;
     final documentsDirectory = widget.documentsDirectory;
     if (covers == null || documentsDirectory == null) return;
@@ -1878,6 +1926,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       title:
           series?.series.title ?? volumeDisplayName(entry, includeSeries: true),
       applicationSupport: Directory(p.dirname(documentsDirectory)),
+      scopeNotice: scopeNotice,
       loadOriginal: () => readCoverCropSource(
         covers,
         entry.document.id,
@@ -1915,6 +1964,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             widget.preparations,
             widget.sources?.discovery,
             _storageRevision,
+            _appPreferences,
           ]),
           builder: (context, _) {
             final catalog = _catalog;
@@ -1944,11 +1994,39 @@ class _LibraryScreenState extends State<LibraryScreen> {
             final currentSummary = fullSeries
                 ? fullSummary
                 : _seriesForView(fullSummary, storage);
+            final editionFilter =
+                _seriesEditionFilters[summary.series.id] ??
+                const SeriesEditionFilter.all();
+            final volumeSummary = filterSeriesEdition(
+              currentSummary,
+              editionFilter,
+            );
+            final filteredPublications = volumeSummary.documents
+                .map((entry) => entry.publication.id)
+                .toSet();
+            final hiddenVersionPublications = <PublicationId>{
+              if (!editionFilter.isAll)
+                for (final entry in fullSummary.documents)
+                  if (filteredPublications.contains(entry.publication.id) &&
+                      !editionFilter.matches(entry))
+                    entry.publication.id,
+            };
+            String? sharedScopeNotice(
+              Iterable<LibraryEntry> entries,
+              String field,
+            ) =>
+                entries.any(
+                  (entry) =>
+                      hiddenVersionPublications.contains(entry.publication.id),
+                )
+                ? '同一卷册的其他版本也会使用此$field。'
+                : null;
             final groupKey = (
               summary.series.id,
               _volumeSort,
               storageScope,
               storageScope == null ? null : _readingFilter,
+              editionFilter,
             );
             Future<void> open(LibraryEntry entry, {int? pageIndex}) async {
               if (_shouldShowFileLocations(entry) &&
@@ -1967,7 +2045,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               final cancellable = preparations?.openRawCancellable;
               final selected = await showSeriesChapters(
                 context,
-                summary: fullSummary,
+                summary: volumeSummary,
                 initialVolume: entry,
                 loader: SeriesChapterLoader(
                   catalog: catalog,
@@ -1993,9 +2071,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onReviewVolume: _reviewPublication,
               onRemarkVolume: _remarkPublication,
               onFolderSettingsVolume: _entryFolderSettings,
-              onRenameVolume: _renamePublication,
-              onRenameVolumes: _renamePublications,
-              onCropVolumes: _canCropCovers ? _cropPublications : null,
+              onRenameVolume: (entry) => _renamePublication(
+                entry,
+                scopeNotice: sharedScopeNotice([entry], '卷名'),
+              ),
+              onRenameVolumes: (entries) => _renamePublications(
+                entries,
+                scopeNotice: sharedScopeNotice(entries, '卷名'),
+              ),
+              onCropVolumes: _canCropCovers
+                  ? (entries) => _cropPublications(
+                      entries,
+                      scopeNotice: sharedScopeNotice(entries, '封面'),
+                    )
+                  : null,
               loadFilePaths: _loadFilePaths,
               onCropSeriesCover:
                   _canCropCovers && fullSummary.publications.isNotEmpty
@@ -2008,12 +2097,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ? null
                   : () => _saveSeriesCover(fullSummary.series.id, null),
               onCropBookCover: _canCropCovers
-                  ? (entry) => _cropCover(entry)
+                  ? (entry) => _cropCover(
+                      entry,
+                      scopeNotice: sharedScopeNotice([entry], '封面'),
+                    )
                   : null,
               onResetBookCover: _resetBookCover,
               openMetadataDocument: widget.openDocument,
               loadMetadata: _bookMetadata.load,
-              onShowChapters: fullSummary.documents.any(supportsSeriesChapters)
+              onShowChapters:
+                  volumeSummary.documents.any(supportsSeriesChapters)
                   ? openChapters
                   : null,
               wantToRead: _catalog.wantToReadSeriesIds.contains(
@@ -2045,6 +2138,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
               volumeGroupAnchor: _volumeGroupAnchors[groupKey],
               onVolumeGroupChanged: (anchor) =>
                   refresh(() => _volumeGroupAnchors[groupKey] = anchor),
+              editionFilter: editionFilter,
+              hiddenVersionPublications: hiddenVersionPublications,
+              onEditionFilterChanged: (filter) => refresh(
+                () => _seriesEditionFilters[summary.series.id] = filter,
+              ),
               summary: currentSummary,
               fileAvailability: _fileAvailability,
               resourceOverview: SeriesResourceOverview(
@@ -2083,10 +2181,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   refresh(() {});
                 }
               },
-              onBatchEdition: fullSummary.documents.isEmpty
+              onBatchEdition: volumeSummary.documents.isEmpty
                   ? null
                   : (currentGroup) async {
-                      final entries = [...fullSummary.documents]
+                      final entries = [...volumeSummary.documents]
                         ..sort(
                           (a, b) => _compareSeriesVolumes(
                             _VolumeSort.numberAscending,
@@ -2099,6 +2197,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             _catalog,
                             entries: entries,
                             currentGroup: currentGroup,
+                            scopeLabel: [
+                              ?storageScope,
+                              if (!editionFilter.isAll) editionFilter.label,
+                              if (storageScope == null && editionFilter.isAll)
+                                '全系列',
+                            ].join(' · '),
                           ) &&
                           context.mounted) {
                         refresh(() {});
@@ -3512,6 +3616,7 @@ class _LibraryHeader extends StatelessWidget {
                             128: '小',
                             160: '中',
                             200: '大',
+                            240: '特大',
                           }.entries)
                             CNCheckedMenuItem(
                               value: 'size:${size.key}',
@@ -4251,6 +4356,9 @@ class _SeriesDetailScreen extends StatelessWidget {
     required this.onSort,
     required this.volumeGroupAnchor,
     required this.onVolumeGroupChanged,
+    required this.editionFilter,
+    required this.onEditionFilterChanged,
+    required this.hiddenVersionPublications,
     required this.onOpen,
     this.onContinue,
     required this.shelves,
@@ -4291,6 +4399,9 @@ class _SeriesDetailScreen extends StatelessWidget {
   final ValueChanged<_VolumeSort> onSort;
   final DocumentId? volumeGroupAnchor;
   final ValueChanged<DocumentId> onVolumeGroupChanged;
+  final SeriesEditionFilter editionFilter;
+  final ValueChanged<SeriesEditionFilter> onEditionFilterChanged;
+  final Set<PublicationId> hiddenVersionPublications;
   final VoidCallback onEdit;
   final VoidCallback? onCropSeriesCover, onResetSeriesCover;
   final ValueChanged<LibraryEntry>? onCropBookCover, onResetBookCover;
@@ -4326,9 +4437,14 @@ class _SeriesDetailScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final documents = [...summary.documents]
+    final documents = summary.documents.where(editionFilter.matches).toList()
       ..sort((a, b) => _compareSeriesVolumes(sort, a, b));
-    final groups = groupSeriesVolumes(documents, byNumber: sort.byNumber);
+    final preferences = appPreferences.value;
+    final groups = groupSeriesVolumes(
+      documents,
+      byNumber: sort.byNumber,
+      groupSize: preferences.seriesVolumesPerPage,
+    );
     final savedGroup = volumeGroupAnchor == null
         ? -1
         : groups.indexWhere(
@@ -4524,9 +4640,18 @@ class _SeriesDetailScreen extends StatelessWidget {
                   ),
                 );
                 final resources = SliverToBoxAdapter(
+                  key: const ValueKey('series-resource-overview'),
                   child: SeriesResourceOverviewPanel(
                     key: ValueKey(summary.series.id),
                     overview: resourceOverview,
+                  ),
+                );
+                final description = summary.series.description?.trim() ?? '';
+                final synopsis = SliverToBoxAdapter(
+                  key: const ValueKey('series-description'),
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 16, bottom: 8),
+                    child: SeriesSynopsis(description: description),
                   ),
                 );
                 final coverRail = Column(
@@ -4565,7 +4690,9 @@ class _SeriesDetailScreen extends StatelessWidget {
                         ),
                 );
                 final volumes = _SeriesVolumeSelection(
+                  key: ValueKey((summary.series.id, editionFilter)),
                   documents: documents,
+                  selectAllLabel: editionFilter.isAll ? '全选' : '全选此版本',
                   onRename: onRenameVolumes,
                   onCrop: onCropVolumes,
                   onQueue: onQueueVolumes,
@@ -4582,51 +4709,73 @@ class _SeriesDetailScreen extends StatelessWidget {
                           selection,
                         ),
                       ),
-                      SliverLayoutBuilder(
-                        builder: (context, constraints) {
-                          // Leave room for the cover and status in each cell.
-                          final columns = constraints.crossAxisExtent >= 510
-                              ? 2
-                              : 1;
-                          Widget tile(int index) => _volumeTile(
-                            context,
-                            visibleDocuments[index],
-                            selection,
-                          );
-                          return SliverList.builder(
-                            itemCount:
-                                (visibleDocuments.length + columns - 1) ~/
-                                columns,
-                            findChildIndexCallback: (key) {
-                              final index = key is ValueKey<DocumentId>
-                                  ? documentOrder[key.value]
-                                  : null;
-                              return index != null && index % columns == 0
-                                  ? index ~/ columns
-                                  : null;
-                            },
-                            itemBuilder: (context, row) {
-                              final first = row * columns;
-                              if (columns == 1) return tile(first);
-                              return Row(
-                                key: _VolumePairKey(
-                                  visibleDocuments[first].document.id,
-                                ),
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Expanded(child: tile(first)),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: first + 1 < visibleDocuments.length
-                                        ? tile(first + 1)
-                                        : const SizedBox.shrink(),
+                      if (documents.isEmpty)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 20),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('「${editionFilter.label}」中暂无文件。'),
+                                TextButton(
+                                  onPressed: () => onEditionFilterChanged(
+                                    const SeriesEditionFilter.all(),
                                   ),
-                                ],
-                              );
-                            },
-                          );
-                        },
-                      ),
+                                  child: const Text('显示全部版本'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      else
+                        SliverLayoutBuilder(
+                          builder: (context, constraints) {
+                            // Leave room for the cover and status in each cell.
+                            final columns =
+                                preferences.seriesVolumeLayout ==
+                                        SeriesVolumeLayout.adaptive &&
+                                    constraints.crossAxisExtent >= 510
+                                ? 2
+                                : 1;
+                            Widget tile(int index) => _volumeTile(
+                              context,
+                              visibleDocuments[index],
+                              selection,
+                            );
+                            return SliverList.builder(
+                              itemCount:
+                                  (visibleDocuments.length + columns - 1) ~/
+                                  columns,
+                              findChildIndexCallback: (key) {
+                                final index = key is ValueKey<DocumentId>
+                                    ? documentOrder[key.value]
+                                    : null;
+                                return index != null && index % columns == 0
+                                    ? index ~/ columns
+                                    : null;
+                              },
+                              itemBuilder: (context, row) {
+                                final first = row * columns;
+                                if (columns == 1) return tile(first);
+                                return Row(
+                                  key: _VolumePairKey(
+                                    visibleDocuments[first].document.id,
+                                  ),
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(child: tile(first)),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: first + 1 < visibleDocuments.length
+                                          ? tile(first + 1)
+                                          : const SizedBox.shrink(),
+                                    ),
+                                  ],
+                                );
+                              },
+                            );
+                          },
+                        ),
                     ],
                   ),
                 );
@@ -4651,8 +4800,23 @@ class _SeriesDetailScreen extends StatelessWidget {
                                       padding: const EdgeInsets.only(top: 16),
                                       sliver: rail,
                                     ),
-                                    resources,
+                                    if (description.isNotEmpty &&
+                                        preferences.seriesDescriptionPosition ==
+                                            SeriesInfoPosition.aboveVolumes)
+                                      synopsis,
+                                    if (preferences
+                                            .seriesResourceOverviewPosition ==
+                                        SeriesInfoPosition.aboveVolumes)
+                                      resources,
                                     volumes,
+                                    if (description.isNotEmpty &&
+                                        preferences.seriesDescriptionPosition ==
+                                            SeriesInfoPosition.belowVolumes)
+                                      synopsis,
+                                    if (preferences
+                                            .seriesResourceOverviewPosition ==
+                                        SeriesInfoPosition.belowVolumes)
+                                      resources,
                                   ],
                                 )
                               : SliverCrossAxisGroup(
@@ -4668,7 +4832,30 @@ class _SeriesDetailScreen extends StatelessWidget {
                                           left: 20,
                                         ),
                                         sliver: SliverMainAxisGroup(
-                                          slivers: [header, resources, volumes],
+                                          slivers: [
+                                            header,
+                                            if (description.isNotEmpty &&
+                                                preferences
+                                                        .seriesDescriptionPosition ==
+                                                    SeriesInfoPosition
+                                                        .aboveVolumes)
+                                              synopsis,
+                                            if (preferences
+                                                    .seriesResourceOverviewPosition ==
+                                                SeriesInfoPosition.aboveVolumes)
+                                              resources,
+                                            volumes,
+                                            if (description.isNotEmpty &&
+                                                preferences
+                                                        .seriesDescriptionPosition ==
+                                                    SeriesInfoPosition
+                                                        .belowVolumes)
+                                              synopsis,
+                                            if (preferences
+                                                    .seriesResourceOverviewPosition ==
+                                                SeriesInfoPosition.belowVolumes)
+                                              resources,
+                                          ],
                                         ),
                                       ),
                                     ),
@@ -4705,6 +4892,10 @@ class _SeriesDetailScreen extends StatelessWidget {
       children: [
         Divider(height: 1, color: CNPalette.of(context).separator),
         _SeriesVolumeRow(
+          layout: appPreferences.value.seriesVolumeLayout,
+          hasHiddenPublicationVersions: hiddenVersionPublications.contains(
+            entry.publication.id,
+          ),
           onFolderSettings: onFolderSettingsVolume == null
               ? null
               : () => onFolderSettingsVolume!(entry),
@@ -4802,7 +4993,9 @@ class _SeriesDetailScreen extends StatelessWidget {
             onPressed: () => showChapters(null),
             style: TextButton.styleFrom(
               foregroundColor: palette.accent,
-              textStyle: const TextStyle(fontSize: 13),
+              textStyle: Theme.of(
+                context,
+              ).textTheme.labelLarge?.copyWith(fontSize: 13),
               minimumSize: const Size(0, 32),
               padding: const EdgeInsets.symmetric(horizontal: 8),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -4814,7 +5007,7 @@ class _SeriesDetailScreen extends StatelessWidget {
       ],
     );
     final minInlineWidth =
-        (groups.length > 1 ? 345.0 : 195.0) +
+        (groups.length > 1 ? 385.0 : 235.0) +
         (showChapters == null ? 0 : 100) +
         (selectionButton == null ? 0 : 34);
     final controls = Wrap(
@@ -4822,6 +5015,44 @@ class _SeriesDetailScreen extends StatelessWidget {
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 8,
       children: [
+        CNPopupMenuButton<Object>(
+          key: const ValueKey('series-display-settings'),
+          tooltip: '卷册显示设置',
+          icon: const Icon(CupertinoIcons.square_grid_2x2, size: 16),
+          onSelected: (value) {
+            try {
+              if (value is SeriesVolumeLayout) {
+                appPreferences.setSeriesVolumeLayout(value);
+              } else if (value is int) {
+                if (groups.isNotEmpty) {
+                  onVolumeGroupChanged(
+                    groups[activeGroup].entries.first.document.id,
+                  );
+                }
+                appPreferences.setSeriesVolumesPerPage(value);
+              }
+            } catch (_) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('显示设置未能保存，请检查本机存储权限后重试。')),
+              );
+            }
+          },
+          itemBuilder: (_) => [
+            for (final layout in SeriesVolumeLayout.values)
+              CNCheckedMenuItem(
+                value: layout,
+                checked: appPreferences.value.seriesVolumeLayout == layout,
+                child: Text(layout.label),
+              ),
+            const PopupMenuDivider(),
+            for (final size in AppPreferences.seriesPageSizes)
+              CNCheckedMenuItem(
+                value: size,
+                checked: appPreferences.value.seriesVolumesPerPage == size,
+                child: Text('每页 $size 卷'),
+              ),
+          ],
+        ),
         if (groups.length > 1) ...[
           CNPopupMenuButton<int>(
             tooltip: '选择卷册范围',
@@ -4940,6 +5171,17 @@ class _SeriesDetailScreen extends StatelessWidget {
                     ],
                   ),
           ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 6),
+            child: SeriesEditionFilterBar(
+              options: seriesEditionOptions(
+                summary.documents,
+                selected: editionFilter,
+              ),
+              selected: editionFilter,
+              onChanged: onEditionFilterChanged,
+            ),
+          ),
           if (selection.active) selection.buildActions(context),
         ],
       ),
@@ -5014,7 +5256,9 @@ class _SeriesDetailScreen extends StatelessWidget {
 
 class _SeriesVolumeSelection extends StatefulWidget {
   const _SeriesVolumeSelection({
+    super.key,
     required this.documents,
+    this.selectAllLabel = '全选',
     required this.onRename,
     required this.onCrop,
     required this.onQueue,
@@ -5025,6 +5269,7 @@ class _SeriesVolumeSelection extends StatefulWidget {
   });
 
   final List<LibraryEntry> documents;
+  final String selectAllLabel;
   final Future<bool> Function(List<LibraryEntry>)? onQueue,
       onRemove,
       onRename,
@@ -5178,7 +5423,7 @@ class _SeriesVolumeSelectionState extends State<_SeriesVolumeSelection> {
                     onPressed: _busy || eligible.every(_ids.contains)
                         ? null
                         : () => setState(() => _ids.addAll(eligible)),
-                    child: const Text('全选'),
+                    child: Text(widget.selectAllLabel),
                   ),
                   TextButton(
                     style: selectionStyle,
@@ -5288,6 +5533,8 @@ class _SeriesVolumeRow extends StatelessWidget {
   final Future<ComicInfo?> Function(DocumentId) loadMetadata;
   final Future<List<BookFilePath>> Function()? loadFilePaths;
   const _SeriesVolumeRow({
+    this.layout = SeriesVolumeLayout.adaptive,
+    this.hasHiddenPublicationVersions = false,
     this.onReview,
     this.onRemark,
     this.onFolderSettings,
@@ -5322,6 +5569,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   });
 
   final LibraryEntry entry;
+  final SeriesVolumeLayout layout;
   final VoidCallback? onRenameVolume;
   final VoidCallback? onReview;
   final VoidCallback? onRemark;
@@ -5339,6 +5587,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   final VoidCallback onBookShelves;
   final VoidCallback onToggleRead;
   final VoidCallback onEdition;
+  final bool hasHiddenPublicationVersions;
   final VoidCallback onMove;
   final bool imported;
   final bool downloaded;
@@ -5369,7 +5618,13 @@ class _SeriesVolumeRow extends StatelessWidget {
         ? const Color(0xFF8AC7AC)
         : const Color(0xFF347C68);
     final toggleReadLabel = entry.isRead ? '标为未读' : '标为已读';
-    const coverHeight = 84.0;
+    final compact = layout == SeriesVolumeLayout.compact;
+    final comfortable = layout == SeriesVolumeLayout.comfortable;
+    final coverHeight = compact
+        ? 60.0
+        : comfortable
+        ? 108.0
+        : 84.0;
     const detailFontSize = 11.0;
     const detailLineHeight = 1.25;
     final detailStyle = TextStyle(
@@ -5456,7 +5711,7 @@ class _SeriesVolumeRow extends StatelessWidget {
           ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: SizedBox(
-              width: 56,
+              width: coverHeight * 2 / 3,
               height: coverHeight,
               child: ComicCover(
                 title: entry.publication.title,
@@ -5483,7 +5738,7 @@ class _SeriesVolumeRow extends StatelessWidget {
                         triggerMode: TooltipTriggerMode.manual,
                         child: Text(
                           title,
-                          maxLines: 1,
+                          maxLines: comfortable ? 2 : 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontSize: 14,
@@ -5502,54 +5757,55 @@ class _SeriesVolumeRow extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: detailStyle.copyWith(color: palette.textTertiary),
                   ),
-                SizedBox(
-                  height: progressSlotHeight,
-                  child: currentPage != null
-                      ? LayoutBuilder(
-                          builder: (context, constraints) => Row(
-                            children: [
-                              Flexible(
-                                child: Padding(
-                                  padding: const EdgeInsets.only(right: 6),
-                                  child: SizedBox(
-                                    width: 36,
-                                    child: LinearProgressIndicator(
-                                      value: currentPage / pageCount,
-                                      minHeight: 3,
-                                      borderRadius: BorderRadius.circular(2),
-                                      color: palette.accent,
-                                      backgroundColor: palette.progressTrack,
-                                      semanticsLabel: '阅读进度',
+                if (!compact || currentPage != null || statusLabel != null)
+                  SizedBox(
+                    height: progressSlotHeight,
+                    child: currentPage != null
+                        ? LayoutBuilder(
+                            builder: (context, constraints) => Row(
+                              children: [
+                                Flexible(
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: SizedBox(
+                                      width: 36,
+                                      child: LinearProgressIndicator(
+                                        value: currentPage / pageCount,
+                                        minHeight: 3,
+                                        borderRadius: BorderRadius.circular(2),
+                                        color: palette.accent,
+                                        backgroundColor: palette.progressTrack,
+                                        semanticsLabel: '阅读进度',
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                              ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  maxWidth: constraints.maxWidth,
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: constraints.maxWidth,
+                                  ),
+                                  child: Text(
+                                    '第 $currentPage / $pageCount 页',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: detailStyle,
+                                  ),
                                 ),
-                                child: Text(
-                                  '第 $currentPage / $pageCount 页',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: detailStyle,
-                                ),
-                              ),
-                            ],
+                              ],
+                            ),
+                          )
+                        : statusLabel == null
+                        ? null
+                        : Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              statusLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: detailStyle,
+                            ),
                           ),
-                        )
-                      : statusLabel == null
-                      ? null
-                      : Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            statusLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: detailStyle,
-                          ),
-                        ),
-                ),
+                  ),
                 if (unavailable)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
@@ -5718,7 +5974,11 @@ class _SeriesVolumeRow extends StatelessWidget {
           ('renameVolume', '修改卷名…', CupertinoIcons.pencil),
         if (onCropCover != null) ('cropCover', '裁剪单本封面…', CupertinoIcons.crop),
         if (onResetCover != null && entry.publication.coverUri != null)
-          ('resetCover', '恢复原漫画封面', CupertinoIcons.arrow_counterclockwise),
+          (
+            'resetCover',
+            hasHiddenPublicationVersions ? '恢复原漫画封面（同卷版本共用）' : '恢复原漫画封面',
+            CupertinoIcons.arrow_counterclockwise,
+          ),
         if (canShowBookMetadata(entry))
           ('bookMetadata', '文件详情…', CupertinoIcons.info_circle),
         if (remoteRelocationAction?.call(entry) case final relocation?)

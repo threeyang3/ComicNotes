@@ -78,6 +78,17 @@ void main() {
           series.total,
         ], [5, 5, 12, 12, 25].map((value) => value * _minute));
         expect(store.summary(now: now, seriesId: 'missing').total, 0);
+        final day = store.buckets(ReadingStatisticsPeriod.day, now);
+        expect(day, hasLength(1));
+        expect(day.single.key, '2026-11-09');
+        expect(day.single.milliseconds, 5 * _minute);
+        expect(
+          store
+              .buckets(ReadingStatisticsPeriod.day, now, seriesId: 'series-b')
+              .single
+              .milliseconds,
+          0,
+        );
         final week = store.buckets(ReadingStatisticsPeriod.week, now);
         expect(week, hasLength(7));
         expect(week.first.key, '2026-11-09');
@@ -215,6 +226,20 @@ void main() {
       final previous = store.summary(now: DateTime(2026, 11, 8));
       expect(previous.today, 15000);
       expect(previous.week, 15000);
+      expect(
+        store
+            .buckets(ReadingStatisticsPeriod.day, clock.wall)
+            .single
+            .milliseconds,
+        15000,
+      );
+      expect(
+        store
+            .buckets(ReadingStatisticsPeriod.day, DateTime(2026, 11, 8))
+            .single
+            .milliseconds,
+        15000,
+      );
     },
   );
 
@@ -355,12 +380,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       for (final label in ['今日', '本周', '本月', '本年', '累计']) {
-        expect(find.text(label), findsOneWidget);
+        expect(find.text(label), findsWidgets);
       }
       expect(tester.takeException(), isNull);
-      await tester.tap(find.text('每周'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('每月').last);
+      await tester.tap(find.text('月'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('上一月'));
       await tester.pumpAndSettle();
@@ -374,11 +397,85 @@ void main() {
               widget.axisDirection == AxisDirection.down,
         ),
       );
+      await tester.ensureVisible(find.text('系列乙'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('系列乙'));
       await tester.pumpAndSettle();
       expect(find.text('系列乙 · 阅读统计'), findsOneWidget);
       expect(find.text('35 分钟'), findsWidgets);
       expect(find.text('系列甲'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets(
+    'day tab keeps actual totals and date scope through series and volume details',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final now = DateTime(2026, 11, 9, 12);
+      final previous = DateTime(2026, 11, 8, 12);
+      final store = ReadingStatisticsStore()
+        ..save(_session('today-a', now, 10))
+        ..save(_session('today-b', now, 3, target: _other))
+        ..save(_session('previous-a', previous, 4))
+        ..save(_session('previous-b', previous, 20, target: _other));
+      addTearDown(store.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReadingStatisticsPage(store: store, now: now),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final tabs = find.byKey(const ValueKey('reading-period-tabs'));
+      for (final label in ['日', '周', '月', '年', '累计']) {
+        expect(
+          find.descendant(of: tabs, matching: find.text(label)),
+          findsOneWidget,
+        );
+      }
+      await tester.tap(find.text('日'));
+      await tester.pumpAndSettle();
+      final total = find.byKey(const ValueKey('reading-period-total'));
+      expect(tester.widget<Text>(total).data, '13 分钟');
+      expect(find.text('2026 年 11 月 9 日'), findsOneWidget);
+      expect(
+        tester
+            .widget<IconButton>(
+              find.byWidgetPredicate(
+                (widget) => widget is IconButton && widget.tooltip == '下一天',
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(find.byKey(const ValueKey('reading-day-bars')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('statistics-bar-2026-11-09')),
+        findsNothing,
+      );
+      await tester.tap(find.byTooltip('上一天'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(total).data, '24 分钟');
+      expect(find.text('2026 年 11 月 8 日'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('系列乙'));
+      await tester.pumpAndSettle();
+      expect(find.text('系列乙 · 阅读统计'), findsOneWidget);
+      expect(find.text('2026 年 11 月 8 日'), findsOneWidget);
+      expect(tester.widget<Text>(total).data, '20 分钟');
+      expect(find.text('系列甲'), findsNothing);
+      expect(find.text('第二卷'), findsOneWidget);
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('reading-day-details')),
+      );
+      await tester.tap(find.byKey(const ValueKey('reading-day-details')));
+      await tester.pumpAndSettle();
+      expect(find.text('2026-11-08 · 阅读明细'), findsOneWidget);
+      expect(find.text('当天阅读 20 分钟 · 1 卷'), findsOneWidget);
+      expect(find.text('第一卷'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },

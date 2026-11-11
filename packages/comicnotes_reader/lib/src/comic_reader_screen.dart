@@ -24,6 +24,7 @@ import 'reader_image.dart';
 import 'reader_page_rotation.dart';
 import 'reader_share_image.dart';
 import 'reader_page_curl.dart';
+import 'reader_page_slide.dart';
 
 /// Owns fullscreen for a reading route, including its in-place volume changes.
 class ReaderFullscreenSession {
@@ -83,6 +84,7 @@ class ComicReaderScreen extends StatefulWidget {
     this.onRegionCreated,
     this.createAnnotation,
     this.onSaveAnnotation,
+    this.onQuickAnnotationSaved,
     this.annotationEditorBuilder,
     this.confirmDiscardAnnotation,
     this.preferences = const ReaderPreferences(),
@@ -170,6 +172,16 @@ class ComicReaderScreen extends StatefulWidget {
   )?
   createAnnotation;
   final Future<void> Function(Annotation)? onSaveAnnotation;
+
+  /// Presents an optional non-modal naming prompt after a quick capture has
+  /// been persisted. The update callback refreshes saved navigation data only;
+  /// it never clears a newer annotation draft or captures the image again.
+  final void Function(
+    Annotation note,
+    ValueChanged<Annotation> onRenamed,
+    VoidCallback returnFocus,
+  )?
+  onQuickAnnotationSaved;
   final Widget Function(
     BuildContext context,
     Annotation draft,
@@ -235,6 +247,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     super.didChangeDependencies();
     if (_reducePageMotion &&
         (_animatedPosition != null ||
+            _pageTurnFrame != null ||
             _revealPage != null ||
             _pageReveal.isAnimating)) {
       _stopPageTurn();
@@ -267,7 +280,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _pageCache.trimMemory();
     _previewCache.clear();
     setState(() {
-      _curlMemoryPressure = Stopwatch()..start();
+      _pageTurnMemoryPressure = Stopwatch()..start();
       _stopPageTurn();
     });
     _readerImages.clear();
@@ -281,7 +294,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   }
 
   void _updateReadAheadPause() => _pageCache.setReadAheadPaused(
-    _leavingReader || _volumeBusy || !_applicationActive || _curlFrame != null,
+    _leavingReader ||
+        _volumeBusy ||
+        !_applicationActive ||
+        _pageTurnFrame != null,
   );
 
   late PageController _pageController = PageController(
@@ -289,19 +305,19 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   );
   late final AnimationController _pageReveal;
   late final _pageRevealProgress = _pageReveal.drive(
-    CurveTween(curve: Curves.easeOutCubic),
+    CurveTween(curve: Curves.easeInOutCubic),
   );
   int? _revealPage;
-  Offset _revealOffset = Offset.zero;
   int _turnGeneration = 0;
   int? _animatedPosition;
-  final _curlViewportKey = GlobalKey();
-  ReaderCurlFrame? _curlFrame;
-  Rect _curlBounds = Rect.zero;
-  final _curlAwaitingPages = <int>{};
-  Timer? _curlWaitTimer;
-  Stopwatch? _curlMemoryPressure;
-  bool _curlReverse = false;
+  final _pageTurnViewportKey = GlobalKey();
+  ReaderCurlFrame? _pageTurnFrame;
+  Rect _pageTurnBounds = Rect.zero;
+  final _pageTurnAwaitingPages = <int>{};
+  Timer? _pageTurnWaitTimer;
+  Stopwatch? _pageTurnMemoryPressure;
+  bool _pageTurnReverse = false;
+  bool _slidingPageTurn = false;
   bool _applicationActive = true;
   double _stepDrag = 0, _endOverscroll = 0;
   bool _dragStartedAtEnd = false;
@@ -400,21 +416,43 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (!saveImmediately) return;
     try {
       await widget.onSaveAnnotation!(draft);
-      if (!mounted) return;
-      _savedAnnotation(draft);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(kind == AnnotationKind.bookmark ? '已添加页面书签' : '已收藏画面'),
-          duration: const Duration(seconds: 2),
-        ),
-      );
     } catch (_) {
       if (!mounted) return;
       setState(() => _savingCapture = false);
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('未能保存，已保留选区。请在侧栏重试。')));
+      return;
     }
+    if (!mounted) return;
+    _savedAnnotation(draft);
+    final showNamingPrompt = widget.onQuickAnnotationSaved;
+    if (showNamingPrompt != null) {
+      showNamingPrompt(
+        draft,
+        (saved) {
+          if (!mounted ||
+              saved.id != draft.id ||
+              saved.documentId != draft.documentId) {
+            return;
+          }
+          setState(() {
+            _annotations.removeWhere((note) => note.id == saved.id);
+            _annotations.add(saved);
+          });
+        },
+        () {
+          if (mounted) _focusNode.requestFocus();
+        },
+      );
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(kind == AnnotationKind.bookmark ? '已添加页面书签' : '已收藏画面'),
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   void _savedAnnotation(Annotation note) {
@@ -461,7 +499,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _savingCapture ||
       _sharingPage ||
       _pageTiming != null ||
-      _curlFrame != null ||
+      _pageTurnFrame != null ||
       _volumeBusy ||
       _leavingReader ||
       CNModalActivity.active.value ||
@@ -1586,7 +1624,7 @@ Shift + ↑ / ↓  左转／右转当前页
       if (_viewportSize != constraints.biggest) {
         // The recorded page uses the old viewport's coordinates. Resizing
         // settles the page instead of stretching an obsolete turn surface.
-        if (_curlFrame != null) _stopPageTurn();
+        if (_pageTurnFrame != null) _stopPageTurn();
         _pendingAnchor ??= _heldAnchor ?? _lastAnchor;
       }
       _viewportSize = constraints.biggest;
@@ -1628,7 +1666,7 @@ Shift + ↑ / ↓  左转／右转当前页
                 panEnabled: !_annotationMode && _zoomScale > 1.01,
                 scaleEnabled: !_annotationMode,
                 onInteractionUpdate: (_) {
-                  if (_curlFrame != null) _stopPageTurn();
+                  if (_pageTurnFrame != null) _stopPageTurn();
                   _forgetAnchor();
                   _scheduleRestore();
                   final scale = _transform.value.getMaxScaleOnAxis();
@@ -1668,17 +1706,27 @@ Shift + ↑ / ↓  左转／右转当前页
       return;
     final previousPage = _page;
     final previousPosition = _positionForPage(previousPage);
+    final slide = _effectiveTurnEffect == ReaderTurnEffect.slide;
+    // Both halves share a PageView position. Retain the departing half before
+    // changing the selection, including the step from a half into another page.
+    final slideFrame =
+        slide && (_isSplitPage(previousPage) || _isSplitPage(page));
     ReaderCurlFrame? outgoing;
     if (!fromScroll) {
-      // A second input settles the current turn. Do not stack outgoing pages
-      // or capture a target that has not been laid out and painted yet.
-      final alreadyTurning = _curlFrame != null;
-      _stopPageTurn(resumeReadAhead: false);
+      // PageView can retarget an in-flight slide from its actual scroll offset.
+      // Recorded turns settle instead: never stack outgoing images or capture
+      // a target that has not been laid out and painted yet.
+      final alreadyTurning =
+          _pageTurnFrame != null || _animatedPosition != null;
+      _stopPageTurn(
+        resumeReadAhead: false,
+        settlePosition: !(animate && slide && !slideFrame),
+      );
       if (animate &&
           !alreadyTurning &&
-          _effectiveTurnEffect == ReaderTurnEffect.curl &&
+          (_effectiveTurnEffect == ReaderTurnEffect.curl || slideFrame) &&
           (_positionForPage(page) - previousPosition).abs() == 1) {
-        outgoing = _captureCurlFrame();
+        outgoing = _captureTurnFrame();
       }
     }
     if (widget.onPageFrameReady != null) {
@@ -1703,13 +1751,18 @@ Shift + ↑ / ↓  左转／右转当前页
       final position = _positionForPage(page);
       if (!fromScroll) {
         if (animate &&
-            _effectiveTurnEffect == ReaderTurnEffect.slide &&
+            slide &&
+            !slideFrame &&
             (position - previousPosition).abs() == 1) {
           unawaited(_animateToPosition(position));
         } else {
           _pageController.jumpToPage(position);
           if (outgoing != null) {
-            _startPageCurl(outgoing, forward: page > previousPage);
+            _startPageTurn(
+              outgoing,
+              forward: page > previousPage,
+              slide: slideFrame,
+            );
             outgoing = null;
           } else if (animate && _effectiveTurnEffect == ReaderTurnEffect.fade) {
             _startPageReveal(page);
@@ -1748,8 +1801,6 @@ Shift + ↑ / ↓  左转／右转当前页
       unawaited(_showVolumeCompletion());
       return;
     }
-    _splitHalf = 0;
-    _currentPageIsWide = false;
     _moveSpread(1);
   }
 
@@ -1761,7 +1812,6 @@ Shift + ↑ / ↓  左转／右转当前页
       setState(() => _splitHalf = 0);
       return;
     }
-    _currentPageIsWide = false;
     final previous = _positionForPage(_page) - 1;
     if (previous < 0) return;
     _setPage(
@@ -1791,17 +1841,17 @@ Shift + ↑ / ↓  左转／右转当前页
   /// Record drawing commands using the already decoded image handles. No
   /// viewport screenshot, full-size pixel copy or second document read is
   /// needed. Only one outgoing spread is retained, for a bounded interval.
-  ReaderCurlFrame? _captureCurlFrame() {
+  ReaderCurlFrame? _captureTurnFrame() {
     if (!_applicationActive ||
         _annotationMode ||
         _zoomScale > 1.01 ||
         _volumeBusy ||
         _leavingReader ||
-        (_curlMemoryPressure?.elapsed ?? const Duration(seconds: 30)) <
+        (_pageTurnMemoryPressure?.elapsed ?? const Duration(seconds: 30)) <
             const Duration(seconds: 30)) {
       return null;
     }
-    final viewport = _curlViewportKey.currentContext?.findRenderObject();
+    final viewport = _pageTurnViewportKey.currentContext?.findRenderObject();
     if (viewport is! RenderBox ||
         !viewport.attached ||
         !viewport.hasSize ||
@@ -1841,8 +1891,9 @@ Shift + ↑ / ↓  左转／右转当前页
       Offset.zero & paperBounds.size,
       Paint()..color = _readerBackground,
     );
-    // Curl the physical page area, keeping a wide window's surrounding matte
-    // stationary. The captured geometry already includes rotation and splits.
+    // Record only the physical page area. Curl keeps the surrounding matte
+    // stationary; slide moves this drawing alongside the incoming viewport.
+    // The captured geometry already includes rotation and splits.
     canvas.translate(-paperBounds.left, -paperBounds.top);
     try {
       for (final source in sources) {
@@ -1871,7 +1922,7 @@ Shift + ↑ / ↓  左转／右转当前页
         }
         canvas.restore();
       }
-      _curlBounds = paperBounds;
+      _pageTurnBounds = paperBounds;
       return ReaderCurlFrame(
         picture: recorder.endRecording(),
         size: paperBounds.size,
@@ -1888,69 +1939,87 @@ Shift + ↑ / ↓  左转／右转当前页
   }
 
   void _startSplitTurn(int direction) {
-    final alreadyTurning = _curlFrame != null;
+    final alreadyTurning = _pageTurnFrame != null || _animatedPosition != null;
+    final effect = _effectiveTurnEffect;
     _stopPageTurn(resumeReadAhead: false);
     final outgoing =
-        !alreadyTurning && _effectiveTurnEffect == ReaderTurnEffect.curl
-        ? _captureCurlFrame()
+        !alreadyTurning &&
+            (effect == ReaderTurnEffect.curl ||
+                effect == ReaderTurnEffect.slide)
+        ? _captureTurnFrame()
         : null;
     if (outgoing != null) {
-      _startPageCurl(outgoing, forward: direction > 0);
+      _startPageTurn(
+        outgoing,
+        forward: direction > 0,
+        slide: effect == ReaderTurnEffect.slide,
+      );
     } else {
-      _startPageReveal(_page, splitDirection: direction);
+      _startPageReveal(_page);
     }
     _updateReadAheadPause();
   }
 
-  void _startPageCurl(ReaderCurlFrame outgoing, {required bool forward}) {
-    _curlFrame = outgoing;
-    _curlReverse = forward == (_direction == ComicReadingDirection.rightToLeft);
-    _curlAwaitingPages
+  void _startPageTurn(
+    ReaderCurlFrame outgoing, {
+    required bool forward,
+    bool slide = false,
+  }) {
+    _pageTurnFrame = outgoing;
+    _slidingPageTurn = slide;
+    _pageTurnReverse =
+        forward == (_direction == ComicReadingDirection.rightToLeft);
+    _pageTurnAwaitingPages
       ..clear()
       ..addAll(_pagesFor(_page));
     _pageReveal
-      ..duration = const Duration(milliseconds: 260)
+      ..duration = Duration(milliseconds: slide ? 240 : 360)
       ..value = 0;
     _updateReadAheadPause();
     // A remote/decode failure should not pin the outgoing texture indefinitely
     // or obscure the new page's loading/error UI.
-    _curlWaitTimer = Timer(const Duration(milliseconds: 500), () {
-      if (mounted && _curlAwaitingPages.isNotEmpty) {
+    _pageTurnWaitTimer = Timer(const Duration(milliseconds: 500), () {
+      if (mounted && _pageTurnAwaitingPages.isNotEmpty) {
         setState(_stopPageTurn);
       }
     });
   }
 
-  void _releasePageCurl({bool resumeReadAhead = true}) {
-    _curlWaitTimer?.cancel();
-    _curlWaitTimer = null;
-    _curlAwaitingPages.clear();
-    final outgoing = _curlFrame;
-    _curlFrame = null;
+  void _releasePageTurn({bool resumeReadAhead = true}) {
+    _pageTurnWaitTimer?.cancel();
+    _pageTurnWaitTimer = null;
+    _pageTurnAwaitingPages.clear();
+    final outgoing = _pageTurnFrame;
+    _pageTurnFrame = null;
+    _slidingPageTurn = false;
     outgoing?.dispose();
     if (resumeReadAhead) _updateReadAheadPause();
     if (outgoing != null && mounted && !_leavingReader) _reportReadingPause();
   }
 
   void _pageRevealStatusChanged(AnimationStatus status) {
-    if (status != AnimationStatus.completed || _curlFrame == null || !mounted) {
+    if (status != AnimationStatus.completed ||
+        _pageTurnFrame == null ||
+        !mounted) {
       return;
     }
-    setState(_releasePageCurl);
+    setState(_releasePageTurn);
   }
 
-  void _stopPageTurn({bool resumeReadAhead = true}) {
+  void _stopPageTurn({
+    bool resumeReadAhead = true,
+    bool settlePosition = true,
+  }) {
     final wasAnimating = _animatedPosition != null;
     _turnGeneration++;
     _animatedPosition = null;
     _revealPage = null;
-    _revealOffset = Offset.zero;
     if (!resumeReadAhead) _pageCache.setReadAheadPaused(true);
-    _releasePageCurl(resumeReadAhead: resumeReadAhead);
+    _releasePageTurn(resumeReadAhead: resumeReadAhead);
     _pageReveal
       ..stop()
       ..value = 1;
-    if (wasAnimating && _pageController.hasClients) {
+    if (wasAnimating && settlePosition && _pageController.hasClients) {
       _pageController.jumpToPage(_positionForPage(_page));
     }
   }
@@ -1958,48 +2027,35 @@ Shift + ↑ / ↓  左转／右转当前页
   Future<void> _animateToPosition(int position) async {
     final generation = ++_turnGeneration;
     _animatedPosition = position;
+    final distance = (position - (_pageController.page ?? position)).abs();
     try {
       await _pageController.animateToPage(
         position,
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOutCubic,
+        duration: Duration(
+          milliseconds: (240 * distance.clamp(.6, 1.5)).round(),
+        ),
+        curve: Curves.easeInOutCubic,
       );
     } finally {
       if (mounted && generation == _turnGeneration) _animatedPosition = null;
     }
   }
 
-  void _startPageReveal(int page, {int splitDirection = 0}) {
-    final effect = _effectiveTurnEffect;
-    if (effect == ReaderTurnEffect.none || effect == ReaderTurnEffect.curl) {
-      return;
-    }
+  void _startPageReveal(int page) {
+    if (_effectiveTurnEffect != ReaderTurnEffect.fade) return;
     _revealPage = page;
-    final offset =
-        splitDirection *
-        (_direction == ComicReadingDirection.rightToLeft ? -.12 : .12);
-    _revealOffset = effect != ReaderTurnEffect.slide
-        ? Offset.zero
-        : _layout == ReaderLayout.vertical
-        ? Offset(0, offset)
-        : Offset(offset, 0);
     _pageReveal
       ..duration = const Duration(milliseconds: 150)
       ..stop()
       ..value = 0;
   }
 
-  Widget _pageTransition(int page, Widget child) => SlideTransition(
-    position: _pageRevealProgress.drive(
-      Tween<Offset>(begin: _revealOffset, end: Offset.zero),
-    ),
-    child: FadeTransition(
-      key: ValueKey('reader-page-fade-$page'),
-      opacity: _turnEffect == ReaderTurnEffect.fade
-          ? _pageRevealProgress
-          : kAlwaysCompleteAnimation,
-      child: RepaintBoundary(child: child),
-    ),
+  Widget _pageTransition(int page, Widget child) => FadeTransition(
+    key: ValueKey('reader-page-fade-$page'),
+    opacity: _turnEffect == ReaderTurnEffect.fade
+        ? _pageRevealProgress
+        : kAlwaysCompleteAnimation,
+    child: RepaintBoundary(child: child),
   );
 
   void _stepDragEnd(DragEndDetails details) {
@@ -2333,7 +2389,7 @@ Shift + ↑ / ↓  左转／右转当前页
     _sourceHighlightTimer?.cancel();
     _hoverHideTimer?.cancel();
     _leavingReader = true;
-    _releasePageCurl();
+    _releasePageTurn();
     _pageReveal.dispose();
     _transform.dispose();
     _focusNode.dispose();
@@ -2538,91 +2594,103 @@ Shift + ↑ / ↓  左转／右转当前页
                             ? _stepDragEnd
                             : null,
                         child: Stack(
-                          key: _curlViewportKey,
+                          key: _pageTurnViewportKey,
                           fit: StackFit.expand,
                           children: [
-                            NotificationListener<ScrollNotification>(
-                              onNotification: _pagingNotification,
-                              child: PageView.builder(
-                                key: ValueKey(_paging),
-                                controller: _pageController,
-                                // The viewport handles trackpad gestures once at their end.
-                                scrollBehavior: const MaterialScrollBehavior()
-                                    .copyWith(
-                                      dragDevices: {
-                                        PointerDeviceKind.touch,
-                                        PointerDeviceKind.mouse,
-                                        PointerDeviceKind.stylus,
-                                        PointerDeviceKind.invertedStylus,
-                                      },
-                                    ),
-                                itemCount: _displayCount,
-                                scrollDirection:
-                                    _layout == ReaderLayout.horizontal
-                                    ? Axis.horizontal
-                                    : Axis.vertical,
-                                reverse:
-                                    _direction ==
-                                    ComicReadingDirection.rightToLeft,
-                                physics:
-                                    _annotationMode ||
-                                        _zoomScale > 1.01 ||
-                                        stepGestures
-                                    ? const NeverScrollableScrollPhysics()
-                                    : const AlwaysScrollableScrollPhysics(),
-                                onPageChanged: (position) {
-                                  if (_animatedPosition == null &&
-                                      position != _positionForPage(_page)) {
-                                    _setPage(
-                                      _pageAtPosition(position),
-                                      fromScroll: true,
-                                    );
-                                  }
-                                },
-                                itemBuilder: (context, position) {
-                                  final pages = _pagesFor(
-                                    _pageAtPosition(position),
-                                  );
-                                  return Center(
-                                    child: Builder(
-                                      builder: (context) => _ViewportPageBytes(
-                                        // Each viewport owns bytes for its own page(s).
-                                        // A late remote response cannot be relabelled as
-                                        // the current page by a shared outer snapshot.
-                                        key: ValueKey(pages.join(',')),
-                                        cache: _pageCache,
-                                        pages: pages,
-                                        builder: (context, pageSnapshot, retry) {
-                                          if (pageSnapshot.hasError) {
-                                            return _pageFailure(
-                                              pageSnapshot.error,
-                                              retry,
-                                            );
-                                          }
-                                          if (!pageSnapshot.hasData) {
-                                            return const Center(
-                                              child:
-                                                  CircularProgressIndicator(),
-                                            );
-                                          }
-                                          return _pageTransition(
-                                            _pageAtPosition(position),
-                                            _pageStrip(
-                                              pages,
-                                              pageSnapshot.data!,
-                                              pageRegions,
-                                            ),
-                                          );
+                            ReaderPageSlide(
+                              outgoing: _slidingPageTurn
+                                  ? _pageTurnFrame
+                                  : null,
+                              outgoingBounds: _pageTurnBounds,
+                              progress: _pageRevealProgress,
+                              axis: horizontal
+                                  ? Axis.horizontal
+                                  : Axis.vertical,
+                              reverse: _pageTurnReverse,
+                              child: NotificationListener<ScrollNotification>(
+                                onNotification: _pagingNotification,
+                                child: PageView.builder(
+                                  key: ValueKey(_paging),
+                                  controller: _pageController,
+                                  // The viewport handles trackpad gestures once at their end.
+                                  scrollBehavior: const MaterialScrollBehavior()
+                                      .copyWith(
+                                        dragDevices: {
+                                          PointerDeviceKind.touch,
+                                          PointerDeviceKind.mouse,
+                                          PointerDeviceKind.stylus,
+                                          PointerDeviceKind.invertedStylus,
                                         },
                                       ),
-                                    ),
-                                  );
-                                },
+                                  itemCount: _displayCount,
+                                  scrollDirection:
+                                      _layout == ReaderLayout.horizontal
+                                      ? Axis.horizontal
+                                      : Axis.vertical,
+                                  reverse:
+                                      _direction ==
+                                      ComicReadingDirection.rightToLeft,
+                                  physics:
+                                      _annotationMode ||
+                                          _zoomScale > 1.01 ||
+                                          stepGestures
+                                      ? const NeverScrollableScrollPhysics()
+                                      : const AlwaysScrollableScrollPhysics(),
+                                  onPageChanged: (position) {
+                                    if (_animatedPosition == null &&
+                                        position != _positionForPage(_page)) {
+                                      _setPage(
+                                        _pageAtPosition(position),
+                                        fromScroll: true,
+                                      );
+                                    }
+                                  },
+                                  itemBuilder: (context, position) {
+                                    final pages = _pagesFor(
+                                      _pageAtPosition(position),
+                                    );
+                                    return Center(
+                                      child: Builder(
+                                        builder: (context) => _ViewportPageBytes(
+                                          // Each viewport owns bytes for its own page(s).
+                                          // A late remote response cannot be relabelled as
+                                          // the current page by a shared outer snapshot.
+                                          key: ValueKey(pages.join(',')),
+                                          cache: _pageCache,
+                                          pages: pages,
+                                          builder: (context, pageSnapshot, retry) {
+                                            if (pageSnapshot.hasError) {
+                                              return _pageFailure(
+                                                pageSnapshot.error,
+                                                retry,
+                                              );
+                                            }
+                                            if (!pageSnapshot.hasData) {
+                                              return const Center(
+                                                child:
+                                                    CircularProgressIndicator(),
+                                              );
+                                            }
+                                            return _pageTransition(
+                                              _pageAtPosition(position),
+                                              _pageStrip(
+                                                pages,
+                                                pageSnapshot.data!,
+                                                pageRegions,
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
                               ),
                             ),
-                            if (_curlFrame case final frame?)
+                            if (_pageTurnFrame case final frame?
+                                when !_slidingPageTurn)
                               Positioned.fromRect(
-                                rect: _curlBounds,
+                                rect: _pageTurnBounds,
                                 child: ReaderPageCurl(
                                   key: const ValueKey('reader-page-curl'),
                                   outgoing: frame,
@@ -2630,7 +2698,7 @@ Shift + ↑ / ↓  左转／右转当前页
                                   axis: horizontal
                                       ? Axis.horizontal
                                       : Axis.vertical,
-                                  reverse: _curlReverse,
+                                  reverse: _pageTurnReverse,
                                   paperColor:
                                       Theme.of(context).brightness ==
                                           Brightness.dark
@@ -3461,13 +3529,15 @@ Shift + ↑ / ↓  左转／右转当前页
         };
 
   void _onPagePaintReady(int page) {
+    final turnGeneration = _turnGeneration;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (_curlFrame != null &&
-          _curlAwaitingPages.remove(page) &&
-          _curlAwaitingPages.isEmpty) {
-        _curlWaitTimer?.cancel();
-        _curlWaitTimer = null;
+      if (_pageTurnFrame != null &&
+          turnGeneration == _turnGeneration &&
+          _pageTurnAwaitingPages.remove(page) &&
+          _pageTurnAwaitingPages.isEmpty) {
+        _pageTurnWaitTimer?.cancel();
+        _pageTurnWaitTimer = null;
         _pageReveal.forward(from: 0);
       }
       if (_revealPage == page && _page == page) {

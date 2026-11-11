@@ -117,8 +117,34 @@ void main() {
       );
       expect(CNModalActivity.active.value, isFalse);
       expect(selected, 'region');
+      Future<void> send(String method, Map<String, Object?> args) =>
+          messenger.handlePlatformMessage(
+            channel.name,
+            const StandardMethodCodec().encodeMethodCall(
+              MethodCall(method, args),
+            ),
+            (_) {},
+          );
+      await send('menuOpened', {'id': 'popup', 'session': 1});
+      await send('menuOpened', {'id': 'popup', 'session': 2});
+      await send('menuClosed', {'id': 'popup', 'session': 1});
+      final activeAfterOldClose = CNModalActivity.active.value;
+      await send('action', {'id': '1', 'menuId': 'popup', 'session': 1});
+      final afterOldAction = selected;
+      await send('action', {'id': '1', 'menuId': 'popup', 'session': 2});
+      await send('menuClosed', {'id': 'popup', 'session': 2, 'selected': true});
+      await tester.pump();
+      expect(activeAfterOldClose, isTrue);
+      expect(afterOldAction, 'region');
+      expect(selected, 'all');
+      expect(CNModalActivity.active.value, isFalse);
+
+      // Closing a detail/filter surface while a native popup is tracking
+      // must release modal activity even if AppKit's close arrives later.
+      await send('menuOpened', {'id': 'popup', 'session': 3});
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
+      expect(CNModalActivity.active.value, isFalse);
     },
   );
 }

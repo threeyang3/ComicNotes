@@ -118,7 +118,11 @@ class _SettingsPageState extends State<SettingsPage>
               ),
               Expanded(
                 child: AnimatedBuilder(
-                  animation: _tabs,
+                  animation: Listenable.merge([
+                    _tabs,
+                    widget.appPreferences,
+                    widget.readerPreferences,
+                  ]),
                   builder: (context, _) {
                     final category = SettingsCategory.values[_tabs.index];
                     return SingleChildScrollView(
@@ -206,6 +210,18 @@ class _SettingsPageState extends State<SettingsPage>
         ),
       ]),
     _section('书库与作品', [
+      _row(
+        '默认封面尺寸',
+        icon: CupertinoIcons.photo,
+        control: _choice<double>(
+          'library-cover-width',
+          '默认封面尺寸',
+          app.libraryCoverWidth,
+          {128: '小', 160: '中', 200: '大', 240: '特大'},
+          (value) =>
+              _apply(() => widget.appPreferences.setLibraryCoverWidth(value)),
+        ),
+      ),
       _toggle(
         'cover-publication-status',
         CupertinoIcons.tag,
@@ -248,7 +264,64 @@ class _SettingsPageState extends State<SettingsPage>
           ),
         ),
       ),
-    ]),
+    ], description: '主页和书库共用封面尺寸，修改后立即生效并在下次启动时保留。'),
+    _section('系列详情', [
+      _row(
+        '每页卷册数',
+        icon: CupertinoIcons.number,
+        control: _choice<int>(
+          'series-page-size',
+          '每页卷册数',
+          app.seriesVolumesPerPage,
+          {
+            for (final value in AppPreferences.seriesPageSizes)
+              value: '$value 卷',
+          },
+          (value) => _apply(
+            () => widget.appPreferences.setSeriesVolumesPerPage(value),
+          ),
+        ),
+      ),
+      _row(
+        '卷册布局',
+        icon: CupertinoIcons.square_grid_2x2,
+        control: _choice<SeriesVolumeLayout>(
+          'series-volume-layout',
+          '卷册布局',
+          app.seriesVolumeLayout,
+          {for (final value in SeriesVolumeLayout.values) value: value.label},
+          (value) =>
+              _apply(() => widget.appPreferences.setSeriesVolumeLayout(value)),
+        ),
+      ),
+      _row(
+        '作品简介',
+        icon: CupertinoIcons.doc_text,
+        control: _choice<SeriesInfoPosition>(
+          'series-description-position',
+          '作品简介位置',
+          app.seriesDescriptionPosition,
+          {for (final value in SeriesInfoPosition.values) value: value.label},
+          (value) => _apply(
+            () => widget.appPreferences.setSeriesDescriptionPosition(value),
+          ),
+        ),
+      ),
+      _row(
+        '资源概览',
+        icon: CupertinoIcons.square_stack,
+        control: _choice<SeriesInfoPosition>(
+          'series-resource-overview-position',
+          '资源概览位置',
+          app.seriesResourceOverviewPosition,
+          {for (final value in SeriesInfoPosition.values) value: value.label},
+          (value) => _apply(
+            () =>
+                widget.appPreferences.setSeriesResourceOverviewPosition(value),
+          ),
+        ),
+      ),
+    ], description: '按卷号排序时，同卷的相邻版本尽量放在同一页；双列卡片在窄窗口自动变为单列。'),
   ];
 
   List<Widget> _readingSections(ReaderPreferences reader) => [
@@ -270,6 +343,17 @@ class _SettingsPageState extends State<SettingsPage>
           'vertical': '纵向翻页',
           'continuous': '连续滚动',
         }, (value) => _reader({'layout': value})),
+      ),
+      _row(
+        '翻页特效',
+        icon: CupertinoIcons.layers,
+        control: _choice<String>(
+          'turn-effect',
+          '翻页特效',
+          reader.turnEffect,
+          const {'slide': '滑动', 'curl': '仿真翻页', 'fade': '淡入淡出', 'none': '无特效'},
+          (value) => _reader({'turnEffect': value}),
+        ),
       ),
       _row(
         '阅读方向',

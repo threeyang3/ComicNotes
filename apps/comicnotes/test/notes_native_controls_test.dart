@@ -82,6 +82,42 @@ void main() {
       expect(picker['kind'], 'menu');
       expect(picker['symbol'], 'chevron.down');
     }
+    final toolbar = tester
+        .widgetList<AppKitView>(find.byType(AppKitView))
+        .singleWhere(
+          (view) => ((view.creationParams! as Map)['items'] as List)
+              .whereType<Map>()
+              .any((item) => item['label'] == '回收站'),
+        );
+    final trash = ((toolbar.creationParams! as Map)['items'] as List)
+        .whereType<Map>()
+        .singleWhere((item) => item['label'] == '回收站');
+    const toolbarChannel = MethodChannel('comicnotes/native-glass/9875');
+    messenger.setMockMethodCallHandler(toolbarChannel, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(toolbarChannel, null));
+    toolbar.onPlatformViewCreated!(9875);
+    await messenger.handlePlatformMessage(
+      toolbarChannel.name,
+      const StandardMethodCodec().encodeMethodCall(
+        MethodCall('action', {'id': trash['id']}),
+      ),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+    final trashControls = tester
+        .widgetList<AppKitView>(find.byType(AppKitView))
+        .expand(
+          (view) =>
+              ((view.creationParams! as Map)['items'] as List).cast<Map>(),
+        );
+    expect(
+      trashControls.singleWhere((item) => item['label'] == '返回笔记')['symbol'],
+      'arrow.left',
+    );
+    expect(
+      trashControls.singleWhere((item) => item['label'] == '笔记管理')['symbol'],
+      'ellipsis.circle',
+    );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     debugDefaultTargetPlatformOverride = null;

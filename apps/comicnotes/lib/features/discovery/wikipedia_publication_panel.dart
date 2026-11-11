@@ -21,91 +21,82 @@ Future<void> showSeriesPublicationReferenceDialog(
     final palette = CNPalette.of(context);
     final type = Theme.of(context).textTheme;
     return CNDialog(
-      insetPadding: const EdgeInsets.symmetric(
-        horizontal: CNSpace.lg,
-        vertical: CNSpace.md,
-      ),
-      titlePadding: const EdgeInsets.fromLTRB(
-        CNSpace.lg,
-        CNSpace.lg,
-        CNSpace.lg,
-        CNSpace.sm,
-      ),
-      title: Column(
+      maxWidth: 560,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 18),
+      title: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
         children: [
-          const Text('出版参考'),
-          const SizedBox(height: CNSpace.xxs),
-          Text(
-            '日文原版漫画正篇普通单行本',
-            style: type.bodyMedium?.copyWith(color: palette.textSecondary),
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: palette.accent.withValues(alpha: .10),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(CupertinoIcons.book, size: 20, color: palette.accent),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('日版发行'),
+                const SizedBox(height: 4),
+                Text(
+                  '正篇普通单行本 · 出版参考',
+                  style: type.bodySmall?.copyWith(color: palette.textSecondary),
+                ),
+              ],
+            ),
           ),
         ],
       ),
-      scrollable: true,
-      contentPadding: const EdgeInsets.symmetric(horizontal: CNSpace.lg),
+      contentPadding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
       content: SizedBox(
-        width: 410,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (service != null)
-              _PublicationSourcePanel(
-                service: service,
-                seriesId: seriesId,
-                onChanged: model.changed,
-              ),
-            ListenableBuilder(
-              listenable: model,
-              builder: (context, _) {
-                final hasBangumi = model.store.metadataRecord(seriesId) != null;
-                final hasMoegirl =
-                    service != null &&
-                    (service.reference(seriesId)?.page.source !=
-                            PublicationSource.moegirl ||
-                        service.moegirlLink(seriesId) != null);
-                if (!hasBangumi && !hasMoegirl) return const SizedBox.shrink();
-                return Padding(
-                  padding: const EdgeInsets.only(top: CNSpace.sm),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '补充资料',
-                        style: type.labelLarge?.copyWith(
-                          color: palette.textSecondary,
-                        ),
+        width: 512,
+        child: ListenableBuilder(
+          listenable: model,
+          builder: (context, _) {
+            final hasBangumi = model.store.metadataRecord(seriesId) != null;
+            final hasMoegirl =
+                service != null &&
+                (service.reference(seriesId)?.page.source !=
+                        PublicationSource.moegirl ||
+                    service.moegirlLink(seriesId) != null);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (service != null)
+                  _PublicationSourcePanel(
+                    service: service,
+                    seriesId: seriesId,
+                    onChanged: model.changed,
+                  )
+                else
+                  const _PublicationEmptyState(),
+                if (hasBangumi || hasMoegirl) ...[
+                  const SizedBox(height: 12),
+                  if (hasBangumi)
+                    SeriesPublicationReferenceDetails(
+                      model: model,
+                      seriesId: seriesId,
+                    ),
+                  if (hasMoegirl)
+                    _PublicationDisclosure(
+                      title: '补充链接',
+                      subtitle: '仅供查看原文，不计入已确认卷数',
+                      child: _MoegirlPublicationLink(
+                        model: model,
+                        service: service,
+                        seriesId: seriesId,
                       ),
-                      if (hasMoegirl)
-                        _MoegirlPublicationLink(
-                          model: model,
-                          service: service,
-                          seriesId: seriesId,
-                        ),
-                      if (hasBangumi)
-                        Padding(
-                          padding: EdgeInsets.only(
-                            top: hasMoegirl ? CNSpace.xxs : CNSpace.xs,
-                          ),
-                          child: SeriesPublicationReferenceDetails(
-                            model: model,
-                            seriesId: seriesId,
-                          ),
-                        ),
-                    ],
-                  ),
-                );
-              },
-            ),
-          ],
+                    ),
+                ],
+              ],
+            );
+          },
         ),
-      ),
-      actionsPadding: const EdgeInsets.fromLTRB(
-        CNSpace.lg,
-        CNSpace.xxs,
-        CNSpace.lg,
-        CNSpace.sm,
       ),
       actions: [
         TextButton(
@@ -116,6 +107,104 @@ Future<void> showSeriesPublicationReferenceDialog(
     );
   },
 );
+
+class _PublicationEmptyState extends StatelessWidget {
+  const _PublicationEmptyState({this.onAssociate});
+
+  final VoidCallback? onAssociate;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    return _PublicationCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '尚未关联出版来源',
+            style: Theme.of(
+              context,
+            ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '关联维基百科或萌娘百科，确认日版普通单行本的发行范围。',
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.5,
+              color: palette.textSecondary,
+            ),
+          ),
+          if (onAssociate != null) ...[
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              onPressed: onAssociate,
+              icon: const Icon(CupertinoIcons.link, size: 15),
+              label: const Text('关联出版来源…'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _PublicationCard extends StatelessWidget {
+  const _PublicationCard({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: palette.surfaceElevated,
+        border: Border.all(color: palette.separator, width: .7),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: child,
+    );
+  }
+}
+
+class _PublicationDisclosure extends StatelessWidget {
+  const _PublicationDisclosure({
+    required this.title,
+    this.subtitle,
+    required this.child,
+  });
+  final String title;
+  final String? subtitle;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ExpansionTile(
+    dense: true,
+    minTileHeight: 60,
+    tilePadding: const EdgeInsets.symmetric(horizontal: 2),
+    childrenPadding: const EdgeInsets.fromLTRB(2, 6, 2, 12),
+    expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+    shape: const Border(),
+    collapsedShape: const Border(),
+    title: Text(
+      title,
+      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+    ),
+    subtitle: subtitle == null
+        ? null
+        : Text(
+            subtitle!,
+            style: TextStyle(
+              fontSize: 12,
+              color: CNPalette.of(context).textSecondary,
+            ),
+          ),
+    children: [child],
+  );
+}
+
+enum _PublicationSourceAction { reconfirm, changeSource, unlink }
 
 class _PublicationSourcePanel extends StatefulWidget {
   const _PublicationSourcePanel({
@@ -318,120 +407,199 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Material(
-          color: palette.surfaceElevated,
-          shape: RoundedRectangleBorder(
-            side: BorderSide(color: palette.separator),
-            borderRadius: CNRadius.control,
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(CNSpace.sm),
+        if (reference == null)
+          _PublicationEmptyState(
+            onAssociate: _dialogOpen ? null : () => _associate(null),
+          )
+        else ...[
+          _PublicationCard(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (reference == null)
-                  SizedBox(
-                    width: double.infinity,
-                    child: Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: CNSpace.sm,
-                      runSpacing: CNSpace.xs,
+                Text(
+                  count == null ? '发行卷数' : '已确认发行',
+                  style: TextStyle(fontSize: 12, color: palette.textSecondary),
+                ),
+                const SizedBox(height: 5),
+                if (count != null)
+                  Text.rich(
+                    key: const ValueKey('publication-confirmed-count'),
+                    TextSpan(
                       children: [
-                        Text('尚未关联出版来源', style: type.titleMedium),
-                        FilledButton.icon(
-                          onPressed: _dialogOpen
-                              ? null
-                              : () => _associate(null),
-                          icon: const Icon(Icons.add_link_rounded, size: 17),
-                          label: const Text('关联出版来源…'),
+                        TextSpan(
+                          text: '$count',
+                          style: const TextStyle(
+                            fontSize: 38,
+                            fontWeight: FontWeight.w700,
+                            height: 1.2,
+                          ),
+                        ),
+                        const TextSpan(
+                          text: ' 卷',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
                       ],
                     ),
                   )
                 else ...[
                   Text(
-                    '当前来源：${reference.page.source.label}',
-                    style: type.labelLarge?.copyWith(
+                    '待确认',
+                    style: type.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '已关联原文，发行记录尚不足以确认日版普通单行本卷数。',
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 1.5,
                       color: palette.textSecondary,
                     ),
                   ),
-                  const SizedBox(height: CNSpace.xxs),
-                  Text(reference.page.title, style: type.titleMedium),
-                  if (reference.serialization case final evidence?) ...[
-                    Text('来源连载状态：${evidence.label}'),
-                    Text(
-                      '依据：${evidence.field} · ${evidence.value}',
-                      style: type.bodySmall?.copyWith(
-                        color: palette.textSecondary,
+                ],
+                const SizedBox(height: 16),
+                Divider(height: 1, color: palette.separator),
+                const SizedBox(height: 14),
+                Text(
+                  '当前来源：${reference.page.source.label}',
+                  style: TextStyle(fontSize: 12, color: palette.textSecondary),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  reference.page.title,
+                  style: type.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilledButton.tonalIcon(
+                      onPressed: _dialogOpen ? null : refresh,
+                      icon: Icon(
+                        _refresh == null
+                            ? CupertinoIcons.arrow_clockwise
+                            : CupertinoIcons.xmark,
+                        size: 14,
+                      ),
+                      label: Text(_refresh == null ? '手动刷新' : '取消刷新'),
+                    ),
+                    TextButton.icon(
+                      onPressed: () =>
+                          _openPublicationSource(context, reference.sourceUri),
+                      icon: const Icon(CupertinoIcons.arrow_up_right, size: 14),
+                      label: Text(
+                        '查看${_shortSourceName(reference.page.source)}原文',
+                      ),
+                    ),
+                    CNPopupMenuButton<_PublicationSourceAction>(
+                      tooltip: '来源管理',
+                      enabled: !_dialogOpen && _refresh == null,
+                      onSelected: (action) async {
+                        switch (action) {
+                          case _PublicationSourceAction.reconfirm:
+                            await _associate(reference);
+                          case _PublicationSourceAction.changeSource:
+                            await _associate(reference, chooseSource: true);
+                          case _PublicationSourceAction.unlink:
+                            await _unlink();
+                        }
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(
+                          value: _PublicationSourceAction.reconfirm,
+                          child: Text('重新确认…'),
+                        ),
+                        PopupMenuItem(
+                          value: _PublicationSourceAction.changeSource,
+                          child: Text('改选来源…'),
+                        ),
+                        PopupMenuDivider(),
+                        PopupMenuItem(
+                          value: _PublicationSourceAction.unlink,
+                          child: Text('解除关联…'),
+                        ),
+                      ],
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('来源管理', style: TextStyle(fontSize: 13)),
+                            SizedBox(width: 5),
+                            Icon(CupertinoIcons.chevron_down, size: 11),
+                          ],
+                        ),
                       ),
                     ),
                   ],
-                  if (count != null) Text('已发行记录：$count 卷'),
-                  const SizedBox(height: CNSpace.xs),
-                  Wrap(
-                    spacing: CNSpace.xxs,
-                    runSpacing: CNSpace.xxs,
-                    children: [
-                      FilledButton(
-                        onPressed: _dialogOpen ? null : refresh,
-                        child: Text(_refresh == null ? '手动刷新' : '取消刷新'),
-                      ),
-                      TextButton(
-                        onPressed: _dialogOpen || _refresh != null
-                            ? null
-                            : () => _associate(reference),
-                        child: const Text('重新确认…'),
-                      ),
-                      TextButton(
-                        onPressed: _dialogOpen
-                            ? null
-                            : () => _associate(reference, chooseSource: true),
-                        child: const Text('改选来源…'),
-                      ),
-                      TextButton(
-                        onPressed: _dialogOpen ? null : _unlink,
-                        child: const Text('解除关联…'),
-                      ),
-                    ],
+                ),
+                if (_refresh != null) ...[
+                  const SizedBox(height: 10),
+                  const LinearProgressIndicator(minHeight: 2),
+                ],
+                if (correction != null) ...[
+                  const SizedBox(height: 10),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      alignment: Alignment.centerLeft,
+                    ),
+                    onPressed: _dialogOpen || _refresh != null
+                        ? null
+                        : () => _reviewCorrection(reference, correction),
+                    icon: const Icon(
+                      CupertinoIcons.exclamationmark_circle,
+                      size: 15,
+                    ),
+                    label: Text(
+                      '核对待确认差异：${_volumeLabel(reference)} → ${_volumeLabel(correction)}',
+                    ),
                   ),
-                  if (_refresh != null) ...[
-                    const SizedBox(height: CNSpace.xs),
-                    const LinearProgressIndicator(minHeight: 2),
-                  ],
-                  if (correction != null)
-                    TextButton(
-                      onPressed: _dialogOpen || _refresh != null
-                          ? null
-                          : () => _reviewCorrection(reference, correction),
-                      child: Text(
-                        '核对待确认差异：${_volumeLabel(reference)} → ${_volumeLabel(correction)}',
-                      ),
-                    ),
-                  const SizedBox(height: CNSpace.xs),
-                  _SavedPublicationEvidence(reference: reference),
                 ],
               ],
             ),
           ),
-        ),
+          const SizedBox(height: 8),
+          _SavedPublicationEvidence(reference: reference),
+        ],
         if (_message case final message?)
           Padding(
-            padding: const EdgeInsets.only(top: CNSpace.xs),
+            padding: const EdgeInsets.only(top: 10),
             child: Text(
               message,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+              style: TextStyle(
+                fontSize: 13,
+                color: Theme.of(context).colorScheme.error,
+              ),
             ),
           ),
         if (legacy != null)
-          ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            expandedCrossAxisAlignment: CrossAxisAlignment.start,
-            title: const Text('历史出版资料'),
-            children: [
-              Text(legacy.page.title),
-              _SavedPublicationEvidence(reference: legacy),
-            ],
+          _PublicationDisclosure(
+            title: '历史出版资料',
+            subtitle: '保留的旧记录，不计入当前日版卷数',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(legacy.page.title),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () =>
+                        _openPublicationSource(context, legacy.sourceUri),
+                    child: Text('查看${_shortSourceName(legacy.page.source)}原文'),
+                  ),
+                ),
+                _SavedPublicationEvidence(reference: legacy),
+              ],
+            ),
           ),
       ],
     );
@@ -440,47 +608,137 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
 
 class _SavedPublicationEvidence extends StatelessWidget {
   const _SavedPublicationEvidence({required this.reference});
-
   final WikipediaPublicationReference reference;
 
   @override
   Widget build(BuildContext context) {
     final range = reference.range;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (range != null) ...[
-          Text('范围：${range.section.join(' → ')} · ${range.label}'),
-          if (range.japanesePublisher case final publisher?)
-            Text('日文原作出版社：$publisher'),
-          if (!range.isJapaneseOriginal)
-            const Text('该范围不用于日版卷数。')
-          else if (range.japaneseVolumeCount == null)
-            const Text('记录尚不足以确认日版发行卷数。'),
-        ] else
-          Text(reference.unsupportedReason ?? '暂不支持自动提取。'),
-        if (reference.userLabel case final label?) Text('备注：$label'),
-        Text('上次成功获取：${_timestamp(reference.fetchedAt.toLocal())}'),
-        if (reference.adoptedAt case final adopted?
-            when adopted != reference.fetchedAt)
-          Text('采纳时间：${_timestamp(adopted.toLocal())}'),
-        Text('正文修订：${reference.revision}'),
-        TextButton(
-          onPressed: () => _openPublicationSource(context, reference.sourceUri),
-          child: Text('查看${_shortSourceName(reference.page.source)}原文'),
-        ),
         if (range != null)
-          ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            expandedCrossAxisAlignment: CrossAxisAlignment.start,
-            title: const Text('逐卷发行记录'),
+          _PublicationDisclosure(
+            title: '逐卷发行记录',
+            subtitle: '${range.records.length} 条保存记录',
+            child: Column(
+              children: [
+                for (final record in range.records)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 7),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: 66,
+                          child: Text(
+                            '第 ${record.volume} 卷',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            record.date ?? '日期未记录',
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          switch (record.status) {
+                            WikipediaVolumeStatus.released => '已发行',
+                            WikipediaVolumeStatus.scheduled => '预定，待核对',
+                            WikipediaVolumeStatus.unknown => '待核对',
+                          },
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: CNPalette.of(context).textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        _PublicationDisclosure(
+          title: '资料详情',
+          subtitle: '发行范围、更新时间与备注',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final record in range.records) Text(_recordLabel(record)),
+              if (range != null) ...[
+                _PublicationMetaRow(
+                  '发行范围',
+                  '${range.section.join(' → ')} · ${range.label}',
+                ),
+                if (range.japanesePublisher case final publisher?)
+                  _PublicationMetaRow('日文出版社', publisher),
+                if (!range.isJapaneseOriginal)
+                  const _PublicationMetaRow('核对结果', '该范围不用于日版卷数。')
+                else if (range.japaneseVolumeCount == null)
+                  const _PublicationMetaRow('核对结果', '记录尚不足以确认日版发行卷数。'),
+              ] else
+                _PublicationMetaRow(
+                  '核对结果',
+                  reference.unsupportedReason ?? '暂不支持自动提取。',
+                ),
+              if (reference.serialization case final evidence?) ...[
+                _PublicationMetaRow('来源连载状态', evidence.label),
+                _PublicationMetaRow(
+                  '状态依据',
+                  '${evidence.field} · ${evidence.value}',
+                ),
+              ],
+              if (reference.userLabel case final label?)
+                _PublicationMetaRow('备注', label),
+              _PublicationMetaRow(
+                '上次成功获取',
+                _timestamp(reference.fetchedAt.toLocal()),
+              ),
+              if (reference.adoptedAt case final adopted?
+                  when adopted != reference.fetchedAt)
+                _PublicationMetaRow('采纳时间', _timestamp(adopted.toLocal())),
+              _PublicationMetaRow('正文修订', '${reference.revision}'),
             ],
           ),
+        ),
       ],
     );
   }
+}
+
+class _PublicationMetaRow extends StatelessWidget {
+  const _PublicationMetaRow(this.label, this.value);
+  final String label, value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 5),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 90,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              color: CNPalette.of(context).textSecondary,
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: SelectableText(
+            value,
+            style: const TextStyle(fontSize: 12, height: 1.5),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _MoegirlPublicationLink extends StatelessWidget {

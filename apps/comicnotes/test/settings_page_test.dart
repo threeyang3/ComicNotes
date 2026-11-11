@@ -359,7 +359,33 @@ void main() {
             ),
           ),
         );
+        app.setSeriesVolumesPerPage(20);
+        await tester.pumpAndSettle();
+        final pageSize = find.byKey(const ValueKey('setting-series-page-size'));
+        await tester.ensureVisible(pageSize);
+        expect(
+          find.descendant(of: pageSize, matching: find.text('20 卷')),
+          findsOneWidget,
+        );
+        await _choose(tester, 'library-cover-width', '大');
+        await _choose(tester, 'series-volume-layout', '单列卡片');
+        await _choose(tester, 'series-resource-overview-position', '隐藏');
+        expect(app.value.libraryCoverWidth, 200);
+        expect(app.value.seriesVolumeLayout, SeriesVolumeLayout.comfortable);
+        expect(
+          app.value.seriesResourceOverviewPosition,
+          SeriesInfoPosition.hidden,
+        );
         await _tab(tester, '阅读');
+        reader.setDefaults(const ReaderPreferences(turnEffect: 'curl'));
+        await tester.pumpAndSettle();
+        final effect = find.byKey(const ValueKey('setting-turn-effect'));
+        expect(
+          find.descendant(of: effect, matching: find.text('仿真翻页')),
+          findsOneWidget,
+        );
+        await _choose(tester, 'turn-effect', '滑动');
+        expect(reader.defaults.turnEffect, 'slide');
         await _choose(tester, 'layout', '连续滚动');
         expect(reader.defaults.layout, 'continuous');
         expect(reader.forSeries('custom').layout, 'horizontal');

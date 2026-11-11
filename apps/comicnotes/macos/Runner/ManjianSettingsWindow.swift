@@ -195,6 +195,9 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
         ])
       }
       section("书库与作品", [
+        choice("默认封面尺寸", symbol: "rectangle.portrait", key: "libraryCoverWidth", options: [
+          (128, "小"), (160, "中"), (200, "大"), (240, "特大"),
+        ]),
         toggle("封面连载状态", symbol: "tag", key: "showPublicationStatusOnCovers"),
         choice("作品阅读状况", symbol: "book.closed", key: "seriesReadingStatusSource", options: [
           ("local", "漫笺阅读记录"), ("bangumi", "Bangumi 收藏"),
@@ -203,12 +206,29 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
           ("automatic", "自动（有个人标签时隐藏）"), ("alwaysShow", "始终显示"), ("alwaysHide", "始终隐藏"),
         ]),
       ])
+      section("系列详情", [
+        choice("每页卷册数", symbol: "number", key: "seriesVolumesPerPage", options: [
+          (10, "10 卷"), (20, "20 卷"), (50, "50 卷"), (100, "100 卷"),
+        ]),
+        choice("卷册布局", symbol: "rectangle.grid.1x2", key: "seriesVolumeLayout", options: [
+          ("adaptive", "双列卡片"), ("comfortable", "单列卡片"), ("compact", "紧凑列表"),
+        ]),
+        choice("作品简介", symbol: "text.alignleft", key: "seriesDescriptionPosition", options: [
+          ("aboveVolumes", "卷册列表上方"), ("belowVolumes", "卷册列表下方"), ("hidden", "隐藏"),
+        ]),
+        choice("资源概览", symbol: "square.stack", key: "seriesResourceOverviewPosition", options: [
+          ("aboveVolumes", "卷册列表上方"), ("belowVolumes", "卷册列表下方"), ("hidden", "隐藏"),
+        ]),
+      ])
+      explanation("显示设置立即生效，并在重新打开漫笺后保留。双列卡片在窄窗口自动改为单列。")
     case .reading:
       section("默认阅读方式", [
         choice("页面适应", symbol: "arrow.up.left.and.arrow.down.right", key: "reader.fit",
                options: [("page", "整页"), ("height", "适合高度"), ("width", "适合宽度")]),
         choice("翻页方式", symbol: "doc.on.doc", key: "reader.layout",
                options: [("horizontal", "横向翻页"), ("vertical", "纵向翻页"), ("continuous", "连续滚动")]),
+        choice("翻页特效", symbol: "book.pages", key: "reader.turnEffect",
+               options: [("slide", "滑动"), ("curl", "仿真翻页"), ("fade", "淡入淡出"), ("none", "无特效")]),
         choice("阅读方向", symbol: "arrow.left.and.right", key: "reader.direction",
                options: [("document", "跟随原作"), ("rightToLeft", "从右往左"), ("leftToRight", "从左往右")]),
       ])
@@ -349,7 +369,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     return row
   }
 
-  private func choice(_ title: String, symbol: String, key: String, options: [(String, String)]) -> NSView {
+  private func choice<Value>(_ title: String, symbol: String, key: String, options: [(Value, String)]) -> NSView {
     let popup = NSPopUpButton(frame: .zero, pullsDown: false)
     popup.identifier = NSUserInterfaceItemIdentifier(key)
     popup.font = .systemFont(ofSize: 13)
@@ -649,8 +669,8 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
         continue
       }
       control.isEnabled = !saving
-      if let popup = control as? NSPopUpButton, let selected = value(for: key) as? String,
-         let item = popup.itemArray.first(where: { $0.representedObject as? String == selected }) {
+      if let popup = control as? NSPopUpButton, let selected = value(for: key),
+         let item = popup.itemArray.first(where: { ($0.representedObject as? NSObject)?.isEqual(selected) == true }) {
         popup.select(item)
       } else if let slider = control as? NSSlider, let number = value(for: key) as? NSNumber {
         slider.doubleValue = number.doubleValue

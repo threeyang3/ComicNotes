@@ -47,15 +47,20 @@ class ReadingTimeSummary {
 }
 
 enum ReadingStatisticsPeriod {
-  week('每周'),
-  month('每月'),
-  year('每年'),
+  day('日'),
+  week('周'),
+  month('月'),
+  year('年'),
   all('累计');
 
   const ReadingStatisticsPeriod(this.label);
   final String label;
 
   ({DateTime? start, DateTime? end}) range(DateTime anchor) => switch (this) {
+    day => (
+      start: DateTime(anchor.year, anchor.month, anchor.day),
+      end: DateTime(anchor.year, anchor.month, anchor.day + 1),
+    ),
     week => (
       start: DateTime(
         anchor.year,
@@ -73,6 +78,7 @@ enum ReadingStatisticsPeriod {
   };
 
   DateTime move(DateTime anchor, int step) => switch (this) {
+    day => DateTime(anchor.year, anchor.month, anchor.day + step),
     week => DateTime(anchor.year, anchor.month, anchor.day + step * 7),
     month => DateTime(anchor.year, anchor.month + step),
     year => DateTime(anchor.year + step),

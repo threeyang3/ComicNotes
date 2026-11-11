@@ -37,6 +37,8 @@ class LibraryHome extends StatelessWidget {
     this.searchResults,
     this.opening = false,
     this.showPublicationStatusOnCovers = true,
+    this.coverWidth = 160,
+    this.onCoverWidth,
   });
 
   final List<SeriesSummary> series;
@@ -51,6 +53,8 @@ class LibraryHome extends StatelessWidget {
   final Widget? searchResults;
   final bool opening;
   final bool showPublicationStatusOnCovers;
+  final double coverWidth;
+  final ValueChanged<double>? onCoverWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -80,9 +84,33 @@ class LibraryHome extends StatelessWidget {
   }
 
   Widget _header(BuildContext context) {
-    final title = Text(
-      '主页',
-      style: _text(CNPalette.of(context).textPrimary, 32, FontWeight.w700),
+    final title = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          '主页',
+          style: _text(CNPalette.of(context).textPrimary, 32, FontWeight.w700),
+        ),
+        if (onCoverWidth != null)
+          CNPopupMenuButton<double>(
+            tooltip: '主页封面尺寸',
+            icon: const Icon(CupertinoIcons.square_grid_2x2, size: 18),
+            onSelected: onCoverWidth,
+            itemBuilder: (_) => [
+              for (final size in <double, String>{
+                128: '小',
+                160: '中',
+                200: '大',
+                240: '特大',
+              }.entries)
+                CNCheckedMenuItem(
+                  value: size.key,
+                  checked: coverWidth == size.key,
+                  child: Text('封面尺寸：${size.value}'),
+                ),
+            ],
+          ),
+      ],
     );
     final search = searchController;
     if (search == null) return title;
@@ -173,6 +201,7 @@ class LibraryHome extends StatelessWidget {
           else ...[
             _HomeSection(
               id: 'reading',
+              coverWidth: coverWidth,
               title: '继续阅读',
               onShowAll: reading.isEmpty ? null : onShowReading,
               large: true,
@@ -195,6 +224,7 @@ class LibraryHome extends StatelessWidget {
             const SizedBox(height: 34),
             _HomeSection(
               id: 'want-to-read',
+              coverWidth: coverWidth,
               title: '欲读清单',
               onShowAll: wanted.isEmpty ? null : onShowWantToRead,
               empty: const _SectionHint(message: '右键单击或长按作品，选择“加入欲读清单”。'),
@@ -206,6 +236,7 @@ class LibraryHome extends StatelessWidget {
             const SizedBox(height: 34),
             _HomeSection(
               id: 'recent-added',
+              coverWidth: coverWidth,
               title: '最近加入',
               onShowAll: onShowRecentAdded,
               children: [
@@ -313,12 +344,14 @@ class _HomeSection extends StatefulWidget {
     this.onShowAll,
     this.empty,
     this.large = false,
+    required this.coverWidth,
   });
   final String id, title;
   final List<Widget> children;
   final VoidCallback? onShowAll;
   final Widget? empty;
   final bool large;
+  final double coverWidth;
 
   @override
   State<_HomeSection> createState() => _HomeSectionState();
@@ -367,7 +400,7 @@ class _HomeSectionState extends State<_HomeSection> {
           LayoutBuilder(
             builder: (context, constraints) {
               final width = math.min(
-                widget.large ? 184.0 : 136.0,
+                widget.coverWidth * (widget.large ? 1.15 : .85),
                 constraints.maxWidth,
               );
               return ScrollConfiguration(

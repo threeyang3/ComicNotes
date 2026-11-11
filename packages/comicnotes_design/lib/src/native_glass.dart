@@ -70,13 +70,17 @@ abstract final class CNNativeGlass {
         CupertinoIcons.chevron_left: 'chevron.left',
         CupertinoIcons.chevron_right: 'chevron.right',
         CupertinoIcons.chevron_down: 'chevron.down',
+        CupertinoIcons.arrow_left: 'arrow.left',
         CupertinoIcons.sort_down: 'line.3.horizontal.decrease',
         CupertinoIcons.line_horizontal_3_decrease: 'line.3.horizontal.decrease',
         CupertinoIcons.arrow_up_arrow_down: 'arrow.up.arrow.down',
         CupertinoIcons.slider_horizontal_3: 'slider.horizontal.3',
         CupertinoIcons.square_grid_2x2: 'square.grid.2x2',
+        CupertinoIcons.rectangle_grid_2x2: 'rectangle.grid.2x2',
         CupertinoIcons.list_bullet: 'list.bullet',
         CupertinoIcons.collections: 'rectangle.stack',
+        CupertinoIcons.square_stack: 'square.stack',
+        CupertinoIcons.rectangle_on_rectangle: 'rectangle.on.rectangle',
         CupertinoIcons.plus: 'plus',
         CupertinoIcons.square_arrow_down: 'square.and.arrow.down',
         CupertinoIcons.square_arrow_up: 'square.and.arrow.up',
@@ -86,12 +90,17 @@ abstract final class CNNativeGlass {
         CupertinoIcons.pencil: 'pencil',
         CupertinoIcons.folder: 'folder',
         CupertinoIcons.ellipsis: 'ellipsis',
+        CupertinoIcons.ellipsis_circle: 'ellipsis.circle',
+        CupertinoIcons.tag: 'tag',
+        CupertinoIcons.checkmark_circle: 'checkmark.circle',
+        CupertinoIcons.checkmark_circle_fill: 'checkmark.circle.fill',
         CupertinoIcons.bookmark: 'bookmark',
         CupertinoIcons.doc_on_doc: 'doc.on.doc',
         CupertinoIcons.doc_text: 'doc.text',
         CupertinoIcons.link: 'link',
         CupertinoIcons.search: 'magnifyingglass',
         CupertinoIcons.arrow_clockwise: 'arrow.clockwise',
+        CupertinoIcons.arrow_uturn_left: 'arrow.uturn.left',
         CupertinoIcons.photo_on_rectangle: 'photo.on.rectangle',
         CupertinoIcons.viewfinder: 'viewfinder',
         CupertinoIcons.eye: 'eye',
@@ -241,6 +250,7 @@ class _NativeSurface extends StatefulWidget {
 class _NativeSurfaceState extends State<_NativeSurface> {
   MethodChannel? channel;
   final _openMenus = <String, VoidCallback>{};
+  final _menuSessions = <String, Object?>{};
   final _menuCallbacks = <String, Map<String, void Function(Object?)>>{};
   bool _updatePending = false;
   Map<String, Object?> get params => {
@@ -266,6 +276,7 @@ class _NativeSurfaceState extends State<_NativeSurface> {
       release();
     }
     _openMenus.clear();
+    _menuSessions.clear();
     _menuCallbacks.clear();
     channel?.setMethodCallHandler(null);
     super.dispose();
@@ -282,16 +293,26 @@ class _NativeSurfaceState extends State<_NativeSurface> {
         if (!mounted) return;
         final args = Map<String, dynamic>.from(call.arguments as Map);
         final id = args['id'] as String;
+        final session = args['session'];
         if (call.method == 'menuOpened') {
-          if (!_openMenus.containsKey(id)) {
-            _openMenus[id] = CNModalActivity.begin();
-            _menuCallbacks[id] = Map.of(widget.callbacks);
-            widget.callbacks['$id:opened']?.call(null);
-          }
+          final previous = _openMenus[id];
+          if (previous != null && _menuSessions[id] == session) return;
+          _openMenus[id] = CNModalActivity.begin();
+          _menuSessions[id] = session;
+          // A rapid reopen can precede the previous close notification.
+          // AppKit still displays the same items until the deferred update.
+          final callbacks = _menuCallbacks[id] ?? Map.of(widget.callbacks);
+          _menuCallbacks[id] = callbacks;
+          previous?.call();
+          callbacks['$id:opened']?.call(null);
           return;
         }
         if (call.method == 'menuClosed') {
+          if (!_openMenus.containsKey(id) || _menuSessions[id] != session) {
+            return;
+          }
           final release = _openMenus.remove(id);
+          _menuSessions.remove(id);
           final callbacks = _menuCallbacks.remove(id) ?? widget.callbacks;
           try {
             if (release != null) {
@@ -308,8 +329,9 @@ class _NativeSurfaceState extends State<_NativeSurface> {
           return;
         }
         if (call.method != 'action') return;
-        final callbacks =
-            _menuCallbacks[id.split(':').first] ?? widget.callbacks;
+        final menuId = args['menuId'] as String? ?? id.split(':').first;
+        if (session != null && _menuSessions[menuId] != session) return;
+        final callbacks = _menuCallbacks[menuId] ?? widget.callbacks;
         callbacks[id]?.call(args['value']);
       });
     },

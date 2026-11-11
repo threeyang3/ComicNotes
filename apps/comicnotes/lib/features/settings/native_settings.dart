@@ -30,6 +30,7 @@ class NativeSettingsController {
   }) : _channel = channel {
     _channel.setMethodCallHandler(_handle);
     appPreferences.addListener(_refresh);
+    readerPreferences.addListener(_refresh);
     statusChanges?.addListener(_refreshStatus);
   }
 
@@ -53,6 +54,13 @@ class NativeSettingsController {
         appPreferences.value.seriesReadingStatusSource.name,
     'showPublicationStatusOnCovers':
         appPreferences.value.showPublicationStatusOnCovers,
+    'libraryCoverWidth': appPreferences.value.libraryCoverWidth,
+    'seriesVolumesPerPage': appPreferences.value.seriesVolumesPerPage,
+    'seriesVolumeLayout': appPreferences.value.seriesVolumeLayout.name,
+    'seriesDescriptionPosition':
+        appPreferences.value.seriesDescriptionPosition.name,
+    'seriesResourceOverviewPosition':
+        appPreferences.value.seriesResourceOverviewPosition.name,
     'reader': {
       ...readerPreferences.defaults.toJson(),
       'direction': readerPreferences.defaults.direction ?? 'document',
@@ -159,6 +167,29 @@ class NativeSettingsController {
       } else if (key == 'showPublicationStatusOnCovers') {
         if (value is! bool) throw const FormatException('设置值无效');
         appPreferences.setShowPublicationStatusOnCovers(value);
+      } else if (key == 'libraryCoverWidth') {
+        if (value is! num ||
+            !AppPreferences.libraryCoverWidths.contains(value)) {
+          throw const FormatException('封面尺寸无效');
+        }
+        appPreferences.setLibraryCoverWidth(value.toDouble());
+      } else if (key == 'seriesVolumesPerPage') {
+        if (value is! int || !AppPreferences.seriesPageSizes.contains(value)) {
+          throw const FormatException('每页卷册数无效');
+        }
+        appPreferences.setSeriesVolumesPerPage(value);
+      } else if (key == 'seriesVolumeLayout') {
+        appPreferences.setSeriesVolumeLayout(
+          _enum(SeriesVolumeLayout.values, value),
+        );
+      } else if (key == 'seriesDescriptionPosition') {
+        appPreferences.setSeriesDescriptionPosition(
+          _enum(SeriesInfoPosition.values, value),
+        );
+      } else if (key == 'seriesResourceOverviewPosition') {
+        appPreferences.setSeriesResourceOverviewPosition(
+          _enum(SeriesInfoPosition.values, value),
+        );
       } else if (key.startsWith('reader.')) {
         final field = key.substring('reader.'.length);
         Object? validated;
@@ -171,6 +202,8 @@ class NativeSettingsController {
               'vertical',
               'continuous',
             ]);
+          case 'turnEffect':
+            validated = _choice(value, const ['none', 'slide', 'fade', 'curl']);
           case 'direction':
             validated = _choice(value, const [
               'document',
@@ -222,6 +255,7 @@ class NativeSettingsController {
     if (_closed) return;
     _closed = true;
     appPreferences.removeListener(_refresh);
+    readerPreferences.removeListener(_refresh);
     statusChanges?.removeListener(_refreshStatus);
     _channel.setMethodCallHandler(null);
     _channel.invokeMethod<void>('close').catchError((Object _) {});

@@ -1,5 +1,6 @@
 import '../notes/note_attachments.dart';
 import '../notes/note_export_service.dart';
+import '../notes/note_capture_prompt.dart';
 import 'dart:async';
 import 'dart:typed_data';
 import 'package:comicnotes_application/comicnotes_application.dart';
@@ -938,135 +939,162 @@ class ReaderLauncher {
       volume.completedReading = finished;
     }
 
-    Widget buildScreen(ReadingActivityTracker? activity) => ComicReaderScreen(
-      key: ValueKey(entry.document.id),
-      document: opened,
-      fullscreenSession: fullscreenSession,
-      preferences: volume.preferences,
-      pageRotations:
-          preferences?.rotationsForDocument(entry.document.id.value) ??
-          const {},
-      onPageRotationChanged: preferences == null
-          ? null
-          : (page, rotation) => updatePreferences(
-              () => preferences!.savePageRotation(
-                entry.document.id.value,
-                page,
-                rotation,
-              ),
-            ),
-      onPreferencesChanged: preferences == null
-          ? null
-          : (value) =>
-                updatePreferences(() => preferences!.save(seriesId, value)),
-      onSetDefaults: preferences == null
-          ? null
-          : (value) => updatePreferences(() => preferences!.setDefaults(value)),
-      onResetPreferences: preferences == null
-          ? null
-          : () {
-              updatePreferences(() => preferences!.reset(seriesId));
-              return _preferencesFor(entry, opened, MediaQuery.sizeOf(context));
-            },
-      onPreviousVolume: onPrevious,
-      previousVolumeTitle: previousTitle,
-      onNextVolume: onNext,
-      nextVolumeTitle: nextTitle,
-      nextVolumeWarning: nextWarning,
-      onChooseVolume: onChoose,
-      showVolumeEnd: true,
-      onReturnHome: onReturnHome,
-      onReadingPausedChanged: activity?.setReaderPaused,
-      volumeLoadingLabel: loadingLabel,
-      onCancelVolume: onCancel,
-      title: preview != null && CNCompactWindowToolbar.available
-          ? '$previewLabel · ${entry.series.title}'
-          : entry.series.title,
-      subtitle: preview != null
-          ? previewLabel
-          : readerVolumeSuggestedNumber(entry) == null
-          ? entry.publication.title
-          : readerVolumeTitle(entry),
-      initialPage: volume.page,
-      openPageClock: volume.quarkClock,
-      onPageFrameReady: (sample) {
-        activity?.markFrameReady();
-        if (!volume.rememberedAsLastRead &&
-            context.mounted &&
-            ModalRoute.of(context)?.isActive == true) {
-          preferences?.rememberLastRead(entry.document.id.value);
-          volume.rememberedAsLastRead = true;
-        }
-        if (volume.quarkClock == null) return;
-        final from = sample.fromPage;
-        final event = from == null ? 'open' : 'navigate';
-        final position =
-            'from=${from == null ? 0 : from + 1} page=${sample.page + 1}';
-        final elapsed = sample.elapsed.inMilliseconds;
-        if (preview == null) {
-          final format = entry.document.format.name.toUpperCase();
-          debugPrint(
-            'Quark $format reader frame event=$event $position '
-            'count=${opened.pageCount} elapsed_ms=$elapsed',
-          );
-        } else {
-          final transfer = preview.transfer;
-          final format = preview.format.name.toUpperCase();
-          debugPrint(
-            'Quark $format reader frame event=$event $position '
-            'count=${opened.pageCount} size=${transfer.size} '
-            'bytes=${transfer.bytes} requests=${transfer.requests} '
-            'elapsed_ms=$elapsed',
-          );
-        }
+    Widget buildScreen(
+      ReadingActivityTracker? activity,
+    ) => NoteCapturePromptHost(
+      key: volume.capturePromptKey,
+      onInputFocusChanged: (focused) {
+        volume.namingInputFocused = focused;
+        activity?.setReaderPaused(volume.readerPaused || focused);
       },
-      sourceAnnotation: volume.sourceAnnotation,
-      lookupOnly: preview == null && !volume.recordProgress,
-      onLookupPageChanged: preview == null ? onSourceLocationChanged : null,
-      onContinueReading: preview == null
-          ? (page) {
-              onSourceLocationChanged?.call();
-              volume.recordProgress = true;
-              activity?.setReadingEnabled(true);
-              saveProgress(page);
-            }
-          : null,
-      annotations: volume.annotations,
-      navigatorAnnotations: preview == null ? navigatorAnnotations : null,
-      onNavigateToAnnotation: preview == null ? onNavigateToAnnotation : null,
-      createAnnotation: preview == null
-          ? (page, pageId, region, kind) => _createAnnotation(
-              entry,
-              page,
-              pageId,
-              region,
-              kind,
-              opened.fingerprint,
-            )
-          : null,
-      onSaveAnnotation: preview == null ? saveAnnotation : null,
-      confirmDiscardAnnotation: preview == null
-          ? () async =>
-                await volume.editorKey.currentState?.confirmDiscard() ?? true
-          : null,
-      annotationEditorBuilder: preview == null
-          ? (context, note, onCancel, onSaved) => NoteComposer(
-              key: volume.editorKey,
-              note: note,
-              onSave: saveAnnotation,
-              onCancel: onCancel,
-              onSaved: onSaved,
-              recentTags: annotationStore.recentTags(),
-              source:
-                  '${entry.series.title} · ${entry.publication.title} · 第 ${note.pageIndex! + 1} 页',
-              preview: note.kind == AnnotationKind.bookmark
-                  ? null
-                  : _AnnotationPreview(note: note, document: opened),
-            )
-          : null,
-      onProgressChanged: preview == null
-          ? (page, completed) => saveProgress(page, completed: completed)
-          : null,
+      child: ComicReaderScreen(
+        key: ValueKey(entry.document.id),
+        document: opened,
+        fullscreenSession: fullscreenSession,
+        preferences: volume.preferences,
+        pageRotations:
+            preferences?.rotationsForDocument(entry.document.id.value) ??
+            const {},
+        onPageRotationChanged: preferences == null
+            ? null
+            : (page, rotation) => updatePreferences(
+                () => preferences!.savePageRotation(
+                  entry.document.id.value,
+                  page,
+                  rotation,
+                ),
+              ),
+        onPreferencesChanged: preferences == null
+            ? null
+            : (value) =>
+                  updatePreferences(() => preferences!.save(seriesId, value)),
+        onSetDefaults: preferences == null
+            ? null
+            : (value) =>
+                  updatePreferences(() => preferences!.setDefaults(value)),
+        onResetPreferences: preferences == null
+            ? null
+            : () {
+                updatePreferences(() => preferences!.reset(seriesId));
+                return _preferencesFor(
+                  entry,
+                  opened,
+                  MediaQuery.sizeOf(context),
+                );
+              },
+        onPreviousVolume: onPrevious,
+        previousVolumeTitle: previousTitle,
+        onNextVolume: onNext,
+        nextVolumeTitle: nextTitle,
+        nextVolumeWarning: nextWarning,
+        onChooseVolume: onChoose,
+        showVolumeEnd: true,
+        onReturnHome: onReturnHome,
+        onReadingPausedChanged: (paused) {
+          volume.readerPaused = paused;
+          activity?.setReaderPaused(paused || volume.namingInputFocused);
+        },
+        volumeLoadingLabel: loadingLabel,
+        onCancelVolume: onCancel,
+        title: preview != null && CNCompactWindowToolbar.available
+            ? '$previewLabel · ${entry.series.title}'
+            : entry.series.title,
+        subtitle: preview != null
+            ? previewLabel
+            : readerVolumeSuggestedNumber(entry) == null
+            ? entry.publication.title
+            : readerVolumeTitle(entry),
+        initialPage: volume.page,
+        openPageClock: volume.quarkClock,
+        onPageFrameReady: (sample) {
+          activity?.markFrameReady();
+          if (!volume.rememberedAsLastRead &&
+              context.mounted &&
+              ModalRoute.of(context)?.isActive == true) {
+            preferences?.rememberLastRead(entry.document.id.value);
+            volume.rememberedAsLastRead = true;
+          }
+          if (volume.quarkClock == null) return;
+          final from = sample.fromPage;
+          final event = from == null ? 'open' : 'navigate';
+          final position =
+              'from=${from == null ? 0 : from + 1} page=${sample.page + 1}';
+          final elapsed = sample.elapsed.inMilliseconds;
+          if (preview == null) {
+            final format = entry.document.format.name.toUpperCase();
+            debugPrint(
+              'Quark $format reader frame event=$event $position '
+              'count=${opened.pageCount} elapsed_ms=$elapsed',
+            );
+          } else {
+            final transfer = preview.transfer;
+            final format = preview.format.name.toUpperCase();
+            debugPrint(
+              'Quark $format reader frame event=$event $position '
+              'count=${opened.pageCount} size=${transfer.size} '
+              'bytes=${transfer.bytes} requests=${transfer.requests} '
+              'elapsed_ms=$elapsed',
+            );
+          }
+        },
+        sourceAnnotation: volume.sourceAnnotation,
+        lookupOnly: preview == null && !volume.recordProgress,
+        onLookupPageChanged: preview == null ? onSourceLocationChanged : null,
+        onContinueReading: preview == null
+            ? (page) {
+                onSourceLocationChanged?.call();
+                volume.recordProgress = true;
+                activity?.setReadingEnabled(true);
+                saveProgress(page);
+              }
+            : null,
+        annotations: volume.annotations,
+        navigatorAnnotations: preview == null ? navigatorAnnotations : null,
+        onNavigateToAnnotation: preview == null ? onNavigateToAnnotation : null,
+        createAnnotation: preview == null
+            ? (page, pageId, region, kind) => _createAnnotation(
+                entry,
+                page,
+                pageId,
+                region,
+                kind,
+                opened.fingerprint,
+              )
+            : null,
+        onSaveAnnotation: preview == null ? saveAnnotation : null,
+        onQuickAnnotationSaved: preview == null
+            ? (note, onRenamed, returnFocus) =>
+                  volume.capturePromptKey.currentState?.show(
+                    note: note,
+                    rename: (title) =>
+                        NoteService(annotationStore).rename(note, title),
+                    onRenamed: onRenamed,
+                    returnFocus: returnFocus,
+                  )
+            : null,
+        confirmDiscardAnnotation: preview == null
+            ? () async =>
+                  await volume.editorKey.currentState?.confirmDiscard() ?? true
+            : null,
+        annotationEditorBuilder: preview == null
+            ? (context, note, onCancel, onSaved) => NoteComposer(
+                key: volume.editorKey,
+                note: note,
+                onSave: saveAnnotation,
+                onCancel: onCancel,
+                onSaved: onSaved,
+                recentTags: annotationStore.recentTags(),
+                source:
+                    '${entry.series.title} · ${entry.publication.title} · 第 ${note.pageIndex! + 1} 页',
+                preview: note.kind == AnnotationKind.bookmark
+                    ? null
+                    : _AnnotationPreview(note: note, document: opened),
+              )
+            : null,
+        onProgressChanged: preview == null
+            ? (page, completed) => saveProgress(page, completed: completed)
+            : null,
+      ),
     );
     final statistics = readingStatistics;
     if (statistics == null) return buildScreen(null);
@@ -1177,6 +1205,13 @@ class ReaderLauncher {
       publicationId: entry.publication.id,
       pageIndex: pageIndex,
       kind: kind,
+      title: kind == AnnotationKind.pageNote
+          ? ''
+          : defaultCaptureTitle(
+              kind: kind,
+              pageIndex: pageIndex,
+              region: region,
+            ),
       body: '',
       region: region,
       createdAt: now,
@@ -1262,6 +1297,8 @@ class _ReaderVolume {
   final Stopwatch? quarkClock;
   final QuarkReaderPreviewDocument? preview;
   final editorKey = GlobalKey<NoteComposerState>();
+  final capturePromptKey = GlobalKey<NoteCapturePromptHostState>();
+  bool readerPaused = false, namingInputFocused = false;
   bool recordProgress;
   bool completedReading;
   bool handedToReader = false;
