@@ -7,6 +7,8 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
+import 'schema_test_utils.dart';
+
 const _seriesId = SeriesId('series');
 const _publicationId = PublicationId('volume');
 const _deviceA = '00000000-0000-4000-8000-000000000001';
@@ -129,6 +131,7 @@ void main() {
     db.execute(
       'DROP TABLE library_remarks_sync; DROP TABLE publication_remarks; DROP TABLE series_remarks;',
     );
+    dropCompanionSchema(db);
     db.userVersion = 29;
     migrateComicNotesDatabase(db);
     original.saveRemark(_series, '系列说明');

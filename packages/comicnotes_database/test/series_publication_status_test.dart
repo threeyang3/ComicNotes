@@ -7,6 +7,8 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
+import 'schema_test_utils.dart';
+
 const _sender = '00000000-0000-4000-8000-000000000001';
 const _receiver = '00000000-0000-4000-8000-000000000002';
 
@@ -198,6 +200,7 @@ void main() {
       addTearDown(db.dispose);
       migrateComicNotesDatabase(db);
       db.execute('ALTER TABLE series DROP COLUMN publication_status');
+      dropCompanionSchema(db);
       db.userVersion = 27;
       final metadata = <String, String?>{
         'ongoing': '{"publicationStatus":"ongoing"}',

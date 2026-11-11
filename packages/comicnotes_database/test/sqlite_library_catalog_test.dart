@@ -7,6 +7,8 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
+import 'schema_test_utils.dart';
+
 void main() {
   test(
     'manual volume status keeps page progress and is independent by edition',
@@ -48,6 +50,7 @@ void main() {
         ),
       );
       oldDatabase.execute('DROP TABLE document_read_overrides');
+      dropCompanionSchema(oldDatabase);
       oldDatabase.userVersion = 24;
       oldCatalog.close();
 
@@ -122,6 +125,7 @@ void main() {
       );
       INSERT INTO document_chapter_cache VALUES ('first','legacy-local','[["旧目录",4]]');
     ''');
+    dropCompanionSchema(oldDatabase);
     oldDatabase.userVersion = 22;
     oldCatalog.close();
 

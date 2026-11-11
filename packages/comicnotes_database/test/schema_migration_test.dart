@@ -6,6 +6,8 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
+import 'schema_test_utils.dart';
+
 void main() {
   test(
     'v29 adds empty activity tables without changing library or annotations',
@@ -58,6 +60,7 @@ void main() {
       for (final table in newTables) {
         db.execute('DROP TABLE $table');
       }
+      dropCompanionSchema(db);
       db.userVersion = 28;
       final before = {
         for (final table in db.select(
@@ -95,6 +98,7 @@ void main() {
       db.execute('DROP INDEX source_accounts_quark_login_key');
       db.execute('ALTER TABLE source_accounts DROP COLUMN quark_pin_verifier');
       db.execute('ALTER TABLE source_accounts DROP COLUMN quark_login_key');
+      dropCompanionSchema(db);
       db.userVersion = 25;
       final now = DateTime.utc(2026).toIso8601String();
       for (final id in ['first', 'second']) {
@@ -179,6 +183,7 @@ void main() {
     initial.save(account('unbound'));
     initial.save(account('verified', portableUid: true));
     db.execute('ALTER TABLE source_accounts DROP COLUMN quark_pin_verifier');
+    dropCompanionSchema(db);
     db.userVersion = 26;
 
     final store = SqliteSourceAccountStore(db);
@@ -225,6 +230,7 @@ void main() {
     addTearDown(db.dispose);
     migrateComicNotesDatabase(db);
     db.execute('DROP TABLE series_wikipedia_publication');
+    dropCompanionSchema(db);
     db.execute('PRAGMA user_version = 18');
     db.execute(
       "INSERT INTO series (id, title, created_at, updated_at) VALUES ('s', 'Series', 'now', 'now')",
@@ -249,6 +255,7 @@ void main() {
       addTearDown(db.dispose);
       migrateComicNotesDatabase(db);
       db.execute('DROP TABLE download_queue_items');
+      dropCompanionSchema(db);
       db.execute('PRAGMA user_version = 14');
       db.execute(
         "INSERT INTO comic_roots VALUES ('root','source','folder','Folder','扫描完成','2026-10-01')",
@@ -278,6 +285,7 @@ void main() {
     migrateComicNotesDatabase(db);
     db.execute('DROP TABLE download_queue_items');
     db.execute('DROP TABLE comic_scan_reports');
+    dropCompanionSchema(db);
     db.execute('PRAGMA user_version = 13');
     db.execute(
       "INSERT INTO comic_roots VALUES ('root','source','folder','Folder','扫描完成','2026-10-01')",
@@ -373,6 +381,7 @@ void main() {
       db.execute('DROP TABLE want_to_read_series');
       db.execute('DROP TABLE download_queue_items');
       db.execute('DROP TABLE comic_scan_reports');
+      dropCompanionSchema(db);
       db.execute('PRAGMA user_version = 11');
       final before = {
         for (final table in db.select(
@@ -430,6 +439,7 @@ void main() {
     db.execute(
       "INSERT INTO annotations VALUES ('a', 'p', 4, 'pageNote', 'note', NULL, NULL, NULL, NULL, '[]', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z')",
     );
+    dropCompanionSchema(db);
     db.execute('PRAGMA user_version = 1');
 
     migrateComicNotesDatabase(db);
@@ -518,6 +528,7 @@ void main() {
     ]) {
       db.execute('DROP TABLE $table');
     }
+    dropCompanionSchema(db);
     db.execute('PRAGMA user_version = 2');
 
     migrateComicNotesDatabase(db);
@@ -564,6 +575,7 @@ void main() {
     ]) {
       db.execute('DROP TABLE $table');
     }
+    dropCompanionSchema(db);
     db.execute('PRAGMA user_version = 3');
     db.execute(
       '''INSERT INTO series
