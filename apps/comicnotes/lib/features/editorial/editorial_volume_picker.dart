@@ -176,7 +176,8 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
                           final format = entry.document.format;
                           final batchAllowed =
                               format == DocumentFormat.cbz ||
-                              format == DocumentFormat.pdf;
+                              format == DocumentFormat.pdf ||
+                              format == DocumentFormat.epub;
                           if (_batch) {
                             return CheckboxListTile(
                               key: ValueKey('batch-volume-${id.value}'),
@@ -200,7 +201,7 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
                                         format.name.toUpperCase(),
                                         ?entry.edition,
                                       ].join(' · ')
-                                    : '批量目录目前仅支持 CBZ 和 PDF',
+                                    : '批量目录目前仅支持 CBZ、PDF 和 EPUB',
                               ),
                             );
                           }

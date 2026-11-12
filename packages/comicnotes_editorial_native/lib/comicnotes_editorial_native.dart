@@ -138,6 +138,24 @@ class NativeEditorial {
     });
   }
 
+  Future<StagedComicCopy> stageEPUB({
+    required String source,
+    required String sha256,
+    required Map<String, Uint8List> updates,
+  }) {
+    _path(source);
+    if (updates.isEmpty ||
+        updates.length > 4096 ||
+        !RegExp(r'^[0-9a-f]{64}$').hasMatch(sha256)) {
+      throw const FormatException('EPUB 目录或文件摘要无效。');
+    }
+    return _stage('stageEPUB', {
+      'source': source,
+      'sha256': sha256,
+      'updates': updates,
+    });
+  }
+
   Future<StagedComicCopy> _stage(
     String method,
     Map<String, Object?> arguments, {
@@ -198,6 +216,19 @@ class NativeEditorial {
     sidecar: sidecar,
   );
 
+  Future<String> publishEPUBPair(
+    StagedComicCopy copy, {
+    required String directory,
+    required String name,
+    required String sidecar,
+  }) => _publishPair(
+    'epub',
+    copy,
+    directory: directory,
+    name: name,
+    sidecar: sidecar,
+  );
+
   Future<String> _publishPair(
     String format,
     StagedComicCopy copy, {
@@ -214,7 +245,11 @@ class NativeEditorial {
       throw const FormatException('副本文件名或侧车大小无效。');
     }
     final value = await _task(
-      format == 'pdf' ? 'publishPDFPair' : 'publishCBZPair',
+      switch (format) {
+        'pdf' => 'publishPDFPair',
+        'epub' => 'publishEPUBPair',
+        _ => 'publishCBZPair',
+      },
       {
         'token': copy.token,
         'directory': directory,
@@ -259,9 +294,13 @@ class NativeEditorial {
         'requestId': id,
       });
       if (_cancelledRequestId == id &&
-          !((method == 'publishCBZPair' || method == 'publishPDFPair') &&
+          !(const {
+                'publishCBZPair',
+                'publishPDFPair',
+                'publishEPUBPair',
+              }.contains(method) &&
               value is String)) {
-        if ((method == 'stageCBZ' || method == 'stagePDF') &&
+        if (const {'stageCBZ', 'stagePDF', 'stageEPUB'}.contains(method) &&
             value is Map &&
             value['token'] is String) {
           await _channel.invokeMethod<void>('discard', {
@@ -287,6 +326,7 @@ final class NativeEditorialCapabilities {
     required this.languages,
     required this.cbzCopy,
     this.pdfCopy = false,
+    this.epubCopy = false,
     required this.revision,
     this.maximumInputBytes = NativeEditorial.maximumInputBytes,
     this.maximumEdge = 2400,
@@ -296,11 +336,12 @@ final class NativeEditorialCapabilities {
       languages = const [],
       cbzCopy = false,
       pdfCopy = false,
+      epubCopy = false,
       revision = 0,
       maximumInputBytes = NativeEditorial.maximumInputBytes,
       maximumEdge = 2400;
 
-  final bool available, cbzCopy, pdfCopy;
+  final bool available, cbzCopy, pdfCopy, epubCopy;
   final List<String> languages;
   final int revision, maximumInputBytes, maximumEdge;
 
@@ -323,6 +364,7 @@ final class NativeEditorialCapabilities {
       languages: languages,
       cbzCopy: value['cbzCopy'] as bool,
       pdfCopy: value['pdfCopy'] == true,
+      epubCopy: value['epubCopy'] == true,
       revision: available ? _integer(value['revision'], min: 1) : 0,
       maximumInputBytes: value['maximumInputBytes'] == null
           ? NativeEditorial.maximumInputBytes

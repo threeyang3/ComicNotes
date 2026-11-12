@@ -104,6 +104,24 @@ class EditorialSession {
     ...history.current.metadata,
   };
 
+  Future<List<ComicChapter>> readEmbeddedEpubChapters() async {
+    if (entry.document.format != DocumentFormat.epub) return const [];
+    if (document case final EpubComicDocument epub) return epub.nativeChapters;
+    // OpenDocumentUseCase may wrap the document with an external sidecar.
+    final path = localPath;
+    if (path == null) return const [];
+    final epub = await EpubComicDocument.openSource(
+      await LocalFileDataSource.open(path),
+      id: id,
+      expectedFingerprint: document.fingerprint,
+    );
+    try {
+      return epub.nativeChapters;
+    } finally {
+      await epub.close();
+    }
+  }
+
   static List<EditorialChapter> nativeChapters(ComicDocument document) => [
     for (final (index, chapter)
         in (document.embeddedComicInfo?.chapters ?? const <ComicChapter>[])
@@ -279,7 +297,11 @@ class EditorialSession {
     return _encodeMangaTag(snapshot.content, digest);
   }
 
-  String _encodeMangaTag(EditorialContent content, String digest) {
+  String _encodeMangaTag(
+    EditorialContent content,
+    String digest, {
+    List<EpubChapterAnchor>? epubAnchors,
+  }) {
     final metadata = displayedFields;
     final fields = <String, Object?>{};
     const mapping = {
@@ -314,12 +336,15 @@ class EditorialSession {
       'sha256': digest,
       'fields': fields,
       'chapters': [
-        for (final chapter in _resolvedChapters(content))
+        for (final (i, chapter) in _resolvedChapters(content).indexed)
           {
             'title': chapter.displayTitle,
             'start': {
               'index': chapter.pageIndex,
-              if (entry.document.format == DocumentFormat.pdf)
+              if (epubAnchors != null) ...{
+                'resource': epubAnchors[i].resource,
+                'fragment': ?epubAnchors[i].fragment,
+              } else if (entry.document.format == DocumentFormat.pdf)
                 'resource': ''
               else if (chapter.pageIndex < document.pages.length)
                 'resource':
@@ -342,20 +367,33 @@ class EditorialSession {
     bool Function()? isCurrent,
   }) async {
     final snapshot = _exportSnapshot();
-    final pdf = entry.document.format == DocumentFormat.pdf;
-    final staged = pdf
-        ? await _stagePdfCopy(snapshot.content, isCurrent: isCurrent)
-        : await stageCopy(isCurrent: isCurrent);
+    final format = entry.document.format;
+    final epub = format == DocumentFormat.epub
+        ? await _stageEpubCopy(snapshot.content, isCurrent: isCurrent)
+        : null;
+    final staged =
+        epub?.copy ??
+        (format == DocumentFormat.pdf
+            ? await _stagePdfCopy(snapshot.content, isCurrent: isCurrent)
+            : await stageCopy(isCurrent: isCurrent));
     try {
       final digest = await native.fileDigest(staged.path);
       _checkExportSnapshot(snapshot);
       _ensureExportActive(isCurrent);
-      final publish = pdf ? native.publishPDFPair : native.publishCBZPair;
+      final publish = switch (format) {
+        DocumentFormat.pdf => native.publishPDFPair,
+        DocumentFormat.epub => native.publishEPUBPair,
+        _ => native.publishCBZPair,
+      };
       return await publish(
         staged,
         directory: directory,
         name: name ?? suggestedFileName,
-        sidecar: _encodeMangaTag(snapshot.content, digest),
+        sidecar: _encodeMangaTag(
+          snapshot.content,
+          digest,
+          epubAnchors: epub?.anchors,
+        ),
       );
     } finally {
       await native.discard(staged);
@@ -413,6 +451,67 @@ class EditorialSession {
           {'title': chapter.displayTitle, 'page': chapter.pageIndex},
       ],
     );
+  }
+
+  Future<({StagedComicCopy copy, List<EpubChapterAnchor> anchors})>
+  _stageEpubCopy(EditorialContent content, {bool Function()? isCurrent}) async {
+    _ensureExportActive(isCurrent);
+    final path = localPath;
+    if (!readable || path == null || !content.overridesChapters) {
+      throw StateError('导出带原生目录的 EPUB 需要本机文件和已经核对的目录。');
+    }
+    final reviewed = _resolvedChapters(content);
+    if (reviewed.any((chapter) => chapter.parentId != null)) {
+      throw const FormatException('批量导出使用平面目录，请先核对目录层级。');
+    }
+    final chapters = [
+      for (final chapter in reviewed)
+        ComicChapter(title: chapter.displayTitle, pageIndex: chapter.pageIndex),
+    ];
+    Future<EpubComicDocument> reopen(String local) async =>
+        EpubComicDocument.openSource(
+          await LocalFileDataSource.open(local),
+          id: id,
+          pageMap: document.documentPages,
+          expectedFingerprint: document.fingerprint,
+        );
+    final before = await File(path).stat();
+    final original = await reopen(path);
+    final plan = await (() async {
+      try {
+        return await original.planNavigation(chapters);
+      } finally {
+        await original.close();
+      }
+    })();
+    final digest = await native.fileDigest(path);
+    final after = await File(path).stat();
+    if (before.size != after.size ||
+        before.modified != after.modified ||
+        before.changed != after.changed) {
+      throw StateError('EPUB 在核验期间变化，未导出。');
+    }
+    _ensureExportActive(isCurrent);
+    final staged = await native.stageEPUB(
+      source: path,
+      sha256: digest,
+      updates: plan.updates,
+    );
+    try {
+      final exported = await reopen(staged.path);
+      try {
+        if (exported.pageCount != document.pageCount ||
+            !exported.hasMatchingNativeNavigation(chapters)) {
+          throw StateError('新 EPUB 的页序或原生目录回读不一致。');
+        }
+      } finally {
+        await exported.close();
+      }
+      return (copy: staged, anchors: plan.anchors);
+    } catch (_) {
+      await native.discard(staged);
+      rethrow;
+    }
   }
 
   Future<StagedComicCopy> stageCopy({bool Function()? isCurrent}) async {
@@ -568,9 +667,11 @@ class EditorialSession {
   }
 
   String get suggestedFileName {
-    final extension = entry.document.format == DocumentFormat.pdf
-        ? 'pdf'
-        : 'cbz';
+    final extension = switch (entry.document.format) {
+      DocumentFormat.pdf => 'pdf',
+      DocumentFormat.epub => 'epub',
+      _ => 'cbz',
+    };
     final origin = entry.originLocations
         .where(
           (location) => p.extension(location).toLowerCase() == '.$extension',

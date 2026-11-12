@@ -49,10 +49,11 @@ public final class ComicNotesEditorialPlugin: NSObject, FlutterPlugin {
             defaults.set(id, forKey: key)
             result(id)
         case "capabilities":
-            var base: [String: Any] = ["version": 1, "available": false, "languages": [String](), "cbzCopy": false, "pdfCopy": false]
+            var base: [String: Any] = ["version": 1, "available": false, "languages": [String](), "cbzCopy": false, "pdfCopy": false, "epubCopy": false]
             #if os(macOS)
             base["cbzCopy"] = true
             base["pdfCopy"] = true
+            base["epubCopy"] = true
             #endif
             guard #available(macOS 12.0, iOS 15.0, *) else { result(base); return }
             queue.async {
@@ -60,6 +61,7 @@ public final class ComicNotesEditorialPlugin: NSObject, FlutterPlugin {
                     var capabilities = try VisionTextService.capabilities()
                     capabilities["cbzCopy"] = base["cbzCopy"]
                     capabilities["pdfCopy"] = base["pdfCopy"]
+                    capabilities["epubCopy"] = base["epubCopy"]
                     DispatchQueue.main.async { result(capabilities) }
                 } catch { DispatchQueue.main.async { result(Self.failure(error)) } }
             }
@@ -128,21 +130,25 @@ public final class ComicNotesEditorialPlugin: NSObject, FlutterPlugin {
             #else
             result(Self.failure(EditorialFileError.rejected("iPad 当前只提供库内编辑和 JSON 侧车导出。")))
             #endif
-        case "stagePDF":
+        case "stagePDF", "stageEPUB":
             #if os(macOS)
+            let epub = call.method == "stageEPUB"
+            let format = epub ? "epub" : "pdf"
             guard let path = args["source"] as? String,
                   let expected = args["sha256"] as? String, expected.count == 64,
-                  let count = args["pageCount"] as? Int, count > 0,
-                  let values = args["chapters"] as? [[String: Any]], values.count <= 4096,
                   staged.isEmpty, !exporting else {
-                result(Self.failure(EditorialFileError.rejected("PDF 文件或章节资料无效。"))); return
+                result(Self.failure(EditorialFileError.rejected("文件、摘要或导出状态无效。"))); return
             }
+            let count = args["pageCount"] as? Int ?? 0
+            let rawChapters = args["chapters"] as? [[String: Any]]
+            let values = rawChapters ?? []
             let chapters = values.compactMap { value -> CBZCopyWriter.Chapter? in
                 guard let title = value["title"] as? String, let page = value["page"] as? Int else { return nil }
                 return .init(title: title, page: page)
             }
-            guard chapters.count == values.count else {
-                result(Self.failure(EditorialFileError.rejected("PDF 章节资料无效。"))); return
+            let updates = (args["updates"] as? [String: FlutterStandardTypedData] ?? [:]).mapValues { $0.data }
+            guard epub ? !updates.isEmpty : (count > 0 && rawChapters != nil && values.count <= 4096 && chapters.count == values.count) else {
+                result(Self.failure(EditorialFileError.rejected("章节资料无效。"))); return
             }
             run(args, result: { value in
                 if let map = value as? [String: Any], let token = map["token"] as? String, let path = map["path"] as? String {
@@ -152,23 +158,30 @@ public final class ComicNotesEditorialPlugin: NSObject, FlutterPlugin {
             }) { id, cancellation in
                 let source = URL(fileURLWithPath: path)
                 guard try Self.digest(source, cancellation: cancellation) == expected else {
-                    throw EditorialFileError.rejected("PDF 与本次审核的原件不一致。")
+                    throw EditorialFileError.rejected("文件与本次审核的原件不一致。")
                 }
                 let directory = FileManager.default.temporaryDirectory.appendingPathComponent("manjian-export-\(UUID().uuidString)", isDirectory: true)
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                        attributes: [.posixPermissions: 0o700])
-                let destination = directory.appendingPathComponent("edited.pdf")
+                let destination = directory.appendingPathComponent("edited.\(format)")
                 do {
-                    let appended = try PDFCopyWriter.write(source: source, destination: destination, pageCount: count,
-                        chapters: chapters, checkCancellation: cancellation.check)
-                    guard try Self.digest(source, cancellation: cancellation) == expected else {
-                        throw EditorialFileError.rejected("核验期间 PDF 原件变化，未导出。")
-                    }
                     let key: Set<URLResourceKey> = [.fileSizeKey]
                     let sourceSize = try source.resourceValues(forKeys: key).fileSize ?? 0
+                    let preserved: UInt64
+                    if epub {
+                        preserved = try CBZCopyWriter.writeEPUB(source: source, destination: destination,
+                            updates: updates, cancelled: { cancellation.isCancelled }).preservedPrefixBytes
+                    } else {
+                        let appended = try PDFCopyWriter.write(source: source, destination: destination, pageCount: count,
+                            chapters: chapters, checkCancellation: cancellation.check)
+                        preserved = appended ? UInt64(sourceSize) : 0
+                    }
+                    guard try Self.digest(source, cancellation: cancellation) == expected else {
+                        throw EditorialFileError.rejected("核验期间原件变化，未导出。")
+                    }
                     return ["token": id, "path": destination.path, "sourceBytes": sourceSize,
                             "outputBytes": try destination.resourceValues(forKeys: key).fileSize ?? 0,
-                            "preservedPrefixBytes": appended ? sourceSize : 0]
+                            "preservedPrefixBytes": preserved]
                 } catch { try? FileManager.default.removeItem(at: directory); throw error }
             }
             #else
@@ -206,9 +219,9 @@ public final class ComicNotesEditorialPlugin: NSObject, FlutterPlugin {
             #else
             result(FlutterMethodNotImplemented)
             #endif
-        case "publishCBZPair", "publishPDFPair":
+        case "publishCBZPair", "publishPDFPair", "publishEPUBPair":
             #if os(macOS)
-            let format = call.method == "publishPDFPair" ? "pdf" : "cbz"
+            let format = ["publishPDFPair": "pdf", "publishEPUBPair": "epub"][call.method] ?? "cbz"
             guard let token = args["token"] as? String, let source = staged[token],
                   source.pathExtension == format,
                   let folder = args["directory"] as? String, folder.hasPrefix("/"), !folder.contains("\0"),

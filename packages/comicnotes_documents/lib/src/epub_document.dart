@@ -8,9 +8,12 @@ import 'package:xml/xml.dart';
 import 'cbz_document.dart';
 import 'comic_document.dart';
 
+part 'epub_navigation.dart';
+
 /// Image-only EPUB pages in package spine order. Text/composite layouts are
 /// rejected rather than silently dropping content or relocating annotations.
-class EpubComicDocument extends ComicDocument implements ComicPresentation {
+class EpubComicDocument extends ComicDocument
+    implements ComicPresentation, ComicInfoDocument {
   EpubComicDocument._(
     this._archive,
     this.id,
@@ -18,6 +21,9 @@ class EpubComicDocument extends ComicDocument implements ComicPresentation {
     this.pages,
     this._cover,
     this.rightToLeft,
+    this._packagePath,
+    this._targets,
+    this._navigation,
   );
   final ZipResourceArchive _archive;
   @override
@@ -27,6 +33,14 @@ class EpubComicDocument extends ComicDocument implements ComicPresentation {
   @override
   final List<ComicPage> pages;
   final String? _cover;
+  final String _packagePath;
+  final List<_EpubPageTarget> _targets;
+  final _EpubNavigation _navigation;
+  List<ComicChapter> get nativeChapters => _navigation.chapters;
+
+  @override
+  ComicInfo? get embeddedComicInfo =>
+      nativeChapters.isEmpty ? null : ComicInfo(chapters: nativeChapters);
   @override
   final bool rightToLeft;
 
@@ -38,10 +52,7 @@ class EpubComicDocument extends ComicDocument implements ComicPresentation {
   }) async {
     final archive = await ZipResourceArchive.open(source);
     try {
-      const maxXmlBytes = 8 * 1024 * 1024;
-      Future<XmlDocument> xml(String path) async => XmlDocument.parse(
-        utf8.decode(await archive.read(path, maxBytes: maxXmlBytes)),
-      );
+      Future<XmlDocument> xml(String path) => _epubXml(archive, path);
       final container = await xml('META-INF/container.xml');
       final rootfiles = _elements(container, 'rootfile').toList();
       if (rootfiles.isEmpty) throw const ComicDocumentException('EPUB 缺少内容目录。');
@@ -98,22 +109,21 @@ class EpubComicDocument extends ComicDocument implements ComicPresentation {
         spineItems
             .where((item) => _pageMarkupTypes.contains(item.type))
             .map((item) => item.path),
-        maxEntryBytes: maxXmlBytes,
+        maxEntryBytes: _epubXmlLimit,
       );
       final ordered = <String>[];
       final logicalNames = <String>[];
+      final targets = <_EpubPageTarget>[];
       for (final item in spineItems) {
         final imagePaths = <String>[];
+        List<Set<String>> fragments = const [];
         if (_imageTypes.contains(item.type)) {
           imagePaths.add(item.path);
         } else if (_pageMarkupTypes.contains(item.type)) {
           final content = await xml(item.path);
           final body =
               _elements(content, 'body').firstOrNull ?? content.rootElement;
-          final images = body.descendants
-              .whereType<XmlElement>()
-              .where((e) => e.name.local == 'img' || e.name.local == 'image')
-              .toList();
+          final images = _epubImages(body);
           final visibleText = body.descendants
               .whereType<XmlText>()
               .where((t) {
@@ -177,6 +187,26 @@ class EpubComicDocument extends ComicDocument implements ComicPresentation {
             }
             imagePaths.add(imagePath);
           }
+          final ids = <String, int>{};
+          for (final node in _elements(content, '*')) {
+            final id = node.getAttribute('id');
+            if (id != null && id.isNotEmpty)
+              ids.update(id, (n) => n + 1, ifAbsent: () => 1);
+          }
+          fragments = images.length == 1
+              ? [ids.keys.where((id) => ids[id] == 1).toSet()]
+              : [
+                  for (final image in images)
+                    {
+                      for (final node in [
+                        image,
+                        if (image.parent case final XmlElement block) block,
+                      ])
+                        if (node.getAttribute('id') case final String id
+                            when ids[id] == 1)
+                          id,
+                    },
+                ];
         } else {
           throw ComicDocumentException('暂不支持此 EPUB 页面类型：${item.type}');
         }
@@ -185,6 +215,14 @@ class EpubComicDocument extends ComicDocument implements ComicPresentation {
           ordered.add(imagePaths[image]);
           logicalNames.add(
             imagePaths.length == 1 ? item.path : '${item.path}#image-$image',
+          );
+          targets.add(
+            _EpubPageTarget(
+              path: item.path,
+              contentDocument: _pageMarkupTypes.contains(item.type),
+              image: imagePaths.length == 1 ? null : image,
+              fragments: fragments.isEmpty ? const {} : fragments[image],
+            ),
           );
         }
       }
@@ -213,6 +251,12 @@ class EpubComicDocument extends ComicDocument implements ComicPresentation {
           locator: archive.locator(ordered[index]),
         ),
       );
+      final navigation = await _readEpubNavigation(
+        archive,
+        package,
+        packagePath,
+        _EpubTargetIndex(targets),
+      );
       return EpubComicDocument._(
         archive,
         id,
@@ -220,6 +264,9 @@ class EpubComicDocument extends ComicDocument implements ComicPresentation {
         List.unmodifiable(pages),
         cover,
         rtl,
+        packagePath,
+        targets,
+        navigation,
       );
     } catch (error) {
       await archive.close();
@@ -248,10 +295,29 @@ class EpubComicDocument extends ComicDocument implements ComicPresentation {
   @override
   Future<void> close() => _archive.close();
 
+  /// Only the package/navigation XML and necessary fragment anchors are
+  /// changed. The native ZIP writer preserves all other members and ordering.
+  Future<EpubNavigationPlan> planNavigation(List<ComicChapter> chapters) =>
+      _planEpubNavigation(_archive, _packagePath, _targets, chapters);
+
+  bool hasMatchingNativeNavigation(List<ComicChapter> expected) {
+    final variants = [_navigation.xhtml, _navigation.ncx].nonNulls;
+    return variants.isNotEmpty &&
+        variants.every(
+          (chapters) =>
+              chapters.length == expected.length &&
+              chapters.indexed.every(
+                (entry) =>
+                    entry.$2.title == expected[entry.$1].title &&
+                    entry.$2.pageIndex == expected[entry.$1].pageIndex,
+              ),
+        );
+  }
+
   static Iterable<XmlElement> _elements(XmlNode node, String name) => node
       .descendants
       .whereType<XmlElement>()
-      .where((e) => e.name.local == name);
+      .where((e) => name == '*' || e.name.local == name);
   static String _resolve(String base, String href) {
     final uri = Uri.parse(href);
     if (href.isEmpty ||

@@ -78,9 +78,107 @@ void main() {
       );
     }
   });
+
+  test(
+    'EPUB 3 updates XHTML and NCX and links to a later image block',
+    () async {
+      final files = _files(sequence: true, withNav: true);
+      final source = await _openFiles(temp, files, 'before');
+      addTearDown(source.close);
+      expect(source.nativeChapters.map((c) => c.pageIndex), [0]);
+      const chapters = [
+        ComicChapter(title: 'Start & cover', pageIndex: 0),
+        ComicChapter(title: '第二张图', pageIndex: 1),
+        ComicChapter(title: '同页附录', pageIndex: 1),
+        ComicChapter(title: 'Last', pageIndex: 2),
+      ];
+      final plan = await source.planNavigation(chapters);
+      expect(
+        plan.updates.keys,
+        unorderedEquals([
+          'OPS/pages/two.xhtml',
+          'OPS/nav.xhtml',
+          'OPS/nav.ncx',
+        ]),
+      );
+      expect(plan.anchors[1], (
+        resource: 'OPS/pages/two.xhtml',
+        fragment: 'manjian-page-2',
+      ));
+      expect(plan.anchors[2], plan.anchors[1]);
+      final nav = utf8.decode(plan.updates['OPS/nav.xhtml']!);
+      expect(nav, contains('pages/two.xhtml#manjian-page-2'));
+      expect(nav, contains('epub:type="landmarks"'));
+      final edited = await _openFiles(
+        temp,
+        {...files, ...plan.updates},
+        'after',
+        fingerprint: source.fingerprint,
+      );
+      addTearDown(edited.close);
+      expect(edited.hasMatchingNativeNavigation(chapters), isTrue);
+      expect(await edited.readPage(1), [10, 11]);
+    },
+  );
+
+  test('EPUB 2 can add its NCX without changing the spine', () async {
+    final files = _files(version: '2.0');
+    final source = await _openFiles(temp, files, 'before');
+    addTearDown(source.close);
+    const chapters = [ComicChapter(title: 'First chapter', pageIndex: 1)];
+    final plan = await source.planNavigation(chapters);
+    expect(
+      plan.updates.keys,
+      unorderedEquals(['OPS/book.opf', 'OPS/manjian-toc.ncx']),
+    );
+    expect(
+      utf8.decode(plan.updates['OPS/book.opf']!),
+      contains('toc="manjian-ncx"'),
+    );
+    expect(
+      utf8.decode(plan.updates['OPS/manjian-toc.ncx']!),
+      contains('src="pages/one.xhtml"'),
+    );
+    final edited = await _openFiles(
+      temp,
+      {...files, ...plan.updates},
+      'after',
+      fingerprint: source.fingerprint,
+    );
+    addTearDown(edited.close);
+    expect(edited.hasMatchingNativeNavigation(chapters), isTrue);
+  });
 }
 
-List<int> _book({bool text = false, String? imagePath, bool sequence = false}) {
+Future<EpubComicDocument> _openFiles(
+  Directory directory,
+  Map<String, List<int>> files,
+  String name, {
+  String? fingerprint,
+}) async {
+  final file = await File(
+    '${directory.path}/$name.epub',
+  ).writeAsBytes(_zip(files));
+  return EpubComicDocument.openSource(
+    await LocalFileDataSource.open(file.path),
+    id: const DocumentId('epub'),
+    expectedFingerprint: fingerprint,
+  );
+}
+
+List<int> _book({
+  bool text = false,
+  String? imagePath,
+  bool sequence = false,
+}) => _zip(_files(text: text, imagePath: imagePath, sequence: sequence));
+
+Map<String, List<int>> _files({
+  bool text = false,
+  String? imagePath,
+  bool sequence = false,
+  String version = '3.0',
+  bool withNav = false,
+}) {
   final files = <String, List<int>>{};
   void add(String path, String value) => files[path] = utf8.encode(value);
   add('mimetype', 'application/epub+zip');
@@ -90,14 +188,16 @@ List<int> _book({bool text = false, String? imagePath, bool sequence = false}) {
   );
   add(
     'OPS/book.opf',
-    '''<package><metadata><meta property="rendition:layout">pre-paginated</meta></metadata>
+    '''<package xmlns="http://www.idpf.org/2007/opf" version="$version" unique-identifier="uid">
+  <metadata><identifier id="uid">fixture</identifier><meta property="rendition:layout">pre-paginated</meta></metadata>
   <manifest>
   <item id="one" href="pages/one.xhtml" media-type="application/xhtml+xml"/>
   <item id="two" href="pages/two.xhtml" media-type="application/xhtml+xml"/>
   <item id="img1" href="images/a.jpg" media-type="image/jpeg"/>
   <item id="img2" href="images/z.jpg" media-type="image/jpeg"/>
   <item id="cover" href="images/cover.jpg" media-type="image/jpeg" properties="cover-image"/>
-  </manifest><spine page-progression-direction="rtl"><itemref idref="two"/><itemref idref="one"/></spine></package>''',
+  ${withNav ? '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="ncx" href="nav.ncx" media-type="application/x-dtbncx+xml"/>' : ''}
+  </manifest><spine page-progression-direction="rtl" ${withNav ? 'toc="ncx"' : ''}><itemref idref="two"/><itemref idref="one"/></spine></package>''',
   );
   add(
     'OPS/pages/one.xhtml',
@@ -116,6 +216,23 @@ List<int> _book({bool text = false, String? imagePath, bool sequence = false}) {
   files['OPS/images/a.jpg'] = [10, 11];
   files['OPS/images/z.jpg'] = [20, 21];
   files['OPS/images/cover.jpg'] = [99, 98];
+  if (withNav) {
+    add('OPS/nav.xhtml', '''<html xmlns="http://www.w3.org/1999/xhtml"
+      xmlns:epub="http://www.idpf.org/2007/ops"><head><title>TOC</title></head><body>
+      <nav epub:type="toc"><h1>Contents</h1><ol><li><a href="pages/two.xhtml">Old title</a></li></ol></nav>
+      <nav epub:type="landmarks"><ol><li><a href="pages/two.xhtml">Start</a></li></ol></nav>
+      </body></html>''');
+    add(
+      'OPS/nav.ncx',
+      '''<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>
+      <navPoint id="old" playOrder="1"><navLabel><text>Old title</text></navLabel>
+      <content src="pages/two.xhtml"/></navPoint></navMap></ncx>''',
+    );
+  }
+  return files;
+}
+
+List<int> _zip(Map<String, List<int>> files) {
   final archive = Archive();
   for (final entry in files.entries) {
     archive.addFile(ArchiveFile(entry.key, entry.value.length, entry.value));

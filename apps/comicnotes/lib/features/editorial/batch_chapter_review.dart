@@ -60,7 +60,7 @@ class _ReviewVolume {
   int? toc;
   final rows = <_ReviewRow>[];
   String? error, output;
-  bool saved = false;
+  bool saved = false, usesNativeToc = false;
   int get approved =>
       rows.where((r) => r.approved != null && !r.ignored).length;
   int get pending => rows.where((r) => r.approved == null && !r.ignored).length;
@@ -82,7 +82,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
   late final List<_ReviewVolume> _volumes;
   List<String> _languages = const [];
   String? _language, _operation, _message;
-  bool _cbzCopy = false, _pdfCopy = false;
+  bool _cbzCopy = false, _pdfCopy = false, _epubCopy = false;
   int _current = 0;
   bool get _busy => _operation != null;
   _ReviewVolume get _volume => _volumes[_current];
@@ -110,6 +110,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
       setState(() {
         _cbzCopy = caps.cbzCopy;
         _pdfCopy = caps.pdfCopy;
+        _epubCopy = caps.epubCopy;
         _languages = caps.languages;
         final edition = _volumes.firstOrNull?.entry.edition ?? '';
         final preferred = edition.contains('日版')
@@ -200,10 +201,41 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
     }
   }
 
-  Future<void> _scan(_ReviewVolume volume, {int? toc}) async {
-    final language = _language;
-    if (language == null) return;
+  bool _canScan(_ReviewVolume volume) =>
+      _language != null || volume.entry.document.format == DocumentFormat.epub;
+
+  Future<void> _scan(
+    _ReviewVolume volume, {
+    int? toc,
+    bool preferNative = true,
+  }) async {
     await _withSession(volume, (session) async {
+      final embedded = preferNative && toc == null
+          ? await session.readEmbeddedEpubChapters()
+          : const <ComicChapter>[];
+      if (embedded.isNotEmpty) {
+        volume
+          ..base = _baseOf(session)
+          ..toc = null
+          ..usesNativeToc = true
+          ..saved = false
+          ..output = null;
+        volume.rows
+          ..clear()
+          ..addAll([
+            for (final chapter in embedded)
+              _ReviewRow(
+                chapter.title,
+                suggested: chapter.pageIndex,
+                evidence: 'EPUB 原生目录',
+              ),
+          ]);
+        return;
+      }
+      final language = _language;
+      if (language == null) {
+        throw StateError('没有可用的 EPUB 原生目录。可以手动添加章节。');
+      }
       final result = await scanChapterToc(
         document: session.document,
         native: widget.native,
@@ -212,6 +244,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
       );
       volume.base = _baseOf(session);
       volume.toc = result.pageIndex ?? toc;
+      volume.usesNativeToc = false;
       volume.rows
         ..clear()
         ..addAll([
@@ -235,7 +268,9 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
 
   Future<void> _scanUnreviewed() => _run(
     '识别目录',
-    _volumes.where((v) => v.base == null && v.rows.isEmpty).toList(),
+    _volumes
+        .where((v) => _canScan(v) && v.base == null && v.rows.isEmpty)
+        .toList(),
     _scan,
   );
 
@@ -254,7 +289,9 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
 
   Future<void> _rescan(_ReviewVolume volume) async {
     if (volume.rows.isNotEmpty && !await _confirmRescan()) return;
-    if (mounted) await _run('重新识别目录', [volume], _scan);
+    if (mounted) {
+      await _run('重新识别目录', [volume], (v) => _scan(v, preferNative: false));
+    }
   }
 
   Future<void> _openPicker(
@@ -322,13 +359,21 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
             evidence: row.approved == row.suggested ? row.evidence : null,
           ),
     ];
-    if (approved.map((row) => row.pageIndex).toSet().length !=
-        approved.length) {
+    if (volume.entry.document.format != DocumentFormat.epub &&
+        approved.map((row) => row.pageIndex).toSet().length !=
+            approved.length) {
       throw StateError('有多个章节指向同一文件页，请先核对起始页。');
     }
-    final merged = applyReviewedToc(session.history.current.chapters, approved)
-      ..sort((a, b) => a.pageIndex.compareTo(b.pageIndex));
-    session.replaceChapters(merged);
+    final reviewed = volume.entry.document.format == DocumentFormat.epub
+        ? approved
+        : applyReviewedToc(session.history.current.chapters, approved);
+    // Keep the original order for distinct titles that begin on the same page.
+    final ordered = reviewed.indexed.toList()
+      ..sort((a, b) {
+        final pageOrder = a.$2.pageIndex.compareTo(b.$2.pageIndex);
+        return pageOrder != 0 ? pageOrder : a.$1.compareTo(b.$1);
+      });
+    session.replaceChapters(ordered.map((item) => item.$2).toList());
   }
 
   Future<void> _save() => _run(
@@ -346,6 +391,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
   bool _canExport(_ReviewVolume v) => switch (v.entry.document.format) {
     DocumentFormat.cbz => _cbzCopy,
     DocumentFormat.pdf => _pdfCopy,
+    DocumentFormat.epub => _epubCopy,
     _ => false,
   };
 
@@ -449,9 +495,11 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
                   OutlinedButton.icon(
                     onPressed:
                         _busy ||
-                            _language == null ||
                             !_volumes.any(
-                              (v) => v.base == null && v.rows.isEmpty,
+                              (v) =>
+                                  _canScan(v) &&
+                                  v.base == null &&
+                                  v.rows.isEmpty,
                             )
                         ? null
                         : _scanUnreviewed,
@@ -489,6 +537,8 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
                 spacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  if (volume.usesNativeToc)
+                    Text('原生目录 · 排除的条目不会写入新目录', style: style),
                   if (volume.toc case final toc?)
                     Text('目录：文件第 ${toc + 1} 页', style: style),
                   TextButton(
