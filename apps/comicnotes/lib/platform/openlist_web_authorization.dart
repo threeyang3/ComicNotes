@@ -45,27 +45,39 @@ final class OpenListAuthorizationResult {
 /// Each invocation is tied to one ephemeral WebKit session. The native
 /// presenter verifies the provider's OAuth state before returning the fragment.
 final class OpenListWebAuthorization {
-  const OpenListWebAuthorization() : _localInstall = false;
-  const OpenListWebAuthorization._forLocalInstall() : _localInstall = true;
+  const OpenListWebAuthorization() : _macInstall = false;
+  const OpenListWebAuthorization._forMacInstall() : _macInstall = true;
 
   static const enabled = bool.fromEnvironment('MANJIAN_CLOUD_AUTH_PREVIEW');
   static const localInstallEnabled =
       kDebugMode && bool.fromEnvironment('MANJIAN_CLOUD_AUTH_LOCAL_INSTALL');
   static const _channel = MethodChannel('comicnotes/web-authorization');
   static const _timeout = Duration(minutes: 5);
-  final bool _localInstall;
+  final bool _macInstall;
+
+  static Future<OpenListWebAuthorization?> forMacInstall() async {
+    if (!Platform.isMacOS) return null;
+    return await _fromMacCapability('cloudAuthBetaAvailable') ??
+        await forLocalInstall();
+  }
 
   static Future<OpenListWebAuthorization?> forLocalInstall() async {
     if (!localInstallEnabled || !Platform.isMacOS) return null;
+    return _fromMacCapability('cloudAuthLocalInstallAvailable');
+  }
+
+  static Future<OpenListWebAuthorization?> _fromMacCapability(
+    String method,
+  ) async {
     try {
       final available = await const MethodChannel(
         'comicnotes/platform',
-      ).invokeMethod<bool>('cloudAuthLocalInstallAvailable');
+      ).invokeMethod<bool>(method);
       if (available == true) {
-        return const OpenListWebAuthorization._forLocalInstall();
+        return const OpenListWebAuthorization._forMacInstall();
       }
     } on PlatformException {
-      // A failed capability check must leave the daily app usable.
+      // A failed capability check must leave the app usable.
     } on MissingPluginException {
       // Older native bundles do not expose this capability.
     }
@@ -73,7 +85,7 @@ final class OpenListWebAuthorization {
   }
 
   bool get available =>
-      _localInstall || (enabled && (Platform.isMacOS || Platform.isIOS));
+      _macInstall || (enabled && (Platform.isMacOS || Platform.isIOS));
 
   Future<OpenListAuthorizationResult> authorize(
     OpenListProvider provider,

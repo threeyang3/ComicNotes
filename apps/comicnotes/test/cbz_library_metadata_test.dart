@@ -357,7 +357,7 @@ class _ImportDocument extends ComicDocument implements ComicPresentation {
 }
 
 Future<void> _chooseLocalFileImport(WidgetTester tester) async {
-  await tester.runAsync(() => tester.tap(find.byTooltip('添加漫画')));
+  await tester.runAsync(() => tester.tap(find.byTooltip('导入漫画')));
   await tester.pumpAndSettle();
   await tester.runAsync(() => tester.tap(find.text('导入本地文件…')));
 }

@@ -209,8 +209,8 @@ class _ComicNotesAppState extends State<ComicNotesApp>
       child: MaterialApp(
         title: '漫笺',
         debugShowCheckedModeBanner: false,
-        theme: CNTheme.light(),
-        darkTheme: CNTheme.dark(),
+        theme: CNTheme.light(skin: _appPreferences.value.skin),
+        darkTheme: CNTheme.dark(skin: _appPreferences.value.skin),
         themeMode: _appPreferences.value.theme,
         builder: (context, child) => EditorialAccessScope(
           catalog: widget.catalog,

@@ -5,6 +5,7 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 /// Catalogue evidence is not user-owned data and never saves automatically.
 enum OnlineMetadataSource {
   ndl('日本国立国会图书馆', true),
+  taiwanIsbn('台湾 ISBN 站', true),
   mangaBaka('MangaBaka', false),
   aniList('AniList', false),
   mangaDex('MangaDex', false);
@@ -27,11 +28,12 @@ class OnlineMetadataHints {
     required this.title,
     this.volume = '',
     this.isbn = '',
+    this.searchedIsbn = '',
     this.language = '',
     this.publisher = '',
     this.edition = '',
   });
-  final String title, volume, isbn, language, publisher, edition;
+  final String title, volume, isbn, searchedIsbn, language, publisher, edition;
   String get query => normalizeOnlineIsbn(isbn) ?? title.trim();
 }
 
@@ -83,6 +85,16 @@ class OnlineMetadataCandidate {
       }
       return values;
     }
+    if (source == OnlineMetadataSource.taiwanIsbn) {
+      if (scope == OnlineEditionScope.current) {
+        put(EditorialField.publisher, publisher);
+        put(EditorialField.isbn, normalizeOnlineIsbn(isbn) ?? '');
+        if (isCompleteOnlineDate(publicationDate)) {
+          put(EditorialField.releaseDate, publicationDate);
+        }
+      }
+      return values;
+    }
     put(EditorialField.writer, author);
     final n = int.tryParse(volume);
     if (n != null && n >= 0) put(EditorialField.number, '$n');
@@ -110,6 +122,28 @@ class OnlineMetadataCandidate {
   }
 }
 
+/// Facts from an ISBN-verified publisher page. The digital listing does not
+/// inherit the paper ISBN or the paper release date.
+class PublisherVolumeMetadata {
+  const PublisherVolumeMetadata({
+    required this.isbn,
+    required this.title,
+    required this.url,
+    this.paperReleaseDate = '',
+    this.ebookReleaseDate = '',
+  });
+
+  final String isbn, title, url, paperReleaseDate, ebookReleaseDate;
+
+  Map<EditorialField, String> get fields => {
+    if (title.isNotEmpty) EditorialField.title: title,
+    if (isCompleteOnlineDate(paperReleaseDate))
+      EditorialField.japaneseReleaseDate: paperReleaseDate,
+    if (isCompleteOnlineDate(ebookReleaseDate))
+      EditorialField.japaneseEbookReleaseDate: ebookReleaseDate,
+  };
+}
+
 class OnlineMetadataMatch {
   const OnlineMetadataMatch({
     required this.candidate,
@@ -117,14 +151,68 @@ class OnlineMetadataMatch {
     required this.evidence,
     required this.warnings,
     required this.blocked,
+    this.exactIsbn = false,
+    this.taiwanVolume = false,
+    this.publisherVolume,
   });
   final OnlineMetadataCandidate candidate;
+  final bool exactIsbn, taiwanVolume;
+  final PublisherVolumeMetadata? publisherVolume;
 
   /// A sorting heuristic, not a calibrated probability or save permission.
   final double score;
   final List<String> evidence, warnings;
   final bool blocked;
+
+  OnlineMetadataMatch withPublisherVolume(PublisherVolumeMetadata? book) {
+    if (blocked ||
+        !candidate.isVolume ||
+        book == null ||
+        normalizeOnlineIsbn(candidate.isbn) != book.isbn) {
+      return this;
+    }
+    return OnlineMetadataMatch(
+      candidate: candidate,
+      score: score,
+      evidence: [...evidence, '出版社书目 ISBN 一致'],
+      warnings: [
+        for (final warning in warnings)
+          if (warning != _partialDateWarning ||
+              !isCompleteOnlineDate(book.paperReleaseDate))
+            warning,
+      ],
+      blocked: blocked,
+      exactIsbn: exactIsbn,
+      taiwanVolume: taiwanVolume,
+      publisherVolume: book,
+    );
+  }
+
+  Map<EditorialField, String> proposals(OnlineEditionScope scope) {
+    final fields = candidate.proposals(scope);
+    final book = publisherVolume;
+    if (book != null) {
+      // ISBN identifies the paper record. Neither of its dates establishes
+      // which format the user's file represents.
+      fields.remove(EditorialField.releaseDate);
+      fields.addAll(book.fields);
+    }
+    if (taiwanVolume && scope == OnlineEditionScope.japanese) {
+      // Publication title, volume number and author are shared library
+      // fields. Keep the reference confined to the Japanese edition.
+      const referenceFields = {
+        EditorialField.japanesePublisher,
+        EditorialField.japaneseIsbn,
+        EditorialField.japaneseReleaseDate,
+        EditorialField.japaneseEbookReleaseDate,
+      };
+      fields.removeWhere((field, _) => !referenceFields.contains(field));
+    }
+    return fields;
+  }
 }
+
+const _partialDateWarning = '出版日期精度不足，不能写入精确日期字段';
 
 String? normalizeOnlineIsbn(String? input) {
   final text = (input ?? '')
@@ -216,6 +304,9 @@ double _titleSimilarity(String needle, Iterable<String> titles) {
   return math.max(0.0, math.min(1.0, best));
 }
 
+bool isShogakukanPublisher(String publisher) =>
+    const {'小学館', '株式会社小学館', '小学馆'}.contains(publisher.trim());
+
 bool _differentLanguage(String left, String right) {
   final a = normalizeOnlineLanguage(left);
   final b = normalizeOnlineLanguage(right);
@@ -236,10 +327,20 @@ List<OnlineMetadataMatch> rankOnlineMetadata(
   OnlineMetadataHints hints, {
   required OnlineEditionScope scope,
 }) {
-  final expectedIsbn = normalizeOnlineIsbn(hints.isbn);
-  final expectedLanguage = scope == OnlineEditionScope.japanese
+  // A typed ISBN is evidence even on a freshly imported file. If the
+  // book already has an ISBN, that identity still takes precedence.
+  final expectedIsbn =
+      normalizeOnlineIsbn(hints.isbn) ??
+      normalizeOnlineIsbn(hints.searchedIsbn);
+  final expectedLanguage =
+      scope == OnlineEditionScope.japanese ||
+          (hints.language.isEmpty && hints.edition.contains('日版'))
       ? 'ja'
       : hints.language;
+  final taiwanEdition =
+      hints.edition.contains('台') ||
+      hints.edition.contains('臺') ||
+      hints.edition.contains('繁中');
   final results = <OnlineMetadataMatch>[];
   final seen = <String>{};
   for (final candidate in candidates) {
@@ -262,6 +363,19 @@ List<OnlineMetadataMatch> rankOnlineMetadata(
       }
     }
     if (candidate.isVolume) {
+      if (candidate.source == OnlineMetadataSource.taiwanIsbn &&
+          (scope == OnlineEditionScope.japanese ||
+              hints.edition.contains('日版') ||
+              normalizeOnlineLanguage(hints.language) == 'ja')) {
+        warnings.add('台湾 ISBN 书目不能写入日版资料');
+        blocked = true;
+      }
+      final language =
+          candidate.language.isEmpty &&
+              candidate.source == OnlineMetadataSource.ndl &&
+              isShogakukanPublisher(candidate.publisher)
+          ? 'ja'
+          : candidate.language;
       if (hints.volume.trim().isNotEmpty) {
         if (candidate.volume.isEmpty) {
           warnings.add('来源缺少卷号');
@@ -273,9 +387,9 @@ List<OnlineMetadataMatch> rankOnlineMetadata(
         }
       }
       if (expectedLanguage.isNotEmpty) {
-        if (candidate.language.isEmpty) {
+        if (language.isEmpty) {
           warnings.add('来源没有语言信息，请确认版别');
-        } else if (_differentLanguage(expectedLanguage, candidate.language)) {
+        } else if (_differentLanguage(expectedLanguage, language)) {
           warnings.add('出版语言不一致');
           blocked = true;
         } else {
@@ -283,10 +397,8 @@ List<OnlineMetadataMatch> rankOnlineMetadata(
         }
       }
       if (scope == OnlineEditionScope.current &&
-          (hints.edition.contains('台') ||
-              hints.edition.contains('臺') ||
-              hints.edition.contains('繁中')) &&
-          normalizeOnlineLanguage(candidate.language) == 'ja') {
+          taiwanEdition &&
+          normalizeOnlineLanguage(language) == 'ja') {
         warnings.add('日文书目不属于当前台版资源');
         blocked = true;
       }
@@ -304,7 +416,7 @@ List<OnlineMetadataMatch> rankOnlineMetadata(
       }
       if (candidate.publicationDate.isNotEmpty &&
           !isCompleteOnlineDate(candidate.publicationDate)) {
-        warnings.add('出版日期精度不足，不能写入精确日期字段');
+        warnings.add(_partialDateWarning);
       }
     } else {
       evidence.add('系列级资料（没有逐卷 ISBN／发行日）');
@@ -322,7 +434,7 @@ List<OnlineMetadataMatch> rankOnlineMetadata(
       score = math.min(1.0, score + .08);
     }
     if (blocked) score *= .4;
-    if (warnings.isNotEmpty) score *= .9;
+    if (warnings.isNotEmpty && (!isbnMatches || blocked)) score *= .9;
     results.add(
       OnlineMetadataMatch(
         candidate: candidate,
@@ -330,10 +442,16 @@ List<OnlineMetadataMatch> rankOnlineMetadata(
         evidence: List.unmodifiable(evidence),
         warnings: List.unmodifiable(warnings),
         blocked: blocked,
+        exactIsbn: isbnMatches,
+        taiwanVolume: taiwanEdition && candidate.isVolume,
       ),
     );
   }
-  results.sort((a, b) => b.score.compareTo(a.score));
+  results.sort((a, b) {
+    if (a.blocked != b.blocked) return a.blocked ? 1 : -1;
+    if (a.exactIsbn != b.exactIsbn) return a.exactIsbn ? -1 : 1;
+    return b.score.compareTo(a.score);
+  });
   return results;
 }
 
@@ -348,7 +466,7 @@ void stageOnlineFields(
   if (match.blocked) {
     throw StateError('当前候选与本卷身份存在冲突，不能采用。');
   }
-  final possible = match.candidate.proposals(scope);
+  final possible = match.proposals(scope);
   if (selected.any((field) => !possible.containsKey(field))) {
     throw StateError('候选字段已变化，请重新选择。');
   }
@@ -357,8 +475,10 @@ void stageOnlineFields(
   final provenance = {...history.current.provenance};
   for (final field in selected) {
     metadata[field] = normalizeEditorialValue(field, possible[field]);
-    provenance[field] =
-        'online:${match.candidate.source.name} · ${match.candidate.url} · 人工逐字段确认';
+    final book = match.publisherVolume;
+    provenance[field] = book != null && book.fields.containsKey(field)
+        ? 'online:publisher · ${book.url} · 人工逐字段确认'
+        : 'online:${match.candidate.source.name} · ${match.candidate.url} · 人工逐字段确认';
   }
   history.push(
     history.current.copyWith(metadata: metadata, provenance: provenance),

@@ -15,6 +15,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart'
     show LocalStorageSource, OfflineFiles;
 import 'package:comicnotes_sources/testing/fake_remote_storage_source.dart';
+import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -304,6 +305,43 @@ void main() {
     expect(catalog.browseDocument(tw)!.isRead, isFalse);
     expect(catalog.browseDocument(tw)!.progress!.pageIndex, 122);
     expect(progressLabel, findsOneWidget);
+
+    preferences.setSeriesVolumeLayout(SeriesVolumeLayout.compact);
+    await tester.pumpAndSettle();
+    final readButton = inVolume(tw, find.byTooltip('标为已读'));
+    final cloudButton = inVolume(tw, find.byTooltip('加入队列'));
+    expect(tester.getCenter(readButton).dy, tester.getCenter(cloudButton).dy);
+    expect(
+      tester.getCenter(readButton).dx,
+      lessThan(tester.getCenter(cloudButton).dx),
+    );
+    expect(tester.getSize(find.byKey(const ValueKey(tw))).height, lessThan(86));
+
+    preferences.setVolumeReadingStyle(VolumeReadingStyle.tinted);
+    await tester.pumpAndSettle();
+    final readTile = inVolume(tw, find.byType(ListTile));
+    expect(readButton, findsNothing);
+    expect(inVolume(tw, find.text('未读 · 台版 · 163 页')), findsOneWidget);
+    final readingTile = inVolume(
+      const DocumentId('tw2'),
+      find.byType(ListTile),
+    );
+    expect(
+      inVolume(const DocumentId('tw2'), find.text('在读 · 台版 · 163 页')),
+      findsOneWidget,
+    );
+    expect(tester.widget<ListTile>(readingTile).tileColor, isNotNull);
+    expect(
+      tester.widget<ListTile>(inVolume(jp, find.byType(ListTile))).tileColor,
+      isNull,
+    );
+    await tester.tap(readTile, buttons: kSecondaryMouseButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('标为已读'));
+    await tester.pumpAndSettle();
+    expect(inVolume(tw, find.text('已读 · 台版 · 163 页')), findsOneWidget);
+    expect(progressLabel, findsOneWidget);
+
     preferences.setSeriesReadingStatusSource(SeriesReadingStatusSource.bangumi);
     await tester.pumpAndSettle();
     expect(find.text('日版 · 未读'), findsNothing);
@@ -655,7 +693,13 @@ void main() {
     await tester.pumpWidget(ComicNotesApp(catalog: MemoryLibraryCatalog()));
     await tester.tap(find.text('全部').first);
     await tester.pumpAndSettle();
-    expect(find.byTooltip('添加漫画').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('导入漫画').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('添加漫画'), findsNothing);
+    for (final label in ['全部状态', '全部连载状态', '全部作者']) {
+      expect(find.text(label), findsNothing);
+    }
+    expect(find.text('系列').hitTestable(), findsOneWidget);
+    expect(find.text('单本').hitTestable(), findsOneWidget);
     expect(find.byTooltip('书库选项').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

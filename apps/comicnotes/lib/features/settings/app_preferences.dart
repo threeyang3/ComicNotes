@@ -1,10 +1,33 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:comicnotes_design/comicnotes_design.dart' show CNSkin;
 import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:flutter/material.dart';
 
 enum AppStartupPage { home, library, lastRead, search, notes }
+
+enum HomeProgressStyle { bar, percentage }
+
+enum VolumeReadingStyle { buttons, tinted }
+
+enum ShelfGlyph {
+  list('清单'),
+  book('图书'),
+  bookmark('书签'),
+  star('星星'),
+  heart('爱心'),
+  leaf('叶子'),
+  moon('月亮'),
+  bolt('闪电'),
+  flag('旗帜'),
+  folder('文件夹'),
+  sparkles('闪光'),
+  archive('档案');
+
+  const ShelfGlyph(this.label);
+  final String label;
+}
 
 enum SeriesRatingSource { community, personal }
 
@@ -30,7 +53,8 @@ enum SeriesInfoPosition {
 
 enum NoteGalleryLayout {
   grid('网格'),
-  masonry('瀑布流'),
+  masonry('瀑布流 · 等宽'),
+  masonryHeight('瀑布流 · 等高'),
   list('列表'),
   series('按系列');
 
@@ -55,12 +79,18 @@ enum CommunityTagVisibility {
 class AppPreferences {
   const AppPreferences({
     this.theme = ThemeMode.system,
+    this.skin = CNSkin.classic,
+    this.volumeReadingStyle = VolumeReadingStyle.buttons,
+    this.shelfIcons = const {},
     this.startupPage = AppStartupPage.home,
     this.communityTagVisibility = CommunityTagVisibility.automatic,
     this.seriesRatingSource = SeriesRatingSource.community,
     this.seriesReadingStatusSource = SeriesReadingStatusSource.local,
     this.showPublicationStatusOnCovers = true,
     this.libraryCoverWidth = 160,
+    this.homeCoverWidth = 160,
+    this.showHomeComicTitles = true,
+    this.homeProgressStyle = HomeProgressStyle.bar,
     this.seriesVolumesPerPage = 10,
     this.seriesVolumeLayout = SeriesVolumeLayout.adaptive,
     this.seriesDescriptionPosition = SeriesInfoPosition.aboveVolumes,
@@ -77,6 +107,9 @@ class AppPreferences {
   });
 
   final ThemeMode theme;
+  final CNSkin skin;
+  final VolumeReadingStyle volumeReadingStyle;
+  final Map<String, ShelfGlyph> shelfIcons;
   final AppStartupPage startupPage;
   final CommunityTagVisibility communityTagVisibility;
   final SeriesRatingSource seriesRatingSource;
@@ -87,6 +120,9 @@ class AppPreferences {
   static const noteGalleryCardWidths = [160.0, 220.0, 280.0, 360.0];
 
   final double libraryCoverWidth;
+  final double homeCoverWidth;
+  final bool showHomeComicTitles;
+  final HomeProgressStyle homeProgressStyle;
   final int seriesVolumesPerPage;
   final SeriesVolumeLayout seriesVolumeLayout;
   final SeriesInfoPosition seriesDescriptionPosition;
@@ -103,12 +139,18 @@ class AppPreferences {
 
   AppPreferences copyWith({
     ThemeMode? theme,
+    CNSkin? skin,
+    VolumeReadingStyle? volumeReadingStyle,
+    Map<String, ShelfGlyph>? shelfIcons,
     AppStartupPage? startupPage,
     CommunityTagVisibility? communityTagVisibility,
     SeriesRatingSource? seriesRatingSource,
     SeriesReadingStatusSource? seriesReadingStatusSource,
     bool? showPublicationStatusOnCovers,
     double? libraryCoverWidth,
+    double? homeCoverWidth,
+    bool? showHomeComicTitles,
+    HomeProgressStyle? homeProgressStyle,
     int? seriesVolumesPerPage,
     SeriesVolumeLayout? seriesVolumeLayout,
     SeriesInfoPosition? seriesDescriptionPosition,
@@ -120,6 +162,9 @@ class AppPreferences {
     Map<String, double>? singleBookColumnWidths,
   }) => AppPreferences(
     theme: theme ?? this.theme,
+    skin: skin ?? this.skin,
+    volumeReadingStyle: volumeReadingStyle ?? this.volumeReadingStyle,
+    shelfIcons: shelfIcons ?? this.shelfIcons,
     startupPage: startupPage ?? this.startupPage,
     communityTagVisibility:
         communityTagVisibility ?? this.communityTagVisibility,
@@ -129,6 +174,9 @@ class AppPreferences {
     showPublicationStatusOnCovers:
         showPublicationStatusOnCovers ?? this.showPublicationStatusOnCovers,
     libraryCoverWidth: libraryCoverWidth ?? this.libraryCoverWidth,
+    homeCoverWidth: homeCoverWidth ?? this.homeCoverWidth,
+    showHomeComicTitles: showHomeComicTitles ?? this.showHomeComicTitles,
+    homeProgressStyle: homeProgressStyle ?? this.homeProgressStyle,
     seriesVolumesPerPage: seriesVolumesPerPage ?? this.seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout ?? this.seriesVolumeLayout,
     seriesDescriptionPosition:
@@ -153,12 +201,18 @@ class AppPreferences {
     Map<String, LibraryColumnStyle>? styles,
   ) => AppPreferences(
     theme: theme,
+    skin: skin,
+    volumeReadingStyle: volumeReadingStyle,
+    shelfIcons: shelfIcons,
     startupPage: startupPage,
     communityTagVisibility: communityTagVisibility,
     seriesRatingSource: seriesRatingSource,
     seriesReadingStatusSource: seriesReadingStatusSource,
     showPublicationStatusOnCovers: showPublicationStatusOnCovers,
     libraryCoverWidth: libraryCoverWidth,
+    homeCoverWidth: homeCoverWidth,
+    showHomeComicTitles: showHomeComicTitles,
+    homeProgressStyle: homeProgressStyle,
     seriesVolumesPerPage: seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout,
     seriesDescriptionPosition: seriesDescriptionPosition,
@@ -184,6 +238,15 @@ class AppPreferences {
             .where((value) => value.name == json['theme'])
             .firstOrNull ??
         ThemeMode.system,
+    skin:
+        CNSkin.values
+            .where((value) => value.name == json['skin'])
+            .firstOrNull ??
+        CNSkin.classic,
+    volumeReadingStyle: json['volumeReadingStyle'] == 'tinted'
+        ? VolumeReadingStyle.tinted
+        : VolumeReadingStyle.buttons,
+    shelfIcons: _readShelfIcons(json['shelfIcons']),
     startupPage:
         AppStartupPage.values
             .where((value) => value.name == json['startupPage'])
@@ -205,6 +268,13 @@ class AppPreferences {
     showPublicationStatusOnCovers:
         json['showPublicationStatusOnCovers'] != false,
     libraryCoverWidth: _readCoverWidth(json['libraryCoverWidth']),
+    homeCoverWidth: _readCoverWidth(
+      json['homeCoverWidth'] ?? json['libraryCoverWidth'],
+    ),
+    showHomeComicTitles: json['showHomeComicTitles'] != false,
+    homeProgressStyle: json['homeProgressStyle'] == 'percentage'
+        ? HomeProgressStyle.percentage
+        : HomeProgressStyle.bar,
     seriesVolumesPerPage: _readPageSize(json['seriesVolumesPerPage']),
     seriesVolumeLayout:
         SeriesVolumeLayout.values
@@ -315,14 +385,32 @@ class AppPreferences {
       id: {'title': ?style.title, 'template': ?style.template},
   };
 
+  static Map<String, ShelfGlyph> _readShelfIcons(Object? value) {
+    if (value is! Map) return const {};
+    return Map.unmodifiable({
+      for (final entry in value.entries)
+        if (entry.key is String)
+          for (final icon in ShelfGlyph.values)
+            if (icon != ShelfGlyph.list && icon.name == entry.value)
+              entry.key as String: icon,
+    });
+  }
+
   Map<String, Object> toJson() => {
     'theme': theme.name,
+    'skin': skin.name,
+    'volumeReadingStyle': volumeReadingStyle.name,
+    if (shelfIcons.isNotEmpty)
+      'shelfIcons': shelfIcons.map((id, icon) => MapEntry(id, icon.name)),
     'startupPage': startupPage.name,
     'communityTagVisibility': communityTagVisibility.name,
     'seriesRatingSource': seriesRatingSource.name,
     'seriesReadingStatusSource': seriesReadingStatusSource.name,
     'showPublicationStatusOnCovers': showPublicationStatusOnCovers,
     'libraryCoverWidth': libraryCoverWidth,
+    'homeCoverWidth': homeCoverWidth,
+    'showHomeComicTitles': showHomeComicTitles,
+    'homeProgressStyle': homeProgressStyle.name,
     'seriesVolumesPerPage': seriesVolumesPerPage,
     'seriesVolumeLayout': seriesVolumeLayout.name,
     'seriesDescriptionPosition': seriesDescriptionPosition.name,
@@ -368,6 +456,19 @@ class AppPreferencesStore extends ChangeNotifier {
   AppPreferences get value => _value;
 
   void setTheme(ThemeMode value) => _save(_value.copyWith(theme: value));
+  void setSkin(CNSkin value) => _save(_value.copyWith(skin: value));
+  void setVolumeReadingStyle(VolumeReadingStyle value) =>
+      _save(_value.copyWith(volumeReadingStyle: value));
+  void setShelfIcon(String id, ShelfGlyph value) {
+    final icons = {..._value.shelfIcons};
+    if (value == ShelfGlyph.list) {
+      icons.remove(id);
+    } else {
+      icons[id] = value;
+    }
+    _save(_value.copyWith(shelfIcons: Map.unmodifiable(icons)));
+  }
+
   void setStartupPage(AppStartupPage value) =>
       _save(_value.copyWith(startupPage: value));
   void setCommunityTagVisibility(CommunityTagVisibility value) =>
@@ -378,6 +479,13 @@ class AppPreferencesStore extends ChangeNotifier {
       _save(_value.copyWith(seriesReadingStatusSource: value));
   void setShowPublicationStatusOnCovers(bool value) =>
       _save(_value.copyWith(showPublicationStatusOnCovers: value));
+  void setShowHomeComicTitles(bool value) =>
+      _save(_value.copyWith(showHomeComicTitles: value));
+  void setHomeProgressStyle(HomeProgressStyle value) =>
+      _save(_value.copyWith(homeProgressStyle: value));
+  void setHomeCoverWidth(double value) => _save(
+    _value.copyWith(homeCoverWidth: AppPreferences._readCoverWidth(value)),
+  );
   void setLibraryCoverWidth(double value) => _save(
     _value.copyWith(libraryCoverWidth: AppPreferences._readCoverWidth(value)),
   );
@@ -425,6 +533,9 @@ class AppPreferencesStore extends ChangeNotifier {
 
   void _save(AppPreferences next) {
     if (next.theme == _value.theme &&
+        next.skin == _value.skin &&
+        next.volumeReadingStyle == _value.volumeReadingStyle &&
+        mapEquals(next.shelfIcons, _value.shelfIcons) &&
         next.startupPage == _value.startupPage &&
         next.communityTagVisibility == _value.communityTagVisibility &&
         next.seriesRatingSource == _value.seriesRatingSource &&
@@ -432,6 +543,9 @@ class AppPreferencesStore extends ChangeNotifier {
         next.showPublicationStatusOnCovers ==
             _value.showPublicationStatusOnCovers &&
         next.libraryCoverWidth == _value.libraryCoverWidth &&
+        next.homeCoverWidth == _value.homeCoverWidth &&
+        next.showHomeComicTitles == _value.showHomeComicTitles &&
+        next.homeProgressStyle == _value.homeProgressStyle &&
         next.seriesVolumesPerPage == _value.seriesVolumesPerPage &&
         next.seriesVolumeLayout == _value.seriesVolumeLayout &&
         next.seriesDescriptionPosition == _value.seriesDescriptionPosition &&

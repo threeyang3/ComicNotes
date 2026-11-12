@@ -227,14 +227,19 @@ class SqliteLibraryCatalog
     parameters: [id.value],
   );
 
-  List<LibraryEntry> searchSummaries(String query, int limit, int offset) {
+  List<LibraryEntry> searchSummaries(
+    String query,
+    int limit,
+    int offset, {
+    SeriesId? seriesId,
+  }) {
     final term = query.trim();
     return _readEntries(
       loadPages: false,
-      filters: term.isEmpty
-          ? const []
-          : const [
-              '''(
+      filters: [
+        if (seriesId != null) 's.id = ?',
+        if (term.isNotEmpty)
+          '''(
         instr(lower(s.title), lower(?)) > 0 OR
         instr(lower(COALESCE(s.original_title,'')), lower(?)) > 0 OR
         instr(lower(COALESCE(s.author,'')), lower(?)) > 0 OR
@@ -242,8 +247,11 @@ class SqliteLibraryCatalog
         instr(lower(COALESCE(d.title,'')), lower(?)) > 0 OR
         instr(lower(COALESCE(de.label,'')), lower(?)) > 0
       )''',
-            ],
-      parameters: term.isEmpty ? const [] : List.filled(6, term),
+      ],
+      parameters: [
+        if (seriesId != null) seriesId.value,
+        if (term.isNotEmpty) ...List.filled(6, term),
+      ],
       limit: limit,
       offset: offset,
     );

@@ -12,11 +12,13 @@ class LibraryAuthorFilterButton extends StatelessWidget {
     required this.filter,
     required this.series,
     required this.onChanged,
+    this.compact = false,
   });
 
   final LibraryAuthorFilter filter;
   final Iterable<Series> series;
   final ValueChanged<LibraryAuthorFilter>? onChanged;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -32,41 +34,61 @@ class LibraryAuthorFilterButton extends StatelessWidget {
                         ?.trim() ??
                     filter.keys.single
         : '作者：${filter.keys.length} 项';
+    final palette = CNPalette.of(context);
+    final color = filter.isAll ? palette.textSecondary : palette.accent;
+    Future<void> choose() async {
+      final result = await showDialog<LibraryAuthorFilter>(
+        context: context,
+        builder: (_) => _AuthorFilterDialog(
+          initial: filter,
+          options: libraryAuthorOptions(series),
+        ),
+      );
+      if (context.mounted && result != null) onChanged?.call(result);
+    }
+
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Tooltip(
-          message: '筛选作者',
-          child: TextButton.icon(
-            style: TextButton.styleFrom(
-              foregroundColor: filter.isAll
-                  ? CNPalette.of(context).textSecondary
-                  : CNPalette.of(context).accent,
+        if (compact)
+          Semantics(
+            value: label,
+            child: IconButton(
+              tooltip: '筛选作者',
+              style:
+                  CNCompactWindowToolbar.buttonStyle(
+                    context,
+                    foregroundColor: color,
+                  ).copyWith(
+                    backgroundColor: filter.isAll
+                        ? null
+                        : WidgetStatePropertyAll(palette.selected),
+                  ),
+              onPressed: onChanged == null ? null : choose,
+              icon: const Icon(CupertinoIcons.person, size: 16),
             ),
-            onPressed: onChanged == null
-                ? null
-                : () async {
-                    final result = await showDialog<LibraryAuthorFilter>(
-                      context: context,
-                      builder: (_) => _AuthorFilterDialog(
-                        initial: filter,
-                        options: libraryAuthorOptions(series),
-                      ),
-                    );
-                    if (context.mounted && result != null) {
-                      onChanged?.call(result);
-                    }
-                  },
-            icon: const Icon(CupertinoIcons.person, size: 16),
-            label: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 180),
-              child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+          )
+        else
+          Tooltip(
+            message: '筛选作者',
+            child: TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: color),
+              onPressed: onChanged == null ? null : choose,
+              icon: const Icon(CupertinoIcons.person, size: 16),
+              label: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 180),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ),
           ),
-        ),
         if (!filter.isAll)
           IconButton(
             tooltip: '清除作者筛选',
+            style: compact ? CNCompactWindowToolbar.buttonStyle(context) : null,
             visualDensity: VisualDensity.compact,
             onPressed: onChanged == null
                 ? null

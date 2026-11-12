@@ -1,9 +1,7 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
-import '../editorial/editorial_quick_access.dart';
-
-/// One permanent row for native window controls, sidebar, import and metadata.
+/// One permanent row for window controls, sidebar, import and search.
 /// Native traffic lights are real AppKit buttons, never painted duplicates.
 class LibraryWindowToolbar extends StatelessWidget
     implements PreferredSizeWidget {
@@ -12,12 +10,15 @@ class LibraryWindowToolbar extends StatelessWidget
     required this.collapsed,
     required this.onToggleSidebar,
     required this.onImport,
+    required this.onImportFolder,
     required this.onAdd,
     required this.onSources,
+    this.search,
   });
   final bool collapsed;
-  final VoidCallback onToggleSidebar, onImport, onAdd;
+  final VoidCallback onToggleSidebar, onImport, onImportFolder, onAdd;
   final VoidCallback? onSources;
+  final Widget? search;
 
   @override
   Size get preferredSize =>
@@ -56,6 +57,8 @@ class LibraryWindowToolbar extends StatelessWidget
                 switch (value) {
                   case 'local':
                     onImport();
+                  case 'folder':
+                    onImportFolder();
                   case 'record':
                     onAdd();
                   case 'cloud':
@@ -63,15 +66,26 @@ class LibraryWindowToolbar extends StatelessWidget
                 }
               },
               itemBuilder: (_) => [
-                const PopupMenuItem(value: 'local', child: Text('导入本地漫画…')),
+                const PopupMenuItem(value: 'local', child: Text('导入本地文件…')),
+                const PopupMenuItem(value: 'folder', child: Text('导入本地文件夹…')),
                 if (onSources != null)
-                  const PopupMenuItem(value: 'cloud', child: Text('浏览网盘来源…')),
+                  const PopupMenuItem(value: 'cloud', child: Text('从网盘添加…')),
                 const PopupMenuDivider(),
-                const PopupMenuItem(value: 'record', child: Text('手动添加卷册…')),
+                const PopupMenuItem(value: 'record', child: Text('手动创建条目…')),
               ],
             ),
-            const Spacer(),
-            const EditorialToolbarButton(),
+            if (search != null) ...[
+              const SizedBox(width: 12),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 320),
+                    child: SizedBox(height: 32, child: search),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),

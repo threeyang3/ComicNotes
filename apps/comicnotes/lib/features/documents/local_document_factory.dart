@@ -380,14 +380,15 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
   }
 }
 
-class PdfComicDocument extends ComicDocument {
+class PdfComicDocument extends ComicDocument implements ComicInfoDocument {
   PdfComicDocument._(
     this._source,
     this._handle,
     this.id,
     this.fingerprint,
-    this.pages,
-  );
+    this.pages, [
+    this.embeddedComicInfo,
+  ]);
   static const _channel = MethodChannel('comicnotes/pdf');
   final RandomAccessDataSource _source;
   String? _remoteKey;
@@ -398,6 +399,8 @@ class PdfComicDocument extends ComicDocument {
   final String fingerprint;
   @override
   final List<ComicPage> pages;
+  @override
+  final ComicInfo? embeddedComicInfo;
   final Map<int, Uint8List> _cache = {};
   final Map<int, Future<Uint8List>> _pending = {};
   int _cachedBytes = 0;
@@ -536,12 +539,23 @@ class PdfComicDocument extends ComicDocument {
       handle = metadata!['handle'] as String;
       final count = metadata['pageCount'] as int;
       final pages = _pages(id, count, pageMap);
+      final chapters = [
+        if (metadata['chapters'] case final List<dynamic> values)
+          for (final value in values)
+            if (value case {
+              'title': final String title,
+              'page': final int page,
+            })
+              if (title.trim().isNotEmpty && page >= 0 && page < count)
+                ComicChapter(title: title, pageIndex: page),
+      ];
       return PdfComicDocument._(
         source,
         handle,
         id,
         fingerprint,
         List.unmodifiable(pages),
+        chapters.isEmpty ? null : ComicInfo(chapters: chapters),
       );
     } catch (error) {
       if (handle != null) {

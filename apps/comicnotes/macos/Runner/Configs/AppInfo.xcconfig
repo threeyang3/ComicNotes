@@ -14,6 +14,7 @@ MANJIAN_URL_SCHEME = manjian
 MANJIAN_DISPLAY_NAME = 漫笺
 MANJIAN_QUARK_LOCAL_INSTALL = NO
 MANJIAN_CLOUD_AUTH_LOCAL_INSTALL = NO
+MANJIAN_CLOUD_AUTH_BETA = NO
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 com.example. All rights reserved.

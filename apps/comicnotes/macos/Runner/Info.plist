@@ -31,6 +31,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>ManjianCloudAuthBeta</key>
+	<string>$(MANJIAN_CLOUD_AUTH_BETA)</string>
 	<key>ManjianCloudAuthLocalInstall</key>
 	<string>$(MANJIAN_CLOUD_AUTH_LOCAL_INSTALL)</string>
 	<key>CFBundleShortVersionString</key>

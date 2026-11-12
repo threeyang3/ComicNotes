@@ -50,6 +50,54 @@ final class CBZCopyWriter {
               source.pathExtension.lowercased() == "cbz", pageCount > 0, pageCount <= 1_000_000 else {
             throw EditorialFileError.rejected("请选择 CBZ 原件和不同的新副本位置。")
         }
+        return try rewrite(source: source, destination: destination,
+                           limit: metadataLimit, cancelled: cancelled) { input, archive in
+            let entries = archive.entries.filter(\.comicInfo)
+            guard entries.count <= 1 else {
+                throw EditorialFileError.rejected("有多个 ComicInfo.xml，不能确定应修改哪份；请导出侧车。")
+            }
+            let existing = try entries.first.map { try readMetadata(input, $0) }
+            let xml = try updateXML(existing, fields: fields, chapters: chapters, pageCount: pageCount)
+            let name = Data("ComicInfo.xml".utf8)
+            return [(entries.first?.name ?? name, name, xml)]
+        }
+    }
+
+    static func writeEPUB(source: URL, destination: URL, updates: [String: Data],
+                          cancelled: () -> Bool = { false }) throws -> Report {
+        let maxXML = 8 * 1024 * 1024
+        guard source.pathExtension.lowercased() == "epub",
+              !updates.isEmpty, updates.count <= 4099,
+              updates.values.reduce(0, { $0 + $1.count }) <= 16 * 1024 * 1024,
+              updates.keys.allSatisfy({ path in
+                  path.utf8.count <= Int(UInt16.max) && !path.contains("\\") &&
+                  !path.contains("\0") &&
+                  path.split(separator: "/", omittingEmptySubsequences: false)
+                      .allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) &&
+                  ["opf", "xhtml", "html", "svg", "ncx"].contains((path as NSString).pathExtension.lowercased())
+              }) else {
+            throw EditorialFileError.rejected("EPUB 目录资源的路径、数量或大小无效。")
+        }
+        return try rewrite(source: source, destination: destination, limit: maxXML,
+                           replaceLocalRecords: true, cancelled: cancelled) { input, archive in
+            let mime = Data("mimetype".utf8)
+            guard let first = archive.entries.first(where: { $0.localOffset == 0 }),
+                  first.name == mime, first.method == 0, first.flags & 8 == 0,
+                  u16(try read(input, at: 0, count: 30), 28) == 0,
+                  try readMetadata(input, first) == Data("application/epub+zip".utf8),
+                  !archive.entries.contains(where: { $0.name == Data("META-INF/signatures.xml".utf8) }) else {
+                throw EditorialFileError.rejected("EPUB mimetype 不符合打包要求，或文件含签名，未导出。")
+            }
+            return updates.keys.sorted().map { (Data($0.utf8), Data($0.utf8), updates[$0]!) }
+        }
+    }
+
+    private static func rewrite(source: URL, destination: URL, limit: Int,
+                                replaceLocalRecords: Bool = false, cancelled: () -> Bool,
+                                updates: (FileHandle, Archive) throws -> [(Data, Data, Data)]) throws -> Report {
+        guard source.standardizedFileURL != destination.standardizedFileURL else {
+            throw EditorialFileError.rejected("不会覆盖原文件。")
+        }
         let fm = FileManager.default
         let before = try stamp(source)
         // Compare nanosecond timestamps and the opened inode, rather than a
@@ -63,25 +111,23 @@ final class CBZCopyWriter {
             throw EditorialFileError.rejected("打开期间原文件已变化，请重新打开后再导出。")
         }
         let archive = try readArchive(input)
-        let metadataEntries = archive.entries.filter(\.comicInfo)
-        guard metadataEntries.count <= 1 else {
-            throw EditorialFileError.rejected("有多个 ComicInfo.xml，不能确定应修改哪份；请导出侧车。")
-        }
-        var spans: [(UInt64, UInt64)] = []
+        var spans: [(start: UInt64, end: UInt64, name: Data)] = []
         for entry in archive.entries {
             if cancelled() { throw EditorialFileError.cancelled }
             let span = try validateLocal(input, entry, limit: archive.centralOffset)
-            spans.append(span)
+            spans.append((span.0, span.1, entry.name))
         }
         spans.sort { $0.0 < $1.0 }
         for i in 1..<max(1, spans.count) where spans[i].0 < spans[i - 1].1 {
             throw EditorialFileError.rejected("ZIP 文件记录互相重叠；请保留原件并导出侧车。")
         }
-        let existing = try metadataEntries.first.map { try readMetadata(input, $0) }
-        let xml = try updateXML(existing, fields: fields, chapters: chapters, pageCount: pageCount)
-        guard xml.count <= metadataLimit else { throw EditorialFileError.rejected("ComicInfo 超过 1 MiB。") }
+        let changes = try updates(input, archive)
+        guard changes.allSatisfy({ $0.2.count <= limit }) else {
+            throw EditorialFileError.rejected("目录资料超过可写入的大小。")
+        }
+        let addedBytes = changes.reduce(0) { $0 + $1.2.count + $1.1.count * 2 + 76 }
         if let free = try? fm.attributesOfFileSystem(forPath: destination.deletingLastPathComponent().path)[.systemFreeSize] as? NSNumber,
-           free.uint64Value < archive.size + UInt64(metadataLimit * 3) {
+           free.uint64Value < archive.size + UInt64(addedBytes + chunkSize) {
             throw EditorialFileError.rejected("临时空间不足；另存副本需要接近原文件大小的空间。")
         }
         let descriptor = destination.path.withCString { open($0, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600)) }
@@ -93,32 +139,60 @@ final class CBZCopyWriter {
             if !committed { try? fm.removeItem(at: destination) }
         }
         var offset: UInt64 = 0
-        while offset < archive.centralOffset {
-            if cancelled() { throw EditorialFileError.cancelled }
-            try autoreleasepool {
-                let bytes = try read(input, at: offset, count: Int(min(UInt64(chunkSize), archive.centralOffset - offset)))
-                try output.write(contentsOf: bytes)
-                offset += UInt64(bytes.count)
-            }
-        }
-        guard offset < UInt64(UInt32.max) else { throw EditorialFileError.rejected("ZIP64 写入尚未开放，请导出侧车。") }
-        let replacement = makeMetadata(xml, offset: UInt32(offset))
-        try output.write(contentsOf: replacement.local)
-        try output.write(contentsOf: xml)
-        offset += UInt64(replacement.local.count + xml.count)
-        let directoryStart = offset
-        var directory = Data()
-        var replaced = false
-        for entry in archive.entries {
-            if entry.comicInfo {
-                directory.append(replacement.central)
-                replaced = true
+        var relocated: [Data: UInt32] = [:]
+        var preserved: [(start: UInt64, end: UInt64, output: UInt64)] = []
+        func copyRange(_ start: UInt64, _ end: UInt64) throws {
+            if let last = preserved.last, last.end == start {
+                preserved[preserved.count - 1].end = end
             } else {
-                directory.append(entry.central)
+                preserved.append((start, end, offset))
+            }
+            var cursor = start
+            while cursor < end {
+                if cancelled() { throw EditorialFileError.cancelled }
+                try autoreleasepool {
+                    let bytes = try read(input, at: cursor, count: Int(min(UInt64(chunkSize), end - cursor)))
+                    try output.write(contentsOf: bytes)
+                    cursor += UInt64(bytes.count)
+                    offset += UInt64(bytes.count)
+                }
             }
         }
-        if !replaced { directory.append(replacement.central) }
-        let count = archive.entries.count + (replaced ? 0 : 1)
+        if replaceLocalRecords {
+            // EPUB readers may stream the ZIP. Keep exactly one local record
+            // per resource and put the untouched mimetype first.
+            let replacedNames = Set(changes.map { $0.0 })
+            for span in spans where !replacedNames.contains(span.name) {
+                relocated[span.name] = UInt32(offset)
+                try copyRange(span.start, span.end)
+            }
+        } else {
+            try copyRange(0, archive.centralOffset)
+        }
+        var replacements: [Data: Data] = [:]
+        for (oldName, name, data) in changes {
+            if cancelled() { throw EditorialFileError.cancelled }
+            guard offset < UInt64(UInt32.max), replacements[oldName] == nil else {
+                throw EditorialFileError.rejected("重复目录资源或输出需要 ZIP64。")
+            }
+            let record = makeMetadata(data, name: name, offset: UInt32(offset))
+            try output.write(contentsOf: record.local)
+            try output.write(contentsOf: data)
+            offset += UInt64(record.local.count + data.count)
+            replacements[oldName] = record.central
+        }
+        let directoryStart = offset
+        var records = archive.entries.map { entry -> Data in
+            if let record = replacements.removeValue(forKey: entry.name) { return record }
+            var central = entry.central
+            if let location = relocated[entry.name] { put32(&central, 42, location) }
+            return central
+        }
+        for (oldName, _, _) in changes {
+            if let record = replacements.removeValue(forKey: oldName) { records.append(record) }
+        }
+        let directory = records.reduce(into: Data()) { $0.append($1) }
+        let count = records.count
         guard count < Int(UInt16.max), directoryStart + UInt64(directory.count) + UInt64(archive.end.count) < UInt64(UInt32.max) else {
             throw EditorialFileError.rejected("输出需要 ZIP64；请导出侧车。")
         }
@@ -129,25 +203,30 @@ final class CBZCopyWriter {
         try output.write(contentsOf: end)
         try output.synchronize()
         try output.close()
-        // Independently reread the preserved prefix. A successful write syscall
-        // alone is not sufficient proof that all original resource bytes survived.
+        // Reread the preserved ranges at their corresponding offsets.
         let verify = try FileHandle(forReadingFrom: destination)
         defer { try? verify.close() }
-        offset = 0
-        while offset < archive.centralOffset {
-            if cancelled() { throw EditorialFileError.cancelled }
-            try autoreleasepool {
-                let n = Int(min(UInt64(chunkSize), archive.centralOffset - offset))
-                guard try read(input, at: offset, count: n) == read(verify, at: offset, count: n) else {
-                    throw EditorialFileError.rejected("原始资源字节验证失败；新副本已放弃。")
+        for range in preserved {
+            var cursor = range.start
+            while cursor < range.end {
+                if cancelled() { throw EditorialFileError.cancelled }
+                try autoreleasepool {
+                    let n = Int(min(UInt64(chunkSize), range.end - cursor))
+                    guard try read(input, at: cursor, count: n) ==
+                              read(verify, at: range.output + cursor - range.start, count: n) else {
+                        throw EditorialFileError.rejected("原始资源字节验证失败；新副本已放弃。")
+                    }
+                    cursor += UInt64(n)
                 }
-                offset += UInt64(n)
             }
         }
         let checked = try readArchive(verify)
-        guard checked.entries.count == count,
-              checked.entries.filter(\.comicInfo).count == 1,
-              try readMetadata(verify, checked.entries.first(where: \.comicInfo)!) == xml,
+        let checkedByName = Dictionary(uniqueKeysWithValues: checked.entries.map { ($0.name, $0) })
+        guard checked.entries.map(\.central) == records,
+              try changes.allSatisfy({ _, name, data in
+                  guard let entry = checkedByName[name] else { return false }
+                  return try readMetadata(verify, entry, limit: limit) == data
+              }),
               try stamp(descriptor: sourceDescriptor) == before,
               try stamp(source) == before else {
             throw EditorialFileError.rejected("写入期间原文件变化，或副本验证失败；未采用新副本。")
@@ -155,7 +234,7 @@ final class CBZCopyWriter {
         if cancelled() { throw EditorialFileError.cancelled }
         committed = true
         return Report(sourceBytes: archive.size, outputBytes: checked.size,
-                      entries: count, preservedPrefixBytes: archive.centralOffset)
+                      entries: count, preservedPrefixBytes: preserved.first.flatMap { $0.start == 0 ? $0.end : nil } ?? 0)
     }
 
     /// Publish a validated staged file without exposing a partial destination.
@@ -215,6 +294,44 @@ final class CBZCopyWriter {
         }
         if cancelled() { throw EditorialFileError.cancelled }
         try fm.linkItem(at: temporary, to: destination)
+    }
+
+    /// Prepare both outputs privately on the target filesystem. The sidecar
+    /// becomes visible first so a newly visible CBZ already has its companion.
+    static func publishPair(source: URL, destination: URL, sidecar: Data,
+                            cancelled: () -> Bool = { false }) throws {
+        let fm = FileManager.default
+        let companion = URL(fileURLWithPath: destination.path + ".mangatag.json")
+        guard !fm.fileExists(atPath: destination.path), !fm.fileExists(atPath: companion.path) else {
+            throw EditorialFileError.rejected("目标已有同名漫画或侧车，请选择其他文件夹。")
+        }
+        let work = destination.deletingLastPathComponent()
+            .appendingPathComponent(".manjian-pair-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: work, withIntermediateDirectories: false,
+                               attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: work) }
+        let comic = work.appendingPathComponent("book.cbz")
+        let json = work.appendingPathComponent("companion.json")
+        try publish(source: source, destination: comic, cancelled: cancelled)
+        try sidecar.write(to: json, options: [.withoutOverwriting])
+        let handle = try FileHandle(forWritingTo: json)
+        defer { try? handle.close() }
+        try handle.synchronize()
+        guard try Data(contentsOf: json) == sidecar else {
+            throw EditorialFileError.rejected("侧车回读校验失败。")
+        }
+        if cancelled() { throw EditorialFileError.cancelled }
+        try fm.linkItem(at: json, to: companion)
+        do {
+            try fm.linkItem(at: comic, to: destination)
+        } catch {
+            // Remove only the companion published by this attempt.
+            if let a = try? stamp(json), let b = try? stamp(companion),
+               a.device == b.device, a.inode == b.inode {
+                try fm.removeItem(at: companion)
+            }
+            throw error
+        }
     }
 
     private struct FileStamp: Equatable {
@@ -353,8 +470,8 @@ final class CBZCopyWriter {
             offset += 4 + size
         }
     }
-    private static func readMetadata(_ input: FileHandle, _ entry: Entry) throws -> Data {
-        guard entry.uncompressed <= metadataLimit, entry.compressed <= metadataLimit else {
+    private static func readMetadata(_ input: FileHandle, _ entry: Entry, limit: Int = metadataLimit) throws -> Data {
+        guard entry.uncompressed <= limit, entry.compressed <= limit else {
             throw EditorialFileError.rejected("ComicInfo 过大；请导出侧车。")
         }
         let header = try read(input, at: UInt64(entry.localOffset), count: 30)
@@ -461,8 +578,8 @@ final class CBZCopyWriter {
                 (0x10000...0x10FFFF).contains(value)
         }
     }
-    private static func makeMetadata(_ xml: Data, offset: UInt32) -> (local: Data, central: Data) {
-        let name = Data("ComicInfo.xml".utf8), crc = checksum(xml), size = UInt32(xml.count)
+    private static func makeMetadata(_ xml: Data, name: Data, offset: UInt32) -> (local: Data, central: Data) {
+        let crc = checksum(xml), size = UInt32(xml.count)
         var local = Data(repeating: 0, count: 30)
         put32(&local, 0, 0x04034b50); put16(&local, 4, 20); put16(&local, 6, 0x800)
         put16(&local, 12, 0x21); put32(&local, 14, crc); put32(&local, 18, size); put32(&local, 22, size)

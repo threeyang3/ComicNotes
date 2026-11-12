@@ -133,6 +133,54 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('equal-height masonry wraps different widths without clipping', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(640, 420));
+    final items = [for (var i = 0; i < 48; i++) _item('note-$i')];
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: NoteGalleryLayoutView(
+            items: items,
+            layout: NoteGalleryLayout.masonryHeight,
+            cardWidth: 220,
+            controller: controller,
+            aspectRatioFor: (item) => switch (item.note.id.value) {
+              'note-0' => .7,
+              'note-1' => 1.8,
+              'note-2' => 20,
+              _ => 1,
+            },
+            footerExtentFor: (item, _) =>
+                item.note.id.value == 'note-1' ? 140 : 100,
+            itemBuilder: _tile,
+          ),
+        ),
+      ),
+    );
+    final first = tester.getRect(find.byKey(const ValueKey('tile-note-0')));
+    final second = tester.getRect(find.byKey(const ValueKey('tile-note-1')));
+    final panorama = tester.getRect(find.byKey(const ValueKey('tile-note-2')));
+    expect(first.top, second.top);
+    expect(first.height, second.height);
+    expect(first.height, panorama.height);
+    expect(first.width, lessThan(second.width));
+    expect(first.right + 12, closeTo(second.left, .01));
+    expect(panorama.top, first.bottom + 12);
+    expect(panorama.right, lessThanOrEqualTo(624));
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('tile-note-47')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('grid size changes columns and all views fit a narrow viewport', (
     tester,
   ) async {

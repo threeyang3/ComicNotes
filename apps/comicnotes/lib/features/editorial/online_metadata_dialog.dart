@@ -6,6 +6,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../library/import_title.dart';
 import 'editorial_session.dart';
 import 'online_metadata_client.dart';
 import 'online_metadata_match.dart';
@@ -43,6 +44,8 @@ class _OnlineMetadataReviewDialogState
   int? _activeIndex;
   Set<EditorialField> _selected = {};
   bool _busy = false;
+  bool _loadingPublisher = false;
+  bool get _working => _busy || _loadingPublisher;
   bool _showReview = false;
   bool _hasError = false;
   String? _message;
@@ -64,23 +67,25 @@ class _OnlineMetadataReviewDialogState
             ? EditorialField.japaneseIsbn
             : EditorialField.isbn];
     if (normalizeOnlineIsbn(isbn) != null) return isbn!;
-    return (fields[EditorialField.originalTitle] ??
-            fields[EditorialField.seriesTitle] ??
-            fields[EditorialField.title] ??
-            session.initialEntry.series.title)
-        .trim();
+    return _lookupTitle(fields);
   }
+
+  String _lookupTitle(Map<EditorialField, String?> fields) =>
+      ((_source == OnlineMetadataSource.taiwanIsbn
+                  ? null
+                  : fields[EditorialField.originalTitle]) ??
+              fields[EditorialField.seriesTitle] ??
+              fields[EditorialField.title] ??
+              session.initialEntry.series.title)
+          .trim();
 
   OnlineMetadataHints _hints() {
     final fields = session.displayedFields;
     final input = _query.text.trim();
     return OnlineMetadataHints(
-      title: normalizeOnlineIsbn(input) != null
-          ? (fields[EditorialField.originalTitle] ??
-                fields[EditorialField.seriesTitle] ??
-                session.initialEntry.series.title)
-          : input,
+      title: normalizeOnlineIsbn(input) != null ? _lookupTitle(fields) : input,
       volume: fields[EditorialField.number] ?? '',
+      searchedIsbn: normalizeOnlineIsbn(input) ?? '',
       isbn:
           fields[_scope == OnlineEditionScope.japanese
               ? EditorialField.japaneseIsbn
@@ -117,7 +122,7 @@ class _OnlineMetadataReviewDialogState
   }
 
   Future<void> _search() async {
-    if (_busy || _query.text.trim().isEmpty) return;
+    if (_working || _query.text.trim().isEmpty) return;
     final hints = _hints();
     final source = _source;
     final scope = _scope;
@@ -134,7 +139,11 @@ class _OnlineMetadataReviewDialogState
       final ranked = rankOnlineMetadata(found, hints, scope: scope);
       setState(() {
         _matches = ranked;
-        _message = ranked.isEmpty ? '没有检索到候选。可尝试日文标题、ISBN 或其他来源。' : null;
+        _message = ranked.isEmpty
+            ? (source == OnlineMetadataSource.taiwanIsbn
+                  ? '没有检索到候选。可尝试繁体书名或 ISBN。'
+                  : '没有检索到候选。可尝试日文标题、ISBN 或其他来源。')
+            : null;
         _busy = false;
       });
     } catch (error) {
@@ -147,35 +156,78 @@ class _OnlineMetadataReviewDialogState
     }
   }
 
-  void _selectCandidate(int index) {
+  Set<EditorialField> _initialFields(OnlineMetadataMatch match) {
+    if (match.blocked) return {};
+    final fields = session.displayedFields;
+    final draft = session.history.current.metadata;
+    bool canFill(EditorialField field) {
+      if (draft.containsKey(field)) return false;
+      final existing = fields[field]?.trim() ?? '';
+      if (existing.isEmpty) return true;
+      if (field != EditorialField.title) return false;
+      final number = int.tryParse(fields[EditorialField.number] ?? '');
+      if (number == null) return false;
+      final generated = ImportTitle.volumeLabel(number);
+      final edition = fields[EditorialField.edition];
+      // Generated import labels are placeholders. Existing custom names
+      // and edits made in the draft still require explicit selection.
+      return existing == generated ||
+          existing == '$edition · $generated' ||
+          existing == session.initialEntry.series.title;
+    }
+
+    return match.proposals(_scope).keys.where(canFill).toSet();
+  }
+
+  Future<void> _selectCandidate(int index) async {
+    if (_working) return;
     if (_activeIndex == index) {
       setState(() => _showReview = true);
       return;
     }
     final match = _matches[index];
-    final fields = session.displayedFields;
-    final selected = <EditorialField>{};
-    if (!match.blocked) {
-      for (final entry in match.candidate.proposals(_scope).entries) {
-        if (!session.history.current.metadata.containsKey(entry.key) &&
-            (fields[entry.key]?.trim().isEmpty ?? true)) {
-          selected.add(entry.key);
-        }
-      }
-    }
+    final searcher = _searcher;
+    final lookup = searcher is OnlinePublisherLookup
+        ? searcher as OnlinePublisherLookup
+        : null;
+    final supplement =
+        !match.blocked &&
+        match.publisherVolume == null &&
+        (lookup?.supportsPublisher(match.candidate) ?? false);
     if (_reviewScroll.hasClients) _reviewScroll.jumpTo(0);
     setState(() {
       _activeIndex = index;
-      _selected = selected;
+      _selected = _initialFields(match);
       _showReview = true;
       _message = null;
       _hasError = false;
+      _loadingPublisher = supplement;
+    });
+    if (!supplement) return;
+    final serial = _requestSerial;
+    PublisherVolumeMetadata? book;
+    try {
+      book = await lookup!.supplementPublisher(match.candidate);
+    } on Exception {
+      // The catalogue result is still useful if the publisher is unreachable.
+    } on StateError {
+      // The source may be rate-limited or the dialog may have closed.
+    }
+    if (!mounted || serial != _requestSerial || index != _activeIndex) return;
+    final updated = match.withPublisherVolume(book);
+    setState(() {
+      _matches = [..._matches]..[index] = updated;
+      _selected = _initialFields(updated);
+      _loadingPublisher = false;
+      if (updated.publisherVolume == null) {
+        _message = '未取得可核对的出版社资料，仍可采用书目已有字段。';
+      }
     });
   }
 
   void _apply() {
     final index = _activeIndex;
-    if (_busy || index == null || _selected.isEmpty) return;
+    if (_working || index == null || _selected.isEmpty) return;
     try {
       if (!session.documentIsCurrent ||
           session.document.fingerprint != _openedFingerprint ||
@@ -234,7 +286,9 @@ class _OnlineMetadataReviewDialogState
               '${candidate.isVolume ? '逐卷书目' : '系列资料'}'
               '${candidate.volume.isEmpty ? '' : ' · 第 ${candidate.volume} 卷'}'
               '${candidate.isbn.isEmpty ? '' : '\nISBN ${candidate.isbn}'}'
-              '\n匹配参考 ${(item.score * 100).round()}${item.blocked ? ' · 身份冲突' : ''}',
+              '\n匹配参考 ${(item.score * 100).round()}'
+              '${item.exactIsbn ? ' · ISBN 一致' : ''}'
+              '${item.blocked ? ' · 身份冲突' : ''}',
               maxLines: 4,
               overflow: TextOverflow.ellipsis,
               style: item.blocked
@@ -255,7 +309,8 @@ class _OnlineMetadataReviewDialogState
     final match = _matches[index];
     final candidate = match.candidate;
     final fields = session.displayedFields;
-    final proposals = candidate.proposals(_scope);
+    final book = match.publisherVolume;
+    final proposals = match.proposals(_scope);
     final small = Theme.of(context).textTheme.bodySmall;
     final errorColor = Theme.of(context).colorScheme.error;
     return Scrollbar(
@@ -271,6 +326,11 @@ class _OnlineMetadataReviewDialogState
             '${candidate.source.label} · ${candidate.isVolume ? '单行本书目' : '作品级资料'}',
             style: small,
           ),
+          if (match.taiwanVolume && _scope == OnlineEditionScope.japanese)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('只保存日版出版参考，台版卷名和版本资料保持原样。', style: small),
+            ),
           if (candidate.catalogEdition.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 6),
@@ -279,8 +339,19 @@ class _OnlineMetadataReviewDialogState
                 style: small,
               ),
             ),
+          if (_loadingPublisher)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text('正在按 ISBN 核对出版社资料…'),
+            ),
+          if (book != null) ...[
+            const SizedBox(height: 8),
+            Text('出版社补全 · 小学館', style: small),
+            _sourceLink(book.url, small),
+          ],
           if (candidate.publicationDate.isNotEmpty &&
-              !isCompleteOnlineDate(candidate.publicationDate))
+              !isCompleteOnlineDate(candidate.publicationDate) &&
+              !isCompleteOnlineDate(book?.paperReleaseDate ?? ''))
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
@@ -288,25 +359,7 @@ class _OnlineMetadataReviewDialogState
                 style: small,
               ),
             ),
-          if (candidate.url.isNotEmpty)
-            Row(
-              children: [
-                Expanded(
-                  child: SelectableText(
-                    candidate.url,
-                    maxLines: 2,
-                    style: small,
-                  ),
-                ),
-                IconButton(
-                  tooltip: '复制来源链接',
-                  style: CNCompactWindowToolbar.buttonStyle(context),
-                  icon: const Icon(CupertinoIcons.doc_on_doc, size: 16),
-                  onPressed: () =>
-                      Clipboard.setData(ClipboardData(text: candidate.url)),
-                ),
-              ],
-            ),
+          if (candidate.url.isNotEmpty) _sourceLink(candidate.url, small),
           if (match.evidence.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -340,7 +393,7 @@ class _OnlineMetadataReviewDialogState
               contentPadding: EdgeInsets.zero,
               dense: true,
               value: _selected.contains(entry.key),
-              onChanged: match.blocked
+              onChanged: match.blocked || _loadingPublisher
                   ? null
                   : (value) => setState(() {
                       if (value == true) {
@@ -364,6 +417,18 @@ class _OnlineMetadataReviewDialogState
       ),
     );
   }
+
+  Widget _sourceLink(String url, TextStyle? style) => Row(
+    children: [
+      Expanded(child: SelectableText(url, maxLines: 2, style: style)),
+      IconButton(
+        tooltip: '复制来源链接',
+        style: CNCompactWindowToolbar.buttonStyle(context),
+        icon: const Icon(CupertinoIcons.doc_on_doc, size: 16),
+        onPressed: () => Clipboard.setData(ClipboardData(text: url)),
+      ),
+    ],
+  );
 
   Widget _controls() => Column(
     children: [
@@ -389,12 +454,16 @@ class _OnlineMetadataReviewDialogState
                     ),
                   ),
               ],
-              onChanged: _busy
+              onChanged: _working
                   ? null
                   : (source) {
                       if (source != null && source != _source) {
                         setState(() {
                           _source = source;
+                          if (source == OnlineMetadataSource.taiwanIsbn) {
+                            _scope = OnlineEditionScope.current;
+                            _query.text = _initialQuery();
+                          }
                           _invalidate();
                         });
                       }
@@ -422,7 +491,7 @@ class _OnlineMetadataReviewDialogState
                     ),
                   ),
               ],
-              onChanged: _busy
+              onChanged: _working || _source == OnlineMetadataSource.taiwanIsbn
                   ? null
                   : (scope) {
                       if (scope != null && scope != _scope) {
@@ -443,11 +512,13 @@ class _OnlineMetadataReviewDialogState
           Expanded(
             child: TextField(
               controller: _query,
-              enabled: !_busy,
+              enabled: !_working,
               maxLength: 160,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: '书名 / ISBN',
-                hintText: '日文原名或 ISBN',
+                hintText: _source == OnlineMetadataSource.taiwanIsbn
+                    ? '繁体书名或 ISBN'
+                    : '日文原名或 ISBN',
                 isDense: true,
                 counterText: '',
               ),
@@ -457,7 +528,7 @@ class _OnlineMetadataReviewDialogState
           ),
           const SizedBox(width: 8),
           FilledButton.icon(
-            onPressed: _busy ? null : _search,
+            onPressed: _working ? null : _search,
             icon: const Icon(CupertinoIcons.search, size: 16),
             label: const Text('检索'),
           ),
@@ -541,7 +612,7 @@ class _OnlineMetadataReviewDialogState
       ),
       FilledButton.icon(
         onPressed:
-            _busy ||
+            _working ||
                 _selected.isEmpty ||
                 _activeIndex == null ||
                 _matches[_activeIndex!].blocked

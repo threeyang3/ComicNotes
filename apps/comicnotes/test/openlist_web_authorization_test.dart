@@ -86,6 +86,52 @@ void main() {
     );
   });
 
+  test(
+    'the signed Mac beta capability enables both quick login providers',
+    () async {
+      const platform = MethodChannel('comicnotes/platform');
+      const web = MethodChannel('comicnotes/web-authorization');
+      final messenger = binding.defaultBinaryMessenger;
+      var signedBeta = false;
+      final providers = <String>[];
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        return call.method == 'cloudAuthBetaAvailable' && signedBeta;
+      });
+      messenger.setMockMethodCallHandler(web, (call) async {
+        if (call.method == 'cancel') return null;
+        expect(call.method, 'start');
+        final provider = OpenListProvider.values.firstWhere(
+          (provider) => provider.provider == call.arguments['provider'],
+        );
+        providers.add(provider.provider);
+        final callback = base64Encode(
+          utf8.encode(jsonEncode({...fields, 'driver_txt': provider.driver})),
+        );
+        return 'https://api.oplist.org/#$callback';
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(platform, null);
+        messenger.setMockMethodCallHandler(web, null);
+      });
+      expect(await OpenListWebAuthorization.forMacInstall(), isNull);
+      signedBeta = true;
+      final auth = await OpenListWebAuthorization.forMacInstall();
+      if (!Platform.isMacOS) {
+        expect(auth, isNull);
+        return;
+      }
+      expect(auth?.available, isTrue);
+      for (final provider in OpenListProvider.values) {
+        final result = await auth!.authorize(
+          provider,
+          CancellationController().token,
+        );
+        expect(result.accessToken, 'sample-access');
+      }
+      expect(providers, ['baidu', '115']);
+    },
+  );
+
   test('daily authorization requires Dart and macOS opt-ins', () async {
     const platform = MethodChannel('comicnotes/platform');
     const web = MethodChannel('comicnotes/web-authorization');

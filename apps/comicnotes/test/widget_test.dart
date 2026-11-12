@@ -513,6 +513,21 @@ void main() {
 
     await tester.tap(find.byTooltip('管理书架'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('更换书架图标…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('shelf-icon-star')));
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final favorites = find.widgetWithText(CNSidebarItem, 'Favorites');
+    expect(tester.widget<CNSidebarItem>(favorites).icon, CupertinoIcons.star);
+    expect(
+      tester
+          .widget<CNSidebarItem>(find.widgetWithText(CNSidebarItem, '笔记'))
+          .icon,
+      CupertinoIcons.doc_text,
+    );
+    await tester.tap(find.byTooltip('管理书架'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('删除书架'));
     await tester.pumpAndSettle();
     expect(catalog.shelves, isEmpty);
@@ -526,9 +541,9 @@ void main() {
     await tester.tap(find.text('全部').first);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('书库选项'));
+    await tester.tap(find.byTooltip('导入漫画'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('手动添加条目…'));
+    await tester.tap(find.text('手动创建条目…'));
     await tester.pump();
     await tester.enterText(find.byType(TextFormField).at(0), 'Blue Period');
     await tester.enterText(find.byType(TextFormField).at(1), 'Volume 1');
@@ -928,7 +943,7 @@ void main() {
 }
 
 Future<void> _chooseLocalFileImport(WidgetTester tester) async {
-  await tester.runAsync(() => tester.tap(find.byTooltip('添加漫画')));
+  await tester.runAsync(() => tester.tap(find.byTooltip('导入漫画')));
   await tester.pumpAndSettle();
   await tester.runAsync(() => tester.tap(find.text('导入本地文件…')));
 }

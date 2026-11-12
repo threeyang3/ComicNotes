@@ -363,6 +363,36 @@ class WriterTests(unittest.TestCase):
                 self.assertEqual(list(self.root.glob('.manjian-*.tmp')), [])
                 self.destination.unlink()
 
+    def test_paired_publish_checks_collisions_and_rolls_back_a_lost_race(self):
+        self.archive()
+        before = digest(self.source)
+        companion = Path(f'{self.destination}.mangatag.json')
+        sidecar = json.dumps({'version': 1, 'format': 'cbz', 'sha256': before})
+        command = [str(self.binary), str(self.source), str(self.destination), str(self.spec)]
+
+        def publish(**params):
+            self.spec.write_text(json.dumps({'pageCount': 2, 'fields': {}, 'sidecar': sidecar, **params}))
+            result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+            self.assertEqual(digest(self.source), before)
+            self.assertEqual(list(self.root.glob('.manjian-pair-*')), [])
+            return result
+
+        companion.write_bytes(b'existing sidecar')
+        self.assertNotEqual(publish().returncode, 0)
+        self.assertFalse(self.destination.exists())
+        self.assertEqual(companion.read_bytes(), b'existing sidecar')
+        companion.unlink()
+
+        self.assertNotEqual(publish(competeAtCheck=3).returncode, 0)
+        self.assertEqual(self.destination.read_bytes(), b'competing file')
+        self.assertFalse(companion.exists())
+        self.destination.unlink()
+
+        result = publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(digest(self.destination), before)
+        self.assertEqual(companion.read_text(), sidecar)
+
     def test_large_streaming_copy(self):
         if not LARGE:
             self.skipTest('use --large for 1 GiB fixture')

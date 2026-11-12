@@ -53,7 +53,8 @@ def is_inside(path: Path, root: Path) -> bool:
     return path.resolve().is_relative_to(root.resolve())
 
 
-def check_payload(app: Path, policy: dict, version: str, build: str) -> dict:
+def check_payload(app: Path, policy: dict, version: str, build: str, *,
+                  cloud_quick_auth: bool = False) -> dict:
     """Reject wrong identities, development entrypoints and private payloads.
 
     This is a targeted leak check, not proof that arbitrary compiled code has no
@@ -99,6 +100,11 @@ def check_payload(app: Path, policy: dict, version: str, build: str) -> dict:
     for key in ('ManjianCloudAuthLocalInstall', 'ManjianQuarkLocalInstall'):
         if info.get(key) not in (None, False, 'NO'):
             raise ReleaseError('Personal-machine cloud authorization must not be enabled.')
+    beta = info.get('ManjianCloudAuthBeta')
+    if (cloud_quick_auth and beta != 'YES') or (
+        not cloud_quick_auth and beta not in (None, False, 'NO')
+    ):
+        raise ReleaseError('The signed bundle does not match the requested cloud authorization mode.')
     stamp = app / 'Contents/Resources/ManjianEntrypoint'
     if not stamp.is_file() or stamp.read_text().strip() != 'lib/main.dart':
         raise ReleaseError('Not the production lib/main.dart entrypoint.')
@@ -171,7 +177,8 @@ def cleanup_workspace(temp: Path, source: Path, repo: Path, registered: bool,
     shutil.rmtree(temp)
 
 
-def build_candidate(repo: Path, version: str, build: str, arch: str) -> Path:
+def build_candidate(repo: Path, version: str, build: str, arch: str, *,
+                    cloud_quick_auth: bool = False) -> Path:
     if sys.platform != 'darwin':
         raise ReleaseError('DMG building and native signature validation require macOS; nothing was built.')
     policy = json.loads((repo / 'tools/release/policy.json').read_text())
@@ -212,6 +219,7 @@ def build_candidate(repo: Path, version: str, build: str, arch: str) -> Path:
             'PROVISIONING_PROFILE_SPECIFIER =\nONLY_ACTIVE_ARCH = NO\n'
             f'ARCHS = {" ".join(sorted(required_arches))}\n'
             'MANJIAN_CLOUD_AUTH_LOCAL_INSTALL = NO\nMANJIAN_QUARK_LOCAL_INSTALL = NO\n'
+            f'MANJIAN_CLOUD_AUTH_BETA = {"YES" if cloud_quick_auth else "NO"}\n'
         )
         env = os.environ.copy()
         for variable in ('DART_DEFINES', 'FLUTTER_TARGET', 'FLUTTER_BUILD_NAME', 'FLUTTER_BUILD_NUMBER'):
@@ -227,12 +235,12 @@ def build_candidate(repo: Path, version: str, build: str, arch: str) -> Path:
              '--dart-define=MANJIAN_QUARK_LOCAL_INSTALL=false',
              '--dart-define=MANJIAN_QUARK_EXPERIMENT=false'], cwd=app_root, env=env)
         original = app_root / 'build/macos/Build/Products/Release/comicnotes.app'
-        check_payload(original, policy, version, build)
+        check_payload(original, policy, version, build, cloud_quick_auth=cloud_quick_auth)
         payload = temp / 'payload'
         payload.mkdir()
         app = payload / policy['application_name']
         run(['/usr/bin/ditto', str(original), str(app)])
-        info = check_payload(app, policy, version, build)
+        info = check_payload(app, policy, version, build, cloud_quick_auth=cloud_quick_auth)
         native = verify_native(app, required_arches)
         (payload / 'Applications').symlink_to('/Applications')
         shutil.copyfile(source / 'docs/release/INSTALL.zh-CN.md', payload / '安装与更新.md')
@@ -247,7 +255,7 @@ def build_candidate(repo: Path, version: str, build: str, arch: str) -> Path:
         run(['/usr/bin/hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen',
              '-mountpoint', str(mount), str(dmg)])
         mounted_app = mount / policy['application_name']
-        check_payload(mounted_app, policy, version, build)
+        check_payload(mounted_app, policy, version, build, cloud_quick_auth=cloud_quick_auth)
         mounted_native = verify_native(mounted_app, required_arches)
         if mounted_native != native or os.readlink(mount / 'Applications') != '/Applications':
             raise ReleaseError('Mounted DMG differs from the verified app.')
@@ -261,6 +269,7 @@ def build_candidate(repo: Path, version: str, build: str, arch: str) -> Path:
             'signing': 'adhoc', 'notarized': False, 'flutter': sdk['frameworkVersion'],
             'lockfileSha256': sha256(source / 'pubspec.lock'),
             'minimumMacOS': info['LSMinimumSystemVersion'], 'requestedArchitectures': sorted(required_arches),
+            'openListQuickAuthorizationEnabled': cloud_quick_auth,
             'nativeVerification': native, 'dmgSha256': sha256(dmg),
             'localGatekeeperExitCode': assessment.returncode,
             'freshDownloadedInstall': 'not-tested', 'realDMGUpgrade': 'not-tested',
@@ -281,11 +290,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--version', required=True, help='Explicit X.Y.Z+build; use a new build for each candidate.')
     parser.add_argument('--arch', choices=['universal', 'arm64'], default='universal')
+    parser.add_argument('--cloud-quick-auth', action='store_true',
+                        help='Enable existing OpenList quick authorization for a private test distribution.')
     args = parser.parse_args()
     try:
         version, build = version_parts(args.version)
         repo = Path(__file__).resolve().parents[2]
-        output = build_candidate(repo, version, build, args.arch)
+        output = build_candidate(repo, version, build, args.arch, cloud_quick_auth=args.cloud_quick_auth)
         print(f'Candidate only (not installed or published): {output}')
         print('Complete docs/release/ACCEPTANCE.md before distribution.')
         return 0

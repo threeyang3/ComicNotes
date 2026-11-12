@@ -3,6 +3,79 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
+import '../settings/app_preferences.dart' show ShelfGlyph;
+
+extension ShelfGlyphIcon on ShelfGlyph {
+  IconData get icon => switch (this) {
+    ShelfGlyph.list => CupertinoIcons.list_bullet,
+    ShelfGlyph.book => CupertinoIcons.book,
+    ShelfGlyph.bookmark => CupertinoIcons.bookmark,
+    ShelfGlyph.star => CupertinoIcons.star,
+    ShelfGlyph.heart => CupertinoIcons.heart,
+    ShelfGlyph.leaf => Icons.eco_outlined,
+    ShelfGlyph.moon => CupertinoIcons.moon,
+    ShelfGlyph.bolt => CupertinoIcons.bolt,
+    ShelfGlyph.flag => CupertinoIcons.flag,
+    ShelfGlyph.folder => CupertinoIcons.folder,
+    ShelfGlyph.sparkles => CupertinoIcons.sparkles,
+    ShelfGlyph.archive => CupertinoIcons.tray,
+  };
+}
+
+Future<ShelfGlyph?> chooseLibraryShelfIcon(
+  BuildContext context,
+  Shelf shelf,
+  ShelfGlyph current,
+) {
+  var selected = current;
+  return showDialog<ShelfGlyph>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setState) => CNDialog(
+        title: const Text('更换书架图标'),
+        maxWidth: 380,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              shelf.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: CNPalette.of(context).textSecondary),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final glyph in ShelfGlyph.values)
+                  ChoiceChip(
+                    key: ValueKey('shelf-icon-${glyph.name}'),
+                    avatar: Icon(glyph.icon, size: 16),
+                    label: Text(glyph.label),
+                    selected: glyph == selected,
+                    showCheckmark: false,
+                    onSelected: (_) => setState(() => selected = glyph),
+                  ),
+              ],
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, selected),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 Future<void> renameLibraryShelf(
   BuildContext context,
   LibraryCatalog catalog,

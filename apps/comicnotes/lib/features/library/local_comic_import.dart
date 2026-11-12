@@ -24,6 +24,12 @@ bool isLocalComicPath(String path) {
 
 String normalizedLocalComicPath(String path) => p.normalize(p.absolute(path));
 
+String? _taiwanEditionFromLanguage(String? language) =>
+    switch (language?.trim().replaceAll('_', '-').toLowerCase()) {
+      'zh-tw' || 'zh-hant-tw' => '台版',
+      _ => null,
+    };
+
 class LocalImportCandidate {
   LocalImportCandidate({
     required this.path,
@@ -287,7 +293,10 @@ class LocalComicImporter {
           releaseDate: info?.releaseDate,
         ),
         originLocations: [origin],
-        edition: info?.edition ?? guessed.edition,
+        edition:
+            normalizeDocumentEdition(info?.edition) ??
+            guessed.edition ??
+            _taiwanEditionFromLanguage(info?.languageIso),
         document: Document(
           id: id,
           format: format,

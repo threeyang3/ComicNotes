@@ -9,6 +9,11 @@ Usage: bash tools/run_manjian_acceptance.sh <mode> [input]
   baidu-offline  <private-input.json>
   format-library <sample-directory>
   format-samples <sample-directory>
+  editorial-samples <sample.cbz> <sample.epub> <sample.pdf>
+  editorial-online <Takagi-volume-4-jp.cbz>
+  editorial-aot <AOT-volume-1.cbz> <AOT-volume-2.cbz> <AOT-volume-3.cbz>
+  editorial-chainsaw <Chainsaw-volume-1.pdf> <Chainsaw-volume-2.pdf> <Chainsaw-volume-3.pdf>
+  editorial-epub <manga-volume-1.epub> <manga-volume-2.epub> <NCX-only-manga.epub>
   light-preview
   quark-preview [--restart]
   cloud-auth-preview [--restart|--build-only] [--use-built]
@@ -21,6 +26,10 @@ input="${2:-}"
 case "$mode" in
   baidu-readonly|baidu-offline) [[ $# == 2 && -f "$input" ]] || usage ;;
   format-library|format-samples) [[ $# == 2 && -d "$input" ]] || usage ;;
+  editorial-samples|editorial-aot|editorial-chainsaw|editorial-epub)
+    [[ $# == 4 && -f "$2" && -f "$3" && -f "$4" ]] || usage
+    ;;
+  editorial-online) [[ $# == 2 && -f "$input" ]] || usage ;;
   light-preview) [[ $# == 1 ]] || usage ;;
   quark-preview) [[ $# == 1 || ( $# == 2 && "$input" == --restart ) ]] || usage ;;
   cloud-auth-preview) [[ $# == 1 || ( $# == 2 && ( "$input" == --restart || "$input" == --build-only ) ) || ( $# == 3 && "$input" == --restart && "$3" == --use-built ) ]] || usage ;;
@@ -232,6 +241,37 @@ case "$mode" in
     else
       run_test integration_test/format_samples_smoke_test.dart
     fi
+    ;;
+  editorial-samples)
+    for spec in "cbz:$2" "epub:$3" "pdf:$4"; do
+      format="${spec%%:*}"
+      sample="${spec#*:}"
+      mkdir -p "$workspace/samples/$format"
+      install -m 400 "$sample" "$workspace/samples/$format/$(basename "$sample")"
+    done
+    run_test integration_test/editorial_samples_smoke_test.dart
+    ;;
+  editorial-online)
+    install -m 400 "$input" "$workspace/擅长捉弄人的高木同学 第04卷[日文].cbz"
+    run_test integration_test/editorial_online_smoke_test.dart
+    ;;
+  editorial-aot)
+    install -m 400 "$2" "$workspace/进击的巨人 第01卷[台版].cbz"
+    install -m 400 "$3" "$workspace/进击的巨人 第02卷[台版].cbz"
+    install -m 400 "$4" "$workspace/进击的巨人 第03卷[台版].cbz"
+    run_test integration_test/editorial_aot_batch_smoke_test.dart
+    ;;
+  editorial-chainsaw)
+    install -m 400 "$2" "$workspace/电锯人 第01卷[台版].pdf"
+    install -m 400 "$3" "$workspace/电锯人 第02卷[台版].pdf"
+    install -m 400 "$4" "$workspace/电锯人 第03卷[台版].pdf"
+    run_test integration_test/editorial_chainsaw_pdf_batch_smoke_test.dart
+    ;;
+  editorial-epub)
+    install -m 400 "$2" "$workspace/魔都精兵 第01卷[日版].epub"
+    install -m 400 "$3" "$workspace/魔都精兵 第02卷[日版].epub"
+    install -m 400 "$4" "$workspace/胆大党 第14卷.epub"
+    run_test integration_test/editorial_epub_batch_smoke_test.dart
     ;;
   light-preview)
     cd "$app_dir"

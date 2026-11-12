@@ -6,6 +6,7 @@ import AuthenticationServices
 import ImageIO
 import Photos
 import UniformTypeIdentifiers
+import comicnotes_editorial_native
 
 // Full-resolution excerpt images for paste targets such as Notes and Eagle.
 // Prepare every representation before replacing any existing pasteboard data.
@@ -103,8 +104,16 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     false
     #endif
   }
+  private var cloudAuthBetaEnabled: Bool {
+    #if DEBUG
+    false
+    #else
+    Bundle.main.bundleIdentifier == "com.example.comicnotes" &&
+      Bundle.main.object(forInfoDictionaryKey: "ManjianCloudAuthBeta") as? String == "YES"
+    #endif
+  }
   private var cloudWebAuthorizationEnabled: Bool {
-    ComicNotesKeychain.usesCloudAuthPreviewBundle || cloudAuthLocalInstallEnabled
+    ComicNotesKeychain.usesCloudAuthPreviewBundle || cloudAuthLocalInstallEnabled || cloudAuthBetaEnabled
   }
   override func awakeFromNib() {
     if ComicNotesKeychain.usesCloudAuthPreviewBundle,
@@ -356,6 +365,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       }
       if call.method == "cloudAuthLocalInstallAvailable" {
         result(self.cloudAuthLocalInstallEnabled); return
+      }
+      if call.method == "cloudAuthBetaAvailable" {
+        result(self.cloudAuthBetaEnabled); return
       }
       if call.method == "showLibraryWindow" {
         self.showLibrary()
@@ -745,7 +757,8 @@ private final class ComicNotesPDFService {
       }
       let handle = UUID().uuidString
       documents[handle] = document
-      return ["handle": handle, "pageCount": document.pageCount]
+      return ["handle": handle, "pageCount": document.pageCount,
+              "chapters": ManjianPDFOutline.chapters(in: document)]
     }
     guard let handle = args["handle"] as? String else {
       return FlutterError(code: "invalid_handle", message: "PDF 未打开。", details: nil)

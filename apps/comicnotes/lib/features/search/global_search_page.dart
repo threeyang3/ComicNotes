@@ -59,6 +59,7 @@ class GlobalSearchField extends StatelessWidget {
     super.key,
     required this.controller,
     this.autofocus = false,
+    this.compact = false,
     this.onTap,
     this.onClear,
     this.onChanged,
@@ -66,7 +67,7 @@ class GlobalSearchField extends StatelessWidget {
   });
 
   final GlobalSearchController controller;
-  final bool autofocus;
+  final bool autofocus, compact;
   final VoidCallback? onTap, onClear;
   final ValueChanged<String>? onChanged, onSubmitted;
 
@@ -79,17 +80,33 @@ class GlobalSearchField extends StatelessWidget {
       focusNode: controller.focusNode,
       autofocus: autofocus,
       textInputAction: TextInputAction.search,
+      textAlignVertical: compact ? TextAlignVertical.center : null,
+      style: compact ? const TextStyle(fontSize: 13) : null,
       onTap: onTap,
       onChanged: onChanged,
       onSubmitted: onSubmitted,
       decoration: InputDecoration(
         hintText: '搜索书库与笔记',
-        prefixIcon: const Icon(CupertinoIcons.search, size: 18),
+        hintMaxLines: 1,
+        isDense: compact ? true : null,
+        contentPadding: compact
+            ? const EdgeInsets.symmetric(horizontal: 8, vertical: 5)
+            : null,
+        prefixIconConstraints: compact
+            ? const BoxConstraints.tightFor(width: 32, height: 32)
+            : null,
+        suffixIconConstraints: compact
+            ? const BoxConstraints.tightFor(width: 30, height: 30)
+            : null,
+        prefixIcon: Icon(CupertinoIcons.search, size: compact ? 15 : 18),
         suffixIcon: value.text.isEmpty && onClear == null
             ? null
             : IconButton(
                 tooltip: value.text.isEmpty ? '退出搜索' : '清除搜索',
                 onPressed: onClear ?? controller.clear,
+                style: compact
+                    ? CNCompactWindowToolbar.buttonStyle(context)
+                    : null,
                 icon: const Icon(CupertinoIcons.xmark_circle_fill, size: 17),
               ),
       ),
@@ -271,7 +288,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
         children: [
           Padding(
             padding: widget.embedded
-                ? const EdgeInsets.fromLTRB(32, 0, 32, 14)
+                ? const EdgeInsets.fromLTRB(32, 18, 32, 14)
                 : const EdgeInsets.fromLTRB(32, 24, 24, 20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

@@ -7,6 +7,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
 import '../library/volume_display_name.dart';
+import 'batch_chapter_review.dart';
 import 'editorial_catalog_document.dart';
 import 'editorial_dialog.dart';
 import 'editorial_entry.dart';
@@ -150,13 +151,15 @@ class EditorialAccessScope extends InheritedWidget {
       old.searcher != searcher;
 }
 
-class EditorialToolbarButton extends StatefulWidget {
-  const EditorialToolbarButton({super.key});
+class SeriesEditorialButton extends StatefulWidget {
+  const SeriesEditorialButton({super.key, required this.seriesId});
+
+  final SeriesId seriesId;
   @override
-  State<EditorialToolbarButton> createState() => _EditorialToolbarButtonState();
+  State<SeriesEditorialButton> createState() => _SeriesEditorialButtonState();
 }
 
-class _EditorialToolbarButtonState extends State<EditorialToolbarButton> {
+class _SeriesEditorialButtonState extends State<SeriesEditorialButton> {
   bool _busy = false;
 
   Future<void> _open(EditorialAccessScope access) async {
@@ -166,13 +169,28 @@ class _EditorialToolbarButtonState extends State<EditorialToolbarButton> {
     try {
       final choice = await showDialog<EditorialVolumeChoice>(
         context: context,
-        builder: (_) => EditorialVolumePicker(catalog: catalog),
+        builder: (_) =>
+            EditorialVolumePicker(catalog: catalog, seriesId: widget.seriesId),
       );
       if (!mounted || choice == null) return;
-      if (choice.online) {
-        await access.match(context, choice.id);
-      } else {
-        await access.edit(context, choice.id);
+      if (choice.batch.isNotEmpty) {
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => BatchChapterReviewDialog(
+            catalog: catalog,
+            ids: choice.batch,
+            openDocument: access.openDocument,
+            native: access.native ?? NativeEditorial(),
+            onSaved: access._notifySaved,
+          ),
+        );
+      } else if (choice.id case final id?) {
+        if (choice.online) {
+          await access.match(context, id);
+        } else {
+          await access.edit(context, id);
+        }
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -183,31 +201,12 @@ class _EditorialToolbarButtonState extends State<EditorialToolbarButton> {
   Widget build(BuildContext context) {
     final access = EditorialAccessScope.maybeOf(context);
     if (access == null || !access.supported) return const SizedBox.shrink();
-    final compact = MediaQuery.sizeOf(context).width < 430;
-    final action = _busy ? null : () => _open(access);
-    if (compact) {
-      return IconButton(
-        key: const ValueKey('library-metadata-entry'),
-        tooltip: '卷册资料：在线匹配、编辑目录与资料',
-        style: CNCompactWindowToolbar.buttonStyle(context),
-        onPressed: action,
-        icon: const Icon(CupertinoIcons.doc_text, size: 17),
-      );
-    }
-    return Tooltip(
-      message: '在线匹配元数据、编辑目录与资料',
-      child: TextButton.icon(
-        key: const ValueKey('library-metadata-entry'),
-        style: TextButton.styleFrom(
-          foregroundColor: CNPalette.of(context).textSecondary,
-          minimumSize: const Size(0, 30),
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ),
-        onPressed: action,
-        icon: const Icon(CupertinoIcons.doc_text, size: 17),
-        label: const Text('卷册资料', style: TextStyle(fontSize: 13)),
-      ),
+    return IconButton(
+      key: const ValueKey('series-metadata-entry'),
+      tooltip: '卷册资料',
+      style: CNCompactWindowToolbar.buttonStyle(context),
+      onPressed: _busy ? null : () => _open(access),
+      icon: const Icon(CupertinoIcons.doc_text, size: 16),
     );
   }
 }

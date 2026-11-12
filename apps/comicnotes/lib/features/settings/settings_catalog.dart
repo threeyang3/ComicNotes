@@ -1,4 +1,5 @@
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:comicnotes_design/comicnotes_design.dart' show CNSkin;
 import 'package:flutter/material.dart';
 
 import '../reader/reader_preferences_store.dart';
@@ -71,6 +72,20 @@ const settingsSections = <SettingsSection>[
         options: {'system': '跟随系统', 'light': '浅色', 'dark': '深色'},
       ),
       SettingsItem(
+        'skin',
+        '界面配色',
+        'paintpalette',
+        SettingsControl.choice,
+        options: {
+          'classic': '经典',
+          'paper': '暖纸',
+          'fjord': '雾海',
+          'moss': '苔绿',
+          'lavender': '藤紫',
+          'rose': '晚霞',
+        },
+      ),
+      SettingsItem(
         'startupPage',
         '启动页面',
         'house',
@@ -109,10 +124,30 @@ const settingsSections = <SettingsSection>[
     [
       SettingsItem(
         'libraryCoverWidth',
-        '默认封面尺寸',
+        '书库封面尺寸',
         'rectangle.portrait',
         SettingsControl.choice,
         options: {'128': '小', '160': '中', '200': '大', '240': '特大'},
+      ),
+      SettingsItem(
+        'homeCoverWidth',
+        '主页封面尺寸',
+        'rectangle.portrait',
+        SettingsControl.choice,
+        options: {'128': '小', '160': '中', '200': '大', '240': '特大'},
+      ),
+      SettingsItem(
+        'showHomeComicTitles',
+        '主页显示漫画名称',
+        'textformat',
+        SettingsControl.toggle,
+      ),
+      SettingsItem(
+        'homeProgressStyle',
+        '主页阅读进度',
+        'chart.bar',
+        SettingsControl.choice,
+        options: {'bar': '进度条与页码', 'percentage': '百分比'},
       ),
       SettingsItem(
         'showPublicationStatusOnCovers',
@@ -159,6 +194,13 @@ const settingsSections = <SettingsSection>[
         'rectangle.grid.1x2',
         SettingsControl.choice,
         options: {'adaptive': '双列卡片', 'comfortable': '单列卡片', 'compact': '紧凑列表'},
+      ),
+      SettingsItem(
+        'volumeReadingStyle',
+        '卷册阅读状态',
+        'circlebadge',
+        SettingsControl.choice,
+        options: {'buttons': '状态按钮', 'tinted': '背景色与文字'},
       ),
       SettingsItem(
         'seriesDescriptionPosition',
@@ -387,9 +429,14 @@ class SettingsMutations {
     }
     return switch (id) {
       'appearance' => app.value.theme.name,
+      'skin' => app.value.skin.name,
+      'volumeReadingStyle' => app.value.volumeReadingStyle.name,
       'startupPage' => app.value.startupPage.name,
       'communityTagVisibility' => app.value.communityTagVisibility.name,
       'libraryCoverWidth' => app.value.libraryCoverWidth.toInt().toString(),
+      'homeCoverWidth' => app.value.homeCoverWidth.toInt().toString(),
+      'showHomeComicTitles' => app.value.showHomeComicTitles,
+      'homeProgressStyle' => app.value.homeProgressStyle.name,
       'seriesVolumesPerPage' => app.value.seriesVolumesPerPage.toString(),
       'seriesVolumeLayout' => app.value.seriesVolumeLayout.name,
       'seriesDescriptionPosition' => app.value.seriesDescriptionPosition.name,
@@ -411,7 +458,7 @@ class SettingsMutations {
     switch (spec.control) {
       case SettingsControl.choice:
         normalized = switch (id) {
-          'libraryCoverWidth' when value is num =>
+          'libraryCoverWidth' || 'homeCoverWidth' when value is num =>
             value.isFinite && value == value.toInt()
                 ? value.toInt().toString()
                 : throw const FormatException('设置值无效'),
@@ -447,6 +494,12 @@ class SettingsMutations {
     switch (id) {
       case 'appearance':
         app.setTheme(ThemeMode.values.byName(normalized as String));
+      case 'skin':
+        app.setSkin(CNSkin.values.byName(normalized as String));
+      case 'volumeReadingStyle':
+        app.setVolumeReadingStyle(
+          VolumeReadingStyle.values.byName(normalized as String),
+        );
       case 'startupPage':
         app.setStartupPage(AppStartupPage.values.byName(normalized as String));
       case 'communityTagVisibility':
@@ -455,6 +508,14 @@ class SettingsMutations {
         );
       case 'libraryCoverWidth':
         app.setLibraryCoverWidth(double.parse(normalized as String));
+      case 'homeCoverWidth':
+        app.setHomeCoverWidth(double.parse(normalized as String));
+      case 'showHomeComicTitles':
+        app.setShowHomeComicTitles(normalized as bool);
+      case 'homeProgressStyle':
+        app.setHomeProgressStyle(
+          HomeProgressStyle.values.byName(normalized as String),
+        );
       case 'seriesVolumesPerPage':
         app.setSeriesVolumesPerPage(int.parse(normalized as String));
       case 'seriesVolumeLayout':

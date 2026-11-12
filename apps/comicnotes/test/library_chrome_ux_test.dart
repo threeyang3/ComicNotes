@@ -25,6 +25,7 @@ void main() {
                 collapsed: collapsed,
                 onToggleSidebar: () => update(() => collapsed = !collapsed),
                 onImport: () {},
+                onImportFolder: () {},
                 onAdd: () {},
                 onSources: null,
               ),
