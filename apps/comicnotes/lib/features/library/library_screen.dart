@@ -984,7 +984,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
             onToggleSidebar: _toggleSidebar,
             onImport: _addComics,
             onAdd: _addPublication,
-            onSources: widget.sources == null ? null : () => _selectSection('网盘来源'),
+            onSources: widget.sources == null
+                ? null
+                : () => _selectSection('网盘来源'),
           ),
           body: Row(
             children: [
@@ -3331,41 +3333,116 @@ class _LibraryRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget item(String label, IconData icon, bool active, VoidCallback action) =>
-        CNSidebarItem(label: label, icon: icon, selected: active, onTap: action);
+    Widget item(
+      String label,
+      IconData icon,
+      bool active,
+      VoidCallback action,
+    ) => CNSidebarItem(
+      label: label,
+      icon: icon,
+      selected: active,
+      onTap: action,
+    );
     return CNSidebar(
       width: width,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Expanded(child: ScrollConfiguration(
-          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-          child: SingleChildScrollView(child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              item('主页', CupertinoIcons.house,
-                selected == '主页' || selected == '搜索', () => onSelected('主页')),
-              CNSidebarSection(title: '书库', children: [
-                item('全部', CupertinoIcons.book, selected == '全部', () => onSelected('全部')),
-                item('欲读清单', CupertinoIcons.bookmark, selected == '欲读清单', () => onSelected('欲读清单')),
-                item('已下载', CupertinoIcons.cloud_download, selected == '已下载', () => onSelected('已下载')),
-                item('本地导入', CupertinoIcons.folder, selected == '本地导入', () => onSelected('本地导入')),
-                item('题材标签', CupertinoIcons.tag,
-                  selected == '题材标签' || selected.startsWith('tag:'), () => onSelected('题材标签')),
-              ]),
-              CNSidebarSection(title: '工作区', children: [
-                item('阅读统计', CupertinoIcons.chart_bar, selected == '阅读统计', () => onSelected('阅读统计')),
-                item('笔记', CupertinoIcons.square_grid_2x2, selected == '笔记', () => onSelected('笔记')),
-                if (onSources != null)
-                  item('网盘来源', CupertinoIcons.cloud, selected == '网盘来源', onSources!),
-              ]),
-              CNSidebarSection(title: '我的书架', children: [
-                for (final shelf in shelves) _shelfItem(context, shelf),
-                item('新建书架', CupertinoIcons.plus, false, onCreateShelf),
-              ]),
-            ],
-          )),
-        )),
-        item('设置', CupertinoIcons.gear, selected == '设置', () => onSelected('设置')),
-      ]),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: ScrollConfiguration(
+              behavior: ScrollConfiguration.of(
+                context,
+              ).copyWith(scrollbars: false),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    item(
+                      '主页',
+                      CupertinoIcons.house,
+                      selected == '主页' || selected == '搜索',
+                      () => onSelected('主页'),
+                    ),
+                    CNSidebarSection(
+                      title: '书库',
+                      children: [
+                        item(
+                          '全部',
+                          CupertinoIcons.book,
+                          selected == '全部',
+                          () => onSelected('全部'),
+                        ),
+                        item(
+                          '欲读清单',
+                          CupertinoIcons.bookmark,
+                          selected == '欲读清单',
+                          () => onSelected('欲读清单'),
+                        ),
+                        item(
+                          '已下载',
+                          CupertinoIcons.cloud_download,
+                          selected == '已下载',
+                          () => onSelected('已下载'),
+                        ),
+                        item(
+                          '本地导入',
+                          CupertinoIcons.folder,
+                          selected == '本地导入',
+                          () => onSelected('本地导入'),
+                        ),
+                        item(
+                          '题材标签',
+                          CupertinoIcons.tag,
+                          selected == '题材标签' || selected.startsWith('tag:'),
+                          () => onSelected('题材标签'),
+                        ),
+                      ],
+                    ),
+                    CNSidebarSection(
+                      title: '工作区',
+                      children: [
+                        item(
+                          '阅读统计',
+                          CupertinoIcons.chart_bar,
+                          selected == '阅读统计',
+                          () => onSelected('阅读统计'),
+                        ),
+                        item(
+                          '笔记',
+                          CupertinoIcons.square_grid_2x2,
+                          selected == '笔记',
+                          () => onSelected('笔记'),
+                        ),
+                        if (onSources != null)
+                          item(
+                            '网盘来源',
+                            CupertinoIcons.cloud,
+                            selected == '网盘来源',
+                            onSources!,
+                          ),
+                      ],
+                    ),
+                    CNSidebarSection(
+                      title: '我的书架',
+                      children: [
+                        for (final shelf in shelves) _shelfItem(context, shelf),
+                        item('新建书架', CupertinoIcons.plus, false, onCreateShelf),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          item(
+            '设置',
+            CupertinoIcons.gear,
+            selected == '设置',
+            () => onSelected('设置'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -5681,46 +5758,95 @@ class _SeriesVolumeRow extends StatelessWidget {
             detailLineHeight +
         2;
     final metadataAction = canShowBookMetadata(entry)
-        ? SizedBox.square(dimension: 30,
-            child: showDetails ? IconButton(
-              tooltip: '文件详情',
-              style: CNCompactWindowToolbar.buttonStyle(context),
-              onPressed: () => showBookMetadata(context, entry,
-                openDocument: openMetadataDocument, loadMetadata: loadMetadata,
-                loadFilePaths: loadFilePaths, covers: covers,
-                onEditEditorial: onEditEditorial),
-              icon: const Icon(CupertinoIcons.info_circle, size: 16),
-            ) : null)
+        ? SizedBox.square(
+            dimension: 30,
+            child: showDetails
+                ? IconButton(
+                    tooltip: '文件详情',
+                    style: CNCompactWindowToolbar.buttonStyle(context),
+                    onPressed: () => showBookMetadata(
+                      context,
+                      entry,
+                      openDocument: openMetadataDocument,
+                      loadMetadata: loadMetadata,
+                      loadFilePaths: loadFilePaths,
+                      covers: covers,
+                      onEditEditorial: onEditEditorial,
+                    ),
+                    icon: const Icon(CupertinoIcons.info_circle, size: 16),
+                  )
+                : null,
+          )
         : null;
     final readAction = IconButton(
-      tooltip: toggleReadLabel, isSelected: entry.isRead,
+      tooltip: toggleReadLabel,
+      isSelected: entry.isRead,
       onPressed: onToggleRead,
-      style: CNCompactWindowToolbar.buttonStyle(context,
-        foregroundColor: entry.isRead ? readColor : null),
+      style: CNCompactWindowToolbar.buttonStyle(
+        context,
+        foregroundColor: entry.isRead ? readColor : null,
+      ),
       icon: const Icon(CupertinoIcons.circle, size: 16),
-      selectedIcon: const Icon(CupertinoIcons.check_mark_circled_solid, size: 16),
+      selectedIcon: const Icon(
+        CupertinoIcons.check_mark_circled_solid,
+        size: 16,
+      ),
     );
     final Widget? storageAction;
     if (showUpload) {
       storageAction = onUpload != null
-          ? IconButton(tooltip: '上传到百度网盘', onPressed: onUpload,
-              style: CNCompactWindowToolbar.buttonStyle(context, foregroundColor: palette.accent),
-              icon: const Icon(CupertinoIcons.cloud_upload, size: 16))
-          : Tooltip(message: '尚未上传网盘', child: SizedBox.square(dimension: 30,
-              child: Icon(CupertinoIcons.cloud_upload, size: 16, color: palette.textSecondary)));
-    } else if (offline != null && !entry.isSyncedOnly && (!imported || downloaded)) {
+          ? IconButton(
+              tooltip: '上传到百度网盘',
+              onPressed: onUpload,
+              style: CNCompactWindowToolbar.buttonStyle(
+                context,
+                foregroundColor: palette.accent,
+              ),
+              icon: const Icon(CupertinoIcons.cloud_upload, size: 16),
+            )
+          : Tooltip(
+              message: '尚未上传网盘',
+              child: SizedBox.square(
+                dimension: 30,
+                child: Icon(
+                  CupertinoIcons.cloud_upload,
+                  size: 16,
+                  color: palette.textSecondary,
+                ),
+              ),
+            );
+    } else if (offline != null &&
+        !entry.isSyncedOnly &&
+        (!imported || downloaded)) {
       storageAction = OfflineActions(
-        coordinator: offline!, queue: supportsQueuedDownload(entry.document.format) ? downloadQueue : null,
-        documentId: entry.document.id, compact: true, iconOnly: true, showRemoveAction: false,
+        coordinator: offline!,
+        queue: supportsQueuedDownload(entry.document.format)
+            ? downloadQueue
+            : null,
+        documentId: entry.document.id,
+        compact: true,
+        iconOnly: true,
+        showRemoveAction: false,
       );
     } else {
       storageAction = null;
     }
     final trailingActions = VolumeCardActions(
-      details: metadataAction, readStatus: readAction, storage: storageAction,
-      selection: selected == null ? null : SizedBox.square(dimension: 30,
-        child: Icon(selected! ? CupertinoIcons.checkmark_square_fill : CupertinoIcons.square,
-          size: 17, color: selected! ? palette.accent : palette.textSecondary)),
+      details: metadataAction,
+      readStatus: readAction,
+      storage: storageAction,
+      selection: selected == null
+          ? null
+          : SizedBox.square(
+              dimension: 30,
+              child: Icon(
+                selected!
+                    ? CupertinoIcons.checkmark_square_fill
+                    : CupertinoIcons.square,
+                size: 17,
+                color: selected! ? palette.accent : palette.textSecondary,
+              ),
+            ),
     );
     final card = ListTile(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -5849,8 +5975,10 @@ class _SeriesVolumeRow extends StatelessWidget {
                     ),
                   ),
                 if (showUpload || imported)
-                  Padding(padding: const EdgeInsets.only(top: 2),
-                    child: Text('本地导入', style: detailStyle)),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text('本地导入', style: detailStyle),
+                  ),
                 if (entry.baiduUpload != null && !entry.isSyncedOnly)
                   Text('已关联百度网盘副本', style: detailStyle),
               ],

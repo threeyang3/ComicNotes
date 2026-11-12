@@ -82,7 +82,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('collapsed-rail')), findsNothing);
-    expect(tester.getSize(find.byKey(const ValueKey('sidebar-hidden'))).width, 0);
+    expect(
+      tester.getSize(find.byKey(const ValueKey('sidebar-hidden'))).width,
+      0,
+    );
     expect(find.text('true'), findsNothing);
     expect(find.byKey(const ValueKey('sidebar-resize-handle')), findsNothing);
     expect(tester.takeException(), isNull);

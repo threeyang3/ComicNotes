@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 
 /// One permanent row for native window controls, sidebar and import.
 /// Native traffic lights are real AppKit buttons, never painted duplicates.
-class LibraryWindowToolbar extends StatelessWidget implements PreferredSizeWidget {
+class LibraryWindowToolbar extends StatelessWidget
+    implements PreferredSizeWidget {
   const LibraryWindowToolbar({
     super.key,
     required this.collapsed,
@@ -17,7 +18,8 @@ class LibraryWindowToolbar extends StatelessWidget implements PreferredSizeWidge
   final VoidCallback? onSources;
 
   @override
-  Size get preferredSize => const Size.fromHeight(CNCompactWindowToolbar.height);
+  Size get preferredSize =>
+      const Size.fromHeight(CNCompactWindowToolbar.height);
 
   @override
   Widget build(BuildContext context) {
@@ -29,39 +31,47 @@ class LibraryWindowToolbar extends StatelessWidget implements PreferredSizeWidge
       padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
       child: SizedBox(
         height: 36,
-        child: Row(children: [
-          if (native)
-            const SizedBox(key: ValueKey('library-native-window-controls-space'), width: 65),
-          IconButton(
-            key: ValueKey(collapsed ? 'sidebar-expand' : 'sidebar-collapse'),
-            tooltip: collapsed ? '展开侧栏' : '收起侧栏',
-            style: style,
-            onPressed: onToggleSidebar,
-            icon: const Icon(CupertinoIcons.sidebar_left, size: 17),
-          ),
-          const SizedBox(width: 6),
-          CNPopupMenuButton<String>(
-            key: const ValueKey('library-import-menu'),
-            tooltip: '导入漫画',
-            style: style,
-            icon: const Icon(CupertinoIcons.plus, size: 18),
-            onSelected: (value) {
-              switch (value) {
-                case 'local': onImport();
-                case 'record': onAdd();
-                case 'cloud': onSources?.call();
-              }
-            },
-            itemBuilder: (_) => [
-              const PopupMenuItem(value: 'local', child: Text('导入本地漫画…')),
-              if (onSources != null)
-                const PopupMenuItem(value: 'cloud', child: Text('浏览网盘来源…')),
-              const PopupMenuDivider(),
-              const PopupMenuItem(value: 'record', child: Text('手动添加卷册…')),
-            ],
-          ),
-          const Spacer(),
-        ]),
+        child: Row(
+          children: [
+            if (native)
+              const SizedBox(
+                key: ValueKey('library-native-window-controls-space'),
+                width: 65,
+              ),
+            IconButton(
+              key: ValueKey(collapsed ? 'sidebar-expand' : 'sidebar-collapse'),
+              tooltip: collapsed ? '展开侧栏' : '收起侧栏',
+              style: style,
+              onPressed: onToggleSidebar,
+              icon: const Icon(CupertinoIcons.sidebar_left, size: 17),
+            ),
+            const SizedBox(width: 6),
+            CNPopupMenuButton<String>(
+              key: const ValueKey('library-import-menu'),
+              tooltip: '导入漫画',
+              style: style,
+              icon: const Icon(CupertinoIcons.plus, size: 18),
+              onSelected: (value) {
+                switch (value) {
+                  case 'local':
+                    onImport();
+                  case 'record':
+                    onAdd();
+                  case 'cloud':
+                    onSources?.call();
+                }
+              },
+              itemBuilder: (_) => [
+                const PopupMenuItem(value: 'local', child: Text('导入本地漫画…')),
+                if (onSources != null)
+                  const PopupMenuItem(value: 'cloud', child: Text('浏览网盘来源…')),
+                const PopupMenuDivider(),
+                const PopupMenuItem(value: 'record', child: Text('手动添加卷册…')),
+              ],
+            ),
+            const Spacer(),
+          ],
+        ),
       ),
     );
   }

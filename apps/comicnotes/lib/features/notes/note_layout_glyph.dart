@@ -19,7 +19,8 @@ class NoteLayoutGlyph extends StatelessWidget {
       child: CustomPaint(
         painter: _LayoutPainter(
           layout,
-          IconTheme.of(context).color ?? Theme.of(context).colorScheme.onSurface,
+          IconTheme.of(context).color ??
+              Theme.of(context).colorScheme.onSurface,
         ),
       ),
     ),
@@ -42,7 +43,10 @@ class _LayoutPainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round
       ..strokeCap = StrokeCap.round;
     void box(double x, double y, double w, double h) => canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(x, y, w, h), const Radius.circular(1.1)),
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(x, y, w, h),
+        const Radius.circular(1.1),
+      ),
       stroke,
     );
     void line(double x, double y, double right) =>
@@ -50,29 +54,43 @@ class _LayoutPainter extends CustomPainter {
     switch (layout) {
       case NoteGalleryLayout.grid:
         for (final x in [2.0, 11.0]) {
-          for (final y in [2.0, 11.0]) { box(x, y, 7, 7); }
+          for (final y in [2.0, 11.0]) {
+            box(x, y, 7, 7);
+          }
         }
       case NoteGalleryLayout.masonry:
-        box(2, 2, 7, 10); box(2, 15, 7, 3);
-        box(11, 2, 7, 5); box(11, 10, 7, 8);
+        box(2, 2, 7, 10);
+        box(2, 15, 7, 3);
+        box(11, 2, 7, 5);
+        box(11, 10, 7, 8);
       case NoteGalleryLayout.list:
         for (final y in [3.0, 9.0, 15.0]) {
-          box(2, y, 3, 3); line(8, y + 1.5, 18);
+          box(2, y, 3, 3);
+          line(8, y + 1.5, 18);
         }
       case NoteGalleryLayout.series:
-        line(2, 2, 11); box(2, 5, 6, 4); box(11, 5, 7, 4);
-        line(2, 12, 11); box(2, 15, 6, 3); box(11, 15, 7, 3);
+        line(2, 2, 11);
+        box(2, 5, 6, 4);
+        box(11, 5, 7, 4);
+        line(2, 12, 11);
+        box(2, 15, 6, 3);
+        box(11, 15, 7, 3);
     }
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_LayoutPainter old) => old.layout != layout || old.color != color;
+  bool shouldRepaint(_LayoutPainter old) =>
+      old.layout != layout || old.color != color;
 }
 
 /// A preset slider commits once on release, never on every pointer movement.
 class NoteThumbnailScale extends StatefulWidget {
-  const NoteThumbnailScale({super.key, required this.value, required this.onChanged});
+  const NoteThumbnailScale({
+    super.key,
+    required this.value,
+    required this.onChanged,
+  });
   final double value;
   final ValueChanged<double> onChanged;
   @override
@@ -85,7 +103,10 @@ class _NoteThumbnailScaleState extends State<NoteThumbnailScale> {
     final sizes = AppPreferences.noteGalleryCardWidths;
     var best = 0;
     for (var i = 1; i < sizes.length; i++) {
-      if ((sizes[i] - widget.value).abs() < (sizes[best] - widget.value).abs()) best = i;
+      if ((sizes[i] - widget.value).abs() <
+          (sizes[best] - widget.value).abs()) {
+        best = i;
+      }
     }
     return best;
   }
@@ -95,41 +116,53 @@ class _NoteThumbnailScaleState extends State<NoteThumbnailScale> {
     final sizes = AppPreferences.noteGalleryCardWidths;
     return SizedBox(
       width: 120,
-      child: Row(children: [
-        IconButton(
-          tooltip: '缩小笔记卡片',
-          constraints: const BoxConstraints.tightFor(width: 24, height: 32),
-          padding: EdgeInsets.zero,
-          onPressed: _index == 0 ? null : () => widget.onChanged(sizes[_index - 1]),
-          icon: const Icon(Icons.remove, size: 14),
-        ),
-        Expanded(child: SliderTheme(
-          data: SliderTheme.of(context).copyWith(
-            trackHeight: 2,
-            overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
-            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: '缩小笔记卡片',
+            constraints: const BoxConstraints.tightFor(width: 24, height: 32),
+            padding: EdgeInsets.zero,
+            onPressed: _index == 0
+                ? null
+                : () => widget.onChanged(sizes[_index - 1]),
+            icon: const Icon(Icons.remove, size: 14),
           ),
-          child: Slider(
-            key: const ValueKey('notes-thumbnail-scale'),
-            min: 0, max: (sizes.length - 1).toDouble(), divisions: sizes.length - 1,
-            value: _draft ?? _index.toDouble(),
-            label: '卡片 ${sizes[(_draft ?? _index.toDouble()).round()].round()}',
-            semanticFormatterCallback: (value) => '卡片大小 ${sizes[value.round()].round()}',
-            onChanged: (value) => setState(() => _draft = value),
-            onChangeEnd: (value) {
-              setState(() => _draft = null);
-              widget.onChanged(sizes[value.round()]);
-            },
+          Expanded(
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 2,
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+              ),
+              child: Slider(
+                key: const ValueKey('notes-thumbnail-scale'),
+                min: 0,
+                max: (sizes.length - 1).toDouble(),
+                divisions: sizes.length - 1,
+                value: _draft ?? _index.toDouble(),
+                label:
+                    '卡片 ${sizes[(_draft ?? _index.toDouble()).round()].round()}',
+                semanticFormatterCallback: (value) =>
+                    '卡片大小 ${sizes[value.round()].round()}',
+                onChanged: (value) => setState(() => _draft = value),
+                onChangeEnd: (value) {
+                  setState(() => _draft = null);
+                  widget.onChanged(sizes[value.round()]);
+                },
+              ),
+            ),
           ),
-        )),
-        IconButton(
-          tooltip: '放大笔记卡片',
-          constraints: const BoxConstraints.tightFor(width: 24, height: 32),
-          padding: EdgeInsets.zero,
-          onPressed: _index == sizes.length - 1 ? null : () => widget.onChanged(sizes[_index + 1]),
-          icon: const Icon(Icons.add, size: 14),
-        ),
-      ]),
+          IconButton(
+            tooltip: '放大笔记卡片',
+            constraints: const BoxConstraints.tightFor(width: 24, height: 32),
+            padding: EdgeInsets.zero,
+            onPressed: _index == sizes.length - 1
+                ? null
+                : () => widget.onChanged(sizes[_index + 1]),
+            icon: const Icon(Icons.add, size: 14),
+          ),
+        ],
+      ),
     );
   }
 }
