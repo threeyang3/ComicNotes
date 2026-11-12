@@ -28,74 +28,150 @@ class _SeriesResourceOverviewPanelState
   Widget build(BuildContext context) {
     final overview = widget.overview;
     if (overview.editions.isEmpty) return const SizedBox.shrink();
-    final selected = overview.editions
-        .where((scope) => scope.edition == _selectedEdition).firstOrNull ??
+    final selected =
+        overview.editions
+            .where((scope) => scope.edition == _selectedEdition)
+            .firstOrNull ??
         overview.editions.first;
     final palette = CNPalette.of(context);
-    final localColor = palette.dark ? const Color(0xFFA0DECB) : const Color(0xFF1B6956);
+    final localColor = palette.dark
+        ? const Color(0xFFA0DECB)
+        : const Color(0xFF1B6956);
     final chooseEdition = overview.editions.length > 1;
     final scopeLabel = selected.edition ?? '版本未标记';
     return Padding(
       key: const ValueKey('series-resource-overview'),
       padding: const EdgeInsets.only(top: 6, bottom: 2),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        // A compact, independently focusable summary; opening the version
-        // menu never toggles the detail disclosure or selects a file.
-        Wrap(spacing: 6, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            TextButton(
-              key: const ValueKey('resource-summary-toggle'),
-              style: TextButton.styleFrom(
-                foregroundColor: palette.textSecondary,
-                minimumSize: const Size(0, 32),
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // A compact, independently focusable summary; opening the version
+          // menu never toggles the detail disclosure or selects a file.
+          Wrap(
+            spacing: 6,
+            runSpacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              TextButton(
+                key: const ValueKey('resource-summary-toggle'),
+                style: TextButton.styleFrom(
+                  foregroundColor: palette.textSecondary,
+                  minimumSize: const Size(0, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () => setState(() => _expanded = !_expanded),
+                child: Tooltip(
+                  message: '资源详情',
+                  child: Semantics(
+                    button: true,
+                    label: _expanded ? '收起资源详情' : '展开资源详情',
+                    child: Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.layers_outlined,
+                          size: 15,
+                          color: palette.accent,
+                        ),
+                        const SizedBox(width: 6),
+                        const Text('已入库', style: TextStyle(fontSize: 12)),
+                        Text(
+                          '${selected.fileCount} 个文件',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          '本机可读',
+                          style: TextStyle(fontSize: 12, color: localColor),
+                        ),
+                        Text(
+                          '${selected.localFileCount} 个文件',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: localColor,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(
+                          _expanded ? Icons.expand_less : Icons.expand_more,
+                          size: 16,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
-              onPressed: () => setState(() => _expanded = !_expanded),
-              child: Tooltip(message: '资源详情', child: Semantics(
-                button: true,
-                label: _expanded ? '收起资源详情' : '展开资源详情',
-                child: Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                  Icon(Icons.layers_outlined, size: 15, color: palette.accent),
-                  const SizedBox(width: 6),
-                  const Text('已入库', style: TextStyle(fontSize: 12)),
-                  Text('${selected.fileCount} 个文件', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                  const SizedBox(width: 10),
-                  Text('本机可读', style: TextStyle(fontSize: 12, color: localColor)),
-                  Text('${selected.localFileCount} 个文件', style: TextStyle(fontSize: 12, color: localColor, fontWeight: FontWeight.w600)),
-                  const SizedBox(width: 4),
-                  Icon(_expanded ? Icons.expand_less : Icons.expand_more, size: 16),
-                ]),
-              )),
+              if (chooseEdition)
+                CNPopupMenuButton<SeriesResourceEdition>(
+                  tooltip: '资源版本范围',
+                  initialValue: selected,
+                  onSelected: (scope) =>
+                      setState(() => _selectedEdition = scope.edition),
+                  itemBuilder: (_) => [
+                    for (final scope in overview.editions)
+                      CNCheckedMenuItem(
+                        value: scope,
+                        checked: scope == selected,
+                        child: Text(scope.edition ?? '版本未标记'),
+                      ),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 110),
+                          child: Text(
+                            scopeLabel,
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: palette.textSecondary,
+                            ),
+                          ),
+                        ),
+                        const Icon(Icons.arrow_drop_down, size: 15),
+                      ],
+                    ),
+                  ),
+                )
+              else if (selected.edition != null)
+                Text(
+                  scopeLabel,
+                  style: TextStyle(fontSize: 12, color: palette.textSecondary),
+                ),
+            ],
+          ),
+          if (_expanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Divider(height: 8, color: palette.separator),
+                  _ResourceFiles(
+                    edition: selected,
+                    workFileCount: chooseEdition ? overview.fileCount : null,
+                    localColor: localColor,
+                  ),
+                ],
+              ),
             ),
-            if (chooseEdition)
-              CNPopupMenuButton<SeriesResourceEdition>(
-                tooltip: '资源版本范围',
-                initialValue: selected,
-                onSelected: (scope) => setState(() => _selectedEdition = scope.edition),
-                itemBuilder: (_) => [for (final scope in overview.editions)
-                  CNCheckedMenuItem(value: scope, checked: scope == selected,
-                    child: Text(scope.edition ?? '版本未标记'))],
-                child: Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    ConstrainedBox(constraints: const BoxConstraints(maxWidth: 110),
-                      child: Text(scopeLabel, overflow: TextOverflow.ellipsis, maxLines: 1,
-                        style: TextStyle(fontSize: 12, color: palette.textSecondary))),
-                    const Icon(Icons.arrow_drop_down, size: 15),
-                  ])),
-              )
-            else if (selected.edition != null)
-              Text(scopeLabel, style: TextStyle(fontSize: 12, color: palette.textSecondary)),
-          ]),
-        if (_expanded)
-          Padding(padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Divider(height: 8, color: palette.separator),
-              _ResourceFiles(edition: selected,
-                workFileCount: chooseEdition ? overview.fileCount : null,
-                localColor: localColor),
-            ])),
-      ]),
+        ],
+      ),
     );
   }
 }

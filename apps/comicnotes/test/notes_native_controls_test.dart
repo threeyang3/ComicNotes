@@ -9,7 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('macOS workspace mounts AppKit menus for filters and export', (
+  testWidgets('macOS workspace keeps filters, export and trash reachable', (
     tester,
   ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -64,6 +64,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.byType(AppKitView), findsNothing);
+    await tester.tap(find.byTooltip('打开筛选栏'));
+    await tester.pumpAndSettle();
     final controls = tester
         .widgetList<AppKitView>(find.byType(AppKitView))
         .expand(
@@ -71,53 +74,34 @@ void main() {
               ((view.creationParams! as Map)['items'] as List).cast<Map>(),
         )
         .toList();
-    final export = controls.singleWhere((item) => item['label'] == '导出当前结果（1）');
-    expect(export['symbol'], 'square.and.arrow.up');
-    expect(
-      (export['options'] as List).whereType<Map>().map((item) => item['label']),
-      containsAll(['Markdown 与原图…', 'HTML 图文快照…', '导入 Eagle…']),
-    );
     for (final label in ['来源范围', '内容类型', '排序', '标签匹配方式']) {
       final picker = controls.singleWhere((item) => item['label'] == label);
       expect(picker['kind'], 'menu');
       expect(picker['symbol'], 'chevron.down');
     }
-    final toolbar = tester
-        .widgetList<AppKitView>(find.byType(AppKitView))
-        .singleWhere(
-          (view) => ((view.creationParams! as Map)['items'] as List)
-              .whereType<Map>()
-              .any((item) => item['label'] == '回收站'),
-        );
-    final trash = ((toolbar.creationParams! as Map)['items'] as List)
-        .whereType<Map>()
-        .singleWhere((item) => item['label'] == '回收站');
-    const toolbarChannel = MethodChannel('comicnotes/native-glass/9875');
-    messenger.setMockMethodCallHandler(toolbarChannel, (_) async => null);
-    addTearDown(() => messenger.setMockMethodCallHandler(toolbarChannel, null));
-    toolbar.onPlatformViewCreated!(9875);
-    await messenger.handlePlatformMessage(
-      toolbarChannel.name,
-      const StandardMethodCodec().encodeMethodCall(
-        MethodCall('action', {'id': trash['id']}),
-      ),
-      (_) {},
-    );
+    const menuChannel = MethodChannel('comicnotes/context-menu');
+    List<String> exportOptions = [];
+    messenger.setMockMethodCallHandler(menuChannel, (call) async {
+      expect(call.method, 'show');
+      exportOptions = (call.arguments['items'] as List)
+          .whereType<Map>()
+          .map((item) => item['label'])
+          .whereType<String>()
+          .toList();
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(menuChannel, null));
+    await tester.tap(find.byTooltip('导出当前结果（1）'));
     await tester.pumpAndSettle();
-    final trashControls = tester
-        .widgetList<AppKitView>(find.byType(AppKitView))
-        .expand(
-          (view) =>
-              ((view.creationParams! as Map)['items'] as List).cast<Map>(),
-        );
     expect(
-      trashControls.singleWhere((item) => item['label'] == '返回笔记')['symbol'],
-      'arrow.left',
+      exportOptions,
+      containsAll(['Markdown 与原图…', 'HTML 图文快照…', '导入 Eagle…']),
     );
-    expect(
-      trashControls.singleWhere((item) => item['label'] == '笔记管理')['symbol'],
-      'ellipsis.circle',
-    );
+    await tester.tap(find.byTooltip('回收站'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('返回笔记'), findsOneWidget);
+    expect(find.byTooltip('笔记管理'), findsOneWidget);
+    expect(find.text('回收站为空'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     debugDefaultTargetPlatformOverride = null;

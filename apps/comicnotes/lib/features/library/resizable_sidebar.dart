@@ -9,8 +9,12 @@ typedef ResizableSidebarBuilder = Widget Function(double width, bool collapsed);
 /// Keeps the expanded width while collapse hides the complete navigation pane.
 /// An external toolbar owns the toggle; no hidden rail intercepts input/focus.
 class ResizableSidebar extends StatefulWidget {
-  const ResizableSidebar({super.key, required this.builder,
-    this.preferencesFile, this.collapsed = false});
+  const ResizableSidebar({
+    super.key,
+    required this.builder,
+    this.preferencesFile,
+    this.collapsed = false,
+  });
   final ResizableSidebarBuilder builder;
   final File? preferencesFile;
   final bool collapsed;
@@ -31,7 +35,9 @@ class _ResizableSidebarState extends State<ResizableSidebar> {
         final value = double.tryParse(file.readAsStringSync());
         if (value != null && value.isFinite) _width = value.clamp(180.0, 360.0);
       }
-    } on FileSystemException { /* Navigation remains available. */ }
+    } on FileSystemException {
+      /* Navigation remains available. */
+    }
   }
 
   @override
@@ -51,18 +57,28 @@ class _ResizableSidebarState extends State<ResizableSidebar> {
       final temporary = File('${file.path}.tmp');
       temporary.writeAsStringSync('$_width', flush: true);
       temporary.renameSync(file.path);
-    } on FileSystemException { /* Keep this session's width. */ }
+    } on FileSystemException {
+      /* Keep this session's width. */
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final maximum = math.max(180.0,
-      math.min(360.0, MediaQuery.sizeOf(context).width - 320));
+    final maximum = math.max(
+      180.0,
+      math.min(360.0, MediaQuery.sizeOf(context).width - 320),
+    );
     final width = _width.clamp(180.0, maximum);
-    final reducedMotion = MediaQuery.disableAnimationsOf(context) ||
-        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.reduceMotion;
+    final reducedMotion =
+        MediaQuery.disableAnimationsOf(context) ||
+        WidgetsBinding
+            .instance
+            .platformDispatcher
+            .accessibilityFeatures
+            .reduceMotion;
     final duration = _dragging || reducedMotion
-        ? Duration.zero : const Duration(milliseconds: 180);
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(end: widget.collapsed ? 0 : width + 8),
       duration: duration,
@@ -83,54 +99,80 @@ class _ResizableSidebarState extends State<ResizableSidebar> {
                   width: extent,
                   child: OverflowBox(
                     alignment: Alignment.centerLeft,
-                    minWidth: width + 8, maxWidth: width + 8,
-                    child: Row(children: [
-                      SizedBox(width: width, child: widget.builder(width, false)),
-                      Semantics(
-                        label: '侧栏宽度', value: '${width.round()}',
-                        increasedValue: '${(width + 20).clamp(180.0, maximum).round()}',
-                        decreasedValue: '${(width - 20).clamp(180.0, maximum).round()}',
-                        onIncrease: () {
-                          setState(() => _width = (width + 20).clamp(180.0, maximum));
-                          _save();
-                        },
-                        onDecrease: () {
-                          setState(() => _width = (width - 20).clamp(180.0, maximum));
-                          _save();
-                        },
-                        child: MouseRegion(
-                          cursor: SystemMouseCursors.resizeLeftRight,
-                          onEnter: (_) => setState(() => _hovering = true),
-                          onExit: (_) => setState(() => _hovering = false),
-                          child: GestureDetector(
-                            key: const ValueKey('sidebar-resize-handle'),
-                            behavior: HitTestBehavior.opaque,
-                            onDoubleTap: () {
-                              setState(() => _width = CNLayout.sidebarWidth);
-                              _save();
-                            },
-                            onHorizontalDragStart: (_) => setState(() => _dragging = true),
-                            onHorizontalDragUpdate: (event) => setState(() =>
-                                _width = (_width + event.delta.dx).clamp(180.0, maximum)),
-                            onHorizontalDragEnd: (_) {
-                              setState(() => _dragging = false);
-                              _save();
-                            },
-                            onHorizontalDragCancel: () => setState(() => _dragging = false),
-                            child: SizedBox(width: 8, height: double.infinity,
-                              child: Center(child: AnimatedContainer(
-                                duration: duration,
-                                width: 2,
-                                margin: const EdgeInsets.symmetric(vertical: 20),
-                                color: _hovering || _dragging
-                                    ? Theme.of(context).colorScheme.primary.withValues(alpha: .4)
-                                    : Colors.transparent,
-                              )),
+                    minWidth: width + 8,
+                    maxWidth: width + 8,
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: width,
+                          child: widget.builder(width, false),
+                        ),
+                        Semantics(
+                          label: '侧栏宽度',
+                          value: '${width.round()}',
+                          increasedValue:
+                              '${(width + 20).clamp(180.0, maximum).round()}',
+                          decreasedValue:
+                              '${(width - 20).clamp(180.0, maximum).round()}',
+                          onIncrease: () {
+                            setState(
+                              () => _width = (width + 20).clamp(180.0, maximum),
+                            );
+                            _save();
+                          },
+                          onDecrease: () {
+                            setState(
+                              () => _width = (width - 20).clamp(180.0, maximum),
+                            );
+                            _save();
+                          },
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.resizeLeftRight,
+                            onEnter: (_) => setState(() => _hovering = true),
+                            onExit: (_) => setState(() => _hovering = false),
+                            child: GestureDetector(
+                              key: const ValueKey('sidebar-resize-handle'),
+                              behavior: HitTestBehavior.opaque,
+                              onDoubleTap: () {
+                                setState(() => _width = CNLayout.sidebarWidth);
+                                _save();
+                              },
+                              onHorizontalDragStart: (_) =>
+                                  setState(() => _dragging = true),
+                              onHorizontalDragUpdate: (event) => setState(
+                                () => _width = (_width + event.delta.dx).clamp(
+                                  180.0,
+                                  maximum,
+                                ),
+                              ),
+                              onHorizontalDragEnd: (_) {
+                                setState(() => _dragging = false);
+                                _save();
+                              },
+                              onHorizontalDragCancel: () =>
+                                  setState(() => _dragging = false),
+                              child: SizedBox(
+                                width: 8,
+                                height: double.infinity,
+                                child: Center(
+                                  child: AnimatedContainer(
+                                    duration: duration,
+                                    width: 2,
+                                    margin: const EdgeInsets.symmetric(
+                                      vertical: 20,
+                                    ),
+                                    color: _hovering || _dragging
+                                        ? Theme.of(context).colorScheme.primary
+                                              .withValues(alpha: .4)
+                                        : Colors.transparent,
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ]),
+                      ],
+                    ),
                   ),
                 ),
               ),

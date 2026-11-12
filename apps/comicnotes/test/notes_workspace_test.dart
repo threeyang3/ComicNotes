@@ -156,6 +156,8 @@ void main() {
       );
       await _listView(tester);
       await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('打开筛选栏'));
+      await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilterChip, '表情'));
       await tester.pumpAndSettle();
       await tester.drag(find.byKey(_listKey), const Offset(0, -620));
@@ -211,6 +213,8 @@ void main() {
       Annotation? opened;
       await _mount(tester, store, onRead: (_, note) async => opened = note);
       await _listView(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('打开筛选栏'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilterChip, '保留'));
       await tester.pumpAndSettle();
@@ -322,24 +326,29 @@ void main() {
       _note(2, tags: ['构图', '留白']),
     ]);
     await _mount(tester, store);
+    await tester.tap(find.byTooltip('打开筛选栏'));
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilterChip, '构图'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilterChip, '表情'));
     await tester.pumpAndSettle();
     expect(find.text('1 则笔记'), findsOneWidget);
-    expect(find.byType(Checkbox), findsOneWidget);
+    expect(find.byType(Checkbox), findsNothing);
 
     await tester.tap(find.byTooltip('标签匹配方式'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('包含任意标签').last);
     await tester.pumpAndSettle();
     expect(find.text('3 则笔记'), findsOneWidget);
+    await tester.tap(find.byTooltip('选择笔记'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Checkbox), findsNWidgets(3));
     await tester.tap(find.byType(Checkbox).at(0));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(Checkbox).at(1));
     await tester.pumpAndSettle();
     expect(find.text('已选 2 则'), findsOneWidget);
-    await tester.tap(find.text('批量标签'));
+    await tester.tap(find.byTooltip('批量标签'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('添加标签'));
     await tester.pumpAndSettle();
@@ -499,6 +508,8 @@ void main() {
       }
 
       await _mount(tester, restored, catalog: emptyCatalog);
+      await tester.tap(find.byTooltip('打开筛选栏'));
+      await tester.pumpAndSettle();
       await choose('来源范围', '当前作品');
       await choose('参考出处', '同名作品 / 第一卷');
       expect(find.text('2 则笔记'), findsOneWidget);
@@ -523,6 +534,8 @@ void main() {
         restored,
         catalog: MemoryLibraryCatalog([entries.first]),
       );
+      await tester.tap(find.byTooltip('打开筛选栏'));
+      await tester.pumpAndSettle();
       await choose('来源范围', '当前作品');
       await choose('参考出处', '同名作品 / 第一卷');
       expect(find.text('2 则笔记'), findsOneWidget);
@@ -537,6 +550,8 @@ void main() {
       _viewport(tester);
       final store = MemoryAnnotationStore([_note(0), _note(1), _note(2)]);
       await _mount(tester, store);
+      await tester.tap(find.byTooltip('选择笔记'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byType(Checkbox).at(0));
       await tester.tap(find.byType(Checkbox).at(1));
       await tester.pumpAndSettle();
@@ -557,6 +572,8 @@ void main() {
       await tester.tap(find.byTooltip('回收站'));
       await tester.pumpAndSettle();
       expect(find.text('2 则笔记'), findsOneWidget);
+      await tester.tap(find.byTooltip('选择笔记'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byType(Checkbox).first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('恢复所选'));
@@ -566,6 +583,8 @@ void main() {
         store.count(AnnotationQuery(deletion: AnnotationDeletion.deleted)),
         1,
       );
+      await tester.tap(find.byTooltip('选择笔记'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byType(Checkbox).first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('永久删除所选…'));
@@ -590,6 +609,8 @@ void main() {
         _note(1, tags: ['人物表情']),
       ]);
       await _mount(tester, store);
+      await tester.tap(find.byTooltip('选择笔记'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byType(Checkbox).first);
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('批量整理状态'));

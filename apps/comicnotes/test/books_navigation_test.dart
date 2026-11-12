@@ -3,6 +3,7 @@ import 'package:comicnotes/features/library/library_home.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes/features/library/shelf_filter.dart';
 import 'package:comicnotes/features/library/single_book_view.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -98,38 +99,33 @@ void main() {
     },
   );
 
-  testWidgets('sidebar collapses to icons and keeps shelves in one menu', (
+  testWidgets('collapsed sidebar gives the home view its full width', (
     tester,
   ) async {
     _viewport(tester);
     final catalog = MemoryLibraryCatalog([book('a')]);
     catalog.saveShelf(Shelf(id: const ShelfId('favorite'), title: 'Favorite'));
-    await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+    final preferences = AppPreferencesStore();
+    addTearDown(preferences.dispose);
+    await tester.pumpWidget(
+      ComicNotesApp(catalog: catalog, appPreferences: preferences),
+    );
+    await tester.pumpAndSettle();
+    final home = find.byKey(const ValueKey('library-home-scroll'));
+    final expandedWidth = tester.getSize(home).width;
 
     await tester.tap(find.byTooltip('收起侧栏'));
     await tester.pumpAndSettle();
-    expect(tester.getSize(find.byType(CNSidebar)).width, 64);
-    expect(
-      find.byWidgetPredicate(
-        (widget) => widget is CNSidebarItem && widget.compact,
-      ),
-      findsWidgets,
-    );
-    expect(find.byType(CNSidebarSection), findsNothing);
+    expect(preferences.value.sidebarCollapsed, isTrue);
+    expect(tester.getSize(home).width, greaterThan(expandedWidth));
+    expect(find.byType(CNSidebar), findsNothing);
     expect(find.text('Favorite'), findsNothing);
-    expect(find.byTooltip('书架'), findsOneWidget);
-    expect(find.byTooltip('主页'), findsOneWidget);
-    expect(find.byTooltip('设置'), findsOneWidget);
-
-    await tester.tap(find.byKey(const ValueKey('collapsed-shelf-menu')));
-    await tester.pumpAndSettle();
-    final shelfMenuItem = find.text('Favorite').last;
-    expect(shelfMenuItem, findsOneWidget);
-    await tester.tap(shelfMenuItem);
-    await tester.pumpAndSettle();
+    expect(find.byTooltip('导入漫画'), findsOneWidget);
 
     await tester.tap(find.byTooltip('展开侧栏'));
     await tester.pumpAndSettle();
+    expect(preferences.value.sidebarCollapsed, isFalse);
+    expect(tester.getSize(home).width, expandedWidth);
     expect(
       tester.getSize(find.byType(CNSidebar)).width,
       greaterThanOrEqualTo(180),
@@ -141,6 +137,8 @@ void main() {
       findsOneWidget,
     );
     expect(find.byType(CNSidebarSection), findsWidgets);
+    await _section(tester, 'Favorite');
+    expect(home, findsNothing);
     expect(tester.takeException(), isNull);
   });
 

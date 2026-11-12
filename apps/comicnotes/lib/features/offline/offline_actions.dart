@@ -246,7 +246,8 @@ class _OfflineActionsState extends State<OfflineActions> {
           if (action != null)
             IconButton(
               tooltip: widget.iconOnly && showStatus
-                  ? '$actionLabel · ${message ?? label}' : actionLabel,
+                  ? '$actionLabel · ${message ?? label}'
+                  : actionLabel,
               onPressed: action,
               style: CNCompactWindowToolbar.buttonStyle(
                 context,

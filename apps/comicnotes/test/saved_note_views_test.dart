@@ -296,6 +296,10 @@ Future<void> _mount(
 }
 
 Future<void> _choose(WidgetTester tester, String tooltip, String label) async {
+  if (find.byTooltip(tooltip).evaluate().isEmpty) {
+    await tester.tap(find.byTooltip('打开筛选栏'));
+    await tester.pumpAndSettle();
+  }
   await tester.ensureVisible(find.byTooltip(tooltip));
   await tester.tap(find.byTooltip(tooltip));
   await tester.pumpAndSettle();

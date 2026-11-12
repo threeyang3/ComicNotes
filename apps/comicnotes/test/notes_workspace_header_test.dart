@@ -97,10 +97,18 @@ void main() {
         ]) {
           expect(find.byTooltip(tooltip).hitTestable(), findsOneWidget);
         }
-        expect(find.descendant(of: find.byTooltip('笔记显示方式'),
-          matching: find.byType(NoteLayoutGlyph)), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byTooltip('笔记显示方式'),
+            matching: find.byType(NoteLayoutGlyph),
+          ),
+          findsOneWidget,
+        );
         if (width >= 850) {
-          expect(find.byKey(const ValueKey('notes-thumbnail-scale')), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('notes-thumbnail-scale')),
+            findsOneWidget,
+          );
         } else {
           expect(find.byTooltip('卡片大小'), findsOneWidget);
         }

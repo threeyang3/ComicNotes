@@ -362,8 +362,15 @@ class NoteGalleryLayoutView extends StatelessWidget {
                 SizedBox(
                   width: metrics.width,
                   child: start + column < row.group.items.length
-                      ? _item(context, row.group.items[start + column],
-                          _metrics(metrics.width, null, row.group.items[start + column]))
+                      ? _item(
+                          context,
+                          row.group.items[start + column],
+                          _metrics(
+                            metrics.width,
+                            null,
+                            row.group.items[start + column],
+                          ),
+                        )
                       : null,
                 ),
               ],

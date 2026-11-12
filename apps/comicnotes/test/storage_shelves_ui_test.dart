@@ -281,7 +281,7 @@ void main() {
     queue.start();
     await driveWork(tester, completed);
     await tester.pumpAndSettle();
-    expect(find.text('已下载 · 离线可读'), findsNWidgets(2));
+    expect(find.byTooltip('已下载 · 离线可读'), findsNWidgets(2));
     expect(find.byTooltip('移除下载'), findsNothing);
 
     await selectBoth();
