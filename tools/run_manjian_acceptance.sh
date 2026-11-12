@@ -9,6 +9,7 @@ Usage: bash tools/run_manjian_acceptance.sh <mode> [input]
   baidu-offline  <private-input.json>
   format-library <sample-directory>
   format-samples <sample-directory>
+  editorial-samples <sample.cbz> <sample.epub> <sample.pdf>
   light-preview
   quark-preview [--restart]
   cloud-auth-preview [--restart|--build-only] [--use-built]
@@ -21,6 +22,9 @@ input="${2:-}"
 case "$mode" in
   baidu-readonly|baidu-offline) [[ $# == 2 && -f "$input" ]] || usage ;;
   format-library|format-samples) [[ $# == 2 && -d "$input" ]] || usage ;;
+  editorial-samples)
+    [[ $# == 4 && -f "$2" && -f "$3" && -f "$4" ]] || usage
+    ;;
   light-preview) [[ $# == 1 ]] || usage ;;
   quark-preview) [[ $# == 1 || ( $# == 2 && "$input" == --restart ) ]] || usage ;;
   cloud-auth-preview) [[ $# == 1 || ( $# == 2 && ( "$input" == --restart || "$input" == --build-only ) ) || ( $# == 3 && "$input" == --restart && "$3" == --use-built ) ]] || usage ;;
@@ -232,6 +236,15 @@ case "$mode" in
     else
       run_test integration_test/format_samples_smoke_test.dart
     fi
+    ;;
+  editorial-samples)
+    for spec in "cbz:$2" "epub:$3" "pdf:$4"; do
+      format="${spec%%:*}"
+      sample="${spec#*:}"
+      mkdir -p "$workspace/samples/$format"
+      install -m 400 "$sample" "$workspace/samples/$format/$(basename "$sample")"
+    done
+    run_test integration_test/editorial_samples_smoke_test.dart
     ;;
   light-preview)
     cd "$app_dir"

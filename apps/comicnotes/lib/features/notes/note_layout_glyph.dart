@@ -4,7 +4,8 @@ import '../settings/app_preferences.dart';
 
 String noteLayoutDescription(NoteGalleryLayout layout) => switch (layout) {
   NoteGalleryLayout.grid => '网格：等宽缩略图整齐排列',
-  NoteGalleryLayout.masonry => '瀑布流：保留不同图片的纵横比例',
+  NoteGalleryLayout.masonry => '等宽瀑布流：列宽一致，卡片高低随图片变化',
+  NoteGalleryLayout.masonryHeight => '等高瀑布流：行高一致，卡片宽窄随图片变化',
   NoteGalleryLayout.list => '列表：缩略图旁显示笔记文字',
   NoteGalleryLayout.series => '按系列：同一作品的笔记归为一组',
 };
@@ -92,6 +93,11 @@ class _LayoutPainter extends CustomPainter {
         frame(2, 17, 8, 5);
         frame(14, 2, 8, 5);
         photo(14, 10, 8, 12);
+      case NoteGalleryLayout.masonryHeight:
+        frame(2, 2, 6, 8);
+        photo(11, 2, 11, 8);
+        photo(2, 14, 11, 8);
+        frame(16, 14, 6, 8);
       case NoteGalleryLayout.list:
         for (final y in [3.0, 14.0]) {
           photo(2, y, 8, 7);

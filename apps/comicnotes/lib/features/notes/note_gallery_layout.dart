@@ -234,13 +234,45 @@ class NoteGalleryLayoutView extends StatelessWidget {
           },
         );
       }
-      final metrics = [
-        for (final item in items)
-          _metrics(
-            width,
-            aspectRatioFor?.call(item) ?? _defaultRatio(item),
-            item,
+      if (layout == NoteGalleryLayout.masonryHeight) {
+        final previewHeight = math.max(
+          64.0,
+          (math.min(cardWidth, available) - 16) * .75,
+        );
+        final widths = [
+          for (final item in items)
+            (_aspectRatio(item) * previewHeight + 16)
+                .clamp(math.min(108.0, available), available)
+                .toDouble(),
+        ];
+        var footer = 0.0;
+        for (final (index, item) in items.indexed) {
+          footer = math.max(footer, _footerExtent(item, widths[index]));
+        }
+        return GridView.builder(
+          key: const PageStorageKey('note-masonry-height'),
+          controller: controller,
+          padding: padding,
+          gridDelegate: _EqualHeightMasonryDelegate(
+            widths: widths,
+            height: previewHeight + footer,
+            spacing: spacing,
           ),
+          itemCount: items.length,
+          findChildIndexCallback: findIndex,
+          itemBuilder: (context, index) => _item(
+            context,
+            items[index],
+            NoteGalleryTileMetrics(
+              width: widths[index],
+              previewHeight: previewHeight,
+              height: previewHeight + footer,
+            ),
+          ),
+        );
+      }
+      final metrics = [
+        for (final item in items) _metrics(width, _aspectRatio(item), item),
       ];
       return GridView.builder(
         key: const PageStorageKey('note-masonry'),
@@ -264,14 +296,11 @@ class NoteGalleryLayoutView extends StatelessWidget {
     double? aspectRatio, [
     NoteGalleryItem? item,
   ]) {
-    final ratio = aspectRatio != null && aspectRatio.isFinite && aspectRatio > 0
-        ? aspectRatio
-        : 1.0;
     final preview = item?.note.kind == AnnotationKind.bookmark
         ? 64.0
         : aspectRatio == null
         ? math.max(64.0, (width - 16) * .75)
-        : ((width - 16) / ratio)
+        : ((width - 16) / aspectRatio)
               .clamp(64.0, math.max(64.0, width * 2.5))
               .toDouble();
     return NoteGalleryTileMetrics(
@@ -279,17 +308,22 @@ class NoteGalleryLayoutView extends StatelessWidget {
       previewHeight: preview,
       height:
           preview +
-          (item == null
-              ? cardFooterExtent
-              : footerExtentFor?.call(item, width) ?? cardFooterExtent),
+          (item == null ? cardFooterExtent : _footerExtent(item, width)),
     );
   }
 
-  double _defaultRatio(NoteGalleryItem item) => switch (item.note.kind) {
-    AnnotationKind.pageNote => 2 / 3,
-    AnnotationKind.bookmark => 1.5,
-    AnnotationKind.region => 1.0,
-  };
+  double _footerExtent(NoteGalleryItem item, double width) =>
+      footerExtentFor?.call(item, width) ?? cardFooterExtent;
+
+  double _aspectRatio(NoteGalleryItem item) {
+    final measured = aspectRatioFor?.call(item);
+    if (measured != null && measured.isFinite && measured > 0) return measured;
+    return switch (item.note.kind) {
+      AnnotationKind.pageNote => 2 / 3,
+      AnnotationKind.bookmark => 1.5,
+      AnnotationKind.region => 1.0,
+    };
+  }
 
   Widget _item(
     BuildContext context,
@@ -426,6 +460,50 @@ class _MasonryDelegate extends SliverGridDelegate {
       columns != oldDelegate.columns ||
       spacing != oldDelegate.spacing ||
       !listEquals(heights, oldDelegate.heights);
+}
+
+/// Wraps each note in query order, without stretching the last card in a row.
+class _EqualHeightMasonryDelegate extends SliverGridDelegate {
+  const _EqualHeightMasonryDelegate({
+    required this.widths,
+    required this.height,
+    required this.spacing,
+  });
+
+  final List<double> widths;
+  final double height, spacing;
+
+  @override
+  SliverGridLayout getLayout(SliverConstraints constraints) {
+    final available = constraints.crossAxisExtent;
+    final reverse = axisDirectionIsReversed(constraints.crossAxisDirection);
+    final geometry = <SliverGridGeometry>[];
+    var x = 0.0;
+    var y = 0.0;
+    for (final preferredWidth in widths) {
+      final width = math.min(available, preferredWidth);
+      if (x > 0 && x + width > available) {
+        x = 0;
+        y += height + spacing;
+      }
+      geometry.add(
+        SliverGridGeometry(
+          scrollOffset: y,
+          crossAxisOffset: reverse ? available - x - width : x,
+          mainAxisExtent: height,
+          crossAxisExtent: width,
+        ),
+      );
+      x += width + spacing;
+    }
+    return _MasonryGridLayout(geometry);
+  }
+
+  @override
+  bool shouldRelayout(covariant _EqualHeightMasonryDelegate oldDelegate) =>
+      height != oldDelegate.height ||
+      spacing != oldDelegate.spacing ||
+      !listEquals(widths, oldDelegate.widths);
 }
 
 class _MasonryGridLayout extends SliverGridLayout {

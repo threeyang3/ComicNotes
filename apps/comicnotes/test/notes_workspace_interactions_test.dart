@@ -195,7 +195,7 @@ void main() {
   });
 
   testWidgets(
-    'card size and four layouts persist and series headings filter by identity',
+    'card size and display layouts persist and series headings filter by identity',
     (tester) async {
       _viewport(tester);
       final directory = Directory.systemTemp.createTempSync('notes-layout-');
@@ -223,6 +223,11 @@ void main() {
           layout,
         );
         expect(tester.takeException(), isNull);
+        if (layout == NoteGalleryLayout.masonryHeight) {
+          final restored = AppPreferencesStore(file: file);
+          expect(restored.value.noteGalleryLayout, layout);
+          restored.dispose();
+        }
       }
       expect(find.text('本页 3 则'), findsNWidgets(2));
       await tester.enterText(find.byKey(const ValueKey('note-search')), '笔记 0');

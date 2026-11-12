@@ -53,7 +53,8 @@ enum SeriesInfoPosition {
 
 enum NoteGalleryLayout {
   grid('网格'),
-  masonry('瀑布流'),
+  masonry('瀑布流 · 等宽'),
+  masonryHeight('瀑布流 · 等高'),
   list('列表'),
   series('按系列');
 
