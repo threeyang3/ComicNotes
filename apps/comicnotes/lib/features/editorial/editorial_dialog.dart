@@ -1059,6 +1059,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
             const {
               EditorialField.releaseDate,
               EditorialField.japaneseReleaseDate,
+              EditorialField.japaneseEbookReleaseDate,
             }.contains(field)
             ? 'YYYY-MM-DD；不要填连载开始日期'
             : const {

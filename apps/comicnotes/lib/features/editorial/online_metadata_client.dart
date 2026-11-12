@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:html/parser.dart' as html;
 import 'package:xml/xml.dart';
 
 import 'online_metadata_match.dart';
@@ -16,9 +17,17 @@ abstract interface class OnlineMetadataSearcher {
   void close();
 }
 
-/// Fixed, source-specific APIs. No arbitrary web crawling, LLM or remote code.
+abstract interface class OnlinePublisherLookup {
+  bool supportsPublisher(OnlineMetadataCandidate candidate);
+  Future<PublisherVolumeMetadata?> supplementPublisher(
+    OnlineMetadataCandidate candidate,
+  );
+}
+
+/// Fixed catalogue APIs and one ISBN-addressed official publisher page.
 /// Network access is explicit, serial and bounded to protect reader latency.
-class OnlineMetadataClient implements OnlineMetadataSearcher {
+class OnlineMetadataClient
+    implements OnlineMetadataSearcher, OnlinePublisherLookup {
   OnlineMetadataClient({
     HttpClient Function()? clientFactory,
     DateTime Function()? clock,
@@ -29,7 +38,8 @@ class OnlineMetadataClient implements OnlineMetadataSearcher {
   final DateTime Function() _now;
   final _active = <HttpClient>{};
   final _cache = <String, (DateTime, List<OnlineMetadataCandidate>)>{};
-  final _backoff = <OnlineMetadataSource, DateTime>{};
+  final _backoff = <String, DateTime>{};
+  final _publisherBooks = <String, PublisherVolumeMetadata>{};
   Future<void> _queue = Future<void>.value();
   DateTime? _lastRequest;
   bool _closed = false;
@@ -52,10 +62,6 @@ class OnlineMetadataClient implements OnlineMetadataSearcher {
     }
     final task = _queue.then((_) async {
       if (_closed) throw StateError('检索已取消。');
-      final retry = _backoff[source];
-      if (retry != null && _now().isBefore(retry)) {
-        throw StateError('${source.label} 请求受到限流，请稍后再试。');
-      }
       final last = _lastRequest;
       if (last != null) {
         final interval = _now().difference(last);
@@ -89,64 +95,95 @@ class OnlineMetadataClient implements OnlineMetadataSearcher {
     _active.clear();
   }
 
+  @override
+  bool supportsPublisher(OnlineMetadataCandidate candidate) {
+    if (candidate.source != OnlineMetadataSource.ndl) return false;
+    final isbn = normalizeOnlineIsbn(candidate.isbn);
+    return isbn != null &&
+        (isShogakukanPublisher(candidate.publisher) ||
+            (candidate.publisher.trim().isEmpty && isbn.startsWith('978409')));
+  }
+
+  @override
+  Future<PublisherVolumeMetadata?> supplementPublisher(
+    OnlineMetadataCandidate candidate,
+  ) async {
+    if (_closed || !supportsPublisher(candidate)) return null;
+    final isbn = normalizeOnlineIsbn(candidate.isbn)!;
+    final cached = _publisherBooks[isbn];
+    if (cached != null) return cached;
+    final uri = _shogakukanVolumeUri(isbn);
+    final source = await _fetch(null, uri).timeout(const Duration(seconds: 12));
+    final book = parseShogakukanVolume(source, isbn: isbn);
+    if (book != null) {
+      if (_publisherBooks.length >= 32) {
+        _publisherBooks.remove(_publisherBooks.keys.first);
+      }
+      _publisherBooks[isbn] = book;
+    }
+    return book;
+  }
+
   Future<String> _fetch(
-    OnlineMetadataSource source,
+    OnlineMetadataSource? source,
     Uri uri, {
     Map<String, Object?>? post,
   }) async {
-    for (var attempt = 0; attempt < 2; attempt++) {
+    final label = source?.label ?? '小学館';
+    final retry = _backoff[uri.host];
+    if (retry != null && _now().isBefore(retry)) {
+      throw StateError('$label 请求受到限流，请稍后再试。');
+    }
+    final attempts = source == null ? 1 : 2;
+    final timeout = Duration(seconds: source == null ? 8 : 20);
+    for (var attempt = 0; attempt < attempts; attempt++) {
       if (_closed) throw StateError('检索已取消。');
       final client = _clientFactory()
-        ..connectionTimeout = const Duration(seconds: 12);
+        ..connectionTimeout = Duration(seconds: source == null ? 6 : 12);
       _active.add(client);
       try {
         final HttpClientRequest request =
             await (post == null ? client.getUrl(uri) : client.postUrl(uri))
-                .timeout(const Duration(seconds: 15));
+                .timeout(
+                  source == null ? timeout : const Duration(seconds: 15),
+                );
         request.followRedirects = false;
         request.headers.set(
           HttpHeaders.userAgentHeader,
           'Manjian/0.1.0 (https://github.com/threeyang3/ComicNotes) OnlineMetadata/1.0',
         );
-        request.headers.set(
-          HttpHeaders.acceptHeader,
-          source == OnlineMetadataSource.ndl
-              ? 'application/xml, application/rss+xml'
-              : 'application/json',
-        );
+        request.headers.set(HttpHeaders.acceptHeader, switch (source) {
+          null => 'text/html',
+          OnlineMetadataSource.ndl => 'application/xml, application/rss+xml',
+          _ => 'application/json',
+        });
         if (post != null) {
           request.headers.contentType = ContentType.json;
           request.add(utf8.encode(jsonEncode(post)));
         }
-        final response = await request.close().timeout(
-          const Duration(seconds: 20),
-        );
+        final response = await request.close().timeout(timeout);
         if (response.statusCode == 429) {
           final header = response.headers.value(HttpHeaders.retryAfterHeader);
           final seconds = int.tryParse(header ?? '') ?? 60;
-          _backoff[source] = _now().add(
+          _backoff[uri.host] = _now().add(
             Duration(seconds: seconds.clamp(30, 3600).toInt()),
           );
-          throw StateError('${source.label} 请求过于频繁，已暂停继续访问。');
+          throw StateError('$label 请求过于频繁，已暂停继续访问。');
         }
-        if (response.statusCode >= 500 && attempt == 0) {
-          await response.drain<void>();
+        if (response.statusCode >= 500 && attempt + 1 < attempts) {
+          await response.drain<void>().timeout(timeout);
           continue;
         }
         if (response.statusCode != 200) {
-          await response.drain<void>();
-          throw HttpException(
-            '${source.label} 请求失败（HTTP ${response.statusCode}）',
-          );
+          await response.drain<void>().timeout(timeout);
+          throw HttpException('$label 请求失败（HTTP ${response.statusCode}）');
         }
         const limit = 2 * 1024 * 1024;
         if (response.contentLength > limit) {
           throw const FormatException('在线书目超出 2 MiB 大小限制。');
         }
         final bytes = BytesBuilder(copy: false);
-        await for (final chunk in response.timeout(
-          const Duration(seconds: 20),
-        )) {
+        await for (final chunk in response.timeout(timeout)) {
           if (_closed) throw StateError('检索已取消。');
           if (chunk.length > limit - bytes.length) {
             throw const FormatException('在线书目超出 2 MiB 大小限制。');
@@ -155,16 +192,16 @@ class OnlineMetadataClient implements OnlineMetadataSearcher {
         }
         return utf8.decode(bytes.takeBytes());
       } on SocketException {
-        if (attempt == 1) rethrow;
+        if (attempt + 1 == attempts) rethrow;
       } on TimeoutException {
-        if (attempt == 1) rethrow;
+        if (attempt + 1 == attempts) rethrow;
       } finally {
         _active.remove(client);
         client.close(force: true);
       }
       await Future<void>.delayed(const Duration(milliseconds: 600));
     }
-    throw StateError('${source.label} 暂不可用。');
+    throw StateError('$label 暂不可用。');
   }
 
   Future<List<OnlineMetadataCandidate>> _load(
@@ -402,6 +439,47 @@ String _catalogDate(String raw) {
       (match[2] == null ? '' : '-${month.toString().padLeft(2, '0')}') +
       (match[3] == null ? '' : '-${day.toString().padLeft(2, '0')}');
   return result;
+}
+
+Uri _shogakukanVolumeUri(String isbn) =>
+    Uri.https('shogakukan-comic.jp', '/book', {'isbn': isbn});
+
+/// Read only the two labelled tables for this book, never a date from a
+/// recommendation or a page whose printed ISBN differs from the request.
+PublisherVolumeMetadata? parseShogakukanVolume(
+  String text, {
+  required String isbn,
+}) {
+  final expected = normalizeOnlineIsbn(isbn);
+  if (expected == null) return null;
+  final page = html.parse(text);
+  String field(String section, String label) {
+    final rows = page.querySelectorAll('.volume_detail_table .$section tr');
+    for (final row in rows) {
+      if (row.querySelector('th')?.text.trim() == label) {
+        return row.querySelector('td')?.text.trim() ?? '';
+      }
+    }
+    return '';
+  }
+
+  if (normalizeOnlineIsbn(field('detail_paper', 'ISBN')) != expected) {
+    return null;
+  }
+  final title = page.querySelector('#title_box h1')?.text.trim() ?? '';
+  if (title.isEmpty) return null;
+  String preciseDate(String raw) {
+    final date = _catalogDate(raw.replaceAll('/', '-'));
+    return isCompleteOnlineDate(date) ? date : '';
+  }
+
+  return PublisherVolumeMetadata(
+    isbn: expected,
+    title: title,
+    url: _shogakukanVolumeUri(expected).toString(),
+    paperReleaseDate: preciseDate(field('detail_paper', '発売日')),
+    ebookReleaseDate: preciseDate(field('detail_digital', '配信日')),
+  );
 }
 
 List<OnlineMetadataCandidate> parseNdlCandidates(String xmlText) {

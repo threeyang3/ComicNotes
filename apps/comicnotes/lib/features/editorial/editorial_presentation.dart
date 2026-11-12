@@ -39,10 +39,11 @@ const editorialFieldGroups = [
     EditorialField.penciller,
     EditorialField.summary,
   ]),
-  EditorialFieldGroup('日版发行参考', '独立记录日本单行本资料，不替换当前台版等版本的出版信息。', [
+  EditorialFieldGroup('日版发行参考', '纸书发行与电子版上线分别记录，不替换当前文件的出版信息。', [
     EditorialField.japanesePublisher,
     EditorialField.japaneseIsbn,
     EditorialField.japaneseReleaseDate,
+    EditorialField.japaneseEbookReleaseDate,
   ]),
   EditorialFieldGroup('补充信息与来源', '别名、原始语言与来源链接保存在当前文件的整理资料中。', [
     EditorialField.aliases,

@@ -15,6 +15,140 @@ void main() {
     expect(normalizeOnlineIsbn('not an ISBN'), isNull);
   });
 
+  test(
+    'searched ISBN outranks title-only matches and still checks identity',
+    () {
+      const exact = OnlineMetadataCandidate(
+        source: ndl,
+        id: 'exact',
+        title: 'からかい上手の高木さん',
+        isbn: '978-4-09-127389-5',
+        volume: '4',
+        publicationDate: '2016-10',
+      );
+      const matchingName = OnlineMetadataCandidate(
+        source: ndl,
+        id: 'title',
+        title: '擅长捉弄人的高木同学',
+        volume: '4',
+        language: 'ja',
+      );
+      const hints = OnlineMetadataHints(
+        title: '擅长捉弄人的高木同学',
+        volume: '4',
+        searchedIsbn: '4091273890',
+      );
+      final ranked = rankOnlineMetadata(
+        [matchingName, exact],
+        hints,
+        scope: jp,
+      );
+      expect(ranked.first.candidate, same(exact));
+      expect(ranked.first.exactIsbn, isTrue);
+      expect(ranked.first.score, 1);
+      expect(ranked.first.evidence, contains('ISBN 校验一致'));
+      expect(
+        rankOnlineMetadata(
+          [exact, matchingName],
+          const OnlineMetadataHints(
+            title: '擅长捉弄人的高木同学',
+            volume: '5',
+            searchedIsbn: '9784091273895',
+          ),
+          scope: jp,
+        ).first.blocked,
+        isTrue,
+      );
+      final wrongLocal = rankOnlineMetadata(
+        [exact],
+        const OnlineMetadataHints(
+          title: '作品',
+          isbn: '9780306406157',
+          searchedIsbn: '9784091273895',
+        ),
+        scope: jp,
+      ).single;
+      expect(wrongLocal.blocked, isTrue);
+      expect(wrongLocal.warnings, contains('ISBN 与本卷不一致'));
+    },
+  );
+
+  test(
+    'publisher supplements title and dates only for the exact paper ISBN',
+    () {
+      const page = """
+    <div id="title_box"><h1>からかい上手の高木さん ４</h1></div>
+    <div class="volume_detail_table">
+      <div class="detail_paper"><table>
+        <tr><th>発売日</th><td>2016/10/12</td></tr>
+        <tr><th>ISBN</th><td>9784091273895</td></tr>
+      </table></div>
+      <div class="detail_digital"><table>
+        <tr><th>配信日</th><td>2016/11/11</td></tr>
+      </table></div>
+    </div>
+    <table><tr><th>発売日</th><td>2020/12/31</td></tr></table>
+    """;
+      expect(parseShogakukanVolume(page, isbn: '9780306406157'), isNull);
+      final book = parseShogakukanVolume(page, isbn: '9784091273895')!;
+      expect(book.title, 'からかい上手の高木さん ４');
+      expect(
+        parseShogakukanVolume(
+          page.replaceFirst('2016/11/11', '2016/11'),
+          isbn: book.isbn,
+        )!.ebookReleaseDate,
+        isEmpty,
+      );
+
+      const candidate = OnlineMetadataCandidate(
+        source: ndl,
+        id: 'ndl',
+        title: 'からかい上手の高木さん',
+        volume: '4',
+        isbn: '9784091273895',
+        publisher: '小学館',
+        publicationDate: '2016-10',
+        url: 'https://ndlsearch.ndl.go.jp/books/test',
+      );
+      final match = rankOnlineMetadata(
+        [candidate],
+        const OnlineMetadataHints(title: '作品'),
+        scope: jp,
+      ).single.withPublisherVolume(book);
+      expect(
+        match.proposals(jp),
+        containsPair(EditorialField.japaneseReleaseDate, '2016-10-12'),
+      );
+      expect(
+        match.proposals(jp),
+        containsPair(EditorialField.japaneseEbookReleaseDate, '2016-11-11'),
+      );
+      expect(
+        match.proposals(current),
+        isNot(contains(EditorialField.releaseDate)),
+      );
+      final history = EditorialHistory(EditorialContent());
+      stageOnlineFields(history, match, jp, {
+        EditorialField.title,
+        EditorialField.japaneseReleaseDate,
+        EditorialField.japaneseEbookReleaseDate,
+        EditorialField.japaneseIsbn,
+      });
+      expect(
+        history.current.metadata[EditorialField.japaneseEbookReleaseDate],
+        '2016-11-11',
+      );
+      expect(
+        history.current.provenance[EditorialField.title],
+        contains('shogakukan-comic.jp'),
+      );
+      expect(
+        history.current.provenance[EditorialField.japaneseIsbn],
+        contains('ndlsearch.ndl.go.jp'),
+      );
+    },
+  );
+
   test('NDL parses volume, ISBN, edition and full-precision Japanese date', () {
     const xml = '''
     <rss xmlns:dc="http://purl.org/dc/elements/1.1/"

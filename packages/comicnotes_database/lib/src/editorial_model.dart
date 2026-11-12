@@ -22,7 +22,8 @@ enum EditorialField {
   edition('具体出版版本'),
   publisher('当前版本出版社'),
   releaseDate('当前版本发行日期'),
-  japaneseReleaseDate('日本单行本发行日期'),
+  japaneseReleaseDate('日版纸书发行日期'),
+  japaneseEbookReleaseDate('日版电子版上线日期'),
   japanesePublisher('日版出版社'),
   japaneseIsbn('日版 ISBN'),
   isbn('当前版本 ISBN'),
@@ -65,6 +66,7 @@ String? normalizeEditorialValue(EditorialField field, String? value) {
       return '$number';
     case EditorialField.releaseDate:
     case EditorialField.japaneseReleaseDate:
+    case EditorialField.japaneseEbookReleaseDate:
       if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(text)) {
         throw const FormatException('发行日期请使用 YYYY-MM-DD，不要填入连载开始日期。');
       }

@@ -17,6 +17,24 @@ void main() {
     expect(unknown.number, isNull);
   });
 
+  test(
+    'a delimited 日文 tag preserves the work and identifies volume and edition',
+    () {
+      const work = '擅长捉弄人的高木同学';
+      for (final title in [
+        ImportTitle.forLocalPath('/Downloads/$work 第04卷[日文].cbz'),
+        ImportTitle.forScan('第０４巻【日文】.cbz', work),
+        ImportTitle.forScan('$work 04[日文].cbz', work),
+      ]) {
+        expect(title.series, work);
+        expect(title.number, 4);
+        expect(title.edition, '日版');
+        expect(title.publication, '日版 · 第 4 卷');
+      }
+      expect(ImportTitle.parse('漫画日文.cbz').series, '漫画日文');
+    },
+  );
+
   test('a known complete title wins over a shorter local parent name', () {
     final title = ImportTitle.forLocalPath(
       '/漫画/ゴルゴ/ゴルゴ-13 [日版].cbz',

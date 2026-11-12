@@ -10,6 +10,7 @@ Usage: bash tools/run_manjian_acceptance.sh <mode> [input]
   format-library <sample-directory>
   format-samples <sample-directory>
   editorial-samples <sample.cbz> <sample.epub> <sample.pdf>
+  editorial-online <Takagi-volume-4-jp.cbz>
   light-preview
   quark-preview [--restart]
   cloud-auth-preview [--restart|--build-only] [--use-built]
@@ -25,6 +26,7 @@ case "$mode" in
   editorial-samples)
     [[ $# == 4 && -f "$2" && -f "$3" && -f "$4" ]] || usage
     ;;
+  editorial-online) [[ $# == 2 && -f "$input" ]] || usage ;;
   light-preview) [[ $# == 1 ]] || usage ;;
   quark-preview) [[ $# == 1 || ( $# == 2 && "$input" == --restart ) ]] || usage ;;
   cloud-auth-preview) [[ $# == 1 || ( $# == 2 && ( "$input" == --restart || "$input" == --build-only ) ) || ( $# == 3 && "$input" == --restart && "$3" == --use-built ) ]] || usage ;;
@@ -245,6 +247,10 @@ case "$mode" in
       install -m 400 "$sample" "$workspace/samples/$format/$(basename "$sample")"
     done
     run_test integration_test/editorial_samples_smoke_test.dart
+    ;;
+  editorial-online)
+    install -m 400 "$input" "$workspace/擅长捉弄人的高木同学 第04卷[日文].cbz"
+    run_test integration_test/editorial_online_smoke_test.dart
     ;;
   light-preview)
     cd "$app_dir"

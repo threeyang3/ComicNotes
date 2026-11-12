@@ -103,14 +103,16 @@ class ImportTitle {
       return result;
     }
     final stem = fileStem(filename);
-    final remainder = _withoutSeriesPrefix(stem, folder.series);
+    final fileEditions = <String>[];
+    final unlabelledStem = _stripEditions(stem, fileEditions);
+    final remainder = _withoutSeriesPrefix(unlabelledStem, folder.series);
     if (remainder != null && remainder.isNotEmpty) {
       final numbered = _contextNumber.firstMatch(remainder);
       if (numbered != null) {
         final value = _number(numbered.group(1)!);
         if (value != null && value < 1000) {
           final rest = numbered.group(2)?.trim();
-          final labels = <String>[];
+          final labels = [...fileEditions];
           final subtitle = _stripEditions(rest ?? '', labels).trim();
           final edition =
               normalizeDocumentEdition(labels.join(' · ')) ?? folder.edition;
@@ -127,8 +129,8 @@ class ImportTitle {
         }
       }
     }
-    final explicit = _explicitVolume.firstMatch(stem);
-    final bare = _bareNumber.firstMatch(stem);
+    final explicit = _explicitVolume.firstMatch(unlabelledStem);
+    final bare = _bareNumber.firstMatch(unlabelledStem);
     final bareNumber = explicit?.start == 0
         ? _number(explicit!.group(1) ?? explicit.group(2)!)
         : bare == null
@@ -137,7 +139,7 @@ class ImportTitle {
     if (bareNumber != null &&
         (explicit?.start == 0 || bareNumber < 1000) &&
         folder.series.isNotEmpty) {
-      final edition = folder.edition;
+      final edition = result.edition ?? folder.edition;
       return ImportTitle(
         folder.series,
         _publicationTitle(bareNumber, edition, explicit?.group(3)),
@@ -234,6 +236,11 @@ class ImportTitle {
   static final _editionPattern = RegExp(
     r'[（(\[【]?\s*(台版|臺版|日版|港版|简体版|繁体版|简中|繁中|彩版|全彩版|黑白版)\s*[）)\]】]?\s*$',
   );
+  // A delimited language tag is an edition hint, but "日文" inside a
+  // normal book title (for example "漫画日文") is still part of that title.
+  static final _japaneseLanguageTag = RegExp(
+    r'(?:\[\s*日文\s*\]|【\s*日文\s*】|（\s*日文\s*）|\(\s*日文\s*\))\s*$',
+  );
   static final _editionSeparator = RegExp(r'[\s·_-]+$');
   static final _nonVolumePrefix = RegExp(
     r'(?:^|[\s._-])(?:19|20)[0-9]{2}(?:[-._][0-9]{1,2})?$|'
@@ -245,9 +252,10 @@ class ImportTitle {
 
   static String _stripEditions(String title, [List<String>? labels]) {
     while (true) {
-      final match = _editionPattern.firstMatch(title);
+      final language = _japaneseLanguageTag.firstMatch(title);
+      final match = language ?? _editionPattern.firstMatch(title);
       if (match == null) return title;
-      labels?.add(match.group(1)!);
+      labels?.add(language == null ? match.group(1)! : '日版');
       title = title
           .substring(0, match.start)
           .replaceFirst(_editionSeparator, '');
