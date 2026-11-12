@@ -143,7 +143,7 @@ void main() {
           find.byType(ReaderPageCurl),
         );
         expect(effect.axis, vertical ? Axis.vertical : Axis.horizontal);
-        expect(effect.reverse, rtl);
+        expect(effect.reverse, !vertical && rtl);
         expect(effect.outgoing.images, hasLength(2));
         expect(tester.getRect(find.byType(ReaderPageCurl)), paperBounds);
         expect(effect.outgoing.size, paperBounds.size);
@@ -166,7 +166,7 @@ void main() {
         );
         await tester.pump();
         final back = tester.widget<ReaderPageCurl>(find.byType(ReaderPageCurl));
-        expect(back.reverse, !rtl);
+        expect(back.reverse, vertical || !rtl);
         await tester.pumpAndSettle();
         expect(changed, [2, 0]);
         expect(back.outgoing.isDisposed, isTrue);
@@ -222,7 +222,7 @@ void main() {
         expect(slide.outgoing!.images, hasLength(1));
         final firstHalfColor = await _frameCenterColor(tester, slide.outgoing!);
         expect(slide.axis, vertical ? Axis.vertical : Axis.horizontal);
-        expect(slide.reverse, rtl);
+        expect(slide.reverse, !vertical && rtl);
         expect(slide.progress.value, 0);
         final incoming = tester.widget<SlideTransition>(
           find.descendant(
@@ -232,7 +232,7 @@ void main() {
         );
         expect(
           incoming.position.value,
-          vertical ? Offset(0, rtl ? -1 : 1) : Offset(rtl ? -1 : 1, 0),
+          vertical ? const Offset(0, 1) : Offset(rtl ? -1 : 1, 0),
         );
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 90));
@@ -262,7 +262,7 @@ void main() {
           await _frameCenterColor(tester, departure.outgoing!),
           isNot(firstHalfColor),
         );
-        expect(departure.reverse, rtl);
+        expect(departure.reverse, !vertical && rtl);
         await tester.pumpAndSettle();
         expect(departure.outgoing!.isDisposed, isTrue);
         expect(find.text('2 / 2'), findsOneWidget);
@@ -273,7 +273,7 @@ void main() {
           find.byType(ReaderPageSlide),
         );
         expect(returning.outgoing, isNotNull);
-        expect(returning.reverse, !rtl);
+        expect(returning.reverse, vertical || !rtl);
         await tester.pumpAndSettle();
         expect(find.text('1b / 2'), findsOneWidget);
         expect(returning.outgoing!.isDisposed, isTrue);
@@ -600,7 +600,7 @@ void main() {
         onPageChanged: changed.add,
       );
       final pageView = tester.widget<PageView>(find.byType(PageView));
-      expect(pageView.reverse, isTrue);
+      expect(pageView.reverse, !vertical);
       expect(
         pageView.scrollDirection,
         vertical ? Axis.vertical : Axis.horizontal,

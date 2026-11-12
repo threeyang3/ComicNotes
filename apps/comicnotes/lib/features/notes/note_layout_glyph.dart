@@ -1,0 +1,192 @@
+import 'package:flutter/material.dart';
+
+import '../settings/app_preferences.dart';
+
+/// Arrangement diagrams instead of unrelated generic toolbar symbols.
+/// The same glyph is used for the active view and each menu option.
+class NoteLayoutGlyph extends StatelessWidget {
+  const NoteLayoutGlyph({super.key, required this.layout, this.size = 18});
+
+  final NoteGalleryLayout layout;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: '${layout.label}排列',
+    image: true,
+    child: SizedBox.square(
+      dimension: size,
+      child: CustomPaint(
+        painter: _LayoutPainter(
+          layout,
+          IconTheme.of(context).color ??
+              Theme.of(context).colorScheme.onSurface,
+        ),
+      ),
+    ),
+  );
+}
+
+class _LayoutPainter extends CustomPainter {
+  const _LayoutPainter(this.layout, this.color);
+  final NoteGalleryLayout layout;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(size.width / 20, size.height / 20);
+    final stroke = Paint()
+      ..color = color
+      ..strokeWidth = 1.35
+      ..style = PaintingStyle.stroke
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+    void box(double x, double y, double w, double h) => canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(x, y, w, h),
+        const Radius.circular(1.1),
+      ),
+      stroke,
+    );
+    void line(double x, double y, double right) =>
+        canvas.drawLine(Offset(x, y), Offset(right, y), stroke);
+    switch (layout) {
+      case NoteGalleryLayout.grid:
+        for (final x in [2.0, 11.0]) {
+          for (final y in [2.0, 11.0]) {
+            box(x, y, 7, 7);
+          }
+        }
+      case NoteGalleryLayout.masonry:
+        box(2, 2, 7, 10);
+        box(2, 15, 7, 3);
+        box(11, 2, 7, 5);
+        box(11, 10, 7, 8);
+      case NoteGalleryLayout.list:
+        for (final y in [3.0, 9.0, 15.0]) {
+          box(2, y, 3, 3);
+          line(8, y + 1.5, 18);
+        }
+      case NoteGalleryLayout.series:
+        line(2, 2, 11);
+        box(2, 5, 6, 4);
+        box(11, 5, 7, 4);
+        line(2, 12, 11);
+        box(2, 15, 6, 3);
+        box(11, 15, 7, 3);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_LayoutPainter old) =>
+      old.layout != layout || old.color != color;
+}
+
+/// A preset slider commits once on release, never on every pointer movement.
+class NoteThumbnailScale extends StatefulWidget {
+  const NoteThumbnailScale({
+    super.key,
+    required this.value,
+    required this.onChanged,
+  });
+  final double value;
+  final ValueChanged<double> onChanged;
+  @override
+  State<NoteThumbnailScale> createState() => _NoteThumbnailScaleState();
+}
+
+class _NoteThumbnailScaleState extends State<NoteThumbnailScale> {
+  double? _draft;
+  int get _index {
+    final sizes = AppPreferences.noteGalleryCardWidths;
+    var best = 0;
+    for (var i = 1; i < sizes.length; i++) {
+      if ((sizes[i] - widget.value).abs() <
+          (sizes[best] - widget.value).abs()) {
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sizes = AppPreferences.noteGalleryCardWidths;
+    return SizedBox(
+      width: 120,
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: '缩小笔记卡片',
+            constraints: const BoxConstraints.tightFor(width: 24, height: 32),
+            padding: EdgeInsets.zero,
+            onPressed: _index == 0
+                ? null
+                : () => widget.onChanged(sizes[_index - 1]),
+            icon: const Icon(Icons.remove, size: 14),
+          ),
+          Expanded(
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 2,
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+              ),
+              child: Slider(
+                key: const ValueKey('notes-thumbnail-scale'),
+                min: 0,
+                max: (sizes.length - 1).toDouble(),
+                divisions: sizes.length - 1,
+                value: _draft ?? _index.toDouble(),
+                label:
+                    '卡片 ${sizes[(_draft ?? _index.toDouble()).round()].round()}',
+                semanticFormatterCallback: (value) =>
+                    '卡片大小 ${sizes[value.round()].round()}',
+                onChanged: (value) => setState(() => _draft = value),
+                onChangeEnd: (value) {
+                  setState(() => _draft = null);
+                  widget.onChanged(sizes[value.round()]);
+                },
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: '放大笔记卡片',
+            constraints: const BoxConstraints.tightFor(width: 24, height: 32),
+            padding: EdgeInsets.zero,
+            onPressed: _index == sizes.length - 1
+                ? null
+                : () => widget.onChanged(sizes[_index + 1]),
+            icon: const Icon(Icons.add, size: 14),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Hover changes visibility only, not the card's dimensions or hit targets.
+class NoteCardHover extends StatefulWidget {
+  const NoteCardHover({super.key, required this.builder});
+  final Widget Function(BuildContext, bool) builder;
+  @override
+  State<NoteCardHover> createState() => _NoteCardHoverState();
+}
+
+class _NoteCardHoverState extends State<NoteCardHover> {
+  bool _hovered = false;
+  bool _focused = false;
+  @override
+  Widget build(BuildContext context) => Focus(
+    skipTraversal: true,
+    canRequestFocus: false,
+    onFocusChange: (value) => setState(() => _focused = value),
+    child: MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: widget.builder(context, _hovered || _focused),
+    ),
+  );
+}

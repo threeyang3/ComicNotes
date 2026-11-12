@@ -264,6 +264,9 @@ void main() {
     expect(
       tester.renderObject<RenderParagraph>(progressLabel).didExceedMaxLines,
       isFalse,
+      reason:
+          'Progress label: ${tester.getSize(progressLabel)}; '
+          'card: ${tester.getSize(find.byKey(const ValueKey(tw)))}',
     );
     expect(inVolume(jp, find.byType(LinearProgressIndicator)), findsNothing);
     expect(

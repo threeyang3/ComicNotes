@@ -31,8 +31,17 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(imageChannel, null));
     try {
       await _mount(tester, fixture);
+      final copyButton = find
+          .byKey(const ValueKey('copy-capture'))
+          .hitTestable();
+      expect(copyButton, findsNothing);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer();
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(find.text(fixture.note.body)));
+      await tester.pumpAndSettle();
       await _copy(tester, clipboard, () async {
-        await tester.tap(find.byKey(const ValueKey('copy-capture')));
+        await tester.tap(copyButton);
       });
       _expectOriginalPNG(clipboard.calls.single, fixture);
       expect(find.text('已复制完整图片'), findsOneWidget);
@@ -87,9 +96,11 @@ void main() {
           ),
         );
         expect(sourceButton().onPressed, isNull);
+        await tester.tap(find.byTooltip('选择笔记'));
+        await tester.pumpAndSettle();
         await tester.tap(find.byType(Checkbox));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('批量标签'));
+        await tester.tap(find.byTooltip('批量标签'));
         await tester.pumpAndSettle();
         expect(sourceButton().onPressed, isNull);
         expect(find.text('检查原作版本与页面'), findsNothing);

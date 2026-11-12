@@ -60,6 +60,8 @@ void main() {
       _viewport(tester);
       final store = _store();
       await _mount(tester, store);
+      await tester.tap(find.byTooltip('选择笔记'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('check-note-0')));
       await tester.tap(find.byKey(const ValueKey('check-note-1')));
       await tester.pumpAndSettle();
@@ -135,6 +137,8 @@ void main() {
       _viewport(tester);
       final store = _store();
       await _mount(tester, store);
+      await tester.tap(find.byTooltip('选择笔记'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('check-note-0')));
       await tester.tap(find.byKey(const ValueKey('check-note-1')));
       await tester.pumpAndSettle();
@@ -144,18 +148,10 @@ void main() {
       expect(_byId(store, 2).reviewStatus, AnnotationReviewStatus.inbox);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<Checkbox>(find.byKey(const ValueKey('check-note-0')))
-            .value,
-        isFalse,
-      );
-      expect(
-        tester
-            .widget<Checkbox>(find.byKey(const ValueKey('check-note-1')))
-            .value,
-        isFalse,
-      );
+      expect(find.byType(Checkbox), findsNothing);
+      await tester.tap(find.byTooltip('选择笔记'));
+      await tester.pumpAndSettle();
+      expect(_checked(tester), 0);
       await tester.tap(find.byKey(const ValueKey('check-note-0')));
       await tester.tap(find.byKey(const ValueKey('check-note-1')));
       await tester.pumpAndSettle();
@@ -210,10 +206,10 @@ void main() {
       final store = _store();
       await _mount(tester, store, preferences: preferences);
       final initialWidth = tester.getSize(_card(0)).width;
-      await tester.tap(find.byTooltip('卡片大小'));
-      await tester.pumpAndSettle();
-      await tester.tap(_menuItem('小 · 160'));
-      await tester.pumpAndSettle();
+      for (var step = 0; step < 2; step++) {
+        await tester.tap(find.byTooltip('缩小笔记卡片'));
+        await tester.pumpAndSettle();
+      }
       expect(tester.getSize(_card(0)).width, lessThan(initialWidth));
       for (final layout in NoteGalleryLayout.values) {
         await tester.tap(find.byTooltip('笔记显示方式'));

@@ -1,3 +1,4 @@
+import 'package:comicnotes_reader/src/reader_page_curl.dart';
 import 'dart:async';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -2190,6 +2191,243 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets(
+    'mouse drag from centre continuously updates the frozen outgoing sheet',
+    (tester) async {
+      await _setViewport(tester);
+      final changed = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TurnColourDocument(),
+            preferences: const ReaderPreferences(
+              direction: 'leftToRight',
+              turnEffect: 'curl',
+            ),
+            onPageChanged: changed.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _decodeVisibleImages(tester);
+      final bounds = tester.getRect(
+        find.byKey(const ValueKey('reader-trackpad')),
+      );
+      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await pointer.down(bounds.center);
+      await tester.pump(const Duration(milliseconds: 10));
+      await pointer.moveBy(const Offset(-20, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+      final first = tester.widget<ReaderPageCurl>(
+        find.byKey(const ValueKey('reader-page-curl')),
+      );
+      final progress = first.progress.value;
+      final outgoing = first.outgoing;
+      expect(outgoing.sourcePages, [0]);
+      await pointer.moveBy(const Offset(-160, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+      final next = tester.widget<ReaderPageCurl>(
+        find.byKey(const ValueKey('reader-page-curl')),
+      );
+      expect(next.progress.value, greaterThan(progress));
+      expect(next.outgoing, same(outgoing));
+      expect(
+        tester.widget<PageView>(find.byType(PageView)).controller!.page,
+        closeTo(1, .01),
+      );
+      expect(
+        changed,
+        isEmpty,
+        reason: 'revealing the destination is not a reading-progress commit',
+      );
+      final pixels = await tester.runAsync(
+        () => outgoing.images.single.toByteData(),
+      );
+      expect(pixels, isNotNull);
+      expect(
+        pixels!.getUint8(0),
+        greaterThan(200),
+      ); // original red, NOT next blue
+      expect(pixels.getUint8(2), lessThan(50));
+      await pointer.up();
+      await tester.pumpAndSettle();
+      expect(changed, [1]);
+      expect(find.text('2 / 4'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'cancelled direct drag restores the original viewport without progress writes',
+    (tester) async {
+      await _setViewport(tester);
+      final changed = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TurnColourDocument(),
+            preferences: const ReaderPreferences(turnEffect: 'curl'),
+            onPageChanged: changed.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _decodeVisibleImages(tester);
+      final bounds = tester.getRect(
+        find.byKey(const ValueKey('reader-trackpad')),
+      );
+      final pointer = await tester.startGesture(
+        bounds.center,
+        kind: PointerDeviceKind.mouse,
+      );
+      await pointer.moveBy(const Offset(-220, 0));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('reader-page-curl')), findsOneWidget);
+      await pointer.cancel();
+      await tester.pumpAndSettle();
+      expect(changed, isEmpty);
+      expect(
+        tester.widget<PageView>(find.byType(PageView)).controller!.page,
+        closeTo(0, .01),
+      );
+      expect(find.text('1 / 4'), findsOneWidget);
+      expect(find.byKey(const ValueKey('reader-page-curl')), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'large excursion then return to origin cancels instead of using stale distance',
+    (tester) async {
+      await _setViewport(tester);
+      final changed = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TurnColourDocument(),
+            preferences: const ReaderPreferences(turnEffect: 'curl'),
+            onPageChanged: changed.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _decodeVisibleImages(tester);
+      final start = tester.getCenter(
+        find.byKey(const ValueKey('reader-trackpad')),
+      );
+      final pointer = await tester.startGesture(
+        start,
+        kind: PointerDeviceKind.mouse,
+      );
+      await pointer.moveTo(start + const Offset(-250, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+      await pointer.moveTo(start + const Offset(-2, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+      await pointer.up();
+      await tester.pumpAndSettle();
+      expect(changed, isEmpty);
+      expect(find.text('1 / 4'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final (direction, layout, delta) in [
+    ('leftToRight', 'horizontal', const Offset(-220, 0)),
+    ('rightToLeft', 'horizontal', const Offset(220, 0)),
+    ('rightToLeft', 'vertical', const Offset(0, -220)),
+  ]) {
+    testWidgets('direct touch drag commits once: $direction/$layout', (
+      tester,
+    ) async {
+      await _setViewport(tester);
+      final changed = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TurnColourDocument(),
+            preferences: ReaderPreferences(
+              turnEffect: 'curl',
+              direction: direction,
+              layout: layout,
+            ),
+            onPageChanged: changed.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _decodeVisibleImages(tester);
+      final pointer = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey('reader-trackpad'))),
+      );
+      await pointer.moveBy(delta / 2);
+      await tester.pump(const Duration(milliseconds: 16));
+      await pointer.moveBy(delta / 2);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(changed, isEmpty);
+      await pointer.up();
+      await tester.pumpAndSettle();
+      expect(changed, [1]);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('direct drag respects both halves of a wide page', (
+    tester,
+  ) async {
+    await _setViewport(tester);
+    final changed = <int>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: _TestDocument(3),
+          preferences: const ReaderPreferences(
+            direction: 'leftToRight',
+            turnEffect: 'curl',
+            splitWide: true,
+          ),
+          onPageChanged: changed.add,
+        ),
+      ),
+    );
+    final context = tester.element(find.byType(ComicReaderScreen));
+    await tester.runAsync(
+      () => precacheImage(
+        readerImageProvider(
+          _TestDocument._png,
+          width: readerPageDecodeWidth(1280),
+        ),
+        context,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1a / 3'), findsOneWidget);
+    final start = tester.getCenter(
+      find.byKey(const ValueKey('reader-trackpad')),
+    );
+    var pointer = await tester.startGesture(
+      start,
+      kind: PointerDeviceKind.mouse,
+    );
+    await pointer.moveBy(const Offset(-250, 0));
+    await tester.pump(const Duration(milliseconds: 16));
+    await pointer.up();
+    await tester.pumpAndSettle();
+    expect(find.text('1b / 3'), findsOneWidget);
+    expect(changed, isEmpty);
+    pointer = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
+    await pointer.moveBy(const Offset(-250, 0));
+    await tester.pump(const Duration(milliseconds: 16));
+    await pointer.up();
+    await tester.pumpAndSettle();
+    expect(changed, [1]);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
 
 Future<void> _awaitProgressPreview(WidgetTester tester, int page) async {
@@ -2457,4 +2695,23 @@ class _TallVolumeDocument extends _TestDocument {
 
   @override
   Future<Uint8List> readPage(int index) async => _bytes;
+}
+
+/// Visually distinguish departing and destination pages in frame regressions.
+class _TurnColourDocument extends _TestDocument {
+  _TurnColourDocument() : super(4, portrait: true);
+  final _images = List<Uint8List>.generate(4, (page) {
+    final image = img.Image(width: 24, height: 40);
+    for (var y = 0; y < 40; y++) {
+      for (var x = 0; x < 24; x++) {
+        image.setPixelRgb(x, y, page == 0 ? 230 : 20, 20, page == 0 ? 20 : 230);
+      }
+    }
+    return Uint8List.fromList(img.encodePng(image));
+  });
+  @override
+  Future<Uint8List> readPage(int index) async {
+    readPages.add(index);
+    return _images[index];
+  }
 }
