@@ -388,10 +388,10 @@ void main() {
       expect(find.text('Updated list'), findsWidgets);
       await tester.tap(find.text('Updated list').first);
       await tester.pumpAndSettle();
-      expect(find.text('卷册与版本'), findsOneWidget);
+      expect(find.text('卷册列表'), findsOneWidget);
       await rename('Updated detail');
       expect(find.text('Updated detail'), findsWidgets);
-      expect(find.text('卷册与版本'), findsOneWidget);
+      expect(find.text('卷册列表'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

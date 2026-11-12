@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   for (final width in [280.0, 640.0, 1400.0]) {
-    for (final cover in [128.0, 160.0, 200.0]) {
+    for (final cover in [128.0, 160.0, 200.0, 240.0]) {
       for (final scale in [1.0, 1.5]) {
         testWidgets('shelf fits $width, cover $cover, text $scale', (
           tester,
@@ -56,5 +56,36 @@ void main() {
         });
       }
     }
+  }
+
+  for (final width in [700.0, 1200.0]) {
+    testWidgets('each cover preset is distinct at $width', (tester) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final rendered = <double>[];
+      for (final cover in [128.0, 160.0, 200.0, 240.0]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ShelfGrid(
+                key: ValueKey(cover),
+                coverWidth: cover,
+                itemCount: 8,
+                itemBuilder: (_, _) =>
+                    const CNPosterCard(title: '封面尺寸', subtitle: '1 卷'),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        rendered.add(tester.getSize(find.byType(CNPosterCard).first).width);
+      }
+      for (var index = 1; index < rendered.length; index++) {
+        expect(rendered[index], greaterThan(rendered[index - 1]));
+      }
+      expect(tester.takeException(), isNull);
+    });
   }
 }

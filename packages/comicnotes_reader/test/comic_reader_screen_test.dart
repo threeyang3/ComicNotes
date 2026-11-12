@@ -2072,6 +2072,124 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('1a / 3'), findsOneWidget);
   });
+
+  for (final (direction, nextOnLeft) in [
+    ('leftToRight', false),
+    ('rightToLeft', true),
+  ]) {
+    testWidgets('tap turn zones follow $direction', (tester) async {
+      await _setViewport(tester);
+      final changed = <int>[];
+      final document = _TestDocument(5);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            initialPage: 2,
+            preferences: ReaderPreferences(direction: direction),
+            onPageChanged: changed.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _decodeVisibleImages(tester);
+      final bounds = tester.getRect(
+        find.byKey(const ValueKey('reader-trackpad')),
+      );
+      final y = bounds.center.dy;
+      final next = nextOnLeft ? bounds.left + 30 : bounds.right - 30;
+      final previous = nextOnLeft ? bounds.right - 30 : bounds.left + 30;
+
+      await tester.tapAt(Offset(next, y));
+      await tester.pumpAndSettle();
+      expect(changed.last, 3);
+      expect(find.text('4 / 5'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tapAt(Offset(previous, y));
+      await tester.pumpAndSettle();
+      expect(changed.last, 2);
+      expect(find.text('3 / 5'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  for (final (effect, previewKey) in [
+    ('curl', 'reader-page-curl'),
+    ('slide', 'reader-drag-page-slide'),
+  ]) {
+    testWidgets('long-press drag previews and commits a $effect turn', (
+      tester,
+    ) async {
+      await _setViewport(tester);
+      final changed = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TestDocument(4),
+            preferences: ReaderPreferences(turnEffect: effect),
+            onPageChanged: changed.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _decodeVisibleImages(tester);
+      final bounds = tester.getRect(
+        find.byKey(const ValueKey('reader-trackpad')),
+      );
+      final drag = await tester.startGesture(
+        Offset(bounds.left + 120, bounds.center.dy),
+      );
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 40));
+      await drag.moveBy(const Offset(-300, 0));
+      await tester.pump();
+      expect(find.byKey(ValueKey(previewKey)), findsOneWidget);
+      expect(changed, isEmpty);
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(changed, [1]);
+      expect(find.text('2 / 4'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets(
+    'plain drag previews a curl turn without waiting for long press',
+    (tester) async {
+      await _setViewport(tester);
+      final changed = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TestDocument(4),
+            preferences: const ReaderPreferences(turnEffect: 'curl'),
+            onPageChanged: changed.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _decodeVisibleImages(tester);
+      final bounds = tester.getRect(
+        find.byKey(const ValueKey('reader-trackpad')),
+      );
+      final drag = await tester.startGesture(
+        Offset(bounds.left + 120, bounds.center.dy),
+      );
+      await drag.moveBy(const Offset(-150, 0));
+      await drag.moveBy(const Offset(-150, 0));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('reader-page-curl')), findsOneWidget);
+      expect(changed, isEmpty);
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(changed, [1]);
+      expect(find.text('2 / 4'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }
 
 Future<void> _awaitProgressPreview(WidgetTester tester, int page) async {

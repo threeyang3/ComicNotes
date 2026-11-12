@@ -103,7 +103,11 @@ ui.Rect resizeCoverCrop(
 /// Decode once into a bounded working image. Both dimensions are explicit so
 /// a long strip cannot produce a full-resolution decode or a zero-width frame.
 /// The caller owns and must dispose the returned image.
-Future<ui.Image> decodeCoverCropPreview(Uint8List bytes) async {
+Future<ui.Image> decodeCoverCropPreview(
+  Uint8List bytes, {
+  int maxEdge = 1600,
+}) async {
+  if (maxEdge < 1) throw ArgumentError.value(maxEdge, 'maxEdge');
   final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
   ui.ImageDescriptor? descriptor;
   ui.Codec? codec;
@@ -111,7 +115,7 @@ Future<ui.Image> decodeCoverCropPreview(Uint8List bytes) async {
     descriptor = await ui.ImageDescriptor.encoded(buffer);
     final scale = math.min(
       1.0,
-      1600 / math.max(descriptor.width, descriptor.height),
+      maxEdge / math.max(descriptor.width, descriptor.height),
     );
     codec = await descriptor.instantiateCodec(
       targetWidth: math.max(1, (descriptor.width * scale).round()),

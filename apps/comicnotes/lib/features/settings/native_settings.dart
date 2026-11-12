@@ -21,6 +21,7 @@ class NativeSettingsController with WidgetsBindingObserver {
     this.onReadingSync,
     this.onBaiduUpload,
     this.onNutstoreSync,
+    this.onNutstoreSyncNow,
     this.onAgentSettings,
     this.onLocalStorage,
     this.onFileAssociations,
@@ -42,6 +43,7 @@ class NativeSettingsController with WidgetsBindingObserver {
   final VoidCallback? onAccounts, onBangumi, onBackup, onNotes, onReadingSync;
   final VoidCallback? onBaiduUpload,
       onNutstoreSync,
+      onNutstoreSyncNow,
       onAgentSettings,
       onLocalStorage;
   final VoidCallback? onFileAssociations;
@@ -62,6 +64,7 @@ class NativeSettingsController with WidgetsBindingObserver {
     'readingSync': onReadingSync,
     'baiduUpload': onBaiduUpload,
     'nutstoreSync': onNutstoreSync,
+    'nutstoreSyncNow': onNutstoreSyncNow,
     'agentSettings': onAgentSettings,
     'localStorage': onLocalStorage,
     'fileAssociations': onFileAssociations,
@@ -98,6 +101,7 @@ class NativeSettingsController with WidgetsBindingObserver {
                 'bangumi',
                 'backup',
                 'notes',
+                'nutstoreSyncNow',
               }.contains(entry.key))
             entry.key: entry.value != null,
       },

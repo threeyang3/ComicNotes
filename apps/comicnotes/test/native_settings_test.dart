@@ -93,6 +93,7 @@ void main() {
       'bangumi': false,
       'backup': false,
       'notes': true,
+      'nutstoreSyncNow': false,
     });
     await change('appearance', 'dark');
     await change('startupPage', 'lastRead');
@@ -359,7 +360,7 @@ void main() {
   });
 
   test('only enabled native data actions execute', () async {
-    var accounts = 0, bangumi = 0, notes = 0, automation = 0;
+    var accounts = 0, bangumi = 0, notes = 0, automation = 0, syncNow = 0;
     controller = NativeSettingsController(
       appPreferences: app,
       readerPreferences: reader,
@@ -367,16 +368,20 @@ void main() {
       onBangumi: () => bangumi++,
       onNotes: () => notes++,
       onAgentSettings: () => automation++,
+      onNutstoreSyncNow: () => syncNow++,
     );
     expect((controller!.snapshot['actions'] as Map)['agentSettings'], isTrue);
+    expect((controller!.snapshot['actions'] as Map)['nutstoreSyncNow'], isTrue);
     await native('action', {'id': 'accounts'});
     await native('action', {'id': 'bangumi'});
     await native('action', {'id': 'notes'});
     await native('action', {'id': 'agentSettings'});
+    await native('action', {'id': 'nutstoreSyncNow'});
     expect(accounts, 1);
     expect(bangumi, 1);
     expect(notes, 1);
     expect(automation, 1);
+    expect(syncNow, 1);
     for (final id in ['backup', 'unknown']) {
       await expectLater(
         native('action', {'id': id}),

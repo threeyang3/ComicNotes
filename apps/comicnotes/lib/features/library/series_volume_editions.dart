@@ -77,8 +77,8 @@ SeriesSummary filterSeriesEdition(
       : summarizeSeries(entries).single;
 }
 
-class SeriesEditionFilterBar extends StatelessWidget {
-  const SeriesEditionFilterBar({
+class SeriesEditionFilterMenu extends StatelessWidget {
+  const SeriesEditionFilterMenu({
     super.key,
     required this.options,
     required this.selected,
@@ -90,54 +90,66 @@ class SeriesEditionFilterBar extends StatelessWidget {
   final ValueChanged<SeriesEditionFilter> onChanged;
 
   @override
+  Widget build(BuildContext context) => KeyedSubtree(
+    key: ValueKey(selected),
+    child: SeriesVolumeMenuButton<SeriesEditionFilter>(
+      key: const ValueKey('series-edition-filter-menu'),
+      tooltip: '版本筛选',
+      icon: CupertinoIcons.doc_on_doc,
+      initialValue: selected,
+      active: !selected.isAll,
+      onSelected: onChanged,
+      itemBuilder: (_) => [
+        for (final option in options)
+          CNCheckedMenuItem(
+            value: option.filter,
+            checked: option.filter == selected,
+            child: Text('${option.filter.label} · ${option.count} 个文件'),
+          ),
+      ],
+    ),
+  );
+}
+
+class SeriesVolumeMenuButton<T> extends StatelessWidget {
+  const SeriesVolumeMenuButton({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.itemBuilder,
+    required this.onSelected,
+    this.initialValue,
+    this.active = false,
+    this.enabled = true,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final PopupMenuItemBuilder<T> itemBuilder;
+  final PopupMenuItemSelected<T> onSelected;
+  final T? initialValue;
+  final bool active;
+  final bool enabled;
+
+  @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    return LayoutBuilder(
-      builder: (context, constraints) => Wrap(
-        spacing: 6,
-        runSpacing: 4,
-        children: [
-          for (final option in options)
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: constraints.maxWidth),
-              child: Tooltip(
-                message: '${option.filter.label} · ${option.count} 个文件',
-                child: ChoiceChip(
-                  key: ValueKey(option.filter),
-                  selected: option.filter == selected,
-                  showCheckmark: false,
-                  onSelected: (_) => onChanged(option.filter),
-                  label: Text(
-                    '${option.filter.label} ${option.count}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  labelStyle: TextStyle(
-                    fontSize: 12,
-                    color: option.filter == selected
-                        ? palette.accent
-                        : palette.textSecondary,
-                  ),
-                  backgroundColor: palette.surfaceElevated,
-                  selectedColor: Color.alphaBlend(
-                    palette.accent.withValues(alpha: .1),
-                    palette.surfaceElevated,
-                  ),
-                  surfaceTintColor: Colors.transparent,
-                  side: BorderSide(
-                    color: option.filter == selected
-                        ? palette.accent.withValues(alpha: .3)
-                        : palette.separator,
-                  ),
-                  shape: const StadiumBorder(),
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-              ),
-            ),
-        ],
+    return CNPopupMenuButton<T>(
+      tooltip: tooltip,
+      initialValue: initialValue,
+      enabled: enabled,
+      padding: EdgeInsets.zero,
+      style: IconButton.styleFrom(
+        fixedSize: const Size.square(32),
+        minimumSize: const Size.square(32),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        backgroundColor: active ? palette.selected : Colors.transparent,
+        foregroundColor: active ? palette.accent : palette.textSecondary,
+        hoverColor: palette.hover,
       ),
+      icon: Icon(icon, size: 16),
+      onSelected: onSelected,
+      itemBuilder: itemBuilder,
     );
   }
 }

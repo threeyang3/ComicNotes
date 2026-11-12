@@ -322,10 +322,24 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   Stopwatch? _pageTurnMemoryPressure;
   bool _pageTurnReverse = false;
   bool _slidingPageTurn = false;
+  bool _interactivePageTurn = false;
+  bool _interactivePageTurnCompleting = false;
+  bool _rawPageTurnActive = false;
+  int _interactiveTurnGeneration = 0;
+  bool? _interactiveTurnForward;
+  double _interactiveTurnDistance = 0;
   bool _applicationActive = true;
-  double _stepDrag = 0, _endOverscroll = 0;
+  double _endOverscroll = 0;
   bool _dragStartedAtEnd = false;
   bool _showingVolumeEnd = false;
+  int? _pageTapPointer;
+  Offset? _pageTapStart;
+  int? _rawPageTurnPointer;
+  Offset? _rawPageTurnStart;
+  Duration? _pageTapStartedAt;
+  Duration? _lastPageTapAt;
+  Offset? _lastPageTapPosition;
+  bool _pageTapMoved = false;
   int _nativePanelDepth = 0;
   bool? _reportedReadingPaused;
   bool _readingPauseScheduled = false;
@@ -646,6 +660,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   bool get _supportsFullscreen =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
   Offset _doubleTapPosition = Offset.zero;
+  bool _doubleTapIncludesEdges = false;
 
   ReaderPreferences get _preferences => ReaderPreferences(
     fit: _fit.name,
@@ -1010,7 +1025,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   void _focusImage(PointerDownEvent event) {
     if (_annotationMode || event.buttons != kPrimaryButton) return;
-    if (_canTapForFocusMode && _isViewportCenter(event.localPosition)) return;
+    if (_canTapForFocusMode &&
+        _isControlTapZone(
+          event.localPosition,
+          includeEdges: event.kind == PointerDeviceKind.mouse,
+        )) {
+      return;
+    }
     final pages = _layout == ReaderLayout.continuous
         ? [_closestContinuousPage(event.position)]
         : _pagesFor(_page);
@@ -1658,6 +1679,76 @@ Shift + ↑ / ↓  左转／右转当前页
     }
   }
 
+  bool get _usesStepDragGestures =>
+      _effectiveTurnEffect != ReaderTurnEffect.slide ||
+      (_splitWidePages && _currentPageIsWide);
+
+  void _startRawPageTurnCandidate(PointerDownEvent event) {
+    if (!_canStartInteractiveTurn ||
+        !_usesStepDragGestures ||
+        !_isPageTurnZone(event.localPosition, includeEdges: false)) {
+      return;
+    }
+    _rawPageTurnPointer = event.pointer;
+    _rawPageTurnStart = event.localPosition;
+  }
+
+  void _updateRawPageTurn(PointerMoveEvent event) {
+    if (event.pointer != _rawPageTurnPointer) return;
+    final start = _rawPageTurnStart;
+    if (start == null) return;
+    final delta = event.localPosition - start;
+    if (delta.distance < 8) return;
+    final horizontal = _layout == ReaderLayout.horizontal;
+    final primary = horizontal ? delta.dx : delta.dy;
+    final cross = horizontal ? delta.dy : delta.dx;
+    if (primary.abs() < cross.abs() * 1.15) {
+      _rawPageTurnPointer = null;
+      _rawPageTurnStart = null;
+      return;
+    }
+    if (_effectiveTurnEffect == ReaderTurnEffect.none) return;
+    if (_interactivePageTurn) return;
+    if (!_beginInteractiveTurn(start)) {
+      _rawPageTurnPointer = null;
+      _rawPageTurnStart = null;
+      return;
+    }
+    _rawPageTurnActive = true;
+    _updateInteractiveTurnAt(delta);
+  }
+
+  void _finishRawPageTurn(PointerUpEvent event) {
+    if (event.pointer != _rawPageTurnPointer) return;
+    final start = _rawPageTurnStart;
+    _rawPageTurnPointer = null;
+    _rawPageTurnStart = null;
+    if (start != null && _effectiveTurnEffect == ReaderTurnEffect.none) {
+      final delta = event.localPosition - start;
+      final distance = _layout == ReaderLayout.horizontal ? delta.dx : delta.dy;
+      final cross = _layout == ReaderLayout.horizontal ? delta.dy : delta.dx;
+      if (distance.abs() < 120 || distance.abs() < cross.abs() * 1.15) {
+        return;
+      }
+      final next = _direction == ComicReadingDirection.rightToLeft
+          ? distance > 0
+          : distance < 0;
+      next ? _nextReadingStep() : _previousReadingStep();
+      return;
+    }
+    if (!_rawPageTurnActive) return;
+    _rawPageTurnActive = false;
+    _endInteractiveTurnWithVelocity(Velocity.zero);
+  }
+
+  void _cancelRawPageTurn() {
+    _rawPageTurnPointer = null;
+    _rawPageTurnStart = null;
+    if (!_rawPageTurnActive) return;
+    _rawPageTurnActive = false;
+    unawaited(_finishInteractiveTurn(commit: false));
+  }
+
   Widget _viewport(Widget child) => LayoutBuilder(
     key: _viewportKey,
     builder: (context, constraints) {
@@ -1671,7 +1762,35 @@ Shift + ↑ / ↓  左转／右转当前页
       _scheduleRestore();
       return Listener(
         key: const ValueKey('reader-trackpad'),
-        onPointerDown: _focusImage,
+        onPointerDown: (event) {
+          _focusImage(event);
+          if (event.buttons != kPrimaryButton || _pageTapPointer != null) {
+            if (_interactivePageTurn) _cancelRawPageTurn();
+            return;
+          }
+          _pageTapPointer = event.pointer;
+          _pageTapStart = event.localPosition;
+          _pageTapStartedAt = event.timeStamp;
+          _pageTapMoved = false;
+          _startRawPageTurnCandidate(event);
+        },
+        onPointerMove: (event) {
+          if (event.pointer != _pageTapPointer || _pageTapStart == null) return;
+          if ((event.localPosition - _pageTapStart!).distance > 8) {
+            _pageTapMoved = true;
+          }
+          _updateRawPageTurn(event);
+        },
+        onPointerUp: (event) {
+          _finishRawPageTurn(event);
+          _finishPageTap(event);
+        },
+        onPointerCancel: (event) {
+          if (event.pointer == _pageTapPointer) {
+            _cancelRawPageTurn();
+            _clearPageTap();
+          }
+        },
         onPointerSignal: (_) {
           if (_layout == ReaderLayout.continuous) _forgetAnchor();
         },
@@ -1680,22 +1799,24 @@ Shift + ↑ / ↓  左转／右转当前页
         onPointerPanZoomEnd: _trackpadEnd,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTapUp: _canTapForFocusMode
-              ? (details) {
-                  if (_isViewportCenter(details.localPosition)) {
-                    _setFocusMode(!_focusMode);
-                  }
-                }
-              : null,
+          onTapUp: _canTapForFocusMode ? _handleReaderTap : null,
           onDoubleTapDown: _annotationMode
               ? null
-              : (details) => _doubleTapPosition = details.localPosition,
+              : (details) {
+                  _doubleTapPosition = details.localPosition;
+                  _doubleTapIncludesEdges =
+                      details.kind == PointerDeviceKind.mouse;
+                },
           onDoubleTap: _annotationMode
               ? null
-              : () => _zoom(
-                  _zoomScale > 1.01 ? 1 : 2,
-                  anchor: _doubleTapPosition,
-                ),
+              : () {
+                  if (!_isControlTapZone(
+                    _doubleTapPosition,
+                    includeEdges: _doubleTapIncludesEdges,
+                  ))
+                    return;
+                  _zoom(_zoomScale > 1.01 ? 1 : 2, anchor: _doubleTapPosition);
+                },
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -1706,7 +1827,8 @@ Shift + ↑ / ↓  左转／右转当前页
                 panEnabled: !_annotationMode && _zoomScale > 1.01,
                 scaleEnabled: !_annotationMode,
                 onInteractionUpdate: (_) {
-                  if (_pageTurnFrame != null) _stopPageTurn();
+                  if (_pageTurnFrame != null && !_rawPageTurnActive)
+                    _stopPageTurn();
                   _forgetAnchor();
                   _scheduleRestore();
                   final scale = _transform.value.getMaxScaleOnAxis();
@@ -2025,6 +2147,190 @@ Shift + ↑ / ↓  左转／右转当前页
     });
   }
 
+  bool get _canStartInteractiveTurn =>
+      _canCapture &&
+      !_annotationMode &&
+      !_interactivePageTurnCompleting &&
+      _zoomScale <= 1.01 &&
+      _layout != ReaderLayout.continuous &&
+      !_usesSpreads &&
+      (!_atFirstStep || !_atLastStep);
+
+  void _startInteractiveTurn(LongPressStartDetails details) {
+    _rawPageTurnActive = false;
+    _beginInteractiveTurn(details.localPosition);
+  }
+
+  bool _beginInteractiveTurn(Offset localPosition) {
+    if (!_canStartInteractiveTurn ||
+        !_isPageTurnZone(localPosition, includeEdges: false)) {
+      return false;
+    }
+    if (_pageTurnFrame != null || _animatedPosition != null) _stopPageTurn();
+    final effect = _effectiveTurnEffect;
+    final outgoing = effect == ReaderTurnEffect.none
+        ? null
+        : _captureTurnFrame();
+    _interactiveTurnGeneration++;
+    setState(() {
+      _interactivePageTurn = true;
+      _interactivePageTurnCompleting = false;
+      _interactiveTurnForward = null;
+      _interactiveTurnDistance = 0;
+      _pageTurnFrame = outgoing;
+      _slidingPageTurn = false;
+      _pageReveal.value = 0;
+    });
+    _updateReadAheadPause();
+    return true;
+  }
+
+  void _updateInteractiveTurn(LongPressMoveUpdateDetails details) =>
+      _updateInteractiveTurnAt(details.offsetFromOrigin);
+
+  void _updateInteractiveTurnAt(Offset offset) {
+    if (!_interactivePageTurn || _interactivePageTurnCompleting || !mounted) {
+      return;
+    }
+    final horizontal = _layout == ReaderLayout.horizontal;
+    final raw = horizontal ? offset.dx : offset.dy;
+    if (raw.abs() < 6) return;
+    final physicalForward = horizontal
+        ? (raw < 0
+              ? _direction == ComicReadingDirection.leftToRight
+              : _direction == ComicReadingDirection.rightToLeft)
+        : raw < 0;
+    final available = physicalForward
+        ? !_atLastStep || _hasVolumeEnd
+        : !_atFirstStep;
+    if (!available) return;
+    final locked = _interactiveTurnForward;
+    if (locked != null && locked != physicalForward) {
+      if (_pageReveal.value != 0) _pageReveal.value = 0;
+      return;
+    }
+    if (locked == null) {
+      setState(() {
+        _interactiveTurnForward = physicalForward;
+        _pageTurnReverse =
+            physicalForward ==
+            (_direction == ComicReadingDirection.rightToLeft);
+      });
+    }
+    final extent = horizontal ? _viewportSize.width : _viewportSize.height;
+    if (extent <= 0) return;
+    _interactiveTurnDistance = raw.abs();
+    _pageReveal.value = (_interactiveTurnDistance / (extent * .78)).clamp(
+      0.0,
+      .82,
+    );
+  }
+
+  void _endInteractiveTurn(LongPressEndDetails details) =>
+      _endInteractiveTurnWithVelocity(details.velocity);
+
+  void _endInteractiveTurnWithVelocity(Velocity velocity) {
+    if (!_interactivePageTurn || _interactivePageTurnCompleting) return;
+    final forward = _interactiveTurnForward;
+    final pixelsPerSecond = _layout == ReaderLayout.horizontal
+        ? velocity.pixelsPerSecond.dx
+        : velocity.pixelsPerSecond.dy;
+    final velocityForward = _layout == ReaderLayout.horizontal
+        ? (pixelsPerSecond < 0
+              ? _direction == ComicReadingDirection.leftToRight
+              : _direction == ComicReadingDirection.rightToLeft)
+        : pixelsPerSecond < 0;
+    final commit =
+        forward != null &&
+        (_interactiveTurnDistance >= 120 ||
+            _pageReveal.value >= .16 ||
+            (velocityForward == forward && pixelsPerSecond.abs() >= 260));
+    unawaited(_finishInteractiveTurn(commit: commit));
+  }
+
+  Future<void> _finishInteractiveTurn({required bool commit}) async {
+    final generation = ++_interactiveTurnGeneration;
+    _interactivePageTurnCompleting = true;
+    final forward = _interactiveTurnForward;
+    if (!commit || forward == null) {
+      await _pageReveal.animateTo(
+        0,
+        duration: const Duration(milliseconds: 150),
+        curve: Curves.easeOutCubic,
+      );
+      if (!mounted || generation != _interactiveTurnGeneration) return;
+      setState(_releasePageTurn);
+      return;
+    }
+    await _pageReveal.animateTo(
+      1,
+      duration: Duration(
+        milliseconds: (190 * (1 - _pageReveal.value).clamp(.25, 1)).round(),
+      ),
+      curve: Curves.easeOutCubic,
+    );
+    if (!mounted || generation != _interactiveTurnGeneration) return;
+    if (forward && _atLastStep) {
+      setState(_releasePageTurn);
+      unawaited(_showVolumeCompletion());
+      return;
+    }
+    final position = _positionForPage(_page) + (forward ? 1 : -1);
+    if (position < 0 || position >= _displayCount) {
+      setState(_releasePageTurn);
+      return;
+    }
+    _setPage(
+      _pageAtPosition(position),
+      initialSplitHalf: !forward && _splitWidePages && !_usesSpreads ? 1 : 0,
+      animate: false,
+    );
+  }
+
+  Widget _pageTurnPreview(ReaderCurlFrame frame, bool horizontal) {
+    if (!_interactivePageTurn) {
+      return ReaderPageCurl(
+        key: const ValueKey('reader-page-curl'),
+        outgoing: frame,
+        progress: _pageRevealProgress,
+        axis: horizontal ? Axis.horizontal : Axis.vertical,
+        reverse: _pageTurnReverse,
+        paperColor: Theme.of(context).brightness == Brightness.dark
+            ? const Color(0xffc9c7c2)
+            : const Color(0xfffbfaf6),
+      );
+    }
+    return switch (_effectiveTurnEffect) {
+      ReaderTurnEffect.curl => ReaderPageCurl(
+        key: const ValueKey('reader-page-curl'),
+        outgoing: frame,
+        progress: _pageRevealProgress,
+        axis: horizontal ? Axis.horizontal : Axis.vertical,
+        reverse: _pageTurnReverse,
+        paperColor: Theme.of(context).brightness == Brightness.dark
+            ? const Color(0xffc9c7c2)
+            : const Color(0xfffbfaf6),
+      ),
+      ReaderTurnEffect.slide => _InteractivePageFramePreview(
+        key: const ValueKey('reader-drag-page-slide'),
+        frame: frame,
+        progress: _pageRevealProgress,
+        axis: horizontal ? Axis.horizontal : Axis.vertical,
+        reverse: _pageTurnReverse,
+        fade: false,
+      ),
+      ReaderTurnEffect.fade => _InteractivePageFramePreview(
+        key: const ValueKey('reader-drag-page-fade'),
+        frame: frame,
+        progress: _pageRevealProgress,
+        axis: horizontal ? Axis.horizontal : Axis.vertical,
+        reverse: _pageTurnReverse,
+        fade: true,
+      ),
+      ReaderTurnEffect.none => const SizedBox.shrink(),
+    };
+  }
+
   void _releasePageTurn({bool resumeReadAhead = true}) {
     _pageTurnWaitTimer?.cancel();
     _pageTurnWaitTimer = null;
@@ -2032,6 +2338,11 @@ Shift + ↑ / ↓  左转／右转当前页
     final outgoing = _pageTurnFrame;
     _pageTurnFrame = null;
     _slidingPageTurn = false;
+    _interactivePageTurn = false;
+    _interactivePageTurnCompleting = false;
+    _rawPageTurnActive = false;
+    _interactiveTurnForward = null;
+    _interactiveTurnDistance = 0;
     outgoing?.dispose();
     if (resumeReadAhead) _updateReadAheadPause();
     if (outgoing != null && mounted && !_leavingReader) _reportReadingPause();
@@ -2039,6 +2350,7 @@ Shift + ↑ / ↓  左转／右转当前页
 
   void _pageRevealStatusChanged(AnimationStatus status) {
     if (status != AnimationStatus.completed ||
+        _interactivePageTurn ||
         _pageTurnFrame == null ||
         !mounted) {
       return;
@@ -2052,6 +2364,7 @@ Shift + ↑ / ↓  左转／右转当前页
   }) {
     final wasAnimating = _animatedPosition != null;
     _turnGeneration++;
+    _interactiveTurnGeneration++;
     _animatedPosition = null;
     _revealPage = null;
     if (!resumeReadAhead) _pageCache.setReadAheadPaused(true);
@@ -2097,17 +2410,6 @@ Shift + ↑ / ↓  左转／右转当前页
         : kAlwaysCompleteAnimation,
     child: RepaintBoundary(child: child),
   );
-
-  void _stepDragEnd(DragEndDetails details) {
-    final distance = _stepDrag;
-    _stepDrag = 0;
-    final velocity = details.primaryVelocity ?? 0;
-    if (distance.abs() < 48 && velocity.abs() < 350) return;
-    final forward =
-        (distance.abs() >= 48 ? distance < 0 : velocity < 0) !=
-        (_direction == ComicReadingDirection.rightToLeft);
-    forward ? _nextReadingStep() : _previousReadingStep();
-  }
 
   bool _pagingNotification(ScrollNotification notification) {
     if (notification.depth != 0) return false;
@@ -2201,11 +2503,86 @@ Shift + ↑ / ↓  左转／右转当前页
   bool get _canTapForFocusMode =>
       !_annotationMode && _canCapture && !_leavingReader;
 
-  bool _isViewportCenter(Offset point) => Rect.fromCenter(
-    center: _viewportSize.center(Offset.zero),
-    width: (_viewportSize.width / 3).clamp(0.0, _usesSpreads ? 48.0 : 144.0),
-    height: (_viewportSize.height / 3).clamp(0.0, 180.0),
-  ).contains(point);
+  bool get _canTapPageTurn =>
+      _canTapForFocusMode &&
+      _zoomScale <= 1.01 &&
+      _layout != ReaderLayout.continuous &&
+      !_usesSpreads;
+
+  bool _isControlTapZone(Offset point, {bool includeEdges = true}) {
+    if (includeEdges &&
+        (point.dy <= _viewportSize.height * .14 ||
+            point.dy >= _viewportSize.height * .86)) {
+      return true;
+    }
+    if (_usesSpreads) {
+      return Rect.fromCenter(
+        center: _viewportSize.center(Offset.zero),
+        width: 48,
+        height: (_viewportSize.height / 3).clamp(0.0, 180.0),
+      ).contains(point);
+    }
+    return point.dx >= _viewportSize.width / 3 &&
+        point.dx <= _viewportSize.width * 2 / 3;
+  }
+
+  bool _isPageTurnZone(Offset point, {bool includeEdges = true}) =>
+      !_isControlTapZone(point, includeEdges: includeEdges) &&
+      point.dx >= 0 &&
+      point.dx <= _viewportSize.width &&
+      (includeEdges ||
+          (point.dy >= _viewportSize.height * .14 &&
+              point.dy <= _viewportSize.height * .86));
+
+  void _handleReaderTap(TapUpDetails details) {
+    if (!_isControlTapZone(
+      details.localPosition,
+      includeEdges: details.kind == PointerDeviceKind.mouse,
+    ))
+      return;
+    _setFocusMode(!_focusMode);
+  }
+
+  void _finishPageTap(PointerUpEvent event) {
+    final started = _pageTapStart;
+    final startedAt = _pageTapStartedAt;
+    final timestamp = event.timeStamp;
+    final tracked = event.pointer == _pageTapPointer;
+    final moved = _pageTapMoved;
+    _clearPageTap();
+    if (!tracked ||
+        moved ||
+        started == null ||
+        startedAt == null ||
+        event.timeStamp - startedAt > const Duration(milliseconds: 600) ||
+        !_isPageTurnZone(
+          started,
+          includeEdges: event.kind == PointerDeviceKind.mouse,
+        )) {
+      return;
+    }
+    if (!_canTapPageTurn) return;
+    if (_lastPageTapAt case final previous?
+        when timestamp - previous < kDoubleTapTimeout &&
+            _lastPageTapPosition != null &&
+            (started - _lastPageTapPosition!).distance <= kDoubleTapSlop) {
+      return;
+    }
+    final nextSide = _direction == ComicReadingDirection.rightToLeft;
+    final tappedForNext = nextSide
+        ? started.dx < _viewportSize.width / 3
+        : started.dx > _viewportSize.width * 2 / 3;
+    _lastPageTapAt = timestamp;
+    _lastPageTapPosition = started;
+    tappedForNext ? _nextReadingStep() : _previousReadingStep();
+  }
+
+  void _clearPageTap() {
+    _pageTapPointer = null;
+    _pageTapStart = null;
+    _pageTapStartedAt = null;
+    _pageTapMoved = false;
+  }
 
   void _setFocusMode(bool active) {
     if (active == _focusMode) return;
@@ -2604,34 +2981,18 @@ Shift + ↑ / ↓  左转／右转当前页
                       final stepGestures =
                           _effectiveTurnEffect != ReaderTurnEffect.slide ||
                           (_splitWidePages && _currentPageIsWide);
-                      final canSwipeSteps =
-                          stepGestures &&
-                          !_annotationMode &&
-                          _zoomScale <= 1.01 &&
-                          !_volumeBusy &&
-                          !_leavingReader;
+                      final canLongPressTurn = _canStartInteractiveTurn;
                       final horizontal = _layout == ReaderLayout.horizontal;
                       return GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onHorizontalDragStart: canSwipeSteps && horizontal
-                            ? (_) => _stepDrag = 0
+                        onLongPressStart: canLongPressTurn
+                            ? _startInteractiveTurn
                             : null,
-                        onHorizontalDragUpdate: canSwipeSteps && horizontal
-                            ? (details) =>
-                                  _stepDrag += details.primaryDelta ?? 0
+                        onLongPressMoveUpdate: canLongPressTurn
+                            ? _updateInteractiveTurn
                             : null,
-                        onHorizontalDragEnd: canSwipeSteps && horizontal
-                            ? _stepDragEnd
-                            : null,
-                        onVerticalDragStart: canSwipeSteps && !horizontal
-                            ? (_) => _stepDrag = 0
-                            : null,
-                        onVerticalDragUpdate: canSwipeSteps && !horizontal
-                            ? (details) =>
-                                  _stepDrag += details.primaryDelta ?? 0
-                            : null,
-                        onVerticalDragEnd: canSwipeSteps && !horizontal
-                            ? _stepDragEnd
+                        onLongPressEnd: canLongPressTurn
+                            ? _endInteractiveTurn
                             : null,
                         child: Stack(
                           key: _pageTurnViewportKey,
@@ -2731,20 +3092,7 @@ Shift + ↑ / ↓  左转／右转当前页
                                 when !_slidingPageTurn)
                               Positioned.fromRect(
                                 rect: _pageTurnBounds,
-                                child: ReaderPageCurl(
-                                  key: const ValueKey('reader-page-curl'),
-                                  outgoing: frame,
-                                  progress: _pageRevealProgress,
-                                  axis: horizontal
-                                      ? Axis.horizontal
-                                      : Axis.vertical,
-                                  reverse: _pageTurnReverse,
-                                  paperColor:
-                                      Theme.of(context).brightness ==
-                                          Brightness.dark
-                                      ? const Color(0xffc9c7c2)
-                                      : const Color(0xfffbfaf6),
-                                ),
+                                child: _pageTurnPreview(frame, horizontal),
                               ),
                           ],
                         ),
@@ -4540,4 +4888,82 @@ class _PageScrubberState extends State<_PageScrubber> {
       if (_previewPage != null) _buildPreview(context),
     ],
   );
+}
+
+class _InteractivePageFramePreview extends StatelessWidget {
+  const _InteractivePageFramePreview({
+    super.key,
+    required this.frame,
+    required this.progress,
+    required this.axis,
+    required this.reverse,
+    required this.fade,
+  });
+
+  final ReaderCurlFrame frame;
+  final Animation<double> progress;
+  final Axis axis;
+  final bool reverse;
+  final bool fade;
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: CustomPaint(
+      painter: _InteractivePageFramePainter(
+        frame,
+        progress,
+        axis,
+        reverse,
+        fade,
+      ),
+    ),
+  );
+}
+
+class _InteractivePageFramePainter extends CustomPainter {
+  _InteractivePageFramePainter(
+    this.frame,
+    this.progress,
+    this.axis,
+    this.reverse,
+    this.fade,
+  ) : super(repaint: progress);
+
+  final ReaderCurlFrame frame;
+  final Animation<double> progress;
+  final Axis axis;
+  final bool reverse;
+  final bool fade;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (frame.isDisposed || frame.size.isEmpty) return;
+    final t = progress.value.clamp(0.0, 1.0);
+    if (t >= 1) return;
+    if (fade) {
+      canvas.saveLayer(
+        Offset.zero & size,
+        Paint()..color = Colors.white.withValues(alpha: 1 - t),
+      );
+      canvas.drawPicture(frame.picture);
+      canvas.restore();
+      return;
+    }
+    final direction = reverse ? -1.0 : 1.0;
+    final offset = axis == Axis.horizontal
+        ? Offset(-direction * size.width * t, 0)
+        : Offset(0, -direction * size.height * t);
+    canvas.save();
+    canvas.translate(offset.dx, offset.dy);
+    canvas.drawPicture(frame.picture);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_InteractivePageFramePainter oldDelegate) =>
+      frame != oldDelegate.frame ||
+      progress != oldDelegate.progress ||
+      axis != oldDelegate.axis ||
+      reverse != oldDelegate.reverse ||
+      fade != oldDelegate.fade;
 }

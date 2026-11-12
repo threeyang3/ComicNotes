@@ -115,7 +115,10 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
           );
           if (!mounted || _running) return;
           if (request != _previewRequest) continue;
-          final image = await decodeCoverCropPreview(bytes);
+          final image = await decodeCoverCropPreview(
+            bytes,
+            maxEdge: batchCoverPreviewMaxEdge,
+          );
           if (!mounted || _running || request != _previewRequest) {
             image.dispose();
             if (!mounted || _running) return;

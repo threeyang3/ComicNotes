@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:comicnotes/features/covers/batch_cover_crop.dart';
@@ -88,6 +89,7 @@ void main() {
         },
         isCancelled: () => stop,
         onProgress: (_, _) => stop = true,
+        parallelism: 1,
       );
       expect(reads, 1);
       expect(result.saved, 1);
@@ -103,6 +105,32 @@ void main() {
       );
     },
   );
+
+  test('batch cover work overlaps at most two bounded source reads', () async {
+    final entries = [
+      for (var index = 0; index < 5; index++)
+        _entry('parallel-$index', 'parallel-$index'),
+    ];
+    final catalog = MemoryLibraryCatalog(entries);
+    var active = 0;
+    var maximum = 0;
+    final result = await cropPublicationCovers(
+      catalog: catalog,
+      entries: entries,
+      preset: CoverCropPreset.portrait,
+      applicationSupport: temporary,
+      loadOriginal: (_) async {
+        active++;
+        maximum = math.max(maximum, active);
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        active--;
+        return _spread();
+      },
+    );
+    expect(result.saved, 5);
+    expect(result.failed, 0);
+    expect(maximum, 2);
+  });
 
   test(
     'failed saves discard new assets but preserve existing shared files',
@@ -224,6 +252,30 @@ void main() {
         ).single.document.id,
         local.document.id,
       );
+    },
+  );
+
+  test(
+    'batch covers reuse a cached thumbnail instead of reopening the comic',
+    () async {
+      var opens = 0;
+      final source = _spread();
+      final cache = CoverCache(
+        directory: '${temporary.path}/cache',
+        openDocument: (id) async {
+          opens++;
+          return _CoverDocument(id, source, () {});
+        },
+      );
+      addTearDown(cache.dispose);
+      final entry = _entry('cached', 'cached');
+      expect(
+        await cache.load(entry.document, priority: CoverPriority.foreground),
+        isNotNull,
+      );
+      expect(opens, 1);
+      expect(await readBatchCoverCropSource(cache, entry), isNotEmpty);
+      expect(opens, 1);
     },
   );
 

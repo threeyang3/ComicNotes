@@ -264,7 +264,10 @@ class _PageCurlPainter extends CustomPainter {
     );
     _drawInFoldCoordinates(canvas, size, width);
     canvas.restore();
-    canvas.drawColor(paperColor.withValues(alpha: .89), BlendMode.srcOver);
+    // The underside should read as the translucent verso of the departing
+    // sheet. Keep its mirrored ink legible while the paper tint and lighting
+    // still make it distinct from the untouched front of the next page.
+    canvas.drawColor(paperColor.withValues(alpha: .52), BlendMode.srcOver);
     final shadingBounds = Rect.fromLTRB(backBottom, 0, top, height);
     canvas.drawRect(
       shadingBounds,

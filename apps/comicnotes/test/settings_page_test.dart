@@ -210,6 +210,7 @@ void main() {
               readerPreferences: ReaderPreferencesStore(),
               initialCategory: SettingsCategory.data,
               onNutstoreSync: () => opened.add('sync'),
+              onNutstoreSyncNow: () => opened.add('syncNow'),
               onReadingSync: () => opened.add('migration'),
               onAccounts: () => opened.add('accounts'),
               onBangumi: () => opened.add('bangumi'),
@@ -235,6 +236,7 @@ void main() {
       }
       const dataActions = {
         '管理坚果云同步…': 'sync',
+        '立刻同步': 'syncNow',
         '查看 iCloud 旧记录…': 'migration',
         '管理上传…': 'upload',
         '管理存储…': 'storage',

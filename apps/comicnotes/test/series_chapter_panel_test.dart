@@ -123,16 +123,11 @@ void main() {
       expect(inDialog('重试'), findsNothing);
       await tester.tap(find.byTooltip('关闭聚合目录'));
       await tester.pumpAndSettle();
-      final aggregate = find.widgetWithText(TextButton, '聚合目录');
-      expect(
-        tester.getCenter(aggregate).dy,
-        closeTo(tester.getCenter(find.text('卷册与版本')).dy, 2),
-      );
-      expect(
-        tester.getCenter(aggregate).dy,
-        greaterThan(tester.getCenter(find.text('继续阅读')).dy),
-      );
-      await tester.tap(aggregate);
+      expect(find.text('聚合目录'), findsNothing);
+      await tester.tap(find.byTooltip('卷册操作'));
+      await tester.pumpAndSettle();
+      expect(find.text('聚合目录'), findsOneWidget);
+      await tester.tap(find.text('聚合目录'));
       await tester.pumpAndSettle();
       expect(requested, [first, second, third, second]);
       for (final number in [1, 2, 3]) {

@@ -63,7 +63,7 @@ void main() {
     },
   );
 
-  testWidgets('filter chips fit narrow windows and long custom names', (
+  testWidgets('version selector matches the icon-only volume tools', (
     tester,
   ) async {
     _viewport(tester, const Size(280, 640));
@@ -73,7 +73,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: SingleChildScrollView(
-            child: SeriesEditionFilterBar(
+            child: SeriesEditionFilterMenu(
               options: seriesEditionOptions([
                 _entry('custom', 1, edition: edition),
                 _entry('unknown', 2),
@@ -86,8 +86,49 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(tester.widget<ChoiceChip>(_filter(edition)).selected, isTrue);
-    expect(tester.getSize(_filter(edition)).width, lessThanOrEqualTo(280));
+    expect(
+      find.byKey(const ValueKey('series-edition-filter-menu')),
+      findsOneWidget,
+    );
+    expect(find.byType(ChoiceChip), findsNothing);
+    expect(find.text('版本'), findsNothing);
+    expect(find.byIcon(CupertinoIcons.doc_on_doc), findsOneWidget);
+    expect(
+      tester.getSize(find.byKey(const ValueKey('series-edition-filter-menu'))),
+      const Size(32, 32),
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('version menu changes the current version', (tester) async {
+    _viewport(tester, const Size(360, 640));
+    final options = seriesEditionOptions([
+      _entry('taiwan-1', 1, edition: '台版'),
+      _entry('taiwan-2', 2, edition: '台版'),
+      _entry('japan-1', 1, edition: '日版'),
+    ]);
+    var selected = const SeriesEditionFilter.all();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, update) => SeriesEditionFilterMenu(
+              options: options,
+              selected: selected,
+              onChanged: (value) => update(() => selected = value),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('series-edition-filter-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('台版 · 2 个文件'));
+    await tester.pumpAndSettle();
+    expect(selected, SeriesEditionFilter.only('台版'));
+    expect(_filter('台版'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -110,16 +151,15 @@ void main() {
       for (final id in ['japan', 'color', 'unknown']) {
         expect(_row(id), findsNothing);
       }
-      expect(find.text('全部版本 5'), findsOneWidget);
-      expect(find.text('台版 2'), findsOneWidget);
+      expect(_filter('台版'), findsOneWidget);
       preferences.setSeriesVolumeLayout(SeriesVolumeLayout.comfortable);
       await tester.pumpAndSettle();
-      expect(tester.widget<ChoiceChip>(_filter('台版')).selected, isTrue);
+      expect(_filter('台版'), findsOneWidget);
       expect(_row('japan'), findsNothing);
       await tester.pageBack();
       await tester.pumpAndSettle();
       await _enterDetail(tester);
-      expect(tester.widget<ChoiceChip>(_filter('台版')).selected, isTrue);
+      expect(_filter('台版'), findsOneWidget);
       expect(_row('japan'), findsNothing);
       await _chooseFilter(tester, null);
       expect(_row('unknown'), findsOneWidget);
@@ -129,6 +169,25 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('series detail scrollbar hugs the viewport right edge', (
+    tester,
+  ) async {
+    final catalog = MemoryLibraryCatalog([
+      for (var number = 1; number <= 24; number++)
+        _entry('volume-$number', number),
+    ]);
+    await _open(tester, catalog);
+    final scrollbar = find.byKey(const ValueKey('series-detail-scrollbar'));
+    expect(scrollbar, findsOneWidget);
+    final widget = tester.widget<RawScrollbar>(scrollbar);
+    expect(widget.thumbVisibility, isTrue);
+    expect(widget.scrollbarOrientation, ScrollbarOrientation.right);
+    expect(widget.crossAxisMargin, 0);
+    expect(tester.getRect(scrollbar).right, closeTo(1200, .1));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'each version keeps its page anchor across sorting and page sizes',
@@ -145,34 +204,38 @@ void main() {
       addTearDown(preferences.dispose);
       await _open(tester, catalog, preferences: preferences);
       await _chooseFilter(tester, '台版');
-      expect(find.text('1 / 3'), findsOneWidget);
+      expect(find.text('1 / 3'), findsNothing);
       await tester.tap(find.byTooltip('下一组卷册'));
       await tester.pumpAndSettle();
-      expect(find.text('第 11–20 卷'), findsOneWidget);
       expect(_row('taiwan-11'), findsOneWidget);
       await _chooseFilter(tester, '日版');
       expect(find.byTooltip('选择卷册范围'), findsNothing);
       expect(_row('japan-1'), findsOneWidget);
       await _chooseFilter(tester, '台版');
-      expect(find.text('2 / 3'), findsOneWidget);
+      expect(find.text('2 / 3'), findsNothing);
       expect(_row('taiwan-11'), findsOneWidget);
       await tester.tap(find.byTooltip('卷册显示设置'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('每页 20 卷'));
       await tester.pumpAndSettle();
-      expect(find.text('1 / 2'), findsOneWidget);
-      expect(find.text('第 1–20 卷'), findsOneWidget);
-      await tester.tap(find.byTooltip('卷册排序'));
+      expect(find.text('1 / 2'), findsNothing);
+      await tester.tap(find.byTooltip('卷册操作'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('卷号降序').last);
       await tester.pumpAndSettle();
       expect(_row('taiwan-23'), findsOneWidget);
-      expect(find.text('第 4–23 卷'), findsOneWidget);
       expect(_row('japan-1'), findsNothing);
       tester.view.physicalSize = const Size(360, 1000);
       await tester.pumpAndSettle();
-      await tester.ensureVisible(_filter('台版'));
-      expect(_filter('台版').hitTestable(), findsOneWidget);
+      expect(find.text('聚合目录'), findsNothing);
+      expect(find.byTooltip('卷册操作'), findsOneWidget);
+      expect(find.text('卷号升序'), findsNothing);
+      expect(find.text('1 / 2'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('series-edition-filter-menu')),
+        findsOneWidget,
+      );
+      expect(_filter('台版'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -230,7 +293,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
-      expect(find.text('日版 0'), findsOneWidget);
+      expect(_filter('日版'), findsOneWidget);
       expect(find.text('「日版」中暂无文件。'), findsOneWidget);
       expect(find.widgetWithText(TextButton, '聚合目录'), findsNothing);
       expect(
@@ -247,12 +310,8 @@ void main() {
       await tester.tap(find.text('显示全部版本'));
       await tester.pumpAndSettle();
       expect(
-        tester
-            .widget<ChoiceChip>(
-              find.byKey(const ValueKey(SeriesEditionFilter.all())),
-            )
-            .selected,
-        isTrue,
+        find.byKey(const ValueKey(SeriesEditionFilter.all())),
+        findsOneWidget,
       );
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -278,7 +337,9 @@ void main() {
       },
     );
     await _chooseFilter(tester, '日版');
-    await tester.tap(find.widgetWithText(TextButton, '聚合目录'));
+    await tester.tap(find.byTooltip('卷册操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('聚合目录'));
     await tester.pumpAndSettle();
     expect(requested, [
       const DocumentId('japan-1'),
@@ -290,7 +351,9 @@ void main() {
     await tester.tap(find.byTooltip('关闭聚合目录'));
     await tester.pumpAndSettle();
     await _chooseFilter(tester, '台版');
-    await tester.tap(find.widgetWithText(TextButton, '聚合目录'));
+    await tester.tap(find.byTooltip('卷册操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('聚合目录'));
     await tester.pumpAndSettle();
     expect(requested.skip(2), [
       const DocumentId('taiwan-1'),
@@ -376,8 +439,16 @@ Future<void> _enterDetail(WidgetTester tester) async {
 }
 
 Future<void> _chooseFilter(WidgetTester tester, String? edition) async {
-  await tester.ensureVisible(_filter(edition));
-  await tester.tap(_filter(edition));
+  final menu = find.byKey(const ValueKey('series-edition-filter-menu'));
+  await tester.ensureVisible(menu);
+  await tester.tap(menu);
+  await tester.pumpAndSettle();
+  final label = RegExp('^${RegExp.escape(edition ?? '未标注')} · \\d+ 个文件\$');
+  await tester.tap(
+    find.byWidgetPredicate(
+      (widget) => widget is Text && label.hasMatch(widget.data ?? ''),
+    ),
+  );
   await tester.pumpAndSettle();
 }
 

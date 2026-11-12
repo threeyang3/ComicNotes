@@ -290,6 +290,14 @@ const settingsSections = <SettingsSection>[
       button: '管理坚果云同步…',
     ),
     SettingsItem(
+      'nutstoreSyncNow',
+      '立刻同步',
+      'arrow.clockwise',
+      SettingsControl.action,
+      detail: '立即合并本机与远端的书库、进度、笔记和来源配置。',
+      button: '同步',
+    ),
+    SettingsItem(
       'readingSync',
       'iCloud 旧版同步',
       'icloud',

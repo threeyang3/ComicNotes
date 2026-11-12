@@ -142,6 +142,20 @@ void main() {
       expect(_byId(store, 0).reviewStatus, AnnotationReviewStatus.organized);
       expect(_byId(store, 1).reviewStatus, AnnotationReviewStatus.organized);
       expect(_byId(store, 2).reviewStatus, AnnotationReviewStatus.inbox);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<Checkbox>(find.byKey(const ValueKey('check-note-0')))
+            .value,
+        isFalse,
+      );
+      expect(
+        tester
+            .widget<Checkbox>(find.byKey(const ValueKey('check-note-1')))
+            .value,
+        isFalse,
+      );
       await tester.tap(find.byKey(const ValueKey('check-note-0')));
       await tester.tap(find.byKey(const ValueKey('check-note-1')));
       await tester.pumpAndSettle();
@@ -160,6 +174,29 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('context menu returns keyboard focus to the workspace', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final store = _store();
+    await _mount(tester, store);
+    await _context(tester, 1, '标为待整理');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pumpAndSettle();
+    for (var index = 0; index < 3; index++) {
+      expect(
+        tester
+            .widget<Checkbox>(find.byKey(ValueKey('check-note-$index')))
+            .value,
+        isTrue,
+      );
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'card size and four layouts persist and series headings filter by identity',

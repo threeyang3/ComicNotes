@@ -1042,6 +1042,14 @@ private func showManjianContextMenu(view: NSView, args: [String: Any], result: F
   let top = min(max(CGFloat(args["y"] as? Double ?? 0), 0), view.bounds.height)
   let point = NSPoint(x: x, y: view.isFlipped ? top : view.bounds.height - top)
   withExtendedLifetime(selection) { _ = menu.popUp(positioning: nil, at: point, in: view) }
+  // NSMenu owns a nested event loop. Its close event can finish after popUp
+  // returns and reclaim first responder, so restore Flutter again on the next
+  // main-queue turn. Without this, subsequent hardware keys disappear.
+  DispatchQueue.main.async {
+    guard let window = view.window else { return }
+    _ = window.makeFirstResponder(view)
+    window.makeKey()
+  }
   result(selection.selected)
 }
 

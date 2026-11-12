@@ -81,6 +81,7 @@ abstract final class CNRadius {
 
 abstract final class CNLayout {
   static const sidebarWidth = 208.0;
+  static const collapsedSidebarWidth = 64.0;
   static const toolbarHeight = 80.0;
   static const posterAspectRatio = 2 / 3;
   static const posterMinWidth = 156.0;

@@ -18,6 +18,7 @@ void main() {
     preferences.setSeriesVolumeLayout(SeriesVolumeLayout.comfortable);
     preferences.setSeriesDescriptionPosition(SeriesInfoPosition.belowVolumes);
     preferences.setSeriesResourceOverviewPosition(SeriesInfoPosition.hidden);
+    preferences.setSidebarCollapsed(true);
     preferences.setNoteGalleryLayout(NoteGalleryLayout.masonry);
     preferences.setNoteGalleryCardWidth(220);
     final widths = {'title': 280.0, 'author': 124.5};
@@ -66,6 +67,7 @@ void main() {
       reopened.value.seriesResourceOverviewPosition,
       SeriesInfoPosition.hidden,
     );
+    expect(reopened.value.sidebarCollapsed, isTrue);
     expect(
       reopened.value.seriesReadingStatusSource,
       SeriesReadingStatusSource.bangumi,
@@ -156,6 +158,7 @@ void main() {
         preferences.value.seriesResourceOverviewPosition,
         SeriesInfoPosition.aboveVolumes,
       );
+      expect(preferences.value.sidebarCollapsed, isFalse);
       expect(
         preferences.value.seriesReadingStatusSource,
         SeriesReadingStatusSource.local,
