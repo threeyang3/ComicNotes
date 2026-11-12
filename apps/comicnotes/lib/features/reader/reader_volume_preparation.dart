@@ -46,8 +46,12 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
   List<int> standalonePages = const [],
 }) async {
   cancellation.throwIfCancelled();
-  final pages = _firstScreenPages(document, page: page,
-      preferences: preferences, standalonePages: standalonePages);
+  final pages = _firstScreenPages(
+    document,
+    page: page,
+    preferences: preferences,
+    standalonePages: standalonePages,
+  );
   final width = math.max(1, decodeWidth ~/ pages.length);
   final prepared = await Future.wait(
     pages.map((index) => _preparePage(document, index, width, cancellation)),
@@ -117,8 +121,12 @@ class PreparedVolumeDocument extends ComicDocument
     required ReaderPreferences preferences,
     List<int> standalonePages = const [],
   }) {
-    for (final index in _firstScreenPages(_inner, page: page,
-        preferences: preferences, standalonePages: standalonePages)) {
+    for (final index in _firstScreenPages(
+      _inner,
+      page: page,
+      preferences: preferences,
+      standalonePages: standalonePages,
+    )) {
       _firstScreen[index] = _startRead(index, () => _inner.readPage(index));
     }
   }
@@ -170,8 +178,11 @@ class PreparedVolumeDocument extends ComicDocument
     return operation;
   }
 
-  Future<void> _performRead(Object key, Completer<Uint8List> completion,
-      Future<Uint8List> Function() read) async {
+  Future<void> _performRead(
+    Object key,
+    Completer<Uint8List> completion,
+    Future<Uint8List> Function() read,
+  ) async {
     try {
       final bytes = await read();
       _ensureOpen();
@@ -194,7 +205,8 @@ class PreparedVolumeDocument extends ComicDocument
     _ensureOpen();
     _checkPage(index);
     final prepared = _firstScreen.remove(index);
-    final bytes = await (prepared ?? _startRead(index, () => _inner.readPage(index)));
+    final bytes =
+        await (prepared ?? _startRead(index, () => _inner.readPage(index)));
     _ensureOpen();
     return bytes;
   }
@@ -215,7 +227,7 @@ class PreparedVolumeDocument extends ComicDocument
     try {
       await Future.wait([
         for (final read in _inFlight.values.toList(growable: false))
-          read.then<void>((_) {}, onError: (Object _, StackTrace __) {}),
+          read.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
       ]);
       await _inner.close();
       completion.complete();

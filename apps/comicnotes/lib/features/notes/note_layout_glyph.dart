@@ -18,13 +18,22 @@ class NoteLayoutGlyph extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Tooltip(
-    message: noteLayoutDescription(layout), excludeFromSemantics: true,
-    child: Semantics(label: noteLayoutDescription(layout), image: true,
-      child: SizedBox.square(dimension: size, child: CustomPaint(
-        painter: _LayoutPainter(layout,
-          IconTheme.of(context).color ?? Theme.of(context).colorScheme.onSurface,
-          highContrast: MediaQuery.highContrastOf(context)),
-      )),
+    message: noteLayoutDescription(layout),
+    excludeFromSemantics: true,
+    child: Semantics(
+      label: noteLayoutDescription(layout),
+      image: true,
+      child: SizedBox.square(
+        dimension: size,
+        child: CustomPaint(
+          painter: _LayoutPainter(
+            layout,
+            IconTheme.of(context).color ??
+                Theme.of(context).colorScheme.onSurface,
+            highContrast: MediaQuery.highContrastOf(context),
+          ),
+        ),
+      ),
     ),
   );
 }
@@ -39,50 +48,82 @@ class _LayoutPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.scale(size.width / 24, size.height / 24);
-    final stroke = Paint()..color = color..strokeWidth = (highContrast ? 1.8 : 1.45)
-      ..style = PaintingStyle.stroke..strokeJoin = StrokeJoin.round..strokeCap = StrokeCap.round;
-    final fill = Paint()..color = color..style = PaintingStyle.fill;
+    final stroke = Paint()
+      ..color = color
+      ..strokeWidth = (highContrast ? 1.8 : 1.45)
+      ..style = PaintingStyle.stroke
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+    final fill = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
     void frame(double x, double y, double w, double h) => canvas.drawRRect(
-        RRect.fromRectAndRadius(Rect.fromLTWH(x, y, w, h), const Radius.circular(1.3)), stroke);
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(x, y, w, h),
+        const Radius.circular(1.3),
+      ),
+      stroke,
+    );
     void line(double x, double y, double right) =>
         canvas.drawLine(Offset(x, y), Offset(right, y), stroke);
     void photo(double x, double y, double w, double h) {
       frame(x, y, w, h);
       // A single mountain contour remains legible at 16–24 logical pixels.
-      if (h >= 7) canvas.drawPath(Path()
-        ..moveTo(x + 1.5, y + h - 2)
-        ..lineTo(x + w * .43, y + h * .55)
-        ..lineTo(x + w - 1.5, y + h - 2), stroke);
+      if (h >= 7) {
+        canvas.drawPath(
+          Path()
+            ..moveTo(x + 1.5, y + h - 2)
+            ..lineTo(x + w * .43, y + h * .55)
+            ..lineTo(x + w - 1.5, y + h - 2),
+          stroke,
+        );
+      }
     }
+
     switch (layout) {
       case NoteGalleryLayout.grid:
         for (final x in [2.0, 14.0]) {
-          for (final y in [2.0, 14.0]) { photo(x, y, 8, 8); }
+          for (final y in [2.0, 14.0]) {
+            photo(x, y, 8, 8);
+          }
         }
       case NoteGalleryLayout.masonry:
-        photo(2, 2, 8, 12); frame(2, 17, 8, 5);
-        frame(14, 2, 8, 5); photo(14, 10, 8, 12);
+        photo(2, 2, 8, 12);
+        frame(2, 17, 8, 5);
+        frame(14, 2, 8, 5);
+        photo(14, 10, 8, 12);
       case NoteGalleryLayout.list:
         for (final y in [3.0, 14.0]) {
           photo(2, y, 8, 7);
-          line(13, y + 1.5, 22); line(13, y + 5.5, 19);
+          line(13, y + 1.5, 22);
+          line(13, y + 5.5, 19);
         }
       case NoteGalleryLayout.series:
         // A shared book spine with two visible covers identifies grouping by
         // works, unlike the row bars used for sorting or a flat text list.
-        canvas.drawPath(Path()..moveTo(7, 4)..lineTo(7, 2)
-          ..lineTo(22, 2)..lineTo(22, 19)..lineTo(19, 19), stroke);
+        canvas.drawPath(
+          Path()
+            ..moveTo(7, 4)
+            ..lineTo(7, 2)
+            ..lineTo(22, 2)
+            ..lineTo(22, 19)
+            ..lineTo(19, 19),
+          stroke,
+        );
         frame(2, 6, 15, 16);
         canvas.drawLine(const Offset(6, 7.5), const Offset(6, 20.5), stroke);
-        line(9, 11, 14); line(9, 15, 13);
+        line(9, 11, 14);
+        line(9, 15, 13);
         canvas.drawCircle(const Offset(11.5, 18.5), .75, fill);
     }
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_LayoutPainter old) => old.layout != layout ||
-      old.color != color || old.highContrast != highContrast;
+  bool shouldRepaint(_LayoutPainter old) =>
+      old.layout != layout ||
+      old.color != color ||
+      old.highContrast != highContrast;
 }
 
 /// A preset slider commits once on release, never on every pointer movement.

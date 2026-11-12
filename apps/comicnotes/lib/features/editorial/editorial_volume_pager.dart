@@ -4,11 +4,8 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/foundation.dart';
 
-typedef EditorialPageQuery = List<LibraryEntry> Function(
-  String text,
-  int limit,
-  int offset,
-);
+typedef EditorialPageQuery =
+    List<LibraryEntry> Function(String text, int limit, int offset);
 
 /// Bounded, debounced catalog browsing. Selecting a row performs no query and
 /// never loads page maps, images or file data. All limits apply at the database.
@@ -63,8 +60,12 @@ class EditorialVolumePager extends ChangeNotifier {
   }
 
   void select(DocumentId id) {
-    if (_disposed || _pending || _error != null ||
-        !_items.any((entry) => entry.document.id == id)) return;
+    if (_disposed ||
+        _pending ||
+        _error != null ||
+        !_items.any((entry) => entry.document.id == id)) {
+      return;
+    }
     _selectedId = id;
     notifyListeners();
   }
@@ -97,8 +98,9 @@ class EditorialVolumePager extends ChangeNotifier {
       }
       _hasNext = rows.length > pageSize;
       final seen = <DocumentId>{};
-      _items = List.unmodifiable(rows.take(pageSize)
-          .where((entry) => seen.add(entry.document.id)));
+      _items = List.unmodifiable(
+        rows.take(pageSize).where((entry) => seen.add(entry.document.id)),
+      );
     } catch (error) {
       _error = error;
       _items = const [];

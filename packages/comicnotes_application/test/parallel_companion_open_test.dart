@@ -11,33 +11,40 @@ import 'package:test/test.dart';
 
 void main() {
   for (final format in [DocumentFormat.cbz, DocumentFormat.epub]) {
-    test('$format companion lookup overlaps parsing but is not discarded', () async {
-      final source = _Remote(format);
-      final factory = _Factory();
-      final open = _useCase(source, factory, format).execute(_id);
-      await factory.started.future;
-      // Capture the observation before releasing parsing, but release and close
-      // work before asserting so a regression cannot strand the fake IO gate.
-      final lookupsWhileParsing = source.lookups;
-      factory.release.complete();
-      final document = await open;
-      try {
-        // Previously EPUB lookup did not begin until the factory returned.
-        expect(lookupsWhileParsing, 1);
-        expect(document.embeddedComicInfo?.writer, '侧车作者');
-        expect(document.id, _id);
-        expect(document.pageCount, 1);
-      } finally {
-        await document.close();
-      }
-      expect(factory.document!.closed, isTrue);
-    });
+    test(
+      '$format companion lookup overlaps parsing but is not discarded',
+      () async {
+        final source = _Remote(format);
+        final factory = _Factory();
+        final open = _useCase(source, factory, format).execute(_id);
+        await factory.started.future;
+        // Capture the observation before releasing parsing, but release and close
+        // work before asserting so a regression cannot strand the fake IO gate.
+        final lookupsWhileParsing = source.lookups;
+        factory.release.complete();
+        final document = await open;
+        try {
+          // Previously EPUB lookup did not begin until the factory returned.
+          expect(lookupsWhileParsing, 1);
+          expect(document.embeddedComicInfo?.writer, '侧车作者');
+          expect(document.id, _id);
+          expect(document.pageCount, 1);
+        } finally {
+          await document.close();
+        }
+        expect(factory.document!.closed, isTrue);
+      },
+    );
   }
 
   test('explicit no-sidecar opening performs no companion discovery', () async {
     final source = _Remote(DocumentFormat.epub);
     final factory = _Factory();
-    final open = _useCase(source, factory, DocumentFormat.epub).execute(_id, includeSidecar: false);
+    final open = _useCase(
+      source,
+      factory,
+      DocumentFormat.epub,
+    ).execute(_id, includeSidecar: false);
     await factory.started.future;
     final lookupsWhileParsing = source.lookups;
     factory.release.complete();
@@ -51,45 +58,73 @@ void main() {
     }
   });
 
-  test('cancelled parsing cancels companion work and closes the rejected document', () async {
-    final source = _Remote(DocumentFormat.epub);
-    final factory = _Factory();
-    final cancellation = CancellationController();
-    final open = _useCase(source, factory, DocumentFormat.epub)
-        .execute(_id, cancellation: cancellation.token);
-    final rejected = expectLater(open, throwsA(isA<SourceException>()));
-    await factory.started.future;
-    final lookupsWhileParsing = source.lookups;
-    cancellation.cancel();
-    final companionCancelled = source.companionToken?.isCancelled;
-    factory.release.complete();
-    await rejected;
-    expect(lookupsWhileParsing, 1);
-    expect(companionCancelled, isTrue);
-    expect(factory.document!.closed, isTrue);
-  });
+  test(
+    'cancelled parsing cancels companion work and closes the rejected document',
+    () async {
+      final source = _Remote(DocumentFormat.epub);
+      final factory = _Factory();
+      final cancellation = CancellationController();
+      final open = _useCase(
+        source,
+        factory,
+        DocumentFormat.epub,
+      ).execute(_id, cancellation: cancellation.token);
+      final rejected = expectLater(open, throwsA(isA<SourceException>()));
+      await factory.started.future;
+      final lookupsWhileParsing = source.lookups;
+      cancellation.cancel();
+      final companionCancelled = source.companionToken?.isCancelled;
+      factory.release.complete();
+      await rejected;
+      expect(lookupsWhileParsing, 1);
+      expect(companionCancelled, isTrue);
+      expect(factory.document!.closed, isTrue);
+    },
+  );
 }
 
 const _id = DocumentId('parallel-sidecar-book');
-const _locator = SourceLocator('/books/volume');
+final _locator = SourceLocator('/books/volume');
 
-OpenDocumentUseCase _useCase(_Remote source, _Factory factory, DocumentFormat format) {
+OpenDocumentUseCase _useCase(
+  _Remote source,
+  _Factory factory,
+  DocumentFormat format,
+) {
   final store = MemoryDocumentStore(
     documents: [Document(id: _id, format: format, pageCount: 1)],
-    replicas: [DocumentReplica(id: const DocumentReplicaId('remote'),
-      documentId: _id, sourceId: source.id, locator: _locator,
-      kind: DocumentReplicaKind.remote)],
+    replicas: [
+      DocumentReplica(
+        id: const DocumentReplicaId('remote'),
+        documentId: _id,
+        sourceId: source.id,
+        locator: _locator,
+        kind: DocumentReplicaKind.remote,
+      ),
+    ],
   );
-  return OpenDocumentUseCase(documents: store, replicas: store,
-    pageMaps: MemoryLibraryCatalog(), sources: SourceRegistry([source]), factory: factory);
+  return OpenDocumentUseCase(
+    documents: store,
+    replicas: store,
+    pageMaps: MemoryLibraryCatalog(),
+    sources: SourceRegistry([source]),
+    factory: factory,
+  );
 }
 
 class _Remote implements StorageSource, SiblingStorageSource {
   _Remote(DocumentFormat format) {
     inner.addFile(_locator, [1, 2, 3]);
-    inner.addFile(SourceLocator('${_locator.value}$mangaTagSidecarSuffix'),
-        utf8.encode(jsonEncode({'version': 1, 'format': format.name,
-          'metadata': {'author': '侧车作者'}})));
+    inner.addFile(
+      SourceLocator('${_locator.value}$mangaTagSidecarSuffix'),
+      utf8.encode(
+        jsonEncode({
+          'version': 1,
+          'format': format.name,
+          'metadata': {'author': '侧车作者'},
+        }),
+      ),
+    );
   }
   final inner = FakeRemoteStorageSource();
   int lookups = 0;
@@ -101,17 +136,26 @@ class _Remote implements StorageSource, SiblingStorageSource {
   @override
   SourceCapabilities get capabilities => inner.capabilities;
   @override
-  Future<List<SourceEntry>> list(SourceLocator locator, {CancellationToken? cancellation}) =>
-      inner.list(locator, cancellation: cancellation);
+  Future<List<SourceEntry>> list(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) => inner.list(locator, cancellation: cancellation);
   @override
-  Future<SourceStat> stat(SourceLocator locator, {CancellationToken? cancellation}) =>
-      inner.stat(locator, cancellation: cancellation);
+  Future<SourceStat> stat(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) => inner.stat(locator, cancellation: cancellation);
   @override
-  Future<RandomAccessDataSource> openRandomAccess(SourceLocator locator,
-      {CancellationToken? cancellation}) => inner.openRandomAccess(locator, cancellation: cancellation);
+  Future<RandomAccessDataSource> openRandomAccess(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) => inner.openRandomAccess(locator, cancellation: cancellation);
   @override
-  Future<SourceLocator?> siblingWithSuffix(SourceLocator file, String suffix,
-      {CancellationToken? cancellation}) {
+  Future<SourceLocator?> siblingWithSuffix(
+    SourceLocator file,
+    String suffix, {
+    CancellationToken? cancellation,
+  }) {
     lookups++;
     companionToken = cancellation;
     return inner.siblingWithSuffix(file, suffix, cancellation: cancellation);
@@ -123,8 +167,11 @@ class _Factory implements DocumentFactory {
   final release = Completer<void>();
   _Document? document;
   @override
-  Future<ComicDocument> open({required Document document,
-      required RandomAccessDataSource source, required List<DocumentPage> pageMap}) async {
+  Future<ComicDocument> open({
+    required Document document,
+    required RandomAccessDataSource source,
+    required List<DocumentPage> pageMap,
+  }) async {
     started.complete();
     await release.future;
     return this.document = _Document(source);
@@ -140,14 +187,36 @@ class _Document extends ComicDocument {
   @override
   String get fingerprint => 'test-fingerprint';
   @override
-  final List<ComicPage> pages = [ComicPage(id: const PageId('page'), index: 0,
-    name: 'page.png', size: 3, locator: const SourcePageLocator(entryName: 'page.png',
-      entryOccurrence: 0, archiveOrder: 0, uncompressedSize: 3, crc32: 0))];
+  final List<ComicPage> pages = [
+    ComicPage(
+      id: const PageId('page'),
+      index: 0,
+      name: 'page.png',
+      size: 3,
+      locator: const SourcePageLocator(
+        entryName: 'page.png',
+        entryOccurrence: 0,
+        archiveOrder: 0,
+        uncompressedSize: 3,
+        crc32: 0,
+      ),
+    ),
+  ];
   @override
-  List<DocumentPage> get documentPages => [for (final page in pages)
-    DocumentPage(id: page.id, pageIndex: page.index, sourceName: page.name, locator: page.locator)];
+  List<DocumentPage> get documentPages => [
+    for (final page in pages)
+      DocumentPage(
+        id: page.id,
+        pageIndex: page.index,
+        sourceName: page.name,
+        locator: page.locator,
+      ),
+  ];
   @override
   Future<Uint8List> readPage(int index) async => Uint8List.fromList([1, 2, 3]);
   @override
-  Future<void> close() async { closed = true; await source.close(); }
+  Future<void> close() async {
+    closed = true;
+    await source.close();
+  }
 }

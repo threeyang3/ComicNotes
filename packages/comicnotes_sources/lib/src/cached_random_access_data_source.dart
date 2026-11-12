@@ -10,7 +10,9 @@ import 'random_access_data_source.dart';
 /// Only blocks intersecting the requested range are loaded. Batches remain at
 /// most four blocks and within cache capacity; cancellation is caller-local.
 final class CachedRandomAccessDataSource
-    implements CancellableRandomAccessDataSource, VersionedRandomAccessDataSource {
+    implements
+        CancellableRandomAccessDataSource,
+        VersionedRandomAccessDataSource {
   CachedRandomAccessDataSource(
     this._upstream, {
     this.blockSize = 256 * 1024,
@@ -18,8 +20,11 @@ final class CachedRandomAccessDataSource
   }) {
     if (blockSize <= 0) throw ArgumentError.value(blockSize, 'blockSize');
     if (maxCachedBytes < blockSize) {
-      throw ArgumentError.value(maxCachedBytes, 'maxCachedBytes',
-          'Must hold at least one cache block');
+      throw ArgumentError.value(
+        maxCachedBytes,
+        'maxCachedBytes',
+        'Must hold at least one cache block',
+      );
     }
   }
 
@@ -39,7 +44,8 @@ final class CachedRandomAccessDataSource
     _ensureOpen();
     final input = _upstream;
     final revision = input is VersionedRandomAccessDataSource
-        ? await input.contentRevision() : null;
+        ? await input.contentRevision()
+        : null;
     _ensureOpen();
     return revision;
   }
@@ -70,7 +76,8 @@ final class CachedRandomAccessDataSource
   }
 
   @override
-  Future<Uint8List> read(int offset, int maxLength) => readCancellable(offset, maxLength);
+  Future<Uint8List> read(int offset, int maxLength) =>
+      readCancellable(offset, maxLength);
 
   @override
   Future<Uint8List> readCancellable(
@@ -87,7 +94,9 @@ final class CachedRandomAccessDataSource
     _ensureOpen();
     cancellation?.throwIfCancelled();
     if (offset > sourceLength) {
-      throw RangeError('Read offset $offset exceeds source length $sourceLength');
+      throw RangeError(
+        'Read offset $offset exceeds source length $sourceLength',
+      );
     }
     if (maxLength == 0 || offset == sourceLength) return Uint8List(0);
 
@@ -106,7 +115,10 @@ final class CachedRandomAccessDataSource
       cancellation?.throwIfCancelled();
       for (var i = 0; i < blocks.length; i++) {
         final inside = offset + written - (firstBlock + i) * blockSize;
-        final take = math.min(blocks[i].length - inside, targetLength - written);
+        final take = math.min(
+          blocks[i].length - inside,
+          targetLength - written,
+        );
         output.setRange(written, written + take, blocks[i], inside);
         written += take;
       }
@@ -132,11 +144,14 @@ final class CachedRandomAccessDataSource
         continue;
       }
       final begin = index;
-      while (index <= last && !_blocks.containsKey(index) && !_inFlight.containsKey(index)) {
+      while (index <= last &&
+          !_blocks.containsKey(index) &&
+          !_inFlight.containsKey(index)) {
         index++;
       }
       final loads = <int, Completer<Uint8List>>{
-        for (var block = begin; block < index; block++) block: Completer<Uint8List>(),
+        for (var block = begin; block < index; block++)
+          block: Completer<Uint8List>(),
       };
       // Register the entire range before any upstream operation can complete.
       for (final entry in loads.entries) {
@@ -148,15 +163,22 @@ final class CachedRandomAccessDataSource
     return Future.wait(pending);
   }
 
-  Future<void> _loadRange(Map<int, Completer<Uint8List>> loads, int sourceLength) async {
+  Future<void> _loadRange(
+    Map<int, Completer<Uint8List>> loads,
+    int sourceLength,
+  ) async {
     final first = loads.keys.first;
     final start = first * blockSize;
-    final count = math.min((loads.keys.last + 1) * blockSize, sourceLength) - start;
+    final count =
+        math.min((loads.keys.last + 1) * blockSize, sourceLength) - start;
     try {
       final bytes = await _upstream.readExact(start, count);
       for (final entry in loads.entries) {
         final begin = (entry.key - first) * blockSize;
-        final block = bytes.sublist(begin, math.min(begin + blockSize, bytes.length));
+        final block = bytes.sublist(
+          begin,
+          math.min(begin + blockSize, bytes.length),
+        );
         _insert(entry.key, block);
         entry.value.complete(block);
       }
@@ -166,7 +188,8 @@ final class CachedRandomAccessDataSource
       }
     } finally {
       for (final entry in loads.entries) {
-        if (identical(_inFlight[entry.key], entry.value.future)) _inFlight.remove(entry.key);
+        if (identical(_inFlight[entry.key], entry.value.future))
+          _inFlight.remove(entry.key);
       }
     }
   }

@@ -27,10 +27,14 @@ class NotePopup<T> extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Expanded(child: Text(
-            options[value] ?? '', maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13),
-          )),
+          Expanded(
+            child: Text(
+              options[value] ?? '',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13),
+            ),
+          ),
           const Icon(CupertinoIcons.chevron_down, size: 11),
         ],
       ),
@@ -38,10 +42,14 @@ class NotePopup<T> extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(label, style: TextStyle(
-          fontSize: 12, fontWeight: FontWeight.w500,
-          color: CNPalette.of(context).textSecondary,
-        )),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: CNPalette.of(context).textSecondary,
+          ),
+        ),
         const SizedBox(height: 4),
         CNPopupMenuButton<T>(
           tooltip: label,
@@ -50,8 +58,11 @@ class NotePopup<T> extends StatelessWidget {
           onSelected: onSelected,
           itemBuilder: (_) => [
             for (final option in options.entries)
-              CNCheckedMenuItem<T>(value: option.key,
-                checked: option.key == value, child: Text(option.value)),
+              CNCheckedMenuItem<T>(
+                value: option.key,
+                checked: option.key == value,
+                child: Text(option.value),
+              ),
           ],
           child: field,
         ),
@@ -127,15 +138,23 @@ class NoteSheet extends StatelessWidget {
       child: TextButtonTheme(
         data: TextButtonThemeData(style: noteSecondaryButtonStyle()),
         child: CNDialog(
-          insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 24,
+            vertical: 28,
+          ),
           constraints: BoxConstraints(
             maxWidth: width,
-            maxHeight: height ?? (MediaQuery.sizeOf(context).height - 56).clamp(180, 780),
+            maxHeight:
+                height ??
+                (MediaQuery.sizeOf(context).height - 56).clamp(180, 780),
           ),
           scrollable: false,
           titlePadding: EdgeInsets.zero,
           contentPadding: EdgeInsets.zero,
-          actionsPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          actionsPadding: const EdgeInsets.symmetric(
+            horizontal: 20,
+            vertical: 14,
+          ),
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -144,12 +163,23 @@ class NoteSheet extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                     if (subtitle != null) ...[
                       const SizedBox(height: 6),
-                      Text(subtitle!, style: TextStyle(
-                        fontSize: 12, height: 1.5, color: palette.textSecondary,
-                      )),
+                      Text(
+                        subtitle!,
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.5,
+                          color: palette.textSecondary,
+                        ),
+                      ),
                     ],
                   ],
                 ),

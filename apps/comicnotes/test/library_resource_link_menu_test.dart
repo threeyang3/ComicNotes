@@ -115,7 +115,7 @@ void main() {
   });
 
   testWidgets(
-    'the macOS series toolbar dispatches the native menu choice',
+    'the macOS series toolbar dispatches the in-app menu choice',
     (tester) async {
       final messenger = tester.binding.defaultBinaryMessenger;
       final oldGlass = CNNativeGlass.available;
@@ -164,32 +164,19 @@ void main() {
       await tester.tap(find.byKey(ValueKey(series.id.value)));
       await tester.pumpAndSettle();
 
-      final menus = [
-        for (final view in tester.widgetList<AppKitView>(
-          find.byType(AppKitView),
-        ))
-          for (final item in (view.creationParams as Map)['items'] as List)
-            if (item['kind'] == 'menu' && item['label'] == '作品更多操作')
-              (view: view, options: item['options'] as List),
-      ];
-      final menu = menus.single;
-      final copy = menu.options.singleWhere((o) => o['label'] == '复制作品链接');
-      expect(copy['symbol'], 'link');
+      await tester.tap(find.byTooltip('作品更多操作'));
+      await tester.pumpAndSettle();
+      final copy = find.ancestor(
+        of: find.text('复制作品链接'),
+        matching: find.byWidgetPredicate((widget) => widget is PopupMenuItem),
+      );
+      expect(copy, findsOneWidget);
       expect(
-        menu.options
-            .where((item) => item['separator'] != true)
-            .map((item) => item['symbol']),
-        everyElement(allOf(isA<String>(), isNotEmpty)),
+        find.descendant(of: copy, matching: find.byIcon(CupertinoIcons.link)),
+        findsOneWidget,
       );
-      menu.view.onPlatformViewCreated!(832);
-      await messenger.handlePlatformMessage(
-        'comicnotes/native-glass/832',
-        const StandardMethodCodec().encodeMethodCall(
-          MethodCall('action', {'id': copy['id']}),
-        ),
-        (_) {},
-      );
-      await tester.pump();
+      await tester.tap(copy);
+      await tester.pumpAndSettle();
       expect(copied, 'manjian://series?v=1&series=series-id');
       expect(catalog.entries.single.progress, isNull);
       expect(tester.takeException(), isNull);

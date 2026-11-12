@@ -261,13 +261,11 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
           CNCheckedMenuItem(
             value: index,
             checked: index == _selectedVolume,
-            child: Flexible(
-              child: Text(
-                label(file),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: textStyle,
-              ),
+            child: Text(
+              label(file),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textStyle,
             ),
           ),
       ],
@@ -346,13 +344,11 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                       CNCheckedMenuItem(
                         value: variant,
                         checked: variant.document.id == id,
-                        child: Flexible(
-                          child: Text(
-                            [
-                              readerVolumeEdition(variant) ?? '未注明版本',
-                              readerVolumeDetails(variant),
-                            ].join(' · '),
-                          ),
+                        child: Text(
+                          [
+                            readerVolumeEdition(variant) ?? '未注明版本',
+                            readerVolumeDetails(variant),
+                          ].join(' · '),
                         ),
                       ),
                   ],

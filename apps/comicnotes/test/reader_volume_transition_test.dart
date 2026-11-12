@@ -868,24 +868,6 @@ Future<void> _chooseReaderMenu(
   String label,
 ) async {
   final button = find.byTooltip(tooltip);
-  if (Theme.of(tester.element(button)).platform == TargetPlatform.macOS) {
-    const channel = MethodChannel('comicnotes/context-menu');
-    final messenger = tester.binding.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      final items = (call.arguments as Map)['items'] as List;
-      return items.cast<Map>().singleWhere((item) {
-        final title = item['label'] as String?;
-        return title == label || title?.startsWith('$label ') == true;
-      })['id'];
-    });
-    try {
-      await tester.tap(button);
-      await tester.pumpAndSettle();
-    } finally {
-      messenger.setMockMethodCallHandler(channel, null);
-    }
-    return;
-  }
   await tester.tap(button);
   await tester.pumpAndSettle();
   await tester.ensureVisible(find.text(label));

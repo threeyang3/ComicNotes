@@ -19,8 +19,10 @@ class SeriesEditionFilter {
   bool matches(LibraryEntry entry) =>
       isAll || normalizeDocumentEdition(fileEdition(entry)) == edition;
   @override
-  bool operator ==(Object other) => other is SeriesEditionFilter &&
-      other.isAll == isAll && other.edition == edition;
+  bool operator ==(Object other) =>
+      other is SeriesEditionFilter &&
+      other.isAll == isAll &&
+      other.edition == edition;
   @override
   int get hashCode => Object.hash(isAll, edition);
 }
@@ -31,7 +33,8 @@ class SeriesEditionOption {
   final int count;
 }
 
-List<SeriesEditionOption> seriesEditionOptions(Iterable<LibraryEntry> entries, {
+List<SeriesEditionOption> seriesEditionOptions(
+  Iterable<LibraryEntry> entries, {
   SeriesEditionFilter selected = const SeriesEditionFilter.all(),
 }) {
   final ids = <DocumentId>{};
@@ -51,39 +54,65 @@ List<SeriesEditionOption> seriesEditionOptions(Iterable<LibraryEntry> entries, {
   ];
 }
 
-SeriesSummary filterSeriesEdition(SeriesSummary summary, SeriesEditionFilter filter) {
+SeriesSummary filterSeriesEdition(
+  SeriesSummary summary,
+  SeriesEditionFilter filter,
+) {
   if (filter.isAll) return summary;
   final entries = summary.documents.where(filter.matches).toList();
-  return entries.isEmpty ? SeriesSummary(series: summary.series,
-      publications: const [], documents: const []) : summarizeSeries(entries).single;
+  return entries.isEmpty
+      ? SeriesSummary(
+          series: summary.series,
+          publications: const [],
+          documents: const [],
+        )
+      : summarizeSeries(entries).single;
 }
 
 class SeriesEditionFilterMenu extends StatelessWidget {
-  const SeriesEditionFilterMenu({super.key, required this.options,
-    required this.selected, required this.onChanged});
+  const SeriesEditionFilterMenu({
+    super.key,
+    required this.options,
+    required this.selected,
+    required this.onChanged,
+  });
   final List<SeriesEditionOption> options;
   final SeriesEditionFilter selected;
   final ValueChanged<SeriesEditionFilter> onChanged;
 
   @override
-  Widget build(BuildContext context) => KeyedSubtree(key: ValueKey(selected),
+  Widget build(BuildContext context) => KeyedSubtree(
+    key: ValueKey(selected),
     child: SeriesVolumeMenuButton<SeriesEditionFilter>(
-      key: const ValueKey('series-edition-filter-menu'), tooltip: '版本筛选',
-      icon: CupertinoIcons.doc_on_doc, initialValue: selected,
-      active: !selected.isAll, onSelected: onChanged,
+      key: const ValueKey('series-edition-filter-menu'),
+      tooltip: '版本筛选',
+      icon: CupertinoIcons.doc_on_doc,
+      initialValue: selected,
+      active: !selected.isAll,
+      onSelected: onChanged,
       itemBuilder: (_) => [
         for (final option in options)
-          CNCheckedMenuItem(value: option.filter, checked: option.filter == selected,
-              child: Text('${option.filter.label} · ${option.count} 个文件')),
+          CNCheckedMenuItem(
+            value: option.filter,
+            checked: option.filter == selected,
+            child: Text('${option.filter.label} · ${option.count} 个文件'),
+          ),
       ],
     ),
   );
 }
 
 class SeriesVolumeMenuButton<T> extends StatelessWidget {
-  const SeriesVolumeMenuButton({super.key, required this.tooltip,
-    required this.icon, required this.itemBuilder, required this.onSelected,
-    this.initialValue, this.active = false, this.enabled = true});
+  const SeriesVolumeMenuButton({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.itemBuilder,
+    required this.onSelected,
+    this.initialValue,
+    this.active = false,
+    this.enabled = true,
+  });
   final String tooltip;
   final IconData icon;
   final PopupMenuItemBuilder<T> itemBuilder;
@@ -94,22 +123,39 @@ class SeriesVolumeMenuButton<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    Widget menu({required String label, required PopupMenuItemBuilder<T> builder,
-      Key? menuKey}) => CNPopupMenuButton<T>(
-      key: menuKey, tooltip: label, initialValue: initialValue, enabled: enabled,
+    Widget menu({
+      required String label,
+      required PopupMenuItemBuilder<T> builder,
+      Key? menuKey,
+    }) => CNPopupMenuButton<T>(
+      key: menuKey,
+      tooltip: label,
+      initialValue: initialValue,
+      enabled: enabled,
       padding: EdgeInsets.zero,
-      style: IconButton.styleFrom(fixedSize: const Size.square(32),
-        minimumSize: const Size.square(32), tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      style: IconButton.styleFrom(
+        fixedSize: const Size.square(32),
+        minimumSize: const Size.square(32),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         backgroundColor: active ? palette.selected : Colors.transparent,
         foregroundColor: active ? palette.accent : palette.textSecondary,
-        hoverColor: palette.hover),
-      icon: Icon(icon, size: 16), onSelected: onSelected, itemBuilder: builder,
+        hoverColor: palette.hover,
+      ),
+      icon: Icon(icon, size: 16),
+      onSelected: onSelected,
+      itemBuilder: builder,
     );
     if (key == seriesVolumeActionsKey) {
-      return SeriesVolumeActionButtons<T>(entries: itemBuilder(context),
-        enabled: enabled, onSelected: onSelected,
-        sortButton: (items) => menu(label: '卷册排序',
-          menuKey: const ValueKey('series-volume-sort-menu'), builder: (_) => items));
+      return SeriesVolumeActionButtons<T>(
+        entries: itemBuilder(context),
+        enabled: enabled,
+        onSelected: onSelected,
+        sortButton: (items) => menu(
+          label: '卷册排序',
+          menuKey: const ValueKey('series-volume-sort-menu'),
+          builder: (_) => items,
+        ),
+      );
     }
     return menu(label: tooltip, builder: itemBuilder);
   }

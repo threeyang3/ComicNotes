@@ -32,13 +32,25 @@ class CNGlass extends StatelessWidget {
     final highContrast = MediaQuery.maybeOf(context)?.highContrast ?? false;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: palette.surfaceElevated.withValues(alpha: highContrast ? 1 : .96),
+        color: palette.surfaceElevated.withValues(
+          alpha: highContrast ? 1 : .96,
+        ),
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: palette.separator, width: highContrast ? 1 : .7),
-        boxShadow: highContrast ? const [] : [
-          BoxShadow(color: Colors.black.withValues(alpha: palette.dark ? .14 : .06),
-              blurRadius: 12, offset: const Offset(0, 3)),
-        ],
+        border: Border.all(
+          color: palette.separator,
+          width: highContrast ? 1 : .7,
+        ),
+        boxShadow: highContrast
+            ? const []
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(
+                    alpha: palette.dark ? .14 : .06,
+                  ),
+                  blurRadius: 12,
+                  offset: const Offset(0, 3),
+                ),
+              ],
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 42),
@@ -130,7 +142,10 @@ class CNGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
         if (actionGroup != null)
           Center(
             child: splitSurface
-                ? floatingGroup(actionGroup, const EdgeInsets.symmetric(horizontal: 4))
+                ? floatingGroup(
+                    actionGroup,
+                    const EdgeInsets.symmetric(horizontal: 4),
+                  )
                 : actionGroup,
           ),
       ],
@@ -144,7 +159,8 @@ class CNGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
   }
 }
 
-class CNCompactWindowToolbar extends StatelessWidget implements PreferredSizeWidget {
+class CNCompactWindowToolbar extends StatelessWidget
+    implements PreferredSizeWidget {
   const CNCompactWindowToolbar({
     super.key,
     required this.onBack,
@@ -159,21 +175,26 @@ class CNCompactWindowToolbar extends StatelessWidget implements PreferredSizeWid
 
   static Future<void> initialize() async {
     try {
-      available = await const MethodChannel('comicnotes/platform')
-          .invokeMethod<bool>('usesCompactWindowToolbar') ?? false;
+      available =
+          await const MethodChannel(
+            'comicnotes/platform',
+          ).invokeMethod<bool>('usesCompactWindowToolbar') ??
+          false;
     } on MissingPluginException {
       available = false;
     }
   }
 
-  static ButtonStyle buttonStyle(BuildContext context, {Color? foregroundColor}) =>
-      IconButton.styleFrom(
-        foregroundColor: foregroundColor ?? CNPalette.of(context).textSecondary,
-        fixedSize: const Size.square(30),
-        minimumSize: const Size.square(30),
-        padding: EdgeInsets.zero,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      );
+  static ButtonStyle buttonStyle(
+    BuildContext context, {
+    Color? foregroundColor,
+  }) => IconButton.styleFrom(
+    foregroundColor: foregroundColor ?? CNPalette.of(context).textSecondary,
+    fixedSize: const Size.square(30),
+    minimumSize: const Size.square(30),
+    padding: EdgeInsets.zero,
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+  );
 
   final VoidCallback onBack;
   final List<Widget> actions;
@@ -231,14 +252,23 @@ class CNCheckedMenuItem<T> extends PopupMenuItem<T> {
            child: Row(
              mainAxisSize: MainAxisSize.min,
              children: [
-               SizedBox(width: 22,
-                   child: checked ? const Icon(CupertinoIcons.checkmark, size: 14) : null),
-               Flexible(child: DefaultTextStyle.merge(
-                 style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w400),
-                 maxLines: 2,
-                 overflow: TextOverflow.ellipsis,
-                 child: child,
-               )),
+               SizedBox(
+                 width: 22,
+                 child: checked
+                     ? const Icon(CupertinoIcons.checkmark, size: 14)
+                     : null,
+               ),
+               Flexible(
+                 child: DefaultTextStyle.merge(
+                   style: const TextStyle(
+                     fontSize: 13,
+                     fontWeight: FontWeight.w400,
+                   ),
+                   maxLines: 2,
+                   overflow: TextOverflow.ellipsis,
+                   child: child,
+                 ),
+               ),
              ],
            ),
          ),

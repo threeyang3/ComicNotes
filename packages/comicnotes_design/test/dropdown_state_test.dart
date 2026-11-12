@@ -9,94 +9,150 @@ const _items = [
 
 Widget _app(Widget child) => MaterialApp(
   theme: CNTheme.light(),
-  home: Scaffold(body: Center(child: SizedBox(width: 300, child: child))),
+  home: Scaffold(
+    body: Center(child: SizedBox(width: 300, child: child)),
+  ),
 );
 
 void main() {
-  final platforms = TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.linux});
+  final platforms = TargetPlatformVariant({
+    TargetPlatform.macOS,
+    TargetPlatform.linux,
+  });
 
-  testWidgets('parent changes A to B to null update display and saved value', (tester) async {
-    final initial = ValueNotifier<String?>('A');
-    addTearDown(initial.dispose);
-    final form = GlobalKey<FormState>();
-    final changes = <String?>[];
-    String? saved;
-    await tester.pumpWidget(_app(ValueListenableBuilder<String?>(
-      valueListenable: initial,
-      builder: (context, value, _) => Form(key: form, child: CNDropdownButtonFormField<String>(
-        key: const ValueKey('work'), initialValue: value, items: _items, isExpanded: true,
-        decoration: const InputDecoration(labelText: 'Work', hintText: 'Choose a work'),
-        validator: (value) => value == null ? 'Work is required' : null,
-        onSaved: (value) => saved = value, onChanged: changes.add,
-      )),
-    )));
-    expect(find.byWidgetPredicate((widget) => widget is FormField<String>), findsOneWidget);
-    expect(find.text('Alpha').hitTestable(), findsOneWidget);
-    form.currentState!.save();
-    expect(saved, 'A');
-    initial.value = 'B';
-    await tester.pumpAndSettle();
-    expect(find.text('Beta').hitTestable(), findsOneWidget);
-    form.currentState!.save();
-    expect(saved, 'B');
-    initial.value = null;
-    await tester.pumpAndSettle();
-    expect(find.text('Choose a work'), findsOneWidget);
-    form.currentState!.save();
-    expect(saved, isNull);
-    expect(changes, isEmpty);
-    expect(form.currentState!.validate(), isFalse);
-    await tester.pump();
-    expect(find.text('Work is required'), findsOneWidget);
-  }, variant: platforms);
+  testWidgets(
+    'parent changes A to B to null update display and saved value',
+    (tester) async {
+      final initial = ValueNotifier<String?>('A');
+      addTearDown(initial.dispose);
+      final form = GlobalKey<FormState>();
+      final changes = <String?>[];
+      String? saved;
+      await tester.pumpWidget(
+        _app(
+          ValueListenableBuilder<String?>(
+            valueListenable: initial,
+            builder: (context, value, _) => Form(
+              key: form,
+              child: CNDropdownButtonFormField<String>(
+                key: const ValueKey('work'),
+                initialValue: value,
+                items: _items,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Work',
+                  hintText: 'Choose a work',
+                ),
+                validator: (value) => value == null ? 'Work is required' : null,
+                onSaved: (value) => saved = value,
+                onChanged: changes.add,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(
+        find.byWidgetPredicate((widget) => widget is FormField<String>),
+        findsOneWidget,
+      );
+      expect(find.text('Alpha').hitTestable(), findsOneWidget);
+      form.currentState!.save();
+      expect(saved, 'A');
+      initial.value = 'B';
+      await tester.pumpAndSettle();
+      expect(find.text('Beta').hitTestable(), findsOneWidget);
+      form.currentState!.save();
+      expect(saved, 'B');
+      initial.value = null;
+      await tester.pumpAndSettle();
+      expect(find.text('Choose a work'), findsOneWidget);
+      form.currentState!.save();
+      expect(saved, isNull);
+      expect(changes, isEmpty);
+      expect(form.currentState!.validate(), isFalse);
+      await tester.pump();
+      expect(find.text('Work is required'), findsOneWidget);
+    },
+    variant: platforms,
+  );
 
-  testWidgets('disabled fields show a selected value or disabledHint when empty', (tester) async {
-    final initial = ValueNotifier<String?>('A');
-    addTearDown(initial.dispose);
-    await tester.pumpWidget(_app(ValueListenableBuilder<String?>(
-      valueListenable: initial,
-      builder: (context, value, _) => CNDropdownButtonFormField<String>(
-        initialValue: value, items: _items, isExpanded: true,
-        decoration: const InputDecoration(hintText: 'Choose a work'),
-        disabledHint: const Text('Unavailable'), onChanged: null,
-      ),
-    )));
-    expect(find.text('Alpha'), findsOneWidget);
-    expect(find.text('Unavailable'), findsNothing);
-    initial.value = null;
-    await tester.pumpAndSettle();
-    expect(find.text('Unavailable'), findsOneWidget);
-  }, variant: platforms);
+  testWidgets(
+    'disabled fields show a selected value or disabledHint when empty',
+    (tester) async {
+      final initial = ValueNotifier<String?>('A');
+      addTearDown(initial.dispose);
+      await tester.pumpWidget(
+        _app(
+          ValueListenableBuilder<String?>(
+            valueListenable: initial,
+            builder: (context, value, _) => CNDropdownButtonFormField<String>(
+              initialValue: value,
+              items: _items,
+              isExpanded: true,
+              decoration: const InputDecoration(hintText: 'Choose a work'),
+              disabledHint: const Text('Unavailable'),
+              onChanged: null,
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Alpha'), findsOneWidget);
+      expect(find.text('Unavailable'), findsNothing);
+      initial.value = null;
+      await tester.pumpAndSettle();
+      expect(find.text('Unavailable'), findsOneWidget);
+    },
+    variant: platforms,
+  );
 
-  testWidgets('selection and form reset notify once and clear validation', (tester) async {
-    final form = GlobalKey<FormState>();
-    final changes = <String?>[];
-    String? stored = 'A';
-    await tester.pumpWidget(_app(Form(key: form, child: CNDropdownButtonFormField<String>(
-      initialValue: 'A', items: _items, isExpanded: true,
-      decoration: const InputDecoration(labelText: 'Work'),
-      validator: (value) => value == 'B' ? 'Beta is unavailable' : null,
-      onChanged: (value) { stored = value; changes.add(value); },
-    ))));
-    await tester.tap(find.byType(CNDropdownButton<String>));
-    await tester.pumpAndSettle();
-    // All desktop menus now exercise the real Flutter route instead of a
-    // mocked native index reply. The null-value mapping is still tested above.
-    await tester.tap(find.text('Beta').last);
-    await tester.pumpAndSettle();
-    expect(find.text('Beta').hitTestable(), findsOneWidget);
-    expect(stored, 'B');
-    expect(changes, ['B']);
-    expect(form.currentState!.validate(), isFalse);
-    await tester.pumpAndSettle();
-    expect(find.text('Beta is unavailable'), findsOneWidget);
-    form.currentState!.reset();
-    await tester.pumpAndSettle();
-    expect(find.text('Alpha').hitTestable(), findsOneWidget);
-    expect(stored, 'A');
-    expect(changes, ['B', 'A']);
-    expect(find.text('Beta is unavailable'), findsNothing);
-    expect(form.currentState!.validate(), isTrue);
-    expect(find.byWidgetPredicate((widget) => widget is FormField<String>), findsOneWidget);
-  }, variant: platforms);
+  testWidgets(
+    'selection and form reset notify once and clear validation',
+    (tester) async {
+      final form = GlobalKey<FormState>();
+      final changes = <String?>[];
+      String? stored = 'A';
+      await tester.pumpWidget(
+        _app(
+          Form(
+            key: form,
+            child: CNDropdownButtonFormField<String>(
+              initialValue: 'A',
+              items: _items,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Work'),
+              validator: (value) => value == 'B' ? 'Beta is unavailable' : null,
+              onChanged: (value) {
+                stored = value;
+                changes.add(value);
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byType(CNDropdownButton<String>));
+      await tester.pumpAndSettle();
+      // All desktop menus now exercise the real Flutter route instead of a
+      // mocked native index reply. The null-value mapping is still tested above.
+      await tester.tap(find.text('Beta').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Beta').hitTestable(), findsOneWidget);
+      expect(stored, 'B');
+      expect(changes, ['B']);
+      expect(form.currentState!.validate(), isFalse);
+      await tester.pumpAndSettle();
+      expect(find.text('Beta is unavailable'), findsOneWidget);
+      form.currentState!.reset();
+      await tester.pumpAndSettle();
+      expect(find.text('Alpha').hitTestable(), findsOneWidget);
+      expect(stored, 'A');
+      expect(changes, ['B', 'A']);
+      expect(find.text('Beta is unavailable'), findsNothing);
+      expect(form.currentState!.validate(), isTrue);
+      expect(
+        find.byWidgetPredicate((widget) => widget is FormField<String>),
+        findsOneWidget,
+      );
+    },
+    variant: platforms,
+  );
 }

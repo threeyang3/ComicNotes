@@ -5283,9 +5283,7 @@ class _SeriesDetailScreen extends StatelessWidget {
           CNCheckedMenuItem(
             value: () => onToggleShelf(shelf.id),
             checked: selectedShelves.contains(shelf.id),
-            child: Flexible(
-              child: Text(shelf.title, overflow: TextOverflow.ellipsis),
-            ),
+            child: Text(shelf.title, overflow: TextOverflow.ellipsis),
           ),
         if (shelves.isNotEmpty) const PopupMenuDivider(height: 8),
         PopupMenuItem(

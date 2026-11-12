@@ -2493,12 +2493,10 @@ class NotesGalleryState extends State<NotesGallery> {
             CNCheckedMenuItem(
               value: (action: _SavedViewAction.open, view: view),
               checked: view.id == _activeViewId,
-              child: Flexible(
-                child: Text(
-                  view.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+              child: Text(
+                view.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
           if (_savedViews.views.isNotEmpty) const PopupMenuDivider(),

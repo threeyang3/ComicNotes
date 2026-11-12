@@ -1,5 +1,8 @@
 import 'package:flutter/cupertino.dart'
-    show CupertinoActionSheet, CupertinoActionSheetAction, showCupertinoModalPopup;
+    show
+        CupertinoActionSheet,
+        CupertinoActionSheetAction,
+        showCupertinoModalPopup;
 import 'package:flutter/material.dart';
 
 import 'glass.dart' show CNCheckedMenuItem;
@@ -15,14 +18,19 @@ String _menuText(Widget? child, BuildContext context) {
   if (child is Flexible) return _menuText(child.child, context);
   if (child is Tooltip) return _menuText(child.child, context);
   if (child is ListTile) {
-    return [_menuText(child.title, context), _menuText(child.subtitle, context)]
-        .where((value) => value.isNotEmpty).join(' ');
+    return [
+      _menuText(child.title, context),
+      _menuText(child.subtitle, context),
+    ].where((value) => value.isNotEmpty).join(' ');
   }
   if (child is DefaultTextStyle) return _menuText(child.child, context);
-  if (child is SingleChildRenderObjectWidget) return _menuText(child.child, context);
+  if (child is SingleChildRenderObjectWidget)
+    return _menuText(child.child, context);
   if (child is Flex) {
-    return child.children.map((item) => _menuText(item, context))
-        .where((value) => value.isNotEmpty).join(' ');
+    return child.children
+        .map((item) => _menuText(item, context))
+        .where((value) => value.isNotEmpty)
+        .join(' ');
   }
   return '';
 }
@@ -32,15 +40,22 @@ List<PopupMenuEntry<T>> _desktopEntries<T>(
   List<PopupMenuEntry<T>> items,
 ) {
   final theme = Theme.of(context);
-  if (!const {TargetPlatform.macOS, TargetPlatform.windows, TargetPlatform.linux}
-      .contains(theme.platform)) return items;
+  if (!const {
+    TargetPlatform.macOS,
+    TargetPlatform.windows,
+    TargetPlatform.linux,
+  }.contains(theme.platform))
+    return items;
   final style = theme.textTheme.bodyMedium?.copyWith(fontSize: 13);
-  final labelStyle = theme.popupMenuTheme.labelTextStyle ??
-      WidgetStateProperty.resolveWith<TextStyle?>((states) => style?.copyWith(
-        color: states.contains(WidgetState.disabled)
-            ? theme.colorScheme.onSurface.withValues(alpha: .38)
-            : theme.colorScheme.onSurface,
-      ));
+  final labelStyle =
+      theme.popupMenuTheme.labelTextStyle ??
+      WidgetStateProperty.resolveWith<TextStyle?>(
+        (states) => style?.copyWith(
+          color: states.contains(WidgetState.disabled)
+              ? theme.colorScheme.onSurface.withValues(alpha: .38)
+              : theme.colorScheme.onSurface,
+        ),
+      );
   return [
     for (final item in items)
       if (item is CheckedPopupMenuItem<T>)
@@ -61,7 +76,9 @@ List<PopupMenuEntry<T>> _desktopEntries<T>(
           enabled: item.enabled,
           onTap: item.onTap,
           height: item.height == kMinInteractiveDimension ? 32 : item.height,
-          padding: item.padding ?? const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          padding:
+              item.padding ??
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           textStyle: item.textStyle ?? style,
           labelTextStyle: item.labelTextStyle ?? labelStyle,
           mouseCursor: item.mouseCursor,
@@ -122,29 +139,38 @@ Future<T?> cnShowMenu<T>({
                       child: CupertinoActionSheetAction(
                         isDefaultAction: item is CheckedPopupMenuItem<T>
                             ? item.checked
-                            : initialValue != null && item.value == initialValue,
+                            : initialValue != null &&
+                                  item.value == initialValue,
                         onPressed: () {
                           if (item.enabled) Navigator.pop(sheetContext, index);
                         },
-                        child: Opacity(opacity: item.enabled ? 1 : .4,
-                          child: Text(_menuText(item.child, context))),
+                        child: Opacity(
+                          opacity: item.enabled ? 1 : .4,
+                          child: Text(_menuText(item.child, context)),
+                        ),
                       ),
                     ),
                   ),
             ],
             cancelButton: CupertinoActionSheetAction(
-              onPressed: () => Navigator.pop(sheetContext), child: const Text('取消')),
+              onPressed: () => Navigator.pop(sheetContext),
+              child: const Text('取消'),
+            ),
           ),
         );
-        if (selected == null || !context.mounted ||
-            selected < 0 || selected >= items.length) return null;
+        if (selected == null ||
+            !context.mounted ||
+            selected < 0 ||
+            selected >= items.length)
+          return null;
         final item = items[selected];
         if (item is! PopupMenuItem<T> || !item.enabled) return null;
         item.onTap?.call();
         return item.value;
       }
       final overlay = navigator.overlay?.context.findRenderObject();
-      if (overlay is! RenderBox || !overlay.attached || !overlay.hasSize) return null;
+      if (overlay is! RenderBox || !overlay.attached || !overlay.hasSize)
+        return null;
       final selected = await showMenu<T>(
         context: context,
         items: _desktopEntries(context, items),
@@ -162,9 +188,14 @@ Future<T?> cnShowMenu<T>({
         clipBehavior: clipBehavior,
         routeSettings: routeSettings,
         popUpAnimationStyle: platform == TargetPlatform.macOS
-            ? AnimationStyle.noAnimation : popUpAnimationStyle,
-        position: position ?? RelativeRect.fromSize(
-          overlay.globalToLocal(globalPosition ?? Offset.zero) & Size.zero, overlay.size),
+            ? AnimationStyle.noAnimation
+            : popUpAnimationStyle,
+        position:
+            position ??
+            RelativeRect.fromSize(
+              overlay.globalToLocal(globalPosition ?? Offset.zero) & Size.zero,
+              overlay.size,
+            ),
       );
       return context.mounted ? selected : null;
     });
@@ -228,26 +259,45 @@ class _CNPopupMenuButtonState<T> extends PopupMenuButtonState<T> {
       if (entries.isEmpty || !mounted) return;
       final box = context.findRenderObject();
       if (box is! RenderBox || !box.attached || !box.hasSize) return;
-      final origin = box.localToGlobal(Offset(0,
-          widget.position == PopupMenuPosition.over ? 0 : box.size.height)) + widget.offset;
+      final origin =
+          box.localToGlobal(
+            Offset(
+              0,
+              widget.position == PopupMenuPosition.over ? 0 : box.size.height,
+            ),
+          ) +
+          widget.offset;
       widget.onOpened?.call();
       if (!mounted) return;
       value = await cnShowMenu<T>(
-        context: context, items: entries, initialValue: widget.initialValue,
-        globalPosition: origin, semanticLabel: widget.tooltip,
-        useRootNavigator: widget.useRootNavigator, requestFocus: widget.requestFocus,
-        elevation: widget.elevation, shadowColor: widget.shadowColor,
-        surfaceTintColor: widget.surfaceTintColor, shape: widget.shape,
-        menuPadding: widget.menuPadding, color: widget.color,
-        constraints: widget.constraints, clipBehavior: widget.clipBehavior,
-        routeSettings: widget.routeSettings, popUpAnimationStyle: widget.popUpAnimationStyle,
+        context: context,
+        items: entries,
+        initialValue: widget.initialValue,
+        globalPosition: origin,
+        semanticLabel: widget.tooltip,
+        useRootNavigator: widget.useRootNavigator,
+        requestFocus: widget.requestFocus,
+        elevation: widget.elevation,
+        shadowColor: widget.shadowColor,
+        surfaceTintColor: widget.surfaceTintColor,
+        shape: widget.shape,
+        menuPadding: widget.menuPadding,
+        color: widget.color,
+        constraints: widget.constraints,
+        clipBehavior: widget.clipBehavior,
+        routeSettings: widget.routeSettings,
+        popUpAnimationStyle: widget.popUpAnimationStyle,
       );
       completed = true;
     } catch (error, stack) {
-      FlutterError.reportError(FlutterErrorDetails(
-        exception: error, stack: stack, library: 'comicnotes menus',
-        context: ErrorDescription('while presenting an application menu'),
-      ));
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stack,
+          library: 'comicnotes menus',
+          context: ErrorDescription('while presenting an application menu'),
+        ),
+      );
     } finally {
       _showing = false;
     }

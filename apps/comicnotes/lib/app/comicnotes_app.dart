@@ -68,9 +68,11 @@ class ComicNotesApp extends StatefulWidget {
   final String? documentsDirectory;
   final LocalStorageService? localStorage;
   final Future<String?> Function()? selectCbzPath;
-  final Future<ImportedComicDocument> Function(String, String, DocumentId)? importCbz;
+  final Future<ImportedComicDocument> Function(String, String, DocumentId)?
+  importCbz;
   final Future<ComicDocument> Function(DocumentId)? openDocument;
-  final Future<ComicDocument> Function(DocumentId, CancellationToken)? openVolumeDocument;
+  final Future<ComicDocument> Function(DocumentId, CancellationToken)?
+  openVolumeDocument;
   final OpenDocumentUseCase? chapterOpener;
   final SourcesController? sources;
   final OfflineCoordinator? offline;
@@ -91,13 +93,17 @@ class ComicNotesApp extends StatefulWidget {
   State<ComicNotesApp> createState() => _ComicNotesAppState();
 }
 
-class _ComicNotesAppState extends State<ComicNotesApp> with WidgetsBindingObserver {
+class _ComicNotesAppState extends State<ComicNotesApp>
+    with WidgetsBindingObserver {
   File? _preferenceFile(String name) => widget.documentsDirectory == null
-      ? null : File(p.join(p.dirname(widget.documentsDirectory!), name));
+      ? null
+      : File(p.join(p.dirname(widget.documentsDirectory!), name));
 
-  late final _appPreferences = widget.appPreferences ??
+  late final _appPreferences =
+      widget.appPreferences ??
       AppPreferencesStore(file: _preferenceFile('app-preferences.json'));
-  late final _readerPreferences = widget.readerPreferences ??
+  late final _readerPreferences =
+      widget.readerPreferences ??
       ReaderPreferencesStore(file: _preferenceFile('reader-preferences.json'));
   final _nativeAppearance = const NativeAppearance();
   ThemeMode? _nativeTheme;
@@ -111,14 +117,17 @@ class _ComicNotesAppState extends State<ComicNotesApp> with WidgetsBindingObserv
     if (defaultTargetPlatform == TargetPlatform.macOS) {
       final binding = WidgetsBinding.instance;
       binding.addObserver(this);
-      if (binding.lifecycleState case final state?) didChangeAppLifecycleState(state);
+      if (binding.lifecycleState case final state?) {
+        didChangeAppLifecycleState(state);
+      }
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.detached) return;
-    final hidden = state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
+    final hidden =
+        state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
     if (_windowHidden == hidden) return;
     _windowHidden = hidden;
     widget.preparations?.setWindowHidden(hidden);
@@ -131,12 +140,23 @@ class _ComicNotesAppState extends State<ComicNotesApp> with WidgetsBindingObserv
     final theme = _appPreferences.value.theme;
     if (theme == _nativeTheme) return;
     _nativeTheme = theme;
-    unawaited(_nativeAppearance.setTheme(theme).catchError((Object error, StackTrace stack) {
-      FlutterError.reportError(FlutterErrorDetails(
-        exception: error, stack: stack, library: 'comicnotes appearance',
-        context: ErrorDescription('while updating the native app appearance'),
-      ));
-    }));
+    unawaited(
+      _nativeAppearance.setTheme(theme).catchError((
+        Object error,
+        StackTrace stack,
+      ) {
+        FlutterError.reportError(
+          FlutterErrorDetails(
+            exception: error,
+            stack: stack,
+            library: 'comicnotes appearance',
+            context: ErrorDescription(
+              'while updating the native app appearance',
+            ),
+          ),
+        );
+      }),
+    );
   }
 
   @override
@@ -149,7 +169,10 @@ class _ComicNotesAppState extends State<ComicNotesApp> with WidgetsBindingObserv
     super.dispose();
   }
 
-  Future<ComicDocument> _open(DocumentId id, {CancellationToken? cancellation}) {
+  Future<ComicDocument> _open(
+    DocumentId id, {
+    CancellationToken? cancellation,
+  }) {
     if (cancellation != null && widget.openVolumeDocument != null) {
       return widget.openVolumeDocument!(id, cancellation);
     }
@@ -160,11 +183,17 @@ class _ComicNotesAppState extends State<ComicNotesApp> with WidgetsBindingObserv
   OpenDocumentUseCase _localOpener() {
     final store = MemoryDocumentStore(
       documents: widget.catalog.entries.map((e) => e.document),
-      replicas: widget.catalog.entries.map((e) => e.replica).whereType<DocumentReplica>(),
+      replicas: widget.catalog.entries
+          .map((e) => e.replica)
+          .whereType<DocumentReplica>(),
     );
-    return OpenDocumentUseCase(factory: const LocalDocumentFactory(),
-      documents: store, replicas: store, pageMaps: widget.catalog,
-      sources: SourceRegistry([const LocalStorageSource()]));
+    return OpenDocumentUseCase(
+      factory: const LocalDocumentFactory(),
+      documents: store,
+      replicas: store,
+      pageMaps: widget.catalog,
+      sources: SourceRegistry([const LocalStorageSource()]),
+    );
   }
 
   void _editorialChanged() {
@@ -191,10 +220,21 @@ class _ComicNotesAppState extends State<ComicNotesApp> with WidgetsBindingObserv
         ),
         home: Builder(
           builder: (context) => LibraryScreen(
-            onAccounts: widget.accounts == null ? null : () => showAccountPanel(
-              context, widget.accounts!, cloud: widget.cloudAccounts),
-            onReconnectSource: widget.accounts == null ? null : (sourceId) => showAccountPanel(
-              context, widget.accounts!, cloud: widget.cloudAccounts, reconnectSource: sourceId),
+            onAccounts: widget.accounts == null
+                ? null
+                : () => showAccountPanel(
+                    context,
+                    widget.accounts!,
+                    cloud: widget.cloudAccounts,
+                  ),
+            onReconnectSource: widget.accounts == null
+                ? null
+                : (sourceId) => showAccountPanel(
+                    context,
+                    widget.accounts!,
+                    cloud: widget.cloudAccounts,
+                    reconnectSource: sourceId,
+                  ),
             catalog: widget.catalog,
             annotationStore: widget.annotationStore,
             documentsDirectory: widget.documentsDirectory,
@@ -203,8 +243,12 @@ class _ComicNotesAppState extends State<ComicNotesApp> with WidgetsBindingObserv
             importCbz: widget.importCbz,
             openDocument: _open,
             openVolumeDocument: (id, token) => _open(id, cancellation: token),
-            chapterOpener: widget.chapterOpener != null ? () => widget.chapterOpener!
-                : widget.openDocument == null && widget.openVolumeDocument == null ? _localOpener : null,
+            chapterOpener: widget.chapterOpener != null
+                ? () => widget.chapterOpener!
+                : widget.openDocument == null &&
+                      widget.openVolumeDocument == null
+                ? _localOpener
+                : null,
             sources: widget.sources,
             offline: widget.offline,
             downloadQueue: widget.downloadQueue,

@@ -37,8 +37,13 @@ SeriesVolumeActionPartition<T> partitionSeriesVolumeActions<T>(
 }
 
 class SeriesVolumeActionButtons<T> extends StatelessWidget {
-  const SeriesVolumeActionButtons({super.key, required this.entries,
-    required this.onSelected, required this.sortButton, required this.enabled});
+  const SeriesVolumeActionButtons({
+    super.key,
+    required this.entries,
+    required this.onSelected,
+    required this.sortButton,
+    required this.enabled,
+  });
   final List<PopupMenuEntry<T>> entries;
   final PopupMenuItemSelected<T> onSelected;
   final Widget Function(List<PopupMenuEntry<T>>) sortButton;
@@ -55,28 +60,40 @@ class SeriesVolumeActionButtons<T> extends StatelessWidget {
       navigation.onTap?.call();
       onSelected(value);
     }
+
     // On narrow detail panes use a labelled tooltip rather than adding another
     // long text button to the already bounded volume controls row.
-    final showLabel = MediaQuery.sizeOf(context).width >= 1100 &&
+    final showLabel =
+        MediaQuery.sizeOf(context).width >= 1100 &&
         MediaQuery.textScalerOf(context).scale(13) <= 17;
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      if (navigation != null) ...[
-        if (showLabel)
-          TextButton.icon(key: const ValueKey('series-chapters-action'),
-            onPressed: enabled && navigation.enabled ? openChapters : null,
-            style: TextButton.styleFrom(minimumSize: const Size(0, 32),
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-            icon: const Icon(CupertinoIcons.book, size: 16),
-            label: const Text('聚合目录'))
-        else
-          IconButton(key: const ValueKey('series-chapters-action'), tooltip: '聚合目录',
-            onPressed: enabled && navigation.enabled ? openChapters : null,
-            style: CNCompactWindowToolbar.buttonStyle(context),
-            icon: const Icon(CupertinoIcons.book, size: 17)),
-        const SizedBox(width: 4),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (navigation != null) ...[
+          if (showLabel)
+            TextButton.icon(
+              key: const ValueKey('series-chapters-action'),
+              onPressed: enabled && navigation.enabled ? openChapters : null,
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 32),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              icon: const Icon(CupertinoIcons.book, size: 16),
+              label: const Text('聚合目录'),
+            )
+          else
+            IconButton(
+              key: const ValueKey('series-chapters-action'),
+              tooltip: '聚合目录',
+              onPressed: enabled && navigation.enabled ? openChapters : null,
+              style: CNCompactWindowToolbar.buttonStyle(context),
+              icon: const Icon(CupertinoIcons.book, size: 17),
+            ),
+          const SizedBox(width: 4),
+        ],
+        sortButton(split.sorting),
       ],
-      sortButton(split.sorting),
-    ]);
+    );
   }
 }

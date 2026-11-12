@@ -25,8 +25,11 @@ abstract final class CNNativeGlass {
   static bool available = false;
   static Future<void> initialize() async {
     try {
-      available = await const MethodChannel('comicnotes/native-glass')
-          .invokeMethod<bool>('available') ?? false;
+      available =
+          await const MethodChannel(
+            'comicnotes/native-glass',
+          ).invokeMethod<bool>('available') ??
+          false;
     } on MissingPluginException {
       available = false;
     }
@@ -70,7 +73,8 @@ abstract final class CNNativeGlass {
         CupertinoIcons.square_arrow_down: 'square.and.arrow.down',
         CupertinoIcons.square_arrow_up: 'square.and.arrow.up',
         CupertinoIcons.book: 'book',
-        CupertinoIcons.arrow_up_left_arrow_down_right: 'arrow.up.left.and.arrow.down.right',
+        CupertinoIcons.arrow_up_left_arrow_down_right:
+            'arrow.up.left.and.arrow.down.right',
         CupertinoIcons.pencil: 'pencil',
         CupertinoIcons.folder: 'folder',
         CupertinoIcons.ellipsis: 'ellipsis',
@@ -112,17 +116,22 @@ abstract final class CNNativeGlass {
       final id = '${items.length}';
       if (w is BackButton) {
         items.add({
-          'id': id, 'kind': 'button', 'label': '返回',
-          'symbol': 'chevron.left', 'enabled': true,
+          'id': id,
+          'kind': 'button',
+          'label': '返回',
+          'symbol': 'chevron.left',
+          'enabled': true,
         });
-        callbacks[id] = (_) => (w.onPressed ?? () => Navigator.maybePop(context))();
+        callbacks[id] = (_) =>
+            (w.onPressed ?? () => Navigator.maybePop(context))();
       } else if (w is IconButton) {
         final active = w.isSelected == true;
         items.add({
           'id': id,
           'kind': 'button',
           'label': w.tooltip ?? '',
-          'symbol': symbol(active ? w.selectedIcon ?? w.icon : w.icon) ?? 'ellipsis',
+          'symbol':
+              symbol(active ? w.selectedIcon ?? w.icon : w.icon) ?? 'ellipsis',
           'enabled': w.onPressed != null,
           'selected': active || w.color != null,
         });
@@ -131,11 +140,17 @@ abstract final class CNNativeGlass {
         items.add({'id': id, 'kind': 'label', 'label': w.data ?? ''});
       } else if (w is Slider) {
         items.add({
-          'id': id, 'kind': 'slider', 'min': w.min, 'max': w.max,
-          'value': w.value, 'label': '阅读进度', 'enabled': w.onChanged != null,
+          'id': id,
+          'kind': 'slider',
+          'min': w.min,
+          'max': w.max,
+          'value': w.value,
+          'label': '阅读进度',
+          'enabled': w.onChanged != null,
         });
         if (w is CNPreviewSlider) {
-          callbacks['$id:preview'] = (v) => w.onPreview((v as num?)?.toDouble());
+          callbacks['$id:preview'] = (v) =>
+              w.onPreview((v as num?)?.toDouble());
         }
         callbacks[id] = (v) {
           if (v is! num) return;
@@ -158,15 +173,23 @@ abstract final class CNNativeGlass {
     return SizedBox(
       width: flexible ? double.infinity : width,
       height: background ? 42 : 34,
-      child: _NativeSurface(items: items, callbacks: callbacks,
-          radius: radius, background: background),
+      child: _NativeSurface(
+        items: items,
+        callbacks: callbacks,
+        radius: radius,
+        background: background,
+      ),
     );
   }
 }
 
 class _NativeSurface extends StatefulWidget {
-  const _NativeSurface({required this.items, required this.callbacks,
-    required this.radius, required this.background});
+  const _NativeSurface({
+    required this.items,
+    required this.callbacks,
+    required this.radius,
+    required this.background,
+  });
   final List<Map<String, Object?>> items;
   final Map<String, void Function(Object?)> callbacks;
   final double radius;
@@ -178,7 +201,9 @@ class _NativeSurface extends StatefulWidget {
 class _NativeSurfaceState extends State<_NativeSurface> {
   MethodChannel? channel;
   Map<String, Object?> get params => {
-    'items': widget.items, 'radius': widget.radius, 'background': widget.background,
+    'items': widget.items,
+    'radius': widget.radius,
+    'background': widget.background,
   };
 
   @override
@@ -196,9 +221,13 @@ class _NativeSurfaceState extends State<_NativeSurface> {
       // A view removed during navigation has no native peer any longer.
     } on PlatformException catch (error, stack) {
       if (mounted) {
-        FlutterError.reportError(FlutterErrorDetails(
-          exception: error, stack: stack, library: 'comicnotes native controls',
-        ));
+        FlutterError.reportError(
+          FlutterErrorDetails(
+            exception: error,
+            stack: stack,
+            library: 'comicnotes native controls',
+          ),
+        );
       }
     }
   }
@@ -219,7 +248,8 @@ class _NativeSurfaceState extends State<_NativeSurface> {
       if (!mounted) return;
       channel = MethodChannel('comicnotes/native-glass/$id');
       channel!.setMethodCallHandler((call) async {
-        if (!mounted || call.method != 'action' || call.arguments is! Map) return;
+        if (!mounted || call.method != 'action' || call.arguments is! Map)
+          return;
         final args = call.arguments as Map;
         final id = args['id'];
         if (id is String) widget.callbacks[id]?.call(args['value']);

@@ -14,7 +14,9 @@ import 'editorial_session.dart';
 
 /// Only cached, already associated source fields are offered. No account or
 /// unreviewed search result can silently rewrite the user's catalog.
-List<MetadataSuggestion> editorialSourceSuggestions(Map<String, dynamic>? source) {
+List<MetadataSuggestion> editorialSourceSuggestions(
+  Map<String, dynamic>? source,
+) {
   if (source == null) return const [];
   final id = source['id'];
   final url = id is int && id > 0 ? 'https://bgm.tv/subject/$id' : null;
@@ -24,14 +26,20 @@ List<MetadataSuggestion> editorialSourceSuggestions(Map<String, dynamic>? source
     EditorialField.writer: source['author'],
     EditorialField.seriesSummary: source['summary'],
     EditorialField.aliases: source['aliases'] is List
-        ? (source['aliases'] as List).whereType<String>().join('\n') : null,
+        ? (source['aliases'] as List).whereType<String>().join('\n')
+        : null,
     EditorialField.sourceLinks: ?url,
   };
   // A series source cannot identify a particular physical edition's ISBN/date.
   return [
     for (final item in fields.entries)
       if (item.value is String && (item.value as String).trim().isNotEmpty)
-        MetadataSuggestion(item.key, item.value as String, '已关联 Bangumi 资料', url: url),
+        MetadataSuggestion(
+          item.key,
+          item.value as String,
+          '已关联 Bangumi 资料',
+          url: url,
+        ),
   ];
 }
 
@@ -44,9 +52,13 @@ Future<String?> editorialLocalPath(LibraryEntry entry) async {
 }
 
 /// Only an explicit, matching manual overlay replaces native navigation.
-List<ComicChapter> editorialReaderChapters(SqliteLibraryCatalog catalog, ComicDocument opened) {
+List<ComicChapter> editorialReaderChapters(
+  SqliteLibraryCatalog catalog,
+  ComicDocument opened,
+) {
   final current = catalog.summaryForDocument(opened.id)?.document;
-  if (current?.fingerprint != opened.fingerprint || current?.pageCount != opened.pageCount) {
+  if (current?.fingerprint != opened.fingerprint ||
+      current?.pageCount != opened.pageCount) {
     return opened.embeddedComicInfo?.chapters ?? const [];
   }
   final content = catalog.editorialContent(opened.id);
@@ -54,10 +66,14 @@ List<ComicChapter> editorialReaderChapters(SqliteLibraryCatalog catalog, ComicDo
     return opened.embeddedComicInfo?.chapters ?? const [];
   }
   final cache = catalog.chapterCache(opened.id);
-  if (cache?.fingerprint != opened.fingerprint || cache?.pageCount != opened.pageCount) {
+  if (cache?.fingerprint != opened.fingerprint ||
+      cache?.pageCount != opened.pageCount) {
     return const [];
   }
-  return [for (final c in cache!.chapters) ComicChapter(title: c.title, pageIndex: c.pageIndex)];
+  return [
+    for (final c in cache!.chapters)
+      ComicChapter(title: c.title, pageIndex: c.pageIndex),
+  ];
 }
 
 Future<EditorialResult?> openLibraryEditorial(
@@ -86,14 +102,24 @@ Future<EditorialResult?> openLibraryEditorial(
     if (!context.mounted) return null;
     return await showEditorialDialog(
       context,
-      EditorialSession(catalog: catalog, document: opened,
-        native: native ?? NativeEditorial(), localPath: path,
-        readable: readable, suggestions: suggestions),
-      pageIndex: (current.progress?.pageIndex ?? 0).clamp(0, opened.pageCount - 1),
+      EditorialSession(
+        catalog: catalog,
+        document: opened,
+        native: native ?? NativeEditorial(),
+        localPath: path,
+        readable: readable,
+        suggestions: suggestions,
+      ),
+      pageIndex: (current.progress?.pageIndex ?? 0).clamp(
+        0,
+        opened.pageCount - 1,
+      ),
     );
   } catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('无法打开整理工具：$error')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('无法打开整理工具：$error')));
     }
     return null;
   } finally {
@@ -101,9 +127,9 @@ Future<EditorialResult?> openLibraryEditorial(
       await opened?.close();
     } catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('整理已结束，但文件资源未能正常关闭：$error')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('整理已结束，但文件资源未能正常关闭：$error')));
       }
     }
   }
