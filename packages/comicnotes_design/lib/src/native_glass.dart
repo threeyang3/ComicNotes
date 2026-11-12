@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/services.dart';
-import 'modal_activity.dart';
 
 /// Slider with non-committing hover/drag preview notifications.
 class CNPreviewSlider extends Slider {
@@ -20,16 +19,14 @@ class CNPreviewSlider extends Slider {
   final ValueChanged<double?> onPreview;
 }
 
-/// Public AppKit platform views; enabled only after the host confirms macOS 26.
+/// Public AppKit surfaces for non-menu controls, after host capability probing.
+/// Menus deliberately remain Flutter widgets, including inside a glass group.
 abstract final class CNNativeGlass {
   static bool available = false;
   static Future<void> initialize() async {
     try {
-      available =
-          await const MethodChannel(
-            'comicnotes/native-glass',
-          ).invokeMethod<bool>('available') ??
-          false;
+      available = await const MethodChannel('comicnotes/native-glass')
+          .invokeMethod<bool>('available') ?? false;
     } on MissingPluginException {
       available = false;
     }
@@ -44,18 +41,6 @@ abstract final class CNNativeGlass {
     if (!available) return null;
     final items = <Map<String, Object?>>[];
     final callbacks = <String, void Function(Object?)>{};
-    String text(Widget? w) {
-      if (w is Text) return w.data ?? '';
-      if (w is Builder) return text(w.builder(context));
-      if (w is Row) return w.children.map(text).join();
-      if (w is DefaultTextStyle) return text(w.child);
-      if (w is Semantics) return text(w.child);
-      if (w is Center) return text(w.child);
-      if (w is Flexible) return text(w.child);
-      if (w is SingleChildRenderObjectWidget) return text(w.child);
-      return '';
-    }
-
     String? symbol(Widget? w) {
       if (w is Padding) return symbol(w.child);
       if (w is Row) {
@@ -85,8 +70,7 @@ abstract final class CNNativeGlass {
         CupertinoIcons.square_arrow_down: 'square.and.arrow.down',
         CupertinoIcons.square_arrow_up: 'square.and.arrow.up',
         CupertinoIcons.book: 'book',
-        CupertinoIcons.arrow_up_left_arrow_down_right:
-            'arrow.up.left.and.arrow.down.right',
+        CupertinoIcons.arrow_up_left_arrow_down_right: 'arrow.up.left.and.arrow.down.right',
         CupertinoIcons.pencil: 'pencil',
         CupertinoIcons.folder: 'folder',
         CupertinoIcons.ellipsis: 'ellipsis',
@@ -121,89 +105,41 @@ abstract final class CNNativeGlass {
       if (w is Expanded) return collect(w.child);
       if (w is SizedBox) return collect(w.child);
       if (w is Padding) return collect(w.child);
+      // Converting a PopupMenuButton here bypassed cnShowMenu's input fixes.
+      // Falling back the entire group also preserves custom glyphs, keyboard
+      // focus and typed callbacks without a second native menu lifecycle.
+      if (w is PopupMenuButton) return false;
       final id = '${items.length}';
       if (w is BackButton) {
         items.add({
-          'id': id,
-          'kind': 'button',
-          'label': '返回',
-          'symbol': 'chevron.left',
-          'enabled': true,
+          'id': id, 'kind': 'button', 'label': '返回',
+          'symbol': 'chevron.left', 'enabled': true,
         });
-        callbacks[id] = (_) =>
-            (w.onPressed ?? () => Navigator.maybePop(context))();
+        callbacks[id] = (_) => (w.onPressed ?? () => Navigator.maybePop(context))();
       } else if (w is IconButton) {
         final active = w.isSelected == true;
         items.add({
           'id': id,
           'kind': 'button',
           'label': w.tooltip ?? '',
-          'symbol':
-              symbol(active ? w.selectedIcon ?? w.icon : w.icon) ?? 'ellipsis',
+          'symbol': symbol(active ? w.selectedIcon ?? w.icon : w.icon) ?? 'ellipsis',
           'enabled': w.onPressed != null,
           'selected': active || w.color != null,
         });
         callbacks[id] = (_) => w.onPressed?.call();
-      } else if (w is PopupMenuButton) {
-        final entries = w.itemBuilder(context);
-        // A heterogeneous toolbar erases T. Reading onSelected through
-        // PopupMenuButton<dynamic> casts (T) -> void to (dynamic) -> void,
-        // which fails for typed menus. Preserve the original function and
-        // invoke it with the original entry value.
-        final Function? onSelected = (w as dynamic).onSelected;
-        callbacks['$id:opened'] = (_) => w.onOpened?.call();
-        callbacks['$id:canceled'] = (_) => w.onCanceled?.call();
-        final options = <Map<String, Object?>>[];
-        for (var index = 0; index < entries.length; index++) {
-          final entry = entries[index];
-          if (entry is PopupMenuItem) {
-            final optionId = '$id:$index';
-            bool checked = entry is CheckedPopupMenuItem
-                ? entry.checked
-                : entry.child is Semantics &&
-                      (entry.child as Semantics).properties.checked == true;
-            options.add({
-              'id': optionId,
-              'label': text(entry.child),
-              'checked': checked,
-              'enabled': entry.enabled,
-              if (symbol(entry.child) case final value?) 'symbol': value,
-            });
-            callbacks[optionId] = (_) {
-              if (!entry.enabled) return;
-              entry.onTap?.call();
-              if (onSelected != null) Function.apply(onSelected, [entry.value]);
-            };
-          } else {
-            options.add({'separator': true});
-          }
-        }
-        items.add({
-          'id': id,
-          'kind': 'menu',
-          'label': w.tooltip ?? '',
-          'symbol': symbol(w.icon) ?? symbol(w.child) ?? 'ellipsis',
-          'options': options,
-          'enabled': w.enabled,
-        });
       } else if (w is Text) {
         items.add({'id': id, 'kind': 'label', 'label': w.data ?? ''});
       } else if (w is Slider) {
         items.add({
-          'id': id,
-          'kind': 'slider',
-          'min': w.min,
-          'max': w.max,
-          'value': w.value,
-          'label': '阅读进度',
-          'enabled': w.onChanged != null,
+          'id': id, 'kind': 'slider', 'min': w.min, 'max': w.max,
+          'value': w.value, 'label': '阅读进度', 'enabled': w.onChanged != null,
         });
         if (w is CNPreviewSlider) {
-          callbacks['$id:preview'] = (v) =>
-              w.onPreview((v as num?)?.toDouble());
+          callbacks['$id:preview'] = (v) => w.onPreview((v as num?)?.toDouble());
         }
         callbacks[id] = (v) {
-          final value = (v as num).toDouble();
+          if (v is! num) return;
+          final value = v.toDouble();
           w.onChanged?.call(value);
           w.onChangeEnd?.call(value);
         };
@@ -222,23 +158,15 @@ abstract final class CNNativeGlass {
     return SizedBox(
       width: flexible ? double.infinity : width,
       height: background ? 42 : 34,
-      child: _NativeSurface(
-        items: items,
-        callbacks: callbacks,
-        radius: radius,
-        background: background,
-      ),
+      child: _NativeSurface(items: items, callbacks: callbacks,
+          radius: radius, background: background),
     );
   }
 }
 
 class _NativeSurface extends StatefulWidget {
-  const _NativeSurface({
-    required this.items,
-    required this.callbacks,
-    required this.radius,
-    required this.background,
-  });
+  const _NativeSurface({required this.items, required this.callbacks,
+    required this.radius, required this.background});
   final List<Map<String, Object?>> items;
   final Map<String, void Function(Object?)> callbacks;
   final double radius;
@@ -249,36 +177,36 @@ class _NativeSurface extends StatefulWidget {
 
 class _NativeSurfaceState extends State<_NativeSurface> {
   MethodChannel? channel;
-  final _openMenus = <String, VoidCallback>{};
-  final _menuSessions = <String, Object?>{};
-  final _menuCallbacks = <String, Map<String, void Function(Object?)>>{};
-  bool _updatePending = false;
   Map<String, Object?> get params => {
-    'items': widget.items,
-    'radius': widget.radius,
-    'background': widget.background,
+    'items': widget.items, 'radius': widget.radius, 'background': widget.background,
   };
+
   @override
   void didUpdateWidget(covariant _NativeSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (jsonEncode(oldWidget.items) != jsonEncode(widget.items)) {
-      if (_openMenus.isNotEmpty) {
-        _updatePending = true;
-      } else {
-        channel?.invokeMethod<void>('update', params);
+      _update();
+    }
+  }
+
+  Future<void> _update() async {
+    try {
+      await channel?.invokeMethod<void>('update', params);
+    } on MissingPluginException {
+      // A view removed during navigation has no native peer any longer.
+    } on PlatformException catch (error, stack) {
+      if (mounted) {
+        FlutterError.reportError(FlutterErrorDetails(
+          exception: error, stack: stack, library: 'comicnotes native controls',
+        ));
       }
     }
   }
 
   @override
   void dispose() {
-    for (final release in _openMenus.values) {
-      release();
-    }
-    _openMenus.clear();
-    _menuSessions.clear();
-    _menuCallbacks.clear();
     channel?.setMethodCallHandler(null);
+    channel = null;
     super.dispose();
   }
 
@@ -288,51 +216,13 @@ class _NativeSurfaceState extends State<_NativeSurface> {
     creationParams: params,
     creationParamsCodec: const StandardMessageCodec(),
     onPlatformViewCreated: (id) {
+      if (!mounted) return;
       channel = MethodChannel('comicnotes/native-glass/$id');
       channel!.setMethodCallHandler((call) async {
-        if (!mounted) return;
-        final args = Map<String, dynamic>.from(call.arguments as Map);
-        final id = args['id'] as String;
-        final session = args['session'];
-        if (call.method == 'menuOpened') {
-          final previous = _openMenus[id];
-          if (previous != null && _menuSessions[id] == session) return;
-          _openMenus[id] = CNModalActivity.begin();
-          _menuSessions[id] = session;
-          // A rapid reopen can precede the previous close notification.
-          // AppKit still displays the same items until the deferred update.
-          final callbacks = _menuCallbacks[id] ?? Map.of(widget.callbacks);
-          _menuCallbacks[id] = callbacks;
-          previous?.call();
-          callbacks['$id:opened']?.call(null);
-          return;
-        }
-        if (call.method == 'menuClosed') {
-          if (!_openMenus.containsKey(id) || _menuSessions[id] != session) {
-            return;
-          }
-          final release = _openMenus.remove(id);
-          _menuSessions.remove(id);
-          final callbacks = _menuCallbacks.remove(id) ?? widget.callbacks;
-          try {
-            if (release != null) {
-              if (args['selected'] != true)
-                callbacks['$id:canceled']?.call(null);
-            }
-          } finally {
-            release?.call();
-            if (_openMenus.isEmpty && _updatePending) {
-              _updatePending = false;
-              await channel?.invokeMethod<void>('update', params);
-            }
-          }
-          return;
-        }
-        if (call.method != 'action') return;
-        final menuId = args['menuId'] as String? ?? id.split(':').first;
-        if (session != null && _menuSessions[menuId] != session) return;
-        final callbacks = _menuCallbacks[menuId] ?? widget.callbacks;
-        callbacks[id]?.call(args['value']);
+        if (!mounted || call.method != 'action' || call.arguments is! Map) return;
+        final args = call.arguments as Map;
+        final id = args['id'];
+        if (id is String) widget.callbacks[id]?.call(args['value']);
       });
     },
   );
