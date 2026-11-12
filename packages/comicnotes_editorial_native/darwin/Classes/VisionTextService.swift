@@ -74,12 +74,19 @@ enum VisionTextService {
             }
             try VNImageRequestHandler(cgImage: crop, options: [:]).perform([request])
             try cancellation.check()
+            let displayedRegion = CGRect(x: rect.minX / fullW, y: rect.minY / fullH,
+                width: rect.width / fullW, height: rect.height / fullH)
             let lines: [[String: Any]] = (request.results ?? []).prefix(4096).compactMap { observation in
                 guard let best = observation.topCandidates(1).first else { return nil }
                 let box = observation.boundingBox
                 let full = CGRect(x: (rect.minX + box.minX * rect.width) / fullW,
                     y: (rect.minY + (1 - box.maxY) * rect.height) / fullH,
                     width: box.width * rect.width / fullW, height: box.height * rect.height / fullH)
+                    .intersection(displayedRegion)
+                // Vision can return a box slightly beyond the image edge.
+                // Clip the geometry rather than rejecting all recognized rows.
+                guard !full.isNull, !full.isEmpty,
+                      [full.minX, full.minY, full.width, full.height].allSatisfy({ $0.isFinite }) else { return nil }
                 return ["text": String(best.string.prefix(4096)), "confidence": Double(best.confidence),
                         "box": [Double(full.minX), Double(full.minY), Double(full.width), Double(full.height)]]
             }
@@ -87,7 +94,7 @@ enum VisionTextService {
                     "revision": request.revision, "languages": [language],
                     "coordinateSpace": "normalized-top-left-displayed-page",
                     "quarterTurns": turns, "pixelWidth": upright.width, "pixelHeight": upright.height,
-                    "region": [Double(rect.minX / fullW), Double(rect.minY / fullH), Double(rect.width / fullW), Double(rect.height / fullH)],
+                    "region": [Double(displayedRegion.minX), Double(displayedRegion.minY), Double(displayedRegion.width), Double(displayedRegion.height)],
                     "lines": lines]
         }
     }

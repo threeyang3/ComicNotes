@@ -21,6 +21,34 @@ String _digits(String text) => String.fromCharCodes(
 String _word(String text) =>
     _digits(text).toLowerCase().replaceAll(_notWord, '');
 
+final _leadingBracket = RegExp(r'^[\[［【〔（(「『〈《|Iｌ]+\s*(?=第|番外|特[别別]篇)');
+final _closingBracket = RegExp(r'^\s*[\]］】〕）)」』〉》|]+\s*');
+final _numberedHeading = RegExp(
+  r'^第\s*([\d一二三四五六七八九十百千〇零]+(?:\.\d+)?)\s*([话話章回])',
+);
+
+String _chapterText(String text) {
+  final clean = _digits(text).replaceAll('\u0000', '').trim();
+  final opening = _leadingBracket.firstMatch(clean);
+  var unwrapped = clean.substring(opening?.end ?? 0);
+  if (opening != null) {
+    unwrapped = unwrapped.replaceFirstMapped(
+      RegExp(r'^(第\s*\d+\s*)[語语](?=\s*[\]］】〕」])'),
+      (match) => '${match[1]}話',
+    );
+  }
+  if (_numberedHeading.firstMatch(unwrapped) case final heading?) {
+    var rest = unwrapped.substring(heading.end);
+    if (opening != null) {
+      // A thin closing bracket is sometimes recognized as the numeral 1.
+      rest = rest.replaceFirst(RegExp(r'^1(?=\s+\D)'), '');
+    }
+    rest = rest.replaceFirst(_closingBracket, '').trim();
+    return '第${heading[1]}${heading[2]}${rest.isEmpty ? '' : ' $rest'}';
+  }
+  return unwrapped;
+}
+
 /// OCR sometimes splits a single TOC line into number, title and page boxes.
 /// Keep only entries with an explicit chapter marker and an unambiguous folio.
 List<TocEntry> parseChapterToc(Iterable<String> lines) {
@@ -36,7 +64,7 @@ List<TocEntry> parseChapterToc(Iterable<String> lines) {
   }
 
   for (final raw in lines.take(300)) {
-    final line = _digits(raw).replaceAll('\u0000', '').trim();
+    final line = _chapterText(raw);
     if (line.isEmpty || line.length > 160) continue;
     if (_heading.firstMatch(line) case final heading?) {
       final ending = _trailing.firstMatch(line);
@@ -60,6 +88,49 @@ List<TocEntry> parseChapterToc(Iterable<String> lines) {
   return [for (final entry in entries.toSet()) entry];
 }
 
+/// A right-hand folio column may be returned after all titles by Vision. Use
+/// positions to rebuild horizontal rows before falling back to the OCR order.
+List<String> _horizontalRows(Iterable<OcrLine> lines) {
+  double center(OcrLine line) => line.box[1] + line.box[3] / 2;
+  final sorted = lines.take(300).toList()
+    ..sort((a, b) => center(a).compareTo(center(b)));
+  final rows = <List<OcrLine>>[];
+  for (final line in sorted) {
+    final previous = rows.lastOrNull;
+    if (previous != null &&
+        (center(line) - center(previous.first)).abs() <= .011) {
+      previous.add(line);
+    } else {
+      rows.add([line]);
+    }
+  }
+  return [
+    for (final row in rows)
+      (row..sort((a, b) => a.box[0].compareTo(b.box[0])))
+          .map((line) => line.text)
+          .join(' '),
+  ];
+}
+
+List<TocEntry> parseChapterTocBoxes(List<OcrLine> lines) {
+  // Geometry only combines text within a single row, so stray numbers from
+  // other rows cannot be appended to a chapter with a missing folio.
+  final rows = [
+    for (final row in _horizontalRows(lines))
+      if (_heading.hasMatch(_chapterText(row))) ...parseChapterToc([row]),
+  ];
+  final inOrder = parseChapterToc(lines.map((line) => line.text));
+  bool increasing(List<TocEntry> entries) => [
+    for (var i = 1; i < entries.length; i++)
+      entries[i].printedPage > entries[i - 1].printedPage,
+  ].every((value) => value);
+  if (increasing(rows) &&
+      (rows.length >= inOrder.length || !increasing(inOrder))) {
+    return rows;
+  }
+  return inOrder;
+}
+
 class AlignedChapter {
   const AlignedChapter(this.toc, {this.pageIndex, this.evidence});
 
@@ -70,7 +141,7 @@ class AlignedChapter {
 
 bool _headingMatches(String title, String text) {
   final expected = _heading.stringMatch(title);
-  final actual = _heading.stringMatch(_digits(text.trim()));
+  final actual = _heading.stringMatch(_chapterText(text));
   if (expected == null || actual == null || _word(expected) != _word(actual)) {
     return false;
   }
@@ -106,7 +177,7 @@ List<AlignedChapter> alignChapterToc(
         (line) =>
             line.confidence >= .5 &&
             (line.box[1] >= .87 || line.box[1] <= .07) &&
-            _digits(line.text.trim()) == '${entry.printedPage}',
+            int.tryParse(_digits(line.text.trim())) == entry.printedPage,
       )) {
         if (!folios.containsKey(row)) {
           folios[row] = page;
@@ -114,10 +185,11 @@ List<AlignedChapter> alignChapterToc(
           folios[row] = -1;
         }
       }
-      if (lines.any(
-        (line) =>
-            line.confidence >= .28 && _headingMatches(entry.title, line.text),
-      )) {
+      final labels = lines.where((line) => line.confidence >= .28);
+      if (labels.any((line) => _headingMatches(entry.title, line.text)) ||
+          _horizontalRows(
+            labels,
+          ).any((label) => _headingMatches(entry.title, label))) {
         byRow.putIfAbsent(row, () => {}).add(offset);
       }
     }
@@ -143,6 +215,14 @@ List<AlignedChapter> alignChapterToc(
         if (folios.containsKey(row)) return AlignedChapter(entry);
         final guessed = entry.printedPage + (consistent?.key ?? 0);
         final matches = byRow[row];
+        if (matches?.length == 1 &&
+            (offsets[matches!.single]?.length ?? 0) >= 2) {
+          return AlignedChapter(
+            entry,
+            pageIndex: entry.printedPage + matches.single,
+            evidence: '本卷多个话首的页差一致',
+          );
+        }
         final before = consistent?.value
             .where((other) => other < row)
             .lastOrNull;
@@ -162,12 +242,11 @@ List<AlignedChapter> alignChapterToc(
               tocIndex,
               pageCount,
             ).contains(guessed) &&
-            (matches?.length == 1 && matches!.single == consistent.key ||
-                between)) {
+            between) {
           return AlignedChapter(
             entry,
             pageIndex: guessed,
-            evidence: between ? '前后话首的页差一致' : '本卷多个话首的页差一致',
+            evidence: '前后话首的页差一致',
           );
         }
         return AlignedChapter(entry);
@@ -180,7 +259,7 @@ Iterable<int> chapterProbeIndices(
   int tocIndex,
   int pageCount,
 ) sync* {
-  for (final offset in const [1, 0, 2, -1, 3]) {
+  for (final offset in const [1, 0, -1, -2, -3, 2, 3, -4, -5]) {
     final index = printed + offset;
     if (index > tocIndex && index < pageCount) yield index;
   }
@@ -204,13 +283,13 @@ Future<ChapterTocScan> scanChapterToc({
   }
 
   final pages = tocIndex == null
-      ? [for (var i = 0; i < 6 && i < document.pageCount; i++) i]
+      ? [for (var i = 0; i < 10 && i < document.pageCount; i++) i]
       : [tocIndex];
   List<TocEntry> best = const [];
   int? bestPage;
   for (final page in pages) {
     final lines = await read(page);
-    final entries = parseChapterToc(lines.map((line) => line.text));
+    final entries = parseChapterTocBoxes(lines);
     if (entries.length > best.length) {
       best = entries;
       bestPage = page;

@@ -109,16 +109,43 @@ class NativeEditorial {
         (chapters?.length ?? 0) > 4096) {
       throw const FormatException('新副本的元数据或章节数量无效。');
     }
+    return _stage('stageCBZ', {
+      'source': source,
+      'pageCount': pageCount,
+      'fields': fields,
+      if (chapters != null) 'chapters': chapters,
+    }, requestId: requestId);
+  }
+
+  Future<StagedComicCopy> stagePDF({
+    required String source,
+    required String sha256,
+    required int pageCount,
+    required List<Map<String, Object?>> chapters,
+  }) {
+    _path(source);
+    if (pageCount <= 0 ||
+        pageCount > 1000000 ||
+        chapters.length > 4096 ||
+        !RegExp(r'^[0-9a-f]{64}$').hasMatch(sha256)) {
+      throw const FormatException('PDF 页数、摘要或章节数量无效。');
+    }
+    return _stage('stagePDF', {
+      'source': source,
+      'sha256': sha256,
+      'pageCount': pageCount,
+      'chapters': chapters,
+    });
+  }
+
+  Future<StagedComicCopy> _stage(
+    String method,
+    Map<String, Object?> arguments, {
+    String? requestId,
+  }) async {
     final id = requestId ?? _newId();
     final result = StagedComicCopy.fromMap(
-      _map(
-        await _task('stageCBZ', {
-          'source': source,
-          'pageCount': pageCount,
-          'fields': fields,
-          if (chapters != null) 'chapters': chapters,
-        }, requestId: id),
-      ),
+      _map(await _task(method, arguments, requestId: id)),
     );
     if (result.token != id) {
       // A mismatched token must never be offered for adoption or publication.
@@ -150,23 +177,53 @@ class NativeEditorial {
     required String directory,
     required String name,
     required String sidecar,
+  }) => _publishPair(
+    'cbz',
+    copy,
+    directory: directory,
+    name: name,
+    sidecar: sidecar,
+  );
+
+  Future<String> publishPDFPair(
+    StagedComicCopy copy, {
+    required String directory,
+    required String name,
+    required String sidecar,
+  }) => _publishPair(
+    'pdf',
+    copy,
+    directory: directory,
+    name: name,
+    sidecar: sidecar,
+  );
+
+  Future<String> _publishPair(
+    String format,
+    StagedComicCopy copy, {
+    required String directory,
+    required String name,
+    required String sidecar,
   }) async {
     _path(directory);
     if (name.isEmpty ||
         name.contains('/') ||
-        !name.toLowerCase().endsWith('.cbz') ||
+        !name.toLowerCase().endsWith('.$format') ||
         utf8.encode(name).length > 235 ||
         utf8.encode(sidecar).length > 1024 * 1024) {
       throw const FormatException('副本文件名或侧车大小无效。');
     }
-    final value = await _task('publishCBZPair', {
-      'token': copy.token,
-      'directory': directory,
-      'name': name,
-      'sidecar': sidecar,
-    });
+    final value = await _task(
+      format == 'pdf' ? 'publishPDFPair' : 'publishCBZPair',
+      {
+        'token': copy.token,
+        'directory': directory,
+        'name': name,
+        'sidecar': sidecar,
+      },
+    );
     if (value is! String || value.isEmpty) {
-      throw const FormatException('未能确认 CBZ 和侧车已写入。');
+      throw const FormatException('未能确认新文件和侧车已写入。');
     }
     return value;
   }
@@ -202,8 +259,11 @@ class NativeEditorial {
         'requestId': id,
       });
       if (_cancelledRequestId == id &&
-          !(method == 'publishCBZPair' && value is String)) {
-        if (method == 'stageCBZ' && value is Map && value['token'] is String) {
+          !((method == 'publishCBZPair' || method == 'publishPDFPair') &&
+              value is String)) {
+        if ((method == 'stageCBZ' || method == 'stagePDF') &&
+            value is Map &&
+            value['token'] is String) {
           await _channel.invokeMethod<void>('discard', {
             'token': value['token'],
           });
@@ -226,6 +286,7 @@ final class NativeEditorialCapabilities {
     required this.available,
     required this.languages,
     required this.cbzCopy,
+    this.pdfCopy = false,
     required this.revision,
     this.maximumInputBytes = NativeEditorial.maximumInputBytes,
     this.maximumEdge = 2400,
@@ -234,11 +295,12 @@ final class NativeEditorialCapabilities {
     : available = false,
       languages = const [],
       cbzCopy = false,
+      pdfCopy = false,
       revision = 0,
       maximumInputBytes = NativeEditorial.maximumInputBytes,
       maximumEdge = 2400;
 
-  final bool available, cbzCopy;
+  final bool available, cbzCopy, pdfCopy;
   final List<String> languages;
   final int revision, maximumInputBytes, maximumEdge;
 
@@ -260,6 +322,7 @@ final class NativeEditorialCapabilities {
       available: available,
       languages: languages,
       cbzCopy: value['cbzCopy'] as bool,
+      pdfCopy: value['pdfCopy'] == true,
       revision: available ? _integer(value['revision'], min: 1) : 0,
       maximumInputBytes: value['maximumInputBytes'] == null
           ? NativeEditorial.maximumInputBytes

@@ -49,15 +49,17 @@ public final class ComicNotesEditorialPlugin: NSObject, FlutterPlugin {
             defaults.set(id, forKey: key)
             result(id)
         case "capabilities":
-            var base: [String: Any] = ["version": 1, "available": false, "languages": [String](), "cbzCopy": false]
+            var base: [String: Any] = ["version": 1, "available": false, "languages": [String](), "cbzCopy": false, "pdfCopy": false]
             #if os(macOS)
             base["cbzCopy"] = true
+            base["pdfCopy"] = true
             #endif
             guard #available(macOS 12.0, iOS 15.0, *) else { result(base); return }
             queue.async {
                 do {
                     var capabilities = try VisionTextService.capabilities()
                     capabilities["cbzCopy"] = base["cbzCopy"]
+                    capabilities["pdfCopy"] = base["pdfCopy"]
                     DispatchQueue.main.async { result(capabilities) }
                 } catch { DispatchQueue.main.async { result(Self.failure(error)) } }
             }
@@ -126,6 +128,52 @@ public final class ComicNotesEditorialPlugin: NSObject, FlutterPlugin {
             #else
             result(Self.failure(EditorialFileError.rejected("iPad 当前只提供库内编辑和 JSON 侧车导出。")))
             #endif
+        case "stagePDF":
+            #if os(macOS)
+            guard let path = args["source"] as? String,
+                  let expected = args["sha256"] as? String, expected.count == 64,
+                  let count = args["pageCount"] as? Int, count > 0,
+                  let values = args["chapters"] as? [[String: Any]], values.count <= 4096,
+                  staged.isEmpty, !exporting else {
+                result(Self.failure(EditorialFileError.rejected("PDF 文件或章节资料无效。"))); return
+            }
+            let chapters = values.compactMap { value -> CBZCopyWriter.Chapter? in
+                guard let title = value["title"] as? String, let page = value["page"] as? Int else { return nil }
+                return .init(title: title, page: page)
+            }
+            guard chapters.count == values.count else {
+                result(Self.failure(EditorialFileError.rejected("PDF 章节资料无效。"))); return
+            }
+            run(args, result: { value in
+                if let map = value as? [String: Any], let token = map["token"] as? String, let path = map["path"] as? String {
+                    self.staged[token] = URL(fileURLWithPath: path)
+                }
+                result(value)
+            }) { id, cancellation in
+                let source = URL(fileURLWithPath: path)
+                guard try Self.digest(source, cancellation: cancellation) == expected else {
+                    throw EditorialFileError.rejected("PDF 与本次审核的原件不一致。")
+                }
+                let directory = FileManager.default.temporaryDirectory.appendingPathComponent("manjian-export-\(UUID().uuidString)", isDirectory: true)
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                       attributes: [.posixPermissions: 0o700])
+                let destination = directory.appendingPathComponent("edited.pdf")
+                do {
+                    let appended = try PDFCopyWriter.write(source: source, destination: destination, pageCount: count,
+                        chapters: chapters, checkCancellation: cancellation.check)
+                    guard try Self.digest(source, cancellation: cancellation) == expected else {
+                        throw EditorialFileError.rejected("核验期间 PDF 原件变化，未导出。")
+                    }
+                    let key: Set<URLResourceKey> = [.fileSizeKey]
+                    let sourceSize = try source.resourceValues(forKeys: key).fileSize ?? 0
+                    return ["token": id, "path": destination.path, "sourceBytes": sourceSize,
+                            "outputBytes": try destination.resourceValues(forKeys: key).fileSize ?? 0,
+                            "preservedPrefixBytes": appended ? sourceSize : 0]
+                } catch { try? FileManager.default.removeItem(at: directory); throw error }
+            }
+            #else
+            result(FlutterMethodNotImplemented)
+            #endif
         case "fileDigest":
             guard let path = args["path"] as? String else { result(FlutterMethodNotImplemented); return }
             run(args, result: result) { _, cancellation in
@@ -158,13 +206,15 @@ public final class ComicNotesEditorialPlugin: NSObject, FlutterPlugin {
             #else
             result(FlutterMethodNotImplemented)
             #endif
-        case "publishCBZPair":
+        case "publishCBZPair", "publishPDFPair":
             #if os(macOS)
+            let format = call.method == "publishPDFPair" ? "pdf" : "cbz"
             guard let token = args["token"] as? String, let source = staged[token],
+                  source.pathExtension == format,
                   let folder = args["directory"] as? String, folder.hasPrefix("/"), !folder.contains("\0"),
                   let name = args["name"] as? String,
                   Self.safeName(name, fallback: "") == name,
-                  name.lowercased().hasSuffix(".cbz"), name.utf8.count <= 235,
+                  name.lowercased().hasSuffix(".\(format)"), name.utf8.count <= 235,
                   let text = args["sidecar"] as? String, text.utf8.count <= 1024 * 1024 else {
                 result(Self.failure(EditorialFileError.rejected("导出副本、文件名或侧车无效。"))); return
             }
@@ -177,10 +227,10 @@ public final class ComicNotesEditorialPlugin: NSObject, FlutterPlugin {
             }) { _, cancellation in
                 let data = Data(text.utf8)
                 guard let sidecar = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      sidecar["version"] as? Int == 1, sidecar["format"] as? String == "cbz",
+                      sidecar["version"] as? Int == 1, sidecar["format"] as? String == format,
                       let hash = sidecar["sha256"] as? String,
                       hash == (try Self.digest(source, cancellation: cancellation)) else {
-                    throw EditorialFileError.rejected("侧车与新 CBZ 的摘要不一致，未导出。")
+                    throw EditorialFileError.rejected("侧车与新文件的摘要不一致，未导出。")
                 }
                 try CBZCopyWriter.publishPair(source: source, destination: destination,
                     sidecar: data, cancelled: { cancellation.isCancelled })

@@ -13,7 +13,7 @@ Pod::Spec.new do |s|
   s.ios.deployment_target = '15.0'
   s.osx.deployment_target = '12.0'
   s.swift_version    = '5.0'
-  s.frameworks       = 'Vision', 'ImageIO', 'CoreGraphics', 'CryptoKit'
+  s.frameworks       = 'Vision', 'ImageIO', 'CoreGraphics', 'CryptoKit', 'PDFKit'
   s.libraries        = 'z'
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
   s.resource_bundles = {

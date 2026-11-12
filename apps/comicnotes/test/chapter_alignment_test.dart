@@ -7,6 +7,28 @@ OcrLine _line(String text, {double y = .4}) =>
 
 void main() {
   test(
+    'spatial rows pair bracketed chapter fragments with a later folio column',
+    () {
+      OcrLine box(String text, double x, double y) =>
+          OcrLine(text: text, confidence: .9, box: [x, y, .04, .012]);
+      final entries = parseChapterTocBoxes([
+        box('［第', .35, .66),
+        box('話］', .47, .66),
+        box('［第19語］', .35, .70),
+        box('諾貝爾獎', .53, .70),
+        box('18', .41, .662),
+        box('鏈鋸VS永遠', .53, .663),
+        box('047', .82, .702),
+        box('027', .79, .661),
+      ]);
+      expect(entries, [
+        (title: '第18話 鏈鋸VS永遠', printedPage: 27),
+        (title: '第19話 諾貝爾獎', printedPage: 47),
+      ]);
+    },
+  );
+
+  test(
     'parses split OCR boxes, inline entries, specials and full-width digits',
     () {
       expect(
@@ -59,22 +81,25 @@ void main() {
     },
   );
 
-  test('ambiguous folios and conflicting offsets do not auto-fill a gap', () {
-    final rows = alignChapterToc(
-      toc,
-      {
-        6: [_line('5', y: .93)],
-        21: [_line('第2話 二')],
-        35: [_line('35', y: .93)],
-        36: [_line('35', y: .93)],
-        47: [_line('第4話 四')],
-        62: [_line('第5話 五')],
-      },
-      pageCount: 80,
-      tocIndex: 1,
-    );
-    expect(rows.map((r) => r.pageIndex), [6, null, null, null, null]);
-  });
+  test(
+    'different supported offsets retain direct matches but do not fill the gap',
+    () {
+      final rows = alignChapterToc(
+        toc,
+        {
+          6: [_line('5', y: .93)],
+          21: [_line('第2話 二')],
+          35: [_line('35', y: .93)],
+          36: [_line('35', y: .93)],
+          47: [_line('第4話 四')],
+          62: [_line('第5話 五')],
+        },
+        pageCount: 80,
+        tocIndex: 1,
+      );
+      expect(rows.map((r) => r.pageIndex), [6, 21, null, 47, 62]);
+    },
+  );
 
   test(
     'a number in dialogue is not page evidence and one heading is insufficient',

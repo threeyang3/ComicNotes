@@ -319,7 +319,9 @@ class EditorialSession {
             'title': chapter.displayTitle,
             'start': {
               'index': chapter.pageIndex,
-              if (chapter.pageIndex < document.pages.length)
+              if (entry.document.format == DocumentFormat.pdf)
+                'resource': ''
+              else if (chapter.pageIndex < document.pages.length)
                 'resource':
                     document.pageAt(chapter.pageIndex).chapterResource ??
                     document.pageAt(chapter.pageIndex).locator.entryName,
@@ -333,19 +335,23 @@ class EditorialSession {
     return text;
   }
 
-  /// The companion describes the exported bytes, not the original ZIP.
+  /// The companion describes the exported bytes, not the original file.
   Future<String> publishCopyPair(
     String directory, {
     String? name,
     bool Function()? isCurrent,
   }) async {
     final snapshot = _exportSnapshot();
-    final staged = await stageCopy(isCurrent: isCurrent);
+    final pdf = entry.document.format == DocumentFormat.pdf;
+    final staged = pdf
+        ? await _stagePdfCopy(snapshot.content, isCurrent: isCurrent)
+        : await stageCopy(isCurrent: isCurrent);
     try {
       final digest = await native.fileDigest(staged.path);
       _checkExportSnapshot(snapshot);
       _ensureExportActive(isCurrent);
-      return await native.publishCBZPair(
+      final publish = pdf ? native.publishPDFPair : native.publishCBZPair;
+      return await publish(
         staged,
         directory: directory,
         name: name ?? suggestedFileName,
@@ -354,6 +360,59 @@ class EditorialSession {
     } finally {
       await native.discard(staged);
     }
+  }
+
+  Future<StagedComicCopy> _stagePdfCopy(
+    EditorialContent content, {
+    bool Function()? isCurrent,
+  }) async {
+    _ensureExportActive(isCurrent);
+    final path = localPath;
+    if (!readable || path == null || !content.overridesChapters) {
+      throw StateError('导出带书签的 PDF 需要本机文件和已经核对的目录。');
+    }
+    final chapters = _resolvedChapters(content);
+    if (chapters.any((chapter) => chapter.parentId != null)) {
+      throw const FormatException('批量导出使用平面书签，请先在单卷整理器核对目录层级。');
+    }
+    const prefix = 'pdf-sha256:';
+    final fingerprint = document.fingerprint;
+    String digest;
+    if (fingerprint.startsWith(prefix)) {
+      digest = fingerprint.substring(prefix.length);
+    } else {
+      final before = await File(path).stat();
+      final verified = await const LocalDocumentFactory().open(
+        document: entry.document,
+        source: await LocalFileDataSource.open(path),
+        pageMap: document.documentPages,
+      );
+      try {
+        if (verified.fingerprint != fingerprint ||
+            verified.pageCount != document.pageCount) {
+          throw StateError('下载副本与已审核的 PDF 版本不一致。');
+        }
+      } finally {
+        await verified.close();
+      }
+      digest = await native.fileDigest(path);
+      final after = await File(path).stat();
+      if (before.size != after.size ||
+          before.modified != after.modified ||
+          before.changed != after.changed) {
+        throw StateError('PDF 在核验期间变化，未导出。');
+      }
+    }
+    _ensureExportActive(isCurrent);
+    return native.stagePDF(
+      source: path,
+      sha256: digest,
+      pageCount: document.pageCount,
+      chapters: [
+        for (final chapter in chapters)
+          {'title': chapter.displayTitle, 'page': chapter.pageIndex},
+      ],
+    );
   }
 
   Future<StagedComicCopy> stageCopy({bool Function()? isCurrent}) async {
@@ -509,8 +568,13 @@ class EditorialSession {
   }
 
   String get suggestedFileName {
+    final extension = entry.document.format == DocumentFormat.pdf
+        ? 'pdf'
+        : 'cbz';
     final origin = entry.originLocations
-        .where((location) => p.extension(location).toLowerCase() == '.cbz')
+        .where(
+          (location) => p.extension(location).toLowerCase() == '.$extension',
+        )
         .firstOrNull;
     final stem =
         (origin == null
@@ -521,7 +585,7 @@ class EditorialSession {
             .trim();
     // Leave space for the .mangatag.json extension on the companion.
     final clipped = String.fromCharCodes(stem.runes.take(54));
-    return '${clipped.isEmpty ? 'comic' : clipped}-edited.cbz';
+    return '${clipped.isEmpty ? 'comic' : clipped}-edited.$extension';
   }
 }
 

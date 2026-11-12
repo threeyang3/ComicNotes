@@ -6,6 +6,7 @@ import AuthenticationServices
 import ImageIO
 import Photos
 import UniformTypeIdentifiers
+import comicnotes_editorial_native
 
 // Full-resolution excerpt images for paste targets such as Notes and Eagle.
 // Prepare every representation before replacing any existing pasteboard data.
@@ -745,7 +746,8 @@ private final class ComicNotesPDFService {
       }
       let handle = UUID().uuidString
       documents[handle] = document
-      return ["handle": handle, "pageCount": document.pageCount]
+      return ["handle": handle, "pageCount": document.pageCount,
+              "chapters": ManjianPDFOutline.chapters(in: document)]
     }
     guard let handle = args["handle"] as? String else {
       return FlutterError(code: "invalid_handle", message: "PDF 未打开。", details: nil)

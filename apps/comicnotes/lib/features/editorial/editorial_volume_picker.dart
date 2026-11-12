@@ -100,7 +100,7 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
         selected.document.pageCount > 0;
     final small = Theme.of(context).textTheme.bodySmall;
     return CNDialog(
-      title: Text(_batch ? '选择要审核的 CBZ 卷册' : '卷册资料'),
+      title: Text(_batch ? '选择要审核的卷册' : '卷册资料'),
       maxWidth: 720,
       scrollable: false,
       content: SizedBox(
@@ -173,8 +173,10 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
                         itemBuilder: (context, index) {
                           final entry = _pager.items[index];
                           final id = entry.document.id;
+                          final format = entry.document.format;
                           final batchAllowed =
-                              entry.document.format == DocumentFormat.cbz;
+                              format == DocumentFormat.cbz ||
+                              format == DocumentFormat.pdf;
                           if (_batch) {
                             return CheckboxListTile(
                               key: ValueKey('batch-volume-${id.value}'),
@@ -194,8 +196,11 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
                               ),
                               subtitle: Text(
                                 batchAllowed
-                                    ? entry.edition ?? 'CBZ'
-                                    : '批量目录目前仅支持 CBZ',
+                                    ? [
+                                        format.name.toUpperCase(),
+                                        ?entry.edition,
+                                      ].join(' · ')
+                                    : '批量目录目前仅支持 CBZ 和 PDF',
                               ),
                             );
                           }

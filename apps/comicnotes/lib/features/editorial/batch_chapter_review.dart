@@ -82,7 +82,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
   late final List<_ReviewVolume> _volumes;
   List<String> _languages = const [];
   String? _language, _operation, _message;
-  bool _copy = false;
+  bool _cbzCopy = false, _pdfCopy = false;
   int _current = 0;
   bool get _busy => _operation != null;
   _ReviewVolume get _volume => _volumes[_current];
@@ -108,7 +108,8 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
       final caps = await widget.native.capabilities();
       if (!mounted) return;
       setState(() {
-        _copy = caps.cbzCopy;
+        _cbzCopy = caps.cbzCopy;
+        _pdfCopy = caps.pdfCopy;
         _languages = caps.languages;
         final edition = _volumes.firstOrNull?.entry.edition ?? '';
         final preferred = edition.contains('日版')
@@ -226,7 +227,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
       volume.output = null;
       if (volume.rows.isEmpty) {
         volume.error = toc == null
-            ? '前六页未找到可用目录。可选其他目录页，或手动添加。'
+            ? '前十页未找到可用目录。可选其他目录页，或手动添加。'
             : '这页未识别到带印刷页码的章节。可手动添加。';
       }
     });
@@ -342,14 +343,31 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
     }),
   );
 
+  bool _canExport(_ReviewVolume v) => switch (v.entry.document.format) {
+    DocumentFormat.cbz => _cbzCopy,
+    DocumentFormat.pdf => _pdfCopy,
+    _ => false,
+  };
+
+  List<_ReviewVolume> get _exportable => _volumes
+      .where((v) => v.ready && v.output == null && _canExport(v))
+      .toList();
+
+  String _exportFormat(Iterable<_ReviewVolume> volumes) {
+    final formats = volumes.map((v) => v.entry.document.format).toSet();
+    if (formats.length != 1) return '文件';
+    return formats.single.name.toUpperCase();
+  }
+
   Future<void> _export() async {
-    final targets = _volumes.where((v) => v.ready && v.output == null).toList();
+    final targets = _exportable;
+    final label = '导出 ${_exportFormat(targets)} 与侧车';
     setState(() => _operation = '选择成品文件夹');
     String? directory;
     try {
       directory =
           await (widget.chooseExportDirectory?.call() ??
-              getDirectoryPath(confirmButtonText: '导出 CBZ 与侧车'));
+              getDirectoryPath(confirmButtonText: label));
     } catch (error) {
       if (mounted) setState(() => _message = '无法选择文件夹：$error');
     } finally {
@@ -357,7 +375,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
     }
     if (directory == null || !mounted) return;
     await _run(
-      '导出 CBZ 与侧车',
+      label,
       targets,
       (v) => _withSession(v, (s) async {
         _stage(v, s);
@@ -391,9 +409,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
     final volume = _volume;
     final style = Theme.of(context).textTheme.bodySmall;
     final savable = _volumes.where((v) => v.ready && !v.saved).length;
-    final exportable = _volumes
-        .where((v) => v.ready && v.output == null)
-        .length;
+    final exportable = _exportable;
     return PopScope(
       canPop: !_busy,
       child: CNDialog(
@@ -535,8 +551,10 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
             child: Text('保存已核对的 $savable 卷'),
           ),
           FilledButton(
-            onPressed: _busy || !_copy || exportable == 0 ? null : _export,
-            child: Text('导出 $exportable 卷 CBZ 与侧车'),
+            onPressed: _busy || exportable.isEmpty ? null : _export,
+            child: Text(
+              '导出 ${exportable.length} 卷 ${_exportFormat(exportable)} 与侧车',
+            ),
           ),
         ],
       ),

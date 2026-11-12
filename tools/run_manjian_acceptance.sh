@@ -12,6 +12,7 @@ Usage: bash tools/run_manjian_acceptance.sh <mode> [input]
   editorial-samples <sample.cbz> <sample.epub> <sample.pdf>
   editorial-online <Takagi-volume-4-jp.cbz>
   editorial-aot <AOT-volume-1.cbz> <AOT-volume-2.cbz> <AOT-volume-3.cbz>
+  editorial-chainsaw <Chainsaw-volume-1.pdf> <Chainsaw-volume-2.pdf> <Chainsaw-volume-3.pdf>
   light-preview
   quark-preview [--restart]
   cloud-auth-preview [--restart|--build-only] [--use-built]
@@ -24,7 +25,7 @@ input="${2:-}"
 case "$mode" in
   baidu-readonly|baidu-offline) [[ $# == 2 && -f "$input" ]] || usage ;;
   format-library|format-samples) [[ $# == 2 && -d "$input" ]] || usage ;;
-  editorial-samples|editorial-aot)
+  editorial-samples|editorial-aot|editorial-chainsaw)
     [[ $# == 4 && -f "$2" && -f "$3" && -f "$4" ]] || usage
     ;;
   editorial-online) [[ $# == 2 && -f "$input" ]] || usage ;;
@@ -258,6 +259,12 @@ case "$mode" in
     install -m 400 "$3" "$workspace/进击的巨人 第02卷[台版].cbz"
     install -m 400 "$4" "$workspace/进击的巨人 第03卷[台版].cbz"
     run_test integration_test/editorial_aot_batch_smoke_test.dart
+    ;;
+  editorial-chainsaw)
+    install -m 400 "$2" "$workspace/电锯人 第01卷[台版].pdf"
+    install -m 400 "$3" "$workspace/电锯人 第02卷[台版].pdf"
+    install -m 400 "$4" "$workspace/电锯人 第03卷[台版].pdf"
+    run_test integration_test/editorial_chainsaw_pdf_batch_smoke_test.dart
     ;;
   light-preview)
     cd "$app_dir"

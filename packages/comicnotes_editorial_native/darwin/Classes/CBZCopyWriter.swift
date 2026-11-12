@@ -224,7 +224,7 @@ final class CBZCopyWriter {
         let fm = FileManager.default
         let companion = URL(fileURLWithPath: destination.path + ".mangatag.json")
         guard !fm.fileExists(atPath: destination.path), !fm.fileExists(atPath: companion.path) else {
-            throw EditorialFileError.rejected("目标已有 CBZ 或侧车，请选择其他文件夹。")
+            throw EditorialFileError.rejected("目标已有同名漫画或侧车，请选择其他文件夹。")
         }
         let work = destination.deletingLastPathComponent()
             .appendingPathComponent(".manjian-pair-\(UUID().uuidString)", isDirectory: true)
