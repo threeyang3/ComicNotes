@@ -1,7 +1,7 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
-/// One permanent row for native window controls, sidebar and import.
+/// One permanent row for window controls, sidebar, import and search.
 /// Native traffic lights are real AppKit buttons, never painted duplicates.
 class LibraryWindowToolbar extends StatelessWidget
     implements PreferredSizeWidget {
@@ -13,10 +13,12 @@ class LibraryWindowToolbar extends StatelessWidget
     required this.onImportFolder,
     required this.onAdd,
     required this.onSources,
+    this.search,
   });
   final bool collapsed;
   final VoidCallback onToggleSidebar, onImport, onImportFolder, onAdd;
   final VoidCallback? onSources;
+  final Widget? search;
 
   @override
   Size get preferredSize =>
@@ -72,6 +74,18 @@ class LibraryWindowToolbar extends StatelessWidget
                 const PopupMenuItem(value: 'record', child: Text('手动创建条目…')),
               ],
             ),
+            if (search != null) ...[
+              const SizedBox(width: 12),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 320),
+                    child: SizedBox(height: 32, child: search),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),

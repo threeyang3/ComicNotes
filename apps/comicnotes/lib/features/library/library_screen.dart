@@ -786,7 +786,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     // Navigation intent is synchronous; disposal happens in a later frame.
     ++_navigation;
     if (_filter == '网盘来源') widget.sources?.leave();
-    if (_filter == '搜索' && value == '主页') _globalSearch.clear();
+    if (_filter == '搜索' && value == '主页') {
+      _globalSearch.clear();
+      _globalSearch.focusNode.unfocus();
+    }
     setState(() {
       _filter = value;
       _readingFilter = reading;
@@ -974,6 +977,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
             _openSearch,
         if (batchSelection != null)
           const SingleActivator(LogicalKeyboardKey.escape): _finishSelection,
+        if (_filter == '搜索')
+          const SingleActivator(LogicalKeyboardKey.escape): () =>
+              unawaited(_selectSection('主页')),
       },
       child: Focus(
         autofocus: true,
@@ -988,6 +994,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
             onSources: widget.sources == null
                 ? null
                 : () => _selectSection('网盘来源'),
+            search: _filter == '主页' || _filter == '搜索'
+                ? GlobalSearchField(
+                    controller: _globalSearch,
+                    compact: true,
+                    onTap: _filter == '主页'
+                        ? () => unawaited(_selectSection('搜索'))
+                        : null,
+                    onChanged: (text) {
+                      if (_filter == '主页' && text.trim().isNotEmpty) {
+                        unawaited(_selectSection('搜索'));
+                      }
+                    },
+                    onSubmitted: (_) {
+                      if (_filter == '主页') unawaited(_selectSection('搜索'));
+                    },
+                    onClear: _filter == '搜索'
+                        ? () => unawaited(_selectSection('主页'))
+                        : null,
+                  )
+                : null,
           ),
           body: Row(
             children: [
@@ -1061,10 +1087,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '阅读统计'
                     ? ReadingStatisticsPage(store: _readingStatistics)
-                    : _filter == '主页' || _filter == '搜索'
+                    : _filter == '主页'
                     ? LibraryHome(
                         series: allSeries,
                         coverWidth: _appPreferences.value.homeCoverWidth,
+                        showComicTitles:
+                            _appPreferences.value.showHomeComicTitles,
+                        progressStyle: _appPreferences.value.homeProgressStyle,
                         showPublicationStatusOnCovers:
                             _appPreferences.value.showPublicationStatusOnCovers,
                         wantToRead: _catalog.wantToReadSeriesIds,
@@ -1085,25 +1114,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           sort: _LibrarySort.recentAdded,
                         ),
                         opening: _opening,
-                        searchController: _globalSearch,
-                        onSearch: _filter == '主页'
-                            ? () => unawaited(_selectSection('搜索'))
-                            : null,
-                        onExitSearch: _filter == '搜索'
-                            ? () => unawaited(_selectSection('主页'))
-                            : null,
-                        searchResults: _filter == '搜索'
-                            ? GlobalSearchPage(
-                                catalog: _catalog,
-                                store: widget.annotationStore,
-                                controller: _globalSearch,
-                                covers: _covers,
-                                tagsBySeries: tagsBySeries,
-                                onOpenBook: _openEntry,
-                                onOpenNote: _openSearchNote,
-                                embedded: true,
-                              )
-                            : null,
+                      )
+                    : _filter == '搜索'
+                    ? GlobalSearchPage(
+                        catalog: _catalog,
+                        store: widget.annotationStore,
+                        controller: _globalSearch,
+                        covers: _covers,
+                        tagsBySeries: tagsBySeries,
+                        onOpenBook: _openEntry,
+                        onOpenNote: _openSearchNote,
+                        embedded: true,
                       )
                     : _filter == '笔记'
                     ? NotesGallery(

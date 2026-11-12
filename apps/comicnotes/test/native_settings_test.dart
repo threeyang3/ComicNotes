@@ -128,12 +128,16 @@ void main() {
     // named layout/placement options use their shared serialized enum names.
     await change('libraryCoverWidth', 240);
     await change('homeCoverWidth', 128);
+    await change('showHomeComicTitles', false);
+    await change('homeProgressStyle', 'percentage');
     await change('seriesVolumesPerPage', 50);
     await change('seriesVolumeLayout', 'comfortable');
     await change('seriesDescriptionPosition', 'belowVolumes');
     final saved = await change('seriesResourceOverviewPosition', 'hidden');
     expect(saved['libraryCoverWidth'], 240);
     expect(saved['homeCoverWidth'], 128);
+    expect(saved['showHomeComicTitles'], isFalse);
+    expect(saved['homeProgressStyle'], 'percentage');
     expect(saved['seriesVolumesPerPage'], 50);
     expect(saved['seriesVolumeLayout'], 'comfortable');
     expect(saved['seriesDescriptionPosition'], 'belowVolumes');
@@ -142,6 +146,8 @@ void main() {
     addTearDown(restored.dispose);
     expect(restored.value.libraryCoverWidth, 240);
     expect(restored.value.homeCoverWidth, 128);
+    expect(restored.value.showHomeComicTitles, isFalse);
+    expect(restored.value.homeProgressStyle, HomeProgressStyle.percentage);
     expect(restored.value.seriesVolumesPerPage, 50);
     expect(restored.value.seriesVolumeLayout, SeriesVolumeLayout.comfortable);
     expect(

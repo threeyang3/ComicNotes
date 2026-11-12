@@ -17,6 +17,58 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('home scrolls beneath a fixed window search field', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(420, 650);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const seriesId = SeriesId('scroll-series');
+    const bookId = DocumentId('scroll-book');
+    final catalog = MemoryLibraryCatalog([
+      LibraryEntry(
+        series: Series(id: seriesId, title: '长途列车'),
+        publication: const Publication(
+          id: PublicationId('scroll-volume'),
+          seriesId: seriesId,
+          title: '第 1 卷',
+        ),
+        document: Document(
+          id: bookId,
+          format: DocumentFormat.cbz,
+          pageCount: 40,
+        ),
+        progress: DocumentProgress(
+          documentId: bookId,
+          pageIndex: 4,
+          updatedAt: DateTime.utc(2026),
+        ),
+      ),
+    ]);
+    final prefs = AppPreferencesStore()..setSidebarCollapsed(true);
+    addTearDown(prefs.dispose);
+    await tester.pumpWidget(
+      ComicNotesApp(catalog: catalog, appPreferences: prefs),
+    );
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('global-search-field'));
+    final home = find.byKey(const ValueKey('library-home-scroll'));
+    final title = find.byKey(const ValueKey('home-title'));
+    final fieldBounds = tester.getRect(field);
+    final titleY = tester.getTopLeft(title).dy;
+    await tester.dragFrom(
+      tester.getTopLeft(home) + const Offset(8, 400),
+      const Offset(0, -260),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(title).dy, lessThan(titleY - 50));
+    expect(tester.getRect(field), fieldBounds);
+    expect(field.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   const capture = bool.fromEnvironment('UI_CAPTURE');
   setUpAll(() async {
     if (!capture) return;
@@ -74,6 +126,13 @@ void main() {
       expect(labels.first, '主页');
       expect(labels, isNot(contains('搜索')));
       final field = find.byKey(const ValueKey('global-search-field'));
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('library-window-toolbar')),
+          matching: field,
+        ),
+        findsOneWidget,
+      );
       final position = tester.getTopLeft(field);
       final element = tester.element(field);
       expect(find.byType(GlobalSearchPage), findsNothing);

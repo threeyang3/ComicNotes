@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/library_home.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -58,6 +59,9 @@ Widget _app(
   Brightness brightness = Brightness.light,
   bool opening = false,
   double textScale = 1,
+  double coverWidth = 160,
+  bool showComicTitles = true,
+  HomeProgressStyle progressStyle = HomeProgressStyle.bar,
 }) => MaterialApp(
   debugShowCheckedModeBanner: false,
   theme: brightness == Brightness.dark ? CNTheme.dark() : CNTheme.light(),
@@ -75,6 +79,9 @@ Widget _app(
         onShowReading: onReading ?? () {},
         onShowRecentAdded: onRecent ?? () {},
         opening: opening,
+        coverWidth: coverWidth,
+        showComicTitles: showComicTitles,
+        progressStyle: progressStyle,
       ),
     ),
   ),
@@ -168,6 +175,68 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'percentage keeps its place when the volume name no longer fits',
+    (tester) async {
+      const title = '山间列车';
+      const volume = '第四卷 从山间车站一路回家';
+      final data = summarizeSeries([
+        _entry(
+          'train',
+          'train-volume',
+          seriesTitle: title,
+          volumeTitle: volume,
+          readDay: 2,
+          pageIndex: 23,
+        ),
+        _entry('unread', 'unread-volume'),
+      ]);
+      final card = _key('home-reading:train');
+      Finder inside(Finder child) => find.descendant(of: card, matching: child);
+      final percent = inside(find.text('60%'));
+      final volumeName = inside(find.text(volume));
+      Future<void> show(double width, {required bool showTitle}) async {
+        await tester.pumpWidget(
+          _app(
+            data,
+            coverWidth: width,
+            showComicTitles: showTitle,
+            progressStyle: HomeProgressStyle.percentage,
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await show(240, showTitle: true);
+      expect(inside(find.text(title)), findsOneWidget);
+      expect(volumeName, findsOneWidget);
+      expect(
+        tester.getCenter(percent).dy,
+        closeTo(tester.getCenter(volumeName).dy, 1),
+      );
+      expect(
+        tester.getTopRight(percent).dx,
+        closeTo(tester.getTopRight(card).dx, 1),
+      );
+      expect(find.byType(CNProgressBar), findsNothing);
+
+      await show(128, showTitle: false);
+      expect(find.text(title), findsNothing);
+      expect(volumeName, findsNothing);
+      expect(percent, findsOneWidget);
+      expect(
+        tester.getTopRight(percent).dx,
+        closeTo(tester.getTopRight(card).dx, 1),
+      );
+      final unread = _key('home-recent-added:unread');
+      expect(
+        find.descendant(of: unread, matching: find.textContaining('%')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('want to read is explicit and remains after opening a title', (
     tester,
   ) async {
@@ -244,6 +313,7 @@ void main() {
           onToggle: (item) => calls.add('toggle:${item.series.id.value}'),
         ),
       );
+      expect(find.text('显示全部'), findsNothing);
       for (final section in ['reading', 'want-to-read', 'recent-added']) {
         await tester.ensureVisible(_key('home-show-$section'));
         await tester.tap(_key('home-show-$section'));

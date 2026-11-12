@@ -122,6 +122,19 @@ const settingsSections = <SettingsSection>[
         options: {'128': '小', '160': '中', '200': '大', '240': '特大'},
       ),
       SettingsItem(
+        'showHomeComicTitles',
+        '主页显示漫画名称',
+        'textformat',
+        SettingsControl.toggle,
+      ),
+      SettingsItem(
+        'homeProgressStyle',
+        '主页阅读进度',
+        'chart.bar',
+        SettingsControl.choice,
+        options: {'bar': '进度条与页码', 'percentage': '百分比'},
+      ),
+      SettingsItem(
         'showPublicationStatusOnCovers',
         '封面连载状态',
         'tag',
@@ -398,6 +411,8 @@ class SettingsMutations {
       'communityTagVisibility' => app.value.communityTagVisibility.name,
       'libraryCoverWidth' => app.value.libraryCoverWidth.toInt().toString(),
       'homeCoverWidth' => app.value.homeCoverWidth.toInt().toString(),
+      'showHomeComicTitles' => app.value.showHomeComicTitles,
+      'homeProgressStyle' => app.value.homeProgressStyle.name,
       'seriesVolumesPerPage' => app.value.seriesVolumesPerPage.toString(),
       'seriesVolumeLayout' => app.value.seriesVolumeLayout.name,
       'seriesDescriptionPosition' => app.value.seriesDescriptionPosition.name,
@@ -465,6 +480,12 @@ class SettingsMutations {
         app.setLibraryCoverWidth(double.parse(normalized as String));
       case 'homeCoverWidth':
         app.setHomeCoverWidth(double.parse(normalized as String));
+      case 'showHomeComicTitles':
+        app.setShowHomeComicTitles(normalized as bool);
+      case 'homeProgressStyle':
+        app.setHomeProgressStyle(
+          HomeProgressStyle.values.byName(normalized as String),
+        );
       case 'seriesVolumesPerPage':
         app.setSeriesVolumesPerPage(int.parse(normalized as String));
       case 'seriesVolumeLayout':

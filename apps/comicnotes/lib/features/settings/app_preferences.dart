@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 
 enum AppStartupPage { home, library, lastRead, search, notes }
 
+enum HomeProgressStyle { bar, percentage }
+
 enum SeriesRatingSource { community, personal }
 
 enum SeriesReadingStatusSource { local, bangumi }
@@ -62,6 +64,8 @@ class AppPreferences {
     this.showPublicationStatusOnCovers = true,
     this.libraryCoverWidth = 160,
     this.homeCoverWidth = 160,
+    this.showHomeComicTitles = true,
+    this.homeProgressStyle = HomeProgressStyle.bar,
     this.seriesVolumesPerPage = 10,
     this.seriesVolumeLayout = SeriesVolumeLayout.adaptive,
     this.seriesDescriptionPosition = SeriesInfoPosition.aboveVolumes,
@@ -89,6 +93,8 @@ class AppPreferences {
 
   final double libraryCoverWidth;
   final double homeCoverWidth;
+  final bool showHomeComicTitles;
+  final HomeProgressStyle homeProgressStyle;
   final int seriesVolumesPerPage;
   final SeriesVolumeLayout seriesVolumeLayout;
   final SeriesInfoPosition seriesDescriptionPosition;
@@ -112,6 +118,8 @@ class AppPreferences {
     bool? showPublicationStatusOnCovers,
     double? libraryCoverWidth,
     double? homeCoverWidth,
+    bool? showHomeComicTitles,
+    HomeProgressStyle? homeProgressStyle,
     int? seriesVolumesPerPage,
     SeriesVolumeLayout? seriesVolumeLayout,
     SeriesInfoPosition? seriesDescriptionPosition,
@@ -133,6 +141,8 @@ class AppPreferences {
         showPublicationStatusOnCovers ?? this.showPublicationStatusOnCovers,
     libraryCoverWidth: libraryCoverWidth ?? this.libraryCoverWidth,
     homeCoverWidth: homeCoverWidth ?? this.homeCoverWidth,
+    showHomeComicTitles: showHomeComicTitles ?? this.showHomeComicTitles,
+    homeProgressStyle: homeProgressStyle ?? this.homeProgressStyle,
     seriesVolumesPerPage: seriesVolumesPerPage ?? this.seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout ?? this.seriesVolumeLayout,
     seriesDescriptionPosition:
@@ -164,6 +174,8 @@ class AppPreferences {
     showPublicationStatusOnCovers: showPublicationStatusOnCovers,
     libraryCoverWidth: libraryCoverWidth,
     homeCoverWidth: homeCoverWidth,
+    showHomeComicTitles: showHomeComicTitles,
+    homeProgressStyle: homeProgressStyle,
     seriesVolumesPerPage: seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout,
     seriesDescriptionPosition: seriesDescriptionPosition,
@@ -213,6 +225,10 @@ class AppPreferences {
     homeCoverWidth: _readCoverWidth(
       json['homeCoverWidth'] ?? json['libraryCoverWidth'],
     ),
+    showHomeComicTitles: json['showHomeComicTitles'] != false,
+    homeProgressStyle: json['homeProgressStyle'] == 'percentage'
+        ? HomeProgressStyle.percentage
+        : HomeProgressStyle.bar,
     seriesVolumesPerPage: _readPageSize(json['seriesVolumesPerPage']),
     seriesVolumeLayout:
         SeriesVolumeLayout.values
@@ -332,6 +348,8 @@ class AppPreferences {
     'showPublicationStatusOnCovers': showPublicationStatusOnCovers,
     'libraryCoverWidth': libraryCoverWidth,
     'homeCoverWidth': homeCoverWidth,
+    'showHomeComicTitles': showHomeComicTitles,
+    'homeProgressStyle': homeProgressStyle.name,
     'seriesVolumesPerPage': seriesVolumesPerPage,
     'seriesVolumeLayout': seriesVolumeLayout.name,
     'seriesDescriptionPosition': seriesDescriptionPosition.name,
@@ -387,6 +405,10 @@ class AppPreferencesStore extends ChangeNotifier {
       _save(_value.copyWith(seriesReadingStatusSource: value));
   void setShowPublicationStatusOnCovers(bool value) =>
       _save(_value.copyWith(showPublicationStatusOnCovers: value));
+  void setShowHomeComicTitles(bool value) =>
+      _save(_value.copyWith(showHomeComicTitles: value));
+  void setHomeProgressStyle(HomeProgressStyle value) =>
+      _save(_value.copyWith(homeProgressStyle: value));
   void setHomeCoverWidth(double value) => _save(
     _value.copyWith(homeCoverWidth: AppPreferences._readCoverWidth(value)),
   );
@@ -445,6 +467,8 @@ class AppPreferencesStore extends ChangeNotifier {
             _value.showPublicationStatusOnCovers &&
         next.libraryCoverWidth == _value.libraryCoverWidth &&
         next.homeCoverWidth == _value.homeCoverWidth &&
+        next.showHomeComicTitles == _value.showHomeComicTitles &&
+        next.homeProgressStyle == _value.homeProgressStyle &&
         next.seriesVolumesPerPage == _value.seriesVolumesPerPage &&
         next.seriesVolumeLayout == _value.seriesVolumeLayout &&
         next.seriesDescriptionPosition == _value.seriesDescriptionPosition &&
