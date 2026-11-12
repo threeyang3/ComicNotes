@@ -26,6 +26,7 @@ import 'note_publication_store.dart';
 import 'saved_note_views.dart';
 import 'note_source_link.dart';
 import 'note_gallery_layout.dart';
+import 'note_layout_glyph.dart';
 import '../settings/app_preferences.dart';
 export 'note_previews.dart';
 
@@ -152,7 +153,7 @@ class NotesGalleryState extends State<NotesGallery> {
   bool get _reviewing => _reviewIds.isNotEmpty;
   bool _repairing = false;
   bool _inlineDetail = false;
-  bool _wideFiltersOpen = true;
+  bool _wideFiltersOpen = false;
   StateSetter? _filtersRefresh;
 
   @override
@@ -1644,9 +1645,9 @@ class NotesGalleryState extends State<NotesGallery> {
           ),
       ],
     );
-    return Material(
+    return NoteCardHover(builder: (context, showActions) => Material(
       key: ValueKey('note-card-${item.note.id.value}'),
-      color: highlighted ? CNPalette.of(context).selected : Colors.transparent,
+      color: highlighted ? CNPalette.of(context).accent.withValues(alpha: .06) : Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(8),
         side: BorderSide(
@@ -1667,7 +1668,8 @@ class NotesGalleryState extends State<NotesGallery> {
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Row(
                   children: [
-                    check,
+                    if (_selectionMode) check
+                    else const SizedBox(width: 8),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(6),
                       child: SizedBox(
@@ -1681,7 +1683,10 @@ class NotesGalleryState extends State<NotesGallery> {
                     ),
                     const SizedBox(width: 12),
                     Expanded(child: caption),
-                    _copyButton(item),
+                    Visibility(
+                      visible: showActions || _selected?.note.id == item.note.id,
+                      maintainState: true, maintainAnimation: true, maintainSize: true,
+                      child: _copyButton(item)),
                     const SizedBox(width: 8),
                   ],
                 ),
@@ -1703,11 +1708,15 @@ class NotesGalleryState extends State<NotesGallery> {
                                 child: _preview(item),
                               ),
                             ),
-                            Positioned(top: 0, left: 0, child: check),
+                            if (_selectionMode)
+                              Positioned(top: 0, left: 0, child: check),
                             Positioned(
                               top: 3,
                               right: 3,
-                              child: _copyButton(item),
+                              child: Visibility(
+                      visible: showActions || _selected?.note.id == item.note.id,
+                      maintainState: true, maintainAnimation: true, maintainSize: true,
+                      child: _copyButton(item)),
                             ),
                           ],
                         ),
@@ -1719,7 +1728,7 @@ class NotesGalleryState extends State<NotesGallery> {
                 ),
               ),
       ),
-    );
+    ));
   }
 
   Widget _copyButton(NoteGalleryItem item) =>
@@ -1754,7 +1763,9 @@ class NotesGalleryState extends State<NotesGallery> {
         textScaler: scaler,
         maxLines: maxLines,
       )..layout(maxWidth: textWidth);
-      return painter.height;
+      final measured = painter.height;
+      painter.dispose();
+      return measured;
     }
 
     final titleStyle = const TextStyle(
@@ -1779,148 +1790,61 @@ class NotesGalleryState extends State<NotesGallery> {
     return height;
   }
 
+  Widget _selectionToolbar() => Container(
+    key: const ValueKey('notes-selection-toolbar'),
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+    decoration: BoxDecoration(
+      color: CNPalette.of(context).accent.withValues(alpha: .06),
+      border: Border(bottom: BorderSide(color: CNPalette.of(context).separator)),
+    ),
+    child: Wrap(
+      spacing: 8, runSpacing: 2,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text('已选 ${_checked.length} 则',
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+        TextButton(key: const ValueKey('notes-select-page'),
+            onPressed: _items.isEmpty ? null : _selectPage, child: const Text('选择本页')),
+        TextButton(onPressed: _items.isEmpty ? null : _invertPageSelection,
+            child: const Text('反选本页')),
+        if (_total > _pageSize && _checked.length < _total)
+          TextButton(onPressed: _selectAllResults, child: Text('选择全部 $_total 则')),
+        if (_checked.isNotEmpty) ...[
+          if (!_trash) ...[
+            CNPopupMenuButton<NoteTagOperation>(
+              tooltip: '批量标签', icon: const Icon(CupertinoIcons.tag, size: 16),
+              onSelected: _batch,
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: NoteTagOperation.add, child: Text('添加标签')),
+                PopupMenuItem(value: NoteTagOperation.remove, child: Text('移除标签')),
+                PopupMenuItem(value: NoteTagOperation.replace, child: Text('替换全部标签')),
+              ],
+            ),
+            CNPopupMenuButton<AnnotationReviewStatus>(
+              tooltip: '批量整理状态', icon: const Icon(Icons.task_alt, size: 16),
+              onSelected: _batchStatus,
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: AnnotationReviewStatus.inbox, child: Text('标为待整理')),
+                PopupMenuItem(value: AnnotationReviewStatus.organized, child: Text('标为已整理')),
+              ],
+            ),
+            TextButton(onPressed: _deleteSelected, child: const Text('删除所选…')),
+          ] else ...[
+            TextButton(onPressed: () => _restoreNotes(_checked.values.toList()),
+                child: const Text('恢复所选')),
+            TextButton(onPressed: () => _permanentDelete(_checked.values.toList()),
+                child: const Text('永久删除所选…')),
+          ],
+        ],
+        TextButton(onPressed: _clearSelection, child: const Text('完成选择')),
+      ],
+    ),
+  );
+
   Widget _results(bool wide) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-        child: Wrap(
-          spacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            TextButton.icon(
-              key: const ValueKey('notes-multi-select'),
-              style: noteSecondaryButtonStyle(),
-              onPressed: () {
-                if (_selectionMode) {
-                  _clearSelection();
-                } else {
-                  _focus.requestFocus();
-                  setState(() => _selectionMode = true);
-                }
-              },
-              icon: Icon(
-                _selectionMode
-                    ? CupertinoIcons.checkmark_circle_fill
-                    : CupertinoIcons.checkmark_circle,
-                size: 16,
-              ),
-              label: Text(_selectionMode ? '完成选择' : '多选'),
-            ),
-            Text(
-              _scope == _Scope.all &&
-                      _kind == null &&
-                      _tags.isEmpty &&
-                      _query.isEmpty
-                  ? (_trash ? '回收站' : '所有笔记')
-                  : '筛选结果',
-              style: TextStyle(
-                fontSize: 12,
-                color: CNPalette.of(context).textSecondary,
-              ),
-            ),
-            if (_items.isNotEmpty)
-              TextButton(
-                style: noteSecondaryButtonStyle(),
-                onPressed: _selectPage,
-                child: const Text('选择本页'),
-              ),
-            if (_selectionMode &&
-                _total > _pageSize &&
-                _checked.length < _total)
-              TextButton(
-                onPressed: _selectAllResults,
-                child: Text('选择全部 $_total 则'),
-              ),
-            if (_checked.isNotEmpty) ...[
-              Text('已选 ${_checked.length} 则'),
-              if (!_trash)
-                CNGlass(
-                  background: false,
-                  child: CNPopupMenuButton<NoteTagOperation>(
-                    tooltip: '批量标签',
-                    icon: CNNativeGlass.available
-                        ? const Icon(CupertinoIcons.tag, size: 16)
-                        : null,
-                    onSelected: _batch,
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(
-                        value: NoteTagOperation.add,
-                        child: Text('添加标签'),
-                      ),
-                      PopupMenuItem(
-                        value: NoteTagOperation.remove,
-                        child: Text('移除标签'),
-                      ),
-                      PopupMenuItem(
-                        value: NoteTagOperation.replace,
-                        child: Text('替换全部标签'),
-                      ),
-                    ],
-                    child: CNNativeGlass.available
-                        ? null
-                        : Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 7,
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(CupertinoIcons.tag, size: 14),
-                                const SizedBox(width: 6),
-                                const Text(
-                                  '批量标签',
-                                  style: TextStyle(fontSize: 12),
-                                ),
-                                const SizedBox(width: 6),
-                                const Icon(
-                                  CupertinoIcons.chevron_down,
-                                  size: 10,
-                                ),
-                              ],
-                            ),
-                          ),
-                  ),
-                ),
-              if (_trash) ...[
-                TextButton(
-                  onPressed: () => _restoreNotes(_checked.values.toList()),
-                  child: const Text('恢复所选'),
-                ),
-                TextButton(
-                  onPressed: () => _permanentDelete(_checked.values.toList()),
-                  child: const Text('永久删除所选…'),
-                ),
-              ] else ...[
-                TextButton(
-                  onPressed: _deleteSelected,
-                  child: const Text('删除所选…'),
-                ),
-                CNPopupMenuButton<AnnotationReviewStatus>(
-                  tooltip: '批量整理状态',
-                  onSelected: _batchStatus,
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(
-                      value: AnnotationReviewStatus.inbox,
-                      child: Text('标为待整理'),
-                    ),
-                    PopupMenuItem(
-                      value: AnnotationReviewStatus.organized,
-                      child: Text('标为已整理'),
-                    ),
-                  ],
-                  child: const Padding(
-                    padding: EdgeInsets.all(8),
-                    child: Text('整理状态', style: TextStyle(fontSize: 12)),
-                  ),
-                ),
-              ],
-              TextButton(onPressed: _clearSelection, child: const Text('取消选择')),
-            ],
-          ],
-        ),
-      ),
+      if (_selectionMode) _selectionToolbar(),
       Expanded(
         child: _items.isEmpty
             ? Center(
@@ -1985,7 +1909,7 @@ class NotesGalleryState extends State<NotesGallery> {
                                 onPressed: () => _showSeries(group.items.first),
                                 child: const Text('查看整个系列'),
                               ),
-                              TextButton(
+                              if (_selectionMode) TextButton(
                                 onPressed: () {
                                   _focus.requestFocus();
                                   setState(() {
@@ -2616,128 +2540,145 @@ class NotesGalleryState extends State<NotesGallery> {
     ),
   );
 
-  Widget _workspaceActions({required bool wideFilters}) => CNGlass(
-    key: const ValueKey('notes-workspace-actions'),
-    radius: 18,
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        IconButton(
-          key: const ValueKey('notes-filter-action'),
-          tooltip: wideFilters ? (_wideFiltersOpen ? '关闭筛选栏' : '打开筛选栏') : '筛选',
-          onPressed: wideFilters
-              ? () => setState(() => _wideFiltersOpen = !_wideFiltersOpen)
-              : _showFilters,
-          isSelected: wideFilters && _wideFiltersOpen,
-          icon: const Icon(CupertinoIcons.slider_horizontal_3, size: 17),
-        ),
-        CNPopupMenuButton<NoteGalleryLayout>(
-          tooltip: '笔记显示方式',
-          icon: const Icon(CupertinoIcons.rectangle_3_offgrid, size: 17),
-          onSelected: _setLayout,
-          itemBuilder: (_) => [
-            for (final layout in NoteGalleryLayout.values)
-              CheckedPopupMenuItem(
-                value: layout,
-                checked: _preferences.value.noteGalleryLayout == layout,
-                child: Text(layout.label),
-              ),
+  void _toggleSelectionMode() {
+    _focus.requestFocus();
+    if (_selectionMode) {
+      _clearSelection();
+    } else {
+      setState(() => _selectionMode = true);
+    }
+  }
+
+  void _invertPageSelection() {
+    _focus.requestFocus();
+    setState(() {
+      _selectionMode = true;
+      for (final item in _items) {
+        if (_checked.containsKey(item.note.id)) {
+          _checked.remove(item.note.id);
+        } else {
+          _checked[item.note.id] = item.note;
+        }
+      }
+    });
+  }
+
+  Widget _workspaceActions({required bool wideFilters, bool showSizeSlider = false}) {
+    final palette = CNPalette.of(context);
+    final style = IconButton.styleFrom(
+      fixedSize: const Size.square(32), minimumSize: const Size.square(32),
+      padding: EdgeInsets.zero, foregroundColor: palette.textSecondary,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+    );
+    return IconButtonTheme(
+      data: IconButtonThemeData(style: style),
+      child: Row(
+        key: const ValueKey('notes-workspace-actions'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (showSizeSlider) ...[
+            NoteThumbnailScale(value: _preferences.value.noteGalleryCardWidth,
+                onChanged: _setCardWidth),
+            const SizedBox(width: 8),
           ],
-        ),
-        CNPopupMenuButton<double>(
-          tooltip: '卡片大小',
-          icon: const Icon(
-            CupertinoIcons.arrow_up_left_arrow_down_right,
-            size: 17,
+          IconButton(
+            key: const ValueKey('notes-multi-select'),
+            tooltip: _selectionMode ? '完成选择' : '选择笔记',
+            isSelected: _selectionMode,
+            onPressed: _toggleSelectionMode,
+            icon: const Icon(CupertinoIcons.checkmark_circle, size: 17),
+            selectedIcon: Icon(CupertinoIcons.checkmark_circle_fill,
+                color: palette.accent, size: 17),
           ),
-          onSelected: _setCardWidth,
-          itemBuilder: (_) => [
-            for (final (index, size)
-                in AppPreferences.noteGalleryCardWidths.indexed)
-              CheckedPopupMenuItem(
-                value: size,
-                checked: _preferences.value.noteGalleryCardWidth == size,
-                child: Text(
-                  '${const ['小', '中', '大', '特大'][index]} · ${size.toInt()}',
+          CNPopupMenuButton<NoteGalleryLayout>(
+            key: const ValueKey('notes-view-menu'),
+            tooltip: '笔记显示方式',
+            style: style,
+            icon: NoteLayoutGlyph(layout: _preferences.value.noteGalleryLayout),
+            onSelected: _setLayout,
+            itemBuilder: (_) => [
+              for (final layout in NoteGalleryLayout.values)
+                CNCheckedMenuItem(
+                  value: layout,
+                  checked: _preferences.value.noteGalleryLayout == layout,
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    NoteLayoutGlyph(layout: layout, size: 17),
+                    const SizedBox(width: 10), Text(layout.label),
+                  ]),
                 ),
-              ),
-          ],
-        ),
-        IconButton(
-          tooltip: _trash ? '返回笔记' : '回收站',
-          onPressed: _toggleTrash,
-          icon: Icon(
-            _trash ? CupertinoIcons.arrow_left : CupertinoIcons.trash,
-            size: 17,
+            ],
           ),
-        ),
-        CNPopupMenuButton<_Maintenance>(
-          tooltip: '笔记管理',
-          enabled: !_maintaining && !_exporting,
-          icon: const Icon(CupertinoIcons.ellipsis_circle, size: 17),
-          onSelected: _maintain,
-          itemBuilder: (_) => [
-            const PopupMenuItem(value: _Maintenance.tags, child: Text('标签管理…')),
-            PopupMenuItem(
-              value: _Maintenance.attachments,
-              enabled: widget.attachments != null,
-              child: const Text('附件与回收站管理…'),
+          if (!showSizeSlider)
+            CNPopupMenuButton<double>(
+              tooltip: '卡片大小', style: style,
+              icon: const Icon(Icons.photo_size_select_large_outlined, size: 17),
+              onSelected: _setCardWidth,
+              itemBuilder: (_) => [
+                for (final (index, size) in AppPreferences.noteGalleryCardWidths.indexed)
+                  CNCheckedMenuItem(value: size,
+                    checked: _preferences.value.noteGalleryCardWidth == size,
+                    child: Text('${const ['小', '中', '大', '特大'][index]} · ${size.toInt()}')),
+              ],
             ),
-            const PopupMenuDivider(),
-            PopupMenuItem(
-              value: _Maintenance.backup,
-              enabled: widget.attachments != null,
-              child: const Text('独立备份全部笔记…'),
-            ),
-            PopupMenuItem(
-              value: _Maintenance.restore,
-              enabled: widget.attachments != null,
-              child: const Text('恢复笔记备份…'),
-            ),
-          ],
-        ),
-        CNPopupMenuButton<_ExportFormat>(
-          tooltip: _checked.isEmpty
-              ? '导出当前结果（$_total）'
-              : '导出所选（${_checked.length}）',
-          enabled:
-              !_trash &&
-              !_exporting &&
-              !_maintaining &&
-              !_publishing &&
-              (_total > 0 || _checked.isNotEmpty),
-          icon: const Icon(CupertinoIcons.square_arrow_up, size: 17),
-          onSelected: _export,
-          itemBuilder: (_) => [
-            if (widget.publications != null)
-              const PopupMenuItem(
-                value: _ExportFormat.publication,
-                child: Text('发布到作品随记…'),
-              ),
-            const PopupMenuItem(
-              value: _ExportFormat.markdown,
-              child: Text('Markdown 与原图…'),
-            ),
-            const PopupMenuItem(
-              value: _ExportFormat.html,
-              child: Text('HTML 图文快照…'),
-            ),
-            const PopupMenuDivider(),
-            const PopupMenuItem(
-              value: _ExportFormat.eagle,
-              child: Text('导入 Eagle…'),
-            ),
-          ],
-        ),
-      ],
-    ),
-  );
+          IconButton(
+            key: const ValueKey('notes-filter-action'),
+            tooltip: wideFilters ? (_wideFiltersOpen ? '关闭筛选栏' : '打开筛选栏') : '筛选',
+            onPressed: wideFilters
+                ? () => setState(() => _wideFiltersOpen = !_wideFiltersOpen)
+                : _showFilters,
+            isSelected: wideFilters && _wideFiltersOpen,
+            icon: const Icon(Icons.filter_list, size: 17),
+          ),
+          const SizedBox(width: 6),
+          IconButton(
+            tooltip: _trash ? '返回笔记' : '回收站',
+            onPressed: _toggleTrash,
+            icon: Icon(_trash ? CupertinoIcons.arrow_left : CupertinoIcons.trash, size: 17),
+          ),
+          CNPopupMenuButton<_ExportFormat>(
+            tooltip: _checked.isEmpty ? '导出当前结果（$_total）' : '导出所选（${_checked.length}）',
+            style: style,
+            enabled: !_trash && !_exporting && !_maintaining && !_publishing &&
+                (_total > 0 || _checked.isNotEmpty),
+            icon: const Icon(CupertinoIcons.square_arrow_up, size: 17),
+            onSelected: _export,
+            itemBuilder: (_) => [
+              if (widget.publications != null)
+                const PopupMenuItem(value: _ExportFormat.publication, child: Text('发布到作品随记…')),
+              const PopupMenuItem(value: _ExportFormat.markdown, child: Text('Markdown 与原图…')),
+              const PopupMenuItem(value: _ExportFormat.html, child: Text('HTML 图文快照…')),
+              const PopupMenuDivider(),
+              const PopupMenuItem(value: _ExportFormat.eagle, child: Text('导入 Eagle…')),
+            ],
+          ),
+          CNPopupMenuButton<_Maintenance>(
+            tooltip: '笔记管理', style: style,
+            enabled: !_maintaining && !_exporting,
+            icon: const Icon(CupertinoIcons.ellipsis, size: 17),
+            onSelected: _maintain,
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: _Maintenance.tags, child: Text('标签管理…')),
+              PopupMenuItem(value: _Maintenance.attachments, enabled: widget.attachments != null,
+                  child: const Text('附件与回收站管理…')),
+              const PopupMenuDivider(),
+              PopupMenuItem(value: _Maintenance.backup, enabled: widget.attachments != null,
+                  child: const Text('独立备份全部笔记…')),
+              PopupMenuItem(value: _Maintenance.restore, enabled: widget.attachments != null,
+                  child: const Text('恢复笔记备份…')),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
 
   Widget _toolbar(double width) {
     // Six compact icon controls occupy roughly this width. Only stack at the
     // point where the toolbar would otherwise take most of the search field.
-    const actionsWidth = 256.0;
-    final inlineActions = width >= actionsWidth * 2;
+    final actionsWidth = width >= 850 ? 354.0 : 242.0;
+    final inlineActions = width >= actionsWidth + 240;
     final wideFilters = width >= 800;
     return Padding(
       key: const ValueKey('notes-workspace-header'),
@@ -2761,7 +2702,7 @@ class NotesGalleryState extends State<NotesGallery> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.titleLarge!.copyWith(
-                          fontSize: 22,
+                          fontSize: 18,
                           height: 1.25,
                           letterSpacing: 0,
                           fontWeight: FontWeight.w700,
@@ -2791,17 +2732,17 @@ class NotesGalleryState extends State<NotesGallery> {
               children: [
                 Expanded(child: _workspaceSearch()),
                 const SizedBox(width: 12),
-                _workspaceActions(wideFilters: wideFilters),
+                _workspaceActions(wideFilters: wideFilters, showSizeSlider: width >= 850),
               ],
             )
           else ...[
             _workspaceSearch(),
             const SizedBox(height: 8),
-            // Preserve the single native glass surface. Horizontal scrolling is
+            // Keep toolbar actions reachable. Horizontal scrolling is
             // only needed when a window is narrower than the toolbar itself.
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              child: _workspaceActions(wideFilters: wideFilters),
+              child: _workspaceActions(wideFilters: wideFilters, showSizeSlider: width >= 850),
             ),
           ],
           if (_exporting)

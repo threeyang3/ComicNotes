@@ -1,3 +1,4 @@
+import 'package:comicnotes/features/notes/note_layout_glyph.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -7,7 +8,6 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -75,9 +75,9 @@ void main() {
         expect(count.center.dy, closeTo(title.center.dy, 1));
         expect(count.left, greaterThan(title.right));
         expect(search.left, closeTo(title.left, .1));
-        expect(search.width, greaterThanOrEqualTo(width >= 512 ? 180 : 280));
+        expect(search.width, greaterThanOrEqualTo(width >= 482 ? 180 : 280));
         expect(actions.right, lessThanOrEqualTo(width - 16));
-        if (width >= 512) {
+        if (width >= 482) {
           expect(actions.center.dy, closeTo(search.center.dy, .1));
           expect(search.right, lessThan(actions.left));
           expect(header.height, lessThan(130));
@@ -90,27 +90,20 @@ void main() {
         for (final tooltip in [
           '已保存视图',
           '笔记显示方式',
-          '卡片大小',
+          if (width < 850) '卡片大小',
           '回收站',
           '笔记管理',
           '导出当前结果（6）',
         ]) {
           expect(find.byTooltip(tooltip).hitTestable(), findsOneWidget);
         }
-        final layoutIcon = tester.widget<Icon>(
-          find.descendant(
-            of: find.byTooltip('笔记显示方式'),
-            matching: find.byType(Icon),
-          ),
-        );
-        final sizeIcon = tester.widget<Icon>(
-          find.descendant(
-            of: find.byTooltip('卡片大小'),
-            matching: find.byType(Icon),
-          ),
-        );
-        expect(layoutIcon.icon, CupertinoIcons.rectangle_3_offgrid);
-        expect(sizeIcon.icon, CupertinoIcons.arrow_up_left_arrow_down_right);
+        expect(find.descendant(of: find.byTooltip('笔记显示方式'),
+          matching: find.byType(NoteLayoutGlyph)), findsOneWidget);
+        if (width >= 850) {
+          expect(find.byKey(const ValueKey('notes-thumbnail-scale')), findsOneWidget);
+        } else {
+          expect(find.byTooltip('卡片大小'), findsOneWidget);
+        }
         expect(
           find.byKey(const ValueKey('notes-results-scrollbar')),
           findsOneWidget,
@@ -133,6 +126,9 @@ void main() {
   testWidgets('wide filter rail can be closed and reopened', (tester) async {
     _viewport(tester);
     await _mount(tester);
+    expect(find.text('筛选笔记'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('notes-filter-action')));
+    await tester.pumpAndSettle();
     expect(find.text('筛选笔记'), findsOneWidget);
     expect(
       tester

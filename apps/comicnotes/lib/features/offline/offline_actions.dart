@@ -58,12 +58,14 @@ class OfflineActions extends StatefulWidget {
     this.queue,
     required this.documentId,
     this.compact = false,
+    this.iconOnly = false,
     this.showRemoveAction = true,
   });
   final OfflineCoordinator coordinator;
   final DownloadQueue? queue;
   final DocumentId documentId;
   final bool compact;
+  final bool iconOnly;
   final bool showRemoveAction;
   @override
   State<OfflineActions> createState() => _OfflineActionsState();
@@ -231,7 +233,7 @@ class _OfflineActionsState extends State<OfflineActions> {
       return Row(
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          if (showStatus)
+          if (showStatus && !widget.iconOnly)
             Expanded(
               child: Text(
                 message ?? label,
@@ -243,7 +245,8 @@ class _OfflineActionsState extends State<OfflineActions> {
             ),
           if (action != null)
             IconButton(
-              tooltip: actionLabel,
+              tooltip: widget.iconOnly && showStatus
+                  ? '$actionLabel · ${message ?? label}' : actionLabel,
               onPressed: action,
               style: CNCompactWindowToolbar.buttonStyle(
                 context,

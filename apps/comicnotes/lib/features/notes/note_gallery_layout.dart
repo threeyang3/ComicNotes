@@ -267,7 +267,9 @@ class NoteGalleryLayoutView extends StatelessWidget {
     final ratio = aspectRatio != null && aspectRatio.isFinite && aspectRatio > 0
         ? aspectRatio
         : 1.0;
-    final preview = aspectRatio == null
+    final preview = item?.note.kind == AnnotationKind.bookmark
+        ? 64.0
+        : aspectRatio == null
         ? math.max(64.0, (width - 16) * .75)
         : ((width - 16) / ratio)
               .clamp(64.0, math.max(64.0, width * 2.5))
@@ -360,7 +362,8 @@ class NoteGalleryLayoutView extends StatelessWidget {
                 SizedBox(
                   width: metrics.width,
                   child: start + column < row.group.items.length
-                      ? _item(context, row.group.items[start + column], metrics)
+                      ? _item(context, row.group.items[start + column],
+                          _metrics(metrics.width, null, row.group.items[start + column]))
                       : null,
                 ),
               ],

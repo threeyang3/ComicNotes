@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'package:comicnotes/features/library/resizable_sidebar.dart';
-import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -59,7 +58,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('collapsed sidebar animates to icon width without a handle', (
+  testWidgets('collapsed sidebar has zero extent and no hidden navigation', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -82,11 +81,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(
-      tester.getSize(find.byKey(const ValueKey('collapsed-rail'))).width,
-      CNLayout.collapsedSidebarWidth,
-    );
-    expect(find.text('true'), findsOneWidget);
+    expect(find.byKey(const ValueKey('collapsed-rail')), findsNothing);
+    expect(tester.getSize(find.byKey(const ValueKey('sidebar-hidden'))).width, 0);
+    expect(find.text('true'), findsNothing);
     expect(find.byKey(const ValueKey('sidebar-resize-handle')), findsNothing);
     expect(tester.takeException(), isNull);
   });

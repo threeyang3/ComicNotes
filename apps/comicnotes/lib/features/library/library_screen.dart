@@ -1,3 +1,5 @@
+import 'library_window_toolbar.dart';
+import 'volume_card_actions.dart';
 import '../../platform/local_file_access.dart';
 import '../folders/folder_settings.dart';
 import '../folders/folder_settings_editor.dart';
@@ -977,6 +979,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
         autofocus: true,
         debugLabel: 'library-shell',
         child: Scaffold(
+          appBar: LibraryWindowToolbar(
+            collapsed: _appPreferences.value.sidebarCollapsed,
+            onToggleSidebar: _toggleSidebar,
+            onImport: _addComics,
+            onAdd: _addPublication,
+            onSources: widget.sources == null ? null : () => _selectSection('网盘来源'),
+          ),
           body: Row(
             children: [
               ResizableSidebar(
@@ -989,17 +998,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           'sidebar-width.txt',
                         ),
                       ),
-                builder: (width, collapsed) => _LibraryRail(
+                builder: (width, _) => _LibraryRail(
                   width: width,
-                  collapsed: collapsed,
-                  onToggleCollapsed: _toggleSidebar,
                   selected: _filter,
                   onSelected: _selectSection,
                   onSources: widget.sources == null
                       ? null
                       : () => _selectSection('网盘来源'),
-                  onAdd: _addPublication,
-                  onImport: _addComics,
                   shelves: _catalog.shelves,
                   onCreateShelf: _createShelf,
                   onRenameShelf: (shelf) async {
@@ -3305,13 +3310,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
 class _LibraryRail extends StatelessWidget {
   const _LibraryRail({
     required this.width,
-    required this.collapsed,
-    required this.onToggleCollapsed,
     this.onSources,
     required this.selected,
     required this.onSelected,
-    required this.onAdd,
-    required this.onImport,
     required this.shelves,
     required this.onCreateShelf,
     required this.onDeleteShelf,
@@ -3320,13 +3321,9 @@ class _LibraryRail extends StatelessWidget {
   });
 
   final double width;
-  final bool collapsed;
-  final VoidCallback onToggleCollapsed;
   final VoidCallback? onSources;
   final String selected;
   final ValueChanged<String> onSelected;
-  final VoidCallback onAdd;
-  final VoidCallback onImport;
   final List<Shelf> shelves;
   final VoidCallback onCreateShelf;
   final ValueChanged<Shelf> onDeleteShelf, onRenameShelf;
@@ -3334,232 +3331,41 @@ class _LibraryRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = CNPalette.of(context);
-    CNSidebarItem item(
-      String label,
-      IconData icon,
-      bool selected,
-      VoidCallback onTap, {
-      bool compact = false,
-    }) => CNSidebarItem(
-      label: label,
-      icon: icon,
-      selected: selected,
-      onTap: onTap,
-      compact: compact,
-    );
-    final libraryItems = [
-      item(
-        '全部',
-        CupertinoIcons.book,
-        selected == '全部',
-        () => onSelected('全部'),
-        compact: collapsed,
-      ),
-      item(
-        '欲读清单',
-        CupertinoIcons.bookmark,
-        selected == '欲读清单',
-        () => onSelected('欲读清单'),
-        compact: collapsed,
-      ),
-      item(
-        '已下载',
-        CupertinoIcons.cloud_download,
-        selected == '已下载',
-        () => onSelected('已下载'),
-        compact: collapsed,
-      ),
-      item(
-        '本地导入',
-        CupertinoIcons.folder,
-        selected == '本地导入',
-        () => onSelected('本地导入'),
-        compact: collapsed,
-      ),
-      item(
-        '题材标签',
-        CupertinoIcons.tag,
-        selected == '题材标签' || selected.startsWith('tag:'),
-        () => onSelected('题材标签'),
-        compact: collapsed,
-      ),
-    ];
-    final workspaceItems = [
-      item(
-        '阅读统计',
-        CupertinoIcons.chart_bar,
-        selected == '阅读统计',
-        () => onSelected('阅读统计'),
-        compact: collapsed,
-      ),
-      item(
-        '笔记',
-        CupertinoIcons.square_grid_2x2,
-        selected == '笔记',
-        () => onSelected('笔记'),
-        compact: collapsed,
-      ),
-      if (onSources != null)
-        item(
-          '网盘来源',
-          CupertinoIcons.cloud,
-          selected == '网盘来源',
-          onSources!,
-          compact: collapsed,
-        ),
-    ];
-    final home = item(
-      '主页',
-      CupertinoIcons.house,
-      selected == '主页' || selected == '搜索',
-      () => onSelected('主页'),
-      compact: collapsed,
-    );
-    final settings = item(
-      '设置',
-      CupertinoIcons.gear,
-      selected == '设置',
-      () => onSelected('设置'),
-      compact: collapsed,
-    );
-    final collapseButton = IconButton(
-      key: ValueKey(collapsed ? 'sidebar-expand' : 'sidebar-collapse'),
-      tooltip: collapsed ? '展开侧栏' : '收起侧栏',
-      onPressed: onToggleCollapsed,
-      padding: EdgeInsets.zero,
-      visualDensity: VisualDensity.compact,
-      constraints: const BoxConstraints.tightFor(width: 32, height: 30),
-      style: IconButton.styleFrom(
-        foregroundColor: palette.textSecondary,
-        hoverColor: palette.hover,
-      ),
-      icon: Icon(
-        collapsed ? CupertinoIcons.sidebar_right : CupertinoIcons.sidebar_left,
-        size: 16,
-      ),
-    );
-    Widget divider() =>
-        Divider(height: 13, indent: 7, endIndent: 7, color: palette.separator);
+    Widget item(String label, IconData icon, bool active, VoidCallback action) =>
+        CNSidebarItem(label: label, icon: icon, selected: active, onTap: action);
     return CNSidebar(
       width: width,
-      child: collapsed
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (CNCompactWindowToolbar.available)
-                  const SizedBox(height: 14),
-                Center(child: collapseButton),
-                const SizedBox(height: 4),
-                Expanded(
-                  child: ScrollConfiguration(
-                    behavior: ScrollConfiguration.of(
-                      context,
-                    ).copyWith(scrollbars: false),
-                    child: SingleChildScrollView(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          home,
-                          divider(),
-                          ...libraryItems,
-                          divider(),
-                          ...workspaceItems,
-                          divider(),
-                          _collapsedShelfMenu(context),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                settings,
-              ],
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (CNCompactWindowToolbar.available)
-                  const SizedBox(height: 16),
-                Align(alignment: Alignment.centerRight, child: collapseButton),
-                Expanded(
-                  child: ScrollConfiguration(
-                    behavior: ScrollConfiguration.of(
-                      context,
-                    ).copyWith(scrollbars: false),
-                    child: SingleChildScrollView(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          home,
-                          CNSidebarSection(title: '书库', children: libraryItems),
-                          CNSidebarSection(
-                            title: '工作区',
-                            children: workspaceItems,
-                          ),
-                          CNSidebarSection(
-                            title: '我的书架',
-                            children: [
-                              for (final shelf in shelves)
-                                _shelfItem(context, shelf),
-                              item(
-                                '新建书架',
-                                CupertinoIcons.plus,
-                                false,
-                                onCreateShelf,
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                settings,
-              ],
-            ),
-    );
-  }
-
-  Widget _collapsedShelfMenu(BuildContext context) {
-    final palette = CNPalette.of(context);
-    final active = selected.startsWith('shelf:');
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 3),
-      child: CNPopupMenuButton<String>(
-        key: const ValueKey('collapsed-shelf-menu'),
-        tooltip: '书架',
-        initialValue: active ? selected : null,
-        padding: EdgeInsets.zero,
-        style: IconButton.styleFrom(
-          fixedSize: const Size.square(36),
-          minimumSize: const Size.square(36),
-          backgroundColor: active ? palette.selected : Colors.transparent,
-          foregroundColor: active ? palette.textPrimary : palette.textSecondary,
-          hoverColor: palette.hover,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ),
-        icon: const Icon(CupertinoIcons.collections, size: 17),
-        onSelected: (value) {
-          if (value == '__create_shelf__') {
-            onCreateShelf();
-          } else {
-            onSelected(value);
-          }
-        },
-        itemBuilder: (_) => [
-          for (final shelf in shelves)
-            CNCheckedMenuItem(
-              value: 'shelf:${shelf.id.value}',
-              checked: selected == 'shelf:${shelf.id.value}',
-              child: Text(shelf.title),
-            ),
-          if (shelves.isNotEmpty) const PopupMenuDivider(),
-          const PopupMenuItem<String>(
-            value: '__create_shelf__',
-            child: Text('新建书架…'),
-          ),
-        ],
-      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Expanded(child: ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+          child: SingleChildScrollView(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              item('主页', CupertinoIcons.house,
+                selected == '主页' || selected == '搜索', () => onSelected('主页')),
+              CNSidebarSection(title: '书库', children: [
+                item('全部', CupertinoIcons.book, selected == '全部', () => onSelected('全部')),
+                item('欲读清单', CupertinoIcons.bookmark, selected == '欲读清单', () => onSelected('欲读清单')),
+                item('已下载', CupertinoIcons.cloud_download, selected == '已下载', () => onSelected('已下载')),
+                item('本地导入', CupertinoIcons.folder, selected == '本地导入', () => onSelected('本地导入')),
+                item('题材标签', CupertinoIcons.tag,
+                  selected == '题材标签' || selected.startsWith('tag:'), () => onSelected('题材标签')),
+              ]),
+              CNSidebarSection(title: '工作区', children: [
+                item('阅读统计', CupertinoIcons.chart_bar, selected == '阅读统计', () => onSelected('阅读统计')),
+                item('笔记', CupertinoIcons.square_grid_2x2, selected == '笔记', () => onSelected('笔记')),
+                if (onSources != null)
+                  item('网盘来源', CupertinoIcons.cloud, selected == '网盘来源', onSources!),
+              ]),
+              CNSidebarSection(title: '我的书架', children: [
+                for (final shelf in shelves) _shelfItem(context, shelf),
+                item('新建书架', CupertinoIcons.plus, false, onCreateShelf),
+              ]),
+            ],
+          )),
+        )),
+        item('设置', CupertinoIcons.gear, selected == '设置', () => onSelected('设置')),
+      ]),
     );
   }
 
@@ -5874,58 +5680,48 @@ class _SeriesVolumeRow extends StatelessWidget {
         MediaQuery.textScalerOf(context).scale(detailFontSize) *
             detailLineHeight +
         2;
-    final actions = selected != null
-        ? [
-            SizedBox.square(
-              dimension: 30,
-              child: Icon(
-                selected!
-                    ? CupertinoIcons.checkmark_square_fill
-                    : CupertinoIcons.square,
-                size: 17,
-                color: selected!
-                    ? palette.accent
-                    : onToggleSelection != null
-                    ? palette.textSecondary
-                    : palette.separator,
-              ),
-            ),
-          ]
-        : [
-            if (canShowBookMetadata(entry))
-              SizedBox.square(
-                dimension: 30,
-                child: showDetails
-                    ? IconButton(
-                        tooltip: '文件详情',
-                        style: CNCompactWindowToolbar.buttonStyle(context),
-                        onPressed: () => showBookMetadata(
-                          context,
-                          entry,
-                          openDocument: openMetadataDocument,
-                          loadMetadata: loadMetadata,
-                          loadFilePaths: loadFilePaths,
-                          covers: covers,
-                        ),
-                        icon: const Icon(CupertinoIcons.info_circle, size: 16),
-                      )
-                    : null,
-              ),
-            IconButton(
-              tooltip: toggleReadLabel,
-              isSelected: entry.isRead,
-              onPressed: onToggleRead,
-              style: CNCompactWindowToolbar.buttonStyle(
-                context,
-                foregroundColor: entry.isRead ? readColor : null,
-              ),
-              icon: const Icon(CupertinoIcons.circle, size: 16),
-              selectedIcon: const Icon(
-                CupertinoIcons.check_mark_circled_solid,
-                size: 16,
-              ),
-            ),
-          ];
+    final metadataAction = canShowBookMetadata(entry)
+        ? SizedBox.square(dimension: 30,
+            child: showDetails ? IconButton(
+              tooltip: '文件详情',
+              style: CNCompactWindowToolbar.buttonStyle(context),
+              onPressed: () => showBookMetadata(context, entry,
+                openDocument: openMetadataDocument, loadMetadata: loadMetadata,
+                loadFilePaths: loadFilePaths, covers: covers,
+                onEditEditorial: onEditEditorial),
+              icon: const Icon(CupertinoIcons.info_circle, size: 16),
+            ) : null)
+        : null;
+    final readAction = IconButton(
+      tooltip: toggleReadLabel, isSelected: entry.isRead,
+      onPressed: onToggleRead,
+      style: CNCompactWindowToolbar.buttonStyle(context,
+        foregroundColor: entry.isRead ? readColor : null),
+      icon: const Icon(CupertinoIcons.circle, size: 16),
+      selectedIcon: const Icon(CupertinoIcons.check_mark_circled_solid, size: 16),
+    );
+    final Widget? storageAction;
+    if (showUpload) {
+      storageAction = onUpload != null
+          ? IconButton(tooltip: '上传到百度网盘', onPressed: onUpload,
+              style: CNCompactWindowToolbar.buttonStyle(context, foregroundColor: palette.accent),
+              icon: const Icon(CupertinoIcons.cloud_upload, size: 16))
+          : Tooltip(message: '尚未上传网盘', child: SizedBox.square(dimension: 30,
+              child: Icon(CupertinoIcons.cloud_upload, size: 16, color: palette.textSecondary)));
+    } else if (offline != null && !entry.isSyncedOnly && (!imported || downloaded)) {
+      storageAction = OfflineActions(
+        coordinator: offline!, queue: supportsQueuedDownload(entry.document.format) ? downloadQueue : null,
+        documentId: entry.document.id, compact: true, iconOnly: true, showRemoveAction: false,
+      );
+    } else {
+      storageAction = null;
+    }
+    final trailingActions = VolumeCardActions(
+      details: metadataAction, readStatus: readAction, storage: storageAction,
+      selection: selected == null ? null : SizedBox.square(dimension: 30,
+        child: Icon(selected! ? CupertinoIcons.checkmark_square_fill : CupertinoIcons.square,
+          size: 17, color: selected! ? palette.accent : palette.textSecondary)),
+    );
     final card = ListTile(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       onTap: selected == null ? onOpen : onToggleSelection,
@@ -5978,7 +5774,6 @@ class _SeriesVolumeRow extends StatelessWidget {
                         ),
                       ),
                     ),
-                    ...actions,
                   ],
                 ),
                 if (details.isNotEmpty)
@@ -6053,60 +5848,16 @@ class _SeriesVolumeRow extends StatelessWidget {
                       style: detailStyle,
                     ),
                   ),
-                if (showUpload && selected == null)
-                  Row(
-                    children: [
-                      Expanded(child: Text('本地导入', style: detailStyle)),
-                      if (onUpload != null)
-                        IconButton(
-                          tooltip: '上传到百度网盘',
-                          onPressed: onUpload,
-                          style: CNCompactWindowToolbar.buttonStyle(
-                            context,
-                            foregroundColor: palette.accent,
-                          ),
-                          icon: const Icon(
-                            CupertinoIcons.cloud_upload,
-                            size: 16,
-                          ),
-                        )
-                      else
-                        Tooltip(
-                          message: '尚未上传网盘',
-                          child: SizedBox.square(
-                            dimension: 30,
-                            child: Icon(
-                              CupertinoIcons.cloud_upload,
-                              size: 16,
-                              color: palette.textSecondary,
-                            ),
-                          ),
-                        ),
-                    ],
-                  )
-                else if (imported)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text('本地导入', style: detailStyle),
-                  ),
+                if (showUpload || imported)
+                  Padding(padding: const EdgeInsets.only(top: 2),
+                    child: Text('本地导入', style: detailStyle)),
                 if (entry.baiduUpload != null && !entry.isSyncedOnly)
                   Text('已关联百度网盘副本', style: detailStyle),
-                if (selected == null &&
-                    offline != null &&
-                    !entry.isSyncedOnly &&
-                    (!imported || downloaded))
-                  OfflineActions(
-                    coordinator: offline!,
-                    queue: supportsQueuedDownload(entry.document.format)
-                        ? downloadQueue
-                        : null,
-                    documentId: entry.document.id,
-                    compact: true,
-                    showRemoveAction: false,
-                  ),
               ],
             ),
           ),
+          const SizedBox(width: 6),
+          trailingActions,
         ],
       ),
     );

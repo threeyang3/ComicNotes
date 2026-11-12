@@ -15,11 +15,17 @@ class ReaderCurlFrame {
     required this.picture,
     required this.size,
     List<ui.Image> images = const [],
-  }) : images = List.unmodifiable(images);
+    List<int> sourcePages = const [],
+  }) : images = List.unmodifiable(images),
+       sourcePages = List.unmodifiable(sourcePages);
 
   final ui.Picture picture;
   final Size size;
   final List<ui.Image> images;
+
+  /// Captured before preview navigation. Both front and mirrored verso use
+  /// this immutable outgoing drawing, never the current/incoming page.
+  final List<int> sourcePages;
   bool _disposed = false;
 
   bool get isDisposed => _disposed;

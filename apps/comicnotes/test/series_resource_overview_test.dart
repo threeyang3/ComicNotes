@@ -34,7 +34,7 @@ void main() {
     final local = find.text('本机可读');
     final edition = find.byTooltip('资源版本范围');
     final gap = find.text('第 2 卷未登记');
-    final resourceTile = find.byType(ExpansionTile);
+    final resourceTile = find.byKey(const ValueKey('series-resource-overview'));
     final availableWidth = tester.getSize(find.byType(Scaffold)).width;
     expect(tester.getSize(resourceTile).width, availableWidth);
     expect(find.text('资源概览'), findsNothing);
