@@ -219,8 +219,12 @@ void main() {
       await tester.tap(find.text('每页 20 卷'));
       await tester.pumpAndSettle();
       expect(find.text('1 / 2'), findsNothing);
-      await tester.tap(find.byTooltip('卷册操作'));
+      await tester.tap(find.byTooltip('卷册排序'));
       await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('series-chapters-menu-item')),
+        findsNothing,
+      );
       await tester.tap(find.text('卷号降序').last);
       await tester.pumpAndSettle();
       expect(_row('taiwan-23'), findsOneWidget);
@@ -228,7 +232,11 @@ void main() {
       tester.view.physicalSize = const Size(360, 1000);
       await tester.pumpAndSettle();
       expect(find.text('聚合目录'), findsNothing);
-      expect(find.byTooltip('卷册操作'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('series-chapters-action')),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('卷册排序'), findsOneWidget);
       expect(find.text('卷号升序'), findsNothing);
       expect(find.text('1 / 2'), findsNothing);
       expect(
@@ -276,7 +284,6 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('退出多选'));
       await tester.pumpAndSettle();
-
       await tester.tap(find.byTooltip('作品更多操作'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('批量设置版本…'));
@@ -295,7 +302,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(_filter('日版'), findsOneWidget);
       expect(find.text('「日版」中暂无文件。'), findsOneWidget);
-      expect(find.widgetWithText(TextButton, '聚合目录'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('series-chapters-action')),
+        findsNothing,
+      );
       expect(
         catalog.entries
             .where((entry) => entry.edition == '港版')
@@ -337,9 +347,7 @@ void main() {
       },
     );
     await _chooseFilter(tester, '日版');
-    await tester.tap(find.byTooltip('卷册操作'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('聚合目录'));
+    await tester.tap(find.byKey(const ValueKey('series-chapters-action')));
     await tester.pumpAndSettle();
     expect(requested, [
       const DocumentId('japan-1'),
@@ -351,9 +359,7 @@ void main() {
     await tester.tap(find.byTooltip('关闭聚合目录'));
     await tester.pumpAndSettle();
     await _chooseFilter(tester, '台版');
-    await tester.tap(find.byTooltip('卷册操作'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('聚合目录'));
+    await tester.tap(find.byKey(const ValueKey('series-chapters-action')));
     await tester.pumpAndSettle();
     expect(requested.skip(2), [
       const DocumentId('taiwan-1'),
@@ -369,7 +375,6 @@ void main() {
 
 const _seriesId = SeriesId('edition-series');
 const _seriesTitle = '版本筛选测试';
-
 LibraryEntry _entry(
   String id,
   int number, {
@@ -393,12 +398,9 @@ LibraryEntry _entry(
   edition: edition,
   editionIsManual: manual,
 );
-
 Finder _filter(String? edition) =>
     find.byKey(ValueKey(SeriesEditionFilter.only(edition)));
-
 Finder _row(String id) => find.byKey(ValueKey(DocumentId(id)));
-
 void _viewport(WidgetTester tester, Size size) {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -454,28 +456,21 @@ Future<void> _chooseFilter(WidgetTester tester, String? edition) async {
 
 class _ChapterDocument extends ComicDocument implements ComicInfoDocument {
   _ChapterDocument(this.id);
-
   @override
   final DocumentId id;
-
   @override
   ComicInfo get embeddedComicInfo => ComicInfo(
     chapters: [ComicChapter(title: '${id.value} 章节', pageIndex: 2)],
   );
-
   @override
   String get fingerprint => 'fixture-${id.value}';
-
   @override
   List<ComicPage> get pages => throw StateError('Directory reads no pages');
-
   @override
   List<DocumentPage> get documentPages => const [];
-
   @override
   Future<Uint8List> readPage(int index) async =>
       throw StateError('Directory reads no images');
-
   @override
   void close() {}
 }

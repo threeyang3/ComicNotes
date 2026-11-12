@@ -494,7 +494,7 @@ void main() {
             scrollable: find.byType(Scrollable).first,
           );
           await tester.pumpAndSettle();
-          expect(find.byTooltip('卷册操作').hitTestable(), findsOneWidget);
+          expect(find.byTooltip('卷册排序').hitTestable(), findsOneWidget);
           expect(
             find
                 .descendant(
@@ -684,7 +684,7 @@ void main() {
         );
       }
       expect(order(), ['a', 'b', 'd', 'c', 'e']);
-      await tester.tap(find.byTooltip('卷册操作'));
+      await tester.tap(find.byTooltip('卷册排序'));
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
@@ -696,14 +696,14 @@ void main() {
         ('文件名', ['c', 'd', 'a', 'b', 'e']),
         ('卷号升序', ['a', 'b', 'd', 'c', 'e']),
       ]) {
-        await tester.tap(find.byTooltip('卷册操作'));
+        await tester.tap(find.byTooltip('卷册排序'));
         await tester.pumpAndSettle();
         await tester.tap(find.text(choice.$1).last);
         await tester.pumpAndSettle();
         expect(order(), choice.$2, reason: choice.$1);
         expect(identity(), before);
       }
-      await tester.tap(find.byTooltip('卷册操作'));
+      await tester.tap(find.byTooltip('卷册排序'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('卷号降序').last);
       await tester.pumpAndSettle();
@@ -713,7 +713,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(order(), ['c', 'd', 'b', 'a', 'e']);
       expect(find.text('卷号降序'), findsNothing);
-      expect(find.byTooltip('卷册操作'), findsOneWidget);
+      expect(find.byTooltip('卷册排序'), findsOneWidget);
       expect(identity(), before);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
@@ -766,7 +766,7 @@ void main() {
       find.byKey(const ValueKey('series-display-settings')),
       find.byKey(const ValueKey('series-edition-filter-menu')),
       selector,
-      find.byTooltip('卷册操作'),
+      find.byTooltip('卷册排序'),
     ]) {
       expect(tester.getCenter(control).dy, closeTo(toolbarY, 1));
     }
@@ -774,14 +774,14 @@ void main() {
       find.byKey(const ValueKey('series-volume-toolbar')),
     );
     expect(
-      tester.getRect(find.byTooltip('卷册操作')).right,
+      tester.getRect(find.byTooltip('卷册排序')).right,
       closeTo(toolbarRect.right, 1),
     );
     for (final menu in [
       find.byKey(const ValueKey('series-display-settings')),
       find.byKey(const ValueKey('series-edition-filter-menu')),
       selector,
-      find.byTooltip('卷册操作'),
+      find.byTooltip('卷册排序'),
     ]) {
       expect(tester.getSize(menu), const Size(32, 32));
     }
@@ -813,7 +813,7 @@ void main() {
     await tester.tap(find.byTooltip('上一组卷册'));
     await tester.pumpAndSettle();
     expect(row('${series.id.value}-file-11'), findsOneWidget);
-    await tester.tap(find.byTooltip('卷册操作'));
+    await tester.tap(find.byTooltip('卷册排序'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('卷号降序'));
     await tester.pumpAndSettle();
@@ -824,7 +824,7 @@ void main() {
     tester.view.physicalSize = const Size(360, 1000);
     await tester.pumpAndSettle();
     expect(selector.hitTestable(), findsOneWidget);
-    expect(find.byTooltip('卷册操作').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('卷册排序').hitTestable(), findsOneWidget);
     expect(find.text('卷册列表'), findsOneWidget);
     expect(find.text('版本'), findsNothing);
     expect(find.byIcon(CupertinoIcons.arrow_up_arrow_down), findsOneWidget);
@@ -835,7 +835,7 @@ void main() {
       selector,
       find.byTooltip('上一组卷册'),
       find.byTooltip('下一组卷册'),
-      find.byTooltip('卷册操作'),
+      find.byTooltip('卷册排序'),
     ]) {
       expect(tester.getCenter(control).dy, closeTo(compactY, 2));
     }
@@ -845,7 +845,7 @@ void main() {
       find.byKey(const ValueKey('series-volume-toolbar')),
     );
     expect(
-      tester.getRect(find.byTooltip('卷册操作')).right,
+      tester.getRect(find.byTooltip('卷册排序')).right,
       closeTo(compactToolbar.right, 1),
     );
     expect(tester.takeException(), isNull);

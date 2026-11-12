@@ -1,4 +1,5 @@
 import '../features/folders/folder_settings_scope.dart';
+import '../features/editorial/editorial_quick_access.dart';
 import '../features/sources/remote_preparation_controller.dart';
 import '../features/offline/download_queue.dart';
 import '../features/documents/local_document_factory.dart';
@@ -124,8 +125,6 @@ class _ComicNotesAppState extends State<ComicNotesApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // The macOS engine reports hidden when the application has no visible
-    // windows. Merely switching focus reports inactive.
     if (state == AppLifecycleState.detached) return;
     final hidden =
         state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
@@ -197,6 +196,10 @@ class _ComicNotesAppState extends State<ComicNotesApp>
     );
   }
 
+  void _editorialChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: _appPreferences,
@@ -209,6 +212,12 @@ class _ComicNotesAppState extends State<ComicNotesApp>
         theme: CNTheme.light(),
         darkTheme: CNTheme.dark(),
         themeMode: _appPreferences.value.theme,
+        builder: (context, child) => EditorialAccessScope(
+          catalog: widget.catalog,
+          openDocument: _open,
+          onChanged: _editorialChanged,
+          child: child ?? const SizedBox.shrink(),
+        ),
         home: Builder(
           builder: (context) => LibraryScreen(
             onAccounts: widget.accounts == null

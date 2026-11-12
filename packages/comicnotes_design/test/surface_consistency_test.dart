@@ -1,0 +1,147 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  tearDown(() => CNNativeGlass.available = false);
+
+  for (final dark in [false, true]) {
+    testWidgets(
+      'mixed toolbar uses one palette surface without live blur, dark=$dark',
+      (tester) async {
+        CNNativeGlass.available = true;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: (dark ? CNTheme.dark() : CNTheme.light()).copyWith(
+              platform: TargetPlatform.macOS,
+            ),
+            home: Scaffold(
+              body: Center(
+                child: CNGlass(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(onPressed: () {}, icon: const Icon(Icons.add)),
+                      CNPopupMenuButton<int>(
+                        tooltip: '排列方式',
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: 1, child: Text('网格')),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(find.byType(AppKitView), findsNothing);
+        expect(find.byType(BackdropFilter), findsNothing);
+        await tester.tap(find.byTooltip('排列方式'));
+        await tester.pumpAndSettle();
+        expect(find.text('网格'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(CNModalActivity.active.value, isFalse);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'desktop plain and checked rows share minimum height and disabled state',
+    (tester) async {
+      late BuildContext owner;
+      var calls = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light().copyWith(platform: TargetPlatform.macOS),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                owner = context;
+                return const SizedBox.expand();
+              },
+            ),
+          ),
+        ),
+      );
+      final selection = cnShowMenu<int>(
+        context: owner,
+        items: [
+          PopupMenuItem(
+            value: 1,
+            onTap: () => calls++,
+            child: const Text('普通操作'),
+          ),
+          const CheckedPopupMenuItem(
+            value: 2,
+            checked: true,
+            enabled: false,
+            child: Text('已选但不可用'),
+          ),
+          CNCheckedMenuItem(
+            value: 3,
+            checked: false,
+            child: const Text('另一个选项'),
+          ),
+        ],
+      );
+      await tester.pumpAndSettle();
+      final entries = tester
+          .widgetList<PopupMenuItem<int>>(
+            find.byWidgetPredicate((widget) => widget is PopupMenuItem<int>),
+          )
+          .toList();
+      expect(entries.map((item) => item.height), everyElement(32));
+      expect(entries.singleWhere((item) => item.value == 2).enabled, isFalse);
+      await tester.tap(find.text('普通操作'));
+      await tester.pumpAndSettle();
+      expect(await selection, 1);
+      expect(calls, 1);
+      expect(CNModalActivity.active.value, isFalse);
+    },
+  );
+
+  testWidgets('long checked labels fit narrow windows at large text scale', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(340, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CNTheme.dark().copyWith(platform: TargetPlatform.macOS),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: const TextScaler.linear(1.6),
+            highContrast: true,
+          ),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: CNPopupMenuButton<int>(
+            tooltip: '长名称',
+            itemBuilder: (_) => [
+              CNCheckedMenuItem(
+                value: 1,
+                checked: true,
+                child: const Text('这是一个很长的作品版本名称与出版社说明，需要保持可读且不能溢出窗口'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip('长名称'));
+    await tester.pumpAndSettle();
+    final rect = tester.getRect(find.byType(CNCheckedMenuItem<int>));
+    expect(rect.right, lessThanOrEqualTo(340));
+    expect(rect.height, greaterThanOrEqualTo(32));
+    expect(tester.takeException(), isNull);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+  });
+}

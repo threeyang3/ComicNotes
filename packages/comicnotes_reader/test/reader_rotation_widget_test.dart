@@ -139,8 +139,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(captured, hasLength(1));
-      // The drag starts after Flutter's touch slop; the source axes must still
-      // be swapped and the vertical source coordinate reversed.
+      // The drag starts after Flutter's touch slop; source axes remain swapped
+      // and the vertical source coordinate remains reversed.
       expect(captured.single.left, closeTo(.2, .06));
       expect(captured.single.right, closeTo(.5, .06));
       expect(captured.single.top, closeTo(.5, .06));
@@ -345,33 +345,14 @@ Future<void> _selectMenu(
   String tooltip,
   String label,
 ) async {
-  final context = tester.element(find.byType(ComicReaderScreen));
-  if (Theme.of(context).platform == TargetPlatform.macOS) {
-    const channel = MethodChannel('comicnotes/context-menu');
-    final messenger = tester.binding.defaultBinaryMessenger;
-    var selected = false;
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      expect(call.method, 'show');
-      final items = (call.arguments as Map)['items'] as List;
-      final item = items.cast<Map>().singleWhere(
-        (item) => item['label'] == label,
-      );
-      expect(item['enabled'], isTrue);
-      selected = true;
-      return item['id'];
-    });
-    try {
-      await tester.tap(find.byTooltip(tooltip));
-      await tester.pumpAndSettle();
-      expect(selected, isTrue);
-    } finally {
-      messenger.setMockMethodCallHandler(channel, null);
-    }
-    return;
-  }
+  // Exercise the displayed route on macOS too. An index returned from a fake
+  // native channel cannot validate focus, hit testing or menu callbacks.
   await tester.tap(find.byTooltip(tooltip));
   await tester.pumpAndSettle();
-  await tester.tap(find.text(label));
+  final action = find.text(label).last;
+  await tester.ensureVisible(action);
+  await tester.tap(action);
+  await tester.pumpAndSettle();
 }
 
 Future<void> _layout(
@@ -379,11 +360,7 @@ Future<void> _layout(
   _RotationDocument document,
   String label,
 ) async {
-  await tester.tap(find.byTooltip('阅读布局'));
-  await tester.pumpAndSettle();
-  await tester.ensureVisible(find.text(label));
-  await tester.pumpAndSettle();
-  await tester.tap(find.text(label));
+  await _selectMenu(tester, '阅读布局', label);
   await _settle(tester, document);
 }
 

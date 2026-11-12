@@ -186,7 +186,7 @@ void main() {
   }
 
   testWidgets(
-    'native single-book menu exposes and dispatches wishlist separately',
+    'macOS single-book menu exposes and dispatches wishlist separately',
     (tester) async {
       _viewport(tester);
       CNNativeGlass.available = true;
@@ -227,38 +227,24 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final view = tester.widget<AppKitView>(find.byType(AppKitView));
-      final menu =
-          ((view.creationParams as Map)['items'] as List).single as Map;
-      final options = (menu['options'] as List).cast<Map>();
-      expect(options.take(2).map((option) => option['label']), [
-        '打开阅读',
-        '移出欲读清单',
-      ]);
-      final wanted = options.singleWhere(
-        (option) => option['label'] == '移出欲读清单',
+      expect(find.byType(AppKitView), findsNothing);
+      await tester.tap(find.byTooltip('单本操作'));
+      await tester.pumpAndSettle();
+      final labels = ['打开阅读', '移出欲读清单', '复制单本首页链接'];
+      for (final label in labels) {
+        expect(find.text(label), findsOneWidget);
+      }
+      expect(
+        tester.getTopLeft(find.text(labels[0])).dy,
+        lessThan(tester.getTopLeft(find.text(labels[1])).dy),
       );
-      final copy = options.singleWhere(
-        (option) => option['label'] == '复制单本首页链接',
-      );
-      view.onPlatformViewCreated!(830);
-      await messenger.handlePlatformMessage(
-        'comicnotes/native-glass/830',
-        const StandardMethodCodec().encodeMethodCall(
-          MethodCall('action', {'id': wanted['id']}),
-        ),
-        (_) {},
-      );
-      await tester.pump();
+      await tester.tap(find.text(labels[1]));
+      await tester.pumpAndSettle();
       expect(toggled, same(entry));
-      await messenger.handlePlatformMessage(
-        'comicnotes/native-glass/830',
-        const StandardMethodCodec().encodeMethodCall(
-          MethodCall('action', {'id': copy['id']}),
-        ),
-        (_) {},
-      );
-      await tester.pump();
+      await tester.tap(find.byTooltip('单本操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(labels[2]));
+      await tester.pumpAndSettle();
       expect(copiedLink, 'manjian://document?v=1&document=file-0&open=start');
       expect(reads, 0);
       expect(tester.takeException(), isNull);

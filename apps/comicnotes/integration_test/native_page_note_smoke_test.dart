@@ -2,14 +2,14 @@ import 'package:comicnotes/features/notes/note_editor.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('whole-page editor mounts its native popup and saves', (
+  testWidgets('whole-page editor restores input after dismissing a popup', (
     tester,
   ) async {
     await CNNativeGlass.initialize();
@@ -43,9 +43,17 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.byType(AppKitView));
+    final popup = find.byTooltip('整理状态');
+    await tester.ensureVisible(popup);
+    await tester.tap(popup);
     await tester.pumpAndSettle();
-    expect(tester.allRenderObjects.whereType<RenderAppKitView>(), hasLength(1));
+    expect(CNModalActivity.active.value, isTrue);
+    expect(find.text('已整理'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(CNModalActivity.active.value, isFalse);
+    expect(find.text('已整理'), findsNothing);
+    expect(find.byType(AppKitView), findsNothing);
 
     await tester.enterText(find.byKey(const ValueKey('note-body')), '整页笔记验证');
     await tester.ensureVisible(find.text('保存'));

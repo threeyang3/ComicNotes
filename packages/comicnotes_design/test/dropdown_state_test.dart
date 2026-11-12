@@ -1,7 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _items = [
@@ -23,7 +21,7 @@ void main() {
   });
 
   testWidgets(
-    'parent changes A to B to null with the same key update display and saved value',
+    'parent changes A to B to null update display and saved value',
     (tester) async {
       final initial = ValueNotifier<String?>('A');
       addTearDown(initial.dispose);
@@ -60,13 +58,11 @@ void main() {
       expect(find.text('Alpha').hitTestable(), findsOneWidget);
       form.currentState!.save();
       expect(saved, 'A');
-
       initial.value = 'B';
       await tester.pumpAndSettle();
       expect(find.text('Beta').hitTestable(), findsOneWidget);
       form.currentState!.save();
       expect(saved, 'B');
-
       initial.value = null;
       await tester.pumpAndSettle();
       expect(find.text('Choose a work'), findsOneWidget);
@@ -81,7 +77,7 @@ void main() {
   );
 
   testWidgets(
-    'disabled fields keep a selected value and show disabledHint only when empty',
+    'disabled fields show a selected value or disabledHint when empty',
     (tester) async {
       final initial = ValueNotifier<String?>('A');
       addTearDown(initial.dispose);
@@ -102,7 +98,6 @@ void main() {
       );
       expect(find.text('Alpha'), findsOneWidget);
       expect(find.text('Unavailable'), findsNothing);
-
       initial.value = null;
       await tester.pumpAndSettle();
       expect(find.text('Unavailable'), findsOneWidget);
@@ -111,19 +106,8 @@ void main() {
   );
 
   testWidgets(
-    'selection and Form reset notify once each and reset clears validation',
+    'selection and form reset notify once and clear validation',
     (tester) async {
-      const menu = MethodChannel('comicnotes/context-menu');
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        menu,
-        (_) async => 1,
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          menu,
-          null,
-        ),
-      );
       final form = GlobalKey<FormState>();
       final changes = <String?>[];
       String? stored = 'A';
@@ -147,17 +131,16 @@ void main() {
       );
       await tester.tap(find.byType(CNDropdownButton<String>));
       await tester.pumpAndSettle();
-      if (defaultTargetPlatform != TargetPlatform.macOS) {
-        await tester.tap(find.text('Beta').last);
-        await tester.pumpAndSettle();
-      }
+      // All desktop menus now exercise the real Flutter route instead of a
+      // mocked native index reply. The null-value mapping is still tested above.
+      await tester.tap(find.text('Beta').last);
+      await tester.pumpAndSettle();
       expect(find.text('Beta').hitTestable(), findsOneWidget);
       expect(stored, 'B');
       expect(changes, ['B']);
       expect(form.currentState!.validate(), isFalse);
       await tester.pumpAndSettle();
       expect(find.text('Beta is unavailable'), findsOneWidget);
-
       form.currentState!.reset();
       await tester.pumpAndSettle();
       expect(find.text('Alpha').hitTestable(), findsOneWidget);

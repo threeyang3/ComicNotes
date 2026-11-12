@@ -307,11 +307,17 @@ final class OpenDocumentUseCase {
     final session = storage is SessionBoundSource
         ? (storage as SessionBoundSource).session
         : null;
-    final sidecarCancellation =
+    // CBZ and EPUB both have independent archive-index and companion IO. Begin
+    // them together, not EPUB's sibling lookup only after parsing its package.
+    // Keep the sidecar awaited: silently dropping it could change reading
+    // direction, metadata or chapters. Strict TOC refresh remains sequential.
+    final parallelCompanion =
         includeSidecar &&
-            !chaptersOnly &&
-            replica.kind == DocumentReplicaKind.remote &&
-            document.format == DocumentFormat.cbz
+        !chaptersOnly &&
+        replica.kind == DocumentReplicaKind.remote &&
+        (document.format == DocumentFormat.cbz ||
+            document.format == DocumentFormat.epub);
+    final sidecarCancellation = parallelCompanion
         ? CancellationController()
         : null;
     final stopOnCancel = sidecarCancellation == null
@@ -320,8 +326,6 @@ final class OpenDocumentUseCase {
     final stopOnDisconnect = sidecarCancellation == null
         ? null
         : session?.cancellation.onCancel(sidecarCancellation.cancel);
-    // The sidecar needs the archive's pages to resolve chapter targets, but
-    // finding and reading the companion can run while the ZIP index is loading.
     final sidecar = sidecarCancellation == null
         ? null
         : readRemoteMangaTagSidecar(
@@ -329,13 +333,10 @@ final class OpenDocumentUseCase {
             replica.locator,
             cancellation: sidecarCancellation.token,
           );
-    // Observe failures immediately. Awaiting this same future below still
-    // propagates unexpected errors if the archive opens successfully.
     sidecar?.ignore();
     ComicDocument? opened;
     try {
-      // Calling the factory transfers source ownership to the returned document
-      // or to the factory's failure path.
+      // The factory owns input after this call, including its failure cleanup.
       opened = await factory.open(
         document: chaptersOnly
             ? Document(id: document.id, format: document.format, pageCount: 0)

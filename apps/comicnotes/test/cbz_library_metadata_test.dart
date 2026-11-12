@@ -173,9 +173,7 @@ void main() {
       await tester.tap(inDialog('完成'));
       await tester.pumpAndSettle();
       Future<void> openDirectory() => tester.runAsync(() async {
-        await tester.tap(find.byTooltip('卷册操作'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('聚合目录'));
+        await tester.tap(find.byKey(const ValueKey('series-chapters-action')));
         await tester.pumpAndSettle();
       });
       await openDirectory();

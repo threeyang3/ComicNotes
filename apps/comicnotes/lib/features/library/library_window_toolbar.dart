@@ -1,7 +1,9 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
-/// One permanent row for native window controls, sidebar and import.
+import '../editorial/editorial_quick_access.dart';
+
+/// One permanent row for native window controls, sidebar, import and metadata.
 /// Native traffic lights are real AppKit buttons, never painted duplicates.
 class LibraryWindowToolbar extends StatelessWidget
     implements PreferredSizeWidget {
@@ -27,7 +29,6 @@ class LibraryWindowToolbar extends StatelessWidget
     final style = CNCompactWindowToolbar.buttonStyle(context);
     return Padding(
       key: const ValueKey('library-window-toolbar'),
-      // Match the existing native toolbar's y=26 pt centre and button inset.
       padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
       child: SizedBox(
         height: 36,
@@ -70,6 +71,7 @@ class LibraryWindowToolbar extends StatelessWidget
               ],
             ),
             const Spacer(),
+            const EditorialToolbarButton(),
           ],
         ),
       ),

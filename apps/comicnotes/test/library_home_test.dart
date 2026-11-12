@@ -405,16 +405,9 @@ void main() {
         SystemChannels.platform_views,
         (_) async => null,
       );
-      const menu = MethodChannel('comicnotes/context-menu');
-      messenger.setMockMethodCallHandler(menu, (call) async {
-        expect(call.method, 'show');
-        final items = (call.arguments['items'] as List).cast<Map>();
-        return items.singleWhere((item) => item['label'] == '移出欲读清单')['id'];
-      });
       addTearDown(() {
         CNNativeGlass.available = false;
         messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
-        messenger.setMockMethodCallHandler(menu, null);
       });
       var reads = 0;
       SeriesSummary? toggled;
@@ -430,6 +423,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(AppKitView), findsNothing);
       await tester.longPress(_key('home-reading-open:A'));
+      await tester.pumpAndSettle();
+      expect(toggled, isNull);
+      await tester.tap(find.text('移出欲读清单'));
       await tester.pumpAndSettle();
       expect(toggled, same(data.single));
       expect(reads, 0);

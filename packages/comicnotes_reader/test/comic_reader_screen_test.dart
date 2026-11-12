@@ -1630,14 +1630,7 @@ void main() {
 
       Future<MethodCall> share(String action, String target) async {
         final count = calls.length;
-        const menu = MethodChannel('comicnotes/context-menu');
         const forms = MethodChannel('comicnotes/forms');
-        messenger.setMockMethodCallHandler(menu, (call) async {
-          final options = (call.arguments as Map)['items'] as List;
-          return options.cast<Map>().singleWhere(
-            (item) => item['label'] == action,
-          )['id'];
-        });
         messenger.setMockMethodCallHandler(forms, (call) async {
           expect(call.method, 'alert');
           final options = ((call.arguments as Map)['actions'] as List)
@@ -1651,10 +1644,11 @@ void main() {
           return options.singleWhere((item) => item['label'] == target)['id'];
         });
         addTearDown(() {
-          messenger.setMockMethodCallHandler(menu, null);
           messenger.setMockMethodCallHandler(forms, null);
         });
         await tester.tap(find.byTooltip('分享'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(action));
         await tester.pumpAndSettle();
         for (
           var attempt = 0;
@@ -2471,24 +2465,6 @@ Future<void> _decodeVisibleImages(WidgetTester tester) async {
 
 Future<void> _choose(WidgetTester tester, String label) async {
   await _decodeVisibleImages(tester);
-  final button = find.byTooltip('阅读布局');
-  if (Theme.of(tester.element(button)).platform == TargetPlatform.macOS) {
-    const channel = MethodChannel('comicnotes/context-menu');
-    final messenger = tester.binding.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      final items = (call.arguments as Map)['items'] as List;
-      return items.cast<Map>().singleWhere(
-        (item) => item['label'] == label,
-      )['id'];
-    });
-    try {
-      await tester.tap(button);
-      await tester.pumpAndSettle();
-    } finally {
-      messenger.setMockMethodCallHandler(channel, null);
-    }
-    return;
-  }
   await tester.tap(find.byTooltip('阅读布局'));
   await tester.pumpAndSettle();
   await tester.ensureVisible(find.text(label));

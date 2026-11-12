@@ -3,15 +3,12 @@ import 'package:flutter/cupertino.dart'
         CupertinoActionSheet,
         CupertinoActionSheetAction,
         showCupertinoModalPopup;
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
+import 'glass.dart' show CNCheckedMenuItem;
 import 'modal_activity.dart';
 
-// AppKit menu tracking runs a nested event loop. A second right-click can
-// reach another card before the first request returns; never nest popUp calls.
-bool _nativeMenuShowing = false;
+final _menuOwners = Expando<Object>('comicnotes-menu-owner');
 
 String _menuText(Widget? child, BuildContext context) {
   if (child is Text) return child.data ?? child.textSpan?.toPlainText() ?? '';
@@ -32,14 +29,69 @@ String _menuText(Widget? child, BuildContext context) {
   if (child is Flex) {
     return child.children
         .map((item) => _menuText(item, context))
-        .where((text) => text.isNotEmpty)
+        .where((value) => value.isNotEmpty)
         .join(' ');
   }
   return '';
 }
 
-/// AppKit context menus are independent of macOS 26's glass platform views.
-/// Existing typed menu values stay in Dart; only positional IDs cross the bridge.
+List<PopupMenuEntry<T>> _desktopEntries<T>(
+  BuildContext context,
+  List<PopupMenuEntry<T>> items,
+) {
+  final theme = Theme.of(context);
+  if (!const {
+    TargetPlatform.macOS,
+    TargetPlatform.windows,
+    TargetPlatform.linux,
+  }.contains(theme.platform))
+    return items;
+  final style = theme.textTheme.bodyMedium?.copyWith(fontSize: 13);
+  final labelStyle =
+      theme.popupMenuTheme.labelTextStyle ??
+      WidgetStateProperty.resolveWith<TextStyle?>(
+        (states) => style?.copyWith(
+          color: states.contains(WidgetState.disabled)
+              ? theme.colorScheme.onSurface.withValues(alpha: .38)
+              : theme.colorScheme.onSurface,
+        ),
+      );
+  return [
+    for (final item in items)
+      if (item is CheckedPopupMenuItem<T>)
+        CNCheckedMenuItem<T>(
+          key: item.key,
+          value: item.value,
+          checked: item.checked,
+          enabled: item.enabled,
+          onTap: item.onTap,
+          mouseCursor: item.mouseCursor,
+          labelTextStyle: item.labelTextStyle ?? labelStyle,
+          child: item.child ?? const SizedBox.shrink(),
+        )
+      else if (item is PopupMenuItem<T> && item.runtimeType == PopupMenuItem<T>)
+        PopupMenuItem<T>(
+          key: item.key,
+          value: item.value,
+          enabled: item.enabled,
+          onTap: item.onTap,
+          height: item.height == kMinInteractiveDimension ? 32 : item.height,
+          padding:
+              item.padding ??
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          textStyle: item.textStyle ?? style,
+          labelTextStyle: item.labelTextStyle ?? labelStyle,
+          mouseCursor: item.mouseCursor,
+          child: item.child,
+        )
+      else
+        // Preserve custom entry subclasses, callbacks and semantics unchanged.
+        item,
+  ];
+}
+
+/// Routes own input and focus. Do not call NSMenu.popUp across a platform
+/// channel: firstResponder restoration alone cannot repair consumed releases.
 Future<T?> cnShowMenu<T>({
   required BuildContext context,
   required List<PopupMenuEntry<T>> items,
@@ -48,130 +100,110 @@ Future<T?> cnShowMenu<T>({
   T? initialValue,
   String? semanticLabel,
   bool useRootNavigator = false,
+  bool? requestFocus,
+  double? elevation,
+  Color? shadowColor,
+  Color? surfaceTintColor,
+  ShapeBorder? shape,
+  EdgeInsetsGeometry? menuPadding,
+  Color? color,
+  BoxConstraints? constraints,
+  Clip clipBehavior = Clip.none,
+  RouteSettings? routeSettings,
+  AnimationStyle? popUpAnimationStyle,
 }) async {
-  if (items.isEmpty) return null;
-  final platform = Theme.of(context).platform;
-  final supported = items.every(
-    (item) => item is PopupMenuItem<T> || item is PopupMenuDivider,
-  );
-  if (!kIsWeb && platform == TargetPlatform.macOS && supported) {
-    if (_nativeMenuShowing) return null;
-    final overlay =
-        Navigator.of(
-              context,
-              rootNavigator: useRootNavigator,
-            ).overlay!.context.findRenderObject()!
-            as RenderBox;
-    final origin =
-        globalPosition ??
-        overlay.localToGlobal(Offset(position?.left ?? 0, position?.top ?? 0));
-    try {
-      int? selected;
-      _nativeMenuShowing = true;
-      try {
-        selected = await CNModalActivity.during(
-          () => const MethodChannel('comicnotes/context-menu')
-              .invokeMethod<int>('show', {
-                'x': origin.dx,
-                'y': origin.dy,
-                'label': semanticLabel ?? '',
-                'items': [
-                  for (var index = 0; index < items.length; index++)
-                    if (items[index] case final PopupMenuItem<T> item)
-                      {
-                        'id': index,
-                        'label': _menuText(item.child, context),
-                        'enabled': item.enabled,
-                        'checked': item is CheckedPopupMenuItem<T>
+  if (!context.mounted || items.isEmpty) return null;
+  final navigator = Navigator.of(context, rootNavigator: useRootNavigator);
+  if (_menuOwners[navigator] != null) return null;
+  final owner = Object();
+  _menuOwners[navigator] = owner;
+  try {
+    return await CNModalActivity.during<T?>(() async {
+      final platform = Theme.of(context).platform;
+      final supported = items.every(
+        (item) => item is PopupMenuItem<T> || item is PopupMenuDivider,
+      );
+      if (platform == TargetPlatform.iOS && supported) {
+        final selected = await showCupertinoModalPopup<int>(
+          context: context,
+          useRootNavigator: useRootNavigator,
+          builder: (sheetContext) => CupertinoActionSheet(
+            title: semanticLabel == null ? null : Text(semanticLabel),
+            actions: [
+              for (var index = 0; index < items.length; index++)
+                if (items[index] case final PopupMenuItem<T> item)
+                  Semantics(
+                    enabled: item.enabled,
+                    child: IgnorePointer(
+                      ignoring: !item.enabled,
+                      child: CupertinoActionSheetAction(
+                        isDefaultAction: item is CheckedPopupMenuItem<T>
                             ? item.checked
-                            : item.child is Semantics &&
-                                      (item.child as Semantics)
-                                              .properties
-                                              .checked ==
-                                          true ||
-                                  initialValue != null &&
-                                      item.value == initialValue,
-                      }
-                    else
-                      {'separator': true},
-                ],
-              }),
-        );
-      } finally {
-        _nativeMenuShowing = false;
-      }
-      if (selected == null || selected < 0 || selected >= items.length)
-        return null;
-      final item = items[selected];
-      if (item is! PopupMenuItem<T> || !item.enabled || !context.mounted)
-        return null;
-      item.onTap?.call();
-      return item.value;
-    } on MissingPluginException {
-      // Older hosts and widget previews keep a themed, usable fallback.
-    }
-  }
-  if (!context.mounted) return null;
-  if (platform == TargetPlatform.iOS && supported) {
-    final selected = await showCupertinoModalPopup<int>(
-      context: context,
-      useRootNavigator: useRootNavigator,
-      builder: (sheetContext) => CupertinoActionSheet(
-        title: semanticLabel == null ? null : Text(semanticLabel),
-        actions: [
-          for (var index = 0; index < items.length; index++)
-            if (items[index] case final PopupMenuItem<T> item)
-              Semantics(
-                enabled: item.enabled,
-                child: IgnorePointer(
-                  ignoring: !item.enabled,
-                  child: CupertinoActionSheetAction(
-                    isDefaultAction: item is CheckedPopupMenuItem<T>
-                        ? item.checked
-                        : initialValue != null && item.value == initialValue,
-                    onPressed: () => Navigator.pop(sheetContext, index),
-                    child: Opacity(
-                      opacity: item.enabled ? 1 : .4,
-                      child: Text(_menuText(item.child, context)),
+                            : initialValue != null &&
+                                  item.value == initialValue,
+                        onPressed: () {
+                          if (item.enabled) Navigator.pop(sheetContext, index);
+                        },
+                        child: Opacity(
+                          opacity: item.enabled ? 1 : .4,
+                          child: Text(_menuText(item.child, context)),
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(sheetContext),
-          child: const Text('取消'),
-        ),
-      ),
-    );
-    if (selected == null || !context.mounted) return null;
-    final item = items[selected] as PopupMenuItem<T>;
-    item.onTap?.call();
-    return item.value;
+            ],
+            cancelButton: CupertinoActionSheetAction(
+              onPressed: () => Navigator.pop(sheetContext),
+              child: const Text('取消'),
+            ),
+          ),
+        );
+        if (selected == null ||
+            !context.mounted ||
+            selected < 0 ||
+            selected >= items.length)
+          return null;
+        final item = items[selected];
+        if (item is! PopupMenuItem<T> || !item.enabled) return null;
+        item.onTap?.call();
+        return item.value;
+      }
+      final overlay = navigator.overlay?.context.findRenderObject();
+      if (overlay is! RenderBox || !overlay.attached || !overlay.hasSize)
+        return null;
+      final selected = await showMenu<T>(
+        context: context,
+        items: _desktopEntries(context, items),
+        initialValue: initialValue,
+        semanticLabel: semanticLabel,
+        useRootNavigator: useRootNavigator,
+        requestFocus: requestFocus ?? true,
+        elevation: elevation,
+        shadowColor: shadowColor,
+        surfaceTintColor: surfaceTintColor,
+        shape: shape,
+        menuPadding: menuPadding,
+        color: color,
+        constraints: constraints,
+        clipBehavior: clipBehavior,
+        routeSettings: routeSettings,
+        popUpAnimationStyle: platform == TargetPlatform.macOS
+            ? AnimationStyle.noAnimation
+            : popUpAnimationStyle,
+        position:
+            position ??
+            RelativeRect.fromSize(
+              overlay.globalToLocal(globalPosition ?? Offset.zero) & Size.zero,
+              overlay.size,
+            ),
+      );
+      return context.mounted ? selected : null;
+    });
+  } finally {
+    if (identical(_menuOwners[navigator], owner)) _menuOwners[navigator] = null;
   }
-  final overlay =
-      Navigator.of(
-            context,
-            rootNavigator: useRootNavigator,
-          ).overlay!.context.findRenderObject()!
-          as RenderBox;
-  return showMenu<T>(
-    context: context,
-    items: items,
-    initialValue: initialValue,
-    semanticLabel: semanticLabel,
-    useRootNavigator: useRootNavigator,
-    position:
-        position ??
-        RelativeRect.fromSize(
-          overlay.globalToLocal(globalPosition ?? Offset.zero) & Size.zero,
-          overlay.size,
-        ),
-  );
 }
 
-/// Preserves PopupMenuButton's typed entries and toolbar integration while
-/// using the host menu on macOS, including systems without Liquid Glass.
 class CNPopupMenuButton<T> extends PopupMenuButton<T> {
   const CNPopupMenuButton({
     super.key,
@@ -216,21 +248,27 @@ class _CNPopupMenuButtonState<T> extends PopupMenuButtonState<T> {
 
   @override
   void showButtonMenu() async {
-    final platform = Theme.of(context).platform;
-    if (platform != TargetPlatform.macOS && platform != TargetPlatform.iOS) {
-      super.showButtonMenu();
-      return;
-    }
-    if (_showing || !widget.enabled) return;
-    final entries = widget.itemBuilder(context);
-    if (entries.isEmpty) return;
-    final box = context.findRenderObject()! as RenderBox;
-    final origin =
-        box.localToGlobal(Offset(0, box.size.height)) + widget.offset;
+    if (!mounted || _showing || !widget.enabled) return;
     _showing = true;
+    final selectedCallback = widget.onSelected;
+    final cancelledCallback = widget.onCanceled;
     T? value;
+    var completed = false;
     try {
+      final entries = widget.itemBuilder(context);
+      if (entries.isEmpty || !mounted) return;
+      final box = context.findRenderObject();
+      if (box is! RenderBox || !box.attached || !box.hasSize) return;
+      final origin =
+          box.localToGlobal(
+            Offset(
+              0,
+              widget.position == PopupMenuPosition.over ? 0 : box.size.height,
+            ),
+          ) +
+          widget.offset;
       widget.onOpened?.call();
+      if (!mounted) return;
       value = await cnShowMenu<T>(
         context: context,
         items: entries,
@@ -238,16 +276,36 @@ class _CNPopupMenuButtonState<T> extends PopupMenuButtonState<T> {
         globalPosition: origin,
         semanticLabel: widget.tooltip,
         useRootNavigator: widget.useRootNavigator,
+        requestFocus: widget.requestFocus,
+        elevation: widget.elevation,
+        shadowColor: widget.shadowColor,
+        surfaceTintColor: widget.surfaceTintColor,
+        shape: widget.shape,
+        menuPadding: widget.menuPadding,
+        color: widget.color,
+        constraints: widget.constraints,
+        clipBehavior: widget.clipBehavior,
+        routeSettings: widget.routeSettings,
+        popUpAnimationStyle: widget.popUpAnimationStyle,
+      );
+      completed = true;
+    } catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stack,
+          library: 'comicnotes menus',
+          context: ErrorDescription('while presenting an application menu'),
+        ),
       );
     } finally {
       _showing = false;
-      if (mounted) {
-        if (value == null) {
-          widget.onCanceled?.call();
-        } else {
-          widget.onSelected?.call(value);
-        }
-      }
+    }
+    if (!completed || !mounted) return;
+    if (value == null) {
+      cancelledCallback?.call();
+    } else {
+      selectedCallback?.call(value);
     }
   }
 }

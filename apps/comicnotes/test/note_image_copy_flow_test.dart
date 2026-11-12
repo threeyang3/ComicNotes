@@ -74,7 +74,6 @@ void main() {
       final fixture = await _fixture(tester);
       final clipboard = _ClipboardSpy();
       const forms = MethodChannel('comicnotes/forms');
-      _selectNativeMenu(tester, '添加标签');
       messenger.setMockMethodCallHandler(imageChannel, clipboard.handle);
       messenger.setMockMethodCallHandler(forms, (call) async {
         expect(call.method, 'show');
@@ -101,6 +100,8 @@ void main() {
         await tester.tap(find.byType(Checkbox));
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('批量标签'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('添加标签'));
         await tester.pumpAndSettle();
         expect(sourceButton().onPressed, isNull);
         expect(find.text('检查原作版本与页面'), findsNothing);
@@ -207,19 +208,6 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     }
   });
-}
-
-void _selectNativeMenu(WidgetTester tester, String label) {
-  const menu = MethodChannel('comicnotes/context-menu');
-  final messenger = tester.binding.defaultBinaryMessenger;
-  messenger.setMockMethodCallHandler(menu, (call) async {
-    expect(call.method, 'show');
-    final items = (call.arguments['items'] as List).cast<Map>();
-    final item = items.singleWhere((item) => item['label'] == label);
-    expect(item['enabled'], isTrue);
-    return item['id'];
-  });
-  addTearDown(() => messenger.setMockMethodCallHandler(menu, null));
 }
 
 void _prepareMac(WidgetTester tester) {

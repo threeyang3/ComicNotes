@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -9,6 +8,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
 import '../library/book_file_paths.dart';
+import 'editorial_catalog_document.dart';
 import 'editorial_dialog.dart';
 import 'editorial_session.dart';
 
@@ -30,8 +30,7 @@ List<MetadataSuggestion> editorialSourceSuggestions(
         : null,
     EditorialField.sourceLinks: ?url,
   };
-  // The associated source is normally a series, so its publisher/date/ISBN
-  // cannot identify this particular physical edition or Japanese volume.
+  // A series source cannot identify a particular physical edition's ISBN/date.
   return [
     for (final item in fields.entries)
       if (item.value is String && (item.value as String).trim().isNotEmpty)
@@ -52,8 +51,7 @@ Future<String?> editorialLocalPath(LibraryEntry entry) async {
   return null;
 }
 
-/// The live document owns native navigation. Only an explicit, matching manual
-/// overlay may replace it; stale import caches cannot hide an updated file.
+/// Only an explicit, matching manual overlay replaces native navigation.
 List<ComicChapter> editorialReaderChapters(
   SqliteLibraryCatalog catalog,
   ComicDocument opened,
@@ -92,15 +90,9 @@ Future<EditorialResult?> openLibraryEditorial(
     try {
       opened = await openDocument(entry.document.id);
     } on Exception {
-      // Verified page identities remain useful for offline library edits.
-      // An unprepared document has no identity to edit and still fails here.
-      final current = catalog.browseDocument(entry.document.id);
-      if (current == null ||
-          current.document.fingerprint == null ||
-          current.document.pageCount < 1) {
-        rethrow;
-      }
-      opened = _StoredEditorialDocument(catalog, current.document);
+      // Shared with the online-matching shortcut. No attempt is made to assign
+      // a new identity or open an unavailable file just to edit catalog fields.
+      opened = editorialCatalogSnapshot(catalog, entry.document.id);
       readable = false;
     }
     if (!context.mounted) return null;
@@ -134,8 +126,6 @@ Future<EditorialResult?> openLibraryEditorial(
     try {
       await opened?.close();
     } catch (error) {
-      // A cleanup failure must not turn a committed edit into an unhandled
-      // menu callback failure or suggest that already-saved changes were lost.
       if (context.mounted) {
         ScaffoldMessenger.of(
           context,
@@ -143,58 +133,4 @@ Future<EditorialResult?> openLibraryEditorial(
       }
     }
   }
-}
-
-class _StoredEditorialDocument implements ComicDocument, ComicInfoDocument {
-  _StoredEditorialDocument(SqliteLibraryCatalog catalog, Document document)
-    : id = document.id,
-      fingerprint = document.fingerprint!,
-      pageCount = document.pageCount,
-      documentPages = catalog.pagesForDocument(document.id),
-      embeddedComicInfo = ComicInfo(
-        chapters: [
-          for (final c
-              in catalog.chapterCache(document.id, offline: true)?.chapters ??
-                  [])
-            ComicChapter(title: c.title, pageIndex: c.pageIndex),
-        ],
-      );
-  @override
-  final DocumentId id;
-  @override
-  final String fingerprint;
-  @override
-  final int pageCount;
-  @override
-  final List<DocumentPage> documentPages;
-  @override
-  final ComicInfo embeddedComicInfo;
-  @override
-  List<ComicPage> get pages => [
-    for (final p in documentPages)
-      ComicPage(
-        id: p.id,
-        index: p.pageIndex,
-        locator: p.locator,
-        sourceName: p.sourceName,
-        size: p.locator.uncompressedSize,
-      ),
-  ];
-  @override
-  ComicPage pageAt(int index) {
-    final p = documentPages[index];
-    return ComicPage(
-      id: p.id,
-      index: p.pageIndex,
-      locator: p.locator,
-      sourceName: p.sourceName,
-      size: p.locator.uncompressedSize,
-    );
-  }
-
-  @override
-  Future<Uint8List> readPage(int index) =>
-      Future.error(StateError('当前没有可读的页面副本。'));
-  @override
-  void close() {}
 }

@@ -123,11 +123,21 @@ void main() {
       expect(inDialog('重试'), findsNothing);
       await tester.tap(find.byTooltip('关闭聚合目录'));
       await tester.pumpAndSettle();
-      expect(find.text('聚合目录'), findsNothing);
-      await tester.tap(find.byTooltip('卷册操作'));
+      // Navigation is a visible sibling of sorting, never a setting in it.
+      final chaptersAction = find.byKey(
+        const ValueKey('series-chapters-action'),
+      );
+      expect(chaptersAction, findsOneWidget);
+      await tester.tap(find.byTooltip('卷册排序'));
       await tester.pumpAndSettle();
-      expect(find.text('聚合目录'), findsOneWidget);
-      await tester.tap(find.text('聚合目录'));
+      expect(
+        find.byKey(const ValueKey('series-chapters-menu-item')),
+        findsNothing,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(requested, [first, second, third, second]);
+      await tester.tap(chaptersAction);
       await tester.pumpAndSettle();
       expect(requested, [first, second, third, second]);
       for (final number in [1, 2, 3]) {

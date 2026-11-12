@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -28,85 +27,15 @@ void main() {
     }
   });
 
-  testWidgets('native context menus reject overlapping tracking requests', (
-    tester,
-  ) async {
-    final requests = <Completer<int?>>[];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(menu, (
-      call,
-    ) {
-      final request = Completer<int?>();
-      requests.add(request);
-      return request.future;
-    });
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        menu,
-        null,
-      ),
-    );
-    late BuildContext context;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: CNTheme.light().copyWith(platform: TargetPlatform.macOS),
-        home: Builder(
-          builder: (value) {
-            context = value;
-            return const SizedBox.shrink();
-          },
-        ),
-      ),
-    );
-    Future<int?> open() => cnShowMenu<int>(
-      context: context,
-      items: const [PopupMenuItem(value: 7, child: Text('查看笔记'))],
-    );
-    final first = open();
-    final duplicate = open();
-    await tester.pump();
-    final overlappingRequests = requests.length;
-    expect(CNModalActivity.active.value, isTrue);
-    for (final request in requests) {
-      request.complete(0);
-    }
-    await tester.pump();
-    final firstResult = await first;
-    final duplicateResult = await duplicate;
-    expect(CNModalActivity.active.value, isFalse);
-    expect(overlappingRequests, 1);
-    expect(firstResult, 7);
-    expect(duplicateResult, isNull);
-
-    final failed = open();
-    final failure = expectLater(failed, throwsA(isA<PlatformException>()));
-    await tester.pump();
-    requests.last.completeError(PlatformException(code: 'window_closed'));
-    await tester.pump();
-    await failure;
-    expect(CNModalActivity.active.value, isFalse);
-
-    final reopened = open();
-    await tester.pump();
-    requests.last.complete(null);
-    await tester.pump();
-    expect(await reopened, isNull);
-    expect(CNModalActivity.active.value, isFalse);
-  });
-
   testWidgets(
-    'macOS menu keeps typed identities, disabled entries and cancellation without glass',
+    'context menu rejects overlap and releases its route owner on cancel',
     (tester) async {
-      CNNativeGlass.available = false;
-      final requests = <Completer<int?>>[];
-      final payloads = <Map>[];
+      var nativeCalls = 0;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(menu, (
-        call,
-      ) {
-        expect(call.method, 'show');
-        payloads.add(call.arguments as Map);
-        final request = Completer<int?>();
-        requests.add(request);
-        return request.future;
+        _,
+      ) async {
+        nativeCalls++;
+        throw StateError('Application menus must not enter native tracking');
       });
       addTearDown(
         () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -114,6 +43,52 @@ void main() {
           null,
         ),
       );
+      late BuildContext context;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light().copyWith(platform: TargetPlatform.macOS),
+          home: Scaffold(
+            body: Builder(
+              builder: (value) {
+                context = value;
+                return const SizedBox.expand();
+              },
+            ),
+          ),
+        ),
+      );
+      Future<int?> open() => cnShowMenu<int>(
+        context: context,
+        items: const [PopupMenuItem(value: 7, child: Text('查看笔记'))],
+      );
+      final first = open();
+      expect(await open(), isNull);
+      await tester.pumpAndSettle();
+      expect(find.text('查看笔记'), findsOneWidget);
+      expect(CNModalActivity.active.value, isTrue);
+      await tester.tap(find.text('查看笔记'));
+      await tester.pumpAndSettle();
+      expect(await first, 7);
+      expect(CNModalActivity.active.value, isFalse);
+      final cancelled = open();
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(await cancelled, isNull);
+      expect(CNModalActivity.active.value, isFalse);
+      final reopened = open();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查看笔记'));
+      await tester.pumpAndSettle();
+      expect(await reopened, 7);
+      expect(nativeCalls, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'macOS routed menu preserves typed values, disabled entries and cancellation',
+    (tester) async {
       var opened = 0, cancelled = 0, tapped = 0;
       _Command? selected;
       await tester.pumpWidget(
@@ -142,21 +117,22 @@ void main() {
         ),
       );
       await tester.tap(find.byTooltip('作品菜单'));
-      await tester.pump();
-      expect(CNModalActivity.active.value, isTrue);
+      await tester.pumpAndSettle();
       expect(opened, 1);
       expect(find.byType(AppKitView), findsNothing);
-      final options = payloads.single['items'] as List;
-      expect(options[0]['enabled'], isFalse);
-      expect(options[1]['id'], 1);
-      requests.last.complete(1);
+      final options = find.byType(PopupMenuItem<_Command>);
+      await tester.tap(options.first);
+      await tester.pump();
+      expect(selected, isNull);
+      expect(CNModalActivity.active.value, isTrue);
+      await tester.tap(options.last);
       await tester.pumpAndSettle();
       expect(selected, _Command.second);
       expect(tapped, 1);
       expect(CNModalActivity.active.value, isFalse);
       await tester.tap(find.byTooltip('作品菜单'));
-      await tester.pump();
-      requests.last.complete(null);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(cancelled, 1);
       expect(tapped, 1);
@@ -167,8 +143,6 @@ void main() {
   testWidgets(
     'native alert preserves false results and releases activity on errors',
     (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       final requests = <Completer<int?>>[];
       Map? payload;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(forms, (
@@ -224,12 +198,12 @@ void main() {
       await failed;
       expect(CNModalActivity.active.value, isFalse);
       await tester.pumpWidget(const SizedBox.shrink());
-      debugDefaultTargetPlatformOverride = null;
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
   testWidgets(
-    'iPad uses Cupertino menus and confirmation without native activity leaks',
+    'iPad retains Cupertino menus and confirmations without activity leaks',
     (tester) async {
       var selected = false;
       await tester.pumpWidget(
@@ -258,7 +232,6 @@ void main() {
       await tester.tap(find.byTooltip('操作'));
       await tester.pumpAndSettle();
       expect(find.byType(CupertinoActionSheet), findsOneWidget);
-      expect(find.text('暂不可用'), findsOneWidget);
       await tester.tap(find.text('确认删除'));
       await tester.pumpAndSettle();
       expect(find.byType(CupertinoAlertDialog), findsOneWidget);
@@ -270,132 +243,120 @@ void main() {
     },
   );
 
-  testWidgets(
-    'native dropdown distinguishes a null selection from dismissal and keeps form validation',
-    (tester) async {
-      int? answer;
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        menu,
-        (_) async => answer,
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          menu,
-          null,
-        ),
-      );
-      final form = GlobalKey<FormState>();
-      String? value = 'existing';
-      var changes = 0;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: CNTheme.light().copyWith(platform: TargetPlatform.macOS),
-          home: Scaffold(
-            body: Form(
-              key: form,
-              child: CNDropdownButtonFormField<String>(
-                initialValue: 'existing',
-                decoration: const InputDecoration(labelText: '目标系列'),
-                items: const [
-                  DropdownMenuItem(value: null, child: Text('新建系列')),
-                  DropdownMenuItem(value: 'existing', child: Text('已有系列')),
-                ],
-                validator: (value) => value == null ? '填写新系列名称' : null,
-                onChanged: (next) {
-                  value = next;
-                  changes++;
-                },
-              ),
+  testWidgets('routed dropdown distinguishes null selection from dismissal', (
+    tester,
+  ) async {
+    final form = GlobalKey<FormState>();
+    String? value = 'existing';
+    var changes = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CNTheme.light().copyWith(platform: TargetPlatform.macOS),
+        home: Scaffold(
+          body: Form(
+            key: form,
+            child: CNDropdownButtonFormField<String>(
+              initialValue: 'existing',
+              decoration: const InputDecoration(labelText: '目标系列'),
+              items: const [
+                DropdownMenuItem(value: null, child: Text('新建系列')),
+                DropdownMenuItem(value: 'existing', child: Text('已有系列')),
+              ],
+              validator: (value) => value == null ? '填写新系列名称' : null,
+              onChanged: (next) {
+                value = next;
+                changes++;
+              },
             ),
           ),
         ),
-      );
-      await tester.tap(find.byType(CNPopupMenuButton<int>));
-      await tester.pumpAndSettle();
-      expect(changes, 0);
-      expect(value, 'existing');
-      answer = 0;
-      await tester.tap(find.byType(CNPopupMenuButton<int>));
-      await tester.pumpAndSettle();
-      expect(changes, 1);
-      expect(value, isNull);
-      expect(form.currentState!.validate(), isFalse);
-      await tester.pump();
-      expect(find.text('填写新系列名称'), findsOneWidget);
-    },
-  );
+      ),
+    );
+    await tester.tap(find.byType(CNPopupMenuButton<int>));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(changes, 0);
+    expect(value, 'existing');
+    await tester.tap(find.byType(CNPopupMenuButton<int>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('新建系列'));
+    await tester.pumpAndSettle();
+    expect(changes, 1);
+    expect(value, isNull);
+    expect(form.currentState!.validate(), isFalse);
+    await tester.pump();
+    expect(find.text('填写新系列名称'), findsOneWidget);
+  });
 
-  testWidgets(
-    'Apple choices keep row selection and RadioGroup keyboard navigation',
-    (tester) async {
-      var check = false;
-      var radio = 0;
-      var segment = 0;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: CNTheme.light().copyWith(platform: TargetPlatform.macOS),
-          home: Scaffold(
-            body: StatefulBuilder(
-              builder: (context, refresh) => Column(
-                children: [
-                  CNCheckboxListTile(
-                    value: check,
-                    title: const Text('保留原文件'),
-                    onChanged: (value) => refresh(() => check = value!),
-                  ),
-                  RadioGroup<int>(
-                    groupValue: radio,
-                    onChanged: (value) => refresh(() => radio = value!),
-                    child: Column(
-                      children: const [
-                        CNRadioListTile(value: 0, title: Text('本机')),
-                        CNRadioListTile(value: 1, title: Text('网盘')),
-                      ],
-                    ),
-                  ),
-                  CNSegmentedButton<int>(
-                    segments: const [
-                      ButtonSegment(value: 0, label: Text('系列')),
-                      ButtonSegment(value: 1, label: Text('单本')),
+  testWidgets('Apple choices retain row selection and keyboard navigation', (
+    tester,
+  ) async {
+    var check = false, radio = 0, segment = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CNTheme.light().copyWith(platform: TargetPlatform.macOS),
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, refresh) => Column(
+              children: [
+                CNCheckboxListTile(
+                  value: check,
+                  title: const Text('保留原文件'),
+                  onChanged: (value) => refresh(() => check = value!),
+                ),
+                RadioGroup<int>(
+                  groupValue: radio,
+                  onChanged: (value) => refresh(() => radio = value!),
+                  child: const Column(
+                    children: [
+                      CNRadioListTile(value: 0, title: Text('本机')),
+                      CNRadioListTile(value: 1, title: Text('网盘')),
                     ],
-                    selected: {segment},
-                    onSelectionChanged: (value) =>
-                        refresh(() => segment = value.single),
                   ),
-                ],
-              ),
+                ),
+                CNSegmentedButton<int>(
+                  segments: const [
+                    ButtonSegment(value: 0, label: Text('系列')),
+                    ButtonSegment(value: 1, label: Text('单本')),
+                  ],
+                  selected: {segment},
+                  onSelectionChanged: (value) =>
+                      refresh(() => segment = value.single),
+                ),
+              ],
             ),
           ),
         ),
-      );
-      expect(find.byType(CupertinoCheckbox), findsOneWidget);
-      await tester.tap(find.text('保留原文件'));
-      await tester.pump();
-      expect(check, isTrue);
-      await tester.tap(find.text('网盘'));
-      await tester.pump();
-      expect(radio, 1);
-      await tester.tap(find.byType(CupertinoRadio<int>).first);
-      await tester.pump();
-      expect(radio, 0);
-      tester
-          .widget<RawRadio<int>>(find.byType(RawRadio<int>).first)
-          .focusNode
-          .requestFocus();
-      await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-      await tester.pump();
-      expect(radio, 1);
-      await tester.tap(find.text('单本'));
-      await tester.pumpAndSettle();
-      expect(segment, 1);
-      expect(tester.takeException(), isNull);
-    },
-  );
+      ),
+    );
+    expect(find.byType(CupertinoCheckbox), findsOneWidget);
+    await tester.tap(find.text('保留原文件'));
+    await tester.pump();
+    expect(check, isTrue);
+    await tester.tap(find.text('网盘'));
+    await tester.pump();
+    expect(radio, 1);
+    await tester.tap(find.byType(CupertinoRadio<int>).first);
+    await tester.pump();
+    expect(radio, 0);
+    tester
+        .widget<RawRadio<int>>(find.byType(RawRadio<int>).first)
+        .focusNode
+        .requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(radio, 1);
+    await tester.tap(find.text('单本'));
+    await tester.pumpAndSettle();
+    expect(segment, 1);
+    expect(tester.takeException(), isNull);
+  });
 
   for (final dark in [false, true]) {
     testWidgets(
-      'Apple rich panel keeps footer visible with keyboard, dark=$dark',
+      'Apple rich panel keeps its footer visible with keyboard, dark=$dark',
       (tester) async {
         tester.view.physicalSize = const Size(390, 640);
         tester.view.devicePixelRatio = 1;
@@ -450,13 +411,16 @@ void main() {
             final image = await boundary.toImage().timeout(
               const Duration(seconds: 10),
             );
-            final bytes = await image.toByteData(
-              format: ui.ImageByteFormat.png,
-            );
-            image.dispose();
-            await File(
-              '$destination/panel-${dark ? 'dark' : 'light'}.png',
-            ).writeAsBytes(bytes!.buffer.asUint8List());
+            try {
+              final bytes = await image.toByteData(
+                format: ui.ImageByteFormat.png,
+              );
+              await File(
+                '$destination/panel-${dark ? 'dark' : 'light'}.png',
+              ).writeAsBytes(bytes!.buffer.asUint8List());
+            } finally {
+              image.dispose();
+            }
           });
         }
       },

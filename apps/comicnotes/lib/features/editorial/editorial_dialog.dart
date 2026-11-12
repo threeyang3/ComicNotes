@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
 
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -8,11 +7,12 @@ import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../companions/companion_dialog.dart';
 import 'chapter_candidates.dart';
 import 'editorial_ocr_panel.dart';
+import 'editorial_presentation.dart';
 import 'editorial_session.dart';
 import 'online_metadata_dialog.dart';
-import '../companions/companion_dialog.dart';
 
 class EditorialResult {
   const EditorialResult({this.saved = false, this.pageIndex});
@@ -28,7 +28,7 @@ Future<EditorialResult?> showEditorialDialog(
 }) => showDialog<EditorialResult>(
   context: context,
   barrierDismissible: false,
-  builder: (context) => EditorialDialog(
+  builder: (_) => EditorialDialog(
     session: session,
     pageIndex: pageIndex,
     quarterTurns: quarterTurns,
@@ -57,12 +57,16 @@ class _EditorialDialogState extends State<EditorialDialog> {
   final _candidates = <ChapterCandidate>[];
   NativeEditorialCapabilities? _capabilities;
   String? _message;
+  bool _messageIsError = false;
   bool _busy = false,
       _saved = false,
       _allowPop = false,
       _resolveConflicts = false;
+  bool _selectingChapters = false;
   int _tab = 0;
   bool _exporting = false, _exportCancelled = false;
+  bool get _chapterLocked =>
+      _busy || !session.canAnchorPages || !session.documentIsCurrent;
 
   @override
   void initState() {
@@ -76,7 +80,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
       final value = await session.native.capabilities();
       if (mounted) setState(() => _capabilities = value);
     } catch (error) {
-      if (mounted) setState(() => _message = '$error');
+      _error(error);
     }
   }
 
@@ -87,6 +91,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
           fields[field] ?? '';
     }
     _invalid.clear();
+    _selected.retainAll(session.history.current.chapters.map((c) => c.id));
   }
 
   @override
@@ -98,11 +103,20 @@ class _EditorialDialogState extends State<EditorialDialog> {
   }
 
   void _error(Object error) {
-    if (mounted) setState(() => _message = '$error');
+    if (mounted) {
+      setState(() {
+        _message = '$error';
+        _messageIsError = true;
+      });
+    }
   }
 
-  /// A popped route is still mounted during its reverse animation. Keep input
-  /// controllers alive until the route's overlay entries have been removed.
+  void _info(String message) {
+    _message = message;
+    _messageIsError = false;
+  }
+
+  // Inputs must outlive the departing route's overlay animation.
   Future<T?> _inputDialog<T>(WidgetBuilder builder) async {
     final navigator = Navigator.of(context, rootNavigator: true);
     final route = DialogRoute<T>(
@@ -131,7 +145,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
       setState(() {
         _saved = true;
         _resolveConflicts = false;
-        _message = '已保存到书库，原文件保持原样。';
+        _info('已保存到书库，原文件保持原样。');
         _syncControllers();
       });
       return true;
@@ -196,7 +210,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
     int? page,
     ValueChanged<EditorialChapter>? onEdited,
   }) async {
-    if (!session.canAnchorPages) return;
+    if (_chapterLocked) return;
     final name = TextEditingController(text: title ?? chapter?.title ?? '');
     final number = TextEditingController(text: chapter?.number ?? '');
     final location = TextEditingController(
@@ -210,72 +224,78 @@ class _EditorialDialogState extends State<EditorialDialog> {
           title: Text(chapter == null ? '添加章节' : '编辑章节'),
           content: SizedBox(
             width: 460,
-            child: SingleChildScrollView(
-              child: Form(
-                key: form,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextFormField(
-                      controller: name,
-                      autofocus: true,
-                      decoration: const InputDecoration(labelText: '章节标题'),
-                      maxLength: 256,
-                      validator: (value) =>
-                          value?.trim().isEmpty != false ? '请输入章节标题' : null,
+            child: Form(
+              key: form,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('输入章节标题，并指定它在漫画文件中的起始页。'),
+                  const SizedBox(height: 14),
+                  TextFormField(
+                    controller: name,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      labelText: '章节标题',
+                      hintText: '例如：第 1 话 起点',
                     ),
-                    TextFormField(
-                      controller: number,
-                      decoration: const InputDecoration(labelText: '编号（可留空）'),
-                      maxLength: 64,
+                    maxLength: 256,
+                    validator: (value) =>
+                        value?.trim().isEmpty != false ? '请输入章节标题' : null,
+                  ),
+                  TextFormField(
+                    controller: location,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: InputDecoration(
+                      labelText: '文件起始页（1–${session.document.pageCount}）',
+                      helperText: '文件中的第几张图，不是纸面印刷页码',
                     ),
-                    TextFormField(
-                      controller: location,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      decoration: InputDecoration(
-                        labelText: '文件起始页（1–${session.document.pageCount}）',
-                      ),
-                      validator: (value) {
-                        final n = int.tryParse(value ?? '');
-                        return n == null ||
-                                n < 1 ||
-                                n > session.document.pageCount
-                            ? '请输入有效文件页码'
-                            : null;
-                      },
+                    validator: (value) {
+                      final n = int.tryParse(value ?? '');
+                      return n == null ||
+                              n < 1 ||
+                              n > session.document.pageCount
+                          ? '请输入有效文件页码'
+                          : null;
+                    },
+                  ),
+                  const SizedBox(height: 14),
+                  TextFormField(
+                    controller: number,
+                    decoration: const InputDecoration(
+                      labelText: '编号（可留空）',
+                      helperText: '标题已有“第 1 话”时通常不需要另填编号',
                     ),
-                    DropdownButtonFormField<String>(
-                      isExpanded: true,
-                      initialValue: parent ?? '',
-                      decoration: const InputDecoration(labelText: '父章节'),
-                      items: [
-                        const DropdownMenuItem(
-                          value: '',
-                          child: Text('无（顶层章节）'),
-                        ),
-                        for (final item in session.history.current.chapters)
-                          if (item.id != chapter?.id)
-                            DropdownMenuItem(
-                              value: item.id,
-                              child: Text(
-                                item.displayTitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                    maxLength: 64,
+                  ),
+                  CNDropdownButtonFormField<String>(
+                    isExpanded: true,
+                    initialValue: parent ?? '',
+                    decoration: const InputDecoration(labelText: '父章节'),
+                    items: [
+                      const DropdownMenuItem(value: '', child: Text('无（顶层章节）')),
+                      for (final item in session.history.current.chapters)
+                        if (item.id != chapter?.id)
+                          DropdownMenuItem(
+                            value: item.id,
+                            child: Text(
+                              item.displayTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                      ],
-                      onChanged: (value) => parent = value == '' ? null : value,
+                          ),
+                    ],
+                    onChanged: (value) => parent = value == '' ? null : value,
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.only(top: 12),
+                    child: Text(
+                      '确定后加入本次草稿；返回主窗口保存到书库才会生效。',
+                      style: TextStyle(fontSize: 12),
                     ),
-                    const Padding(
-                      padding: EdgeInsets.only(top: 12),
-                      child: Text(
-                        '这里使用文件页序，不是纸面印刷页码。',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -293,7 +313,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
           ],
         ),
       );
-      if (result != true || !mounted) return;
+      if (result != true || !mounted || _chapterLocked) return;
       final index = int.parse(location.text) - 1;
       final anchor = session.document.pageAt(index);
       final edited = chapter == null
@@ -325,7 +345,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
           chapters[existing] = edited;
         }
         session.replaceChapters(chapters);
-        setState(() {});
+        setState(() => _info('章节已加入草稿，请核对起始页后保存到书库。'));
       }
     } catch (error) {
       _error(error);
@@ -337,6 +357,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
   }
 
   void _receiveCandidates(List<ChapterCandidate> candidates) {
+    if (!mounted) return;
     final existing = _candidates
         .map((c) => (c.chapter.title, c.chapter.pageId))
         .toSet();
@@ -350,11 +371,16 @@ class _EditorialDialogState extends State<EditorialDialog> {
         }
       }
       _tab = 0;
-      _message = candidates.isEmpty ? '没有找到明确的章节标题，可用识别文字手工创建。' : null;
+      if (candidates.isEmpty) {
+        _info('没有找到明确的章节标题，可用识别文字手工创建。');
+      } else {
+        _info('找到 ${candidates.length} 个候选，请先核对标题和文件起始页。');
+      }
     });
   }
 
   void _acceptCandidates() {
+    if (_chapterLocked) return;
     try {
       final chosen = _candidates
           .where((c) => _candidateSelected.contains(c.chapter.id))
@@ -367,172 +393,330 @@ class _EditorialDialogState extends State<EditorialDialog> {
           (c) => _candidateSelected.contains(c.chapter.id),
         );
         _candidateSelected.clear();
+        _info('已加入 ${chosen.length} 个审核后的章节，请保存到书库。');
       });
     } catch (error) {
       _error(error);
     }
   }
 
+  void _moveChapter(EditorialChapter chapter, int delta) {
+    if (_chapterLocked) return;
+    try {
+      final next = [...session.history.current.chapters];
+      final index = next.indexWhere((c) => c.id == chapter.id);
+      final target = index + delta;
+      if (index < 0 || target < 0 || target >= next.length) return;
+      next.removeAt(index);
+      next.insert(target, chapter);
+      setState(() => session.replaceChapters(next));
+    } catch (error) {
+      _error(error);
+    }
+  }
+
+  Future<void> _deleteChapters(Set<String> ids) async {
+    if (_chapterLocked || ids.isEmpty) return;
+    final before = session.history.current;
+    final yes = await _confirm(
+      '删除 ${ids.length} 个章节？',
+      '只从本次目录中移除，不删除漫画页面。保留的子章节会提升为顶层；保存前可以撤销。',
+    );
+    if (!yes || !mounted || _chapterLocked) return;
+    if (!identical(before, session.history.current)) {
+      _error('目录已在确认期间改变，请重新选择要删除的章节。');
+      return;
+    }
+    try {
+      session.replaceChapters([
+        for (final chapter in before.chapters)
+          if (!ids.contains(chapter.id))
+            ids.contains(chapter.parentId)
+                ? chapter.copyWith(clearParent: true)
+                : chapter,
+      ]);
+      setState(() {
+        _selected.removeAll(ids);
+        _info('章节已从草稿移除；漫画页面保持不变。');
+      });
+    } catch (error) {
+      _error(error);
+    }
+  }
+
+  Future<void> _useFileChapters() async {
+    if (_chapterLocked || !session.readable) return;
+    if (await _confirm('恢复文件目录？', '库内的章节修改将被替换为文件目录，保存前可以撤销。') &&
+        mounted &&
+        !_chapterLocked) {
+      setState(() {
+        session.useFileChapters();
+        _selected.clear();
+      });
+    }
+  }
+
+  void _openChapter(EditorialChapter chapter) {
+    if (_chapterLocked) return;
+    final page = resolveEditorialPage(chapter, session.document.documentPages);
+    if (page == null) {
+      _error('页面锚点失效，请重新指定起始页。');
+    } else {
+      unawaited(_close(pageIndex: page));
+    }
+  }
+
   Widget _chapterTab() {
     final chapters = session.history.current.chapters;
-    final locked = _busy || !session.canAnchorPages;
+    final locked = _chapterLocked;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.symmetric(vertical: 8),
           child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               FilledButton.icon(
+                key: const ValueKey('editorial-add-chapter'),
                 onPressed: locked ? null : () => _editChapter(),
-                icon: const Icon(Icons.add),
+                icon: const Icon(CupertinoIcons.plus, size: 16),
                 label: const Text('当前页建章节'),
               ),
-              TextButton(
+              TextButton.icon(
                 onPressed: locked
                     ? null
                     : () => _receiveCandidates(
                         filenameChapterCandidates(session.document),
                       ),
-                child: const Text('从文件名找候选'),
+                icon: const Icon(CupertinoIcons.doc_text_search, size: 16),
+                label: const Text('从文件名找候选'),
               ),
-              TextButton(
-                onPressed: locked || _selected.isEmpty
+              IconButton(
+                key: const ValueKey('editorial-select-chapters'),
+                tooltip: _selectingChapters ? '退出章节选择' : '选择章节',
+                style: CNCompactWindowToolbar.buttonStyle(context),
+                isSelected: _selectingChapters,
+                onPressed: locked || chapters.isEmpty
                     ? null
-                    : () {
-                        var i = 1;
-                        session.replaceChapters([
-                          for (final chapter in chapters)
-                            _selected.contains(chapter.id)
-                                ? chapter.copyWith(number: (i++).toString())
-                                : chapter,
-                        ]);
-                        setState(() {});
-                      },
-                child: const Text('为所选编号'),
+                    : () => setState(() {
+                        _selectingChapters = !_selectingChapters;
+                        _selected.clear();
+                      }),
+                icon: const Icon(CupertinoIcons.checkmark_circle, size: 18),
               ),
-              TextButton(
-                onPressed: locked || _selected.isEmpty
-                    ? null
-                    : () {
-                        // Deleting a parent explicitly promotes its retained children.
-                        session.replaceChapters([
-                          for (final chapter in chapters)
-                            if (!_selected.contains(chapter.id))
-                              _selected.contains(chapter.parentId)
-                                  ? chapter.copyWith(clearParent: true)
-                                  : chapter,
-                        ]);
-                        setState(() => _selected.clear());
-                      },
-                child: const Text('删除所选'),
-              ),
-              TextButton(
-                onPressed: locked
-                    ? null
-                    : () async {
-                        final yes = await _confirm(
-                          '恢复文件目录？',
-                          '库内的章节修改将被替换为文件目录，保存前可以撤销。',
-                        );
-                        if (yes && mounted) setState(session.useFileChapters);
-                      },
-                child: const Text('使用文件目录'),
+              CNPopupMenuButton<String>(
+                tooltip: '更多章节工具',
+                enabled: !locked,
+                style: CNCompactWindowToolbar.buttonStyle(context),
+                icon: const Icon(CupertinoIcons.ellipsis_circle, size: 18),
+                onSelected: (value) {
+                  if (value == 'file') unawaited(_useFileChapters());
+                  if (value == 'ocr') setState(() => _tab = 2);
+                },
+                itemBuilder: (_) => [
+                  const PopupMenuItem(value: 'ocr', child: Text('从页面识别目录…')),
+                  PopupMenuItem(
+                    value: 'file',
+                    enabled: session.readable,
+                    child: const Text('使用文件目录'),
+                  ),
+                ],
               ),
             ],
           ),
         ),
-        Expanded(
-          child: ListView(
-            children: [
-              if (!session.canAnchorPages)
-                const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Text('当前设备尚未验证页面映射，可继续编辑资料；请先打开或下载原文件，再修改章节与起始页。'),
+        if (_selectingChapters)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '已选 ${_selected.length} 项',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
-              if (_candidates.isNotEmpty)
-                Card(
-                  margin: const EdgeInsets.all(12),
+                TextButton(
+                  onPressed: locked
+                      ? null
+                      : () => setState(() {
+                          _selected.clear();
+                          _selected.addAll(chapters.map((c) => c.id));
+                        }),
+                  child: const Text('全选章节'),
+                ),
+                TextButton(
+                  onPressed: locked || _selected.isEmpty
+                      ? null
+                      : () => setState(() {
+                          var number = 1;
+                          session.replaceChapters([
+                            for (final chapter in chapters)
+                              _selected.contains(chapter.id)
+                                  ? chapter.copyWith(
+                                      number: (number++).toString(),
+                                    )
+                                  : chapter,
+                          ]);
+                        }),
+                  child: const Text('为所选编号'),
+                ),
+                TextButton(
+                  onPressed: locked || _selected.isEmpty
+                      ? null
+                      : () => _deleteChapters(Set.of(_selected)),
+                  style: TextButton.styleFrom(
+                    foregroundColor: Theme.of(context).colorScheme.error,
+                  ),
+                  child: const Text('删除所选'),
+                ),
+              ],
+            ),
+          ),
+        Expanded(
+          child: CustomScrollView(
+            key: const PageStorageKey('editorial-chapters'),
+            slivers: [
+              SliverToBoxAdapter(
+                child: EditorialGuide(
+                  key: const ValueKey('editorial-chapter-guide'),
+                  title: '设置章节起点，保存后用于阅读跳转',
+                  message:
+                      '点击标题或铅笔修改；书本按钮跳转。新增默认从第 ${widget.pageIndex + 1} 页开始，'
+                      '可以改成实际起始页。这里使用文件页序，不是印刷页码。',
+                  icon: CupertinoIcons.book,
+                ),
+              ),
+              if (!session.canAnchorPages)
+                const SliverToBoxAdapter(
+                  child: EditorialGuide(
+                    title: '暂时不能修改页面位置',
+                    message: '当前设备尚未验证页面映射，可继续编辑资料；请先打开或下载原文件，再修改章节与起始页。',
+                  ),
+                ),
+              if (_candidates.isNotEmpty) ...[
+                SliverToBoxAdapter(
                   child: Padding(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Text(
                           '待审核候选 · ${_candidates.length}',
-                          style: Theme.of(context).textTheme.titleMedium,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
-                        const Text('目录页中的印刷页码需要逐项核对；候选不会自动覆盖人工章节。'),
-                        for (final candidate in _candidates)
-                          CheckboxListTile(
-                            value: _candidateSelected.contains(
-                              candidate.chapter.id,
-                            ),
-                            onChanged: locked || !candidate.pageReviewed
-                                ? null
-                                : (value) => setState(() {
-                                    if (value == true) {
-                                      _candidateSelected.add(
-                                        candidate.chapter.id,
-                                      );
-                                    } else {
-                                      _candidateSelected.remove(
-                                        candidate.chapter.id,
-                                      );
-                                    }
-                                  }),
-                            title: Text(candidate.chapter.title),
-                            subtitle: Text(
-                              candidate.pageReviewed
-                                  ? '文件第 ${candidate.chapter.pageIndex + 1} 页 · ${candidate.chapter.source}'
-                                  : '印刷页 ${candidate.printedPage} · 起始页待核对',
-                            ),
-                            secondary: IconButton(
-                              tooltip: '核对标题与文件页',
-                              icon: const Icon(Icons.edit_outlined),
-                              onPressed: locked
-                                  ? null
-                                  : () => _editChapter(
-                                      chapter: candidate.chapter,
-                                      onEdited: (edited) {
-                                        final index = _candidates.indexOf(
-                                          candidate,
-                                        );
-                                        setState(() {
-                                          _candidates[index] = candidate
-                                              .reviewed(edited);
-                                          _candidateSelected.add(edited.id);
-                                        });
-                                      },
-                                    ),
-                            ),
-                          ),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: FilledButton(
-                            onPressed: locked || _candidateSelected.isEmpty
-                                ? null
-                                : _acceptCandidates,
-                            child: const Text('加入所选候选'),
-                          ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          '核对标题与文件起始页后再加入；候选不会自动覆盖人工章节。',
+                          style: TextStyle(fontSize: 12),
                         ),
                       ],
                     ),
                   ),
                 ),
-              if (chapters.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Center(child: Text('还没有章节。可以从当前页添加，或从文件名、OCR 生成候选。')),
+                SliverList.builder(
+                  itemCount: _candidates.length,
+                  itemBuilder: (context, index) {
+                    final candidate = _candidates[index];
+                    return CNCheckboxListTile(
+                      key: ValueKey('candidate-${candidate.chapter.id}'),
+                      dense: true,
+                      value: _candidateSelected.contains(candidate.chapter.id),
+                      onChanged: locked || !candidate.pageReviewed
+                          ? null
+                          : (value) => setState(() {
+                              if (value == true) {
+                                _candidateSelected.add(candidate.chapter.id);
+                              } else {
+                                _candidateSelected.remove(candidate.chapter.id);
+                              }
+                            }),
+                      title: Text(candidate.chapter.title),
+                      subtitle: Text(
+                        candidate.pageReviewed
+                            ? '文件第 ${candidate.chapter.pageIndex + 1} 页 · ${editorialChapterSourceLabel(candidate.chapter.source)}'
+                            : '印刷页 ${candidate.printedPage} · 起始页待核对',
+                      ),
+                      secondary: IconButton(
+                        tooltip: '核对标题与文件页',
+                        style: CNCompactWindowToolbar.buttonStyle(context),
+                        icon: const Icon(CupertinoIcons.pencil, size: 16),
+                        onPressed: locked
+                            ? null
+                            : () => _editChapter(
+                                chapter: candidate.chapter,
+                                onEdited: (edited) {
+                                  final current = _candidates.indexOf(
+                                    candidate,
+                                  );
+                                  if (current < 0) return;
+                                  setState(() {
+                                    _candidates[current] = candidate.reviewed(
+                                      edited,
+                                    );
+                                    _candidateSelected.add(edited.id);
+                                  });
+                                },
+                              ),
+                      ),
+                    );
+                  },
                 ),
-              for (final (index, chapter) in chapters.indexed)
-                ListTile(
-                  key: ValueKey(chapter.id),
-                  leading: Checkbox(
-                    value: _selected.contains(chapter.id),
-                    onChanged: locked
+                SliverToBoxAdapter(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: FilledButton(
+                        onPressed: locked || _candidateSelected.isEmpty
+                            ? null
+                            : _acceptCandidates,
+                        child: const Text('加入所选候选'),
+                      ),
+                    ),
+                  ),
+                ),
+                const SliverToBoxAdapter(child: Divider()),
+              ],
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 4, bottom: 8),
+                  child: Text(
+                    '本卷目录 · ${chapters.length} 个章节',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+              if (chapters.isEmpty)
+                const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(vertical: 24),
+                    child: Text(
+                      '还没有章节。先添加一个起始页，或从文件名、页面文字生成候选。',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+              SliverList.builder(
+                itemCount: chapters.length,
+                itemBuilder: (context, index) {
+                  final chapter = chapters[index];
+                  return EditorialChapterRow(
+                    key: ValueKey(chapter.id),
+                    chapter: chapter,
+                    selecting: _selectingChapters,
+                    selected: _selected.contains(chapter.id),
+                    onSelected: locked
                         ? null
                         : (value) => setState(() {
                             if (value == true) {
@@ -541,51 +725,23 @@ class _EditorialDialogState extends State<EditorialDialog> {
                               _selected.remove(chapter.id);
                             }
                           }),
-                  ),
-                  title: Text(
-                    (chapter.parentId == null ? '' : '↳ ') +
-                        chapter.displayTitle,
-                  ),
-                  subtitle: Text(
-                    '文件第 ${chapter.pageIndex + 1} 页 · ${chapter.source == 'manual' ? '手动' : chapter.source}',
-                  ),
-                  onTap: locked ? null : () => _editChapter(chapter: chapter),
-                  trailing: Wrap(
-                    spacing: 0,
-                    children: [
-                      if (index > 0)
-                        IconButton(
-                          tooltip: '向上移动',
-                          icon: const Icon(Icons.arrow_upward, size: 18),
-                          onPressed: locked
-                              ? null
-                              : () {
-                                  final next = [...chapters];
-                                  next.removeAt(index);
-                                  next.insert(index - 1, chapter);
-                                  setState(() => session.replaceChapters(next));
-                                },
-                        ),
-                      IconButton(
-                        tooltip: '跳到章节',
-                        icon: const Icon(Icons.open_in_new, size: 18),
-                        onPressed: locked
-                            ? null
-                            : () {
-                                final page = resolveEditorialPage(
-                                  chapter,
-                                  session.document.documentPages,
-                                );
-                                if (page == null) {
-                                  _error('页面锚点失效，请重新指定起始页。');
-                                } else {
-                                  unawaited(_close(pageIndex: page));
-                                }
-                              },
-                      ),
-                    ],
-                  ),
-                ),
+                    onEdit: locked
+                        ? null
+                        : () => _editChapter(chapter: chapter),
+                    onOpen: locked ? null : () => _openChapter(chapter),
+                    onMoveUp: locked || index == 0
+                        ? null
+                        : () => _moveChapter(chapter, -1),
+                    onMoveDown: locked || index == chapters.length - 1
+                        ? null
+                        : () => _moveChapter(chapter, 1),
+                    onDelete: locked
+                        ? null
+                        : () => _deleteChapters({chapter.id}),
+                  );
+                },
+              ),
+              const SliverToBoxAdapter(child: SizedBox(height: 12)),
             ],
           ),
         ),
@@ -620,15 +776,34 @@ class _EditorialDialogState extends State<EditorialDialog> {
     _invalid.remove(suggestion.field);
   }
 
+  void _fillMissing() {
+    if (_busy || !session.documentIsCurrent) return;
+    var count = 0;
+    try {
+      for (final suggestion in _suggestions) {
+        if (session.history.current.metadata.containsKey(suggestion.field) ||
+            (session.displayedFields[suggestion.field]?.trim().isNotEmpty ??
+                false)) {
+          continue;
+        }
+        _applySuggestion(suggestion);
+        count++;
+      }
+      setState(() => _info('已补入 $count 个空白字段，请核对后保存。'));
+    } catch (error) {
+      _error(error);
+    }
+  }
+
   Future<void> _onlineMetadata() async {
     if (_busy || !session.documentIsCurrent) return;
     final accepted = await _inputDialog<bool>(
-      (context) => OnlineMetadataReviewDialog(session: session),
+      (_) => OnlineMetadataReviewDialog(session: session),
     );
     if (accepted == true && mounted) {
       setState(() {
         _syncControllers();
-        _message = '已将在线候选加入整理草稿，请核对字段后保存到书库。';
+        _info('已将在线候选加入整理草稿，请核对字段后保存到书库。');
       });
     }
   }
@@ -642,7 +817,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
           _syncControllers();
           if (session.dirty) {
             _tab = 1;
-            _message = '外挂资料已载入草稿，请核对后保存到书库。';
+            _info('外挂资料已载入草稿，请核对后保存到书库。');
           }
         });
       }
@@ -652,34 +827,42 @@ class _EditorialDialogState extends State<EditorialDialog> {
   }
 
   Future<void> _sourceDifferences() async {
+    final suggestions = _suggestions;
     await showDialog<void>(
       context: context,
       builder: (context) => CNDialog(
         title: const Text('来源差异'),
+        scrollable: false,
         content: SizedBox(
           width: 620,
-          height: math.min(480, MediaQuery.sizeOf(context).height * .6),
+          height: 440,
           child: ListView(
             children: [
-              if (_suggestions.isEmpty)
-                const Text('当前没有已缓存的资料候选。可以先在系列资料中关联来源，再回到这里比较。'),
-              for (final suggestion in _suggestions)
+              if (suggestions.isEmpty)
+                const Text('当前没有已缓存的资料候选。可先在线匹配本卷，或在系列资料中关联来源。'),
+              for (final suggestion in suggestions)
                 ListTile(
                   title: Text(
                     '${suggestion.field.label} · ${suggestion.source}',
                   ),
                   subtitle: SelectableText(
-                    '当前：${session.displayedFields[suggestion.field] ?? '空'}\n候选：${suggestion.value}${suggestion.url == null ? '' : '\n来源：${suggestion.url!}'}',
+                    [
+                      '当前：${session.displayedFields[suggestion.field] ?? '空'}',
+                      '候选：${suggestion.value}',
+                      if (suggestion.url != null) '来源：${suggestion.url!}',
+                    ].join('\n'),
                   ),
                   trailing: TextButton(
-                    onPressed: () {
-                      try {
-                        setState(() => _applySuggestion(suggestion));
-                        Navigator.pop(context);
-                      } catch (error) {
-                        _error(error);
-                      }
-                    },
+                    onPressed: _busy || !session.documentIsCurrent
+                        ? null
+                        : () {
+                            try {
+                              setState(() => _applySuggestion(suggestion));
+                              Navigator.pop(context);
+                            } catch (error) {
+                              _error(error);
+                            }
+                          },
                     child: const Text('采用'),
                   ),
                 ),
@@ -696,112 +879,201 @@ class _EditorialDialogState extends State<EditorialDialog> {
     );
   }
 
-  Widget _metadataTab() => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Padding(
-        padding: const EdgeInsets.all(12),
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            TextButton.icon(
-              onPressed: _busy
-                  ? null
-                  : () {
-                      var count = 0;
-                      try {
-                        for (final suggestion in _suggestions) {
-                          if (session.history.current.metadata.containsKey(
-                                suggestion.field,
-                              ) ||
-                              (session.displayedFields[suggestion.field]
-                                      ?.trim()
-                                      .isNotEmpty ??
-                                  false)) {
-                            continue;
-                          }
-                          _applySuggestion(suggestion);
-                          count++;
-                        }
-                        setState(() => _message = '已补入 $count 个空白字段，请核对后保存。');
-                      } catch (error) {
-                        _error(error);
-                      }
-                    },
-              icon: const Icon(Icons.auto_fix_high),
-              label: const Text('补全缺失资料'),
-            ),
-            TextButton.icon(
-              onPressed: _busy || !session.documentIsCurrent
-                  ? null
-                  : _onlineMetadata,
-              icon: const Icon(Icons.travel_explore),
-              label: const Text('在线匹配单本资料'),
-            ),
-            TextButton(
-              onPressed: _busy ? null : _sourceDifferences,
-              child: const Text('查看来源差异'),
-            ),
-            const Text(
-              '系列字段与同系列共享；卷册名称与同卷各版本共享。',
-              style: TextStyle(fontSize: 12),
-            ),
-          ],
-        ),
-      ),
-      Expanded(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          children: [
-            const Padding(
-              padding: EdgeInsets.only(bottom: 12),
-              child: Text('日本单行本日期与当前版本日期分别记录。原文中的连载日期不会自动充当发行日期。'),
-            ),
-            for (final field in EditorialField.values)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 14),
-                child: TextField(
-                  controller: _controllers[field],
-                  enabled: !_busy,
-                  minLines: 1,
-                  maxLines:
-                      const {
-                        EditorialField.summary,
-                        EditorialField.seriesSummary,
-                        EditorialField.aliases,
-                        EditorialField.sourceLinks,
-                      }.contains(field)
-                      ? 5
-                      : 1,
-                  decoration: InputDecoration(
-                    labelText: field.label,
-                    errorText: _invalid[field],
-                    helperText: field == EditorialField.readingDirection
-                        ? 'rightToLeft / leftToRight'
-                        : const {
-                            EditorialField.releaseDate,
-                            EditorialField.japaneseReleaseDate,
-                          }.contains(field)
-                        ? 'YYYY-MM-DD'
-                        : null,
-                    border: const OutlineInputBorder(),
-                  ),
-                  onChanged: (value) {
-                    try {
-                      session.setField(field, value);
-                      setState(() => _invalid.remove(field));
-                    } catch (error) {
-                      setState(() => _invalid[field] = '$error');
-                    }
-                  },
+  Widget _metadataTab() {
+    final locked = _busy || !session.documentIsCurrent;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                FilledButton.icon(
+                  onPressed: locked ? null : _onlineMetadata,
+                  icon: const Icon(CupertinoIcons.doc_text_search, size: 17),
+                  label: const Text('在线匹配单本资料'),
                 ),
-              ),
-          ],
+                const SizedBox(width: 6),
+                TextButton.icon(
+                  onPressed: locked ? null : _fillMissing,
+                  icon: const Icon(CupertinoIcons.plus_circle, size: 16),
+                  label: const Text('补全缺失资料'),
+                ),
+                TextButton(
+                  onPressed: locked ? null : _sourceDifferences,
+                  child: const Text('查看来源差异'),
+                ),
+              ],
+            ),
+          ),
         ),
+        Expanded(
+          child: ListView(
+            key: const PageStorageKey('editorial-fields'),
+            padding: const EdgeInsets.only(bottom: 12),
+            children: [
+              const EditorialGuide(
+                title: '先匹配资料，再逐项核对',
+                message:
+                    '在线匹配会先给出候选，不会直接保存。“补全缺失资料”只用文件或缓存中的候选，'
+                    '不会覆盖已有值与明确清空的字段。',
+                icon: CupertinoIcons.doc_text_search,
+              ),
+              for (final group in editorialFieldGroups) ...[
+                Padding(
+                  padding: const EdgeInsets.only(top: 12, bottom: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        group.title,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        group.description,
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.4,
+                          color: CNPalette.of(context).textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                _metadataFields(group.fields, locked: locked),
+                const Divider(height: 16),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _metadataFields(List<EditorialField> fields, {required bool locked}) =>
+      LayoutBuilder(
+        builder: (context, constraints) {
+          const multiline = {
+            EditorialField.summary,
+            EditorialField.seriesSummary,
+            EditorialField.aliases,
+            EditorialField.sourceLinks,
+          };
+          final paired = constraints.maxWidth >= 620;
+          final columnWidth = paired
+              ? (constraints.maxWidth - 12) / 2
+              : constraints.maxWidth;
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 14,
+              children: [
+                for (final field in fields)
+                  SizedBox(
+                    width: multiline.contains(field)
+                        ? constraints.maxWidth
+                        : columnWidth,
+                    child: _metadataField(
+                      field,
+                      locked: locked,
+                      multiline: multiline.contains(field),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      );
+
+  Widget _metadataField(
+    EditorialField field, {
+    required bool locked,
+    required bool multiline,
+  }) {
+    void change(String value) {
+      try {
+        session.setField(field, value);
+        setState(() => _invalid.remove(field));
+      } catch (error) {
+        setState(() => _invalid[field] = '$error');
+      }
+    }
+
+    if (field == EditorialField.readingDirection) {
+      final current = _controllers[field]!.text;
+      return CNDropdownButtonFormField<String>(
+        key: const ValueKey('editorial-reading-direction'),
+        initialValue: current,
+        isExpanded: true,
+        decoration: InputDecoration(
+          labelText: field.label,
+          errorText: _invalid[field],
+          helperText: '留空不指定新的阅读方向',
+          border: const OutlineInputBorder(),
+          isDense: true,
+        ),
+        items: [
+          const DropdownMenuItem(value: '', child: Text('未指定')),
+          const DropdownMenuItem(
+            value: 'rightToLeft',
+            child: Text('从右向左（日漫常用）'),
+          ),
+          const DropdownMenuItem(value: 'leftToRight', child: Text('从左向右')),
+          if (!const {'', 'rightToLeft', 'leftToRight'}.contains(current))
+            DropdownMenuItem(
+              value: current,
+              enabled: false,
+              child: Text(
+                '未识别的原值：$current',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+        ],
+        onChanged: locked
+            ? null
+            : (value) {
+                if (value == null) return;
+                _controllers[field]!.text = value;
+                change(value);
+              },
+      );
+    }
+    return TextField(
+      key: ValueKey('editorial-field-${field.name}'),
+      controller: _controllers[field],
+      enabled: !locked,
+      minLines: 1,
+      maxLines: multiline ? 5 : 1,
+      decoration: InputDecoration(
+        labelText: field.label,
+        errorText: _invalid[field],
+        helperText:
+            const {
+              EditorialField.releaseDate,
+              EditorialField.japaneseReleaseDate,
+            }.contains(field)
+            ? 'YYYY-MM-DD；不要填连载开始日期'
+            : const {
+                EditorialField.language,
+                EditorialField.originalLanguage,
+              }.contains(field)
+            ? '例如 ja（日语）、zh-Hant（繁中）、zh-Hans（简中）'
+            : null,
+        helperMaxLines: 2,
+        border: const OutlineInputBorder(),
+        isDense: true,
       ),
-    ],
-  );
+      onChanged: change,
+    );
+  }
 
   Future<bool> _confirm(String title, String message) async =>
       await showDialog<bool>(
@@ -823,6 +1095,11 @@ class _EditorialDialogState extends State<EditorialDialog> {
       ) ==
       true;
 
+  String _summaryValue(String? value) {
+    final text = value ?? '（明确清空）';
+    return text.length > 800 ? '${text.substring(0, 800)}…' : text;
+  }
+
   Widget _contentSummary(EditorialContent content, String label) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
@@ -831,7 +1108,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
         Padding(
           padding: const EdgeInsets.only(top: 6),
           child: SelectableText(
-            '${field.key.label}：${(field.value ?? '（明确清空）').length > 800 ? '${(field.value ?? '').substring(0, 800)}…' : field.value ?? '（明确清空）'}',
+            '${field.key.label}：${_summaryValue(field.value)}',
           ),
         ),
       const SizedBox(height: 10),
@@ -860,9 +1137,10 @@ class _EditorialDialogState extends State<EditorialDialog> {
         context: context,
         builder: (context) => CNDialog(
           title: const Text('比较旧草稿与当前修订'),
+          scrollable: false,
           content: SizedBox(
             width: 640,
-            height: math.min(480, MediaQuery.sizeOf(context).height * .6),
+            height: 440,
             child: SingleChildScrollView(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -901,7 +1179,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
       session.restoreDraft(acceptStaleBase: stale);
       setState(() {
         _syncControllers();
-        _message = '已载入本机草稿，请核对后保存。';
+        _info('已载入本机草稿，请核对后保存。');
       });
     } catch (error) {
       _error(error);
@@ -923,9 +1201,10 @@ class _EditorialDialogState extends State<EditorialDialog> {
           context: context,
           builder: (context) => CNDialog(
             title: const Text('预览 CBZ 新副本'),
+            scrollable: false,
             content: SizedBox(
               width: 640,
-              height: math.min(480, MediaQuery.sizeOf(context).height * .6),
+              height: 440,
               child: ListView(
                 children: [
                   const Text('原件和书库关联保持原样。新副本保留原图字节、阅读顺序及未修改的资料。'),
@@ -990,9 +1269,10 @@ class _EditorialDialogState extends State<EditorialDialog> {
       context: context,
       builder: (context) => CNDialog(
         title: const Text('比较并发修订'),
+        scrollable: false,
         content: SizedBox(
           width: 620,
-          height: math.min(480, MediaQuery.sizeOf(context).height * .6),
+          height: 440,
           child: ListView(
             children: [
               const Text('先选择一个版本作为编辑起点。正式保存时才将本次结果设为确认版本。可先导出 JSON 保留全部冲突内容。'),
@@ -1040,9 +1320,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
 
   Future<void> _export(String format) async {
     if (_busy || _invalid.isNotEmpty) return;
-    if (format == 'copy' && !await _previewCopy()) {
-      return;
-    }
+    if (format == 'copy' && !await _previewCopy()) return;
     if (!mounted) return;
     setState(() {
       _busy = true;
@@ -1077,7 +1355,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
         );
       }
       if (mounted) {
-        setState(() => _message = output == null ? '已取消导出。' : '已导出：$output');
+        setState(() => _info(output == null ? '已取消导出。' : '已导出：$output'));
       }
     } catch (error) {
       _error(error);
@@ -1134,9 +1412,10 @@ class _EditorialDialogState extends State<EditorialDialog> {
           context: context,
           builder: (context) => CNDialog(
             title: const Text('比较旧提案与当前修订'),
+            scrollable: false,
             content: SizedBox(
               width: 640,
-              height: math.min(480, MediaQuery.sizeOf(context).height * .6),
+              height: 440,
               child: SingleChildScrollView(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1173,116 +1452,178 @@ class _EditorialDialogState extends State<EditorialDialog> {
     }
   }
 
+  Widget _tabs() {
+    final palette = CNPalette.of(context);
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: palette.surfaceElevated,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: palette.separator),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(3),
+            child: Wrap(
+              spacing: 2,
+              runSpacing: 2,
+              children: [
+                for (final item in const [
+                  (0, CupertinoIcons.book, '章节'),
+                  (1, CupertinoIcons.doc_text, '资料'),
+                  (2, CupertinoIcons.viewfinder, '文字识别'),
+                ])
+                  ChoiceChip(
+                    key: ValueKey('editorial-tab-${item.$1}'),
+                    label: Text(item.$3),
+                    avatar: Icon(item.$2, size: 16),
+                    showCheckmark: false,
+                    selected: _tab == item.$1,
+                    backgroundColor: Colors.transparent,
+                    selectedColor: palette.selected,
+                    side: BorderSide.none,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    labelStyle: TextStyle(
+                      fontSize: 13,
+                      color: _tab == item.$1
+                          ? palette.accent
+                          : palette.textSecondary,
+                      fontWeight: _tab == item.$1
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                    ),
+                    onSelected: _busy
+                        ? null
+                        : (_) => setState(() => _tab = item.$1),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        IconButton(
+          tooltip: '撤销',
+          style: CNCompactWindowToolbar.buttonStyle(context),
+          icon: const Icon(CupertinoIcons.arrow_uturn_left, size: 17),
+          onPressed: _busy || !session.history.canUndo
+              ? null
+              : () => setState(() {
+                  session.history.undo();
+                  _syncControllers();
+                  _message = null;
+                }),
+        ),
+        IconButton(
+          tooltip: '重做',
+          style: CNCompactWindowToolbar.buttonStyle(context),
+          icon: const Icon(CupertinoIcons.arrow_uturn_right, size: 17),
+          onPressed: _busy || !session.history.canRedo
+              ? null
+              : () => setState(() {
+                  session.history.redo();
+                  _syncControllers();
+                  _message = null;
+                }),
+        ),
+        TextButton.icon(
+          key: const ValueKey('editorial-help'),
+          onPressed: _busy
+              ? null
+              : () => showEditorialHelp(context, section: _tab),
+          icon: const Icon(CupertinoIcons.question_circle, size: 16),
+          label: const Text('使用说明'),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final documentIsCurrent = session.documentIsCurrent;
-    final draft = documentIsCurrent
-        ? session.catalog.editorialDraft(session.id)
-        : null;
+    final current = session.documentIsCurrent;
+    final draft = current ? session.catalog.editorialDraft(session.id) : null;
+    final palette = CNPalette.of(context);
     return PopScope(
       canPop: _allowPop,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_close());
       },
       child: CNDialog(
-        title: Text('整理章节与资料 · ${session.initialEntry.publication.title}'),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '整理章节与资料 · ${session.initialEntry.publication.title}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '${session.dirty || _invalid.isNotEmpty
+                  ? '有未保存修改'
+                  : _saved
+                  ? '已保存到书库'
+                  : '尚无未保存修改'} · '
+              '保存到书库，不覆盖漫画原件',
+              key: const ValueKey('editorial-save-status'),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w400,
+                color: palette.textSecondary,
+              ),
+            ),
+          ],
+        ),
         maxWidth: 1040,
+        scrollable: false,
         content: SizedBox(
-          width: math.min(980, MediaQuery.sizeOf(context).width - 48),
-          height: math.min(690, MediaQuery.sizeOf(context).height * .72),
+          width: 980,
+          height: 620,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  for (final item in const [
-                    (0, Icons.format_list_bulleted, '章节'),
-                    (1, Icons.edit_note, '资料'),
-                    (2, Icons.document_scanner_outlined, '文字识别'),
-                  ])
-                    ChoiceChip(
-                      avatar: Icon(item.$2, size: 18),
-                      label: Text(item.$3),
-                      selected: _tab == item.$1,
-                      onSelected: _busy
-                          ? null
-                          : (_) => setState(() => _tab = item.$1),
-                    ),
-                  IconButton(
-                    tooltip: '撤销',
-                    icon: const Icon(Icons.undo),
-                    onPressed: _busy || !session.history.canUndo
-                        ? null
-                        : () => setState(() {
-                            session.history.undo();
-                            _syncControllers();
-                          }),
+              _tabs(),
+              if (draft != null)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: _busy ? null : _restoreDraft,
+                    child: const Text('恢复草稿'),
                   ),
-                  IconButton(
-                    tooltip: '重做',
-                    icon: const Icon(Icons.redo),
-                    onPressed: _busy || !session.history.canRedo
-                        ? null
-                        : () => setState(() {
-                            session.history.redo();
-                            _syncControllers();
-                          }),
-                  ),
-                  if (draft != null)
-                    TextButton(
-                      onPressed: _busy ? null : _restoreDraft,
-                      child: const Text('恢复草稿'),
-                    ),
-                ],
-              ),
-              if (!documentIsCurrent)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Text('书库记录已移除或文件版本已变化，请关闭后重新打开；当前内容不会写入其他版本。'),
                 ),
+              if (!current)
+                _notice('书库记录已移除或文件版本已变化，请关闭后重新打开；当前内容不会写入其他版本。', error: true),
               if (session.state.hasConflicts)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Wrap(
-                    spacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        _resolveConflicts
-                            ? '已选择修订起点，请核对后保存。'
-                            : '存在并发修订，原始内容均已保留。',
-                      ),
-                      TextButton(
-                        onPressed: _busy ? null : _reviewConflicts,
-                        child: const Text('比较与确认'),
-                      ),
-                    ],
-                  ),
+                Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      _resolveConflicts
+                          ? '已选择修订起点，请核对后保存。'
+                          : '存在并发修订，原始内容均已保留。',
+                    ),
+                    TextButton(
+                      onPressed: _busy ? null : _reviewConflicts,
+                      child: const Text('比较与确认'),
+                    ),
+                  ],
                 ),
-              if (_message != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: SelectableText(
-                    _message!,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
+              if (_message != null) _notice(_message!, error: _messageIsError),
               if (!const {
                 'cbz',
                 'epub',
               }.contains(session.initialEntry.document.format.name))
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Text(
-                    '此格式的扩展资料与人工目录目前仅保存在本机，可导出完整 JSON。系列、卷名和版本沿用原有组织同步。',
-                    style: TextStyle(fontSize: 12),
-                  ),
+                _notice(
+                  '此格式的扩展资料与人工目录目前仅保存在本机，可导出完整 JSON。系列、卷名和版本沿用原有组织同步。',
+                  error: false,
                 ),
               if (_busy) const LinearProgressIndicator(),
-              const Divider(),
+              const Divider(height: 12),
               Expanded(
                 child: switch (_tab) {
                   0 => _chapterTab(),
@@ -1297,7 +1638,15 @@ class _EditorialDialogState extends State<EditorialDialog> {
                             onUseText: (text, page) =>
                                 _editChapter(title: text, page: page),
                           )
-                        : const Center(child: Text('请先连接来源并打开原文件，再识别页面文字。')),
+                        : const Center(
+                            child: Padding(
+                              padding: EdgeInsets.all(16),
+                              child: Text(
+                                '请先连接来源并打开原文件，再识别页面文字。\n目前仍可在“章节”和“资料”中手动整理。',
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          ),
                 },
               ),
             ],
@@ -1318,14 +1667,13 @@ class _EditorialDialogState extends State<EditorialDialog> {
             ),
           CNPopupMenuButton<String>(
             tooltip: '导入与导出',
-            enabled: !_busy && _invalid.isEmpty && documentIsCurrent,
-            icon: const Icon(Icons.ios_share),
+            enabled: !_busy && _invalid.isEmpty && current,
             onSelected: (value) => switch (value) {
               'import' => _importProposal(),
               'companions' => _companions(),
               _ => _export(value),
             },
-            itemBuilder: (context) => [
+            itemBuilder: (_) => [
               const PopupMenuItem(
                 value: 'companions',
                 child: Text('外挂资料与文件位置…'),
@@ -1344,12 +1692,29 @@ class _EditorialDialogState extends State<EditorialDialog> {
               const PopupMenuDivider(),
               const PopupMenuItem(value: 'import', child: Text('导入整理提案…')),
             ],
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    CupertinoIcons.square_arrow_up,
+                    size: 16,
+                    color: palette.textSecondary,
+                  ),
+                  const SizedBox(width: 6),
+                  const Text('导入与导出'),
+                  const SizedBox(width: 4),
+                  const Icon(CupertinoIcons.chevron_down, size: 10),
+                ],
+              ),
+            ),
           ),
           TextButton(onPressed: _busy ? null : _close, child: const Text('关闭')),
           FilledButton(
             onPressed:
                 _busy ||
-                    !documentIsCurrent ||
+                    !current ||
                     _invalid.isNotEmpty ||
                     session.state.hasConflicts && !_resolveConflicts
                 ? null
@@ -1360,4 +1725,26 @@ class _EditorialDialogState extends State<EditorialDialog> {
       ),
     );
   }
+
+  Widget _notice(String text, {required bool error}) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 6),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 64),
+      child: SingleChildScrollView(
+        child: Semantics(
+          liveRegion: true,
+          child: Text(
+            text,
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.4,
+              color: error
+                  ? Theme.of(context).colorScheme.error
+                  : CNPalette.of(context).textSecondary,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }

@@ -2,25 +2,36 @@ import 'package:flutter/material.dart';
 
 import '../settings/app_preferences.dart';
 
-/// Arrangement diagrams instead of unrelated generic toolbar symbols.
-/// The same glyph is used for the active view and each menu option.
-class NoteLayoutGlyph extends StatelessWidget {
-  const NoteLayoutGlyph({super.key, required this.layout, this.size = 18});
+String noteLayoutDescription(NoteGalleryLayout layout) => switch (layout) {
+  NoteGalleryLayout.grid => '网格：等宽缩略图整齐排列',
+  NoteGalleryLayout.masonry => '瀑布流：保留不同图片的纵横比例',
+  NoteGalleryLayout.list => '列表：缩略图旁显示笔记文字',
+  NoteGalleryLayout.series => '按系列：同一作品的笔记归为一组',
+};
 
+/// Thumbnail, waterfall, image-and-text row and grouped books: each glyph
+/// depicts the actual view rather than reusing ambiguous grid/list symbols.
+class NoteLayoutGlyph extends StatelessWidget {
+  const NoteLayoutGlyph({super.key, required this.layout, this.size = 20});
   final NoteGalleryLayout layout;
   final double size;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    label: '${layout.label}排列',
-    image: true,
-    child: SizedBox.square(
-      dimension: size,
-      child: CustomPaint(
-        painter: _LayoutPainter(
-          layout,
-          IconTheme.of(context).color ??
-              Theme.of(context).colorScheme.onSurface,
+  Widget build(BuildContext context) => Tooltip(
+    message: noteLayoutDescription(layout),
+    excludeFromSemantics: true,
+    child: Semantics(
+      label: noteLayoutDescription(layout),
+      image: true,
+      child: SizedBox.square(
+        dimension: size,
+        child: CustomPaint(
+          painter: _LayoutPainter(
+            layout,
+            IconTheme.of(context).color ??
+                Theme.of(context).colorScheme.onSurface,
+            highContrast: MediaQuery.highContrastOf(context),
+          ),
         ),
       ),
     ),
@@ -28,60 +39,91 @@ class NoteLayoutGlyph extends StatelessWidget {
 }
 
 class _LayoutPainter extends CustomPainter {
-  const _LayoutPainter(this.layout, this.color);
+  const _LayoutPainter(this.layout, this.color, {required this.highContrast});
   final NoteGalleryLayout layout;
   final Color color;
+  final bool highContrast;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
-    canvas.scale(size.width / 20, size.height / 20);
+    canvas.scale(size.width / 24, size.height / 24);
     final stroke = Paint()
       ..color = color
-      ..strokeWidth = 1.35
+      ..strokeWidth = (highContrast ? 1.8 : 1.45)
       ..style = PaintingStyle.stroke
       ..strokeJoin = StrokeJoin.round
       ..strokeCap = StrokeCap.round;
-    void box(double x, double y, double w, double h) => canvas.drawRRect(
+    final fill = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+    void frame(double x, double y, double w, double h) => canvas.drawRRect(
       RRect.fromRectAndRadius(
         Rect.fromLTWH(x, y, w, h),
-        const Radius.circular(1.1),
+        const Radius.circular(1.3),
       ),
       stroke,
     );
     void line(double x, double y, double right) =>
         canvas.drawLine(Offset(x, y), Offset(right, y), stroke);
+    void photo(double x, double y, double w, double h) {
+      frame(x, y, w, h);
+      // A single mountain contour remains legible at 16–24 logical pixels.
+      if (h >= 7) {
+        canvas.drawPath(
+          Path()
+            ..moveTo(x + 1.5, y + h - 2)
+            ..lineTo(x + w * .43, y + h * .55)
+            ..lineTo(x + w - 1.5, y + h - 2),
+          stroke,
+        );
+      }
+    }
+
     switch (layout) {
       case NoteGalleryLayout.grid:
-        for (final x in [2.0, 11.0]) {
-          for (final y in [2.0, 11.0]) {
-            box(x, y, 7, 7);
+        for (final x in [2.0, 14.0]) {
+          for (final y in [2.0, 14.0]) {
+            photo(x, y, 8, 8);
           }
         }
       case NoteGalleryLayout.masonry:
-        box(2, 2, 7, 10);
-        box(2, 15, 7, 3);
-        box(11, 2, 7, 5);
-        box(11, 10, 7, 8);
+        photo(2, 2, 8, 12);
+        frame(2, 17, 8, 5);
+        frame(14, 2, 8, 5);
+        photo(14, 10, 8, 12);
       case NoteGalleryLayout.list:
-        for (final y in [3.0, 9.0, 15.0]) {
-          box(2, y, 3, 3);
-          line(8, y + 1.5, 18);
+        for (final y in [3.0, 14.0]) {
+          photo(2, y, 8, 7);
+          line(13, y + 1.5, 22);
+          line(13, y + 5.5, 19);
         }
       case NoteGalleryLayout.series:
-        line(2, 2, 11);
-        box(2, 5, 6, 4);
-        box(11, 5, 7, 4);
-        line(2, 12, 11);
-        box(2, 15, 6, 3);
-        box(11, 15, 7, 3);
+        // A shared book spine with two visible covers identifies grouping by
+        // works, unlike the row bars used for sorting or a flat text list.
+        canvas.drawPath(
+          Path()
+            ..moveTo(7, 4)
+            ..lineTo(7, 2)
+            ..lineTo(22, 2)
+            ..lineTo(22, 19)
+            ..lineTo(19, 19),
+          stroke,
+        );
+        frame(2, 6, 15, 16);
+        canvas.drawLine(const Offset(6, 7.5), const Offset(6, 20.5), stroke);
+        line(9, 11, 14);
+        line(9, 15, 13);
+        canvas.drawCircle(const Offset(11.5, 18.5), .75, fill);
     }
     canvas.restore();
   }
 
   @override
   bool shouldRepaint(_LayoutPainter old) =>
-      old.layout != layout || old.color != color;
+      old.layout != layout ||
+      old.color != color ||
+      old.highContrast != highContrast;
 }
 
 /// A preset slider commits once on release, never on every pointer movement.

@@ -89,12 +89,10 @@ Future<ReaderVolumeSelection?> showReaderVolumePicker(
                     CNCheckedMenuItem(
                       value: filter,
                       checked: filter == selected,
-                      child: Flexible(
-                        child: Text(
-                          _editionLabel(filter),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                      child: Text(
+                        _editionLabel(filter),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                 ],

@@ -16,28 +16,19 @@ import 'package:image/image.dart' as img;
 
 void main() {
   testWidgets(
-    'native menus and effect sheets pause reading without a route',
+    'menu and native effect form pause reading until dismissed',
     (tester) async {
       CNNativeGlass.available = false;
-      const menuChannel = MethodChannel('comicnotes/context-menu');
       const formsChannel = MethodChannel('comicnotes/forms');
       final messenger = tester.binding.defaultBinaryMessenger;
-      final menu = Completer<int?>();
       final form = Completer<Map<String, dynamic>?>();
-      Map? menuArguments;
       Map? formArguments;
-      messenger.setMockMethodCallHandler(menuChannel, (call) {
-        expect(call.method, 'show');
-        menuArguments = call.arguments as Map;
-        return menu.future;
-      });
       messenger.setMockMethodCallHandler(formsChannel, (call) {
         expect(call.method, 'show');
         formArguments = call.arguments as Map;
         return form.future;
       });
       addTearDown(() {
-        messenger.setMockMethodCallHandler(menuChannel, null);
         messenger.setMockMethodCallHandler(formsChannel, null);
       });
       final paused = <bool>[];
@@ -54,7 +45,7 @@ void main() {
       expect(paused.last, isFalse);
       await tester.tap(find.byTooltip('阅读布局'));
       await tester.pump();
-      expect(menuArguments, isNotNull);
+      expect(find.text('翻页动画…'), findsOneWidget);
       expect(find.byType(Dialog), findsNothing);
       expect(CNModalActivity.active.value, isTrue);
       expect(paused.last, isTrue);
@@ -62,11 +53,7 @@ void main() {
       await tester.pump();
       expect(pages, isEmpty);
 
-      final options = menuArguments!['items'] as List;
-      final effect = options.cast<Map>().singleWhere(
-        (item) => item['label'] == '翻页动画…',
-      );
-      menu.complete(effect['id'] as int);
+      await tester.tap(find.text('翻页动画…'));
       await tester.pumpAndSettle();
       expect(formArguments!['title'], '翻页动画');
       final field = (formArguments!['fields'] as List).single as Map;

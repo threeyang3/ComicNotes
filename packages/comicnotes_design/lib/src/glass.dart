@@ -1,11 +1,11 @@
 import 'native_glass.dart';
 import 'tokens.dart';
-import 'dart:ui';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// A restrained glass-like control surface, not Apple's native Liquid Glass.
+/// A restrained control surface. Native-only groups can use AppKit; mixed
+/// groups use a stable tinted surface rather than another live backdrop blur.
 class CNGlass extends StatelessWidget {
   const CNGlass({
     super.key,
@@ -28,50 +28,33 @@ class CNGlass extends StatelessWidget {
         : null;
     if (native != null) return native;
     if (!background) return child;
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final opaque = MediaQuery.maybeOf(context)?.highContrast ?? false;
+    final palette = CNPalette.of(context);
+    final highContrast = MediaQuery.maybeOf(context)?.highContrast ?? false;
     return DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(radius),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? .18 : .07),
-            blurRadius: 18,
-            offset: const Offset(0, 5),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(
-            sigmaX: opaque ? 0 : 18,
-            sigmaY: opaque ? 0 : 18,
-          ),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(radius),
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: dark
-                    ? [
-                        Color(opaque ? 0xff393a3e : 0xe6393a3e),
-                        Color(opaque ? 0xff27282c : 0xdb27282c),
-                      ]
-                    : [
-                        Color(opaque ? 0xffffffff : 0xf5ffffff),
-                        Color(opaque ? 0xfff0f1f5 : 0xd9f0f1f5),
-                      ],
-              ),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: dark ? .14 : .75),
-                width: .7,
-              ),
-            ),
-            child: Padding(padding: padding, child: child),
-          ),
+        color: palette.surfaceElevated.withValues(
+          alpha: highContrast ? 1 : .96,
         ),
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(
+          color: palette.separator,
+          width: highContrast ? 1 : .7,
+        ),
+        boxShadow: highContrast
+            ? const []
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(
+                    alpha: palette.dark ? .14 : .06,
+                  ),
+                  blurRadius: 12,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 42),
+        child: Padding(padding: padding, child: child),
       ),
     );
   }
@@ -107,7 +90,6 @@ class CNGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
         height: 40,
         child: DecoratedBox(
           decoration: BoxDecoration(
-            // A tint shows content moving beneath the bar without backdrop blur.
             color: palette.surfaceElevated.withValues(
               alpha: MediaQuery.highContrastOf(context) ? 1 : .94,
             ),
@@ -177,7 +159,6 @@ class CNGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
   }
 }
 
-/// Toolbar for the main macOS window with content behind its title bar.
 class CNCompactWindowToolbar extends StatelessWidget
     implements PreferredSizeWidget {
   const CNCompactWindowToolbar({
@@ -226,7 +207,6 @@ class CNCompactWindowToolbar extends StatelessWidget
 
   @override
   Widget build(BuildContext context) => Padding(
-    // The row center is 26 pt from the top, aligned with the native buttons.
     padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
     child: AppBar(
       primary: false,
@@ -251,30 +231,43 @@ class CNCompactWindowToolbar extends StatelessWidget
   );
 }
 
-/// Desktop menu row; Material's CheckedPopupMenuItem embeds a mobile ListTile.
+/// Shared desktop menu row. Height is a minimum, so large text can grow rather
+/// than clip. Long labels receive a finite width and preserve checked semantics.
 class CNCheckedMenuItem<T> extends PopupMenuItem<T> {
   CNCheckedMenuItem({
     super.key,
     required super.value,
     required bool checked,
     required Widget child,
+    super.enabled,
+    super.onTap,
+    super.mouseCursor,
+    super.textStyle,
+    super.labelTextStyle,
   }) : super(
-         height: 30,
-         padding: const EdgeInsets.symmetric(horizontal: 12),
+         height: 32,
+         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
          child: Semantics(
            checked: checked,
            child: Row(
+             mainAxisSize: MainAxisSize.min,
              children: [
                SizedBox(
                  width: 22,
-                 child: checked ? const Icon(Icons.check, size: 15) : null,
+                 child: checked
+                     ? const Icon(CupertinoIcons.checkmark, size: 14)
+                     : null,
                ),
-               DefaultTextStyle.merge(
-                 style: const TextStyle(
-                   fontSize: 13,
-                   fontWeight: FontWeight.w400,
+               Flexible(
+                 child: DefaultTextStyle.merge(
+                   style: const TextStyle(
+                     fontSize: 13,
+                     fontWeight: FontWeight.w400,
+                   ),
+                   maxLines: 2,
+                   overflow: TextOverflow.ellipsis,
+                   child: child,
                  ),
-                 child: child,
                ),
              ],
            ),

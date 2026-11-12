@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -5,12 +6,9 @@ import 'dart:typed_data';
 import 'cancellation.dart';
 import 'random_access_data_source.dart';
 
-/// Bounded block cache for random-access sources.
-///
-/// Blocks are evicted in least-recently-used order. Concurrent requests for the
-/// same missing block share one upstream operation. Caller cancellation does
-/// not cancel a shared in-flight block load; each caller still observes its
-/// cancellation before and after awaiting the shared operation.
+/// Bounded LRU block cache with shared loads and contiguous-miss coalescing.
+/// Only blocks intersecting the requested range are loaded. Batches remain at
+/// most four blocks and within cache capacity; cancellation is caller-local.
 final class CachedRandomAccessDataSource
     implements
         CancellableRandomAccessDataSource,
@@ -37,27 +35,44 @@ final class CachedRandomAccessDataSource
   final Map<int, Future<Uint8List>> _inFlight = {};
   int _cachedBytes = 0;
   int? _length;
+  Future<int>? _lengthInFlight;
+  Future<void>? _closeFuture;
   bool _closed = false;
 
   @override
   Future<String?> contentRevision() async {
     _ensureOpen();
     final input = _upstream;
-    return input is VersionedRandomAccessDataSource
-        ? input.contentRevision()
+    final revision = input is VersionedRandomAccessDataSource
+        ? await input.contentRevision()
         : null;
+    _ensureOpen();
+    return revision;
   }
 
   @override
   String get identifier => 'cache:${_upstream.identifier}';
-
   @override
   bool get supportsRandomAccess => true;
 
   @override
   Future<int> length() async {
     _ensureOpen();
-    return _length ??= await _upstream.length();
+    final cached = _length;
+    if (cached != null) return cached;
+    final pending = _lengthInFlight;
+    if (pending != null) return pending;
+    final task = Future<int>.sync(_upstream.length).then((value) {
+      _ensureOpen();
+      if (value < 0) throw StateError('Source returned a negative length');
+      return _length = value;
+    });
+    _lengthInFlight = task;
+    try {
+      return await task;
+    } finally {
+      if (identical(_lengthInFlight, task)) _lengthInFlight = null;
+    }
   }
 
   @override
@@ -76,6 +91,8 @@ final class CachedRandomAccessDataSource
       throw RangeError('Negative read range: offset=$offset length=$maxLength');
     }
     final sourceLength = await length();
+    _ensureOpen();
+    cancellation?.throwIfCancelled();
     if (offset > sourceLength) {
       throw RangeError(
         'Read offset $offset exceeds source length $sourceLength',
@@ -91,11 +108,10 @@ final class CachedRandomAccessDataSource
       _ensureOpen();
       cancellation?.throwIfCancelled();
       final firstBlock = (offset + written) ~/ blockSize;
-      // At most 1 MiB with the default block size; do not expand beyond the
-      // requested blocks or the configured cache capacity.
       final count = math.min(4, maxCachedBytes ~/ blockSize);
       final endBlock = math.min(lastBlock, firstBlock + count - 1);
       final blocks = await _batch(firstBlock, endBlock, sourceLength);
+      _ensureOpen();
       cancellation?.throwIfCancelled();
       for (var i = 0; i < blocks.length; i++) {
         final inside = offset + written - (firstBlock + i) * blockSize;
@@ -111,69 +127,75 @@ final class CachedRandomAccessDataSource
   }
 
   Future<List<Uint8List>> _batch(int first, int last, int sourceLength) {
-    final indices = [for (var i = first; i <= last; i++) i];
-    if (indices.length == 1 ||
-        indices.any(
-          (i) => _blocks.containsKey(i) || _inFlight.containsKey(i),
-        )) {
-      return Future.wait(indices.map(_block));
-    }
-    final start = first * blockSize;
-    final length = math.min((last + 1) * blockSize, sourceLength) - start;
-    final range = _upstream.readExact(start, length);
     final pending = <Future<Uint8List>>[];
-    for (final index in indices) {
-      final future = range
-          .then((bytes) {
-            final begin = (index - first) * blockSize;
-            // Copy so eviction can release individual blocks of the combined read.
-            final block = bytes.sublist(
-              begin,
-              math.min(begin + blockSize, bytes.length),
-            );
-            _insert(index, block);
-            return block;
-          })
-          .whenComplete(() {
-            _inFlight.remove(index);
-          });
-      _inFlight[index] = future;
-      pending.add(future);
+    var index = first;
+    while (index <= last) {
+      final cached = _blocks.remove(index);
+      if (cached != null) {
+        _blocks[index] = cached;
+        pending.add(Future.value(cached));
+        index++;
+        continue;
+      }
+      final existing = _inFlight[index];
+      if (existing != null) {
+        pending.add(existing);
+        index++;
+        continue;
+      }
+      final begin = index;
+      while (index <= last &&
+          !_blocks.containsKey(index) &&
+          !_inFlight.containsKey(index)) {
+        index++;
+      }
+      final loads = <int, Completer<Uint8List>>{
+        for (var block = begin; block < index; block++)
+          block: Completer<Uint8List>(),
+      };
+      // Register the entire range before any upstream operation can complete.
+      for (final entry in loads.entries) {
+        _inFlight[entry.key] = entry.value.future;
+        pending.add(entry.value.future);
+      }
+      unawaited(_loadRange(loads, sourceLength));
     }
     return Future.wait(pending);
   }
 
-  Future<Uint8List> _block(int index) async {
-    final cached = _blocks.remove(index);
-    if (cached != null) {
-      _blocks[index] = cached;
-      return cached;
-    }
-
-    final existing = _inFlight[index];
-    if (existing != null) return existing;
-
-    final future = _loadBlock(index);
-    _inFlight[index] = future;
+  Future<void> _loadRange(
+    Map<int, Completer<Uint8List>> loads,
+    int sourceLength,
+  ) async {
+    final first = loads.keys.first;
+    final start = first * blockSize;
+    final count =
+        math.min((loads.keys.last + 1) * blockSize, sourceLength) - start;
     try {
-      final bytes = await future;
-      _insert(index, bytes);
-      return bytes;
+      final bytes = await _upstream.readExact(start, count);
+      for (final entry in loads.entries) {
+        final begin = (entry.key - first) * blockSize;
+        final block = bytes.sublist(
+          begin,
+          math.min(begin + blockSize, bytes.length),
+        );
+        _insert(entry.key, block);
+        entry.value.complete(block);
+      }
+    } catch (error, stack) {
+      for (final completion in loads.values) {
+        if (!completion.isCompleted) completion.completeError(error, stack);
+      }
     } finally {
-      _inFlight.remove(index);
+      for (final entry in loads.entries) {
+        if (identical(_inFlight[entry.key], entry.value.future))
+          _inFlight.remove(entry.key);
+      }
     }
-  }
-
-  Future<Uint8List> _loadBlock(int index) async {
-    final sourceLength = await length();
-    final start = index * blockSize;
-    if (start >= sourceLength) return Uint8List(0);
-    final target = math.min(blockSize, sourceLength - start);
-    return _upstream.readExact(start, target);
   }
 
   void _insert(int index, Uint8List bytes) {
-    if (bytes.isEmpty) return;
+    if (_closed || bytes.isEmpty) return;
     final previous = _blocks.remove(index);
     if (previous != null) _cachedBytes -= previous.length;
     _blocks[index] = bytes;
@@ -186,22 +208,32 @@ final class CachedRandomAccessDataSource
   }
 
   @override
-  Future<void> close() async {
-    if (_closed) return;
+  Future<void> close() {
+    final pending = _closeFuture;
+    if (pending != null) return pending;
+    final completion = Completer<void>();
+    _closeFuture = completion.future;
     _closed = true;
-    final pending = _inFlight.values.toList(growable: false);
-    if (pending.isNotEmpty) {
-      await Future.wait(
-        pending.map((future) async {
-          try {
-            await future;
-          } catch (_) {}
-        }),
-      );
+    unawaited(_finishClose(completion));
+    return completion.future;
+  }
+
+  Future<void> _finishClose(Completer<void> completion) async {
+    try {
+      final length = _lengthInFlight;
+      await Future.wait([
+        if (length != null)
+          length.then<void>((_) {}, onError: (Object _, StackTrace __) {}),
+        for (final read in _inFlight.values.toList(growable: false))
+          read.then<void>((_) {}, onError: (Object _, StackTrace __) {}),
+      ]);
+      _blocks.clear();
+      _cachedBytes = 0;
+      await _upstream.close();
+      completion.complete();
+    } catch (error, stack) {
+      completion.completeError(error, stack);
     }
-    _blocks.clear();
-    _cachedBytes = 0;
-    await _upstream.close();
   }
 
   void _ensureOpen() {

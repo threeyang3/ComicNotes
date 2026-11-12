@@ -26,30 +26,21 @@ void main() {
     'macOS saves a filter through the native name form',
     (tester) async {
       CNNativeGlass.available = false;
-      const menuChannel = MethodChannel('comicnotes/context-menu');
       const formChannel = MethodChannel('comicnotes/forms');
       final messenger = tester.binding.defaultBinaryMessenger;
       Map? form;
-      messenger.setMockMethodCallHandler(menuChannel, (call) async {
-        final options = (call.arguments as Map)['items'] as List;
-        return options.cast<Map>().singleWhere(
-          (item) => item['label'] == '保存当前筛选…',
-        )['id'];
-      });
       messenger.setMockMethodCallHandler(formChannel, (call) async {
         expect(call.method, 'show');
         form = call.arguments as Map;
         return {'name': 'Mac 筛选'};
       });
       addTearDown(() {
-        messenger.setMockMethodCallHandler(menuChannel, null);
         messenger.setMockMethodCallHandler(formChannel, null);
       });
       final notes = MemoryAnnotationStore();
       final saved = SavedNoteViews(file: viewsFile);
       await _mount(tester, notes, [], saved);
-      await tester.tap(find.byTooltip('已保存视图'));
-      await tester.pumpAndSettle();
+      await _choose(tester, '已保存视图', '保存当前筛选…');
       expect(form!['title'], '保存当前筛选');
       final field = (form!['fields'] as List).single as Map;
       expect(field['required'], isTrue);
