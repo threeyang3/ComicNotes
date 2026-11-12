@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -1329,18 +1330,19 @@ class _EditorialDialogState extends State<EditorialDialog> {
       _exportCancelled = false;
       _message = null;
     });
-    StagedComicCopy? staged;
     try {
       String? output;
       if (format == 'copy') {
-        staged = await session.stageCopy(
-          isCurrent: () => mounted && !_exportCancelled,
+        final directory = await getDirectoryPath(
+          confirmButtonText: '导出 CBZ 与侧车',
         );
         if (!mounted || _exportCancelled) return;
-        output = await session.native.publishCBZ(
-          staged,
-          name: session.suggestedFileName,
-        );
+        if (directory != null) {
+          output = await session.publishCopyPair(
+            directory,
+            isCurrent: () => mounted && !_exportCancelled,
+          );
+        }
       } else {
         final text = format == 'mangatag'
             ? await session.mangaTagJSON(
@@ -1356,18 +1358,19 @@ class _EditorialDialogState extends State<EditorialDialog> {
         );
       }
       if (mounted) {
-        setState(() => _info(output == null ? '已取消导出。' : '已导出：$output'));
+        setState(
+          () => _info(
+            output == null
+                ? '已取消导出。'
+                : format == 'copy'
+                ? '已导出 CBZ 和侧车：$output'
+                : '已导出：$output',
+          ),
+        );
       }
     } catch (error) {
       _error(error);
     } finally {
-      if (staged != null) {
-        try {
-          await session.native.discard(staged);
-        } catch (error) {
-          _error(error);
-        }
-      }
       if (mounted) {
         setState(() {
           _busy = false;

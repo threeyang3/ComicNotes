@@ -145,6 +145,32 @@ class NativeEditorial {
     return value as String?;
   }
 
+  Future<String> publishCBZPair(
+    StagedComicCopy copy, {
+    required String directory,
+    required String name,
+    required String sidecar,
+  }) async {
+    _path(directory);
+    if (name.isEmpty ||
+        name.contains('/') ||
+        !name.toLowerCase().endsWith('.cbz') ||
+        utf8.encode(name).length > 235 ||
+        utf8.encode(sidecar).length > 1024 * 1024) {
+      throw const FormatException('副本文件名或侧车大小无效。');
+    }
+    final value = await _task('publishCBZPair', {
+      'token': copy.token,
+      'directory': directory,
+      'name': name,
+      'sidecar': sidecar,
+    });
+    if (value is! String || value.isEmpty) {
+      throw const FormatException('未能确认 CBZ 和侧车已写入。');
+    }
+    return value;
+  }
+
   Future<String?> exportJSON(String text, {required String name}) async {
     if (utf8.encode(text).length > 8 * 1024 * 1024) {
       throw const FormatException('JSON 超过 8 MiB，请减少单次导出范围。');
@@ -175,7 +201,8 @@ class NativeEditorial {
         ...args,
         'requestId': id,
       });
-      if (_cancelledRequestId == id) {
+      if (_cancelledRequestId == id &&
+          !(method == 'publishCBZPair' && value is String)) {
         if (method == 'stageCBZ' && value is Map && value['token'] is String) {
           await _channel.invokeMethod<void>('discard', {
             'token': value['token'],

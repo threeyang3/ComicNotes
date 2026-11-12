@@ -129,13 +129,7 @@ public final class ComicNotesEditorialPlugin: NSObject, FlutterPlugin {
         case "fileDigest":
             guard let path = args["path"] as? String else { result(FlutterMethodNotImplemented); return }
             run(args, result: result) { _, cancellation in
-                let file = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
-                defer { try? file.close() }
-                var hash = SHA256()
-                while let chunk = try file.read(upToCount: 512 * 1024), !chunk.isEmpty {
-                    try cancellation.check(); hash.update(data: chunk)
-                }
-                return hash.finalize().map { String(format: "%02x", $0) }.joined()
+                try Self.digest(URL(fileURLWithPath: path), cancellation: cancellation)
             }
         case "discard":
             if let token = args["token"] as? String, staged[token] != nil {
@@ -160,6 +154,37 @@ public final class ComicNotesEditorialPlugin: NSObject, FlutterPlugin {
                 try CBZCopyWriter.publish(source: source, destination: destination,
                     cancelled: { cancellation.isCancelled })
                 return ["publishedPath": destination.path]
+            }
+            #else
+            result(FlutterMethodNotImplemented)
+            #endif
+        case "publishCBZPair":
+            #if os(macOS)
+            guard let token = args["token"] as? String, let source = staged[token],
+                  let folder = args["directory"] as? String, folder.hasPrefix("/"), !folder.contains("\0"),
+                  let name = args["name"] as? String,
+                  Self.safeName(name, fallback: "") == name,
+                  name.lowercased().hasSuffix(".cbz"), name.utf8.count <= 235,
+                  let text = args["sidecar"] as? String, text.utf8.count <= 1024 * 1024 else {
+                result(Self.failure(EditorialFileError.rejected("导出副本、文件名或侧车无效。"))); return
+            }
+            let directory = URL(fileURLWithPath: folder, isDirectory: true)
+            let destination = directory.appendingPathComponent(name)
+            run(args, result: { value in
+                if let map = value as? [String: Any], let path = map["publishedPair"] as? String {
+                    result(path)
+                } else { result(value) }
+            }) { _, cancellation in
+                let data = Data(text.utf8)
+                guard let sidecar = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      sidecar["version"] as? Int == 1, sidecar["format"] as? String == "cbz",
+                      let hash = sidecar["sha256"] as? String,
+                      hash == (try Self.digest(source, cancellation: cancellation)) else {
+                    throw EditorialFileError.rejected("侧车与新 CBZ 的摘要不一致，未导出。")
+                }
+                try CBZCopyWriter.publishPair(source: source, destination: destination,
+                    sidecar: data, cancelled: { cancellation.isCancelled })
+                return ["publishedPair": destination.path]
             }
             #else
             result(FlutterMethodNotImplemented)
@@ -243,7 +268,7 @@ public final class ComicNotesEditorialPlugin: NSObject, FlutterPlugin {
                 self.active = nil
                 // If a CBZ completed between cancellation and delivery, remove it
                 // here; no caller can adopt a cancelled, untracked temporary file.
-                if cancellation.isCancelled {
+                if cancellation.isCancelled, (outcome as? [String: Any])?["publishedPair"] == nil {
                     if let map = outcome as? [String: Any], let path = map["path"] as? String {
                         try? FileManager.default.removeItem(at: URL(fileURLWithPath: path).deletingLastPathComponent())
                     }
@@ -259,6 +284,15 @@ public final class ComicNotesEditorialPlugin: NSObject, FlutterPlugin {
         let code: String
         switch error { case EditorialFileError.cancelled: code = "cancelled"; default: code = "editorial" }
         return FlutterError(code: code, message: error.localizedDescription, details: nil)
+    }
+    private static func digest(_ source: URL, cancellation: EditorialCancellation) throws -> String {
+        let file = try FileHandle(forReadingFrom: source)
+        defer { try? file.close() }
+        var hash = SHA256()
+        while let chunk = try file.read(upToCount: 512 * 1024), !chunk.isEmpty {
+            try cancellation.check(); hash.update(data: chunk)
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
     private func flushDiscards() {
         let files = pendingDiscards.compactMap { staged.removeValue(forKey: $0) }

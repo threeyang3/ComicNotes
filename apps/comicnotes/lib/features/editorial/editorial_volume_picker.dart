@@ -8,7 +8,11 @@ import 'package:flutter/material.dart';
 import '../library/volume_display_name.dart';
 import 'editorial_volume_pager.dart';
 
-typedef EditorialVolumeChoice = ({DocumentId id, bool online});
+typedef EditorialVolumeChoice = ({
+  DocumentId? id,
+  bool online,
+  List<DocumentId> batch,
+});
 
 /// A bounded summary picker: neither rebuilding nor selecting a row reads the
 /// whole library, page maps, image data or remote file information.
@@ -29,6 +33,8 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
   final _search = TextEditingController();
   late final EditorialVolumePager _pager;
   StreamSubscription<void>? _changes;
+  final _batchIds = <DocumentId>{};
+  bool _batch = false;
 
   @override
   void initState() {
@@ -64,8 +70,25 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
   void _choose(bool online) {
     final entry = _pager.selected;
     if (entry == null) return;
-    Navigator.pop(context, (id: entry.document.id, online: online));
+    Navigator.pop(context, (
+      id: entry.document.id,
+      online: online,
+      batch: const <DocumentId>[],
+    ));
   }
+
+  void _toggleBatch() => setState(() {
+    _batch = !_batch;
+    if (!_batch) _batchIds.clear();
+  });
+
+  void _selectBatch(DocumentId id) => setState(() {
+    if (_batchIds.contains(id)) {
+      _batchIds.remove(id);
+    } else {
+      _batchIds.add(id);
+    }
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -77,7 +100,7 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
         selected.document.pageCount > 0;
     final small = Theme.of(context).textTheme.bodySmall;
     return CNDialog(
-      title: const Text('卷册资料'),
+      title: Text(_batch ? '选择要审核的 CBZ 卷册' : '卷册资料'),
       maxWidth: 720,
       scrollable: false,
       content: SizedBox(
@@ -149,6 +172,33 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
                         itemCount: _pager.items.length,
                         itemBuilder: (context, index) {
                           final entry = _pager.items[index];
+                          final id = entry.document.id;
+                          final batchAllowed =
+                              entry.document.format == DocumentFormat.cbz;
+                          if (_batch) {
+                            return CheckboxListTile(
+                              key: ValueKey('batch-volume-${id.value}'),
+                              dense: true,
+                              controlAffinity: ListTileControlAffinity.leading,
+                              value: _batchIds.contains(id),
+                              onChanged: batchAllowed && !_pager.pending
+                                  ? (_) => _selectBatch(id)
+                                  : null,
+                              title: Text(
+                                volumeDisplayName(
+                                  entry,
+                                  includeVolumeTitle: true,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              subtitle: Text(
+                                batchAllowed
+                                    ? entry.edition ?? 'CBZ'
+                                    : '批量目录目前仅支持 CBZ',
+                              ),
+                            );
+                          }
                           final active = _pager.selectedId == entry.document.id;
                           return ListTile(
                             key: ValueKey(
@@ -214,7 +264,7 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
                 ),
               ],
             ),
-            if (selected != null && !canMatch)
+            if (!_batch && selected != null && !canMatch)
               Text(
                 '此卷还没有稳定页面记录，请先正常打开一次。',
                 maxLines: 2,
@@ -230,14 +280,31 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
           child: const Text('取消'),
         ),
         TextButton(
-          onPressed: selected == null ? null : () => _choose(false),
-          child: const Text('编辑目录与资料'),
+          onPressed: _toggleBatch,
+          child: Text(_batch ? '返回单卷' : '批量审核目录'),
         ),
-        FilledButton.icon(
-          onPressed: canMatch ? () => _choose(true) : null,
-          icon: const Icon(CupertinoIcons.search, size: 16),
-          label: const Text('在线匹配本卷'),
-        ),
+        if (_batch)
+          FilledButton(
+            onPressed: _batchIds.isEmpty
+                ? null
+                : () => Navigator.pop(context, (
+                    id: null as DocumentId?,
+                    online: false,
+                    batch: _batchIds.toList(),
+                  )),
+            child: Text('审核所选 ${_batchIds.length} 卷'),
+          )
+        else ...[
+          TextButton(
+            onPressed: selected == null ? null : () => _choose(false),
+            child: const Text('编辑目录与资料'),
+          ),
+          FilledButton.icon(
+            onPressed: canMatch ? () => _choose(true) : null,
+            icon: const Icon(CupertinoIcons.search, size: 16),
+            label: const Text('在线匹配本卷'),
+          ),
+        ],
       ],
     );
   }

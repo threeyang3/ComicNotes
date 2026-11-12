@@ -276,6 +276,10 @@ class EditorialSession {
     }
     _checkExportSnapshot(snapshot);
     _ensureExportActive(isCurrent);
+    return _encodeMangaTag(snapshot.content, digest);
+  }
+
+  String _encodeMangaTag(EditorialContent content, String digest) {
     final metadata = displayedFields;
     final fields = <String, Object?>{};
     const mapping = {
@@ -310,7 +314,7 @@ class EditorialSession {
       'sha256': digest,
       'fields': fields,
       'chapters': [
-        for (final chapter in _resolvedChapters(snapshot.content))
+        for (final chapter in _resolvedChapters(content))
           {
             'title': chapter.displayTitle,
             'start': {
@@ -327,6 +331,29 @@ class EditorialSession {
       throw const FormatException('兼容侧车超过 1 MiB，请使用完整章节 JSON。');
     }
     return text;
+  }
+
+  /// The companion describes the exported bytes, not the original ZIP.
+  Future<String> publishCopyPair(
+    String directory, {
+    String? name,
+    bool Function()? isCurrent,
+  }) async {
+    final snapshot = _exportSnapshot();
+    final staged = await stageCopy(isCurrent: isCurrent);
+    try {
+      final digest = await native.fileDigest(staged.path);
+      _checkExportSnapshot(snapshot);
+      _ensureExportActive(isCurrent);
+      return await native.publishCBZPair(
+        staged,
+        directory: directory,
+        name: name ?? suggestedFileName,
+        sidecar: _encodeMangaTag(snapshot.content, digest),
+      );
+    } finally {
+      await native.discard(staged);
+    }
   }
 
   Future<StagedComicCopy> stageCopy({bool Function()? isCurrent}) async {
@@ -482,8 +509,19 @@ class EditorialSession {
   }
 
   String get suggestedFileName {
-    final name = p.basename(localPath ?? '${entry.publication.title}.cbz');
-    return '${p.basenameWithoutExtension(name)}-edited.cbz';
+    final origin = entry.originLocations
+        .where((location) => p.extension(location).toLowerCase() == '.cbz')
+        .firstOrNull;
+    final stem =
+        (origin == null
+                ? entry.document.title ??
+                      '${entry.series.title} ${entry.publication.title}'
+                : p.basenameWithoutExtension(origin))
+            .replaceAll(RegExp(r'[/\\\x00-\x1f]'), '_')
+            .trim();
+    // Leave space for the .mangatag.json extension on the companion.
+    final clipped = String.fromCharCodes(stem.runes.take(54));
+    return '${clipped.isEmpty ? 'comic' : clipped}-edited.cbz';
   }
 }
 

@@ -38,6 +38,8 @@ enum CBZWriterMain {
             let cancelAfter = raw["cancelAfter"] as? Int
             let touchAtCheck = raw["touchAtCheck"] as? Int
             let source = URL(fileURLWithPath: CommandLine.arguments[1])
+            let destination = URL(fileURLWithPath: CommandLine.arguments[2])
+            let competeAtCheck = raw["competeAtCheck"] as? Int
             let originalDate = try FileManager.default.attributesOfItem(atPath: source.path)[.modificationDate] as? Date
             var checks = 0
             let cancelled = {
@@ -46,7 +48,16 @@ enum CBZWriterMain {
                     try? FileManager.default.setAttributes([.modificationDate: originalDate.addingTimeInterval(0.0001)],
                         ofItemAtPath: source.path)
                 }
+                if competeAtCheck == checks {
+                    try? Data("competing file".utf8).write(to: destination, options: .withoutOverwriting)
+                }
                 return cancelAfter.map { checks >= $0 } ?? false
+            }
+            if let sidecar = raw["sidecar"] as? String {
+                try CBZCopyWriter.publishPair(source: source, destination: destination,
+                    sidecar: Data(sidecar.utf8), cancelled: cancelled)
+                FileHandle.standardOutput.write(Data("{\"published\":true}\n".utf8))
+                return
             }
             if raw["publish"] as? Bool == true {
                 try CBZCopyWriter.publish(source: source,

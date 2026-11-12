@@ -7,6 +7,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
 import '../library/volume_display_name.dart';
+import 'batch_chapter_review.dart';
 import 'editorial_catalog_document.dart';
 import 'editorial_dialog.dart';
 import 'editorial_entry.dart';
@@ -172,10 +173,24 @@ class _SeriesEditorialButtonState extends State<SeriesEditorialButton> {
             EditorialVolumePicker(catalog: catalog, seriesId: widget.seriesId),
       );
       if (!mounted || choice == null) return;
-      if (choice.online) {
-        await access.match(context, choice.id);
-      } else {
-        await access.edit(context, choice.id);
+      if (choice.batch.isNotEmpty) {
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => BatchChapterReviewDialog(
+            catalog: catalog,
+            ids: choice.batch,
+            openDocument: access.openDocument,
+            native: access.native ?? NativeEditorial(),
+            onSaved: access._notifySaved,
+          ),
+        );
+      } else if (choice.id case final id?) {
+        if (choice.online) {
+          await access.match(context, id);
+        } else {
+          await access.edit(context, id);
+        }
       }
     } finally {
       if (mounted) setState(() => _busy = false);

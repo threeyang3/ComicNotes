@@ -217,6 +217,44 @@ final class CBZCopyWriter {
         try fm.linkItem(at: temporary, to: destination)
     }
 
+    /// Prepare both outputs privately on the target filesystem. The sidecar
+    /// becomes visible first so a newly visible CBZ already has its companion.
+    static func publishPair(source: URL, destination: URL, sidecar: Data,
+                            cancelled: () -> Bool = { false }) throws {
+        let fm = FileManager.default
+        let companion = URL(fileURLWithPath: destination.path + ".mangatag.json")
+        guard !fm.fileExists(atPath: destination.path), !fm.fileExists(atPath: companion.path) else {
+            throw EditorialFileError.rejected("目标已有 CBZ 或侧车，请选择其他文件夹。")
+        }
+        let work = destination.deletingLastPathComponent()
+            .appendingPathComponent(".manjian-pair-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: work, withIntermediateDirectories: false,
+                               attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: work) }
+        let comic = work.appendingPathComponent("book.cbz")
+        let json = work.appendingPathComponent("companion.json")
+        try publish(source: source, destination: comic, cancelled: cancelled)
+        try sidecar.write(to: json, options: [.withoutOverwriting])
+        let handle = try FileHandle(forWritingTo: json)
+        defer { try? handle.close() }
+        try handle.synchronize()
+        guard try Data(contentsOf: json) == sidecar else {
+            throw EditorialFileError.rejected("侧车回读校验失败。")
+        }
+        if cancelled() { throw EditorialFileError.cancelled }
+        try fm.linkItem(at: json, to: companion)
+        do {
+            try fm.linkItem(at: comic, to: destination)
+        } catch {
+            // Remove only the companion published by this attempt.
+            if let a = try? stamp(json), let b = try? stamp(companion),
+               a.device == b.device, a.inode == b.inode {
+                try fm.removeItem(at: companion)
+            }
+            throw error
+        }
+    }
+
     private struct FileStamp: Equatable {
         let device: UInt64, inode: UInt64
         let size: Int64, modifiedSeconds: Int64, modifiedNanos: Int64

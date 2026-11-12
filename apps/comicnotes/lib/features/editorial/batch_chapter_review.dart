@@ -1,0 +1,762 @@
+import 'dart:typed_data';
+
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/material.dart';
+
+import '../library/volume_display_name.dart';
+import 'chapter_alignment.dart';
+import 'editorial_entry.dart';
+import 'editorial_session.dart';
+
+class BatchChapterReviewDialog extends StatefulWidget {
+  const BatchChapterReviewDialog({
+    super.key,
+    required this.catalog,
+    required this.ids,
+    required this.openDocument,
+    required this.native,
+    required this.onSaved,
+    this.chooseExportDirectory,
+  });
+
+  final SqliteLibraryCatalog catalog;
+  final List<DocumentId> ids;
+  final Future<ComicDocument> Function(DocumentId) openDocument;
+  final NativeEditorial native;
+  final VoidCallback onSaved;
+  final Future<String?> Function()? chooseExportDirectory;
+
+  @override
+  State<BatchChapterReviewDialog> createState() => _BatchChapterReviewState();
+}
+
+class _ReviewRow {
+  _ReviewRow(this.title, {this.printed, this.suggested, this.evidence});
+
+  String title;
+  final int? printed, suggested;
+  final String? evidence;
+  int? approved;
+  bool ignored = false;
+}
+
+typedef _ReviewBase = ({String fingerprint, String revision});
+
+class _ReviewVolume {
+  _ReviewVolume(this.entry);
+  final LibraryEntry entry;
+  DocumentId get id => entry.document.id;
+  String get label => [
+    volumeDisplayName(entry, includeVolumeTitle: true),
+    ?entry.edition,
+  ].join(' · ');
+  _ReviewBase? base;
+  int? toc;
+  final rows = <_ReviewRow>[];
+  String? error, output;
+  bool saved = false;
+  int get approved =>
+      rows.where((r) => r.approved != null && !r.ignored).length;
+  int get pending => rows.where((r) => r.approved == null && !r.ignored).length;
+  bool get ready => approved > 0 && pending == 0;
+  String get status => output != null
+      ? '已导出'
+      : saved
+      ? '已保存'
+      : pending > 0
+      ? '$pending 项待核对'
+      : ready
+      ? '$approved 项已核对'
+      : base == null
+      ? '未扫描'
+      : '无已核对章节';
+}
+
+class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
+  late final List<_ReviewVolume> _volumes;
+  List<String> _languages = const [];
+  String? _language, _operation, _message;
+  bool _copy = false;
+  int _current = 0;
+  bool get _busy => _operation != null;
+  _ReviewVolume get _volume => _volumes[_current];
+
+  @override
+  void initState() {
+    super.initState();
+    _volumes =
+        [
+          for (final id in widget.ids.toSet())
+            if (widget.catalog.summaryForDocument(id) case final entry?)
+              _ReviewVolume(entry),
+        ]..sort(
+          (a, b) => (a.entry.publication.number ?? 0).compareTo(
+            b.entry.publication.number ?? 0,
+          ),
+        );
+    _loadCapabilities();
+  }
+
+  Future<void> _loadCapabilities() async {
+    try {
+      final caps = await widget.native.capabilities();
+      if (!mounted) return;
+      setState(() {
+        _copy = caps.cbzCopy;
+        _languages = caps.languages;
+        final edition = _volumes.firstOrNull?.entry.edition ?? '';
+        final preferred = edition.contains('日版')
+            ? 'ja'
+            : edition.contains('台版') || edition.contains('港版')
+            ? 'zh-Hant'
+            : 'zh-Hans';
+        _language = _languages.contains(preferred)
+            ? preferred
+            : _languages.contains('zh-Hant')
+            ? 'zh-Hant'
+            : _languages.firstOrNull;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _message = '暂时无法读取文字识别能力：$error');
+    }
+  }
+
+  Future<T> _withSession<T>(
+    _ReviewVolume volume,
+    Future<T> Function(EditorialSession session) operation,
+  ) async {
+    final entry = widget.catalog.browseDocument(volume.id);
+    if (entry == null) throw StateError('该卷已从书库移除。');
+    final path = await editorialLocalPath(entry);
+    if (path == null) throw StateError('请先下载这一卷到本机。');
+    final document = await widget.openDocument(volume.id);
+    try {
+      final session = EditorialSession(
+        catalog: widget.catalog,
+        document: document,
+        native: widget.native,
+        localPath: path,
+      );
+      if (!session.canAnchorPages) throw StateError('缺少可核对的实际文件页。');
+      return await operation(session);
+    } finally {
+      await document.close();
+    }
+  }
+
+  _ReviewBase _baseOf(EditorialSession session) => (
+    fingerprint: session.document.fingerprint,
+    revision: session.state.revision,
+  );
+
+  void _checkBase(_ReviewVolume volume, EditorialSession session) {
+    if (volume.base != _baseOf(session)) {
+      throw StateError('这一卷的文件或目录已改变，请重新扫描后核对。');
+    }
+  }
+
+  Future<void> _run(
+    String label,
+    List<_ReviewVolume> volumes,
+    Future<void> Function(_ReviewVolume volume) run,
+  ) async {
+    if (_busy || volumes.isEmpty) return;
+    var done = 0;
+    var failed = 0;
+    setState(() => _message = null);
+    try {
+      for (final (index, volume) in volumes.indexed) {
+        if (!mounted) break;
+        setState(() {
+          _operation =
+              '$label ${index + 1}/${volumes.length} · ${volume.label}';
+          volume.error = null;
+        });
+        try {
+          await run(volume);
+          done++;
+        } catch (error) {
+          volume.error = error is StateError
+              ? error.message.toString()
+              : '$error';
+          failed++;
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _operation = null;
+          _message =
+              '$label：完成 $done 卷${failed == 0 ? '' : '，失败 $failed 卷（详情见各卷）'}';
+        });
+      }
+    }
+  }
+
+  Future<void> _scan(_ReviewVolume volume, {int? toc}) async {
+    final language = _language;
+    if (language == null) return;
+    await _withSession(volume, (session) async {
+      final result = await scanChapterToc(
+        document: session.document,
+        native: widget.native,
+        language: language,
+        tocIndex: toc,
+      );
+      volume.base = _baseOf(session);
+      volume.toc = result.pageIndex ?? toc;
+      volume.rows
+        ..clear()
+        ..addAll([
+          for (final row in result.chapters)
+            _ReviewRow(
+              row.toc.title,
+              printed: row.toc.printedPage,
+              suggested: row.pageIndex,
+              evidence: row.evidence,
+            ),
+        ]);
+      volume.saved = false;
+      volume.output = null;
+      if (volume.rows.isEmpty) {
+        volume.error = toc == null
+            ? '前六页未找到可用目录。可选其他目录页，或手动添加。'
+            : '这页未识别到带印刷页码的章节。可手动添加。';
+      }
+    });
+  }
+
+  Future<void> _scanUnreviewed() => _run(
+    '识别目录',
+    _volumes.where((v) => v.base == null && v.rows.isEmpty).toList(),
+    _scan,
+  );
+
+  Future<void> _chooseToc(_ReviewVolume volume) async {
+    if (volume.rows.isNotEmpty && !await _confirmRescan()) return;
+    if (!mounted) return;
+    await _openPicker(volume, toc: true);
+  }
+
+  Future<bool> _confirmRescan() => cnConfirm(
+    context,
+    title: '重新识别这一卷？',
+    message: '本轮候选和页码确认会重新生成，已保存到书库或已导出的成品不会改变。',
+    confirm: '继续',
+  );
+
+  Future<void> _rescan(_ReviewVolume volume) async {
+    if (volume.rows.isNotEmpty && !await _confirmRescan()) return;
+    if (mounted) await _run('重新识别目录', [volume], _scan);
+  }
+
+  Future<void> _openPicker(
+    _ReviewVolume volume, {
+    _ReviewRow? row,
+    bool toc = false,
+  }) async {
+    if (_busy || (toc && _language == null)) return;
+    setState(() => _operation = '打开 ${volume.label}');
+    ({int index, String title})? choice;
+    try {
+      await _withSession(volume, (session) async {
+        if (!toc && volume.base != null) _checkBase(volume, session);
+        if (!mounted) return;
+        final document = session.document;
+        final index = toc
+            ? volume.toc ?? 1
+            : row?.approved ??
+                  row?.suggested ??
+                  (row?.printed == null
+                      ? (volume.toc ?? 0) + 1
+                      : row!.printed! - 1);
+        choice = await showDialog<({int index, String title})>(
+          context: context,
+          builder: (_) => _ChapterPagePicker(
+            document: document,
+            initialPage: index.clamp(0, document.pageCount - 1),
+            title: row?.title,
+            printed: row?.printed,
+            toc: toc,
+          ),
+        );
+        if (choice == null || toc) return;
+        volume.base ??= _baseOf(session);
+        final target = row ?? _ReviewRow(choice!.title);
+        target
+          ..title = choice!.title
+          ..approved = choice!.index
+          ..ignored = false;
+        if (row == null) volume.rows.add(target);
+        volume.saved = false;
+        volume.output = null;
+        volume.error = null;
+      });
+    } catch (error) {
+      volume.error = error is StateError ? error.message.toString() : '$error';
+    } finally {
+      if (mounted) setState(() => _operation = null);
+    }
+    if (mounted && toc && choice != null) {
+      await _run('识别所选目录页', [volume], (v) => _scan(v, toc: choice!.index));
+    }
+  }
+
+  void _stage(_ReviewVolume volume, EditorialSession session) {
+    _checkBase(volume, session);
+    final approved = [
+      for (final row in volume.rows)
+        if (!row.ignored && row.approved != null)
+          anchoredBatchChapter(
+            session.document,
+            row.title,
+            row.approved!,
+            printedPage: row.printed,
+            evidence: row.approved == row.suggested ? row.evidence : null,
+          ),
+    ];
+    if (approved.map((row) => row.pageIndex).toSet().length !=
+        approved.length) {
+      throw StateError('有多个章节指向同一文件页，请先核对起始页。');
+    }
+    final merged = applyReviewedToc(session.history.current.chapters, approved)
+      ..sort((a, b) => a.pageIndex.compareTo(b.pageIndex));
+    session.replaceChapters(merged);
+  }
+
+  Future<void> _save() => _run(
+    '保存到书库',
+    _volumes.where((v) => v.ready && !v.saved).toList(),
+    (v) => _withSession(v, (s) async {
+      _stage(v, s);
+      await s.save();
+      v.base = _baseOf(s);
+      v.saved = true;
+      widget.onSaved();
+    }),
+  );
+
+  Future<void> _export() async {
+    final targets = _volumes.where((v) => v.ready && v.output == null).toList();
+    setState(() => _operation = '选择成品文件夹');
+    String? directory;
+    try {
+      directory =
+          await (widget.chooseExportDirectory?.call() ??
+              getDirectoryPath(confirmButtonText: '导出 CBZ 与侧车'));
+    } catch (error) {
+      if (mounted) setState(() => _message = '无法选择文件夹：$error');
+    } finally {
+      if (mounted) setState(() => _operation = null);
+    }
+    if (directory == null || !mounted) return;
+    await _run(
+      '导出 CBZ 与侧车',
+      targets,
+      (v) => _withSession(v, (s) async {
+        _stage(v, s);
+        v.output = await s.publishCopyPair(directory!);
+      }),
+    );
+  }
+
+  void _confirmSuggestions(_ReviewVolume volume) => setState(() {
+    for (final row in volume.rows) {
+      if (!row.ignored && row.approved == null) row.approved = row.suggested;
+    }
+    volume.saved = false;
+    volume.output = null;
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (_volumes.isEmpty) {
+      return CNDialog(
+        title: const Text('批量审核目录'),
+        content: const Text('所选卷册已不可用。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('关闭'),
+          ),
+        ],
+      );
+    }
+    final volume = _volume;
+    final style = Theme.of(context).textTheme.bodySmall;
+    final savable = _volumes.where((v) => v.ready && !v.saved).length;
+    final exportable = _volumes
+        .where((v) => v.ready && v.output == null)
+        .length;
+    return PopScope(
+      canPop: !_busy,
+      child: CNDialog(
+        title: const Text('批量审核目录'),
+        maxWidth: 780,
+        scrollable: false,
+        content: SizedBox(
+          width: 720,
+          height: 485,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                children: [
+                  if (_languages.isNotEmpty)
+                    DropdownButton<String>(
+                      value: _language,
+                      hint: const Text('目录识别语言'),
+                      onChanged: _busy
+                          ? null
+                          : (value) => setState(() => _language = value),
+                      items: [
+                        for (final lang in _languages)
+                          DropdownMenuItem(
+                            value: lang,
+                            child: Text(switch (lang) {
+                              'zh-Hant' => '繁体中文',
+                              'zh-Hans' => '简体中文',
+                              'ja' => '日语',
+                              _ => lang,
+                            }),
+                          ),
+                      ],
+                    ),
+                  OutlinedButton.icon(
+                    onPressed:
+                        _busy ||
+                            _language == null ||
+                            !_volumes.any(
+                              (v) => v.base == null && v.rows.isEmpty,
+                            )
+                        ? null
+                        : _scanUnreviewed,
+                    icon: const Icon(CupertinoIcons.search, size: 16),
+                    label: const Text('扫描未审核卷'),
+                  ),
+                ],
+              ),
+              if (_operation != null) ...[
+                const LinearProgressIndicator(),
+                Text(
+                  _operation!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: style,
+                ),
+              ] else if (_message != null)
+                Text(_message!, style: style),
+              DropdownButton<int>(
+                key: const ValueKey('chapter-review-volume'),
+                value: _current,
+                isExpanded: true,
+                onChanged: _busy
+                    ? null
+                    : (value) => setState(() => _current = value!),
+                items: [
+                  for (final (index, v) in _volumes.indexed)
+                    DropdownMenuItem(
+                      value: index,
+                      child: Text('${v.label} · ${v.status}'),
+                    ),
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (volume.toc case final toc?)
+                    Text('目录：文件第 ${toc + 1} 页', style: style),
+                  TextButton(
+                    onPressed: _busy || _language == null
+                        ? null
+                        : () => _chooseToc(volume),
+                    child: const Text('选择目录页…'),
+                  ),
+                  if (volume.base != null || volume.error != null)
+                    TextButton(
+                      onPressed: _busy || _language == null
+                          ? null
+                          : () => _rescan(volume),
+                      child: const Text('重扫本卷'),
+                    ),
+                  TextButton(
+                    onPressed: _busy ? null : () => _openPicker(volume),
+                    child: const Text('手动添加章节…'),
+                  ),
+                  TextButton(
+                    onPressed:
+                        _busy ||
+                            !volume.rows.any(
+                              (r) =>
+                                  !r.ignored &&
+                                  r.approved == null &&
+                                  r.suggested != null,
+                            )
+                        ? null
+                        : () => _confirmSuggestions(volume),
+                    child: const Text('确认本卷可对齐项'),
+                  ),
+                ],
+              ),
+              if (volume.error case final error?)
+                Text(
+                  error,
+                  style: style?.copyWith(
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+              const Divider(height: 8),
+              Expanded(
+                child: volume.rows.isEmpty
+                    ? const Center(child: Text('扫描目录后，在这里核对章节和实际文件页。'))
+                    : ListView.builder(
+                        key: ValueKey(volume.id),
+                        itemCount: volume.rows.length,
+                        itemBuilder: (context, index) => _row(volume, index),
+                      ),
+              ),
+              Text('只有该卷的所有保留章节均已确认，才能保存或导出。', style: style),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: _busy ? null : _close, child: const Text('关闭')),
+          TextButton(
+            onPressed: _busy || savable == 0 ? null : _save,
+            child: Text('保存已核对的 $savable 卷'),
+          ),
+          FilledButton(
+            onPressed: _busy || !_copy || exportable == 0 ? null : _export,
+            child: Text('导出 $exportable 卷 CBZ 与侧车'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _close() async {
+    if (_volumes.any((v) => v.approved > 0 && !v.saved && v.output == null)) {
+      final confirmed = await cnConfirm(
+        context,
+        title: '关闭本次审核？',
+        message: '尚未保存或导出的核对结果会丢失。',
+        confirm: '关闭审核',
+      );
+      if (!confirmed || !mounted) return;
+    }
+    if (mounted) Navigator.pop(context);
+  }
+
+  Widget _row(_ReviewVolume volume, int index) {
+    final row = volume.rows[index];
+    final label = [
+      if (row.printed case final printed?) '印刷第 $printed 页',
+      if (row.ignored)
+        '已排除'
+      else if (row.approved case final page?)
+        '已确认文件第 ${page + 1} 页'
+      else if (row.suggested case final page?)
+        '建议文件第 ${page + 1} 页 · ${row.evidence}'
+      else
+        '起始页待核对',
+    ].join(' · ');
+    return ListTile(
+      key: ValueKey('chapter-review-row-$index'),
+      dense: true,
+      title: Text(row.title),
+      subtitle: Text(label),
+      onTap: _busy || row.ignored ? null : () => _openPicker(volume, row: row),
+      trailing: IconButton(
+        tooltip: row.ignored ? '恢复候选' : '排除这项候选',
+        onPressed: _busy
+            ? null
+            : () => setState(() {
+                row.ignored = !row.ignored;
+                volume.saved = false;
+                volume.output = null;
+              }),
+        icon: Icon(
+          row.ignored
+              ? CupertinoIcons.arrow_uturn_left
+              : CupertinoIcons.minus_circle,
+          size: 17,
+        ),
+      ),
+    );
+  }
+}
+
+class _ChapterPagePicker extends StatefulWidget {
+  const _ChapterPagePicker({
+    required this.document,
+    required this.initialPage,
+    required this.title,
+    required this.printed,
+    required this.toc,
+  });
+  final ComicDocument document;
+  final int initialPage;
+  final String? title;
+  final int? printed;
+  final bool toc;
+
+  @override
+  State<_ChapterPagePicker> createState() => _ChapterPagePickerState();
+}
+
+class _ChapterPagePickerState extends State<_ChapterPagePicker> {
+  late int _index = widget.initialPage;
+  late final _page = TextEditingController(text: '${_index + 1}');
+  late final _title = TextEditingController(text: widget.title);
+  late Future<Uint8List> _image;
+  bool _viewed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _image = _read(_index);
+  }
+
+  Future<Uint8List> _read(int index) async {
+    final bytes = await widget.document.readPage(index);
+    if (mounted && _index == index) setState(() => _viewed = true);
+    return bytes;
+  }
+
+  int? get _typedIndex {
+    final value = int.tryParse(_page.text.trim());
+    if (value == null || value < 1 || value > widget.document.pageCount) {
+      return null;
+    }
+    return value - 1;
+  }
+
+  void _view(int index) => setState(() {
+    if (index != _index) {
+      _index = index;
+      _viewed = false;
+      _image = _read(index);
+    }
+    _page.text = '${index + 1}';
+  });
+
+  @override
+  void dispose() {
+    _page.dispose();
+    _title.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => CNDialog(
+    title: Text(widget.toc ? '选择目录所在的文件页' : '核对章节起始页'),
+    maxWidth: 620,
+    scrollable: false,
+    content: SizedBox(
+      height: 510,
+      child: Column(
+        children: [
+          if (!widget.toc)
+            TextField(
+              key: const ValueKey('chapter-review-title'),
+              controller: _title,
+              maxLength: 240,
+              decoration: const InputDecoration(
+                labelText: '章节名',
+                counterText: '',
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+          if (widget.printed case final printed?)
+            Text('印刷第 $printed 页。请以画面中的实际话首为准。'),
+          Expanded(
+            child: FutureBuilder<Uint8List>(
+              future: _image,
+              builder: (context, state) {
+                if (state.connectionState != ConnectionState.done) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (!state.hasData) {
+                  return const Center(child: Text('无法预览这一页。'));
+                }
+                return InteractiveViewer(
+                  key: ValueKey(_index),
+                  child: Center(
+                    child: Image.memory(
+                      state.data!,
+                      fit: BoxFit.contain,
+                      cacheHeight: 1800,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              IconButton(
+                tooltip: '上一文件页',
+                onPressed: _index == 0 ? null : () => _view(_index - 1),
+                icon: const Icon(CupertinoIcons.chevron_left),
+              ),
+              SizedBox(
+                width: 88,
+                child: TextField(
+                  key: const ValueKey('chapter-review-page'),
+                  controller: _page,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: '文件页'),
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: (_) {
+                    if (_typedIndex case final index?) _view(index);
+                  },
+                ),
+              ),
+              IconButton(
+                tooltip: '下一文件页',
+                onPressed: _index + 1 >= widget.document.pageCount
+                    ? null
+                    : () => _view(_index + 1),
+                icon: const Icon(CupertinoIcons.chevron_right),
+              ),
+              TextButton(
+                onPressed: _typedIndex == null || _typedIndex == _index
+                    ? null
+                    : () => _view(_typedIndex!),
+                child: const Text('预览'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('取消'),
+      ),
+      FilledButton(
+        onPressed:
+            !_viewed ||
+                _typedIndex != _index ||
+                (!widget.toc && _title.text.trim().isEmpty)
+            ? null
+            : () => Navigator.pop(context, (
+                index: _index,
+                title: _title.text.trim(),
+              )),
+        child: Text(widget.toc ? '识别这一页' : '确认起始页'),
+      ),
+    ],
+  );
+}
