@@ -1,31 +1,30 @@
 import 'package:flutter/material.dart';
 
-/// Information, reading status and storage share one trailing vertical axis.
-/// The title never loses an additional icon-width when hovering the card.
+/// Keep the title width stable when the details button appears on hover.
 class VolumeCardActions extends StatelessWidget {
   const VolumeCardActions({
     super.key,
+    this.horizontal = false,
     this.details,
     this.readStatus,
     this.storage,
     this.selection,
   });
+
+  final bool horizontal;
   final Widget? details, readStatus, storage, selection;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
+  Widget build(BuildContext context) => Flex(
     key: const ValueKey('volume-card-actions'),
-    width: 32,
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: selection == null
-          ? [
-              if (details != null) SizedBox(width: 32, child: details),
-              if (readStatus != null) SizedBox(width: 32, child: readStatus),
-              if (storage != null) SizedBox(width: 32, child: storage),
-            ]
-          : [selection!],
-    ),
+    direction: horizontal ? Axis.horizontal : Axis.vertical,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      for (final action
+          in selection == null
+              ? [?details, ?readStatus, ?storage]
+              : [selection!])
+        SizedBox(width: 32, child: action),
+    ],
   );
 }

@@ -1,4 +1,4 @@
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoThemeData;
 import 'package:flutter/material.dart';
 
 abstract final class CNColors {
@@ -37,27 +37,94 @@ abstract final class CNColors {
   ];
 }
 
-/// Semantic surfaces adapt to system brightness; artwork retains its colors.
+enum CNSkin {
+  classic,
+  paper,
+  fjord,
+  moss,
+  lavender,
+  rose;
+
+  _SkinTones? _tones(bool dark) => switch ((this, dark)) {
+    (classic, _) => null,
+    (paper, false) => _skin(0xFFF7F0E2, 0xFFECE1CE, 0xFFFFF9ED, 0xFF855017),
+    (paper, true) => _skin(0xFF252019, 0xFF30281F, 0xFF3C3125, 0xFFE7BB80),
+    (fjord, false) => _skin(0xFFEFF4F9, 0xFFE0EAF4, 0xFFF8FBFF, 0xFF225A8C),
+    (fjord, true) => _skin(0xFF1D2530, 0xFF263344, 0xFF324257, 0xFF91C4F6),
+    (moss, false) => _skin(0xFFEDF4EE, 0xFFDFEBE1, 0xFFF7FBF6, 0xFF2D674E),
+    (moss, true) => _skin(0xFF1C2722, 0xFF25342C, 0xFF2F4137, 0xFF8BD5AC),
+    (lavender, false) => _skin(0xFFF3EFF8, 0xFFE8E0F2, 0xFFFCF8FF, 0xFF65488D),
+    (lavender, true) => _skin(0xFF24202D, 0xFF30283D, 0xFF3B334B, 0xFFC5B1EF),
+    (rose, false) => _skin(0xFFF8EFF2, 0xFFF0DFE6, 0xFFFFF8FA, 0xFF8B3D58),
+    (rose, true) => _skin(0xFF2B2026, 0xFF382932, 0xFF45333D, 0xFFF3ADC3),
+  };
+}
+
+typedef _SkinTones = ({Color canvas, Color sidebar, Color panel, Color accent});
+
+_SkinTones _skin(int canvas, int sidebar, int panel, int accent) => (
+  canvas: Color(canvas),
+  sidebar: Color(sidebar),
+  panel: Color(panel),
+  accent: Color(accent),
+);
+
+class _CNSkinTheme extends ThemeExtension<_CNSkinTheme> {
+  const _CNSkinTheme(this.skin);
+  final CNSkin skin;
+
+  @override
+  _CNSkinTheme copyWith({CNSkin? skin}) => _CNSkinTheme(skin ?? this.skin);
+
+  @override
+  _CNSkinTheme lerp(_CNSkinTheme? other, double t) =>
+      t < .5 ? this : other ?? this;
+}
+
+/// Semantic surfaces adapt to brightness; artwork retains its colors.
 class CNPalette {
-  CNPalette._(this.dark);
+  CNPalette._(this.dark, this.skin) : _colors = skin._tones(dark);
   final bool dark;
-  static CNPalette of(BuildContext context) =>
-      CNPalette._(Theme.of(context).brightness == Brightness.dark);
-  Color get sidebar => dark ? CNColors.sidebar : const Color(0xFFF1F1F3);
-  Color get surfaceElevated => dark ? CNColors.surfaceElevated : Colors.white;
-  Color get separator => dark ? CNColors.separator : const Color(0xFFE2E2E7);
+  final CNSkin skin;
+  final _SkinTones? _colors;
+  static CNPalette of(BuildContext context) {
+    final theme = Theme.of(context);
+    return CNPalette._(
+      theme.brightness == Brightness.dark,
+      theme.extension<_CNSkinTheme>()?.skin ?? CNSkin.classic,
+    );
+  }
+
+  Color get sidebar =>
+      _colors?.sidebar ?? (dark ? CNColors.sidebar : const Color(0xFFF1F1F3));
+  Color get surfaceElevated =>
+      _colors?.panel ?? (dark ? CNColors.surfaceElevated : Colors.white);
+  Color get separator => _colors == null
+      ? (dark ? CNColors.separator : const Color(0xFFE2E2E7))
+      : Color.lerp(sidebar, textPrimary, .15)!;
   Color get textPrimary =>
       dark ? CNColors.textPrimary : const Color(0xFF202024);
-  Color get textSecondary =>
-      dark ? CNColors.textSecondary : const Color(0xFF64646B);
-  Color get textTertiary =>
-      dark ? CNColors.textTertiary : const Color(0xFF74747C);
-  Color get accent => dark ? CNColors.accent : const Color(0xFF007AFF);
-  Color get selected =>
-      dark ? const Color(0xFF3C3C3F) : const Color(0xFFE0E0E5);
-  Color get hover => dark ? CNColors.hover : const Color(0xFFE9E9ED);
-  Color get progressTrack =>
-      dark ? CNColors.progressTrack : const Color(0xFFE3E3E8);
+  Color get textSecondary => dark
+      ? CNColors.textSecondary
+      : _colors == null
+      ? const Color(0xFF64646B)
+      : const Color(0xFF54545D);
+  Color get textTertiary => dark
+      ? CNColors.textTertiary
+      : _colors == null
+      ? const Color(0xFF74747C)
+      : const Color(0xFF62626B);
+  Color get accent =>
+      _colors?.accent ?? (dark ? CNColors.accent : const Color(0xFF007AFF));
+  Color get selected => _colors == null
+      ? (dark ? const Color(0xFF3C3C3F) : const Color(0xFFE0E0E5))
+      : Color.lerp(sidebar, accent, .19)!;
+  Color get hover => _colors == null
+      ? (dark ? CNColors.hover : const Color(0xFFE9E9ED))
+      : Color.lerp(sidebar, textPrimary, .09)!;
+  Color get progressTrack => _colors == null
+      ? (dark ? CNColors.progressTrack : const Color(0xFFE3E3E8))
+      : Color.lerp(sidebar, textPrimary, .18)!;
 }
 
 abstract final class CNSpace {
@@ -232,11 +299,11 @@ abstract final class CNTheme {
     ),
   );
 
-  static ThemeData light() {
+  static ThemeData light({CNSkin skin = CNSkin.classic}) {
     final base = dark();
     const ink = Color(0xFF202024);
     const secondary = Color(0xFF64646B);
-    return base.copyWith(
+    final theme = base.copyWith(
       brightness: Brightness.light,
       colorScheme: const ColorScheme.light(
         primary: Color(0xFF007AFF),
@@ -282,9 +349,10 @@ abstract final class CNTheme {
         surfaceTintColor: Colors.transparent,
       ),
     );
+    return _applySkin(theme, skin);
   }
 
-  static ThemeData dark() {
+  static ThemeData dark({CNSkin skin = CNSkin.classic}) {
     final scheme = ColorScheme.dark(
       primary: CNColors.accent,
       onPrimary: CNColors.canvas,
@@ -299,7 +367,7 @@ abstract final class CNTheme {
       outline: Color(0xFF777780),
       outlineVariant: Color(0xFF454549),
     );
-    return ThemeData(
+    final theme = ThemeData(
       brightness: Brightness.dark,
       colorScheme: scheme,
       scaffoldBackgroundColor: CNColors.canvas,
@@ -439,6 +507,63 @@ abstract final class CNTheme {
         overlayShape: RoundSliderOverlayShape(overlayRadius: 12),
       ),
       useMaterial3: true,
+    );
+    return _applySkin(theme, skin);
+  }
+
+  static ThemeData _applySkin(ThemeData base, CNSkin skin) {
+    final dark = base.brightness == Brightness.dark;
+    final tones = skin._tones(dark);
+    if (tones == null) return base;
+    final palette = CNPalette._(dark, skin);
+    final onAccent = dark ? tones.canvas : Colors.white;
+    final scheme = base.colorScheme.copyWith(
+      primary: tones.accent,
+      onPrimary: onAccent,
+      secondary: tones.accent,
+      onSecondary: onAccent,
+      primaryContainer: palette.selected,
+      onPrimaryContainer: palette.textPrimary,
+      secondaryContainer: palette.selected,
+      onSecondaryContainer: palette.textPrimary,
+      surface: tones.panel,
+      surfaceContainer: tones.sidebar,
+      surfaceContainerLow: tones.sidebar,
+      surfaceContainerHigh: palette.hover,
+      surfaceContainerHighest: palette.selected,
+      outline: Color.lerp(tones.sidebar, palette.textSecondary, .55),
+      outlineVariant: palette.separator,
+    );
+    final inputs = base.inputDecorationTheme;
+    return base.copyWith(
+      extensions: [_CNSkinTheme(skin)],
+      colorScheme: scheme,
+      canvasColor: tones.canvas,
+      scaffoldBackgroundColor: tones.canvas,
+      cardColor: tones.panel,
+      dividerColor: palette.separator,
+      dividerTheme: base.dividerTheme.copyWith(color: palette.separator),
+      focusColor: tones.accent.withValues(alpha: .22),
+      hoverColor: palette.hover,
+      appBarTheme: base.appBarTheme.copyWith(backgroundColor: tones.canvas),
+      inputDecorationTheme: inputs.copyWith(
+        fillColor: tones.sidebar,
+        floatingLabelStyle: inputs.floatingLabelStyle?.copyWith(
+          color: tones.accent,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: CNRadius.control,
+          borderSide: BorderSide(color: tones.accent, width: 1.5),
+        ),
+      ),
+      popupMenuTheme: base.popupMenuTheme.copyWith(color: tones.panel),
+      dialogTheme: base.dialogTheme.copyWith(backgroundColor: tones.panel),
+      cupertinoOverrideTheme: CupertinoThemeData(
+        brightness: base.brightness,
+        primaryColor: tones.accent,
+        scaffoldBackgroundColor: tones.canvas,
+        barBackgroundColor: tones.panel,
+      ),
     );
   }
 }

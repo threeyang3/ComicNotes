@@ -1,4 +1,5 @@
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:comicnotes_design/comicnotes_design.dart' show CNSkin;
 import 'package:flutter/material.dart';
 
 import '../reader/reader_preferences_store.dart';
@@ -69,6 +70,20 @@ const settingsSections = <SettingsSection>[
         'circle.lefthalf.filled',
         SettingsControl.choice,
         options: {'system': '跟随系统', 'light': '浅色', 'dark': '深色'},
+      ),
+      SettingsItem(
+        'skin',
+        '界面配色',
+        'paintpalette',
+        SettingsControl.choice,
+        options: {
+          'classic': '经典',
+          'paper': '暖纸',
+          'fjord': '雾海',
+          'moss': '苔绿',
+          'lavender': '藤紫',
+          'rose': '晚霞',
+        },
       ),
       SettingsItem(
         'startupPage',
@@ -179,6 +194,13 @@ const settingsSections = <SettingsSection>[
         'rectangle.grid.1x2',
         SettingsControl.choice,
         options: {'adaptive': '双列卡片', 'comfortable': '单列卡片', 'compact': '紧凑列表'},
+      ),
+      SettingsItem(
+        'volumeReadingStyle',
+        '卷册阅读状态',
+        'circlebadge',
+        SettingsControl.choice,
+        options: {'buttons': '状态按钮', 'tinted': '背景色与文字'},
       ),
       SettingsItem(
         'seriesDescriptionPosition',
@@ -407,6 +429,8 @@ class SettingsMutations {
     }
     return switch (id) {
       'appearance' => app.value.theme.name,
+      'skin' => app.value.skin.name,
+      'volumeReadingStyle' => app.value.volumeReadingStyle.name,
       'startupPage' => app.value.startupPage.name,
       'communityTagVisibility' => app.value.communityTagVisibility.name,
       'libraryCoverWidth' => app.value.libraryCoverWidth.toInt().toString(),
@@ -470,6 +494,12 @@ class SettingsMutations {
     switch (id) {
       case 'appearance':
         app.setTheme(ThemeMode.values.byName(normalized as String));
+      case 'skin':
+        app.setSkin(CNSkin.values.byName(normalized as String));
+      case 'volumeReadingStyle':
+        app.setVolumeReadingStyle(
+          VolumeReadingStyle.values.byName(normalized as String),
+        );
       case 'startupPage':
         app.setStartupPage(AppStartupPage.values.byName(normalized as String));
       case 'communityTagVisibility':

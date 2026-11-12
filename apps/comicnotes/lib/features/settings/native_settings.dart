@@ -75,6 +75,8 @@ class NativeSettingsController with WidgetsBindingObserver {
     final access = dispatcher.accessibilityFeatures;
     return {
       'appearance': appPreferences.value.theme.name,
+      'skin': appPreferences.value.skin.name,
+      'volumeReadingStyle': appPreferences.value.volumeReadingStyle.name,
       'startupPage': appPreferences.value.startupPage.name,
       'communityTagVisibility':
           appPreferences.value.communityTagVisibility.name,

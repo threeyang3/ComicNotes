@@ -6,6 +6,7 @@ import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes/features/settings/native_settings.dart';
 import 'package:comicnotes/features/settings/settings_category.dart';
 import 'package:comicnotes/features/settings/settings_status.dart';
+import 'package:comicnotes_design/comicnotes_design.dart' show CNSkin;
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -77,6 +78,8 @@ void main() {
     expect(await controller!.show(), isTrue);
     final first = calls.single.arguments as Map;
     expect(first['appearance'], 'system');
+    expect(first['skin'], 'classic');
+    expect(first['volumeReadingStyle'], 'buttons');
     expect(first['startupPage'], 'home');
     expect(first['communityTagVisibility'], 'automatic');
     expect(first['seriesReadingStatusSource'], 'local');
@@ -132,6 +135,12 @@ void main() {
     await change('homeProgressStyle', 'percentage');
     await change('seriesVolumesPerPage', 50);
     await change('seriesVolumeLayout', 'comfortable');
+    await change('skin', 'fjord');
+    await change('volumeReadingStyle', 'tinted');
+    app.setShelfIcon('mystery', ShelfGlyph.moon);
+    app.setShelfIcon('finished', ShelfGlyph.star);
+    app.setShelfIcon('finished', ShelfGlyph.list);
+    app.setVisibleLibraryColumns(singleBooks: true, columns: {'title'});
     await change('seriesDescriptionPosition', 'belowVolumes');
     final saved = await change('seriesResourceOverviewPosition', 'hidden');
     expect(saved['libraryCoverWidth'], 240);
@@ -140,6 +149,8 @@ void main() {
     expect(saved['homeProgressStyle'], 'percentage');
     expect(saved['seriesVolumesPerPage'], 50);
     expect(saved['seriesVolumeLayout'], 'comfortable');
+    expect(saved['skin'], 'fjord');
+    expect(saved['volumeReadingStyle'], 'tinted');
     expect(saved['seriesDescriptionPosition'], 'belowVolumes');
     expect(saved['seriesResourceOverviewPosition'], 'hidden');
     final restored = AppPreferencesStore(file: app.file);
@@ -150,6 +161,10 @@ void main() {
     expect(restored.value.homeProgressStyle, HomeProgressStyle.percentage);
     expect(restored.value.seriesVolumesPerPage, 50);
     expect(restored.value.seriesVolumeLayout, SeriesVolumeLayout.comfortable);
+    expect(restored.value.skin, CNSkin.fjord);
+    expect(restored.value.theme, ThemeMode.system);
+    expect(restored.value.volumeReadingStyle, VolumeReadingStyle.tinted);
+    expect(restored.value.shelfIcons, {'mystery': ShelfGlyph.moon});
     expect(
       restored.value.seriesDescriptionPosition,
       SeriesInfoPosition.belowVolumes,

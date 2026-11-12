@@ -1,12 +1,33 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:comicnotes_design/comicnotes_design.dart' show CNSkin;
 import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:flutter/material.dart';
 
 enum AppStartupPage { home, library, lastRead, search, notes }
 
 enum HomeProgressStyle { bar, percentage }
+
+enum VolumeReadingStyle { buttons, tinted }
+
+enum ShelfGlyph {
+  list('清单'),
+  book('图书'),
+  bookmark('书签'),
+  star('星星'),
+  heart('爱心'),
+  leaf('叶子'),
+  moon('月亮'),
+  bolt('闪电'),
+  flag('旗帜'),
+  folder('文件夹'),
+  sparkles('闪光'),
+  archive('档案');
+
+  const ShelfGlyph(this.label);
+  final String label;
+}
 
 enum SeriesRatingSource { community, personal }
 
@@ -57,6 +78,9 @@ enum CommunityTagVisibility {
 class AppPreferences {
   const AppPreferences({
     this.theme = ThemeMode.system,
+    this.skin = CNSkin.classic,
+    this.volumeReadingStyle = VolumeReadingStyle.buttons,
+    this.shelfIcons = const {},
     this.startupPage = AppStartupPage.home,
     this.communityTagVisibility = CommunityTagVisibility.automatic,
     this.seriesRatingSource = SeriesRatingSource.community,
@@ -82,6 +106,9 @@ class AppPreferences {
   });
 
   final ThemeMode theme;
+  final CNSkin skin;
+  final VolumeReadingStyle volumeReadingStyle;
+  final Map<String, ShelfGlyph> shelfIcons;
   final AppStartupPage startupPage;
   final CommunityTagVisibility communityTagVisibility;
   final SeriesRatingSource seriesRatingSource;
@@ -111,6 +138,9 @@ class AppPreferences {
 
   AppPreferences copyWith({
     ThemeMode? theme,
+    CNSkin? skin,
+    VolumeReadingStyle? volumeReadingStyle,
+    Map<String, ShelfGlyph>? shelfIcons,
     AppStartupPage? startupPage,
     CommunityTagVisibility? communityTagVisibility,
     SeriesRatingSource? seriesRatingSource,
@@ -131,6 +161,9 @@ class AppPreferences {
     Map<String, double>? singleBookColumnWidths,
   }) => AppPreferences(
     theme: theme ?? this.theme,
+    skin: skin ?? this.skin,
+    volumeReadingStyle: volumeReadingStyle ?? this.volumeReadingStyle,
+    shelfIcons: shelfIcons ?? this.shelfIcons,
     startupPage: startupPage ?? this.startupPage,
     communityTagVisibility:
         communityTagVisibility ?? this.communityTagVisibility,
@@ -167,6 +200,9 @@ class AppPreferences {
     Map<String, LibraryColumnStyle>? styles,
   ) => AppPreferences(
     theme: theme,
+    skin: skin,
+    volumeReadingStyle: volumeReadingStyle,
+    shelfIcons: shelfIcons,
     startupPage: startupPage,
     communityTagVisibility: communityTagVisibility,
     seriesRatingSource: seriesRatingSource,
@@ -201,6 +237,15 @@ class AppPreferences {
             .where((value) => value.name == json['theme'])
             .firstOrNull ??
         ThemeMode.system,
+    skin:
+        CNSkin.values
+            .where((value) => value.name == json['skin'])
+            .firstOrNull ??
+        CNSkin.classic,
+    volumeReadingStyle: json['volumeReadingStyle'] == 'tinted'
+        ? VolumeReadingStyle.tinted
+        : VolumeReadingStyle.buttons,
+    shelfIcons: _readShelfIcons(json['shelfIcons']),
     startupPage:
         AppStartupPage.values
             .where((value) => value.name == json['startupPage'])
@@ -339,8 +384,23 @@ class AppPreferences {
       id: {'title': ?style.title, 'template': ?style.template},
   };
 
+  static Map<String, ShelfGlyph> _readShelfIcons(Object? value) {
+    if (value is! Map) return const {};
+    return Map.unmodifiable({
+      for (final entry in value.entries)
+        if (entry.key is String)
+          for (final icon in ShelfGlyph.values)
+            if (icon != ShelfGlyph.list && icon.name == entry.value)
+              entry.key as String: icon,
+    });
+  }
+
   Map<String, Object> toJson() => {
     'theme': theme.name,
+    'skin': skin.name,
+    'volumeReadingStyle': volumeReadingStyle.name,
+    if (shelfIcons.isNotEmpty)
+      'shelfIcons': shelfIcons.map((id, icon) => MapEntry(id, icon.name)),
     'startupPage': startupPage.name,
     'communityTagVisibility': communityTagVisibility.name,
     'seriesRatingSource': seriesRatingSource.name,
@@ -395,6 +455,19 @@ class AppPreferencesStore extends ChangeNotifier {
   AppPreferences get value => _value;
 
   void setTheme(ThemeMode value) => _save(_value.copyWith(theme: value));
+  void setSkin(CNSkin value) => _save(_value.copyWith(skin: value));
+  void setVolumeReadingStyle(VolumeReadingStyle value) =>
+      _save(_value.copyWith(volumeReadingStyle: value));
+  void setShelfIcon(String id, ShelfGlyph value) {
+    final icons = {..._value.shelfIcons};
+    if (value == ShelfGlyph.list) {
+      icons.remove(id);
+    } else {
+      icons[id] = value;
+    }
+    _save(_value.copyWith(shelfIcons: Map.unmodifiable(icons)));
+  }
+
   void setStartupPage(AppStartupPage value) =>
       _save(_value.copyWith(startupPage: value));
   void setCommunityTagVisibility(CommunityTagVisibility value) =>
@@ -459,6 +532,9 @@ class AppPreferencesStore extends ChangeNotifier {
 
   void _save(AppPreferences next) {
     if (next.theme == _value.theme &&
+        next.skin == _value.skin &&
+        next.volumeReadingStyle == _value.volumeReadingStyle &&
+        mapEquals(next.shelfIcons, _value.shelfIcons) &&
         next.startupPage == _value.startupPage &&
         next.communityTagVisibility == _value.communityTagVisibility &&
         next.seriesRatingSource == _value.seriesRatingSource &&

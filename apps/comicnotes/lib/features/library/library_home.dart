@@ -294,14 +294,25 @@ class _HomeSectionState extends State<_HomeSection> {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final background = switch ((widget.id, palette.dark)) {
-      ('reading', true) => const Color(0xFF252B33),
-      ('want-to-read', true) => const Color(0xFF2D282D),
-      (_, true) => const Color(0xFF252927),
-      ('reading', false) => const Color(0xFFEDF2F8),
-      ('want-to-read', false) => const Color(0xFFF4EEF2),
-      (_, false) => const Color(0xFFEDF1EE),
-    };
+    final canvas = Theme.of(context).scaffoldBackgroundColor;
+    final background = palette.skin != CNSkin.classic
+        ? switch (widget.id) {
+            'reading' => Color.lerp(
+              canvas,
+              palette.accent,
+              palette.dark ? .10 : .06,
+            )!,
+            'want-to-read' => Color.lerp(canvas, palette.surfaceElevated, .8)!,
+            _ => Color.lerp(canvas, palette.sidebar, .72)!,
+          }
+        : switch ((widget.id, palette.dark)) {
+            ('reading', true) => const Color(0xFF252B33),
+            ('want-to-read', true) => const Color(0xFF2D282D),
+            (_, true) => const Color(0xFF252927),
+            ('reading', false) => const Color(0xFFEDF2F8),
+            ('want-to-read', false) => const Color(0xFFF4EEF2),
+            (_, false) => const Color(0xFFEDF1EE),
+          };
     final title = Text(
       widget.title,
       maxLines: 1,
@@ -479,6 +490,9 @@ class _HomePoster extends StatelessWidget {
     final progressVolume = progressEntry == null
         ? null
         : volumeDisplayName(progressEntry, includeVolumeTitle: true);
+    final shortProgressVolume = progressEntry == null
+        ? null
+        : _shortVolumeName(progressEntry);
     final percentage =
         progressEntry == null || progressEntry.document.pageCount <= 0
         ? null
@@ -569,6 +583,7 @@ class _HomePoster extends StatelessWidget {
               if (percentageMode && compactPosition != null)
                 _HomeProgressLine(
                   volume: captionVolume(progressVolume),
+                  shortVolume: captionVolume(shortProgressVolume),
                   position: compactPosition,
                 )
               else if (subtitle != null)
@@ -609,10 +624,26 @@ class _HomePoster extends StatelessWidget {
   }
 }
 
-class _HomeProgressLine extends StatelessWidget {
-  const _HomeProgressLine({required this.volume, required this.position});
+final _leadingVolumeLabel = RegExp(r'^第\s*[0-9０-９一二三四五六七八九十百零〇两]+\s*[卷巻册冊]');
 
-  final String? volume;
+String? _shortVolumeName(LibraryEntry entry) {
+  if (volumeNumber(entry) != null) return volumeDisplayName(entry);
+  // Older imports may only retain the volume number as a title prefix.
+  if (entry.publication.type != PublicationType.volume ||
+      entry.publication.title == entry.series.title) {
+    return null;
+  }
+  return _leadingVolumeLabel.stringMatch(entry.publication.title.trimLeft());
+}
+
+class _HomeProgressLine extends StatelessWidget {
+  const _HomeProgressLine({
+    required this.volume,
+    required this.shortVolume,
+    required this.position,
+  });
+
+  final String? volume, shortVolume;
   final String position;
 
   @override
@@ -631,15 +662,14 @@ class _HomeProgressLine extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final label = volume;
-        final positionWidth = width(position, positionStyle);
-        final showVolume =
-            label != null &&
-            width(label, volumeStyle) + 8 + positionWidth <=
-                constraints.maxWidth;
-        return Row(
+        final available =
+            constraints.maxWidth - width(position, positionStyle) - 8;
+        final label = [volume, shortVolume].nonNulls
+            .where((label) => width(label, volumeStyle) <= available)
+            .firstOrNull;
+        final line = Row(
           children: [
-            if (showVolume) ...[
+            if (label != null) ...[
               Expanded(child: Text(label, style: volumeStyle, maxLines: 1)),
               const SizedBox(width: 8),
             ] else
@@ -654,6 +684,9 @@ class _HomeProgressLine extends StatelessWidget {
             ),
           ],
         );
+        return volume == null || label == volume
+            ? line
+            : Tooltip(message: volume!, child: line);
       },
     );
   }

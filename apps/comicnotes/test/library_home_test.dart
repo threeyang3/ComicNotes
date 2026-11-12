@@ -176,7 +176,7 @@ void main() {
   });
 
   testWidgets(
-    'percentage keeps its place when the volume name no longer fits',
+    'percentage keeps its place and shows a shorter numbered volume label',
     (tester) async {
       const title = '山间列车';
       const volume = '第四卷 从山间车站一路回家';
@@ -223,6 +223,8 @@ void main() {
       await show(128, showTitle: false);
       expect(find.text(title), findsNothing);
       expect(volumeName, findsNothing);
+      expect(inside(find.text('第四卷')), findsOneWidget);
+      expect(inside(find.byTooltip(volume)), findsOneWidget);
       expect(percent, findsOneWidget);
       expect(
         tester.getTopRight(percent).dx,

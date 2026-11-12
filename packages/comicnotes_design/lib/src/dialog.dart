@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'tokens.dart';
+
 /// Shared desktop sheet proportions. Long forms scroll above a persistent
 /// action row; actions wrap automatically in narrow windows.
 class CNDialog extends StatelessWidget {
@@ -49,11 +51,15 @@ class CNDialog extends StatelessWidget {
         content: content,
         actions: actions,
       );
-    final dark = theme.brightness == Brightness.dark;
+    final palette = CNPalette.of(context);
     return Dialog(
       constraints: constraints ?? BoxConstraints(maxWidth: maxWidth),
       insetPadding: insetPadding,
-      backgroundColor: dark ? const Color(0xFF29292C) : const Color(0xFFF6F6F8),
+      backgroundColor: palette.skin != CNSkin.classic
+          ? palette.surfaceElevated
+          : palette.dark
+          ? const Color(0xFF29292C)
+          : const Color(0xFFF6F6F8),
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),

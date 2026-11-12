@@ -513,6 +513,21 @@ void main() {
 
     await tester.tap(find.byTooltip('管理书架'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('更换书架图标…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('shelf-icon-star')));
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final favorites = find.widgetWithText(CNSidebarItem, 'Favorites');
+    expect(tester.widget<CNSidebarItem>(favorites).icon, CupertinoIcons.star);
+    expect(
+      tester
+          .widget<CNSidebarItem>(find.widgetWithText(CNSidebarItem, '笔记'))
+          .icon,
+      CupertinoIcons.doc_text,
+    );
+    await tester.tap(find.byTooltip('管理书架'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('删除书架'));
     await tester.pumpAndSettle();
     expect(catalog.shelves, isEmpty);

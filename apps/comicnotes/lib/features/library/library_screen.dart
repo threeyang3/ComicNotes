@@ -1035,6 +1035,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       ? null
                       : () => _selectSection('网盘来源'),
                   shelves: _catalog.shelves,
+                  shelfIcons: _appPreferences.value.shelfIcons,
+                  onChangeShelfIcon: _changeShelfIcon,
                   onCreateShelf: _createShelf,
                   onRenameShelf: (shelf) async {
                     await renameLibraryShelf(context, _catalog, shelf);
@@ -3296,6 +3298,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return await notes?.confirmExternalNavigation() ?? true;
   }
 
+  Future<void> _changeShelfIcon(Shelf shelf) async {
+    final id = shelf.id.value;
+    final selected = await chooseLibraryShelfIcon(
+      context,
+      shelf,
+      _appPreferences.value.shelfIcons[id] ?? ShelfGlyph.list,
+    );
+    if (!mounted || selected == null) return;
+    try {
+      _appPreferences.setShelfIcon(id, selected);
+    } catch (_) {
+      _showMessage('无法保存书架图标，请重试。');
+    }
+  }
+
   void _showMessage(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -3311,6 +3328,8 @@ class _LibraryRail extends StatelessWidget {
     required this.selected,
     required this.onSelected,
     required this.shelves,
+    required this.shelfIcons,
+    required this.onChangeShelfIcon,
     required this.onCreateShelf,
     required this.onDeleteShelf,
     required this.onRenameShelf,
@@ -3322,6 +3341,8 @@ class _LibraryRail extends StatelessWidget {
   final String selected;
   final ValueChanged<String> onSelected;
   final List<Shelf> shelves;
+  final Map<String, ShelfGlyph> shelfIcons;
+  final ValueChanged<Shelf> onChangeShelfIcon;
   final VoidCallback onCreateShelf;
   final ValueChanged<Shelf> onDeleteShelf, onRenameShelf;
   final void Function(Shelf, int) onMoveShelf;
@@ -3405,7 +3426,7 @@ class _LibraryRail extends StatelessWidget {
                         ),
                         item(
                           '笔记',
-                          CupertinoIcons.square_grid_2x2,
+                          CupertinoIcons.doc_text,
                           selected == '笔记',
                           () => onSelected('笔记'),
                         ),
@@ -3451,6 +3472,11 @@ class _LibraryRail extends StatelessWidget {
         label: '重命名书架',
       ),
       libraryContextMenuItem(
+        value: _ShelfRailAction.changeIcon,
+        icon: CupertinoIcons.paintbrush,
+        label: '更换书架图标…',
+      ),
+      libraryContextMenuItem(
         value: _ShelfRailAction.moveUp,
         enabled: shelves.first.id != shelf.id,
         icon: CupertinoIcons.arrow_up,
@@ -3472,6 +3498,8 @@ class _LibraryRail extends StatelessWidget {
       switch (action) {
         case _ShelfRailAction.rename:
           onRenameShelf(shelf);
+        case _ShelfRailAction.changeIcon:
+          onChangeShelfIcon(shelf);
         case _ShelfRailAction.moveUp:
           onMoveShelf(shelf, -1);
         case _ShelfRailAction.moveDown:
@@ -3491,7 +3519,7 @@ class _LibraryRail extends StatelessWidget {
       onLongPressStart: (details) => showMenuAt(details.globalPosition),
       child: CNSidebarItem(
         label: shelf.title,
-        icon: CupertinoIcons.list_bullet,
+        icon: (shelfIcons[shelf.id.value] ?? ShelfGlyph.list).icon,
         selected: active,
         onTap: () => onSelected(section),
         trailing: active
@@ -3513,7 +3541,7 @@ class _LibraryRail extends StatelessWidget {
   }
 }
 
-enum _ShelfRailAction { rename, moveUp, moveDown, delete }
+enum _ShelfRailAction { rename, changeIcon, moveUp, moveDown, delete }
 
 enum _LibrarySort { recentRead, recentAdded, title }
 
@@ -3818,10 +3846,10 @@ class _EmptyLibrary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => CNEmptyState(
-    icon: const Icon(
+    icon: Icon(
       Icons.auto_stories_outlined,
       size: 38,
-      color: CNColors.accent,
+      color: CNPalette.of(context).accent,
     ),
     title: authorFiltered
         ? '没有符合作者条件的漫画'
@@ -4934,6 +4962,7 @@ class _SeriesDetailScreen extends StatelessWidget {
         Divider(height: 1, color: CNPalette.of(context).separator),
         _SeriesVolumeRow(
           layout: appPreferences.value.seriesVolumeLayout,
+          readingStyle: appPreferences.value.volumeReadingStyle,
           hasHiddenPublicationVersions: hiddenVersionPublications.contains(
             entry.publication.id,
           ),
@@ -5584,6 +5613,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   final Future<List<BookFilePath>> Function()? loadFilePaths;
   const _SeriesVolumeRow({
     this.layout = SeriesVolumeLayout.adaptive,
+    this.readingStyle = VolumeReadingStyle.buttons,
     this.hasHiddenPublicationVersions = false,
     this.onReview,
     this.onRemark,
@@ -5621,6 +5651,7 @@ class _SeriesVolumeRow extends StatelessWidget {
 
   final LibraryEntry entry;
   final SeriesVolumeLayout layout;
+  final VolumeReadingStyle readingStyle;
   final VoidCallback? onRenameVolume;
   final VoidCallback? onEditEditorial;
   final VoidCallback? onReview;
@@ -5661,7 +5692,17 @@ class _SeriesVolumeRow extends StatelessWidget {
     final unavailable = availability != LibraryFileAvailability.readable;
     final preparing = entry.document.needsPreparation && !unavailable;
     final pageCount = entry.document.pageCount;
-    final details = [?edition, if (pageCount > 0) '$pageCount 页'].join(' · ');
+    final tinted = readingStyle == VolumeReadingStyle.tinted;
+    final readingStatus = entry.isRead
+        ? '已读'
+        : entry.isReading
+        ? '在读'
+        : '未读';
+    final details = [
+      if (tinted) readingStatus,
+      ?edition,
+      if (pageCount > 0) '$pageCount 页',
+    ].join(' · ');
     final savedPage = entry.progress?.pageIndex;
     final currentPage = !preparing && savedPage != null && pageCount > 0
         ? (savedPage + 1).clamp(1, pageCount)
@@ -5669,6 +5710,13 @@ class _SeriesVolumeRow extends StatelessWidget {
     final readColor = Theme.of(context).brightness == Brightness.dark
         ? const Color(0xFF8AC7AC)
         : const Color(0xFF347C68);
+    final tileTint = !tinted
+        ? null
+        : entry.isRead
+        ? readColor.withValues(alpha: palette.dark ? .19 : .13)
+        : entry.isReading
+        ? palette.accent.withValues(alpha: palette.dark ? .12 : .08)
+        : null;
     final toggleReadLabel = entry.isRead ? '标为未读' : '标为已读';
     final compact = layout == SeriesVolumeLayout.compact;
     final comfortable = layout == SeriesVolumeLayout.comfortable;
@@ -5770,8 +5818,9 @@ class _SeriesVolumeRow extends StatelessWidget {
       storageAction = null;
     }
     final trailingActions = VolumeCardActions(
+      horizontal: compact,
       details: metadataAction,
-      readStatus: readAction,
+      readStatus: tinted ? null : readAction,
       storage: storageAction,
       selection: selected == null
           ? null
@@ -5791,6 +5840,7 @@ class _SeriesVolumeRow extends StatelessWidget {
       onTap: selected == null ? onOpen : onToggleSelection,
       selected: selected ?? false,
       selectedColor: palette.textPrimary,
+      tileColor: tileTint,
       selectedTileColor: palette.accent.withValues(alpha: .09),
       hoverColor: palette.hover.withValues(alpha: .5),
       contentPadding: const EdgeInsets.symmetric(horizontal: 8),
@@ -5798,7 +5848,9 @@ class _SeriesVolumeRow extends StatelessWidget {
       minTileHeight: coverHeight + 12,
       minVerticalPadding: 6,
       title: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: compact
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(4),
@@ -5818,6 +5870,7 @@ class _SeriesVolumeRow extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
