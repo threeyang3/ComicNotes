@@ -333,6 +333,35 @@ void main() {
   );
 
   test(
+    'Taiwan locale is an edition fallback, not a generic Chinese tag',
+    () async {
+      final root = await _workspace();
+      final catalog = _catalog();
+      final importer = LocalComicImporter(
+        catalog: catalog,
+        directory: p.join(root.path, 'managed'),
+      );
+
+      for (final (name, language, expected) in [
+        ('台湾版作品 第01卷', 'zh-TW', '台版'),
+        ('带文字标签 第01卷', 'ZH_Hant_TW', '台版'),
+        ('繁体中文作品 第01卷', 'zh-Hant', null),
+        ('香港作品 第01卷', 'zh-HK', null),
+        ('明确版别 第01卷[港版]', 'zh-TW', '港版'),
+      ]) {
+        final source = await _comic(
+          p.join(root.path, '$name.cbz'),
+          metadata:
+              '<ComicInfo><LanguageISO>$language</LanguageISO></ComicInfo>',
+        );
+        final result = await importer.importFile(source.path);
+        expect(result.entry.edition, expected, reason: name);
+        expect(result.entry.editionIsManual, isFalse);
+      }
+    },
+  );
+
+  test(
     'repeated import preserves manual edits, remarks, progress and the original copy',
     () async {
       final root = await _workspace();

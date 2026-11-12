@@ -321,6 +321,11 @@ class _OnlineMetadataReviewDialogState
             '${candidate.source.label} · ${candidate.isVolume ? '单行本书目' : '作品级资料'}',
             style: small,
           ),
+          if (match.taiwanVolume && _scope == OnlineEditionScope.japanese)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('只保存日版出版参考，台版卷名和版本资料保持原样。', style: small),
+            ),
           if (candidate.catalogEdition.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 6),

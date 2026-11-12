@@ -141,10 +141,11 @@ class OnlineMetadataMatch {
     required this.warnings,
     required this.blocked,
     this.exactIsbn = false,
+    this.taiwanVolume = false,
     this.publisherVolume,
   });
   final OnlineMetadataCandidate candidate;
-  final bool exactIsbn;
+  final bool exactIsbn, taiwanVolume;
   final PublisherVolumeMetadata? publisherVolume;
 
   /// A sorting heuristic, not a calibrated probability or save permission.
@@ -171,6 +172,7 @@ class OnlineMetadataMatch {
       ],
       blocked: blocked,
       exactIsbn: exactIsbn,
+      taiwanVolume: taiwanVolume,
       publisherVolume: book,
     );
   }
@@ -183,6 +185,17 @@ class OnlineMetadataMatch {
       // which format the user's file represents.
       fields.remove(EditorialField.releaseDate);
       fields.addAll(book.fields);
+    }
+    if (taiwanVolume && scope == OnlineEditionScope.japanese) {
+      // Publication title, volume number and author are shared library
+      // fields. Keep the reference confined to the Japanese edition.
+      const referenceFields = {
+        EditorialField.japanesePublisher,
+        EditorialField.japaneseIsbn,
+        EditorialField.japaneseReleaseDate,
+        EditorialField.japaneseEbookReleaseDate,
+      };
+      fields.removeWhere((field, _) => !referenceFields.contains(field));
     }
     return fields;
   }
@@ -313,6 +326,10 @@ List<OnlineMetadataMatch> rankOnlineMetadata(
           (hints.language.isEmpty && hints.edition.contains('日版'))
       ? 'ja'
       : hints.language;
+  final taiwanEdition =
+      hints.edition.contains('台') ||
+      hints.edition.contains('臺') ||
+      hints.edition.contains('繁中');
   final results = <OnlineMetadataMatch>[];
   final seen = <String>{};
   for (final candidate in candidates) {
@@ -362,9 +379,7 @@ List<OnlineMetadataMatch> rankOnlineMetadata(
         }
       }
       if (scope == OnlineEditionScope.current &&
-          (hints.edition.contains('台') ||
-              hints.edition.contains('臺') ||
-              hints.edition.contains('繁中')) &&
+          taiwanEdition &&
           normalizeOnlineLanguage(language) == 'ja') {
         warnings.add('日文书目不属于当前台版资源');
         blocked = true;
@@ -410,6 +425,7 @@ List<OnlineMetadataMatch> rankOnlineMetadata(
         warnings: List.unmodifiable(warnings),
         blocked: blocked,
         exactIsbn: isbnMatches,
+        taiwanVolume: taiwanEdition && candidate.isVolume,
       ),
     );
   }

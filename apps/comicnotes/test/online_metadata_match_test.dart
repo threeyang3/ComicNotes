@@ -149,6 +149,66 @@ void main() {
     },
   );
 
+  test('Taiwan volume can adopt only separate Japanese edition references', () {
+    const candidate = OnlineMetadataCandidate(
+      source: ndl,
+      id: 'japanese-record',
+      title: '名探偵コナン',
+      author: '青山剛昌',
+      volume: '1',
+      isbn: '9784091233714',
+      publisher: '小学館',
+      url: 'https://ndlsearch.ndl.go.jp/books/test',
+    );
+    const hints = OnlineMetadataHints(
+      title: '名偵探柯南',
+      volume: '1',
+      edition: '台版',
+      searchedIsbn: '9784091233714',
+    );
+    final currentMatch = rankOnlineMetadata(
+      [candidate],
+      hints,
+      scope: current,
+    ).single;
+    expect(currentMatch.blocked, isTrue);
+    final reference = rankOnlineMetadata([candidate], hints, scope: jp).single
+        .withPublisherVolume(
+          const PublisherVolumeMetadata(
+            isbn: '9784091233714',
+            title: '名探偵コナン １',
+            url: 'https://shogakukan-comic.jp/book?isbn=9784091233714',
+            paperReleaseDate: '1994-06-18',
+            ebookReleaseDate: '2013-01-01',
+          ),
+        );
+    const expected = {
+      EditorialField.japanesePublisher: '小学館',
+      EditorialField.japaneseIsbn: '9784091233714',
+      EditorialField.japaneseReleaseDate: '1994-06-18',
+      EditorialField.japaneseEbookReleaseDate: '2013-01-01',
+    };
+    expect(reference.proposals(jp), expected);
+    final history = EditorialHistory(
+      EditorialContent(
+        metadata: {
+          EditorialField.title: '名偵探柯南 第 1 卷',
+          EditorialField.publisher: '青文出版社',
+        },
+      ),
+    );
+    expect(
+      () => stageOnlineFields(history, reference, jp, {EditorialField.title}),
+      throwsStateError,
+    );
+    stageOnlineFields(history, reference, jp, expected.keys.toSet());
+    expect(history.current.metadata, {
+      EditorialField.title: '名偵探柯南 第 1 卷',
+      EditorialField.publisher: '青文出版社',
+      ...expected,
+    });
+  });
+
   test('NDL parses volume, ISBN, edition and full-precision Japanese date', () {
     const xml = '''
     <rss xmlns:dc="http://purl.org/dc/elements/1.1/"
