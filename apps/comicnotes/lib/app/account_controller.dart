@@ -317,10 +317,12 @@ class AccountController extends AccountModel {
   @override
   String get mode => _personal
       ? '已配置本机百度登录'
+      : canQuickAuthorize
+      ? '可通过 OpenList 登录百度网盘'
       : _configurationProblem != null
       ? _problem(_configurationProblem)!
       : !_debug
-      ? '发行认证方案尚未配置，授权入口关闭'
+      ? '当前构建未启用百度网盘授权'
       : canAuthorize
       ? '开发授权模式'
       : '开发授权未启用或配置缺失';

@@ -118,7 +118,7 @@ Future<AppDependencies> openAppDependencies({
       ? const OpenListWebAuthorization()
       : isolated
       ? null
-      : await OpenListWebAuthorization.forLocalInstall();
+      : await OpenListWebAuthorization.forMacInstall();
   final cacheActivities = {
     for (final kind in StorageCacheKind.values) kind: DiskCacheActivity(),
   };

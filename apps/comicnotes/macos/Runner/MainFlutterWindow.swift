@@ -104,8 +104,16 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     false
     #endif
   }
+  private var cloudAuthBetaEnabled: Bool {
+    #if DEBUG
+    false
+    #else
+    Bundle.main.bundleIdentifier == "com.example.comicnotes" &&
+      Bundle.main.object(forInfoDictionaryKey: "ManjianCloudAuthBeta") as? String == "YES"
+    #endif
+  }
   private var cloudWebAuthorizationEnabled: Bool {
-    ComicNotesKeychain.usesCloudAuthPreviewBundle || cloudAuthLocalInstallEnabled
+    ComicNotesKeychain.usesCloudAuthPreviewBundle || cloudAuthLocalInstallEnabled || cloudAuthBetaEnabled
   }
   override func awakeFromNib() {
     if ComicNotesKeychain.usesCloudAuthPreviewBundle,
@@ -357,6 +365,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       }
       if call.method == "cloudAuthLocalInstallAvailable" {
         result(self.cloudAuthLocalInstallEnabled); return
+      }
+      if call.method == "cloudAuthBetaAvailable" {
+        result(self.cloudAuthBetaEnabled); return
       }
       if call.method == "showLibraryWindow" {
         self.showLibrary()

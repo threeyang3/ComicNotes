@@ -60,6 +60,18 @@ class PayloadTests(unittest.TestCase):
         with self.assertRaises(build.ReleaseError):
             self.check()
 
+    def test_beta_cloud_flag_must_match_requested_package(self):
+        with self.assertRaises(build.ReleaseError):
+            build.check_payload(self.app, self.policy, '0.1.0', '2', cloud_quick_auth=True)
+        self.info['ManjianCloudAuthBeta'] = 'YES'
+        self.write_info()
+        with self.assertRaises(build.ReleaseError):
+            self.check()
+        self.assertEqual(
+            build.check_payload(self.app, self.policy, '0.1.0', '2', cloud_quick_auth=True),
+            self.info,
+        )
+
     def test_private_and_debug_payloads_rejected(self):
         for name in ['ManjianCredentials', 'comicnotes.sqlite-wal', 'fixture.sqlite',
                      'key.p12', 'key.key', 'kernel_blob.bin', 'note-attachments']:

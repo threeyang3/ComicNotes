@@ -28,9 +28,13 @@ flutter analyze apps/comicnotes
 
 ```sh
 python3 tools/release/build_macos_beta.py --version 0.1.0+2
+# 私有仓库小规模试用，启用百度与 115 的 OpenList 网页快捷授权：
+# python3 tools/release/build_macos_beta.py --version 0.1.0+5 --cloud-quick-auth
 # 首发只承诺 Apple Silicon 时可显式选择：
 # python3 tools/release/build_macos_beta.py --version 0.1.0+3 --arch arm64
 ```
+
+启用快捷授权只设置已签名包内的能力标记。夸克网页授权和其他来源维持正常发行配置。不会打包维护者的网盘密钥、账号凭据或本机 Keychain helper；百度和 115 试用通过现有 OpenList 网页流程，需要测试者登录并同意授权。
 
 版本参数是本次构建的唯一版本输入，通过 Flutter 的 build-name/build-number 写入包；发布前将 pubspec 的版本和发行记录对齐。以上数字只是示例，不表示已经发布。不同内容使用不同构建号，不覆盖既有候选目录。
 
