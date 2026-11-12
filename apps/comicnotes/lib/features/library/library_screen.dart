@@ -5856,6 +5856,7 @@ class _SeriesVolumeRow extends StatelessWidget {
       selectedTileColor: palette.accent.withValues(alpha: .09),
       hoverColor: palette.hover.withValues(alpha: .5),
       contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+      horizontalTitleGap: 4,
       minTileHeight: coverHeight + 12,
       minVerticalPadding: 6,
       title: Row(
@@ -5936,11 +5937,14 @@ class _SeriesVolumeRow extends StatelessWidget {
                                   constraints: BoxConstraints(
                                     maxWidth: constraints.maxWidth,
                                   ),
-                                  child: Text(
-                                    '第 $currentPage / $pageCount 页',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: detailStyle,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      '第 $currentPage / $pageCount 页',
+                                      maxLines: 1,
+                                      style: detailStyle,
+                                    ),
                                   ),
                                 ),
                               ],

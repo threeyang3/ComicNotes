@@ -469,7 +469,7 @@ void main() {
           }
           final resourceToggle = find.descendant(
             of: resourcePanel,
-            matching: find.byIcon(Icons.expand_more),
+            matching: find.byKey(const ValueKey('resource-summary-toggle')),
           );
           await tester.ensureVisible(resourceToggle);
           await tester.pumpAndSettle();
