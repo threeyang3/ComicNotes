@@ -67,22 +67,23 @@ class _OnlineMetadataReviewDialogState
             ? EditorialField.japaneseIsbn
             : EditorialField.isbn];
     if (normalizeOnlineIsbn(isbn) != null) return isbn!;
-    return (fields[EditorialField.originalTitle] ??
-            fields[EditorialField.seriesTitle] ??
-            fields[EditorialField.title] ??
-            session.initialEntry.series.title)
-        .trim();
+    return _lookupTitle(fields);
   }
+
+  String _lookupTitle(Map<EditorialField, String?> fields) =>
+      ((_source == OnlineMetadataSource.taiwanIsbn
+                  ? null
+                  : fields[EditorialField.originalTitle]) ??
+              fields[EditorialField.seriesTitle] ??
+              fields[EditorialField.title] ??
+              session.initialEntry.series.title)
+          .trim();
 
   OnlineMetadataHints _hints() {
     final fields = session.displayedFields;
     final input = _query.text.trim();
     return OnlineMetadataHints(
-      title: normalizeOnlineIsbn(input) != null
-          ? (fields[EditorialField.originalTitle] ??
-                fields[EditorialField.seriesTitle] ??
-                session.initialEntry.series.title)
-          : input,
+      title: normalizeOnlineIsbn(input) != null ? _lookupTitle(fields) : input,
       volume: fields[EditorialField.number] ?? '',
       searchedIsbn: normalizeOnlineIsbn(input) ?? '',
       isbn:
@@ -138,7 +139,11 @@ class _OnlineMetadataReviewDialogState
       final ranked = rankOnlineMetadata(found, hints, scope: scope);
       setState(() {
         _matches = ranked;
-        _message = ranked.isEmpty ? '没有检索到候选。可尝试日文标题、ISBN 或其他来源。' : null;
+        _message = ranked.isEmpty
+            ? (source == OnlineMetadataSource.taiwanIsbn
+                  ? '没有检索到候选。可尝试繁体书名或 ISBN。'
+                  : '没有检索到候选。可尝试日文标题、ISBN 或其他来源。')
+            : null;
         _busy = false;
       });
     } catch (error) {
@@ -455,6 +460,10 @@ class _OnlineMetadataReviewDialogState
                       if (source != null && source != _source) {
                         setState(() {
                           _source = source;
+                          if (source == OnlineMetadataSource.taiwanIsbn) {
+                            _scope = OnlineEditionScope.current;
+                            _query.text = _initialQuery();
+                          }
                           _invalidate();
                         });
                       }
@@ -482,7 +491,7 @@ class _OnlineMetadataReviewDialogState
                     ),
                   ),
               ],
-              onChanged: _working
+              onChanged: _working || _source == OnlineMetadataSource.taiwanIsbn
                   ? null
                   : (scope) {
                       if (scope != null && scope != _scope) {
@@ -505,9 +514,11 @@ class _OnlineMetadataReviewDialogState
               controller: _query,
               enabled: !_working,
               maxLength: 160,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: '书名 / ISBN',
-                hintText: '日文原名或 ISBN',
+                hintText: _source == OnlineMetadataSource.taiwanIsbn
+                    ? '繁体书名或 ISBN'
+                    : '日文原名或 ISBN',
                 isDense: true,
                 counterText: '',
               ),

@@ -7,6 +7,7 @@ import 'package:html/parser.dart' as html;
 import 'package:xml/xml.dart';
 
 import 'online_metadata_match.dart';
+import 'taiwan_isbn_catalog.dart';
 
 abstract interface class OnlineMetadataSearcher {
   Future<List<OnlineMetadataCandidate>> search(
@@ -128,6 +129,8 @@ class OnlineMetadataClient
     OnlineMetadataSource? source,
     Uri uri, {
     Map<String, Object?>? post,
+    String? taiwanForm,
+    Map<String, Cookie>? taiwanSession,
   }) async {
     final label = source?.label ?? '小学館';
     final retry = _backoff[uri.host];
@@ -142,26 +145,15 @@ class OnlineMetadataClient
         ..connectionTimeout = Duration(seconds: source == null ? 6 : 12);
       _active.add(client);
       try {
-        final HttpClientRequest request =
-            await (post == null ? client.getUrl(uri) : client.postUrl(uri))
-                .timeout(
-                  source == null ? timeout : const Duration(seconds: 15),
-                );
-        request.followRedirects = false;
-        request.headers.set(
-          HttpHeaders.userAgentHeader,
-          'Manjian/0.1.0 (https://github.com/threeyang3/ComicNotes) OnlineMetadata/1.0',
+        final response = await _openResponse(
+          client,
+          uri,
+          source,
+          timeout,
+          post: post,
+          taiwanForm: taiwanForm,
+          taiwanSession: taiwanSession,
         );
-        request.headers.set(HttpHeaders.acceptHeader, switch (source) {
-          null => 'text/html',
-          OnlineMetadataSource.ndl => 'application/xml, application/rss+xml',
-          _ => 'application/json',
-        });
-        if (post != null) {
-          request.headers.contentType = ContentType.json;
-          request.add(utf8.encode(jsonEncode(post)));
-        }
-        final response = await request.close().timeout(timeout);
         if (response.statusCode == 429) {
           final header = response.headers.value(HttpHeaders.retryAfterHeader);
           final seconds = int.tryParse(header ?? '') ?? 60;
@@ -204,6 +196,71 @@ class OnlineMetadataClient
     throw StateError('$label 暂不可用。');
   }
 
+  Future<HttpClientResponse> _openResponse(
+    HttpClient client,
+    Uri uri,
+    OnlineMetadataSource? source,
+    Duration timeout, {
+    Map<String, Object?>? post,
+    String? taiwanForm,
+    Map<String, Cookie>? taiwanSession,
+  }) async {
+    var current = uri;
+    var form = taiwanForm;
+    for (var redirects = 0; ; redirects++) {
+      if (taiwanSession != null && !isTaiwanIsbnSearchUri(current)) {
+        throw const FormatException('台湾 ISBN 站返回了非书目查询地址。');
+      }
+      final request =
+          await (post == null && form == null
+                  ? client.getUrl(current)
+                  : client.postUrl(current))
+              .timeout(source == null ? timeout : const Duration(seconds: 15));
+      request.followRedirects = false;
+      request.headers.set(
+        HttpHeaders.userAgentHeader,
+        'Manjian/0.1.0 (https://github.com/threeyang3/ComicNotes) OnlineMetadata/1.0',
+      );
+      request.headers.set(HttpHeaders.acceptHeader, switch (source) {
+        null || OnlineMetadataSource.taiwanIsbn => 'text/html',
+        OnlineMetadataSource.ndl => 'application/xml, application/rss+xml',
+        _ => 'application/json',
+      });
+      if (taiwanSession != null) {
+        request.cookies.addAll(taiwanSession.values);
+      }
+      if (form != null) {
+        request.headers.set(
+          HttpHeaders.refererHeader,
+          taiwanIsbnHome.toString(),
+        );
+        request.headers.contentType = ContentType(
+          'application',
+          'x-www-form-urlencoded',
+        );
+        request.add(utf8.encode(form));
+      } else if (post != null) {
+        request.headers.contentType = ContentType.json;
+        request.add(utf8.encode(jsonEncode(post)));
+      }
+      final response = await request.close().timeout(timeout);
+      if (taiwanSession == null) return response;
+      for (final cookie in response.cookies) {
+        taiwanSession[cookie.name] = cookie;
+      }
+      if (!const {301, 302, 303}.contains(response.statusCode)) {
+        return response;
+      }
+      final location = response.headers.value(HttpHeaders.locationHeader);
+      await response.drain<void>().timeout(timeout);
+      if (location == null || redirects == 2) {
+        throw const FormatException('台湾 ISBN 站未能进入书目结果。');
+      }
+      current = current.resolve(location);
+      form = null; // The public search form redirects to a GET results page.
+    }
+  }
+
   Future<List<OnlineMetadataCandidate>> _load(
     OnlineMetadataSource source,
     String text,
@@ -217,6 +274,13 @@ class OnlineMetadataClient
           'cnt': '15',
         });
         return parseNdlCandidates(await _fetch(source, uri));
+      case OnlineMetadataSource.taiwanIsbn:
+        final session = <String, Cookie>{};
+        return searchTaiwanIsbn(
+          text,
+          (uri, {form}) =>
+              _fetch(source, uri, taiwanForm: form, taiwanSession: session),
+        );
       case OnlineMetadataSource.mangaBaka:
         final uri = Uri.https('api.mangabaka.org', '/v2/series/search', {
           'q': text,

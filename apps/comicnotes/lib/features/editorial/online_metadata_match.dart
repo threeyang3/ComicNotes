@@ -5,6 +5,7 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 /// Catalogue evidence is not user-owned data and never saves automatically.
 enum OnlineMetadataSource {
   ndl('日本国立国会图书馆', true),
+  taiwanIsbn('台湾 ISBN 站', true),
   mangaBaka('MangaBaka', false),
   aniList('AniList', false),
   mangaDex('MangaDex', false);
@@ -81,6 +82,16 @@ class OnlineMetadataCandidate {
           EditorialField.aliases,
           aliases.where((v) => v.trim().isNotEmpty).toSet().join('\n'),
         );
+      }
+      return values;
+    }
+    if (source == OnlineMetadataSource.taiwanIsbn) {
+      if (scope == OnlineEditionScope.current) {
+        put(EditorialField.publisher, publisher);
+        put(EditorialField.isbn, normalizeOnlineIsbn(isbn) ?? '');
+        if (isCompleteOnlineDate(publicationDate)) {
+          put(EditorialField.releaseDate, publicationDate);
+        }
       }
       return values;
     }
@@ -352,6 +363,13 @@ List<OnlineMetadataMatch> rankOnlineMetadata(
       }
     }
     if (candidate.isVolume) {
+      if (candidate.source == OnlineMetadataSource.taiwanIsbn &&
+          (scope == OnlineEditionScope.japanese ||
+              hints.edition.contains('日版') ||
+              normalizeOnlineLanguage(hints.language) == 'ja')) {
+        warnings.add('台湾 ISBN 书目不能写入日版资料');
+        blocked = true;
+      }
       final language =
           candidate.language.isEmpty &&
               candidate.source == OnlineMetadataSource.ndl &&
