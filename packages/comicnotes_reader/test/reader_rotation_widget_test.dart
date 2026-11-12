@@ -139,8 +139,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(captured, hasLength(1));
-      // The drag starts after Flutter's touch slop; the source axes must still
-      // be swapped and the vertical source coordinate reversed.
+      // The drag starts after Flutter's touch slop; source axes remain swapped
+      // and the vertical source coordinate remains reversed.
       expect(captured.single.left, closeTo(.2, .06));
       expect(captured.single.right, closeTo(.5, .06));
       expect(captured.single.top, closeTo(.5, .06));
@@ -188,24 +188,20 @@ void main() {
       await _settle(tester, reordered);
       expect(find.text('1 / 2'), findsOneWidget);
       final rotated = tester.widget<RotatedBox>(
-        find
-            .ancestor(
-              of: _image(reordered.bytes.first),
-              matching: find.byType(RotatedBox),
-            )
-            .first,
+        find.ancestor(
+          of: _image(reordered.bytes.first),
+          matching: find.byType(RotatedBox),
+        ).first,
       );
       expect(rotated.quarterTurns, 3);
       await tester.tap(find.byTooltip('下一页'));
       await _settle(tester, reordered);
       expect(find.text('2 / 2'), findsOneWidget);
       final unchanged = tester.widget<RotatedBox>(
-        find
-            .ancestor(
-              of: _image(reordered.bytes.last),
-              matching: find.byType(RotatedBox),
-            )
-            .first,
+        find.ancestor(
+          of: _image(reordered.bytes.last),
+          matching: find.byType(RotatedBox),
+        ).first,
       );
       expect(unchanged.quarterTurns, 0);
       expect(tester.takeException(), isNull);
@@ -253,8 +249,7 @@ void main() {
       _viewport(tester);
       const clipboard = MethodChannel('comicnotes/image-clipboard');
       final copied = Completer<Uint8List>();
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(clipboard, (call) async {
         copied.complete((call.arguments as Map)['png'] as Uint8List);
         return null;
@@ -270,11 +265,9 @@ void main() {
       await tester.pumpAndSettle();
       final preview = find.byKey(const ValueKey('reader-full-page-preview'));
       expect(
-        tester
-            .widget<RotatedBox>(
-              find.descendant(of: preview, matching: find.byType(RotatedBox)),
-            )
-            .quarterTurns,
+        tester.widget<RotatedBox>(
+          find.descendant(of: preview, matching: find.byType(RotatedBox)),
+        ).quarterTurns,
         1,
       );
       await tester.tap(find.byTooltip('关闭整页预览'));
@@ -345,33 +338,14 @@ Future<void> _selectMenu(
   String tooltip,
   String label,
 ) async {
-  final context = tester.element(find.byType(ComicReaderScreen));
-  if (Theme.of(context).platform == TargetPlatform.macOS) {
-    const channel = MethodChannel('comicnotes/context-menu');
-    final messenger = tester.binding.defaultBinaryMessenger;
-    var selected = false;
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      expect(call.method, 'show');
-      final items = (call.arguments as Map)['items'] as List;
-      final item = items.cast<Map>().singleWhere(
-        (item) => item['label'] == label,
-      );
-      expect(item['enabled'], isTrue);
-      selected = true;
-      return item['id'];
-    });
-    try {
-      await tester.tap(find.byTooltip(tooltip));
-      await tester.pumpAndSettle();
-      expect(selected, isTrue);
-    } finally {
-      messenger.setMockMethodCallHandler(channel, null);
-    }
-    return;
-  }
+  // Exercise the displayed route on macOS too. An index returned from a fake
+  // native channel cannot validate focus, hit testing or menu callbacks.
   await tester.tap(find.byTooltip(tooltip));
   await tester.pumpAndSettle();
-  await tester.tap(find.text(label));
+  final action = find.text(label).last;
+  await tester.ensureVisible(action);
+  await tester.tap(action);
+  await tester.pumpAndSettle();
 }
 
 Future<void> _layout(
@@ -379,11 +353,7 @@ Future<void> _layout(
   _RotationDocument document,
   String label,
 ) async {
-  await tester.tap(find.byTooltip('阅读布局'));
-  await tester.pumpAndSettle();
-  await tester.ensureVisible(find.text(label));
-  await tester.pumpAndSettle();
-  await tester.tap(find.text(label));
+  await _selectMenu(tester, '阅读布局', label);
   await _settle(tester, document);
 }
 
@@ -409,22 +379,10 @@ class _RotationDocument implements ComicDocument {
 
   static Uint8List _pageBytes(int index) {
     final image = img.Image(width: 400, height: 800);
-    img.fillRect(
-      image,
-      x1: 0,
-      y1: 0,
-      x2: 399,
-      y2: 399,
-      color: img.ColorRgb8(255, index, 0),
-    );
-    img.fillRect(
-      image,
-      x1: 0,
-      y1: 400,
-      x2: 399,
-      y2: 799,
-      color: img.ColorRgb8(0, index, 255),
-    );
+    img.fillRect(image, x1: 0, y1: 0, x2: 399, y2: 399,
+        color: img.ColorRgb8(255, index, 0));
+    img.fillRect(image, x1: 0, y1: 400, x2: 399, y2: 799,
+        color: img.ColorRgb8(0, index, 255));
     return Uint8List.fromList(img.encodePng(image));
   }
 
@@ -443,12 +401,8 @@ class _RotationDocument implements ComicDocument {
   @override
   List<DocumentPage> get documentPages => [
     for (final page in pages)
-      DocumentPage(
-        id: page.id,
-        pageIndex: page.index,
-        sourceName: page.name,
-        locator: page.locator,
-      ),
+      DocumentPage(id: page.id, pageIndex: page.index,
+          sourceName: page.name, locator: page.locator),
   ];
   @override
   Future<Uint8List> readPage(int index) async {

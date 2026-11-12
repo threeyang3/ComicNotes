@@ -7,11 +7,8 @@ import 'cancellation.dart';
 import 'random_access_data_source.dart';
 
 /// Bounded LRU block cache with shared loads and contiguous-miss coalescing.
-///
-/// A partially cached page must not degenerate into one network request per
-/// missing block. Only blocks intersecting the requested range are loaded;
-/// batches remain at most four blocks and within the configured cache capacity.
-/// Caller cancellation never cancels another caller's shared block operation.
+/// Only blocks intersecting the requested range are loaded. Batches remain at
+/// most four blocks and within cache capacity; cancellation is caller-local.
 final class CachedRandomAccessDataSource
     implements CancellableRandomAccessDataSource, VersionedRandomAccessDataSource {
   CachedRandomAccessDataSource(
@@ -34,13 +31,17 @@ final class CachedRandomAccessDataSource
   int _cachedBytes = 0;
   int? _length;
   Future<int>? _lengthInFlight;
+  Future<void>? _closeFuture;
   bool _closed = false;
 
   @override
   Future<String?> contentRevision() async {
     _ensureOpen();
     final input = _upstream;
-    return input is VersionedRandomAccessDataSource ? input.contentRevision() : null;
+    final revision = input is VersionedRandomAccessDataSource
+        ? await input.contentRevision() : null;
+    _ensureOpen();
+    return revision;
   }
 
   @override
@@ -55,8 +56,6 @@ final class CachedRandomAccessDataSource
     if (cached != null) return cached;
     final pending = _lengthInFlight;
     if (pending != null) return pending;
-    // Share the checked future, not the raw response: every joining caller
-    // must observe closure and invalid-length failures, too.
     final task = Future<int>.sync(_upstream.length).then((value) {
       _ensureOpen();
       if (value < 0) throw StateError('Source returned a negative length');
@@ -136,11 +135,10 @@ final class CachedRandomAccessDataSource
       while (index <= last && !_blocks.containsKey(index) && !_inFlight.containsKey(index)) {
         index++;
       }
-      // Register every block before beginning IO, so overlapping readers join
-      // the range even when the upstream starts synchronously.
       final loads = <int, Completer<Uint8List>>{
         for (var block = begin; block < index; block++) block: Completer<Uint8List>(),
       };
+      // Register the entire range before any upstream operation can complete.
       for (final entry in loads.entries) {
         _inFlight[entry.key] = entry.value.future;
         pending.add(entry.value.future);
@@ -158,7 +156,6 @@ final class CachedRandomAccessDataSource
       final bytes = await _upstream.readExact(start, count);
       for (final entry in loads.entries) {
         final begin = (entry.key - first) * blockSize;
-        // Copy blocks so evicting one does not retain the complete range buffer.
         final block = bytes.sublist(begin, math.min(begin + blockSize, bytes.length));
         _insert(entry.key, block);
         entry.value.complete(block);
@@ -188,18 +185,32 @@ final class CachedRandomAccessDataSource
   }
 
   @override
-  Future<void> close() async {
-    if (_closed) return;
+  Future<void> close() {
+    final pending = _closeFuture;
+    if (pending != null) return pending;
+    final completion = Completer<void>();
+    _closeFuture = completion.future;
     _closed = true;
-    final pending = _inFlight.values.toList(growable: false);
-    if (pending.isNotEmpty) {
-      await Future.wait(pending.map((future) async {
-        try { await future; } catch (_) {}
-      }));
+    unawaited(_finishClose(completion));
+    return completion.future;
+  }
+
+  Future<void> _finishClose(Completer<void> completion) async {
+    try {
+      final length = _lengthInFlight;
+      await Future.wait([
+        if (length != null)
+          length.then<void>((_) {}, onError: (Object _, StackTrace __) {}),
+        for (final read in _inFlight.values.toList(growable: false))
+          read.then<void>((_) {}, onError: (Object _, StackTrace __) {}),
+      ]);
+      _blocks.clear();
+      _cachedBytes = 0;
+      await _upstream.close();
+      completion.complete();
+    } catch (error, stack) {
+      completion.completeError(error, stack);
     }
-    _blocks.clear();
-    _cachedBytes = 0;
-    await _upstream.close();
   }
 
   void _ensureOpen() {

@@ -1,6 +1,3 @@
-import 'dart:async';
-import 'dart:math' as math;
-
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -14,11 +11,12 @@ import 'editorial_catalog_document.dart';
 import 'editorial_dialog.dart';
 import 'editorial_entry.dart';
 import 'editorial_session.dart';
+import 'editorial_volume_picker.dart';
 import 'online_metadata_client.dart';
 import 'online_metadata_dialog.dart';
 
-/// Explicit dependencies shared by the window toolbar and book detail routes.
-/// It does not keep a second library, modify preferences or open files eagerly.
+/// Explicit dependencies shared by the toolbar and book-detail routes. The
+/// scope neither owns another catalog nor opens files before the user asks.
 class EditorialAccessScope extends InheritedWidget {
   const EditorialAccessScope({
     super.key,
@@ -39,20 +37,34 @@ class EditorialAccessScope extends InheritedWidget {
       context.dependOnInheritedWidgetOfExactType<EditorialAccessScope>();
   bool get supported => catalog is SqliteLibraryCatalog;
 
+  void _notifySaved() {
+    try {
+      onChanged();
+    } catch (error, stack) {
+      // The transaction already committed. A view refresh must not report that
+      // the book was not saved, or cause callers to repeat a successful write.
+      FlutterError.reportError(FlutterErrorDetails(
+        exception: error, stack: stack, library: 'comicnotes metadata',
+        context: ErrorDescription('while refreshing a committed metadata edit'),
+      ));
+    }
+  }
+
   Future<void> edit(BuildContext context, DocumentId id) async {
     final library = catalog;
     if (library is! SqliteLibraryCatalog) return;
-    final entry = library.browseDocument(id);
+    final entry = library.summaryForDocument(id);
     if (entry == null) return;
-    await openLibraryEditorial(context, catalog: library, entry: entry,
-        openDocument: openDocument, native: native);
-    onChanged();
+    final result = await openLibraryEditorial(context, catalog: library,
+        entry: entry, openDocument: openDocument, native: native);
+    if (result?.saved == true) _notifySaved();
   }
 
   Future<void> match(BuildContext context, DocumentId id) async {
     final library = catalog;
     if (library is! SqliteLibraryCatalog) return;
     ComicDocument? document;
+    var saved = false;
     try {
       document = editorialCatalogSnapshot(library, id);
       final session = EditorialSession(
@@ -69,21 +81,32 @@ class EditorialAccessScope extends InheritedWidget {
         barrierDismissible: false,
         builder: (_) => _MatchedMetadataSave(session: session),
       );
+      saved = choice == _SaveChoice.saved;
       if (!context.mounted) return;
       if (choice == _SaveChoice.edit) {
-        await showEditorialDialog(context, session,
-            pageIndex: (session.entry.progress?.pageIndex ?? 0).clamp(0, document.pageCount - 1));
+        final result = await showEditorialDialog(context, session,
+            pageIndex: (session.initialEntry.progress?.pageIndex ?? 0)
+                .clamp(0, document.pageCount - 1));
+        saved = result?.saved == true;
       }
     } catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(error is StateError ? error.message.toString()
-              : '资料匹配未完成；书库记录和漫画文件保持不变。'),
-        ));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+          error is StateError ? error.message.toString()
+              : '资料匹配未完成；请重新打开后核对，漫画原文件未修改。',
+        )));
       }
     } finally {
-      await document?.close();
-      onChanged();
+      try {
+        await document?.close();
+      } catch (error, stack) {
+        FlutterError.reportError(FlutterErrorDetails(
+          exception: error, stack: stack, library: 'comicnotes metadata',
+          context: ErrorDescription('while closing a catalog-only metadata view'),
+        ));
+      }
+      // Merely opening or cancelling a lookup must not rebuild the library.
+      if (saved) _notifySaved();
     }
   }
 
@@ -93,8 +116,6 @@ class EditorialAccessScope extends InheritedWidget {
       old.onChanged != onChanged || old.native != native || old.searcher != searcher;
 }
 
-/// Visible window-level entry, so it does not depend on right-click menus or a
-/// hover-only information button. A single workflow owns the selection dialog.
 class EditorialToolbarButton extends StatefulWidget {
   const EditorialToolbarButton({super.key});
   @override
@@ -103,13 +124,15 @@ class EditorialToolbarButton extends StatefulWidget {
 
 class _EditorialToolbarButtonState extends State<EditorialToolbarButton> {
   bool _busy = false;
+
   Future<void> _open(EditorialAccessScope access) async {
-    if (_busy) return;
+    final catalog = access.catalog;
+    if (_busy || catalog is! SqliteLibraryCatalog) return;
     setState(() => _busy = true);
     try {
-      final choice = await showDialog<({DocumentId id, bool online})>(
+      final choice = await showDialog<EditorialVolumeChoice>(
         context: context,
-        builder: (_) => _VolumeMetadataPicker(catalog: access.catalog),
+        builder: (_) => EditorialVolumePicker(catalog: catalog),
       );
       if (!mounted || choice == null) return;
       if (choice.online) {
@@ -127,16 +150,30 @@ class _EditorialToolbarButtonState extends State<EditorialToolbarButton> {
     final access = EditorialAccessScope.maybeOf(context);
     if (access == null || !access.supported) return const SizedBox.shrink();
     final compact = MediaQuery.sizeOf(context).width < 430;
+    final action = _busy ? null : () => _open(access);
+    if (compact) {
+      return IconButton(
+        key: const ValueKey('library-metadata-entry'),
+        tooltip: '卷册资料：在线匹配、编辑目录与资料',
+        style: CNCompactWindowToolbar.buttonStyle(context),
+        onPressed: action,
+        icon: const Icon(CupertinoIcons.doc_text, size: 17),
+      );
+    }
     return Tooltip(
-      message: '卷册资料：在线匹配元数据、编辑目录与资料',
-      child: compact
-          ? IconButton(key: const ValueKey('library-metadata-entry'),
-              tooltip: '卷册资料', onPressed: _busy ? null : () => _open(access),
-              icon: const Icon(Icons.manage_search, size: 20))
-          : TextButton.icon(key: const ValueKey('library-metadata-entry'),
-              onPressed: _busy ? null : () => _open(access),
-              icon: const Icon(Icons.manage_search, size: 18),
-              label: const Text('卷册资料')),
+      message: '在线匹配元数据、编辑目录与资料',
+      child: TextButton.icon(
+        key: const ValueKey('library-metadata-entry'),
+        style: TextButton.styleFrom(
+          foregroundColor: CNPalette.of(context).textSecondary,
+          minimumSize: const Size(0, 30),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        onPressed: action,
+        icon: const Icon(CupertinoIcons.doc_text, size: 17),
+        label: const Text('卷册资料', style: TextStyle(fontSize: 13)),
+      ),
     );
   }
 }
@@ -153,6 +190,7 @@ class _MatchedMetadataSave extends StatefulWidget {
 class _MatchedMetadataSaveState extends State<_MatchedMetadataSave> {
   bool _saving = false;
   String? _error;
+
   Future<void> _save() async {
     if (_saving) return;
     setState(() { _saving = true; _error = null; });
@@ -168,111 +206,33 @@ class _MatchedMetadataSaveState extends State<_MatchedMetadataSave> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: false,
-    child: CNDialog(
-      title: const Text('保存匹配的卷册资料'),
-      maxWidth: 540,
-      content: Column(mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('${widget.session.entry.series.title} · ${volumeDisplayName(widget.session.entry)}'),
-          const SizedBox(height: 12),
-          const Text('所选候选已加入本次草稿，尚未写入书库。保存只更新漫笺资料，不修改漫画或网盘文件，也不覆盖个人笔记与阅读进度。'),
-          if (_saving) const Padding(padding: EdgeInsets.only(top: 12),
-              child: LinearProgressIndicator()),
-          if (_error != null) Padding(padding: const EdgeInsets.only(top: 12),
-              child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
-        ]),
-      actions: [
-        TextButton(onPressed: _saving ? null : () => Navigator.pop(context, _SaveChoice.discard),
-            child: const Text('放弃本次草稿')),
-        TextButton(onPressed: _saving ? null : () => Navigator.pop(context, _SaveChoice.edit),
-            child: const Text('继续编辑')),
-        FilledButton(onPressed: _saving ? null : _save, child: const Text('保存到书库')),
-      ],
-    ),
-  );
-}
-
-class _VolumeMetadataPicker extends StatefulWidget {
-  const _VolumeMetadataPicker({required this.catalog});
-  final LibraryCatalog catalog;
-  @override
-  State<_VolumeMetadataPicker> createState() => _VolumeMetadataPickerState();
-}
-
-class _VolumeMetadataPickerState extends State<_VolumeMetadataPicker> {
-  final _search = TextEditingController();
-  Timer? _debounce;
-  String _query = '';
-  DocumentId? _selected;
-  late final List<LibraryEntry> _entries = widget.catalog.browseEntries.toList();
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    _search.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final results = _entries.where((entry) =>
-      '${entry.series.title} ${entry.series.originalTitle ?? ''} ${entry.publication.title} '
-      '${entry.document.title ?? ''} ${entry.edition ?? ''}'
-          .toLowerCase().contains(_query.toLowerCase())).toList();
-    final selected = _selected == null ? null : widget.catalog.browseDocument(_selected!);
-    final canMatch = selected != null && selected.document.fingerprint?.isNotEmpty == true &&
-        selected.document.pageCount > 0;
-    void choose(bool online) {
-      if (selected == null) return;
-      Navigator.pop(context, (id: selected.document.id, online: online));
-    }
-    return CNDialog(
-      title: const Text('卷册资料'), maxWidth: 720,
-      content: SizedBox(width: 640,
-        height: math.min(500.0, MediaQuery.sizeOf(context).height * .62),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Text('先选择具体一卷，再在线匹配书目，或编辑该卷的章节与资料。不会自动批量刮削。'),
-          const SizedBox(height: 12),
-          TextField(key: const ValueKey('metadata-volume-search'), controller: _search,
-            decoration: const InputDecoration(labelText: '搜索作品、卷名或版本',
-                prefixIcon: Icon(Icons.search), isDense: true),
-            onChanged: (value) {
-              _debounce?.cancel();
-              _debounce = Timer(const Duration(milliseconds: 150), () {
-                if (mounted) setState(() => _query = value.trim());
-              });
-            }),
-          const SizedBox(height: 8),
-          Expanded(child: results.isEmpty
-              ? const Center(child: Text('没有找到卷册。'))
-              : ListView.builder(itemCount: math.min(results.length, 250),
-                  itemBuilder: (context, index) {
-                    final entry = results[index];
-                    return ListTile(
-                      key: ValueKey('metadata-volume-${entry.document.id.value}'),
-                      selected: _selected == entry.document.id,
-                      leading: Icon(_selected == entry.document.id
-                          ? Icons.radio_button_checked : Icons.radio_button_off),
-                      title: Text(entry.series.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text('${volumeDisplayName(entry, includeVolumeTitle: true)}'
-                          '${entry.edition == null ? '' : ' · ${entry.edition}'}',
-                          maxLines: 2, overflow: TextOverflow.ellipsis),
-                      onTap: () => setState(() => _selected = entry.document.id),
-                    );
-                  })),
-          if (results.length > 250) const Text('仅显示前 250 项，请输入更多文字缩小范围。'),
-          if (selected != null && !canMatch)
-            const Text('此卷尚未建立稳定页面记录。请先打开一次漫画，再在线匹配资料。'),
-        ])),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
-        TextButton(onPressed: selected == null ? null : () => choose(false),
-            child: const Text('编辑目录与资料')),
-        FilledButton.icon(onPressed: canMatch ? () => choose(true) : null,
-            icon: const Icon(Icons.travel_explore), label: const Text('在线匹配本卷')),
-      ],
+    // The book may be removed elsewhere while this dialog is open. Render the
+    // pinned identity; save performs the live version/ownership recheck.
+    final entry = widget.session.initialEntry;
+    return PopScope(
+      canPop: false,
+      child: CNDialog(
+        title: const Text('保存匹配的卷册资料'),
+        maxWidth: 540,
+        content: Column(mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('${entry.series.title} · ${volumeDisplayName(entry)}'),
+            const SizedBox(height: 12),
+            const Text('所选候选已加入本次草稿，尚未写入书库。保存不修改漫画或网盘文件，也不覆盖个人笔记与阅读进度。'),
+            if (_saving) const Padding(padding: EdgeInsets.only(top: 12),
+                child: LinearProgressIndicator()),
+            if (_error != null) Padding(padding: const EdgeInsets.only(top: 12),
+                child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+          ]),
+        actions: [
+          TextButton(onPressed: _saving ? null : () => Navigator.pop(context, _SaveChoice.discard),
+              child: const Text('放弃本次草稿')),
+          TextButton(onPressed: _saving ? null : () => Navigator.pop(context, _SaveChoice.edit),
+              child: const Text('继续编辑')),
+          FilledButton(onPressed: _saving ? null : _save, child: const Text('保存到书库')),
+        ],
+      ),
     );
   }
 }

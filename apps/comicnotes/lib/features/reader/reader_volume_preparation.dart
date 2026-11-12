@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -12,6 +13,9 @@ List<int> _firstScreenPages(
   required ReaderPreferences preferences,
   List<int> standalonePages = const [],
 }) {
+  if (page < 0 || page >= document.pageCount) {
+    throw RangeError.range(page, 0, document.pageCount - 1, 'page');
+  }
   final layout = ReaderLayoutEngine(
     mode: preferences.doublePage && preferences.layout != 'continuous'
         ? ReaderPageMode.double
@@ -30,7 +34,9 @@ List<int> _firstScreenPages(
   ];
 }
 
-/// Validate only the pages that the target viewport will show on entry.
+/// Prepare only the visible spread, with at most two operations in flight.
+/// Future.wait is deliberately not eagerError: all reads must settle before a
+/// failed/cancelled preparation returns ownership for the caller's cleanup.
 Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
   ComicDocument document, {
   required int page,
@@ -39,92 +45,98 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
   required CancellationToken cancellation,
   List<int> standalonePages = const [],
 }) async {
-  final pages = _firstScreenPages(
-    document,
-    page: page,
-    preferences: preferences,
-    standalonePages: standalonePages,
+  cancellation.throwIfCancelled();
+  final pages = _firstScreenPages(document, page: page,
+      preferences: preferences, standalonePages: standalonePages);
+  final width = math.max(1, decodeWidth ~/ pages.length);
+  final prepared = await Future.wait(
+    pages.map((index) => _preparePage(document, index, width, cancellation)),
+    eagerError: false,
   );
-  final bytes = <int, Uint8List>{};
-  for (final index in pages) {
-    cancellation.throwIfCancelled();
-    final Uint8List data;
-    try {
-      // Keep ownership until any in-flight document read has settled.
-      data = await document.readPage(index);
-    } on SourceException {
-      rethrow;
-    } on ComicDocumentFingerprintMismatch {
-      rethrow;
-    } catch (_) {
-      throw const ComicDocumentException('无法读取目标页面。');
-    }
-    cancellation.throwIfCancelled();
-    final provider = readerImageProvider(
-      data,
-      width: decodeWidth ~/ pages.length,
-    );
-    final stream = provider.resolve(ImageConfiguration.empty);
-    final decoded = Completer<void>();
-    final listener = ImageStreamListener(
-      (frame, _) {
-        frame.dispose();
-        if (!decoded.isCompleted) decoded.complete();
-      },
-      onError: (_, _) {
-        if (!decoded.isCompleted) {
-          decoded.completeError(const ComicDocumentException('无法显示目标页面。'));
-        }
-      },
-    );
-    stream.addListener(listener);
-    try {
-      await cancellation.wait(decoded.future);
-    } finally {
-      stream.removeListener(listener);
-    }
-    bytes[index] = data;
-  }
-  return bytes;
+  cancellation.throwIfCancelled();
+  return Map.fromEntries(prepared);
 }
 
-/// The reader cache consumes these bytes once, then owns their normal lifetime.
+Future<MapEntry<int, Uint8List>> _preparePage(
+  ComicDocument document,
+  int index,
+  int decodeWidth,
+  CancellationToken cancellation,
+) async {
+  cancellation.throwIfCancelled();
+  final Uint8List data;
+  try {
+    data = await document.readPage(index);
+  } on SourceException {
+    rethrow;
+  } on ComicDocumentFingerprintMismatch {
+    rethrow;
+  } catch (_) {
+    throw const ComicDocumentException('无法读取目标页面。');
+  }
+  cancellation.throwIfCancelled();
+  final provider = readerImageProvider(data, width: decodeWidth);
+  final stream = provider.resolve(ImageConfiguration.empty);
+  final decoded = Completer<void>();
+  final listener = ImageStreamListener(
+    (frame, _) {
+      frame.dispose();
+      if (!decoded.isCompleted) decoded.complete();
+    },
+    onError: (_, _) {
+      if (!decoded.isCompleted) {
+        decoded.completeError(const ComicDocumentException('无法显示目标页面。'));
+      }
+    },
+  );
+  decoded.future.ignore();
+  stream.addListener(listener);
+  try {
+    await cancellation.wait(decoded.future);
+  } finally {
+    stream.removeListener(listener);
+  }
+  cancellation.throwIfCancelled();
+  return MapEntry(index, data);
+}
+
+/// The reader consumes prepared bytes once. Concurrent requests for a warming
+/// page share its operation; close joins all reads before releasing the source.
 class PreparedVolumeDocument extends ComicDocument
     implements ComicPresentation, ComicInfoDocument {
-  PreparedVolumeDocument(this._inner, Map<int, Uint8List> firstScreen)
-    : _firstScreen = firstScreen.map(
-        (page, data) => MapEntry(page, Future.value(data)),
-      );
+  PreparedVolumeDocument(this._inner, Map<int, Uint8List> firstScreen) {
+    for (final entry in firstScreen.entries) {
+      _checkPage(entry.key);
+      _firstScreen[entry.key] = Future.value(entry.value);
+    }
+  }
 
-  // The initial reader can report its own image errors. Start its visible
-  // reads while the launcher restores notes, without waiting to enter the UI.
   PreparedVolumeDocument.warming(
     this._inner, {
     required int page,
     required ReaderPreferences preferences,
     List<int> standalonePages = const [],
-  }) : _firstScreen = {
-         for (final index in _firstScreenPages(
-           _inner,
-           page: page,
-           preferences: preferences,
-           standalonePages: standalonePages,
-         ))
-           index: Future.sync(() => _inner.readPage(index)),
-       } {
-    for (final read in _firstScreen.values) {
-      // A fast source error can arrive before the reader takes ownership.
-      read.ignore();
+  }) {
+    for (final index in _firstScreenPages(_inner, page: page,
+        preferences: preferences, standalonePages: standalonePages)) {
+      _firstScreen[index] = _startRead(index, () => _inner.readPage(index));
     }
   }
 
   final ComicDocument _inner;
-  final Map<int, Future<Uint8List>> _firstScreen;
+  final _firstScreen = <int, Future<Uint8List>>{};
+  final _inFlight = <Object, Future<Uint8List>>{};
+  static final _coverKey = Object();
+  Future<void>? _closing;
 
   @override
   DocumentId get id => _inner.id;
   @override
   String get fingerprint => _inner.fingerprint;
+  @override
+  int get pageCount => _inner.pageCount;
+  @override
+  ComicPage pageAt(int index) => _inner.pageAt(index);
   @override
   List<ComicPage> get pages => _inner.pages;
   @override
@@ -133,14 +145,84 @@ class PreparedVolumeDocument extends ComicDocument
   ComicInfo? get embeddedComicInfo => _inner.embeddedComicInfo;
   @override
   bool get rightToLeft => _inner.prefersRightToLeft;
+
+  void _checkPage(int index) {
+    if (index < 0 || index >= pageCount) {
+      throw RangeError.range(index, 0, pageCount - 1, 'index');
+    }
+  }
+
+  void _ensureOpen() {
+    if (_closing != null) throw StateError('Prepared document is closed');
+  }
+
+  Future<Uint8List> _startRead(Object key, Future<Uint8List> Function() read) {
+    _ensureOpen();
+    final existing = _inFlight[key];
+    if (existing != null) return existing;
+    final completion = Completer<Uint8List>();
+    final operation = completion.future;
+    // Register before invoking an upstream that can throw synchronously or
+    // return SynchronousFuture. Cleanup never captures an unassigned future.
+    _inFlight[key] = operation;
+    operation.ignore();
+    unawaited(_performRead(key, completion, read));
+    return operation;
+  }
+
+  Future<void> _performRead(Object key, Completer<Uint8List> completion,
+      Future<Uint8List> Function() read) async {
+    try {
+      final bytes = await read();
+      _ensureOpen();
+      completion.complete(bytes);
+    } catch (error, stack) {
+      completion.completeError(error, stack);
+    } finally {
+      if (identical(_inFlight[key], completion.future)) _inFlight.remove(key);
+    }
+  }
+
   @override
-  Future<Uint8List> readCover() => _inner.coverBytes();
+  Future<Uint8List> readCover() async {
+    _ensureOpen();
+    return _startRead(_coverKey, _inner.coverBytes);
+  }
+
   @override
-  Future<Uint8List> readPage(int index) async =>
-      _firstScreen.remove(index) ?? _inner.readPage(index);
+  Future<Uint8List> readPage(int index) async {
+    _ensureOpen();
+    _checkPage(index);
+    final prepared = _firstScreen.remove(index);
+    final bytes = await (prepared ?? _startRead(index, () => _inner.readPage(index)));
+    _ensureOpen();
+    return bytes;
+  }
+
   @override
-  Future<void> close() async {
+  Future<void> close() {
+    final closing = _closing;
+    if (closing != null) return closing;
+    final completion = Completer<void>();
+    // Publish before awaiting: no new read can start; every caller joins close.
+    _closing = completion.future;
     _firstScreen.clear();
-    await _inner.close();
+    unawaited(_finishClose(completion));
+    return completion.future;
+  }
+
+  Future<void> _finishClose(Completer<void> completion) async {
+    try {
+      await Future.wait([
+        for (final read in _inFlight.values.toList(growable: false))
+          read.then<void>((_) {}, onError: (Object _, StackTrace __) {}),
+      ]);
+      await _inner.close();
+      completion.complete();
+    } catch (error, stack) {
+      completion.completeError(error, stack);
+    } finally {
+      _inFlight.clear();
+    }
   }
 }

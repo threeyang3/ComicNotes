@@ -2,9 +2,9 @@ import 'package:flutter/cupertino.dart'
     show CupertinoActionSheet, CupertinoActionSheetAction, showCupertinoModalPopup;
 import 'package:flutter/material.dart';
 
+import 'glass.dart' show CNCheckedMenuItem;
 import 'modal_activity.dart';
 
-// Scope the guard to the owning Navigator, not the process or a native view.
 final _menuOwners = Expando<Object>('comicnotes-menu-owner');
 
 String _menuText(Widget? child, BuildContext context) {
@@ -27,12 +27,54 @@ String _menuText(Widget? child, BuildContext context) {
   return '';
 }
 
-/// Application menus use the event loop of the controls that opened them.
-///
-/// NSMenu tracking through a synchronous platform callback can consume pointer
-/// releases and re-enter the engine. Restoring firstResponder alone cannot
-/// repair that sequence. Flutter routes own pointer cancellation, keyboard
-/// focus and the modal barrier; the macOS system menu bar remains native.
+List<PopupMenuEntry<T>> _desktopEntries<T>(
+  BuildContext context,
+  List<PopupMenuEntry<T>> items,
+) {
+  final theme = Theme.of(context);
+  if (!const {TargetPlatform.macOS, TargetPlatform.windows, TargetPlatform.linux}
+      .contains(theme.platform)) return items;
+  final style = theme.textTheme.bodyMedium?.copyWith(fontSize: 13);
+  final labelStyle = theme.popupMenuTheme.labelTextStyle ??
+      WidgetStateProperty.resolveWith<TextStyle?>((states) => style?.copyWith(
+        color: states.contains(WidgetState.disabled)
+            ? theme.colorScheme.onSurface.withValues(alpha: .38)
+            : theme.colorScheme.onSurface,
+      ));
+  return [
+    for (final item in items)
+      if (item is CheckedPopupMenuItem<T>)
+        CNCheckedMenuItem<T>(
+          key: item.key,
+          value: item.value,
+          checked: item.checked,
+          enabled: item.enabled,
+          onTap: item.onTap,
+          mouseCursor: item.mouseCursor,
+          labelTextStyle: item.labelTextStyle ?? labelStyle,
+          child: item.child ?? const SizedBox.shrink(),
+        )
+      else if (item is PopupMenuItem<T> && item.runtimeType == PopupMenuItem<T>)
+        PopupMenuItem<T>(
+          key: item.key,
+          value: item.value,
+          enabled: item.enabled,
+          onTap: item.onTap,
+          height: item.height == kMinInteractiveDimension ? 32 : item.height,
+          padding: item.padding ?? const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          textStyle: item.textStyle ?? style,
+          labelTextStyle: item.labelTextStyle ?? labelStyle,
+          mouseCursor: item.mouseCursor,
+          child: item.child,
+        )
+      else
+        // Preserve custom entry subclasses, callbacks and semantics unchanged.
+        item,
+  ];
+}
+
+/// Routes own input and focus. Do not call NSMenu.popUp across a platform
+/// channel: firstResponder restoration alone cannot repair consumed releases.
 Future<T?> cnShowMenu<T>({
   required BuildContext context,
   required List<PopupMenuEntry<T>> items,
@@ -104,14 +146,21 @@ Future<T?> cnShowMenu<T>({
       final overlay = navigator.overlay?.context.findRenderObject();
       if (overlay is! RenderBox || !overlay.attached || !overlay.hasSize) return null;
       final selected = await showMenu<T>(
-        context: context, items: items, initialValue: initialValue,
-        semanticLabel: semanticLabel, useRootNavigator: useRootNavigator,
-        requestFocus: requestFocus ?? true, elevation: elevation,
-        shadowColor: shadowColor, surfaceTintColor: surfaceTintColor,
-        shape: shape, menuPadding: menuPadding, color: color,
-        constraints: constraints, clipBehavior: clipBehavior, routeSettings: routeSettings,
-        // Do not leave a fading desktop barrier intercepting the next click.
-        // Navigator restores focus; no timer is allowed to steal it afterwards.
+        context: context,
+        items: _desktopEntries(context, items),
+        initialValue: initialValue,
+        semanticLabel: semanticLabel,
+        useRootNavigator: useRootNavigator,
+        requestFocus: requestFocus ?? true,
+        elevation: elevation,
+        shadowColor: shadowColor,
+        surfaceTintColor: surfaceTintColor,
+        shape: shape,
+        menuPadding: menuPadding,
+        color: color,
+        constraints: constraints,
+        clipBehavior: clipBehavior,
+        routeSettings: routeSettings,
         popUpAnimationStyle: platform == TargetPlatform.macOS
             ? AnimationStyle.noAnimation : popUpAnimationStyle,
         position: position ?? RelativeRect.fromSize(
@@ -124,8 +173,6 @@ Future<T?> cnShowMenu<T>({
   }
 }
 
-/// Typed popup values and styling remain intact. Native glass must leave this
-/// widget in Flutter rather than extracting a second NSMenu lifecycle.
 class CNPopupMenuButton<T> extends PopupMenuButton<T> {
   const CNPopupMenuButton({
     super.key,
@@ -172,8 +219,6 @@ class _CNPopupMenuButtonState<T> extends PopupMenuButtonState<T> {
   void showButtonMenu() async {
     if (!mounted || _showing || !widget.enabled) return;
     _showing = true;
-    // Freeze callbacks with the displayed entries. A background rebuild must
-    // not reinterpret a clicked value using another book's new callback.
     final selectedCallback = widget.onSelected;
     final cancelledCallback = widget.onCanceled;
     T? value;
@@ -207,8 +252,6 @@ class _CNPopupMenuButtonState<T> extends PopupMenuButtonState<T> {
       _showing = false;
     }
     if (!completed || !mounted) return;
-    // Actions run after release. Opening another dialog must not be followed
-    // by stale focus restoration to the old control.
     if (value == null) {
       cancelledCallback?.call();
     } else {
