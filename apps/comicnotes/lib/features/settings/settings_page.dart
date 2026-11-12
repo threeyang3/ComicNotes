@@ -501,6 +501,7 @@ class _SettingsPageState extends State<SettingsPage>
       const {
         'startupPage': 'startup',
         'libraryCoverWidth': 'library-cover-width',
+        'homeCoverWidth': 'home-cover-width',
         'seriesVolumesPerPage': 'series-page-size',
         'seriesVolumeLayout': 'series-volume-layout',
         'seriesDescriptionPosition': 'series-description-position',

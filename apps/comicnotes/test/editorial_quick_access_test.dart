@@ -2,7 +2,8 @@ import 'package:comicnotes/features/editorial/editorial_catalog_document.dart';
 import 'package:comicnotes/features/editorial/editorial_quick_access.dart';
 import 'package:comicnotes/features/editorial/online_metadata_client.dart';
 import 'package:comicnotes/features/editorial/online_metadata_match.dart';
-import 'package:comicnotes/features/library/library_window_toolbar.dart';
+import 'package:comicnotes/features/library/library_screen.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
@@ -41,6 +42,22 @@ void main() {
         addTearDown(tester.view.resetDevicePixelRatio);
         final fixture = EditorialFixture();
         addTearDown(fixture.close);
+        const other = SeriesId('other-series');
+        fixture.catalog.add(
+          LibraryEntry(
+            series: Series(id: other, title: '其他作品'),
+            publication: const Publication(
+              id: PublicationId('other-volume'),
+              seriesId: other,
+              title: '其他作品第 1 卷',
+            ),
+            document: Document(
+              id: const DocumentId('other-book'),
+              format: DocumentFormat.cbz,
+              pageCount: 3,
+            ),
+          ),
+        );
         final search = _Search();
         var opens = 0;
         await _mount(
@@ -51,12 +68,26 @@ void main() {
           () => opens++,
         );
         expect(
-          find.byKey(const ValueKey('library-metadata-entry')),
+          find.byKey(const ValueKey('series-metadata-entry')),
           findsOneWidget,
         );
-        await tester.tap(find.byKey(const ValueKey('library-metadata-entry')));
+        await tester.tap(find.byKey(const ValueKey('series-metadata-entry')));
         await tester.pumpAndSettle();
         expect(find.text('在线匹配本卷'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('metadata-volume-other-book')),
+          findsNothing,
+        );
+        final searchField = find.byKey(
+          const ValueKey('metadata-volume-search'),
+        );
+        await tester.enterText(searchField, '其他作品');
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pumpAndSettle();
+        expect(find.text('没有找到卷册。'), findsOneWidget);
+        await tester.enterText(searchField, '');
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pumpAndSettle();
         expect(search.calls, 0);
         await tester.tap(
           find.byKey(const ValueKey('metadata-volume-editorial-book')),
@@ -120,7 +151,7 @@ void main() {
       native,
       () => throw StateError('Unexpected comic file open'),
     );
-    await tester.tap(find.byKey(const ValueKey('library-metadata-entry')));
+    await tester.tap(find.byKey(const ValueKey('series-metadata-entry')));
     await tester.pumpAndSettle();
     await tester.tap(
       find.byKey(const ValueKey('metadata-volume-editorial-book')),
@@ -172,19 +203,24 @@ Future<void> _mount(
         },
         child: child!,
       ),
-      home: Scaffold(
-        appBar: LibraryWindowToolbar(
-          collapsed: false,
-          onToggleSidebar: () {},
-          onImport: () {},
-          onAdd: () {},
-          onSources: null,
-        ),
-        body: const Text('书库'),
+      home: LibraryScreen(
+        catalog: fixture.catalog,
+        openDocument: (_) async {
+          onOpen();
+          return fixture.document;
+        },
       ),
     ),
   );
   await tester.pumpAndSettle();
+  final action = find.byKey(const ValueKey('series-metadata-entry'));
+  expect(action, findsNothing);
+  await tester.tap(find.text('全部').first);
+  await tester.pumpAndSettle();
+  expect(action, findsNothing);
+  await tester.tap(find.byKey(ValueKey(editorialSeries.value)));
+  await tester.pumpAndSettle();
+  expect(action.hitTestable(), findsOneWidget);
 }
 
 class _Search implements OnlineMetadataSearcher {

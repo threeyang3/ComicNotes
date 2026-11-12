@@ -655,7 +655,13 @@ void main() {
     await tester.pumpWidget(ComicNotesApp(catalog: MemoryLibraryCatalog()));
     await tester.tap(find.text('全部').first);
     await tester.pumpAndSettle();
-    expect(find.byTooltip('添加漫画').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('导入漫画').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('添加漫画'), findsNothing);
+    for (final label in ['全部状态', '全部连载状态', '全部作者']) {
+      expect(find.text(label), findsNothing);
+    }
+    expect(find.text('系列').hitTestable(), findsOneWidget);
+    expect(find.text('单本').hitTestable(), findsOneWidget);
     expect(find.byTooltip('书库选项').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

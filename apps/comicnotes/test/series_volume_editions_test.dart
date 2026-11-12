@@ -262,6 +262,11 @@ void main() {
       ]);
       await _open(tester, catalog);
       await _chooseFilter(tester, '台版');
+      final tools = find.byKey(const ValueKey('series-volume-tools'));
+      expect(
+        find.descendant(of: tools, matching: find.byTooltip('多选')),
+        findsOneWidget,
+      );
       await tester.tap(find.byTooltip('多选'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('全选此版本'));

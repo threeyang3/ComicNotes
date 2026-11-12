@@ -44,50 +44,62 @@ void main() {
     ]);
   }
 
-  testWidgets('home size is shared with the library and survives restart', (
-    tester,
-  ) async {
-    viewport(tester);
-    final directory = Directory.systemTemp.createTempSync(
-      'display-preferences-',
-    );
-    addTearDown(() => directory.deleteSync(recursive: true));
-    final file = File('${directory.path}/app-preferences.json');
-    final preferences = AppPreferencesStore(file: file);
-    addTearDown(preferences.dispose);
-    final data = catalog();
-    await tester.pumpWidget(
-      ComicNotesApp(catalog: data, appPreferences: preferences),
-    );
-    await tester.pumpAndSettle();
-    final poster = find.byKey(
-      const ValueKey('home-recent-added:display-series'),
-    );
-    final before = tester.getSize(poster).width;
-    await tester.tap(find.byTooltip('主页封面尺寸'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('封面尺寸：特大'));
-    await tester.pumpAndSettle();
-    expect(preferences.value.libraryCoverWidth, 240);
-    expect(tester.getSize(poster).width, closeTo(before * 1.5, .01));
-    await tester.tap(find.text('全部').first);
-    await tester.pumpAndSettle();
-    expect(tester.widget<ShelfGrid>(find.byType(ShelfGrid)).coverWidth, 240);
-    await tester.pumpWidget(const SizedBox.shrink());
+  testWidgets(
+    'home size is adjusted in settings independently of the library',
+    (tester) async {
+      viewport(tester);
+      final directory = Directory.systemTemp.createTempSync(
+        'display-preferences-',
+      );
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final file = File('${directory.path}/app-preferences.json');
+      file.writeAsStringSync('{"libraryCoverWidth": 200}');
+      final preferences = AppPreferencesStore(file: file);
+      addTearDown(preferences.dispose);
+      final data = catalog();
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: data, appPreferences: preferences),
+      );
+      await tester.pumpAndSettle();
+      final poster = find.byKey(
+        const ValueKey('home-recent-added:display-series'),
+      );
+      final before = tester.getSize(poster).width;
+      expect(preferences.value.homeCoverWidth, 200);
+      expect(find.byTooltip('主页封面尺寸'), findsNothing);
+      await tester.tap(find.text('设置').first);
+      await tester.pumpAndSettle();
+      final size = find.byKey(const ValueKey('setting-home-cover-width'));
+      await tester.ensureVisible(size);
+      await tester.pumpAndSettle();
+      await tester.tap(size);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('特大').last);
+      await tester.pumpAndSettle();
+      expect(preferences.value.homeCoverWidth, 240);
+      expect(preferences.value.libraryCoverWidth, 200);
+      await tester.tap(find.text('主页').first);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(poster).width, closeTo(before * 1.2, .01));
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
+      expect(tester.widget<ShelfGrid>(find.byType(ShelfGrid)).coverWidth, 200);
+      await tester.pumpWidget(const SizedBox.shrink());
 
-    final restored = AppPreferencesStore(file: file);
-    addTearDown(restored.dispose);
-    await tester.pumpWidget(
-      ComicNotesApp(catalog: data, appPreferences: restored),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      tester.widget<LibraryHome>(find.byType(LibraryHome)).coverWidth,
-      240,
-    );
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+      final restored = AppPreferencesStore(file: file);
+      addTearDown(restored.dispose);
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: data, appPreferences: restored),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<LibraryHome>(find.byType(LibraryHome)).coverWidth,
+        240,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
     'detail keeps the current volume when changing page size and layout',

@@ -109,7 +109,14 @@ const settingsSections = <SettingsSection>[
     [
       SettingsItem(
         'libraryCoverWidth',
-        '默认封面尺寸',
+        '书库封面尺寸',
+        'rectangle.portrait',
+        SettingsControl.choice,
+        options: {'128': '小', '160': '中', '200': '大', '240': '特大'},
+      ),
+      SettingsItem(
+        'homeCoverWidth',
+        '主页封面尺寸',
         'rectangle.portrait',
         SettingsControl.choice,
         options: {'128': '小', '160': '中', '200': '大', '240': '特大'},
@@ -390,6 +397,7 @@ class SettingsMutations {
       'startupPage' => app.value.startupPage.name,
       'communityTagVisibility' => app.value.communityTagVisibility.name,
       'libraryCoverWidth' => app.value.libraryCoverWidth.toInt().toString(),
+      'homeCoverWidth' => app.value.homeCoverWidth.toInt().toString(),
       'seriesVolumesPerPage' => app.value.seriesVolumesPerPage.toString(),
       'seriesVolumeLayout' => app.value.seriesVolumeLayout.name,
       'seriesDescriptionPosition' => app.value.seriesDescriptionPosition.name,
@@ -411,7 +419,7 @@ class SettingsMutations {
     switch (spec.control) {
       case SettingsControl.choice:
         normalized = switch (id) {
-          'libraryCoverWidth' when value is num =>
+          'libraryCoverWidth' || 'homeCoverWidth' when value is num =>
             value.isFinite && value == value.toInt()
                 ? value.toInt().toString()
                 : throw const FormatException('设置值无效'),
@@ -455,6 +463,8 @@ class SettingsMutations {
         );
       case 'libraryCoverWidth':
         app.setLibraryCoverWidth(double.parse(normalized as String));
+      case 'homeCoverWidth':
+        app.setHomeCoverWidth(double.parse(normalized as String));
       case 'seriesVolumesPerPage':
         app.setSeriesVolumesPerPage(int.parse(normalized as String));
       case 'seriesVolumeLayout':

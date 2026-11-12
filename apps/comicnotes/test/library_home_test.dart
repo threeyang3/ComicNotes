@@ -55,7 +55,6 @@ Widget _app(
   VoidCallback? onWantToRead,
   VoidCallback? onReading,
   VoidCallback? onRecent,
-  VoidCallback? onImport,
   Brightness brightness = Brightness.light,
   bool opening = false,
   double textScale = 1,
@@ -75,7 +74,6 @@ Widget _app(
         onShowWantToRead: onWantToRead ?? () {},
         onShowReading: onReading ?? () {},
         onShowRecentAdded: onRecent ?? () {},
-        onImport: onImport ?? () {},
         opening: opening,
       ),
     ),
@@ -280,15 +278,13 @@ void main() {
     },
   );
 
-  testWidgets('library empty state has one import action', (tester) async {
-    var imports = 0;
-    await tester.pumpWidget(_app([], onImport: () => imports++));
+  testWidgets('empty home points to the window import menu', (tester) async {
+    await tester.pumpWidget(_app([]));
     expect(find.text('开始你的书库'), findsOneWidget);
+    expect(find.text('从左上角的「导入漫画」开始。'), findsOneWidget);
     expect(find.text('继续阅读'), findsNothing);
     expect(find.text('最近加入'), findsNothing);
-    expect(find.byType(FilledButton), findsOneWidget);
-    await tester.tap(_key('home-import'));
-    expect(imports, 1);
+    expect(find.byType(FilledButton), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

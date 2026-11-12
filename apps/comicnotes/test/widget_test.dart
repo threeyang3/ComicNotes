@@ -526,9 +526,9 @@ void main() {
     await tester.tap(find.text('全部').first);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('书库选项'));
+    await tester.tap(find.byTooltip('导入漫画'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('手动添加条目…'));
+    await tester.tap(find.text('手动创建条目…'));
     await tester.pump();
     await tester.enterText(find.byType(TextFormField).at(0), 'Blue Period');
     await tester.enterText(find.byType(TextFormField).at(1), 'Volume 1');
@@ -928,7 +928,7 @@ void main() {
 }
 
 Future<void> _chooseLocalFileImport(WidgetTester tester) async {
-  await tester.runAsync(() => tester.tap(find.byTooltip('添加漫画')));
+  await tester.runAsync(() => tester.tap(find.byTooltip('导入漫画')));
   await tester.pumpAndSettle();
   await tester.runAsync(() => tester.tap(find.text('导入本地文件…')));
 }

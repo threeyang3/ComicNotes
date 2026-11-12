@@ -127,11 +127,13 @@ void main() {
     // AppKit numeric popups retain numeric representedObject values, while
     // named layout/placement options use their shared serialized enum names.
     await change('libraryCoverWidth', 240);
+    await change('homeCoverWidth', 128);
     await change('seriesVolumesPerPage', 50);
     await change('seriesVolumeLayout', 'comfortable');
     await change('seriesDescriptionPosition', 'belowVolumes');
     final saved = await change('seriesResourceOverviewPosition', 'hidden');
     expect(saved['libraryCoverWidth'], 240);
+    expect(saved['homeCoverWidth'], 128);
     expect(saved['seriesVolumesPerPage'], 50);
     expect(saved['seriesVolumeLayout'], 'comfortable');
     expect(saved['seriesDescriptionPosition'], 'belowVolumes');
@@ -139,6 +141,7 @@ void main() {
     final restored = AppPreferencesStore(file: app.file);
     addTearDown(restored.dispose);
     expect(restored.value.libraryCoverWidth, 240);
+    expect(restored.value.homeCoverWidth, 128);
     expect(restored.value.seriesVolumesPerPage, 50);
     expect(restored.value.seriesVolumeLayout, SeriesVolumeLayout.comfortable);
     expect(

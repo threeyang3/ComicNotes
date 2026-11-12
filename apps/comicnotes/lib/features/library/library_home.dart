@@ -30,7 +30,6 @@ class LibraryHome extends StatelessWidget {
     required this.onShowWantToRead,
     required this.onShowReading,
     required this.onShowRecentAdded,
-    required this.onImport,
     this.searchController,
     this.onSearch,
     this.onExitSearch,
@@ -38,7 +37,6 @@ class LibraryHome extends StatelessWidget {
     this.opening = false,
     this.showPublicationStatusOnCovers = true,
     this.coverWidth = 160,
-    this.onCoverWidth,
   });
 
   final List<SeriesSummary> series;
@@ -47,14 +45,13 @@ class LibraryHome extends StatelessWidget {
   final ValueChanged<LibraryEntry> onRead;
   final ValueChanged<SeriesSummary> onShowSeries, onToggleWantToRead;
   final VoidCallback onShowLibrary, onShowWantToRead, onShowReading;
-  final VoidCallback onShowRecentAdded, onImport;
+  final VoidCallback onShowRecentAdded;
   final GlobalSearchController? searchController;
   final VoidCallback? onSearch, onExitSearch;
   final Widget? searchResults;
   final bool opening;
   final bool showPublicationStatusOnCovers;
   final double coverWidth;
-  final ValueChanged<double>? onCoverWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -84,33 +81,9 @@ class LibraryHome extends StatelessWidget {
   }
 
   Widget _header(BuildContext context) {
-    final title = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          '主页',
-          style: _text(CNPalette.of(context).textPrimary, 32, FontWeight.w700),
-        ),
-        if (onCoverWidth != null)
-          CNPopupMenuButton<double>(
-            tooltip: '主页封面尺寸',
-            icon: const Icon(CupertinoIcons.square_grid_2x2, size: 18),
-            onSelected: onCoverWidth,
-            itemBuilder: (_) => [
-              for (final size in <double, String>{
-                128: '小',
-                160: '中',
-                200: '大',
-                240: '特大',
-              }.entries)
-                CNCheckedMenuItem(
-                  value: size.key,
-                  checked: coverWidth == size.key,
-                  child: Text('封面尺寸：${size.value}'),
-                ),
-            ],
-          ),
-      ],
+    final title = Text(
+      '主页',
+      style: _text(CNPalette.of(context).textPrimary, 32, FontWeight.w700),
     );
     final search = searchController;
     if (search == null) return title;
@@ -197,7 +170,7 @@ class LibraryHome extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (available.isEmpty)
-            _EmptyHome(onImport: onImport)
+            const _EmptyHome()
           else ...[
             _HomeSection(
               id: 'reading',
@@ -283,8 +256,7 @@ TextStyle _text(Color color, double size, [FontWeight? weight]) => TextStyle(
 );
 
 class _EmptyHome extends StatelessWidget {
-  const _EmptyHome({required this.onImport});
-  final VoidCallback onImport;
+  const _EmptyHome();
 
   @override
   Widget build(BuildContext context) {
@@ -301,17 +273,7 @@ class _EmptyHome extends StatelessWidget {
             style: _text(palette.textPrimary, 20, FontWeight.w600),
           ),
           const SizedBox(height: 8),
-          Text(
-            '导入漫画后，即可在这里继续阅读和整理欲读清单。',
-            style: _text(palette.textSecondary, 13),
-          ),
-          const SizedBox(height: 20),
-          FilledButton.icon(
-            key: const ValueKey('home-import'),
-            onPressed: onImport,
-            icon: const Icon(CupertinoIcons.plus, size: 16),
-            label: const Text('导入漫画'),
-          ),
+          Text('从左上角的「导入漫画」开始。', style: _text(palette.textSecondary, 13)),
         ],
       ),
     );

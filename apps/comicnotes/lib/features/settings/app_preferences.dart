@@ -61,6 +61,7 @@ class AppPreferences {
     this.seriesReadingStatusSource = SeriesReadingStatusSource.local,
     this.showPublicationStatusOnCovers = true,
     this.libraryCoverWidth = 160,
+    this.homeCoverWidth = 160,
     this.seriesVolumesPerPage = 10,
     this.seriesVolumeLayout = SeriesVolumeLayout.adaptive,
     this.seriesDescriptionPosition = SeriesInfoPosition.aboveVolumes,
@@ -87,6 +88,7 @@ class AppPreferences {
   static const noteGalleryCardWidths = [160.0, 220.0, 280.0, 360.0];
 
   final double libraryCoverWidth;
+  final double homeCoverWidth;
   final int seriesVolumesPerPage;
   final SeriesVolumeLayout seriesVolumeLayout;
   final SeriesInfoPosition seriesDescriptionPosition;
@@ -109,6 +111,7 @@ class AppPreferences {
     SeriesReadingStatusSource? seriesReadingStatusSource,
     bool? showPublicationStatusOnCovers,
     double? libraryCoverWidth,
+    double? homeCoverWidth,
     int? seriesVolumesPerPage,
     SeriesVolumeLayout? seriesVolumeLayout,
     SeriesInfoPosition? seriesDescriptionPosition,
@@ -129,6 +132,7 @@ class AppPreferences {
     showPublicationStatusOnCovers:
         showPublicationStatusOnCovers ?? this.showPublicationStatusOnCovers,
     libraryCoverWidth: libraryCoverWidth ?? this.libraryCoverWidth,
+    homeCoverWidth: homeCoverWidth ?? this.homeCoverWidth,
     seriesVolumesPerPage: seriesVolumesPerPage ?? this.seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout ?? this.seriesVolumeLayout,
     seriesDescriptionPosition:
@@ -159,6 +163,7 @@ class AppPreferences {
     seriesReadingStatusSource: seriesReadingStatusSource,
     showPublicationStatusOnCovers: showPublicationStatusOnCovers,
     libraryCoverWidth: libraryCoverWidth,
+    homeCoverWidth: homeCoverWidth,
     seriesVolumesPerPage: seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout,
     seriesDescriptionPosition: seriesDescriptionPosition,
@@ -205,6 +210,9 @@ class AppPreferences {
     showPublicationStatusOnCovers:
         json['showPublicationStatusOnCovers'] != false,
     libraryCoverWidth: _readCoverWidth(json['libraryCoverWidth']),
+    homeCoverWidth: _readCoverWidth(
+      json['homeCoverWidth'] ?? json['libraryCoverWidth'],
+    ),
     seriesVolumesPerPage: _readPageSize(json['seriesVolumesPerPage']),
     seriesVolumeLayout:
         SeriesVolumeLayout.values
@@ -323,6 +331,7 @@ class AppPreferences {
     'seriesReadingStatusSource': seriesReadingStatusSource.name,
     'showPublicationStatusOnCovers': showPublicationStatusOnCovers,
     'libraryCoverWidth': libraryCoverWidth,
+    'homeCoverWidth': homeCoverWidth,
     'seriesVolumesPerPage': seriesVolumesPerPage,
     'seriesVolumeLayout': seriesVolumeLayout.name,
     'seriesDescriptionPosition': seriesDescriptionPosition.name,
@@ -378,6 +387,9 @@ class AppPreferencesStore extends ChangeNotifier {
       _save(_value.copyWith(seriesReadingStatusSource: value));
   void setShowPublicationStatusOnCovers(bool value) =>
       _save(_value.copyWith(showPublicationStatusOnCovers: value));
+  void setHomeCoverWidth(double value) => _save(
+    _value.copyWith(homeCoverWidth: AppPreferences._readCoverWidth(value)),
+  );
   void setLibraryCoverWidth(double value) => _save(
     _value.copyWith(libraryCoverWidth: AppPreferences._readCoverWidth(value)),
   );
@@ -432,6 +444,7 @@ class AppPreferencesStore extends ChangeNotifier {
         next.showPublicationStatusOnCovers ==
             _value.showPublicationStatusOnCovers &&
         next.libraryCoverWidth == _value.libraryCoverWidth &&
+        next.homeCoverWidth == _value.homeCoverWidth &&
         next.seriesVolumesPerPage == _value.seriesVolumesPerPage &&
         next.seriesVolumeLayout == _value.seriesVolumeLayout &&
         next.seriesDescriptionPosition == _value.seriesDescriptionPosition &&

@@ -75,7 +75,7 @@ void main() {
   });
 
   testWidgets(
-    'all-library plus offers every implemented route and reaches cloud browser',
+    'window import menu offers every route without a duplicate library action',
     (tester) async {
       _view(tester);
       final catalog = MemoryLibraryCatalog();
@@ -111,7 +111,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('添加漫画'));
+      expect(find.byTooltip('添加漫画'), findsNothing);
+      expect(find.byTooltip('导入漫画'), findsOneWidget);
+      await tester.tap(find.byTooltip('导入漫画'));
       await tester.pumpAndSettle();
       for (final title in ['导入本地文件…', '导入本地文件夹…', '从网盘添加…', '手动创建条目…']) {
         expect(find.text(title), findsOneWidget);
@@ -157,7 +159,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('添加漫画'));
+      await tester.tap(find.byTooltip('导入漫画'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('导入本地文件夹…'));
       await _until(

@@ -79,6 +79,7 @@ class NativeSettingsController with WidgetsBindingObserver {
       'communityTagVisibility':
           appPreferences.value.communityTagVisibility.name,
       'libraryCoverWidth': appPreferences.value.libraryCoverWidth,
+      'homeCoverWidth': appPreferences.value.homeCoverWidth,
       'seriesVolumesPerPage': appPreferences.value.seriesVolumesPerPage,
       'seriesVolumeLayout': appPreferences.value.seriesVolumeLayout.name,
       'seriesDescriptionPosition':
