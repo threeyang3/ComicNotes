@@ -14,6 +14,7 @@ Usage: bash tools/run_manjian_acceptance.sh <mode> [input]
   local-metadata <Conan-volume-1.cbz> <manga.epub> <manga.pdf>
   editorial-aot <AOT-volume-1.cbz> <AOT-volume-2.cbz> <AOT-volume-3.cbz>
   editorial-chainsaw <Chainsaw-volume-1.pdf> <Chainsaw-volume-2.pdf> <Chainsaw-volume-3.pdf>
+  editorial-pdf-xref <Chainsaw-volume-11.pdf>
   editorial-epub <manga-volume-1.epub> <manga-volume-2.epub> <NCX-only-manga.epub>
   light-preview
   quark-preview [--restart]
@@ -30,7 +31,7 @@ case "$mode" in
   editorial-samples|editorial-aot|editorial-chainsaw|editorial-epub|local-metadata)
     [[ $# == 4 && -f "$2" && -f "$3" && -f "$4" ]] || usage
     ;;
-  editorial-online) [[ $# == 2 && -f "$input" ]] || usage ;;
+  editorial-online|editorial-pdf-xref) [[ $# == 2 && -f "$input" ]] || usage ;;
   light-preview) [[ $# == 1 ]] || usage ;;
   quark-preview) [[ $# == 1 || ( $# == 2 && "$input" == --restart ) ]] || usage ;;
   cloud-auth-preview) [[ $# == 1 || ( $# == 2 && ( "$input" == --restart || "$input" == --build-only ) ) || ( $# == 3 && "$input" == --restart && "$3" == --use-built ) ]] || usage ;;
@@ -274,6 +275,10 @@ case "$mode" in
     install -m 400 "$3" "$workspace/电锯人 第02卷[台版].pdf"
     install -m 400 "$4" "$workspace/电锯人 第03卷[台版].pdf"
     run_test integration_test/editorial_chainsaw_pdf_batch_smoke_test.dart
+    ;;
+  editorial-pdf-xref)
+    install -m 400 "$input" "$workspace/电锯人 第11卷[台版].pdf"
+    run_test integration_test/pdf_smoke_test.dart
     ;;
   editorial-epub)
     install -m 400 "$2" "$workspace/魔都精兵 第01卷[日版].epub"

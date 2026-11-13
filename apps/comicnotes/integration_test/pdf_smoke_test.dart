@@ -1,6 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+
+import 'package:comicnotes/features/editorial/editorial_session.dart';
+import 'package:comicnotes/features/library/local_comic_import.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import '../test/remote_fixture.dart';
 import 'package:comicnotes/features/documents/local_document_factory.dart';
@@ -9,9 +15,58 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:integration_test/integration_test.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+import 'support/acceptance_workspace.dart';
+
+class _AcceptanceEditorial extends NativeEditorial {
+  @override
+  Future<String> installationId({String namespace = ''}) async =>
+      'pdf-outline-acceptance';
+}
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('PDF bookmark export preserves a Flate xref stream revision', (
+    tester,
+  ) async {
+    final directory = await _exportWorkspace();
+    final source = await File(
+      '${directory.path}/revised.pdf',
+    ).writeAsBytes(_withXrefStreamRevision(_pdf()));
+    await _verifyOutlineExport(
+      directory,
+      source,
+      titles: const ['首页', '第二页'],
+      pages: const [0, 1],
+    );
+  });
+  testWidgets(
+    'Chainsaw Man volume 11 preserves all 183 pages when exporting bookmarks',
+    (tester) async {
+      final input = await acceptanceWorkspace();
+      final directory = await _exportWorkspace();
+      await _verifyOutlineExport(
+        directory,
+        File('${input.path}/电锯人 第11卷[台版].pdf'),
+        expectedPageCount: 183,
+        titles: const [
+          '第89話 加油！鏈鋸人！',
+          '第90話 超級帕瓦',
+          '第91話 帕瓦・帕瓦・帕瓦',
+          '第92話 香草天空',
+          '第93話 你和爛電影',
+          '第94話 鏈鋸人對武器人類們',
+          '第95話 鏈鋸人VS支配惡魔',
+          '第96話 這種味道',
+          '第97話 愛、LOVE、鏈鋸',
+        ],
+        pages: const [7, 27, 49, 68, 91, 111, 131, 151, 170],
+      );
+    },
+    skip: acceptanceWorkspacePath.isEmpty,
+    timeout: const Timeout(Duration(minutes: 5)),
+  );
   testWidgets('remote PDF opens and renders first page without full body', (
     tester,
   ) async {
@@ -140,6 +195,138 @@ void main() {
       expect(remote.opens, remote.closes);
     },
   );
+}
+
+Future<Directory> _exportWorkspace() async {
+  final directory = await Directory.systemTemp.createTemp(
+    'manjian-pdf-outline-',
+  );
+  addTearDown(() => directory.delete(recursive: true));
+  return directory;
+}
+
+Future<String> _digest(File file, [int? end]) async =>
+    (await sha256.bind(file.openRead(0, end)).first).toString();
+
+Future<void> _verifyOutlineExport(
+  Directory directory,
+  File source, {
+  required List<String> titles,
+  required List<int> pages,
+  int? expectedPageCount,
+}) async {
+  final sourceSize = await source.length();
+  final sourceDigest = await _digest(source);
+  final catalog = SqliteLibraryCatalog(
+    sqlite3.open('${directory.path}/library.sqlite'),
+  );
+  addTearDown(catalog.close);
+  final importer = LocalComicImporter(
+    catalog: catalog,
+    directory: '${directory.path}/books',
+  );
+  final entry = (await importer.importFile(source.path)).entry;
+  final local = entry.replica!.location;
+  final document = await const LocalDocumentFactory().open(
+    document: entry.document,
+    source: await LocalFileDataSource.open(local),
+    pageMap: catalog.pagesForDocument(entry.document.id),
+  );
+  addTearDown(document.close);
+  if (expectedPageCount != null) {
+    expect(document.pageCount, expectedPageCount);
+    expect(
+      document.embeddedComicInfo!.chapters.map((chapter) => chapter.pageIndex),
+      orderedEquals(pages),
+    );
+  }
+  final session = EditorialSession(
+    catalog: catalog,
+    document: document,
+    localPath: local,
+    native: _AcceptanceEditorial(),
+  );
+  session.replaceChapters([
+    for (final (index, page) in pages.indexed)
+      EditorialChapter(
+        id: 'confirmed-$index',
+        title: titles[index],
+        pageIndex: page,
+        pageId: document.pageAt(page).id.value,
+        resource: document.pageAt(page).sourceName,
+      ),
+  ]);
+  await session.save();
+  final path = await session.publishCopyPair(
+    directory.path,
+    name: 'with-bookmarks.pdf',
+  );
+  final output = File(path);
+  expect(await output.length(), greaterThan(sourceSize));
+  expect(await _digest(output, sourceSize), sourceDigest);
+  expect(await _digest(File(local)), sourceDigest);
+  expect(await _digest(source), sourceDigest);
+  final reopened = await PdfComicDocument.open(
+    await LocalFileDataSource.open(path),
+    id: entry.document.id,
+  );
+  addTearDown(reopened.close);
+  expect(reopened.pageCount, document.pageCount);
+  final nativeChapters = reopened.embeddedComicInfo!.chapters;
+  expect(nativeChapters.map((chapter) => chapter.title), orderedEquals(titles));
+  expect(
+    nativeChapters.map((chapter) => chapter.pageIndex),
+    orderedEquals(pages),
+  );
+  for (final page in pages) {
+    expect(
+      sha256.convert(await reopened.readPage(page)),
+      sha256.convert(await document.readPage(page)),
+    );
+  }
+  final companion =
+      jsonDecode(await File('$path.mangatag.json').readAsString()) as Map;
+  expect(companion['format'], 'pdf');
+  expect(companion['sha256'], await _digest(output));
+  final chapters = (companion['chapters'] as List).cast<Map>();
+  expect(chapters.map((chapter) => chapter['title']), orderedEquals(titles));
+  expect(
+    chapters.map((chapter) => chapter['start']['index']),
+    orderedEquals(pages),
+  );
+  debugPrint(
+    'PDF_OUTLINE verified ${reopened.pageCount} original pages, native and '
+    'sidecar starts ${pages.map((page) => page + 1).join(', ')}',
+  );
+}
+
+/// A later revision updates the page order through a Flate xref stream. This
+/// also tests that the old table cannot shadow objects in the newer revision.
+List<int> _withXrefStreamRevision(List<int> original) {
+  final previous = int.parse(
+    RegExp(r'startxref\s+(\d+)').firstMatch(ascii.decode(original))![1]!,
+  );
+  final result = BytesBuilder()..add(original);
+  void write(String text) => result.add(ascii.encode(text));
+  final pages = result.length;
+  write('2 0 obj\n<< /Type /Pages /Kids [5 0 R 3 0 R] /Count 2 >>\nendobj\n');
+  final xref = result.length;
+  final rows = BytesBuilder();
+  for (final offset in [pages, xref]) {
+    final data = ByteData(7)
+      ..setUint8(0, 1)
+      ..setUint32(1, offset);
+    rows.add(data.buffer.asUint8List());
+  }
+  final compressed = zlib.encode(rows.takeBytes());
+  write(
+    '7 0 obj\n<< /Type /XRef /Size 8 /Root 1 0 R /Prev $previous '
+    '/Index [2 1 7 1] /W [1 4 2] /Filter /FlateDecode '
+    '/Length ${compressed.length} >>\nstream\n',
+  );
+  result.add(compressed);
+  write('\nendstream\nendobj\nstartxref\n$xref\n%%EOF\n');
+  return result.takeBytes();
 }
 
 List<int> _pdf({bool large = false}) {
