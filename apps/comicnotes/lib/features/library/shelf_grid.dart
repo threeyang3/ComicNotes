@@ -2,7 +2,7 @@ import 'dart:math' as math;
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
-/// Equal book columns with bounded cover sizes and balanced outer margins.
+/// Align covers with the content header and keep sizes close to the preset.
 class ShelfGrid extends StatelessWidget {
   const ShelfGrid({
     super.key,
@@ -22,23 +22,29 @@ class ShelfGrid extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       final margin = constraints.maxWidth < 480 ? 16.0 : 32.0;
-      final gap = constraints.maxWidth < 480 ? 18.0 : 28.0;
+      final preferredGap = constraints.maxWidth < 480 ? 18.0 : 28.0;
       final available = math.max(1.0, constraints.maxWidth - margin * 2);
       final columns = math.max(
         1,
-        // Keep each cell at least as wide as the selected preset, then cap the
-        // expansion below. Rounding to the nearest capacity previously let
-        // adjacent presets collapse onto the same final width.
-        ((available + gap) / (coverWidth + gap)).floor(),
+        // Admit the next column a little before it can fit at its full
+        // preferred size so the previous row doesn't need oversized covers.
+        ((available + preferredGap) / (coverWidth + preferredGap) + .22)
+            .floor(),
       );
       final width = math.min(
-        coverWidth * 1.15,
-        (available - gap * (columns - 1)) / columns,
+        coverWidth * 1.08,
+        (available - preferredGap * (columns - 1)) / columns,
       );
-      final inset = math.max(
-        0.0,
-        (constraints.maxWidth - (width * columns + gap * (columns - 1))) / 2,
-      );
+      final gap = columns == 1
+          ? preferredGap
+          : ((available - width * columns) / (columns - 1)).clamp(
+              preferredGap,
+              preferredGap + 12,
+            );
+      final trailingSpace =
+          constraints.maxWidth -
+          margin -
+          (width * columns + gap * (columns - 1));
       final titleHeight = reserveTitle
           ? 9 + MediaQuery.textScalerOf(context).scale(12) * 1.35 * 2 + 4
           : CNSpace.xs;
@@ -48,7 +54,12 @@ class ShelfGrid extends StatelessWidget {
       );
       return GridView.builder(
         key: const PageStorageKey('library-shelf-grid'),
-        padding: EdgeInsets.fromLTRB(inset, 18, inset, 32),
+        padding: EdgeInsets.fromLTRB(
+          margin,
+          18,
+          math.max(0, trailingSpace),
+          32,
+        ),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: columns,
           crossAxisSpacing: gap,

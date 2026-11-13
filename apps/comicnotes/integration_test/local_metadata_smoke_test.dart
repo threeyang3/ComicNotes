@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:comicnotes/features/discovery/comic_discovery.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/discovery/series_metadata.dart';
+import 'package:comicnotes/features/documents/local_document_factory.dart';
 import 'package:comicnotes/features/editorial/editorial_quick_access.dart';
 import 'package:comicnotes/features/editorial/online_metadata_dialog.dart';
 import 'package:comicnotes/features/library/local_comic_import.dart';
@@ -10,6 +11,7 @@ import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:crypto/crypto.dart';
@@ -63,6 +65,7 @@ void main() {
         directory: p.join(root.path, 'documents'),
       );
       late final LibraryEntry conan;
+      late final LibraryEntry chainsaw;
       late final String conanInput;
       late final String originalDigest;
       String? taiwanDate;
@@ -91,6 +94,32 @@ void main() {
           if (entry.document.format == DocumentFormat.cbz) {
             conan = entry;
             conanInput = file.path;
+          } else if (entry.document.format == DocumentFormat.epub) {
+            expect(entry.series.author, '新挑限');
+            expect(entry.publication.number, 1);
+            expect(entry.edition, '台版');
+            final replica = entry.replica!;
+            final document = await const LocalDocumentFactory().open(
+              document: entry.document,
+              source: await LocalFileDataSource.open(replica.location),
+              pageMap: catalog.pagesForDocument(entry.document.id),
+            );
+            try {
+              final info = document.embeddedComicInfo!;
+              expect(info.writer, '新挑限');
+              expect(info.publisher, '台灣角川');
+              expect(info.languageIso, 'zh-Hant-TW');
+              debugPrint(
+                'EPUB_METADATA ${info.writer} | ${info.publisher} | ${info.languageIso}',
+              );
+            } finally {
+              await document.close();
+            }
+          } else if (entry.document.format == DocumentFormat.pdf) {
+            chainsaw = entry;
+            expect(entry.series.title, '电锯人');
+            expect(entry.publication.number, 11);
+            expect(entry.publication.title, '第 11 卷 · 加油！鏈鋸人！');
           }
         }
         expect(conan.series.title, '名偵探柯南');
@@ -102,6 +131,7 @@ void main() {
         expect(duplicate.existing, isTrue);
         expect(catalog.entries, hasLength(3));
         await Future.wait(lookups);
+        expect(store.metadata(chainsaw.series.id.value)?['id'], isNotNull);
         for (final entry in catalog.entries) {
           final linked = store.metadata(entry.series.id.value);
           final candidates = discovery.initialMatchCandidates(
@@ -207,10 +237,12 @@ void main() {
         expect(find.text('当前文件版本'), findsWidgets);
         await search();
         final taiwan = candidate(_twIsbn);
-        final titleFound = taiwan.evaluate().isNotEmpty;
-        debugPrint('TAIWAN_TITLE_QUERY exact_first_volume=$titleFound');
-        if (!titleFound) await search(_twIsbn);
         expect(taiwan, findsOneWidget, reason: reviewText());
+        expect(
+          (tester.widget<ListTile>(taiwan).subtitle as Text).data,
+          contains('第 1 卷'),
+        );
+        debugPrint('TAIWAN_TITLE_QUERY found ISBN $_twIsbn');
         await tester.tap(taiwan);
         await tester.pumpAndSettle();
         final precision = find.textContaining('来源日期：');

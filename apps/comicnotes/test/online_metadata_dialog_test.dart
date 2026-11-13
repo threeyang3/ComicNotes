@@ -15,6 +15,7 @@ class _StubSearcher implements OnlineMetadataSearcher {
     OnlineMetadataSource source,
     String query, {
     bool refresh = false,
+    int? volume,
   }) async {
     calls++;
     expect(source, OnlineMetadataSource.ndl);

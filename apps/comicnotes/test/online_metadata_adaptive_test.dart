@@ -160,6 +160,7 @@ class _Search implements OnlineMetadataSearcher {
     OnlineMetadataSource source,
     String query, {
     bool refresh = false,
+    int? volume,
   }) async {
     calls++;
     if (fail) throw StateError('Synthetic source error');

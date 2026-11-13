@@ -176,10 +176,18 @@ class ImportTitle {
     final labels = <String>[];
 
     title = _stripEditions(title, labels);
-    final volume = _explicitVolume.firstMatch(title);
+    // A part marker immediately before an explicit volume is not a volume
+    // number. A space after that volume can introduce a subtitle.
+    final partVolume = _partAndVolume.firstMatch(title);
+    final volume = partVolume ?? _explicitVolume.firstMatch(title);
+    final subtitle =
+        partVolume?.namedGroup('subtitle') ??
+        (partVolume == null ? volume?.group(3) : null);
     int? number;
     if (volume != null) {
-      number = _number(volume.group(1) ?? volume.group(2)!);
+      number = _number(
+        partVolume?.namedGroup('number') ?? volume.group(1) ?? volume.group(2)!,
+      );
       if (number != null) title = title.substring(0, volume.start).trim();
     } else {
       var suffix =
@@ -209,7 +217,7 @@ class ImportTitle {
     final series = title.isEmpty ? (stem.isEmpty ? original : stem) : title;
     final publication = number == null
         ? series
-        : _publicationTitle(number, edition, volume?.group(3));
+        : _publicationTitle(number, edition, subtitle);
     return ImportTitle(series, publication, number, edition);
   }
 
@@ -218,6 +226,11 @@ class ImportTitle {
     r'(?:^|[\s._·-])(?:vol(?:ume)?\.?|v)\s*([0-9０-９]+))'
     r'(?:\s*(?:[·：:—–]|\s-\s)\s*(\S.*?))?\s*$',
     caseSensitive: false,
+  );
+  static final _partAndVolume = RegExp(
+    r'\s+第\s*[0-9０-９一二三四五六七八九十百零〇两兩]+\s*部\s*'
+    r'第\s*(?<number>[0-9０-９一二三四五六七八九十百零〇两兩]+)\s*[卷巻册冊]'
+    r'(?:\s*(?:[·：:—–-]\s*|\s+)(?<subtitle>\S.*?))?\s*$',
   );
   static String _publicationTitle(
     int number,
@@ -304,6 +317,7 @@ class ImportTitle {
       '一': 1,
       '二': 2,
       '两': 2,
+      '兩': 2,
       '三': 3,
       '四': 4,
       '五': 5,
