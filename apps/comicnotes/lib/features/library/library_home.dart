@@ -117,13 +117,17 @@ class LibraryHome extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: EdgeInsets.fromLTRB(inset, 24, inset, 16),
+            padding: EdgeInsets.fromLTRB(inset, 15, inset, 12),
             child: Semantics(
               header: true,
               child: Text(
                 '主页',
                 key: const ValueKey('home-title'),
-                style: _text(palette.textPrimary, 32, FontWeight.w700),
+                style: _text(
+                  palette.textPrimary,
+                  30,
+                  FontWeight.w700,
+                ).copyWith(height: 1.25),
               ),
             ),
           ),

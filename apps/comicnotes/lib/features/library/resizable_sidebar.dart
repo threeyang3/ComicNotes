@@ -23,6 +23,8 @@ class ResizableSidebar extends StatefulWidget {
 }
 
 class _ResizableSidebarState extends State<ResizableSidebar> {
+  static const _minimumWidth = 136.0;
+  static const _maximumWidth = 360.0;
   double _width = CNLayout.sidebarWidth;
   bool _hovering = false, _dragging = false;
 
@@ -33,7 +35,9 @@ class _ResizableSidebarState extends State<ResizableSidebar> {
       final file = widget.preferencesFile;
       if (file != null && file.existsSync()) {
         final value = double.tryParse(file.readAsStringSync());
-        if (value != null && value.isFinite) _width = value.clamp(180.0, 360.0);
+        if (value != null && value.isFinite) {
+          _width = value.clamp(_minimumWidth, _maximumWidth);
+        }
       }
     } on FileSystemException {
       /* Navigation remains available. */
@@ -65,10 +69,10 @@ class _ResizableSidebarState extends State<ResizableSidebar> {
   @override
   Widget build(BuildContext context) {
     final maximum = math.max(
-      180.0,
-      math.min(360.0, MediaQuery.sizeOf(context).width - 320),
+      _minimumWidth,
+      math.min(_maximumWidth, MediaQuery.sizeOf(context).width - 320),
     );
-    final width = _width.clamp(180.0, maximum);
+    final width = _width.clamp(_minimumWidth, maximum);
     final reducedMotion =
         MediaQuery.disableAnimationsOf(context) ||
         WidgetsBinding
@@ -111,18 +115,24 @@ class _ResizableSidebarState extends State<ResizableSidebar> {
                           label: '侧栏宽度',
                           value: '${width.round()}',
                           increasedValue:
-                              '${(width + 20).clamp(180.0, maximum).round()}',
+                              '${(width + 20).clamp(_minimumWidth, maximum).round()}',
                           decreasedValue:
-                              '${(width - 20).clamp(180.0, maximum).round()}',
+                              '${(width - 20).clamp(_minimumWidth, maximum).round()}',
                           onIncrease: () {
                             setState(
-                              () => _width = (width + 20).clamp(180.0, maximum),
+                              () => _width = (width + 20).clamp(
+                                _minimumWidth,
+                                maximum,
+                              ),
                             );
                             _save();
                           },
                           onDecrease: () {
                             setState(
-                              () => _width = (width - 20).clamp(180.0, maximum),
+                              () => _width = (width - 20).clamp(
+                                _minimumWidth,
+                                maximum,
+                              ),
                             );
                             _save();
                           },
@@ -140,8 +150,8 @@ class _ResizableSidebarState extends State<ResizableSidebar> {
                               onHorizontalDragStart: (_) =>
                                   setState(() => _dragging = true),
                               onHorizontalDragUpdate: (event) => setState(
-                                () => _width = (_width + event.delta.dx).clamp(
-                                  180.0,
+                                () => _width = (width + event.delta.dx).clamp(
+                                  _minimumWidth,
                                   maximum,
                                 ),
                               ),

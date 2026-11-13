@@ -135,6 +135,8 @@ class CNSidebarItem extends StatelessWidget {
           leading: icon,
           title: Text(
             label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: selected
                 ? Theme.of(
                     context,

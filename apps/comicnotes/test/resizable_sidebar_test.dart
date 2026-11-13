@@ -49,7 +49,11 @@ void main() {
     expect(width(), 360);
     await tester.drag(handle, const Offset(-500, 0));
     await tester.pumpAndSettle();
-    expect(width(), 180);
+    expect(width(), 136);
+    expect(double.parse(file.readAsStringSync()), 136);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(app());
+    expect(width(), 136);
     await tester.tap(handle);
     await tester.pump(const Duration(milliseconds: 50));
     await tester.tap(handle);
