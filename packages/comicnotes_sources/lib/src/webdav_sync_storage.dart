@@ -41,6 +41,17 @@ final class WebDavSyncStorage {
   final List<String> _directory;
   List<String> get _images => [..._directory, 'images'];
 
+  // Reuse only representations associated with a strong HTTP ETag. Scope
+  // this cache to the selected source session and directory.
+  static const _manifestCacheBudget = 32 * 1024 * 1024;
+  final _manifests = <String, ({String etag, Uint8List bytes})>{};
+  int _manifestBytes = 0;
+  final _listedVersions = <String, String>{};
+  Future<Map<String, int?>?>? _imageListing;
+
+  static String? _strongVersion(String? value) =>
+      value != null && _strongEtag.hasMatch(value) ? value : null;
+
   Future<void> ensureDirectories({CancellationToken? cancellation}) async {
     await _ensureDirectory(_directory, cancellation);
     await _ensureDirectory(_images, cancellation);
@@ -94,15 +105,22 @@ final class WebDavSyncStorage {
     })
   >
   listSyncManifests({CancellationToken? cancellation}) async {
+    _listedVersions.clear();
+    _imageListing = null;
     final files = await _source._list(
       _locator(_directory, SourceEntryKind.directory),
       cancellation,
       allowRedirects: false,
     );
-    final names = [
-      for (final entry in files)
-        if (entry.kind == SourceEntryKind.file) entry.name,
-    ]..sort();
+    final names = <String>[];
+    for (final file in files) {
+      if (file.kind != SourceEntryKind.file) continue;
+      names.add(file.name);
+      if (file.revision case final revision?) {
+        _listedVersions[file.name] = revision;
+      }
+    }
+    names.sort();
     return (
       library: names.where(_manifestName.hasMatch).toList(),
       chapters: names.where(_chapterManifestName.hasMatch).toList(),
@@ -119,12 +137,7 @@ final class WebDavSyncStorage {
   Future<Uint8List?> readManifest(
     String name, {
     CancellationToken? cancellation,
-  }) => _read(
-    _directory,
-    _checkManifest(name, _manifestName),
-    maximumManifestBytes,
-    cancellation,
-  );
+  }) => _readManifest(_checkManifest(name, _manifestName), cancellation);
 
   Future<void> writeManifest(
     String name,
@@ -141,32 +154,20 @@ final class WebDavSyncStorage {
   Future<Uint8List?> readChapterManifest(
     String name, {
     CancellationToken? cancellation,
-  }) => _read(
-    _directory,
-    _checkManifest(name, _chapterManifestName),
-    maximumManifestBytes,
-    cancellation,
-  );
+  }) => _readManifest(_checkManifest(name, _chapterManifestName), cancellation);
 
   Future<Uint8List?> readChapterEditsManifest(
     String name, {
     CancellationToken? cancellation,
-  }) => _read(
-    _directory,
+  }) => _readManifest(
     _checkManifest(name, _chapterEditsManifestName),
-    maximumManifestBytes,
     cancellation,
   );
 
   Future<Uint8List?> readRemarkManifest(
     String name, {
     CancellationToken? cancellation,
-  }) => _read(
-    _directory,
-    _checkManifest(name, _remarkManifestName),
-    maximumManifestBytes,
-    cancellation,
-  );
+  }) => _readManifest(_checkManifest(name, _remarkManifestName), cancellation);
 
   Future<void> writeRemarkManifest(
     String name,
@@ -207,10 +208,8 @@ final class WebDavSyncStorage {
   Future<Uint8List?> readRelocationManifest(
     String name, {
     CancellationToken? cancellation,
-  }) => _read(
-    _directory,
+  }) => _readManifest(
     _checkManifest(name, _relocationManifestName),
-    maximumManifestBytes,
     cancellation,
   );
 
@@ -230,10 +229,8 @@ final class WebDavSyncStorage {
     String name, {
     bool local = false,
     CancellationToken? cancellation,
-  }) => _read(
-    _directory,
+  }) => _readManifest(
     _checkManifest(name, local ? _quarkLocalManifestName : _quarkManifestName),
-    maximumManifestBytes,
     cancellation,
   );
 
@@ -253,12 +250,7 @@ final class WebDavSyncStorage {
   Future<Uint8List?> readPan115Manifest(
     String name, {
     CancellationToken? cancellation,
-  }) => _read(
-    _directory,
-    _checkManifest(name, _pan115ManifestName),
-    maximumManifestBytes,
-    cancellation,
-  );
+  }) => _readManifest(_checkManifest(name, _pan115ManifestName), cancellation);
 
   Future<void> writePan115Manifest(
     String name,
@@ -275,10 +267,8 @@ final class WebDavSyncStorage {
   Future<Uint8List?> readQuarkAccountManifest(
     String name, {
     CancellationToken? cancellation,
-  }) => _read(
-    _directory,
+  }) => _readManifest(
     _checkManifest(name, _quarkAccountManifestName),
-    maximumManifestBytes,
     cancellation,
   );
 
@@ -301,10 +291,12 @@ final class WebDavSyncStorage {
     required CancellationToken? cancellation,
   }) async {
     _checkSize(bytes, maximumManifestBytes);
+    _forgetManifest(manifest);
+    _listedVersions.remove(manifest);
     if (replaceExisting) {
       // Nutstore rejects MOVE over an existing file even with Overwrite: T.
       // Each device writes only its own snapshot, so update it in place.
-      await _request(
+      final response = await _request(
         'PUT',
         _locator([..._directory, manifest], SourceEntryKind.file),
         status: HttpStatus.noContent,
@@ -315,6 +307,7 @@ final class WebDavSyncStorage {
         body: bytes,
         cancellation: cancellation,
       );
+      _rememberManifest(manifest, response.etag, bytes);
       return;
     }
     await _publish(
@@ -325,6 +318,68 @@ final class WebDavSyncStorage {
       overwrite: true,
       cancellation: cancellation,
     );
+  }
+
+  Future<Uint8List?> _readManifest(
+    String name,
+    CancellationToken? cancellation,
+  ) async {
+    _source.session.check();
+    cancellation?.throwIfCancelled();
+    final cached = _manifests[name];
+    // Consume the listing evidence once. Reads outside a fresh sync round
+    // always revalidate with the server.
+    final listed = _listedVersions.remove(name);
+    if (cached != null && listed == cached.etag) {
+      return _reuseManifest(name, cached);
+    }
+    final validator = listed == null ? cached?.etag : null;
+    try {
+      final response = await _request(
+        'GET',
+        _locator([..._directory, name], SourceEntryKind.file),
+        status: HttpStatus.ok,
+        alternateStatuses: {if (validator != null) HttpStatus.notModified},
+        headers: {
+          if (validator != null) HttpHeaders.ifNoneMatchHeader: validator,
+        },
+        maxBytes: maximumManifestBytes,
+        cancellation: cancellation,
+      );
+      if (response.status == HttpStatus.notModified) {
+        return _reuseManifest(name, cached!);
+      }
+      _rememberManifest(name, response.etag, response.body);
+      return response.body;
+    } on SourceException catch (error) {
+      if (error.kind != SourceErrorKind.notFound) rethrow;
+      _forgetManifest(name);
+      return null;
+    }
+  }
+
+  Uint8List _reuseManifest(
+    String name,
+    ({String etag, Uint8List bytes}) cached,
+  ) {
+    _manifests.remove(name);
+    _manifests[name] = cached;
+    return Uint8List.fromList(cached.bytes);
+  }
+
+  void _forgetManifest(String name) {
+    _manifestBytes -= _manifests.remove(name)?.bytes.length ?? 0;
+  }
+
+  void _rememberManifest(String name, String? version, Uint8List bytes) {
+    _forgetManifest(name);
+    final etag = _strongVersion(version);
+    if (etag == null || bytes.isEmpty) return;
+    while (_manifestBytes + bytes.length > _manifestCacheBudget) {
+      _forgetManifest(_manifests.keys.first);
+    }
+    _manifests[name] = (etag: etag, bytes: Uint8List.fromList(bytes));
+    _manifestBytes += bytes.length;
   }
 
   Future<Uint8List?> readImage(
@@ -345,7 +400,7 @@ final class WebDavSyncStorage {
     final name = _imageName(sha256);
     _checkSize(bytes, maximumImageBytes);
     _checkImage(sha256, bytes);
-    if (await readImage(sha256, cancellation: cancellation) != null) return;
+    if (await _imagePresent(sha256, name, bytes.length, cancellation)) return;
     final published = await _publish(
       _images,
       name,
@@ -358,6 +413,59 @@ final class WebDavSyncStorage {
         await readImage(sha256, cancellation: cancellation) == null) {
       throw _changed;
     }
+    (await _imageListing)?[name] = bytes.length;
+  }
+
+  Future<Map<String, int?>?> _listImages(
+    CancellationToken? cancellation,
+  ) async {
+    try {
+      final entries = await _source._list(
+        _locator(_images, SourceEntryKind.directory),
+        cancellation,
+        allowRedirects: false,
+      );
+      return {
+        for (final entry in entries)
+          if (entry.kind == SourceEntryKind.file) entry.name: entry.size,
+      };
+    } on SourceException catch (error) {
+      // A full Nutstore directory can exceed the listing cap. Check each
+      // candidate's metadata instead of downloading its bytes.
+      if (error == WebDavStorageSource.directoryLimit) return null;
+      rethrow;
+    }
+  }
+
+  Future<bool> _imagePresent(
+    String digest,
+    String name,
+    int length,
+    CancellationToken? cancellation,
+  ) async {
+    _source.session.check();
+    cancellation?.throwIfCancelled();
+    final listing = await (_imageListing ??= _listImages(cancellation));
+    if (listing != null && !listing.containsKey(name)) return false;
+    var size = listing?[name];
+    if (size == null) {
+      try {
+        final metadata = await _source._stat(
+          _locator([..._images, name], SourceEntryKind.file),
+          cancellation,
+          allowRedirects: false,
+        );
+        if (metadata.kind != SourceEntryKind.file) throw _protocol;
+        size = metadata.size;
+      } on SourceException catch (error) {
+        if (error.kind == SourceErrorKind.notFound) return false;
+        rethrow;
+      }
+    }
+    if (size == length) return true;
+    // No useful size, or a possible damaged file. Keep the existing
+    // byte-level integrity check instead of replacing a shared asset.
+    return await readImage(digest, cancellation: cancellation) != null;
   }
 
   Future<Uint8List?> _read(

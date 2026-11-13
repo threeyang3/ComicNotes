@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -24,6 +25,8 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
 import 'package:sqlite3/sqlite3.dart';
@@ -77,6 +80,137 @@ const _oldFile =
     '${_directory}manjian-progress-00000000-0000-4000-8000-000000000001.json';
 
 void main() {
+  test(
+    'unchanged rounds download only DAV metadata; two devices still exchange changes',
+    () async {
+      final temp = await Directory.systemTemp.createTemp(
+        'nutstore-quiet-sync-',
+      );
+      addTearDown(() => temp.delete(recursive: true));
+      final dav = await _DavFixture.start()
+        ..listingTags = true
+        ..responseTags = true;
+      final a = _device(temp, dav.endpoint, 'quiet-a');
+      final b = _device(temp, dav.endpoint, 'quiet-b');
+      a.setPollingPaused(true);
+      b.setPollingPaused(true);
+
+      Future<File> makeCover(int seed) async {
+        final dir = await Directory(
+          '${temp.path}/quiet-a/metadata-covers',
+        ).create();
+        final random = Random(seed);
+        final pixels = Uint8List.fromList(
+          List.generate(640 * 640 * 3, (_) => random.nextInt(256)),
+        );
+        final png = image.encodePng(
+          image.Image.fromBytes(
+            width: 640,
+            height: 640,
+            bytes: pixels.buffer,
+            numChannels: 3,
+          ),
+        );
+        return File('${dir.path}/cover-$seed.png').writeAsBytes(png);
+      }
+
+      final originalCover = await makeCover(19);
+      final book = _editorialBook();
+      a.catalog.add(book);
+      void editSeries(String title, File cover) => a.catalog.saveSeries(
+        Series(id: _series, title: title, coverUri: cover.uri),
+      );
+      editSeries('Quiet library', originalCover);
+      Future<void> sync(NutstoreSyncController device) async {
+        await device.syncNow();
+        expect(device.message, isNull);
+      }
+
+      await a.chooseFolder(const SourceId('quiet-a'), _target);
+      expect(a.message, isNull);
+      await b.chooseFolder(const SourceId('quiet-b'), _target);
+      expect(b.message, isNull);
+      expect(
+        await File.fromUri(
+          b.catalog.entries.single.series.coverUri!,
+        ).readAsBytes(),
+        await originalCover.readAsBytes(),
+      );
+      // A first read seeds versions for existing files (including own MOVE).
+      await sync(a);
+      await sync(b);
+
+      Future<void> expectIdle(
+        String label,
+        NutstoreSyncController device,
+      ) async {
+        dav.transfers.clear();
+        await sync(device);
+        final bodies = dav.transfers.where((r) => r.method == 'GET').toList();
+        final metadata = dav.transfers.where((r) => r.method == 'PROPFIND');
+        expect(bodies, isEmpty);
+        expect(metadata, isNotEmpty);
+        expect(dav.transfers.where((r) => r.method == 'PUT'), isEmpty);
+        // Use the actual response bytes, not the file size from PROPFIND.
+        final metaBytes = metadata.fold<int>(0, (total, r) => total + r.bytes);
+        debugPrint(
+          'NUTSTORE $label: 0 file GETs, 0 file bytes, '
+          '${metadata.length} PROPFINDs / $metaBytes metadata bytes',
+        );
+      }
+
+      await expectIdle('A idle', a);
+      await expectIdle('B idle', b);
+
+      final revisedCover = await makeCover(20);
+      editSeries('Renamed on A', revisedCover);
+      final now = DateTime.utc(2026, 11, 13);
+      b.notes.store.save(
+        Annotation(
+          id: 'bookmark-on-b',
+          documentId: _document.value,
+          publicationId: _publication.value,
+          pageId: 'bookmark-page',
+          pageIndex: 2,
+          kind: AnnotationKind.bookmark,
+          body: 'Created on B',
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      await sync(a);
+      dav.transfers.clear();
+      await sync(b);
+      final coverReads = dav.transfers
+          .where((r) => r.method == 'GET' && r.path.endsWith('.png'))
+          .toList();
+      expect(
+        coverReads,
+        hasLength(1),
+        reason: 'only the new cover needs recovery',
+      );
+      expect(coverReads.single.bytes, await revisedCover.length());
+      expect(b.catalog.entries.single.series.title, 'Renamed on A');
+      expect(
+        await File.fromUri(
+          b.catalog.entries.single.series.coverUri!,
+        ).readAsBytes(),
+        await revisedCover.readAsBytes(),
+      );
+      await sync(a);
+      expect(
+        a.notes.store
+            .readForSync(const AnnotationId('bookmark-on-b'))
+            ?.note
+            .body,
+        'Created on B',
+      );
+      await sync(b);
+      await expectIdle('A after edits', a);
+      await expectIdle('B after edits', b);
+    },
+  );
+
   test(
     'chapter edit companions preserve legacy payloads and relay metadata',
     () async {
@@ -2571,6 +2705,10 @@ final class _DavFixture {
   final directories = {'/dav/Sync/'};
   final files = <String, List<int>>{};
   int moves = 0;
+  bool listingTags = false, responseTags = false;
+  final transfers = <({String method, String path, int bytes})>[];
+
+  String _etag(List<int> bytes) => '"${sha256.convert(bytes)}"';
 
   Uri get endpoint => Uri.parse('http://127.0.0.1:${server.port}/dav/');
 
@@ -2605,12 +2743,24 @@ final class _DavFixture {
             for (final file in files.entries)
               if (file.key.startsWith(path) &&
                   !file.key.substring(path.length).contains('/'))
-                _row(file.key, bytes: file.value.length),
+                _row(
+                  file.key,
+                  bytes: file.value.length,
+                  etag: listingTags ? _etag(file.value) : null,
+                ),
         ];
+        final body = utf8.encode(
+          '<multistatus xmlns="DAV:">${entries.join()}</multistatus>',
+        );
+        transfers.add((method: request.method, path: path, bytes: body.length));
         response
           ..statusCode = 207
-          ..headers.contentType = ContentType('application', 'xml')
-          ..write('<multistatus xmlns="DAV:">${entries.join()}</multistatus>');
+          ..headers.contentType = ContentType(
+            'application',
+            'xml',
+            charset: 'utf-8',
+          )
+          ..add(body);
       case 'MKCOL':
         response.statusCode = directories.add(path)
             ? HttpStatus.created
@@ -2618,8 +2768,17 @@ final class _DavFixture {
       case 'GET':
         final bytes = files[path];
         if (bytes == null) {
+          transfers.add((method: request.method, path: path, bytes: 0));
           response.statusCode = HttpStatus.notFound;
         } else {
+          transfers.add((
+            method: request.method,
+            path: path,
+            bytes: bytes.length,
+          ));
+          if (responseTags) {
+            response.headers.set(HttpHeaders.etagHeader, _etag(bytes));
+          }
           response.add(bytes);
         }
       case 'PUT':
@@ -2628,6 +2787,14 @@ final class _DavFixture {
           [],
           (all, next) => all..addAll(next),
         );
+        transfers.add((
+          method: request.method,
+          path: path,
+          bytes: files[path]!.length,
+        ));
+        if (responseTags) {
+          response.headers.set(HttpHeaders.etagHeader, _etag(files[path]!));
+        }
         response.statusCode = replacing
             ? HttpStatus.noContent
             : HttpStatus.created;
@@ -2651,7 +2818,7 @@ final class _DavFixture {
     await response.close();
   }
 
-  String _row(String path, {int? bytes}) =>
+  String _row(String path, {int? bytes, String? etag}) =>
       '''
 <response>
   <href>${Uri(path: path)}</href>
@@ -2659,6 +2826,7 @@ final class _DavFixture {
     <prop>
       <resourcetype>${bytes == null ? '<collection/>' : ''}</resourcetype>
       ${bytes == null ? '' : '<getcontentlength>$bytes</getcontentlength>'}
+      ${etag == null ? '' : '<getetag>$etag</getetag>'}
     </prop>
     <status>HTTP/1.1 200 OK</status>
   </propstat>

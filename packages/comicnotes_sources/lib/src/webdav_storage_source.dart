@@ -435,6 +435,7 @@ final class WebDavStorageSource
             Uint8List(0),
             response.headers['link'],
             response.statusCode,
+            response.headers[HttpHeaders.etagHeader]?.singleOrNull,
           );
         }
         final encoding = response.headers.value(
@@ -457,6 +458,7 @@ final class WebDavStorageSource
           bytes.takeBytes(),
           response.headers['link'],
           response.statusCode,
+          response.headers[HttpHeaders.etagHeader]?.singleOrNull,
         );
       }
     } on SourceException {
@@ -633,10 +635,11 @@ final class _WebDavData
 }
 
 final class _DavResponse {
-  const _DavResponse(this.body, this.link, this.status);
+  const _DavResponse(this.body, this.link, this.status, this.etag);
   final Uint8List body;
   final List<String>? link;
   final int status;
+  final String? etag;
 }
 
 final class _Metadata {

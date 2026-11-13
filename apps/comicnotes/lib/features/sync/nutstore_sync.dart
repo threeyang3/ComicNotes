@@ -170,6 +170,12 @@ class NutstoreSyncController extends ChangeNotifier {
   bool _pollingPaused = false;
   bool _disposed = false;
   NutstoreSyncTarget? _lastTarget;
+  ({
+    WebDavStorageSource source,
+    SourceLocator directory,
+    WebDavSyncStorage store,
+  })?
+  _syncStorage;
   NutstoreSyncTarget? target;
   DateTime? lastSyncedAt;
   DateTime? _lastSuccessfulSyncAt;
@@ -248,6 +254,7 @@ class NutstoreSyncController extends ChangeNotifier {
         lastSuccessfulSyncAt: lastSuccess,
       );
       if (_disposed) return;
+      _syncStorage = null;
       _lastTarget = target = selected;
       _lastSuccessfulSyncAt = lastSuccess;
       lastSyncedAt = null;
@@ -279,6 +286,7 @@ class NutstoreSyncController extends ChangeNotifier {
       _outbound?.cancel();
       _poll?.cancel();
       target = null;
+      _syncStorage = null;
       message = null;
       lastSyncedAt = null;
       lastPublishedSnapshotAt = null;
@@ -361,7 +369,18 @@ class NutstoreSyncController extends ChangeNotifier {
     message = null;
     notifyListeners();
     try {
-      final store = source.syncStorage(current.directory);
+      final previous = _syncStorage;
+      final store =
+          previous != null &&
+              identical(previous.source, source) &&
+              previous.directory == current.directory
+          ? previous.store
+          : source.syncStorage(current.directory);
+      _syncStorage = (
+        source: source,
+        directory: current.directory,
+        store: store,
+      );
       await store.ensureDirectories(cancellation: token);
       await _exchange(
         store,
@@ -1254,6 +1273,7 @@ class NutstoreSyncController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _syncStorage = null;
     _operation?.cancel();
     _outbound?.cancel();
     _poll?.cancel();
