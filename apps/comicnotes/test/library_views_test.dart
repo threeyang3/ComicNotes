@@ -711,6 +711,18 @@ void main() {
         closeTo(controlsY, 1),
       );
     }
+    final heading = find.byKey(const ValueKey('library-heading'));
+    final toolbar = find.byKey(const ValueKey('library-browse-controls'));
+    expect(tester.getRect(toolbar).bottom, tester.getRect(heading).bottom);
+    expect(tester.getRect(toolbar).right, 800 - 24);
+
+    tester.view.physicalSize = const Size(650, 600);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(toolbar).top,
+      greaterThan(tester.getRect(heading).bottom),
+    );
+    expect(tester.getRect(toolbar).right, 650 - 24);
     expect(tester.takeException(), isNull);
   });
 }
