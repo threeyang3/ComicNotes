@@ -27,19 +27,26 @@ void main() {
     };
     final settings = KindleMailSettings.fromFields(fields);
     expect(settings.authorizationCode, 'abcdefghijklmnop');
-    expect(settings.options.size, KindleSize.paperwhite);
+    expect(settings.options.size, KindleSize.kindle);
+    expect(
+      KindleMailSettings.fromFields({
+        ...fields,
+        'size': 'paperwhite',
+      }).options.size,
+      KindleSize.paperwhite,
+    );
     expect(settings.options.background, isFalse);
     final changed = KindleMailSettings.fromFields({
       ...fields,
       ...const KindleOptions(
         size: KindleSize.scribe,
-        spread: KindleSpread.rotate,
+        spread: KindleSpread.both,
         cover: KindleCover.right,
         background: true,
       ).toFields(),
     });
     expect(changed.options.size, KindleSize.scribe);
-    expect(changed.options.spread, KindleSpread.rotate);
+    expect(changed.options.spread, KindleSpread.both);
     expect(changed.options.cover, KindleCover.right);
     expect(changed.options.background, isTrue);
     expect(settings.attachmentBudget, lessThan(19000000));
@@ -99,24 +106,37 @@ void main() {
         byteLimit: budget,
         cancellation: CancellationController().token,
         onPage: (page, _) => progress.add(page),
-        render: (raw, options, limit, rtl, {required isCover}) async {
-          final isSplit = identical(raw, large);
-          if (isSplit) {
-            await Future<void>.delayed(const Duration(milliseconds: 10));
-          }
-          KindleImage page(image.ColorRgb8 color) {
-            final bitmap = image.Image(width: 60, height: 100)..clear(color);
-            return (bytes: image.encodeJpg(bitmap), width: 60, height: 100);
-          }
+        options: const KindleOptions(spread: KindleSpread.both),
+        render:
+            (
+              raw,
+              options,
+              rtl, {
+              required isCover,
+              required quality,
+              required scale,
+              required enhanceContrast,
+            }) async {
+              final isSplit = identical(raw, large);
+              if (isSplit) {
+                expect(options.spread, KindleSpread.both);
+                await Future<void>.delayed(const Duration(milliseconds: 10));
+              }
+              KindleImage page(image.ColorRgb8 color) {
+                final bitmap = image.Image(width: 60, height: 100)
+                  ..clear(color);
+                return (bytes: image.encodeJpg(bitmap), width: 60, height: 100);
+              }
 
-          return [
-            if (isSplit) ...[
-              page(image.ColorRgb8(200, 0, 0)),
-              page(image.ColorRgb8(0, 200, 0)),
-            ] else
-              page(image.ColorRgb8(20, 70, 130)),
-          ];
-        },
+              return [
+                if (isSplit) ...[
+                  page(image.ColorRgb8(200, 0, 0)),
+                  page(image.ColorRgb8(0, 200, 0)),
+                  page(image.ColorRgb8(200, 200, 0)),
+                ] else
+                  page(image.ColorRgb8(20, 70, 130)),
+              ];
+            },
       );
       expect(bytes, lessThanOrEqualTo(budget));
       expect(progress, [0, 1, 2, 3]);
@@ -145,7 +165,7 @@ void main() {
         id: const DocumentId('kindle-output'),
       );
       try {
-        expect(reopened.pageCount, 4);
+        expect(reopened.pageCount, 5);
         expect(reopened.rightToLeft, isTrue);
         expect(reopened.embeddedComicInfo?.writer, '甲 & 乙');
         expect(reopened.embeddedComicInfo?.languageIso, 'zh-TW');
@@ -159,10 +179,97 @@ void main() {
             .getPixel(20, 20);
         expect(right.r, greaterThan(right.g));
         expect(left.g, greaterThan(left.r));
-        expect(reopened.nativeChapters.last.pageIndex, 3);
+        final whole = image
+            .decodeJpg(await reopened.readPage(3))!
+            .getPixel(20, 20);
+        expect(whole.r, greaterThan(whole.b));
+        expect(whole.g, greaterThan(whole.b));
+        expect(
+          reopened.nativeChapters
+              .singleWhere((chapter) => chapter.title == '第二话 & 扉页')
+              .pageIndex,
+          1,
+        );
+        expect(reopened.nativeChapters.last.pageIndex, 4);
         expect(reopened.nativeChapters.last.title, '后记');
       } finally {
         await reopened.close();
+      }
+    },
+  );
+
+  test(
+    'attachment budget uses whole-book size before shrinking pages',
+    () async {
+      final workspace = await Directory.systemTemp.createTemp(
+        'manjian-kindle-budget-',
+      );
+      addTearDown(() => workspace.delete(recursive: true));
+      final source = _Pages([
+        for (var i = 0; i < 3; i++) Uint8List.fromList([i]),
+      ]);
+      addTearDown(source.close);
+      for (final (limit, expectedScale, expectedAttempts, expectedEnhancement)
+          in [
+            (120000, 1.0, 1, true),
+            (62000, 1.0, 4, true),
+            (52000, 1.0, 5, false),
+            (30000, 0.88, 6, false),
+          ]) {
+        final attempts = <(double, bool)>[];
+        final file = File('${workspace.path}/budget.epub');
+        final bytes = await writeKindleEpub(
+          document: source,
+          output: file,
+          title: 'Budget test',
+          byteLimit: limit,
+          cancellation: CancellationController().token,
+          onPage: (_, _) {},
+          render:
+              (
+                data,
+                options,
+                rtl, {
+                required isCover,
+                required quality,
+                required scale,
+                required enhanceContrast,
+              }) async {
+                if (data.single == 1) attempts.add((scale, enhanceContrast));
+                final size = isCover
+                    ? 3500
+                    : scale < 1
+                    ? 8000
+                    : quality <= 0.30
+                    ? (enhanceContrast ? 27500 : 21000)
+                    : data.single == 1
+                    ? 70000
+                    : 9000;
+                return [
+                  (
+                    bytes: Uint8List(size),
+                    width: (1000 * scale).round(),
+                    height: (1400 * scale).round(),
+                  ),
+                ];
+              },
+        );
+        expect(bytes, lessThanOrEqualTo(limit));
+        expect(attempts, hasLength(expectedAttempts));
+        expect(
+          attempts.take(min(5, expectedAttempts)).map((a) => a.$1),
+          everyElement(1.0),
+        );
+        expect(attempts.last, (expectedScale, expectedEnhancement));
+        final zip = ZipDecoder().decodeBytes(await file.readAsBytes());
+        expect(
+          zip.files.where((file) => file.name.endsWith('.jpg')),
+          hasLength(3),
+        );
+        expect(
+          utf8.decode(zip.findFile('EPUB/pages/page-2.xhtml')!.content),
+          contains('height=${(1400 * expectedScale).round()}'),
+        );
       }
     },
   );

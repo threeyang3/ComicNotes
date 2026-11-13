@@ -1,6 +1,6 @@
 enum KindleSize {
   compact('轻量', 758, 1024),
-  kindle('Kindle 6 英寸', 1072, 1448),
+  kindle('Paperwhite 3 / 4', 1072, 1448),
   paperwhite('Paperwhite 5', 1236, 1648),
   colorsoft('Paperwhite 6 / Colorsoft', 1272, 1696),
   scribe('Scribe', 1860, 2480),
@@ -15,7 +15,8 @@ enum KindleSize {
 enum KindleSpread {
   automatic('普通双页拆分，超宽图旋转'),
   split('横向双页都拆分'),
-  rotate('横向双页都旋转');
+  rotate('横向双页都旋转'),
+  both('拆页并保留识别到的跨页');
 
   const KindleSpread(this.label);
   final String label;
@@ -34,7 +35,7 @@ enum KindleCover {
 
 class KindleOptions {
   const KindleOptions({
-    this.size = KindleSize.paperwhite,
+    this.size = KindleSize.kindle,
     this.spread = KindleSpread.automatic,
     this.cover = KindleCover.smart,
     this.background = false,

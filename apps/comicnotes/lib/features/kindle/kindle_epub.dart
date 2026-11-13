@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:archive/archive_io.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -29,6 +28,7 @@ Future<int> writeKindleEpub({
   KindleOptions options = const KindleOptions(),
   Uint8List? coverOverride,
   KindleImageRenderer render = renderKindleImage,
+  void Function()? onOptimizing,
 }) async {
   final count = document.pageCount;
   if (count == 0) throw const KindleEpubException('这本漫画没有可转换的页面。');
@@ -36,8 +36,7 @@ Future<int> writeKindleEpub({
     throw ArgumentError.value(byteLimit, 'byteLimit');
   }
   // Reserve room for the manifest, navigation, XHTML and both ZIP headers.
-  var remaining = byteLimit - (16000 + (2 * count + 1) * 1300);
-  if (remaining < count * 2500) {
+  if (byteLimit < 16000 + count * 2500) {
     throw const KindleEpubException('此卷页数太多，当前邮件大小上限不足。');
   }
 
@@ -58,6 +57,93 @@ Future<int> writeKindleEpub({
         chapter.pageIndex: chapter.title,
   };
   final rtl = document.prefersRightToLeft;
+  cancellation.throwIfCancelled();
+  onPage(0, count);
+  final first = await document.readPage(0);
+  final embeddedCover = document is ComicPresentation
+      ? await (document as ComicPresentation).readCover()
+      : first;
+  cancellation.throwIfCancelled();
+  final covers = await render(
+    coverOverride ?? embeddedCover,
+    options,
+    rtl,
+    isCover: true,
+    quality: 0.85,
+    scale: 1,
+    enhanceContrast: false,
+  );
+  final distinctCover =
+      !identical(first, embeddedCover) && !listEquals(first, embeddedCover);
+  // Try the device dimensions at progressively smaller JPEG sizes first.
+  // Give up the contrast adjustment before reducing page dimensions.
+  for (final (scale, quality, enhanceContrast) in const [
+    (1.0, 0.85, true),
+    (1.0, 0.66, true),
+    (1.0, 0.48, true),
+    (1.0, 0.30, true),
+    (1.0, 0.30, false),
+    (0.88, 0.40, false),
+    (0.76, 0.40, false),
+    (0.64, 0.40, false),
+    (0.52, 0.40, false),
+    (0.40, 0.40, false),
+    (0.30, 0.40, false),
+    (0.20, 0.30, false),
+    (0.12, 0.30, false),
+  ]) {
+    cancellation.throwIfCancelled();
+    if (quality != 0.85) {
+      onOptimizing?.call();
+      onPage(0, count);
+    }
+    final length = await _writeKindleAttempt(
+      document: document,
+      output: output,
+      title: title,
+      creator: author ?? info?.writer,
+      byteLimit: byteLimit,
+      cancellation: cancellation,
+      onPage: onPage,
+      options: options,
+      render: render,
+      language: language,
+      chapters: chapters,
+      rtl: rtl,
+      first: first,
+      distinctCover: distinctCover,
+      covers: covers,
+      quality: quality,
+      scale: scale,
+      enhanceContrast: enhanceContrast,
+    );
+    if (length != null) return length;
+  }
+  throw const KindleEpubException('转换后的 EPUB 仍超过当前邮件大小上限。');
+}
+
+Future<int?> _writeKindleAttempt({
+  required ComicDocument document,
+  required File output,
+  required String title,
+  required String? creator,
+  required int byteLimit,
+  required CancellationToken cancellation,
+  required void Function(int, int) onPage,
+  required KindleOptions options,
+  required KindleImageRenderer render,
+  required String language,
+  required Map<int, String> chapters,
+  required bool rtl,
+  required Uint8List first,
+  required bool distinctCover,
+  required List<KindleImage> covers,
+  required double quality,
+  required double scale,
+  required bool enhanceContrast,
+}) async {
+  final count = document.pageCount;
+  var imageBytes = 0;
   final pageStarts = <int, int>{};
   var number = 0;
   final manifest = StringBuffer();
@@ -83,6 +169,7 @@ Future<int> writeKindleEpub({
 
     void addPage(KindleImage converted) {
       number++;
+      imageBytes += converted.bytes.length;
       final picture = 'images/page-$number.jpg';
       final page = 'pages/page-$number.xhtml';
       final cover = number == 1 ? ' properties="cover-image"' : '';
@@ -110,25 +197,7 @@ Future<int> writeKindleEpub({
 </html>''');
     }
 
-    cancellation.throwIfCancelled();
-    onPage(0, count);
-    final first = await document.readPage(0);
-    final embeddedCover = document is ComicPresentation
-        ? await (document as ComicPresentation).readCover()
-        : first;
-    final cover = coverOverride ?? embeddedCover;
-    cancellation.throwIfCancelled();
-    final coverImages = await render(
-      cover,
-      options,
-      math.min(remaining ~/ count, 350000),
-      rtl,
-      isCover: true,
-    );
-    final distinctCover =
-        !identical(first, embeddedCover) && !listEquals(first, embeddedCover);
-    for (final page in coverImages) {
-      remaining -= page.bytes.length;
+    for (final page in covers) {
       addPage(page);
     }
     if (!distinctCover) {
@@ -142,18 +211,22 @@ Future<int> writeKindleEpub({
     var next = distinctCover ? 0 : 1;
     while (next < count) {
       cancellation.throwIfCancelled();
-      final end = math.min(next + workers, count);
-      final budget = math.min(
-        remaining ~/ (count - next),
-        (options.size.width * options.size.height * .09).round(),
-      );
+      final end = (next + workers).clamp(0, count);
       final pending = <Future<List<KindleImage>>>[];
       try {
         for (var i = next; i < end; i++) {
           cancellation.throwIfCancelled();
           final raw = i == 0 ? first : await document.readPage(i);
           cancellation.throwIfCancelled();
-          final work = render(raw, options, budget, rtl, isCover: false);
+          final work = render(
+            raw,
+            options,
+            rtl,
+            isCover: false,
+            quality: quality,
+            scale: scale,
+            enhanceContrast: enhanceContrast,
+          );
           // Observe failure immediately while the next source read is pending.
           pending.add(work);
           work.ignore();
@@ -163,11 +236,13 @@ Future<int> writeKindleEpub({
         for (final (offset, pages) in batch.indexed) {
           pageStarts[next + offset] = number + 1;
           for (final page in pages) {
-            remaining -= page.bytes.length;
             addPage(page);
           }
           onPage(next + offset + 1, count);
         }
+        // Stored JPEG bytes alone already exceed the whole EPUB limit.
+        // Stop this attempt early instead of writing an oversized archive.
+        if (imageBytes >= byteLimit) return null;
       } catch (_) {
         await Future.wait(pending).then<void>((_) {}, onError: (Object _) {});
         rethrow;
@@ -187,7 +262,6 @@ Future<int> writeKindleEpub({
         )
         .join('\n');
     final bookTitle = XmlText(title).toXmlString();
-    final creator = author ?? info?.writer;
     final creatorElement = creator == null || creator.trim().isEmpty
         ? ''
         : '<dc:creator>${XmlText(creator).toXmlString()}</dc:creator>';
@@ -224,10 +298,7 @@ $manifest</manifest>
   }
 
   final length = await output.length();
-  if (length > byteLimit) {
-    throw const KindleEpubException('转换后的 EPUB 仍超过当前邮件大小上限。');
-  }
-  return length;
+  return length <= byteLimit ? length : null;
 }
 
 typedef KindleImage = ({Uint8List bytes, int width, int height});
@@ -236,17 +307,21 @@ typedef KindleImageRenderer =
     Future<List<KindleImage>> Function(
       Uint8List bytes,
       KindleOptions options,
-      int limit,
       bool rtl, {
       required bool isCover,
+      required double quality,
+      required double scale,
+      required bool enhanceContrast,
     });
 
 Future<List<KindleImage>> renderKindleImage(
   Uint8List bytes,
   KindleOptions options,
-  int limit,
   bool rtl, {
   required bool isCover,
+  required double quality,
+  required double scale,
+  required bool enhanceContrast,
 }) async {
   try {
     final result = await const MethodChannel('comicnotes/kindle-images')
@@ -254,7 +329,9 @@ Future<List<KindleImage>> renderKindleImage(
           'bytes': bytes,
           'width': options.size.width,
           'height': options.size.height,
-          'limit': limit,
+          'quality': quality,
+          'scale': scale,
+          'enhanceContrast': enhanceContrast,
           'rtl': rtl,
           'spread': options.spread.name,
           if (isCover) 'cover': options.cover.name,
@@ -270,11 +347,7 @@ Future<List<KindleImage>> renderKindleImage(
           height: item['height'] as int,
         ),
     ];
-  } on PlatformException catch (error) {
-    throw KindleEpubException(
-      error.code == 'byte_limit'
-          ? '图片无法压缩到当前邮件大小上限。可选择较小尺寸，或检查发件限制。'
-          : '原始图片无法解码，请检查漫画文件。',
-    );
+  } on PlatformException {
+    throw const KindleEpubException('原始图片无法解码，请检查漫画文件。');
   }
 }
