@@ -1,9 +1,13 @@
 import 'dart:typed_data';
+
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+
 import 'chapter_source_version.dart';
 import 'document_factory.dart';
+import 'replica_usage.dart';
+import 'session_document.dart';
 import 'source_registry.dart';
 
 /// Captured synchronously at the operation's invocation, never after queueing.
@@ -120,6 +124,65 @@ class AddRemotePublication {
     String? newSeriesTitle,
     Future<void> Function(Document document, Uint8List bytes)? onCoverPrepared,
     required CancellationToken cancellation,
+  }) async => (await _prepare(
+    binding: binding,
+    entry: entry,
+    title: title,
+    originalTitle: originalTitle,
+    volumeNumber: volumeNumber,
+    seriesId: seriesId,
+    newSeriesTitle: newSeriesTitle,
+    onCoverPrepared: onCoverPrepared,
+    cancellation: cancellation,
+    keepOpen: false,
+  )).result;
+
+  /// Prepares and hands the same open archive to one foreground reader.
+  ///
+  /// The caller owns the returned document and must close it. Cancellation or
+  /// failure before handoff closes all input, including after a successful
+  /// catalog commit; it never rolls that committed registration back.
+  Future<({RemoteImportResult result, ComicDocument document})>
+  prepareForReading({
+    required SourceBinding binding,
+    required SourceEntry entry,
+    required String title,
+    String? originalTitle,
+    int? volumeNumber,
+    SeriesId? seriesId,
+    String? newSeriesTitle,
+    Future<void> Function(Document document, Uint8List bytes)? onCoverPrepared,
+    ReplicaUsage? usage,
+    required CancellationToken cancellation,
+  }) async {
+    final prepared = await _prepare(
+      binding: binding,
+      entry: entry,
+      title: title,
+      originalTitle: originalTitle,
+      volumeNumber: volumeNumber,
+      seriesId: seriesId,
+      newSeriesTitle: newSeriesTitle,
+      onCoverPrepared: onCoverPrepared,
+      usage: usage,
+      cancellation: cancellation,
+      keepOpen: true,
+    );
+    return (result: prepared.result, document: prepared.document!);
+  }
+
+  Future<({RemoteImportResult result, ComicDocument? document})> _prepare({
+    required SourceBinding binding,
+    required SourceEntry entry,
+    required String title,
+    String? originalTitle,
+    int? volumeNumber,
+    SeriesId? seriesId,
+    String? newSeriesTitle,
+    Future<void> Function(Document document, Uint8List bytes)? onCoverPrepared,
+    ReplicaUsage? usage,
+    required CancellationToken cancellation,
+    required bool keepOpen,
   }) async {
     void check() => binding.check(cancellation);
     check();
@@ -142,6 +205,7 @@ class AddRemotePublication {
         store,
       _ => null,
     };
+    ({SourceLocator? locator})? locatedCompanion;
     var chapterVersion = cache == null
         ? null
         : await _chapterVersion(
@@ -150,6 +214,9 @@ class AddRemotePublication {
             format,
             before,
             cancellation,
+            onRemoteCompanionLocated: (locator) {
+              locatedCompanion = (locator: locator);
+            },
           );
     check();
     final id = prior?.document.id ?? catalog.allocateDocumentId();
@@ -188,107 +255,174 @@ class AddRemotePublication {
       pageMap: prior == null ? const [] : catalog.pagesForDocument(id),
       expectedFingerprint: prior?.document.fingerprint,
     );
-    late RemoteImport data;
-    DocumentChapterCacheEntry? chapterCache;
-    Uint8List? preparedCover;
+    var preparedDocument = document;
+    var handedOff = false;
+    void Function()? release;
     try {
-      check();
-      final first = await document.readPage(0);
-      check();
-      await validateFirstPage(first);
-      check();
-      if (onCoverPrepared != null) {
-        try {
-          // Reuse the already open archive/PDF rather than opening the entire
-          // document again just to obtain its cover after preparation.
-          preparedCover = await document.coverBytes();
-        } catch (_) {
-          // Artwork is derived data; a missing cover cannot fail the import.
-        }
+      late RemoteImport data;
+      DocumentChapterCacheEntry? chapterCache;
+      Uint8List? preparedCover;
+      late Uint8List first;
+      try {
         check();
+        first = await document.readPage(0);
+        check();
+        await validateFirstPage(first);
+        check();
+        if (onCoverPrepared != null) {
+          try {
+            // Reuse the already open archive/PDF rather than opening the entire
+            // document again just to obtain its cover after preparation.
+            preparedCover = await document.coverBytes();
+          } catch (_) {
+            // Artwork is derived data; a missing cover cannot fail the import.
+          }
+          check();
+        }
+        if (chapterVersion != null) {
+          final chapters = await _readChapterCache(
+            document,
+            binding,
+            entry.locator,
+            format,
+            chapterVersion,
+            cancellation,
+            locatedCompanion: locatedCompanion,
+          );
+          chapterCache = chapters.cache;
+          preparedDocument = chapters.document;
+          check();
+        } else if (keepOpen) {
+          // The foreground path must have the same companion metadata as a
+          // normal open, even when this catalog cannot persist a chapter cache.
+          preparedDocument = await attachRemoteMangaTagSidecar(
+            document,
+            binding.source,
+            entry.locator,
+            format: format,
+            cancellation: cancellation,
+          );
+          check();
+        }
+        data = RemoteImport(
+          document: Document(
+            id: id,
+            format: format,
+            title: originalTitle ?? title,
+            pageCount: document.pageCount,
+            fingerprint: document.fingerprint,
+          ),
+          replica: DocumentReplica(
+            id: DocumentReplicaId(generateUuidV4()),
+            documentId: id,
+            sourceId: binding.source.id,
+            locator: entry.locator,
+            kind: DocumentReplicaKind.remote,
+            fingerprint: document.fingerprint,
+          ),
+          pages: document.documentPages,
+          title: title,
+          volumeNumber: volumeNumber,
+          seriesId: seriesId,
+          newSeriesTitle: newSeriesTitle,
+        );
+      } finally {
+        // Closing failure cannot replace a read/validation error or publish data.
+        if (!keepOpen) {
+          try {
+            await document.close();
+          } catch (_) {}
+        }
       }
-      if (chapterVersion != null) {
-        chapterCache = await _readChapterCache(
-          document,
+      final after = await binding.source.stat(
+        entry.locator,
+        cancellation: cancellation,
+      );
+      _sameVersion(before.size, before.revision, after);
+      if (chapterCache != null) {
+        final afterVersion = await _chapterVersion(
           binding,
           entry.locator,
           format,
-          chapterVersion,
+          after,
           cancellation,
         );
-        check();
+        if (afterVersion != chapterCache.sourceVersion) {
+          // A background import can discard its derived cache. A foreground
+          // handoff must not expose companion metadata from a changed version.
+          if (keepOpen) throw const RemoteImportException('versionChanged');
+          chapterCache = null;
+        }
       }
-      data = RemoteImport(
-        document: Document(
-          id: id,
-          format: format,
-          title: originalTitle ?? title,
-          pageCount: document.pageCount,
-          fingerprint: document.fingerprint,
-        ),
-        replica: DocumentReplica(
-          id: DocumentReplicaId(generateUuidV4()),
-          documentId: id,
-          sourceId: binding.source.id,
-          locator: entry.locator,
-          kind: DocumentReplicaKind.remote,
-          fingerprint: document.fingerprint,
-        ),
-        pages: document.documentPages,
-        title: title,
-        volumeNumber: volumeNumber,
-        seriesId: seriesId,
-        newSeriesTitle: newSeriesTitle,
+      check();
+      // Synchronous short transaction: cancellation cannot interleave its writes.
+      // After commit return the authoritative result, even if the UI has left.
+      final RemoteImportResult result;
+      if (prior?.document.needsPreparation == true) {
+        catalog.completePreparation(data.document, data.pages);
+        result = RemoteImportResult(
+          catalog.findRemote(binding.source.id, entry.locator)!,
+          created: false,
+        );
+      } else {
+        result = catalog.importRemote(data, beforeCommit: check);
+      }
+      if (cache != null &&
+          chapterCache != null &&
+          result.entry.document.fingerprint == data.document.fingerprint) {
+        cache.saveChapterCache(result.entry.document.id, chapterCache);
+      }
+      if (preparedCover != null &&
+          onCoverPrepared != null &&
+          result.entry.document.fingerprint == data.document.fingerprint) {
+        try {
+          // Publish only after source binding/version checks and catalog commit.
+          // A cache failure must not turn that successful commit into an error.
+          await onCoverPrepared(result.entry.document, preparedCover);
+        } catch (_) {}
+      }
+      if (!keepOpen) return (result: result, document: null);
+      check();
+      final replica = result.entry.replica;
+      final savedPages = catalog.pagesForDocument(result.entry.document.id);
+      final openedPages = document.documentPages;
+      if (result.entry.document.id != document.id ||
+          result.entry.document.fingerprint != document.fingerprint ||
+          savedPages.length != openedPages.length ||
+          Iterable<int>.generate(
+            savedPages.length,
+          ).any((index) => savedPages[index].id != openedPages[index].id) ||
+          replica == null ||
+          replica.kind != DocumentReplicaKind.remote ||
+          replica.sourceId != binding.source.id ||
+          replica.locator != entry.locator) {
+        throw const RemoteImportException('preparationChanged');
+      }
+      ComicDocument reading = _PreparedRemoteDocument(preparedDocument, first);
+      final source = binding.source;
+      if (source is SessionBoundSource) {
+        reading = SessionDocument(
+          reading,
+          (source as SessionBoundSource).session,
+        );
+      }
+      release = usage?.acquire(replica.id) ?? () {};
+      reading = LeasedDocument(
+        reading,
+        release,
+        replicaKind: DocumentReplicaKind.remote,
+        replicaLocator: entry.locator,
       );
+      handedOff = true;
+      return (result: result, document: reading);
     } finally {
-      // Closing failure cannot replace a read/validation error or publish data.
-      try {
-        await document.close();
-      } catch (_) {}
+      if (keepOpen && !handedOff) {
+        try {
+          await document.close();
+        } catch (_) {}
+        release?.call();
+      }
     }
-    final after = await binding.source.stat(
-      entry.locator,
-      cancellation: cancellation,
-    );
-    _sameVersion(before.size, before.revision, after);
-    if (chapterCache != null) {
-      final afterVersion = await _chapterVersion(
-        binding,
-        entry.locator,
-        format,
-        after,
-        cancellation,
-      );
-      if (afterVersion != chapterCache.sourceVersion) chapterCache = null;
-    }
-    check();
-    // Synchronous short transaction: cancellation cannot interleave its writes.
-    // After commit return the authoritative result, even if the UI has left.
-    final RemoteImportResult result;
-    if (prior?.document.needsPreparation == true) {
-      catalog.completePreparation(data.document, data.pages);
-      result = RemoteImportResult(
-        catalog.findRemote(binding.source.id, entry.locator)!,
-        created: false,
-      );
-    } else {
-      result = catalog.importRemote(data, beforeCommit: check);
-    }
-    if (cache != null &&
-        chapterCache != null &&
-        result.entry.document.fingerprint == data.document.fingerprint) {
-      cache.saveChapterCache(result.entry.document.id, chapterCache);
-    }
-    if (preparedCover != null &&
-        onCoverPrepared != null &&
-        result.entry.document.fingerprint == data.document.fingerprint) {
-      try {
-        // Publish only after source binding/version checks and catalog commit.
-        // A cache failure must not turn that successful commit into an error.
-        await onCoverPrepared(result.entry.document, preparedCover);
-      } catch (_) {}
-    }
-    return result;
   }
 
   Future<String?> _chapterVersion(
@@ -296,8 +430,9 @@ class AddRemotePublication {
     SourceLocator locator,
     DocumentFormat format,
     SourceStat comicStat,
-    CancellationToken cancellation,
-  ) async {
+    CancellationToken cancellation, {
+    void Function(SourceLocator? locator)? onRemoteCompanionLocated,
+  }) async {
     try {
       return await chapterSourceVersionForReplica(
             binding.source,
@@ -305,6 +440,7 @@ class AddRemotePublication {
             format: format,
             comicStat: comicStat,
             cancellation: cancellation,
+            onRemoteCompanionLocated: onRemoteCompanionLocated,
           ) ??
           '';
     } on SourceException {
@@ -313,14 +449,16 @@ class AddRemotePublication {
     }
   }
 
-  Future<DocumentChapterCacheEntry?> _readChapterCache(
+  Future<({ComicDocument document, DocumentChapterCacheEntry? cache})>
+  _readChapterCache(
     ComicDocument document,
     SourceBinding binding,
     SourceLocator locator,
     DocumentFormat format,
     String version,
-    CancellationToken cancellation,
-  ) async {
+    CancellationToken cancellation, {
+    ({SourceLocator? locator})? locatedCompanion,
+  }) async {
     try {
       final withSidecar = await attachRemoteMangaTagSidecar(
         document,
@@ -329,20 +467,24 @@ class AddRemotePublication {
         format: format,
         cancellation: cancellation,
         requireRead: true,
+        locatedCompanion: locatedCompanion,
       );
-      return DocumentChapterCacheEntry(
-        sourceVersion: version,
-        fingerprint: document.fingerprint,
-        pageCount: document.pageCount,
-        chapters: [
-          for (final chapter
-              in withSidecar.embeddedComicInfo?.chapters ??
-                  const <ComicChapter>[])
-            (title: chapter.title, pageIndex: chapter.pageIndex),
-        ],
+      return (
+        document: withSidecar,
+        cache: DocumentChapterCacheEntry(
+          sourceVersion: version,
+          fingerprint: document.fingerprint,
+          pageCount: document.pageCount,
+          chapters: [
+            for (final chapter
+                in withSidecar.embeddedComicInfo?.chapters ??
+                    const <ComicChapter>[])
+              (title: chapter.title, pageIndex: chapter.pageIndex),
+          ],
+        ),
       );
     } on SourceException {
-      return null;
+      return (document: document, cache: null);
     }
   }
 
@@ -352,6 +494,63 @@ class AddRemotePublication {
         (revision != null && revision != stat.revision)) {
       throw const RemoteImportException('versionChanged');
     }
+  }
+}
+
+/// Transfers the validated first page once, without retaining another page
+/// cache. SessionDocument wraps this so even the seed cannot bypass sign-out.
+final class _PreparedRemoteDocument extends ComicDocument
+    implements ComicPresentation, ComicInfoDocument {
+  _PreparedRemoteDocument(this.inner, this._firstPage);
+
+  final ComicDocument inner;
+  Uint8List? _firstPage;
+  Future<void>? _closing;
+
+  @override
+  DocumentId get id => inner.id;
+  @override
+  String get fingerprint => inner.fingerprint;
+  @override
+  int get pageCount => inner.pageCount;
+  @override
+  List<ComicPage> get pages => inner.pages;
+  @override
+  ComicPage pageAt(int index) => inner.pageAt(index);
+  @override
+  List<DocumentPage> get documentPages => inner.documentPages;
+  @override
+  ComicInfo? get embeddedComicInfo => inner.embeddedComicInfo;
+  @override
+  bool get rightToLeft => inner.prefersRightToLeft;
+
+  void _checkOpen() {
+    if (_closing != null) throw StateError('Document is closed');
+  }
+
+  @override
+  Future<Uint8List> readPage(int index) async {
+    _checkOpen();
+    if (index == 0 && _firstPage != null) {
+      final bytes = _firstPage!;
+      _firstPage = null;
+      return bytes;
+    }
+    return inner.readPage(index);
+  }
+
+  @override
+  Future<Uint8List> readCover() {
+    _checkOpen();
+    return inner.coverBytes();
+  }
+
+  @override
+  Future<void> close() => _closing ??= _close();
+
+  Future<void> _close() async {
+    _firstPage = null;
+    await inner.close();
   }
 }
 

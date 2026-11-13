@@ -38,6 +38,7 @@ final class QuarkStorageSource
     session.cancellation.onCancel(() {
       _index.clear();
       _lastParents.clear();
+      _pendingStats.clear();
       _api.close();
     });
   }
@@ -49,6 +50,7 @@ final class QuarkStorageSource
   @override
   final SourceSession session;
   final QuarkApi _api;
+  final _pendingStats = <String, _PendingQuarkStat>{};
 
   static const rangeUnsupported = SourceException(
     kind: SourceErrorKind.rangeUnsupported,
@@ -157,7 +159,31 @@ final class QuarkStorageSource
     );
   });
 
-  Future<_QuarkItem> _stat(String fid, CancellationToken cancellation) =>
+  Future<_QuarkItem> _stat(String fid, CancellationToken cancellation) async {
+    cancellation.throwIfCancelled();
+    var pending = _pendingStats[fid];
+    if (pending == null) {
+      final created = _PendingQuarkStat();
+      created.result = _api
+          ._run(created.cancellation.token, (token) => _loadStat(fid, token))
+          .whenComplete(() {
+            if (identical(_pendingStats[fid], created))
+              _pendingStats.remove(fid);
+          });
+      _pendingStats[fid] = pending = created;
+    }
+    pending.waiters++;
+    try {
+      return await cancellation.wait(pending.result);
+    } finally {
+      if (--pending.waiters == 0) {
+        if (identical(_pendingStats[fid], pending)) _pendingStats.remove(fid);
+        pending.cancellation.cancel();
+      }
+    }
+  }
+
+  Future<_QuarkItem> _loadStat(String fid, CancellationToken cancellation) =>
       _api._inFileStage(QuarkFileStage.metadata, () async {
         try {
           final item = await _api._stat(fid, cancellation);
@@ -271,12 +297,13 @@ final class QuarkStorageSource
     CancellationToken? cancellation,
   }) async* {
     final (token, dispose) = _api._operation(cancellation);
+    _QuarkRandomAccess? file;
     try {
       await _api._ensureBound(token);
       final item = await _file(locator, token);
       final size = item.size!;
       if (size == 0) return;
-      final file = _QuarkRandomAccess(this, item);
+      file = _QuarkRandomAccess(this, item);
       final clock = onReadSample == null ? null : (Stopwatch()..start());
       var requests = 0;
       final (link, response) = await file._openResponse(
@@ -334,12 +361,25 @@ final class QuarkStorageSource
         }
       } finally {
         await response.close();
-        await file.close();
       }
     } finally {
-      dispose();
+      // Link acquisition/renewal can still be pending when its caller leaves.
+      // Close its owning reader even if no response was returned yet.
+      try {
+        await file?.close();
+      } finally {
+        dispose();
+      }
     }
   }
+}
+
+// Only concurrent metadata requests share work. Completed results are never
+// reused for a later open or revision check, and the last waiter cancels IO.
+final class _PendingQuarkStat {
+  final cancellation = CancellationController();
+  late final Future<_QuarkItem> result;
+  int waiters = 0;
 }
 
 final class _QuarkRandomAccess
@@ -372,6 +412,8 @@ final class _QuarkRandomAccess
   final void Function(QuarkReadSample)? _observe;
   final _lifetime = CancellationController();
   _QuarkLink? _cachedLink;
+  Future<_QuarkLink>? _pendingLink;
+  bool _linkNeedsValidation = false;
   String? _etag;
   String? _md5;
 
@@ -512,8 +554,10 @@ final class _QuarkRandomAccess
     var response = await request(link);
     if (const {401, 403, 404, 410}.contains(response.statusCode)) {
       await response.close();
-      if (identical(link, _cachedLink)) _cachedLink = null;
-      await _checkCurrentVersion(cancellation);
+      if (identical(link, _cachedLink)) {
+        _cachedLink = null;
+        _linkNeedsValidation = true;
+      }
       link = await _getLink(cancellation, ranged: range != null);
       response = await request(link);
     }
@@ -524,8 +568,31 @@ final class _QuarkRandomAccess
     CancellationToken cancellation, {
     required bool ranged,
   }) async {
+    cancellation.throwIfCancelled();
     final cached = _cachedLink;
     if (cached != null) return cached;
+    var pending = _pendingLink;
+    if (pending == null) {
+      // Page requests share both link creation and renewal. Bind that work to
+      // this open document, so cancelling one page only stops its own wait.
+      late final Future<_QuarkLink> created;
+      created = _api
+          ._run(_lifetime.token, (token) async {
+            if (_linkNeedsValidation) await _checkCurrentVersion(token);
+            return _loadLink(token, ranged: ranged);
+          })
+          .whenComplete(() {
+            if (identical(_pendingLink, created)) _pendingLink = null;
+          });
+      _pendingLink = pending = created;
+    }
+    return cancellation.wait(pending);
+  }
+
+  Future<_QuarkLink> _loadLink(
+    CancellationToken cancellation, {
+    required bool ranged,
+  }) async {
     final preview = _preview;
     final _QuarkLink next;
     if (preview == null) {
@@ -550,14 +617,17 @@ final class _QuarkRandomAccess
         (_md5 != null && next.md5 != null && next.md5 != _md5)) {
       throw _changed;
     }
+    cancellation.throwIfCancelled();
     _md5 ??= next.md5;
-    return _cachedLink ??= next;
+    _linkNeedsValidation = false;
+    return _cachedLink = next;
   }
 
   @override
   Future<void> close() async {
     _lifetime.cancel();
     _cachedLink = null;
+    _pendingLink = null;
     _etag = null;
     _md5 = null;
   }

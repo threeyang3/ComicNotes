@@ -43,6 +43,7 @@ String sourceMessage(Object error) {
   if (error is RemoteImportException) {
     return switch (error.code) {
       'versionChanged' => '文件版本已改变，请刷新目录；原资料保留。',
+      'preparationChanged' => '当前阅读副本已改变，请重新打开；原资料保留。',
       'ambiguous' => '资料库中有多个匹配，需人工处理，未修改资料。',
       'seriesMissing' => '所选系列已不存在，请重新选择。',
       'unsupported' => '请选择 CBZ、图片 EPUB、MOBI 或 PDF。',

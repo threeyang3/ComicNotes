@@ -6,6 +6,9 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 
 /// A metadata-only stamp for the archive and every eligible MangaTag companion.
 /// A source without version metadata cannot validate a saved table of contents.
+/// [onRemoteCompanionLocated] reports a verified remote location, or verified
+/// absence, only after constructing a usable version stamp. It can be reused
+/// for the immediately following read, followed by an independent version check.
 Future<String?> chapterSourceVersionForReplica(
   StorageSource source,
   SourceLocator locator, {
@@ -13,6 +16,7 @@ Future<String?> chapterSourceVersionForReplica(
   Iterable<String> origins = const [],
   SourceStat? comicStat,
   CancellationToken? cancellation,
+  void Function(SourceLocator? locator)? onRemoteCompanionLocated,
 }) async {
   cancellation?.throwIfCancelled();
   if (source is LocalStorageSource) {
@@ -45,14 +49,17 @@ Future<String?> chapterSourceVersionForReplica(
 
   final sibling = await _sibling(source, locator, cancellation);
   List<Object?>? companion;
+  SourceLocator? readableSibling;
   if (sibling != null) {
     final metadata = await _statSibling(source, sibling, cancellation);
     if (metadata?.kind == SourceEntryKind.file) {
       companion = _remoteFileStamp(metadata!);
       if (companion == null) return null;
+      readableSibling = sibling;
     }
   }
   cancellation?.throwIfCancelled();
+  onRemoteCompanionLocated?.call(readableSibling);
   return jsonEncode([
     1,
     source.id.value,
@@ -142,12 +149,14 @@ Future<ComicDocument> attachRemoteMangaTagSidecar(
   required DocumentFormat format,
   CancellationToken? cancellation,
   bool requireRead = false,
+  ({SourceLocator? locator})? locatedCompanion,
 }) async {
   final json = await readRemoteMangaTagSidecar(
     source,
     locator,
     cancellation: cancellation,
     requireRead: requireRead,
+    locatedCompanion: locatedCompanion,
   );
   return json == null
       ? document
@@ -155,17 +164,23 @@ Future<ComicDocument> attachRemoteMangaTagSidecar(
 }
 
 /// Retrieves a companion independently of the archive's page index.
+/// [locatedCompanion] is only for a verified discovery in this same operation;
+/// a null locator records confirmed absence. The caller must recheck the source
+/// version afterwards. Omit the record to perform normal fresh discovery.
 Future<String?> readRemoteMangaTagSidecar(
   StorageSource source,
   SourceLocator locator, {
   CancellationToken? cancellation,
   bool requireRead = false,
+  ({SourceLocator? locator})? locatedCompanion,
 }) async {
   SourceLocator? sibling;
   RandomAccessDataSource? sidecar;
   try {
     cancellation?.throwIfCancelled();
-    sibling = await _sibling(source, locator, cancellation);
+    sibling = locatedCompanion == null
+        ? await _sibling(source, locator, cancellation)
+        : locatedCompanion.locator;
     cancellation?.throwIfCancelled();
     if (sibling == null) return null;
     sidecar = await source.openRandomAccess(

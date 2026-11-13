@@ -29,6 +29,7 @@ final class Pan115StorageSource
   final SourceSession session;
   final Pan115Api _api;
   final Pan115Credentials _credentials;
+  final _pendingItems = <SourceLocator, _PendingPan115Item>{};
 
   @override
   SourceCapabilities get capabilities => const SourceCapabilities(
@@ -119,6 +120,38 @@ final class Pan115StorageSource
     SourceLocator locator,
     CancellationToken token,
   ) async {
+    token.throwIfCancelled();
+    var pending = _pendingItems[locator];
+    if (pending == null) {
+      final created = _PendingPan115Item();
+      created.result =
+          _run(
+            null,
+            (operation) => _resolveFresh(locator, operation),
+            reader: created.cancellation.token,
+          ).whenComplete(() {
+            if (identical(_pendingItems[locator], created)) {
+              _pendingItems.remove(locator);
+            }
+          });
+      _pendingItems[locator] = pending = created;
+    }
+    pending.waiters++;
+    try {
+      return await token.wait(pending.result);
+    } finally {
+      if (--pending.waiters == 0) {
+        if (identical(_pendingItems[locator], pending))
+          _pendingItems.remove(locator);
+        pending.cancellation.cancel();
+      }
+    }
+  }
+
+  Future<_Pan115Item> _resolveFresh(
+    SourceLocator locator,
+    CancellationToken token,
+  ) async {
     final id =
         Pan115Locator.fileId(locator) ?? Pan115Locator.directoryId(locator);
     if (id == null || id == '0') throw _protocol;
@@ -176,13 +209,14 @@ final class Pan115StorageSource
     CancellationToken? cancellation,
   }) async* {
     final (token, stop) = _operation(cancellation);
+    _Pan115Reader? reader;
     try {
       final item = await _file(locator, token);
       final link = await _credentials._withToken(
         token,
         (access) => _api._link(item, access, token),
       );
-      final reader = _Pan115Reader(this, item, link);
+      reader = _Pan115Reader(this, item, link);
       final response = await reader._response(token);
       try {
         if (response.status != 200) throw _contentError(response.status);
@@ -209,10 +243,14 @@ final class Pan115StorageSource
         }
       } finally {
         await response.close();
-        await reader.close();
       }
     } finally {
-      stop();
+      // Cancellation during renewal must also stop the reader-owned request.
+      try {
+        await reader?.close();
+      } finally {
+        stop();
+      }
     }
   }
 
@@ -249,6 +287,14 @@ final class Pan115StorageSource
       },
     );
   }
+}
+
+// Share only in-flight metadata, never a completed revision. An abandoned
+// caller leaves other waiters alive; the last cancellation stops provider IO.
+final class _PendingPan115Item {
+  final cancellation = CancellationController();
+  late final Future<_Pan115Item> result;
+  int waiters = 0;
 }
 
 const _listingChanged = SourceException(

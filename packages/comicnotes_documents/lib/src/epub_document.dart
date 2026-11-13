@@ -114,13 +114,14 @@ class EpubComicDocument extends ComicDocument
       final ordered = <String>[];
       final logicalNames = <String>[];
       final targets = <_EpubPageTarget>[];
-      for (final item in spineItems) {
+      await for (final parsed in _readSpineItems(archive, spineItems)) {
+        final item = parsed.$1;
         final imagePaths = <String>[];
         List<Set<String>> fragments = const [];
         if (_imageTypes.contains(item.type)) {
           imagePaths.add(item.path);
         } else if (_pageMarkupTypes.contains(item.type)) {
-          final content = await xml(item.path);
+          final content = parsed.$2!;
           final body =
               _elements(content, 'body').firstOrNull ?? content.rootElement;
           final images = _epubImages(body);
@@ -318,6 +319,44 @@ class EpubComicDocument extends ComicDocument
       .descendants
       .whereType<XmlElement>()
       .where((e) => name == '*' || e.name.local == name);
+
+  static Stream<(_Item, XmlDocument?)> _readSpineItems(
+    ZipResourceArchive archive,
+    List<_Item> items,
+  ) async* {
+    const batchSize = 3;
+    var offset = 0;
+    while (offset < items.length) {
+      final batch = <_Item>[];
+      var markupBytes = 0;
+      while (offset < items.length && batch.length < batchSize) {
+        final item = items[offset];
+        final bytes = _pageMarkupTypes.contains(item.type)
+            ? archive.locator(item.path).uncompressedSize
+            : 0;
+        if (batch.isNotEmpty && markupBytes + bytes > _epubXmlLimit) break;
+        batch.add(item);
+        markupBytes += bytes;
+        offset++;
+      }
+      // Interleaved XHTML/image ZIP layouts cannot be warmed as one range.
+      // Keep at most three markup documents in flight, with their combined
+      // declared bytes within the existing XML limit, and retain spine order.
+      // Future.wait drains every read before an error closes the archive, and
+      // the stream starts no later batch if validation or its consumer stops.
+      final markup = await Future.wait<XmlDocument?>([
+        for (final item in batch)
+          if (_pageMarkupTypes.contains(item.type))
+            _epubXml(archive, item.path)
+          else
+            Future<XmlDocument?>.value(null),
+      ]);
+      for (var index = 0; index < batch.length; index++) {
+        yield (batch[index], markup[index]);
+      }
+    }
+  }
+
   static String _resolve(String base, String href) {
     final uri = Uri.parse(href);
     if (href.isEmpty ||

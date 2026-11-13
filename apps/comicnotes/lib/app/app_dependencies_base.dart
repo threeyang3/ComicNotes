@@ -263,6 +263,7 @@ Future<AppDependencies> openAppDependencies({
   );
   preparations = RemotePreparationController(
     capabilities: capabilities,
+    usage: usage,
     catalog: catalog,
     registry: sources,
     importer: importer,
