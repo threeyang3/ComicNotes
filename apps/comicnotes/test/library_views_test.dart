@@ -56,18 +56,21 @@ void main() {
       expect(metadata, findsOneWidget);
       expect(find.text('系列未读'), findsOneWidget);
       final coverRect = tester.getRect(cover);
+      final highlight = find.byKey(const ValueKey('poster-cover-highlight'));
       expect(tester.getTopLeft(metadata).dy - coverRect.bottom, lessThan(16));
 
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: coverRect.center);
       await tester.pumpAndSettle();
       final titleRect = tester.getRect(title);
+      expect(tester.getRect(highlight), coverRect);
       expect(titleRect.top, greaterThan(coverRect.center.dy));
       expect(titleRect.bottom, lessThanOrEqualTo(coverRect.bottom));
 
       await mouse.moveTo(tester.getCenter(metadata));
       await tester.pumpAndSettle();
       expect(title, findsNothing);
+      expect(highlight, findsNothing);
       await mouse.removePointer();
 
       final focus = Focus.of(tester.element(cover));
@@ -289,7 +292,7 @@ void main() {
     final download = tester.getRect(inVolume(tw, find.byTooltip('加入队列')));
     final card = tester.getRect(find.byKey(const ValueKey(tw)));
     expect(card.right - download.right, inInclusiveRange(4, 12));
-    expect(cover.bottom - download.bottom, inInclusiveRange(-12, 12));
+    expect(download.center.dy, inInclusiveRange(cover.top, cover.bottom));
     expect(find.text('尚未下载'), findsNothing);
     expect(find.text('加入队列'), findsNothing);
     expect(find.text('日版 · 未读'), findsOneWidget);
@@ -341,6 +344,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(inVolume(tw, find.text('已读 · 台版 · 163 页')), findsOneWidget);
     expect(progressLabel, findsOneWidget);
+
+    final galleryCover = inVolume(
+      tw,
+      find.byKey(const ValueKey('series-gallery-cover')),
+    );
+    var previousWidth = 0.0;
+    for (final layout in [
+      SeriesVolumeLayout.gallerySmall,
+      SeriesVolumeLayout.galleryMedium,
+      SeriesVolumeLayout.galleryLarge,
+    ]) {
+      preferences.setSeriesVolumeLayout(layout);
+      await tester.pumpAndSettle();
+      expect(galleryCover, findsOneWidget);
+      expect(inVolume(tw, find.text('第 1 卷')), findsNothing);
+      expect(
+        inVolume(tw, find.byType(LinearProgressIndicator)),
+        findsOneWidget,
+      );
+      expect(inVolume(tw, find.byTooltip('加入队列')), findsOneWidget);
+      final width = tester.getSize(galleryCover).width;
+      expect(width, greaterThan(previousWidth));
+      previousWidth = width;
+    }
+    preferences.setSeriesVolumeLayout(SeriesVolumeLayout.compact);
 
     preferences.setSeriesReadingStatusSource(SeriesReadingStatusSource.bangumi);
     await tester.pumpAndSettle();
@@ -424,6 +452,22 @@ void main() {
     );
     expect(find.byTooltip('尚未上传网盘'), findsNothing);
     expect(upload.jobs, isEmpty);
+    final row = find.byKey(const ValueKey(local));
+    final localMark = find.descendant(
+      of: row,
+      matching: find.byTooltip('本地导入'),
+    );
+    final uploadCenter = tester.getCenter(icon);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(row));
+    await tester.pumpAndSettle();
+    final details = find.descendant(of: row, matching: find.byTooltip('文件详情'));
+    expect(tester.getCenter(details).dx, uploadCenter.dx);
+    expect(tester.getCenter(details).dy, lessThan(uploadCenter.dy));
+    expect(tester.getCenter(localMark).dx, uploadCenter.dx);
+    expect(tester.getCenter(localMark).dy, greaterThan(uploadCenter.dy));
+    expect(tester.getCenter(icon), uploadCenter);
+    await mouse.removePointer();
     await tester.tap(icon);
     await tester.pumpAndSettle();
     await tester.tap(find.text('取消'));
@@ -701,6 +745,25 @@ void main() {
     expect(find.text('系列').hitTestable(), findsOneWidget);
     expect(find.text('单本').hitTestable(), findsOneWidget);
     expect(find.byTooltip('书库选项').hitTestable(), findsOneWidget);
+    final controlsY = tester.getCenter(find.text('系列')).dy;
+    for (final tooltip in ['筛选阅读状态', '筛选连载状态', '开启多选', '书库选项']) {
+      expect(
+        tester.getCenter(find.byTooltip(tooltip)).dy,
+        closeTo(controlsY, 1),
+      );
+    }
+    final heading = find.byKey(const ValueKey('library-heading'));
+    final toolbar = find.byKey(const ValueKey('library-browse-controls'));
+    expect(tester.getRect(toolbar).bottom, tester.getRect(heading).bottom);
+    expect(tester.getRect(toolbar).right, 800 - 24);
+
+    tester.view.physicalSize = const Size(650, 600);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(toolbar).top,
+      greaterThan(tester.getRect(heading).bottom),
+    );
+    expect(tester.getRect(toolbar).right, 650 - 24);
     expect(tester.takeException(), isNull);
   });
 }

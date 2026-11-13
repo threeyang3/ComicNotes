@@ -227,7 +227,7 @@ void main() {
 
       final groups = ['同步与迁移', '文件与存储', '备份与恢复', '自动化'].map(find.text).toList();
       expect(groups.first.hitTestable(), findsOneWidget);
-      expect(find.text('管理网盘账号…'), findsNothing);
+      expect(find.text('管理网盘账号'), findsNothing);
       for (var index = 1; index < groups.length; index++) {
         expect(
           tester.getTopLeft(groups[index - 1]).dy,
@@ -253,8 +253,8 @@ void main() {
       }
       await _tab(tester, '账号');
       expect(find.text('同步与迁移'), findsNothing);
-      await tester.tap(find.text('管理网盘账号…'));
-      await tester.tap(find.text('管理 Bangumi…'));
+      await tester.tap(find.text('管理网盘账号'));
+      await tester.tap(find.text('管理 Bangumi'));
       expect(opened, [...dataActions.values, 'accounts', 'bangumi']);
       expect(tester.takeException(), isNull);
     },

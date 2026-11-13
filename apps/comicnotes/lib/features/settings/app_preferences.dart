@@ -36,10 +36,14 @@ enum SeriesReadingStatusSource { local, bangumi }
 enum SeriesVolumeLayout {
   adaptive('双列卡片'),
   comfortable('单列卡片'),
-  compact('紧凑列表');
+  compact('紧凑列表'),
+  gallerySmall('画廊 · 小封面', 104),
+  galleryMedium('画廊 · 中封面', 144),
+  galleryLarge('画廊 · 大封面', 192);
 
-  const SeriesVolumeLayout(this.label);
+  const SeriesVolumeLayout(this.label, [this.galleryCoverWidth]);
   final String label;
+  final double? galleryCoverWidth;
 }
 
 enum SeriesInfoPosition {

@@ -5,6 +5,7 @@ export 'src/annotation_canvas.dart';
 export 'src/reader_core.dart';
 export 'src/reader_image.dart';
 export 'src/reader_navigator.dart' show ReaderNavigatorAnnotation;
+export 'src/reader_opening_indicator.dart';
 
 export 'src/reader_preferences.dart';
 export 'src/reader_page_rotation.dart';

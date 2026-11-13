@@ -13,12 +13,14 @@ class LibraryWindowToolbar extends StatelessWidget
     required this.onImportFolder,
     required this.onAdd,
     required this.onSources,
+    this.onSearch,
     this.search,
     this.trailing,
   });
   final bool collapsed;
   final VoidCallback onToggleSidebar, onImport, onImportFolder, onAdd;
   final VoidCallback? onSources;
+  final VoidCallback? onSearch;
   final Widget? search, trailing;
 
   @override
@@ -75,14 +77,44 @@ class LibraryWindowToolbar extends StatelessWidget
                 const PopupMenuItem(value: 'record', child: Text('手动创建条目…')),
               ],
             ),
-            if (search != null) ...[
-              const SizedBox(width: 12),
+            if (onSearch != null || search != null) ...[
+              const SizedBox(width: 6),
               Expanded(
                 child: Align(
-                  alignment: Alignment.centerRight,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 320),
-                    child: SizedBox(height: 32, child: search),
+                  alignment: Alignment.centerLeft,
+                  child: LayoutBuilder(
+                    builder: (context, bounds) {
+                      final fieldWidth = bounds.maxWidth
+                          .clamp(0, 320)
+                          .toDouble();
+                      return AnimatedContainer(
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                        width: search == null ? 32 : fieldWidth,
+                        height: 32,
+                        clipBehavior: Clip.hardEdge,
+                        decoration: const BoxDecoration(),
+                        child: search != null
+                            ? OverflowBox(
+                                alignment: Alignment.centerLeft,
+                                minWidth: fieldWidth,
+                                maxWidth: fieldWidth,
+                                child: search,
+                              )
+                            : IconButton(
+                                key: const ValueKey('library-search-button'),
+                                tooltip: '搜索',
+                                onPressed: onSearch,
+                                style: style,
+                                icon: const Icon(
+                                  CupertinoIcons.search,
+                                  size: 17,
+                                ),
+                              ),
+                      );
+                    },
                   ),
                 ),
               ),

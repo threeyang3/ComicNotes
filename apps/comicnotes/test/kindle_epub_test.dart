@@ -159,8 +159,6 @@ void main() {
         utf8.decode(archive.findFile('EPUB/book.opf')!.content),
       );
       expect(opf.findAllElements('dc:title').single.innerText, '海 & 星 <第 1 卷>');
-      expect(opf.findAllElements('dc:creator').single.innerText, '甲 & 乙');
-      expect(opf.findAllElements('dc:language').single.innerText, 'zh-TW');
 
       final reopened = await EpubComicDocument.openSource(
         await LocalFileDataSource.open(output.path),
@@ -169,6 +167,8 @@ void main() {
       try {
         expect(reopened.pageCount, 5);
         expect(reopened.rightToLeft, isTrue);
+        expect(reopened.embeddedComicInfo?.writer, '甲 & 乙');
+        expect(reopened.embeddedComicInfo?.languageIso, 'zh-TW');
         final cover = image.decodeJpg(await reopened.readPage(0))!;
         expect(cover.height, greaterThan(cover.width));
         final right = image

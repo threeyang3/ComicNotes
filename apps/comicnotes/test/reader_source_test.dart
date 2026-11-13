@@ -22,6 +22,66 @@ import 'package:image/image.dart' as img;
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  for (final outcome in ['ready', 'page error', 'close', 'open error']) {
+    testWidgets('opening feedback follows the first screen: $outcome', (
+      tester,
+    ) async {
+      _viewport(tester);
+      final fixture = _Fixture();
+      final opening = Completer<ComicDocument>();
+      final reading = Completer<void>();
+      final document = _Document(beforeRead: () => reading.future);
+      final states = <bool>[];
+      final indicator = find.byType(ReaderOpeningIndicator);
+      await _launcher(
+        tester,
+        fixture,
+        page: null,
+        lookupOnly: false,
+        openDocument: () => opening.future,
+        onLoading: states.add,
+      );
+      await tester.tap(find.text('查阅'));
+      await tester.pump();
+      expect(indicator, findsOneWidget);
+      expect(states, [true]);
+      expect(find.byType(ComicReaderScreen), findsNothing);
+
+      if (outcome == 'open error') {
+        opening.completeError(const FormatException('unreadable document'));
+        await tester.pumpAndSettle();
+        expect(indicator, findsNothing);
+        expect(find.byType(ComicReaderScreen), findsNothing);
+        expect(states, [true, false]);
+        return;
+      }
+      opening.complete(document);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(indicator, findsOneWidget);
+      expect(states, [true, false]);
+      expect(find.byType(ComicReaderScreen), findsOneWidget);
+
+      switch (outcome) {
+        case 'ready':
+          reading.complete();
+          await _pumpExternalWork(tester, () => indicator.evaluate().isEmpty);
+          expect(find.byType(Image), findsWidgets);
+        case 'page error':
+          reading.completeError(const FormatException('unreadable page'));
+          await tester.pumpAndSettle();
+          expect(find.text('无法读取此页，图片或漫画文件可能已损坏。'), findsWidgets);
+        case 'close':
+          await tester.pageBack();
+          reading.complete();
+          await tester.pumpAndSettle();
+          expect(find.byType(ComicReaderScreen), findsNothing);
+      }
+      expect(indicator, findsNothing);
+      expect(states, [true, false]);
+    });
+  }
+
   for (final kind in [null, ...DocumentReplicaKind.values]) {
     testWidgets('initial page warm policy for the opened replica ($kind)', (
       tester,
@@ -1005,6 +1065,8 @@ Future<void> _launcher(
   AnnotationStore? store,
   NoteAttachments? attachments,
   ComicDocument? openedDocument,
+  Future<ComicDocument> Function()? openDocument,
+  ValueChanged<bool>? onLoading,
   bool lookupOnly = true,
 }) async {
   final launcher = ReaderLauncher(
@@ -1013,22 +1075,32 @@ Future<void> _launcher(
     attachments: attachments,
     openDocument: (_) async {
       fixture.opens++;
-      return openedDocument ?? fixture.document;
+      return openDocument?.call() ?? openedDocument ?? fixture.document;
     },
   );
+  var opening = false;
   await tester.pumpWidget(
     MaterialApp(
-      home: Builder(
-        builder: (context) => Scaffold(
-          body: TextButton(
-            onPressed: () => launcher.open(
-              context,
-              fixture.document.id,
-              targetPageId: page,
-              targetAnnotation: note,
-              lookupOnly: lookupOnly,
-            ),
-            child: const Text('查阅'),
+      home: StatefulBuilder(
+        builder: (context, refresh) => Scaffold(
+          body: Stack(
+            children: [
+              TextButton(
+                onPressed: () => launcher.open(
+                  context,
+                  fixture.document.id,
+                  targetPageId: page,
+                  targetAnnotation: note,
+                  lookupOnly: lookupOnly,
+                  onLoading: (value) {
+                    onLoading?.call(value);
+                    if (context.mounted) refresh(() => opening = value);
+                  },
+                ),
+                child: const Text('查阅'),
+              ),
+              if (opening) const ReaderOpeningIndicator(),
+            ],
           ),
         ),
       ),
@@ -1163,25 +1235,30 @@ class _Fixture {
 }
 
 class _Document extends ComicDocument {
-  _Document({int count = 3, this.tall = false, this.wide = false})
-    : pages = [
-        for (var index = 0; index < count; index++)
-          ComicPage(
-            id: PageId('stable-$index'),
-            index: index,
-            size: 10,
-            name: '$index.png',
-            locator: SourcePageLocator(
-              entryName: '$index.png',
-              entryOccurrence: 0,
-              archiveOrder: index,
-              uncompressedSize: 10,
-              crc32: 0,
-            ),
-          ),
-      ];
+  _Document({
+    int count = 3,
+    this.tall = false,
+    this.wide = false,
+    this.beforeRead,
+  }) : pages = [
+         for (var index = 0; index < count; index++)
+           ComicPage(
+             id: PageId('stable-$index'),
+             index: index,
+             size: 10,
+             name: '$index.png',
+             locator: SourcePageLocator(
+               entryName: '$index.png',
+               entryOccurrence: 0,
+               archiveOrder: index,
+               uncompressedSize: 10,
+               crc32: 0,
+             ),
+           ),
+       ];
   final bool tall;
   final bool wide;
+  final Future<void> Function()? beforeRead;
   bool closed = false;
   final readPages = <int>[];
   static final _normal = Uint8List.fromList(
@@ -1212,6 +1289,7 @@ class _Document extends ComicDocument {
   @override
   Future<Uint8List> readPage(int index) async {
     readPages.add(index);
+    if (beforeRead case final wait?) await wait();
     return wide
         ? _wide
         : tall

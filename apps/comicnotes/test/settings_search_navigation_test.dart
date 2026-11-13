@@ -17,7 +17,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('home scrolls beneath a fixed window search field', (
+  testWidgets('home scrolls beneath a fixed window search button', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(420, 650);
@@ -52,10 +52,10 @@ void main() {
       ComicNotesApp(catalog: catalog, appPreferences: prefs),
     );
     await tester.pumpAndSettle();
-    final field = find.byKey(const ValueKey('global-search-field'));
+    final search = find.byKey(const ValueKey('library-search-button'));
     final home = find.byKey(const ValueKey('library-home-scroll'));
     final title = find.byKey(const ValueKey('home-title'));
-    final fieldBounds = tester.getRect(field);
+    final searchBounds = tester.getRect(search);
     final titleY = tester.getTopLeft(title).dy;
     await tester.dragFrom(
       tester.getTopLeft(home) + const Offset(8, 400),
@@ -63,8 +63,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(title).dy, lessThan(titleY - 50));
-    expect(tester.getRect(field), fieldBounds);
-    expect(field.hitTestable(), findsOneWidget);
+    expect(tester.getRect(search), searchBounds);
+    expect(search.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -126,6 +126,17 @@ void main() {
       expect(labels.first, '主页');
       expect(labels, isNot(contains('搜索')));
       final field = find.byKey(const ValueKey('global-search-field'));
+      final search = find.byKey(const ValueKey('library-search-button'));
+      final import = find.byKey(const ValueKey('library-import-menu'));
+      expect(find.byType(GlobalSearchPage), findsNothing);
+      expect(field, findsNothing);
+      final searchBounds = tester.getRect(search);
+      expect(searchBounds.left, greaterThan(tester.getRect(import).right));
+      await tester.tap(search);
+      await tester.pumpAndSettle();
+      expect(find.byType(GlobalSearchPage), findsOneWidget);
+      expect(tester.getRect(field).left, searchBounds.left);
+      expect(tester.getRect(field).width, greaterThan(searchBounds.width));
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('library-window-toolbar')),
@@ -135,7 +146,6 @@ void main() {
       );
       final position = tester.getTopLeft(field);
       final element = tester.element(field);
-      expect(find.byType(GlobalSearchPage), findsNothing);
       await tester.enterText(field, '月亮');
       await tester.pumpAndSettle();
       expect(find.byType(GlobalSearchPage), findsOneWidget);
@@ -166,6 +176,10 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.byType(GlobalSearchPage), findsNothing);
+      expect(field, findsNothing);
+      expect(search, findsOneWidget);
+      await tester.tap(search);
+      await tester.pumpAndSettle();
       expect(tester.widget<TextField>(field).controller!.text, isEmpty);
       expect(tester.takeException(), isNull);
     },
@@ -264,7 +278,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('global-search-field')));
+        await tester.tap(find.byKey(const ValueKey('library-search-button')));
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const ValueKey('global-search-field')),

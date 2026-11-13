@@ -135,6 +135,8 @@ class CNSidebarItem extends StatelessWidget {
           leading: icon,
           title: Text(
             label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: selected
                 ? Theme.of(
                     context,
@@ -314,49 +316,67 @@ class _CNPosterCardState extends State<CNPosterCard> {
   bool _coverHovered = false;
   bool _focused = false;
 
-  Widget _coverWithTitle(Widget cover, TextStyle titleStyle) => MouseRegion(
+  Widget _interactiveCover(Widget cover, TextStyle titleStyle) => MouseRegion(
     onEnter: (_) => setState(() => _coverHovered = true),
     onExit: (_) => setState(() => _coverHovered = false),
     child: Stack(
       fit: StackFit.expand,
       children: [
         cover,
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 0,
-          child: IgnorePointer(
-            child: ExcludeSemantics(
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 120),
-                child: _coverHovered || _focused
-                    ? Container(
-                        alignment: Alignment.bottomLeft,
-                        padding: const EdgeInsets.fromLTRB(
-                          CNSpace.xs,
-                          CNSpace.lg,
-                          CNSpace.xs,
-                          CNSpace.xs,
-                        ),
-                        decoration: const BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [Colors.transparent, Color(0xEB000000)],
+        if (widget.revealTitleOnCover)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: IgnorePointer(
+              child: ExcludeSemantics(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 120),
+                  child: _coverHovered || _focused
+                      ? Container(
+                          alignment: Alignment.bottomLeft,
+                          padding: const EdgeInsets.fromLTRB(
+                            CNSpace.xs,
+                            CNSpace.lg,
+                            CNSpace.xs,
+                            CNSpace.xs,
                           ),
-                        ),
-                        child: Text(
-                          widget.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: titleStyle.copyWith(color: Colors.white),
-                        ),
-                      )
-                    : null,
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [Colors.transparent, Color(0xEB000000)],
+                            ),
+                          ),
+                          child: Text(
+                            widget.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: titleStyle.copyWith(color: Colors.white),
+                          ),
+                        )
+                      : null,
+                ),
               ),
             ),
           ),
-        ),
+        if (_coverHovered || _focused)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                key: const ValueKey('poster-cover-highlight'),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(3),
+                  border: Border.all(
+                    color: CNPalette.of(
+                      context,
+                    ).accent.withValues(alpha: _focused ? 1 : .7),
+                    width: _focused ? 2 : 1.5,
+                  ),
+                ),
+              ),
+            ),
+          ),
       ],
     ),
   );
@@ -384,8 +404,8 @@ class _CNPosterCardState extends State<CNPosterCard> {
           aspectRatio: CNLayout.posterAspectRatio,
           child: ClipRRect(
             borderRadius: BorderRadius.circular(3),
-            child: card.revealTitleOnCover
-                ? _coverWithTitle(cover, titleStyle)
+            child: card.onTap != null || card.revealTitleOnCover
+                ? _interactiveCover(cover, titleStyle)
                 : cover,
           ),
         ),
@@ -451,9 +471,8 @@ class _CNPosterCardState extends State<CNPosterCard> {
           : InkWell(
               borderRadius: CNRadius.card,
               onTap: card.onTap,
-              onFocusChange: card.revealTitleOnCover
-                  ? (value) => setState(() => _focused = value)
-                  : null,
+              overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+              onFocusChange: (value) => setState(() => _focused = value),
               child: content,
             ),
     );

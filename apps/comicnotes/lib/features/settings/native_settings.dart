@@ -41,8 +41,8 @@ class NativeSettingsController with WidgetsBindingObserver {
 
   final AppPreferencesStore appPreferences;
   final ReaderPreferencesStore readerPreferences;
-  final VoidCallback? onAccounts, onBangumi, onBackup, onNotes, onReadingSync;
-  final FutureOr<void> Function()? onKindle;
+  final FutureOr<void> Function()? onAccounts, onBangumi, onKindle;
+  final VoidCallback? onBackup, onNotes, onReadingSync;
   final VoidCallback? onBaiduUpload,
       onNutstoreSync,
       onNutstoreSyncNow,
@@ -194,10 +194,15 @@ class NativeSettingsController with WidgetsBindingObserver {
       if (callback == null) {
         throw PlatformException(code: 'unavailable', message: '此操作当前不可用');
       }
-      if (args['id'] == 'kindle') {
-        await onKindle?.call();
-      } else {
-        callback();
+      switch (args['id']) {
+        case 'accounts':
+          await onAccounts?.call();
+        case 'bangumi':
+          await onBangumi?.call();
+        case 'kindle':
+          await onKindle?.call();
+        default:
+          callback();
       }
       return null;
     }

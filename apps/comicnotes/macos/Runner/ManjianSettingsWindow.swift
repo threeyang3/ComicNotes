@@ -36,6 +36,8 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
   private var controls: [String: NSControl] = [:]
   private var brightnessLabel: NSTextField?
   private var systemLabel: NSTextField?
+  private var skinPreview: ManjianSkinPreview?
+  private var libraryPreviews: [String: NSImageView] = [:]
   private var bridgeId: String?
   private var revision = -1
   private var saving = false
@@ -208,6 +210,8 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     controls.removeAll()
     brightnessLabel = nil
     systemLabel = nil
+    skinPreview = nil
+    libraryPreviews.removeAll()
     let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     let actions = snapshot["actions"] as? [String: Bool] ?? [:]
     var views: [NSView] = []
@@ -229,7 +233,15 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       let header = label(query.isEmpty ? title : "\(Category(rawValue: group)?.title ?? group) · \(title)")
       header.font = .systemFont(ofSize: 14, weight: .semibold)
       views.append(header)
-      var rows = items.map(makeRow)
+      var rows: [NSView] = []
+      for (index, item) in items.enumerated() {
+        if group == "accounts" && index > 0 {
+          let divider = NSBox()
+          divider.boxType = .separator
+          rows.append(divider)
+        }
+        rows.append(makeRow(item))
+      }
       if system {
         let status = label("", small: true)
         systemLabel = status
@@ -290,8 +302,11 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       for choice in item["options"] as? [[String: String]] ?? [] {
         menu.addItem(withTitle: choice["label"] ?? "")
         menu.lastItem?.representedObject = choice["value"]
+        if id == "skin" {
+          menu.lastItem?.image = ManjianSkinPreview.menuImage(choice)
+        }
       }
-      menu.widthAnchor.constraint(equalToConstant: 220).isActive = true
+      menu.widthAnchor.constraint(equalToConstant: id == "skin" ? 154 : 180).isActive = true
       control = menu
     case "toggle": control = NSSwitch()
     case "slider":
@@ -316,6 +331,20 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       brightnessLabel = value
       rowViews.append(value)
     }
+    if id == "skin" {
+      let preview = ManjianSkinPreview(options: item["options"] as? [[String: String]] ?? [])
+      preview.heightAnchor.constraint(equalToConstant: 58).isActive = true
+      preview.widthAnchor.constraint(equalToConstant: 198).isActive = true
+      skinPreview = preview
+      rowViews.append(preview)
+    } else if item["preview"] as? Bool == true {
+      let preview = NSImageView()
+      preview.widthAnchor.constraint(equalToConstant: 130).isActive = true
+      preview.heightAnchor.constraint(equalToConstant: 58).isActive = true
+      preview.imageScaling = .scaleNone
+      libraryPreviews[id] = preview
+      rowViews.append(preview)
+    }
     let row = NSStackView(views: rowViews)
     row.orientation = .horizontal
     row.alignment = .centerY
@@ -327,12 +356,18 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
         contents.append(label((snapshot["actions"] as? [String: Bool])?[id] == true
           ? item["detail"] as? String ?? "" : "当前不可用", small: true))
       }
-      for status in statuses { contents.append(statusRow(status)) }
+      if ["accounts", "bangumi"].contains(id), !statuses.isEmpty {
+        let details = vertical(statuses.map { statusRow($0, alignStatus: true) }, spacing: 8,
+          insets: NSEdgeInsets(top: 2, left: 32, bottom: 3, right: 0))
+        contents.append(details)
+      } else {
+        for status in statuses { contents.append(statusRow(status)) }
+      }
     }
     return vertical(contents, spacing: 8)
   }
 
-  private func statusRow(_ status: [String: Any]) -> NSView {
+  private func statusRow(_ status: [String: Any], alignStatus: Bool = false) -> NSView {
     var pieces: [NSView] = []
     if let provider = status["providerId"] as? String,
        let image = ManjianCloudProviderMark.image(for: provider, size: 24) {
@@ -343,13 +378,21 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     }
     let names = (status["accountNames"] as? [String] ?? []).joined(separator: "、")
     let identity = [status["label"] as? String ?? "", names].filter { !$0.isEmpty }.joined(separator: " · ")
-    if !identity.isEmpty { pieces.append(label(identity)) }
+    if !identity.isEmpty {
+      let name = label(identity)
+      if alignStatus { name.setContentHuggingPriority(.defaultLow, for: .horizontal) }
+      pieces.append(name)
+    }
     let text = label(status["text"] as? String ?? "", small: true)
     switch status["tone"] as? String {
     case "good": text.textColor = .systemGreen
     case "caution": text.textColor = .systemOrange
     case "busy": text.textColor = .controlAccentColor
     default: break
+    }
+    if alignStatus {
+      text.setContentHuggingPriority(.required, for: .horizontal)
+      text.setContentCompressionResistancePriority(.required, for: .horizontal)
     }
     pieces.append(text)
     let row = NSStackView(views: pieces)
@@ -363,6 +406,10 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     id.hasPrefix("reader.") ? (snapshot["reader"] as? [String: Any])?[String(id.dropFirst(7))] : snapshot[id]
   }
   private func applyValues() {
+    skinPreview?.show(valueText(value("skin")))
+    for (id, preview) in libraryPreviews {
+      preview.image = libraryPreview(id, value: value(id))
+    }
     for (id, control) in controls {
       if let menu = control as? NSPopUpButton {
         if let item = menu.itemArray.first(where: {
@@ -379,6 +426,118 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     }
     refreshSystemLabel()
   }
+  private func libraryPreview(_ id: String, value: Any?) -> NSImage {
+    let selection = valueText(value)
+    let skin = (snapshot["sections"] as? [[String: Any]])?
+      .compactMap { $0["items"] as? [[String: Any]] }.flatMap { $0 }
+      .first { $0["id"] as? String == "skin" }?["options"] as? [[String: String]]
+    let option = skin?.first { $0["value"] == valueText(self.value("skin")) }
+    let mode = window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? "dark" : "light"
+    let canvas = ManjianSkinPreview.color(option?[mode + "Canvas"]) ?? .controlBackgroundColor
+    let sidebar = ManjianSkinPreview.color(option?[mode + "Sidebar"]) ?? .windowBackgroundColor
+    let accent = ManjianSkinPreview.color(option?[mode + "Accent"]) ?? .controlAccentColor
+    return NSImage(size: NSSize(width: 130, height: 58), flipped: false) { rect in
+      let frame = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+      func block(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ color: NSColor) {
+        color.setFill()
+        NSBezierPath(roundedRect: NSRect(x: x, y: y, width: w, height: h), xRadius: 2, yRadius: 2).fill()
+      }
+      func text(_ value: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat, color: NSColor = .labelColor) {
+        (value as NSString).draw(at: NSPoint(x: x, y: y), withAttributes: [
+          .font: NSFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: color,
+        ])
+      }
+      let inks = [
+        NSColor(srgbRed: 0.24, green: 0.37, blue: 0.50, alpha: 1),
+        NSColor(srgbRed: 0.48, green: 0.26, blue: 0.39, alpha: 1),
+        NSColor(srgbRed: 0.28, green: 0.43, blue: 0.34, alpha: 1),
+      ]
+      func cover(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ index: Int) {
+        let path = NSBezierPath(roundedRect: NSRect(x: x, y: y, width: w, height: h), xRadius: 2, yRadius: 2)
+        inks[index % inks.count].setFill()
+        path.fill()
+        NSGraphicsContext.saveGraphicsState()
+        path.addClip()
+        NSColor.white.withAlphaComponent(0.22).setFill()
+        let sweep = NSBezierPath()
+        sweep.move(to: NSPoint(x: x, y: y))
+        sweep.line(to: NSPoint(x: x + w, y: y + h * 0.65))
+        sweep.line(to: NSPoint(x: x + w, y: y + h * 0.31))
+        sweep.line(to: NSPoint(x: x + w * 0.35, y: y))
+        sweep.close()
+        sweep.fill()
+        block(x + w * 0.18, y + h * 0.78, w * 0.58, max(1, h * 0.08), .white.withAlphaComponent(0.85))
+        NSGraphicsContext.restoreGraphicsState()
+      }
+      NSGraphicsContext.saveGraphicsState()
+      frame.addClip()
+      canvas.setFill()
+      rect.fill()
+      block(0, 0, 19, 58, sidebar)
+      for y in [CGFloat(42), 34, 26] { block(5, y, 9, 2, accent.withAlphaComponent(y == 42 ? 0.65 : 0.22)) }
+      switch id {
+      case "homeProgressStyle":
+        cover(26, 8, 25, 41, 0)
+        text("第 1 卷", 58, 33, 8)
+        if selection == "percentage" {
+          text("64%", 98, 33, 9, color: accent)
+        } else {
+          block(58, 24, 59, 3, accent.withAlphaComponent(0.17))
+          block(58, 24, 38, 3, accent)
+          text("第 64 / 100 页", 58, 12, 7, color: .secondaryLabelColor)
+        }
+      case "volumeReadingStyle":
+        for index in 0..<2 {
+          let y = CGFloat(32 - index * 23)
+          if selection != "buttons" {
+            block(24, y - 3, 100, 22, index == 0 ? sidebar : NSColor.systemGreen.withAlphaComponent(0.16))
+          }
+          cover(28, y, 11, 16, index)
+          text("第 \(index + 1) 卷", 45, y + 3, 8)
+          if selection == "buttons" {
+            let dot = NSBezierPath(ovalIn: NSRect(x: 109, y: y + 4, width: 8, height: 8))
+            if index == 0 { NSColor.tertiaryLabelColor.setStroke(); dot.stroke() }
+            else { NSColor.systemGreen.withAlphaComponent(0.55).setFill(); dot.fill() }
+          } else {
+            text(index == 0 ? "未读" : "已读", 102, y + 3, 7, color: .secondaryLabelColor)
+          }
+        }
+      case "seriesVolumeLayout" where !selection.hasPrefix("gallery"):
+        let columns = selection == "adaptive" ? 2 : 1
+        let compact = selection == "compact"
+        for index in 0..<(columns * (compact ? 3 : 2)) {
+          let x = CGFloat(26 + (index % columns) * 49)
+          let y = CGFloat(42 - (index / columns) * (compact ? 15 : 22))
+          cover(x, y - 5, compact ? 8 : 11, compact ? 11 : 16, index)
+          text("第 \(index + 1) 卷", x + 15, y, 7)
+          block(x + 15, y - 3, columns == 2 ? 24 : 51, 2, sidebar)
+        }
+      default:
+        let sizes = ["128": 15.0, "160": 19.0, "200": 24.0, "240": 29.0,
+                     "gallerySmall": 16.0, "galleryMedium": 22.0, "galleryLarge": 29.0]
+        let width = CGFloat(sizes[selection] ?? 23)
+        let height = width * 1.43
+        let count = min(5, Int(100 / (width + 4)))
+        for index in 0..<count {
+          let x = 24 + CGFloat(index) * (width + 4)
+          let y = 47 - height
+          cover(x, y, width, height, index)
+          if id == "showHomeComicTitles" && value as? Bool == true {
+            text(["月与海", "纸飞机", "星际旅人"][index % 3], x, y - 9, 5.5)
+          }
+          if id == "showPublicationStatusOnCovers" && value as? Bool == true {
+            block(x + 2, y + height - 10, 17, 8, canvas)
+            text("连载中", x + 3, y + height - 9.5, 4.5, color: accent)
+          }
+        }
+      }
+      NSGraphicsContext.restoreGraphicsState()
+      accent.withAlphaComponent(0.25).setStroke()
+      frame.stroke()
+      return true
+    }
+  }
+
   private func settingIsAction(_ id: String) -> Bool {
     (snapshot["actions"] as? [String: Bool])?.keys.contains(id) == true
   }
@@ -408,7 +567,9 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
   @objc private func action(_ sender: NSControl) {
     guard !saving, let id = sender.identifier?.rawValue else { return }
     channel.invokeMethod("action", arguments: ["id": id]) { [weak self] response in
-      if let error = response as? FlutterError { self?.errorLabel.stringValue = error.message ?? "操作暂不可用。" }
+      if let error = response as? FlutterError {
+        self?.errorLabel.stringValue = error.message ?? "操作暂不可用。"
+      }
     }
   }
   @objc private func change(_ sender: NSControl) {
@@ -438,6 +599,92 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
 
 private final class ManjianSettingsDocumentView: NSView {
   override var isFlipped: Bool { true }
+}
+
+private final class ManjianSkinPreview: NSView {
+  private let options: [[String: String]]
+  private let light = NSImageView()
+  private let dark = NSImageView()
+
+  init(options: [[String: String]]) {
+    self.options = options
+    super.init(frame: .zero)
+    func column(_ image: NSImageView, title: String) -> NSStackView {
+      image.imageScaling = .scaleNone
+      image.widthAnchor.constraint(equalToConstant: 94).isActive = true
+      image.heightAnchor.constraint(equalToConstant: 42).isActive = true
+      let name = NSTextField(labelWithString: title)
+      name.font = .systemFont(ofSize: 11)
+      name.textColor = .secondaryLabelColor
+      let stack = NSStackView(views: [image, name])
+      stack.orientation = .vertical
+      stack.alignment = .centerX
+      stack.spacing = 3
+      return stack
+    }
+    let row = NSStackView(views: [column(light, title: "浅色"), column(dark, title: "深色")])
+    row.alignment = .top
+    row.spacing = 10
+    row.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(row)
+    NSLayoutConstraint.activate([
+      row.leadingAnchor.constraint(equalTo: leadingAnchor),
+      row.centerYAnchor.constraint(equalTo: centerYAnchor),
+    ])
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  func show(_ value: String) {
+    guard let option = options.first(where: { $0["value"] == value }) else { return }
+    for (view, mode) in [(light, "light"), (dark, "dark")] {
+      view.image = NSImage(size: NSSize(width: 94, height: 42), flipped: false) { rect in
+        Self.draw(option, mode: mode, in: rect)
+      }
+      view.setAccessibilityLabel((option["label"] ?? "") + (mode == "light" ? "浅色预览" : "深色预览"))
+    }
+  }
+
+  static func menuImage(_ option: [String: String]) -> NSImage {
+    NSImage(size: NSSize(width: 42, height: 13), flipped: false) { _ in
+      draw(option, mode: "light", in: NSRect(x: 0, y: 0, width: 19, height: 13))
+        && draw(option, mode: "dark", in: NSRect(x: 23, y: 0, width: 19, height: 13))
+    }
+  }
+
+  static func color(_ hex: String?) -> NSColor? {
+    guard let hex, let rgb = UInt32(hex, radix: 16) else { return nil }
+    return NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255,
+                   green: CGFloat((rgb >> 8) & 255) / 255,
+                   blue: CGFloat(rgb & 255) / 255, alpha: 1)
+  }
+
+  private static func draw(_ option: [String: String], mode: String, in rect: NSRect) -> Bool {
+    guard let canvas = color(option[mode + "Canvas"]), let sidebar = color(option[mode + "Sidebar"]),
+          let panel = color(option[mode + "Panel"]), let accent = color(option[mode + "Accent"]) else { return false }
+    let outline = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5),
+                              xRadius: rect.height * 0.12, yRadius: rect.height * 0.12)
+    NSGraphicsContext.saveGraphicsState()
+    outline.addClip()
+    canvas.setFill()
+    rect.fill()
+    sidebar.setFill()
+    NSRect(x: rect.minX, y: rect.minY, width: rect.width * 0.27, height: rect.height).fill()
+    panel.setFill()
+    for index in 0..<3 {
+      NSRect(x: rect.minX + rect.width * (0.35 + CGFloat(index) * 0.19),
+             y: rect.minY + rect.height * 0.19,
+             width: rect.width * 0.15, height: rect.height * 0.43).fill()
+    }
+    accent.setFill()
+    NSRect(x: rect.minX + rect.width * 0.35, y: rect.minY + rect.height * 0.74,
+           width: rect.width * 0.24, height: max(1, rect.height * 0.09)).fill()
+    NSGraphicsContext.restoreGraphicsState()
+    accent.withAlphaComponent(0.28).setStroke()
+    outline.lineWidth = 1
+    outline.stroke()
+    return true
+  }
 }
 
 private final class ManjianSettingsSectionView: NSView {

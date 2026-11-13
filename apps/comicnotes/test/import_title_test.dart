@@ -2,6 +2,14 @@ import 'package:comicnotes/features/library/import_title.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('explicit volume after a part preserves the series and subtitle', () {
+    final title = ImportTitle.parse('电锯人 第1部 第11卷 加油！鏈鋸人！.pdf');
+    expect(title.series, '电锯人');
+    expect(title.number, 11);
+    expect(title.publication, '第 11 卷 · 加油！鏈鋸人！');
+    expect(ImportTitle.parse('电锯人 第1部.pdf').number, isNull);
+  });
+
   test('local paths and scans use the catalog beyond the immediate folder', () {
     final known = {'风之谷'}.contains;
     for (final title in [

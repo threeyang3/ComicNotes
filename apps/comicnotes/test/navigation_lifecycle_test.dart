@@ -188,6 +188,12 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.widgetWithText(ListTile, name));
           await tester.pumpAndSettle();
+          final indicator = find.byType(ReaderOpeningIndicator);
+          expect(indicator, findsOneWidget);
+          expect(
+            tester.widget<ReaderOpeningIndicator>(indicator).title,
+            'Series $name',
+          );
         }
 
         await clickVolume('A');
@@ -207,6 +213,7 @@ void main() {
         } else {
           await tester.tap(find.text('网盘来源'));
           await tester.pumpAndSettle();
+          expect(find.byType(ReaderOpeningIndicator), findsNothing);
         }
         final before = remote.closes;
         pendingA.complete(docA);

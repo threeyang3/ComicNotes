@@ -23,6 +23,41 @@ const _details = '''
 
 void main() {
   test(
+    'title lookup verifies the requested volume in the oldest results',
+    () async {
+      var orderedOldest = false;
+      var detailRequests = 0;
+      final records = await searchTaiwanIsbn('名偵探柯南', (uri, {form}) async {
+        if (uri == taiwanIsbnHome) {
+          return '<form id="F1"><input name="csrftoken" value="fixture"></form>';
+        }
+        if (form != null) {
+          final fields = Uri.splitQueryString(form);
+          expect(fields['FO_SearchValue0'], '名偵探柯南');
+          if (uri.path.endsWith('/main_DisplayResults.php')) {
+            expect(fields['FB_clicked'], 'FB_資料排序');
+            expect(fields['FO_資料排序'], 'PubMonth_Pre ASC');
+            orderedOldest = true;
+          }
+          return '''
+          <div id="ResultBox"><table class="table-searchbooks">
+            <tr><td data-th="書名"><a href="main_DisplayRecord.php?Pact=init&amp;Pstart=1">名偵探柯南電影版</a></td></tr>
+            <tr><td data-th="書名"><a href="main_DisplayRecord.php?Pact=init&amp;Pstart=2">名偵探柯南</a></td></tr>
+          </table></div>
+          ''';
+        }
+        expect(orderedOldest, isTrue);
+        expect(uri.queryParameters['Pstart'], '2');
+        detailRequests++;
+        return _details;
+      }, volume: 1);
+      expect(detailRequests, 1);
+      expect(records.first.isbn, '9789575392581');
+      expect(records.first.volume, '1');
+    },
+  );
+
+  test(
     'ISBN form binds each book to its own volume and ignores other links',
     () async {
       final seen = <Uri>[];

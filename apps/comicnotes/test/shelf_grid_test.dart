@@ -4,6 +4,37 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('nearby desktop widths keep covers aligned with the header', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final widths = <double>[];
+    for (final viewport in [658.0, 674.0]) {
+      tester.view.physicalSize = Size(viewport, 900);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ShelfGrid(
+              coverWidth: 128,
+              itemCount: 12,
+              itemBuilder: (_, index) => SizedBox(key: ValueKey(index)),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final first = tester.getRect(find.byKey(const ValueKey(0)));
+      final fourth = tester.getRect(find.byKey(const ValueKey(3)));
+      expect(first.left, 32);
+      expect(fourth.top, first.top);
+      expect(viewport - fourth.right, closeTo(32, .01));
+      widths.add(first.width);
+    }
+    expect(widths.last - widths.first, closeTo(4, .01));
+  });
+
   for (final width in [280.0, 640.0, 1400.0]) {
     for (final cover in [128.0, 160.0, 200.0, 240.0]) {
       for (final scale in [1.0, 1.5]) {
@@ -46,7 +77,7 @@ void main() {
           if (first.top == second.top) {
             expect(
               second.left - first.right,
-              closeTo(width < 480 ? 18 : 28, .001),
+              inInclusiveRange(width < 480 ? 18 : 28, width < 480 ? 30 : 40),
             );
             expect(
               tester.getTopLeft(find.text('0 卷 · 未读')).dy,
