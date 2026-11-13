@@ -329,9 +329,14 @@ class SingleBookView extends StatelessWidget {
       );
     }
 
+    final indices = {
+      for (final (index, entry) in entries.indexed) entry.document.id: index,
+    };
     return ShelfGrid(
       coverWidth: coverWidth,
       itemCount: entries.length,
+      findChildIndexCallback: (key) =>
+          key is ValueKey<DocumentId> ? indices[key.value] : null,
       itemBuilder: item,
     );
   }

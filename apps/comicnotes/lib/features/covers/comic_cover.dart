@@ -54,7 +54,7 @@ class _ComicCoverState extends State<ComicCover> {
     final cover = widget.seriesCover;
     _request = null;
     _image = cover?.scheme == 'file'
-        ? _loadPreferred(File.fromUri(cover!), generation)
+        ? _loadPreferred(cover!, generation)
         : _loadSource();
     // Register the new interest first: changing only priority must not cancel
     // the same in-flight cover that the replacement widget still needs.
@@ -62,17 +62,22 @@ class _ComicCoverState extends State<ComicCover> {
   }
 
   Future<({File file, bool preferred})?> _loadPreferred(
-    File file,
+    Uri uri,
     int generation,
   ) async {
-    var exists = false;
+    File? preferred;
     try {
-      exists = await file.exists();
+      final file = File.fromUri(uri);
+      if (await file.exists()) preferred = file;
+    } on UnsupportedError {
+      // A saved URI may not represent a local path on this platform.
+    } on ArgumentError {
+      // A saved path can be invalid on this platform.
     } on FileSystemException {
-      // A missing/unavailable chosen cover falls back to the book thumbnail.
+      // A missing or unavailable cover falls back to the book thumbnail.
     }
     if (!mounted || generation != _generation) return null;
-    if (exists) return (file: file, preferred: true);
+    if (preferred != null) return (file: preferred, preferred: true);
     return _loadSource();
   }
 

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:comicnotes/app/app_dependencies.dart';
 import 'package:comicnotes/app/comicnotes_app.dart';
@@ -229,6 +230,122 @@ void main() {
   }
 
   testWidgets(
+    'desktop gallery keeps surviving cards when author and status change',
+    (tester) async {
+      _view(tester, const Size(1470, 850));
+      final semantics = tester.ensureSemantics();
+      final catalog = MemoryLibraryCatalog([
+        for (var i = 0; i < 32; i++)
+          _entry(
+            _series(
+              'series-${i.toString().padLeft(2, '0')}',
+              '作品 $i',
+              i == 4 || i == 6 ? '目标作者' : '其他作者',
+            ),
+            'book-$i',
+            createdAt: DateTime.utc(2026, 11, 1),
+          ),
+      ]);
+      await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
+      final grid = find.byType(GridView);
+      final filter = find.byKey(const ValueKey('library-table-filters'));
+      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await pointer.addPointer(location: tester.getCenter(grid));
+      addTearDown(pointer.removePointer);
+      Future<void> openFilters() async {
+        await tester.tap(filter, kind: PointerDeviceKind.mouse);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> applyFilters() async {
+        await tester.tap(find.text('应用筛选'), kind: PointerDeviceKind.mouse);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      final cards = find.byType(CNPosterCard);
+      final original = tester.state(
+        find.byWidgetPredicate((w) => w is CNPosterCard && w.title == '作品 4'),
+      );
+      await openFilters();
+      await tester.tap(find.byKey(const ValueKey('author-preset-目标作者')));
+      await applyFilters();
+      expect(
+        tester.widgetList<CNPosterCard>(cards).map((card) => card.title),
+        unorderedEquals(['作品 4', '作品 6']),
+      );
+      expect(
+        tester.state(
+          find.byWidgetPredicate((w) => w is CNPosterCard && w.title == '作品 4'),
+        ),
+        same(original),
+      );
+
+      await openFilters();
+      await tester.tap(
+        find.byKey(const ValueKey('publication-preset-completed')),
+      );
+      await applyFilters();
+      expect(find.text('没有符合作者条件的漫画'), findsOneWidget);
+      await openFilters();
+      await tester.tap(find.text('清除筛选'));
+      await tester.pumpAndSettle();
+      expect(find.text('32 个系列'), findsOneWidget);
+
+      await tester.drag(grid, const Offset(0, -1100));
+      await tester.pumpAndSettle();
+      await openFilters();
+      await tester.tap(find.byKey(const ValueKey('author-preset-目标作者')));
+      await applyFilters();
+      expect(cards, findsNWidgets(2));
+
+      await tester.tap(find.byTooltip('切换到列表视图'));
+      await tester.pumpAndSettle();
+      _expectDocuments(tester, false, ['book-4', 'book-6']);
+      await tester.tap(find.text('单本'));
+      await tester.pumpAndSettle();
+      _expectDocuments(tester, true, ['book-4', 'book-6']);
+      await tester.tap(find.byTooltip('切换到画廊视图'));
+      await tester.pumpAndSettle();
+      expect(cards, findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+      await tester.pumpWidget(const SizedBox());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.macOS}),
+  );
+
+  testWidgets(
+    'filtering to a work with an unusable cover URI still shows the work',
+    (tester) async {
+      _view(tester, const Size(900, 640));
+      final malformed = _series(
+        'z-95',
+        '作品 Z',
+        '目标作者',
+        cover: Uri.parse('file:///cover.png?invalid'),
+      );
+      final catalog = MemoryLibraryCatalog([
+        for (var i = 0; i < 40; i++)
+          _entry(_series('a-$i', '作品 $i', '其他作者'), 'book-$i'),
+        _entry(malformed, 'malformed-cover'),
+      ]);
+      await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('library-table-filters')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('author-preset-目标作者')));
+      await tester.tap(find.text('应用筛选'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.widgetWithText(CNPosterCard, '作品 Z'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'detail author opens matching works without reading comic files',
     (tester) async {
       _view(tester);
@@ -407,37 +524,44 @@ Series _series(
   String title,
   String? author, {
   bool completed = false,
+  Uri? cover,
 }) => Series(
   id: SeriesId(id),
   title: title,
   author: author,
+  coverUri: cover,
   publicationStatus: completed
       ? PublicationStatus.completed
       : PublicationStatus.ongoing,
 );
 
-LibraryEntry _entry(Series series, String id, {bool read = false}) =>
-    LibraryEntry(
-      series: series,
-      publication: Publication(
-        id: PublicationId(id),
-        seriesId: series.id,
-        title: id,
-      ),
-      document: Document(
-        id: DocumentId(id),
-        format: DocumentFormat.cbz,
-        pageCount: 20,
-      ),
-      progress: read
-          ? DocumentProgress(
-              documentId: DocumentId(id),
-              pageIndex: 19,
-              completed: true,
-              updatedAt: DateTime.utc(2026, 11, 9),
-            )
-          : null,
-    );
+LibraryEntry _entry(
+  Series series,
+  String id, {
+  bool read = false,
+  DateTime? createdAt,
+}) => LibraryEntry(
+  series: series,
+  publication: Publication(
+    id: PublicationId(id),
+    seriesId: series.id,
+    title: id,
+  ),
+  document: Document(
+    id: DocumentId(id),
+    createdAt: createdAt,
+    format: DocumentFormat.cbz,
+    pageCount: 20,
+  ),
+  progress: read
+      ? DocumentProgress(
+          documentId: DocumentId(id),
+          pageIndex: 19,
+          completed: true,
+          updatedAt: DateTime.utc(2026, 11, 9),
+        )
+      : null,
+);
 
 void _view(WidgetTester tester, [Size size = const Size(1280, 900)]) {
   tester.view.physicalSize = size;

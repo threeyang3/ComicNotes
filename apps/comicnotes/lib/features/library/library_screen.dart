@@ -4188,6 +4188,10 @@ class _PublicationGrid extends StatelessWidget {
       TargetPlatform.windows => true,
       _ => false,
     };
+    final indices = {
+      for (final (index, summary) in series.indexed)
+        summary.series.id.value: index,
+    };
     return ShelfGrid(
       coverWidth: coverWidth,
       reserveTitle: !revealTitleOnCover,
@@ -4197,6 +4201,8 @@ class _PublicationGrid extends StatelessWidget {
           CNSpace.xxs +
           3,
       itemCount: series.length,
+      findChildIndexCallback: (key) =>
+          key is ValueKey<String> ? indices[key.value] : null,
       itemBuilder: (context, index) => _PublicationTile(
         showPublicationStatusOnCovers: showPublicationStatusOnCovers,
         key: ValueKey(series[index].series.id.value),

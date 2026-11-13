@@ -9,12 +9,14 @@ class ShelfGrid extends StatelessWidget {
     required this.coverWidth,
     required this.itemCount,
     required this.itemBuilder,
+    this.findChildIndexCallback,
     this.metadataMinHeight = 24,
     this.reserveTitle = true,
   });
   final double coverWidth;
   final int itemCount;
   final IndexedWidgetBuilder itemBuilder;
+  final ChildIndexGetter? findChildIndexCallback;
   final double metadataMinHeight;
   final bool reserveTitle;
 
@@ -69,6 +71,7 @@ class ShelfGrid extends StatelessWidget {
         ),
         itemCount: itemCount,
         itemBuilder: itemBuilder,
+        findChildIndexCallback: findChildIndexCallback,
       );
     },
   );
