@@ -17,10 +17,19 @@ import 'reading_progress_sync.dart';
 import 'source_sync_configs.dart';
 
 class NutstoreSyncTarget {
-  const NutstoreSyncTarget(this.sourceId, this.directory, this.deviceId);
+  const NutstoreSyncTarget(
+    this.sourceId,
+    this.directory,
+    this.deviceId, {
+    this.incremental = false,
+  });
   final SourceId sourceId;
   final SourceLocator directory;
   final String deviceId;
+  final bool incremental;
+  String get syncDirectoryName => incremental
+      ? WebDavSyncStorage.incrementalDirectoryName
+      : WebDavSyncStorage.compatibleDirectoryName;
 
   String get displayPath {
     try {
@@ -103,7 +112,10 @@ class NutstoreSyncController extends ChangeNotifier {
     notifyListeners();
     try {
       final source = registry.require(current.sourceId) as WebDavStorageSource;
-      final storage = source.syncStorage(current.directory);
+      final storage = source.syncStorage(
+        current.directory,
+        incremental: current.incremental,
+      );
       await notes.resolveConflict(
         id,
         contentSelection: contentSelection,
@@ -170,6 +182,12 @@ class NutstoreSyncController extends ChangeNotifier {
   bool _pollingPaused = false;
   bool _disposed = false;
   NutstoreSyncTarget? _lastTarget;
+  ({
+    WebDavStorageSource source,
+    SourceLocator directory,
+    WebDavSyncStorage store,
+  })?
+  _syncStorage;
   NutstoreSyncTarget? target;
   DateTime? lastSyncedAt;
   DateTime? _lastSuccessfulSyncAt;
@@ -207,6 +225,7 @@ class NutstoreSyncController extends ChangeNotifier {
           SourceId(source),
           SourceLocator(directory),
           device,
+          incremental: value['incremental'] == true,
         );
         final savedSuccess = value['lastSuccessfulSyncAt'];
         _lastSuccessfulSyncAt = savedSuccess is String
@@ -228,7 +247,11 @@ class NutstoreSyncController extends ChangeNotifier {
     }
   }
 
-  Future<void> chooseFolder(SourceId source, SourceLocator directory) async {
+  Future<void> chooseFolder(
+    SourceId source,
+    SourceLocator directory, {
+    bool incremental = false,
+  }) async {
     if (busy || _disposed || !canChooseFolder(source)) return;
     _configuring = true;
     notifyListeners();
@@ -237,9 +260,12 @@ class NutstoreSyncController extends ChangeNotifier {
         source,
         directory,
         _lastTarget?.deviceId ?? generateUuidV4(),
+        incremental: incremental,
       );
       final lastSuccess =
-          _lastTarget?.sourceId == source && _lastTarget?.directory == directory
+          _lastTarget?.sourceId == source &&
+              _lastTarget?.directory == directory &&
+              _lastTarget?.incremental == incremental
           ? _lastSuccessfulSyncAt
           : null;
       await _saveTarget(
@@ -248,6 +274,7 @@ class NutstoreSyncController extends ChangeNotifier {
         lastSuccessfulSyncAt: lastSuccess,
       );
       if (_disposed) return;
+      _syncStorage = null;
       _lastTarget = target = selected;
       _lastSuccessfulSyncAt = lastSuccess;
       lastSyncedAt = null;
@@ -279,6 +306,7 @@ class NutstoreSyncController extends ChangeNotifier {
       _outbound?.cancel();
       _poll?.cancel();
       target = null;
+      _syncStorage = null;
       message = null;
       lastSyncedAt = null;
       lastPublishedSnapshotAt = null;
@@ -303,6 +331,7 @@ class NutstoreSyncController extends ChangeNotifier {
         'source': value.sourceId.value,
         'directory': value.directory.value,
         'device': value.deviceId,
+        if (value.incremental) 'incremental': true,
         'enabled': enabled,
         if (lastSuccessfulSyncAt != null)
           'lastSuccessfulSyncAt': lastSuccessfulSyncAt
@@ -361,7 +390,21 @@ class NutstoreSyncController extends ChangeNotifier {
     message = null;
     notifyListeners();
     try {
-      final store = source.syncStorage(current.directory);
+      final previous = _syncStorage;
+      final store =
+          previous != null &&
+              identical(previous.source, source) &&
+              previous.directory == current.directory
+          ? previous.store
+          : source.syncStorage(
+              current.directory,
+              incremental: current.incremental,
+            );
+      _syncStorage = (
+        source: source,
+        directory: current.directory,
+        store: store,
+      );
       await store.ensureDirectories(cancellation: token);
       await _exchange(
         store,
@@ -1254,6 +1297,7 @@ class NutstoreSyncController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _syncStorage = null;
     _operation?.cancel();
     _outbound?.cancel();
     _poll?.cancel();

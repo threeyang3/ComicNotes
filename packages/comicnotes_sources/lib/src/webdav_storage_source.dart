@@ -15,6 +15,7 @@ import 'source_exception.dart';
 import 'storage_source.dart';
 
 part 'webdav_sync_storage.dart';
+part 'webdav_sync_delta.dart';
 
 /// WebDAV over HTTPS. General manga access is read-only. Locators are relative
 /// to this account's root.
@@ -108,10 +109,17 @@ final class WebDavStorageSource
   void dispose() => session.revoke();
 
   /// Restrict synchronization writes to a dedicated child of [parent].
-  WebDavSyncStorage syncStorage(SourceLocator parent) {
+  WebDavSyncStorage syncStorage(
+    SourceLocator parent, {
+    bool incremental = false,
+  }) {
     session.check();
     if (!parent.value.endsWith('/')) throw _notDirectory;
-    return WebDavSyncStorage._(this, _relativeLocator(parent));
+    return WebDavSyncStorage._(
+      this,
+      _relativeLocator(parent),
+      incremental: incremental,
+    );
   }
 
   /// Creates one child collection for the sync directory picker.
@@ -435,6 +443,7 @@ final class WebDavStorageSource
             Uint8List(0),
             response.headers['link'],
             response.statusCode,
+            response.headers[HttpHeaders.etagHeader]?.singleOrNull,
           );
         }
         final encoding = response.headers.value(
@@ -457,6 +466,7 @@ final class WebDavStorageSource
           bytes.takeBytes(),
           response.headers['link'],
           response.statusCode,
+          response.headers[HttpHeaders.etagHeader]?.singleOrNull,
         );
       }
     } on SourceException {
@@ -640,10 +650,11 @@ final class _WebDavData
 }
 
 final class _DavResponse {
-  const _DavResponse(this.body, this.link, this.status);
+  const _DavResponse(this.body, this.link, this.status, this.etag);
   final Uint8List body;
   final List<String>? link;
   final int status;
+  final String? etag;
 }
 
 final class _Metadata {

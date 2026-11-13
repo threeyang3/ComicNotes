@@ -97,8 +97,12 @@ class ReaderLauncher {
     String? loadingLabel;
     final remembered = <PublicationId, DocumentId>{};
     final failed = <PublicationId>{};
-    var loading = true;
-    onLoading?.call(true);
+    var loading = false;
+    void beginLoading() {
+      loading = true;
+      onLoading?.call(true);
+    }
+
     void finishLoading() {
       if (!loading) return;
       loading = false;
@@ -345,6 +349,7 @@ class ReaderLauncher {
     }
 
     try {
+      beginLoading();
       final viewport = MediaQuery.sizeOf(context);
       volume = await prepareWithRecovery(
         context,
@@ -356,18 +361,15 @@ class ReaderLauncher {
           targetAnnotation: targetAnnotation,
           targetPageId: targetPageId,
           targetPageIndex: targetPageIndex,
-          onOpened: finishLoading,
           restart: fromStart,
           viewport: viewport,
         ),
         isActive: active,
         beforeRecovery: finishLoading,
-        beforeRetry: () {
-          loading = true;
-          onLoading?.call(true);
-        },
+        beforeRetry: beginLoading,
       );
       if (volume == null || !context.mounted || !active()) return;
+      final initialVolume = volume;
       final navigator = Navigator.of(context);
       final route = MaterialPageRoute<void>(
         builder: (_) => StatefulBuilder(
@@ -401,6 +403,7 @@ class ReaderLauncher {
             return _readerScreen(
               readerContext,
               current,
+              showOpeningIndicator: identical(current, initialVolume),
               isCurrentVolume: () =>
                   identical(volume, current) &&
                   !switching &&
@@ -494,10 +497,12 @@ class ReaderLauncher {
         navigator.pop();
         return true;
       });
+      finishLoading();
       final closed = navigator.push<void>(route);
       onReaderShown?.call();
       await closed;
     } catch (error) {
+      finishLoading();
       if (context.mounted && active()) {
         final latest = _entry(id);
         if (latest != null &&
@@ -620,7 +625,6 @@ class ReaderLauncher {
     Annotation? targetAnnotation,
     PageId? targetPageId,
     int? targetPageIndex,
-    VoidCallback? onOpened,
     bool allowAliasedAnnotation = false,
     bool restart = false,
     CancellationToken? cancellation,
@@ -670,7 +674,6 @@ class ReaderLauncher {
               document.replicaKind == DocumentReplicaKind.remote
           ? openClock
           : null;
-      onOpened?.call();
       ensureActive();
       if (document.id != id || document.pageCount == 0) {
         throw const ReaderSourceUnavailable('打开的文件与书库记录不一致，或文件没有可阅读页面。');
@@ -937,6 +940,7 @@ class ReaderLauncher {
     required ReaderFullscreenSession fullscreenSession,
     required List<ReaderNavigatorAnnotation> Function() navigatorAnnotations,
     required Future<int?> Function(Annotation) onNavigateToAnnotation,
+    required bool showOpeningIndicator,
     String? previousTitle,
     String? nextTitle,
     String? nextWarning,
@@ -998,6 +1002,7 @@ class ReaderLauncher {
       child: ComicReaderScreen(
         key: ValueKey(entry.document.id),
         document: opened,
+        showOpeningIndicator: showOpeningIndicator,
         chapterProvider: catalog is SqliteLibraryCatalog
             ? () => editorialReaderChapters(
                 catalog as SqliteLibraryCatalog,

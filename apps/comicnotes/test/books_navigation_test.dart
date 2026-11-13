@@ -112,6 +112,17 @@ void main() {
     );
     await tester.pumpAndSettle();
     final home = find.byKey(const ValueKey('library-home-scroll'));
+    final title = find.byKey(const ValueKey('home-title'));
+    final toolbar = find.byKey(const ValueKey('library-window-toolbar'));
+    await tester.drag(
+      find.byKey(const ValueKey('sidebar-resize-handle')),
+      const Offset(-300, 0),
+    );
+    await tester.pumpAndSettle();
+    final narrowSidebarWidth = tester.getSize(find.byType(CNSidebar)).width;
+    expect(narrowSidebarWidth, lessThan(180));
+    final titleTop = tester.getTopLeft(title).dy;
+    expect(titleTop - tester.getBottomLeft(toolbar).dy, greaterThan(8));
     final expandedWidth = tester.getSize(home).width;
 
     await tester.tap(find.byTooltip('收起侧栏'));
@@ -121,15 +132,13 @@ void main() {
     expect(find.byType(CNSidebar), findsNothing);
     expect(find.text('Favorite'), findsNothing);
     expect(find.byTooltip('导入漫画'), findsOneWidget);
+    expect(tester.getTopLeft(title).dy, titleTop);
 
     await tester.tap(find.byTooltip('展开侧栏'));
     await tester.pumpAndSettle();
     expect(preferences.value.sidebarCollapsed, isFalse);
     expect(tester.getSize(home).width, expandedWidth);
-    expect(
-      tester.getSize(find.byType(CNSidebar)).width,
-      greaterThanOrEqualTo(180),
-    );
+    expect(tester.getSize(find.byType(CNSidebar)).width, narrowSidebarWidth);
     expect(
       find.byWidgetPredicate(
         (widget) => widget is CNSidebarItem && widget.label == 'Favorite',

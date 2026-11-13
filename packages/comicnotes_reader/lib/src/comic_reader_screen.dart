@@ -17,6 +17,7 @@ import 'package:flutter/services.dart';
 
 import 'annotation_canvas.dart';
 import 'reader_core.dart';
+import 'reader_opening_indicator.dart';
 import 'reader_preferences.dart';
 import 'reader_navigator.dart';
 import 'reader_page_cache.dart';
@@ -77,6 +78,7 @@ class ComicReaderScreen extends StatefulWidget {
     this.subtitle,
     this.onPageChanged,
     this.onPageFrameReady,
+    this.showOpeningIndicator = false,
     this.openPageClock,
     this.onProgressChanged,
     this.annotations = const [],
@@ -129,6 +131,9 @@ class ComicReaderScreen extends StatefulWidget {
   final ValueChanged<bool>? onReadingPausedChanged;
   final ReaderFullscreenSession? fullscreenSession;
   final ComicDocument document;
+
+  /// Show opening feedback until the initial viewport renders or fails.
+  final bool showOpeningIndicator;
   final String? title;
   final String? subtitle;
   final int initialPage;
@@ -218,6 +223,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   @override
   void initState() {
     super.initState();
+    _openingPagePending = widget.showOpeningIndicator;
     CNModalActivity.active.addListener(_publishReadingPause);
     _pageReveal = AnimationController(
       vsync: this,
@@ -1172,6 +1178,64 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _savePreferences();
   }
 
+  Widget _readingBrightnessSlider(VoidCallback refresh) => _readerSliderOverlay(
+    Slider(
+      value: _brightness,
+      min: .2,
+      max: 1,
+      divisions: 16,
+      label: '${(_brightness * 100).round()}%',
+      onChanged: (value) {
+        _setReadingBrightness(value);
+        refresh();
+      },
+    ),
+  );
+
+  Future<void> _openReadingBrightness() async {
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.transparent,
+      builder: (context) => StatefulBuilder(
+        builder: (context, refresh) => CNDialog(
+          maxWidth: 340,
+          title: const Text('阅读亮度'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Icon(CupertinoIcons.sun_max, size: 18),
+                  Text('${(_brightness * 100).round()}%'),
+                ],
+              ),
+              _readingBrightnessSlider(() => refresh(() {})),
+              const Text('只调整漫画画面，不改变系统亮度。', style: TextStyle(fontSize: 12)),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: _brightness == 1
+                  ? null
+                  : () {
+                      _setReadingBrightness(1);
+                      refresh(() {});
+                    },
+              child: const Text('恢复 100%'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('完成'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (mounted) _focusNode.requestFocus();
+  }
+
   Future<void> _openPictureTools() => CNNativeForms.available
       ? _nativePictureTools()
       : showDialog<void>(
@@ -1245,19 +1309,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                         '阅读亮度  ${(_brightness * 100).round()}%',
                         style: const TextStyle(fontSize: 13),
                       ),
-                      _readerSliderOverlay(
-                        Slider(
-                          value: _brightness,
-                          min: .2,
-                          max: 1,
-                          divisions: 16,
-                          label: '${(_brightness * 100).round()}%',
-                          onChanged: (value) {
-                            _setReadingBrightness(value);
-                            refresh(() {});
-                          },
-                        ),
-                      ),
+                      _readingBrightnessSlider(() => refresh(() {})),
                       const Text(
                         '只调整阅读画面，不改变系统亮度。',
                         style: TextStyle(fontSize: 11),
@@ -2911,6 +2963,12 @@ Shift + ↑ / ↓  左转／右转当前页
         icon: Icon(CupertinoIcons.list_bullet, size: iconSize),
       ),
       _readingLayoutMenu(toolbarButton),
+      IconButton(
+        tooltip: '阅读亮度',
+        onPressed: _volumeBusy ? null : _openReadingBrightness,
+        style: toolbarButton,
+        icon: Icon(CupertinoIcons.sun_max, size: iconSize),
+      ),
       _rotationMenu(toolbarButton),
       if (_supportsFullscreen)
         IconButton(
@@ -3099,12 +3157,19 @@ Shift + ↑ / ↓  左转／右转当前页
                                           pages: pages,
                                           builder: (context, pageSnapshot, retry) {
                                             if (pageSnapshot.hasError) {
+                                              _settleOpening(
+                                                pages,
+                                                failed: true,
+                                              );
                                               return _pageFailure(
                                                 pageSnapshot.error,
                                                 retry,
                                               );
                                             }
                                             if (!pageSnapshot.hasData) {
+                                              if (_openingPagePending) {
+                                                return const SizedBox.shrink();
+                                              }
                                               return const Center(
                                                 child:
                                                     CircularProgressIndicator(),
@@ -3221,6 +3286,8 @@ Shift + ↑ / ↓  左转／右转当前页
                     ),
                   ),
                 ],
+                if (_openingPagePending && !_volumeBusy)
+                  ReaderOpeningIndicator(title: widget.title),
                 if (_lookupOnly || _annotationMode || _volumeBusy)
                   Positioned(
                     top: 0,
@@ -3930,6 +3997,8 @@ Shift + ↑ / ↓  左转／右转当前页
         onAspectRatioChanged: (ratio) =>
             _onPageAspectRatioDetected(pageIndex, ratio),
         onPaintReady: () => _onPagePaintReady(pageIndex),
+        onPaintFailed: () => _settleOpening([pageIndex], failed: true),
+        showLoadingIndicator: !_openingPagePending,
       );
     }
     return RotatedBox(
@@ -3940,6 +4009,7 @@ Shift + ↑ / ↓  左转／右转当前页
         fit: _fitForRotation(_fit.boxFit, rotation.quarterTurns),
         excludeFromSemantics: true,
         filterQuality: FilterQuality.medium,
+        errorBuilder: (_, error, _) => _pageImageFailure(pageIndex, error),
         frameBuilder: (_, child, frame, _) {
           if (frame != null) _onPagePaintReady(pageIndex);
           return child;
@@ -3956,7 +4026,32 @@ Shift + ↑ / ↓  左转／右转当前页
           _ => fit,
         };
 
+  late bool _openingPagePending;
+  final _openingPainted = <int>{};
+
+  void _settleOpening(List<int> pages, {bool failed = false}) {
+    if (!_openingPagePending) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_openingPagePending) return;
+      final visible = _layout == ReaderLayout.continuous
+          ? [_page]
+          : _pagesFor(_page);
+      if (!failed) _openingPainted.addAll(pages);
+      if (!visible.every(_openingPainted.contains) &&
+          !(failed && pages.any(visible.contains))) {
+        return;
+      }
+      setState(() => _openingPagePending = false);
+    });
+  }
+
+  Widget _pageImageFailure(int page, Object error) {
+    _settleOpening([page], failed: true);
+    return Center(child: Text(_pageError(error), textAlign: TextAlign.center));
+  }
+
   void _onPagePaintReady(int page) {
+    if (_openingPagePending) _settleOpening([page]);
     final turnGeneration = _turnGeneration;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -4048,15 +4143,19 @@ Shift + ↑ / ↓  左转／右转当前页
     cache: _pageCache,
     pages: [index],
     builder: (context, snapshot, retry) {
-      if (!snapshot.hasData)
+      if (!snapshot.hasData) {
+        if (snapshot.hasError) _settleOpening([index], failed: true);
         return SizedBox(
           height: 240,
           child: Center(
             child: snapshot.hasError
                 ? _pageFailure(snapshot.error, retry)
+                : _openingPagePending
+                ? null
                 : const CircularProgressIndicator(),
           ),
         );
+      }
       final page = _continuousPage(index, snapshot.data!.single, pageRegions);
       if (!_hasVolumeEnd || index != widget.document.pageCount - 1) return page;
       return Column(
@@ -4109,6 +4208,8 @@ Shift + ↑ / ↓  左转／右转当前页
                         ? constraints.maxWidth
                         : null,
                     filterQuality: FilterQuality.medium,
+                    errorBuilder: (_, error, _) =>
+                        _pageImageFailure(page, error),
                     frameBuilder: (context, child, frame, synchronous) {
                       final ready = frame != null;
                       if (page == widget.document.pageCount - 1 &&
@@ -4413,6 +4514,8 @@ class _SplitWidePageImage extends StatefulWidget {
     required this.swapHalves,
     required this.onAspectRatioChanged,
     required this.onPaintReady,
+    required this.onPaintFailed,
+    required this.showLoadingIndicator,
   });
 
   final GlobalKey imageKey;
@@ -4424,6 +4527,8 @@ class _SplitWidePageImage extends StatefulWidget {
   final bool swapHalves;
   final ValueChanged<double> onAspectRatioChanged;
   final VoidCallback onPaintReady;
+  final VoidCallback onPaintFailed;
+  final bool showLoadingIndicator;
 
   @override
   State<_SplitWidePageImage> createState() => _SplitWidePageImageState();
@@ -4486,8 +4591,10 @@ class _SplitWidePageImageState extends State<_SplitWidePageImage> {
     final image = _image;
     if (image == null) {
       if (_failed) {
+        widget.onPaintFailed();
         return const Center(child: Icon(Icons.broken_image_outlined));
       }
+      if (!widget.showLoadingIndicator) return const SizedBox.shrink();
       return const Center(child: CircularProgressIndicator());
     }
     widget.onPaintReady();

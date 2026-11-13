@@ -36,6 +36,9 @@ void main() {
       final document = await open();
       expect(document.pageCount, 2);
       expect(document.prefersRightToLeft, isTrue);
+      expect(document.embeddedComicInfo?.writer, '漫画家');
+      expect(document.embeddedComicInfo?.publisher, '出版社');
+      expect(document.embeddedComicInfo?.languageIso, 'zh-Hant-TW');
       expect(await document.readPage(0), [20, 21]);
       expect(await document.readPage(1), [10, 11]);
       expect(await document.coverBytes(), [99, 98]);
@@ -188,8 +191,11 @@ Map<String, List<int>> _files({
   );
   add(
     'OPS/book.opf',
-    '''<package xmlns="http://www.idpf.org/2007/opf" version="$version" unique-identifier="uid">
-  <metadata><identifier id="uid">fixture</identifier><meta property="rendition:layout">pre-paginated</meta></metadata>
+    '''<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="$version" unique-identifier="uid">
+  <metadata><identifier id="uid">fixture</identifier><meta property="rendition:layout">pre-paginated</meta>
+  <dc:creator id="translator">译者</dc:creator><meta refines="#translator" property="role">trl</meta>
+  <dc:creator id="author">漫画家</dc:creator><meta refines="#author" property="role">aut</meta>
+  <dc:publisher>出版社</dc:publisher><dc:language>zh-Hant-TW</dc:language></metadata>
   <manifest>
   <item id="one" href="pages/one.xhtml" media-type="application/xhtml+xml"/>
   <item id="two" href="pages/two.xhtml" media-type="application/xhtml+xml"/>

@@ -24,6 +24,7 @@ class EpubComicDocument extends ComicDocument
     this._packagePath,
     this._targets,
     this._navigation,
+    this.embeddedComicInfo,
   );
   final ZipResourceArchive _archive;
   @override
@@ -39,8 +40,7 @@ class EpubComicDocument extends ComicDocument
   List<ComicChapter> get nativeChapters => _navigation.chapters;
 
   @override
-  ComicInfo? get embeddedComicInfo =>
-      nativeChapters.isEmpty ? null : ComicInfo(chapters: nativeChapters);
+  final ComicInfo? embeddedComicInfo;
   @override
   final bool rightToLeft;
 
@@ -268,6 +268,7 @@ class EpubComicDocument extends ComicDocument
         packagePath,
         targets,
         navigation,
+        _epubComicInfo(package, navigation.chapters),
       );
     } catch (error) {
       await archive.close();
@@ -382,6 +383,60 @@ class EpubComicDocument extends ComicDocument
     'image/webp',
   };
   static const _pageMarkupTypes = {'application/xhtml+xml', 'image/svg+xml'};
+}
+
+ComicInfo? _epubComicInfo(XmlDocument package, List<ComicChapter> chapters) {
+  const dc = 'http://purl.org/dc/elements/1.1/';
+  const opf = 'http://www.idpf.org/2007/opf';
+  final metadata = package.rootElement.childElements
+      .where((element) => element.name.local == 'metadata')
+      .firstOrNull;
+  Iterable<XmlElement> fields(String name) =>
+      metadata?.findElements(name, namespace: dc) ?? const [];
+  String? value(XmlElement? element) {
+    final text = element?.innerText.trim();
+    return text == null || text.isEmpty ? null : text;
+  }
+
+  final roles = {
+    for (final meta in metadata?.childElements ?? const <XmlElement>[])
+      if (meta.name.local == 'meta' && meta.getAttribute('property') == 'role')
+        if (meta.getAttribute('refines') case final String target)
+          target: meta.innerText.trim().toLowerCase(),
+  };
+  String? role(XmlElement creator) {
+    final id = creator.getAttribute('id');
+    return (id == null ? null : roles['#$id']) ??
+        creator.getAttribute('role', namespace: opf)?.trim().toLowerCase();
+  }
+
+  final creators = fields('creator').where((creator) => value(creator) != null);
+  final authors = creators.where((creator) => role(creator) == 'aut').toList();
+  final writer =
+      (authors.isNotEmpty
+              ? authors
+              : creators.where((creator) => role(creator) == null))
+          .map((creator) => value(creator)!)
+          .toSet()
+          .join('、');
+  final publisher = fields(
+    'publisher',
+  ).map(value).whereType<String>().firstOrNull;
+  final language = fields(
+    'language',
+  ).map(value).whereType<String>().firstOrNull;
+  if (writer.isEmpty &&
+      publisher == null &&
+      language == null &&
+      chapters.isEmpty) {
+    return null;
+  }
+  return ComicInfo(
+    writer: writer.isEmpty ? null : writer,
+    publisher: publisher,
+    languageIso: language,
+    chapters: chapters,
+  );
 }
 
 class _Item {

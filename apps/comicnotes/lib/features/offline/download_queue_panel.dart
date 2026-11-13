@@ -8,16 +8,18 @@ import '../library/volume_display_name.dart';
 import 'download_queue.dart';
 import 'download_queue_ui.dart';
 
-/// Content of the queue view inside the existing 已下载 library page.
+/// Download controls and queue entries shared by the desktop and iPad.
 class DownloadQueuePanel extends StatelessWidget {
   const DownloadQueuePanel({
     super.key,
     required this.queue,
     required this.catalog,
+    this.showTitle = true,
   });
 
   final DownloadQueue queue;
   final LibraryCatalog catalog;
+  final bool showTitle;
 
   @override
   Widget build(BuildContext context) {
@@ -64,8 +66,10 @@ class DownloadQueuePanel extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('下载队列', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 4),
+              if (showTitle) ...[
+                Text('下载队列', style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: 4),
+              ],
               Text('$stateText · ${waiting.length} 个文件等待'),
               if (queue.problem case final reason?)
                 Text(

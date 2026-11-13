@@ -168,8 +168,10 @@ void main() {
             final rows = [
               _row(Uri(path: path).toString(), directory: true),
               if (request.headers.value('Depth') == '1') ...[
-                _row(Uri(path: imageDirectory).toString(), directory: true),
-                _row(Uri(path: '${directory}unrelated.cbz').toString()),
+                if (path == directory) ...[
+                  _row(Uri(path: imageDirectory).toString(), directory: true),
+                  _row(Uri(path: '${directory}unrelated.cbz').toString()),
+                ],
                 for (final file in files.keys)
                   if (file.startsWith(path) &&
                       !file.substring(path.length).contains('/'))
@@ -392,6 +394,63 @@ void main() {
         _failsWith(SourceErrorKind.cancelled),
       );
       expect(requests, ['GET', 'PUT']);
+    },
+  );
+
+  test(
+    'sync manifest GET revalidates only a strong stored representation',
+    () async {
+      const name = 'manjian-progress-00000000-0000-4000-8000-000000000001.json';
+      const path = '/dav/Manjian Sync/$name';
+      var payload = [1, 2, 3];
+      String? etag = '"one"';
+      var present = true;
+      final validators = <String?>[];
+      final source = await _fixture((request) async {
+        expect(request.method, 'GET');
+        expect(Uri.decodeComponent(request.uri.path), path);
+        final validator = request.headers.value(HttpHeaders.ifNoneMatchHeader);
+        validators.add(validator);
+        final response = request.response;
+        if (!present) {
+          response.statusCode = HttpStatus.notFound;
+        } else {
+          if (etag case final tag?) {
+            response.headers.set(HttpHeaders.etagHeader, tag);
+          }
+          if (etag != null && validator == etag) {
+            response.statusCode = HttpStatus.notModified;
+          } else {
+            response.add(payload);
+          }
+        }
+        await response.close();
+      });
+      final sync = source.syncStorage(WebDavStorageSource.root);
+      expect(await sync.readManifest(name), payload);
+      final unchanged = (await sync.readManifest(name))!;
+      expect(unchanged, payload);
+      unchanged[0] = 9;
+      expect(await sync.readManifest(name), payload);
+      payload = [4, 5, 6];
+      etag = '"two"';
+      expect(await sync.readManifest(name), payload);
+      present = false;
+      expect(await sync.readManifest(name), isNull);
+      present = true;
+      etag = 'W/"three"';
+      expect(await sync.readManifest(name), payload);
+      payload = [7, 8, 9];
+      expect(await sync.readManifest(name), payload);
+      expect(validators, [
+        null,
+        '"one"',
+        '"one"',
+        '"one"',
+        '"two"',
+        null,
+        null,
+      ]);
     },
   );
 

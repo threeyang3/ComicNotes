@@ -134,7 +134,11 @@ class _OnlineMetadataReviewDialogState
     });
     final serial = _requestSerial;
     try {
-      final found = await _searcher.search(source, text);
+      final found = await _searcher.search(
+        source,
+        text,
+        volume: int.tryParse(hints.volume.trim()),
+      );
       if (!mounted || serial != _requestSerial) return;
       final ranked = rankOnlineMetadata(found, hints, scope: scope);
       setState(() {

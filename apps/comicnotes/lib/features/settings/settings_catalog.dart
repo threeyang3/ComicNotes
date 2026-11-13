@@ -1,5 +1,6 @@
 import 'package:comicnotes_reader/comicnotes_reader.dart';
-import 'package:comicnotes_design/comicnotes_design.dart' show CNSkin;
+import 'package:comicnotes_design/comicnotes_design.dart'
+    show CNPalette, CNSkin;
 import 'package:flutter/material.dart';
 
 import '../reader/reader_preferences_store.dart';
@@ -7,6 +8,16 @@ import 'app_preferences.dart';
 import 'settings_category.dart';
 
 enum SettingsControl { choice, toggle, slider, action }
+
+const libraryVisualSettings = {
+  'libraryCoverWidth',
+  'homeCoverWidth',
+  'showHomeComicTitles',
+  'homeProgressStyle',
+  'showPublicationStatusOnCovers',
+  'seriesVolumeLayout',
+  'volumeReadingStyle',
+};
 
 /// The Dart and AppKit presenters consume this same catalogue. Identifiers,
 /// accepted values, scope descriptions and labels must not drift by platform.
@@ -30,11 +41,33 @@ class SettingsItem {
     'kind': control.name,
     'detail': detail,
     'button': button,
+    if (libraryVisualSettings.contains(id)) 'preview': true,
     if (control == SettingsControl.choice)
       'options': [
         for (final entry in options.entries)
-          {'value': entry.key, 'label': entry.value},
+          {
+            'value': entry.key,
+            'label': entry.value,
+            if (id == 'skin')
+              ..._skinPreviewMessage(CNSkin.values.byName(entry.key)),
+          },
       ],
+  };
+}
+
+Map<String, String> _skinPreviewMessage(CNSkin skin) {
+  String hex(Color color) => color.toARGB32().toRadixString(16).substring(2);
+  final light = CNPalette.forSkin(skin, dark: false);
+  final dark = CNPalette.forSkin(skin, dark: true);
+  return {
+    'lightCanvas': hex(light.canvas),
+    'lightSidebar': hex(light.sidebar),
+    'lightPanel': hex(light.surfaceElevated),
+    'lightAccent': hex(light.accent),
+    'darkCanvas': hex(dark.canvas),
+    'darkSidebar': hex(dark.sidebar),
+    'darkPanel': hex(dark.surfaceElevated),
+    'darkAccent': hex(dark.accent),
   };
 }
 
@@ -83,6 +116,9 @@ const settingsSections = <SettingsSection>[
           'moss': '苔绿',
           'lavender': '藤紫',
           'rose': '晚霞',
+          'graphite': '石墨',
+          'lagoon': '青瓷',
+          'persimmon': '柿红',
         },
       ),
       SettingsItem(
@@ -193,7 +229,14 @@ const settingsSections = <SettingsSection>[
         '卷册布局',
         'rectangle.grid.1x2',
         SettingsControl.choice,
-        options: {'adaptive': '双列卡片', 'comfortable': '单列卡片', 'compact': '紧凑列表'},
+        options: {
+          'adaptive': '双列卡片',
+          'comfortable': '单列卡片',
+          'compact': '紧凑列表',
+          'gallerySmall': '画廊 · 小封面',
+          'galleryMedium': '画廊 · 中封面',
+          'galleryLarge': '画廊 · 大封面',
+        },
       ),
       SettingsItem(
         'volumeReadingStyle',
@@ -311,7 +354,7 @@ const settingsSections = <SettingsSection>[
       'cloud',
       SettingsControl.action,
       detail: '连接网盘，在「网盘来源」浏览漫画。',
-      button: '管理网盘账号…',
+      button: '管理网盘账号',
     ),
     SettingsItem(
       'bangumi',
@@ -319,7 +362,15 @@ const settingsSections = <SettingsSection>[
       'star',
       SettingsControl.action,
       detail: '查看收藏、个人标签和追读进度。',
-      button: '管理 Bangumi…',
+      button: '管理 Bangumi',
+    ),
+    SettingsItem(
+      'kindle',
+      '发送到 Kindle',
+      'paperplane',
+      SettingsControl.action,
+      detail: '使用 QQ 邮箱授权码发送漫画 EPUB。',
+      button: '配置发件',
     ),
   ]),
   SettingsSection('sync', SettingsCategory.data, '同步与迁移', [

@@ -14,6 +14,7 @@ abstract interface class OnlineMetadataSearcher {
     OnlineMetadataSource source,
     String query, {
     bool refresh = false,
+    int? volume,
   });
   void close();
 }
@@ -50,13 +51,17 @@ class OnlineMetadataClient
     OnlineMetadataSource source,
     String query, {
     bool refresh = false,
+    int? volume,
   }) {
     final trimmed = query.trim();
     if (trimmed.isEmpty || trimmed.length > 160 || trimmed.contains('\u0000')) {
       throw const FormatException('请输入不超过 160 字的书名或 ISBN。');
     }
     if (_closed) throw StateError('检索已取消。');
-    final key = '${source.name}:$trimmed';
+    final targetVolume = source == OnlineMetadataSource.taiwanIsbn
+        ? volume
+        : null;
+    final key = '${source.name}:$targetVolume:$trimmed';
     final prior = _cache[key];
     if (!refresh && prior != null && _now().isBefore(prior.$1)) {
       return Future.value(prior.$2);
@@ -75,7 +80,7 @@ class OnlineMetadataClient
       if (_closed) throw StateError('检索已取消。');
       _lastRequest = _now();
       final results = List<OnlineMetadataCandidate>.unmodifiable(
-        await _load(source, trimmed),
+        await _load(source, trimmed, volume: targetVolume),
       );
       if (_closed) throw StateError('检索已取消。');
       _cache.removeWhere((_, entry) => !_now().isBefore(entry.$1));
@@ -263,8 +268,9 @@ class OnlineMetadataClient
 
   Future<List<OnlineMetadataCandidate>> _load(
     OnlineMetadataSource source,
-    String text,
-  ) async {
+    String text, {
+    int? volume,
+  }) async {
     switch (source) {
       case OnlineMetadataSource.ndl:
         final isbn = normalizeOnlineIsbn(text);
@@ -280,6 +286,7 @@ class OnlineMetadataClient
           text,
           (uri, {form}) =>
               _fetch(source, uri, taiwanForm: form, taiwanSession: session),
+          volume: volume,
         );
       case OnlineMetadataSource.mangaBaka:
         final uri = Uri.https('api.mangabaka.org', '/v2/series/search', {

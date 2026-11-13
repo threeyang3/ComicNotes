@@ -24,9 +24,12 @@ bool isLocalComicPath(String path) {
 
 String normalizedLocalComicPath(String path) => p.normalize(p.absolute(path));
 
-String? _taiwanEditionFromLanguage(String? language) =>
+String? _editionFromLanguage(String? language, DocumentFormat format) =>
     switch (language?.trim().replaceAll('_', '-').toLowerCase()) {
       'zh-tw' || 'zh-hant-tw' => '台版',
+      'ja' || 'ja-jp' || 'jpn' when format == DocumentFormat.epub => '日版',
+      'zh-hk' || 'zh-hant-hk' when format == DocumentFormat.epub => '港版',
+      'zh-cn' || 'zh-hans-cn' when format == DocumentFormat.epub => '简体版',
       _ => null,
     };
 
@@ -296,7 +299,7 @@ class LocalComicImporter {
         edition:
             normalizeDocumentEdition(info?.edition) ??
             guessed.edition ??
-            _taiwanEditionFromLanguage(info?.languageIso),
+            _editionFromLanguage(info?.languageIso, format),
         document: Document(
           id: id,
           format: format,

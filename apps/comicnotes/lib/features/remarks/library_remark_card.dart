@@ -102,11 +102,8 @@ class _LibraryRemarkCardState extends State<LibraryRemarkCard> {
         return IconButton(
           tooltip: '添加备注',
           onPressed: _edit,
-          color: palette.textSecondary,
-          iconSize: 17,
-          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-          padding: const EdgeInsets.all(6),
-          icon: const Icon(CupertinoIcons.square_pencil),
+          style: CNCompactWindowToolbar.buttonStyle(context),
+          icon: const Icon(CupertinoIcons.pencil, size: 16),
         );
       }
       return Tooltip(

@@ -1,16 +1,141 @@
+import 'dart:async';
+
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'bangumi_account.dart';
 
+const _bangumiTokenUrl = 'https://next.bgm.tv/demo/access-token';
+
 Future<void> showBangumiAccountDialog(
   BuildContext context,
-  BangumiAccount account,
-) => showDialog<void>(
-  context: context,
-  builder: (_) => _BangumiAccountDialog(account: account),
-);
+  BangumiAccount account, {
+  bool parentSettings = false,
+}) {
+  if (parentSettings && CNNativeForms.available) {
+    return _showNativeAccount(account);
+  }
+  return showDialog<void>(
+    context: context,
+    builder: (_) => _BangumiAccountDialog(account: account),
+  );
+}
+
+Future<void> _showNativeAccount(BangumiAccount account) async {
+  var replacing = false;
+  String? feedback;
+  late CNNativePanel panel;
+  List<Map<String, Object?>> items() {
+    final profile = account.profile;
+    final entering = profile == null || replacing;
+    final error = feedback ?? account.restoreError;
+    return [
+      if (profile != null)
+        {
+          'type': 'heading',
+          'label':
+              '${profile.nickname.isEmpty ? profile.username : profile.nickname} · @${profile.username}',
+        },
+      {'label': '连接后可在匹配的作品里查看收藏标签和阅读进度。'},
+      if (entering) ...[
+        {
+          'type': 'button',
+          'id': 'tokenPage',
+          'label': '前往 Bangumi 创建令牌',
+          'symbol': 'arrow.up.right',
+        },
+        {
+          'type': 'secureField',
+          'id': 'token',
+          'label': '个人访问令牌',
+          'placeholder': '粘贴 Bangumi 访问令牌',
+          'enabled': !account.busy,
+        },
+        {
+          'type': 'button',
+          'id': 'connect',
+          'label': '连接',
+          'enabled': !account.busy,
+          'submitFields': true,
+        },
+        {'label': '令牌保存在这台 Mac 的钥匙串中。'},
+      ] else
+        {
+          'type': 'button',
+          'id': 'replace',
+          'label': '更换令牌',
+          'enabled': !account.busy,
+        },
+      if (account.hasSavedCredentials)
+        {
+          'type': 'button',
+          'id': 'disconnect',
+          'label': '断开连接',
+          'enabled': !account.busy,
+        },
+      if (profile == null && account.restoreError != null)
+        {
+          'type': 'button',
+          'id': 'retry',
+          'label': '重试连接',
+          'enabled': !account.busy,
+        },
+      if (account.busy) {'label': '正在连接…'},
+      if (error != null) {'label': error},
+    ];
+  }
+
+  void refresh() => unawaited(panel.update(items()));
+  panel = CNNativePanel(
+    title: 'Bangumi 账号',
+    parentSettings: true,
+    items: items(),
+    onAction: (id, value) async {
+      if (account.busy) return;
+      feedback = null;
+      try {
+        switch (id) {
+          case 'tokenPage':
+            final opened = await const MethodChannel(
+              'comicnotes/platform',
+            ).invokeMethod<bool>('openBangumiTokenPage');
+            if (opened != true) feedback = _bangumiTokenUrl;
+          case 'replace':
+            replacing = true;
+          case 'connect':
+            final token = value is Map
+                ? (value['token'] as String?)?.trim()
+                : null;
+            if (token == null || token.isEmpty) {
+              feedback = '请粘贴 Bangumi 访问令牌。';
+            } else {
+              await account.signIn(token);
+              replacing = false;
+            }
+          case 'disconnect':
+            await account.signOut();
+            replacing = false;
+          case 'retry':
+            await account.restore();
+        }
+      } on BangumiAccountException catch (error) {
+        feedback = error.message;
+      } on PlatformException {
+        feedback = _bangumiTokenUrl;
+      } on MissingPluginException {
+        feedback = _bangumiTokenUrl;
+      }
+      await panel.update(items());
+    },
+  );
+  account.addListener(refresh);
+  try {
+    await panel.show();
+  } finally {
+    account.removeListener(refresh);
+  }
+}
 
 class _BangumiAccountDialog extends StatefulWidget {
   const _BangumiAccountDialog({required this.account});
@@ -108,9 +233,7 @@ class _BangumiAccountDialogState extends State<_BangumiAccountDialog> {
                 if (_showTokenPage)
                   const Padding(
                     padding: EdgeInsets.only(bottom: 12),
-                    child: SelectableText(
-                      'https://next.bgm.tv/demo/access-token',
-                    ),
+                    child: SelectableText(_bangumiTokenUrl),
                   ),
                 TextField(
                   controller: _token,
