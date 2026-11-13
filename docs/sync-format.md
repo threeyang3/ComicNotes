@@ -26,6 +26,12 @@
 
 固定样本和失败路径见 `nutstore_sync_test.dart`、`reading_progress_sync_test.dart`、`icloud_library_sync_test.dart`、`note_backup_test.dart` 和 `library_backup_test.dart`。
 
+## 可选的增量传输
+
+兼容模式仍使用 `Manjian Sync`，单个清单改变时上传整个该清单，其他清单可以按版本跳过。增量模式写入同级的 `Manjian Sync Incremental`；两种模式独立，旧客户端继续读取原目录。切换前让所有相关设备完成一次兼容模式同步，再在新版选择同一目录及增量模式。现有书库与冲突记录不会重建；应用也不会自动删除旧目录。
+
+增量模式保留相同的内部清单和合并规则。首次发布将完整清单保存为 `bases/<SHA-256>.json`，随后在设备自己的清单路径写入小型索引及相对该基准的累计差异。接收端核对基准和重建后的摘要，再用原有读取器校验和合并。新设备或重启后缓存为空时需要读取基准；差异较大时会先写新基准，再更新索引。旧基准暂留，供正读取上一份索引的设备使用。截图与封面依然按内容摘要传输。
+
 ## V2 组织数据
 
 V2 仍在所选坚果云目录下使用 `Manjian Sync/manjian-progress-<设备 UUID>.json`。外层 `version: 2` 添加 `organization` 和 `remoteReferences`，笔记使用独立的 `manjian-notes-sync` V2。既有 `reading` 和 `accounts` 仍用原格式。每轮先校验全部清单，再应用资料。覆盖同一设备清单前先确认其存在与格式。未知版本和损坏清单会暂停本轮发布。

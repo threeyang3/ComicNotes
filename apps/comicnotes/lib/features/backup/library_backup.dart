@@ -151,6 +151,7 @@ class LibraryBackup {
               'source': sourceId,
               'directory': directory,
               'device': device,
+              if (settings['incremental'] == true) 'incremental': true,
               'enabled': settings['enabled'] != false,
               if (timestamp != null)
                 'lastSuccessfulSyncAt': timestamp.toUtc().toIso8601String(),

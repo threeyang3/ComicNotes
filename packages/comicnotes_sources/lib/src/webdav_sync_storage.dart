@@ -3,8 +3,18 @@ part of 'webdav_storage_source.dart';
 /// A restricted sync store under a selected WebDAV directory. General manga
 /// access never needs these write operations.
 final class WebDavSyncStorage {
-  WebDavSyncStorage._(this._source, List<String> parent)
-    : _directory = [...parent, 'Manjian Sync'];
+  WebDavSyncStorage._(
+    this._source,
+    List<String> parent, {
+    required this.incremental,
+  }) : _directory = [
+         ...parent,
+         incremental ? incrementalDirectoryName : compatibleDirectoryName,
+       ];
+
+  static const compatibleDirectoryName = 'Manjian Sync';
+  static const incrementalDirectoryName = 'Manjian Sync Incremental';
+  final bool incremental;
 
   static const maximumManifestBytes = 8 * 1024 * 1024;
   static const maximumImageBytes = 256 * 1024 * 1024;
@@ -40,6 +50,13 @@ final class WebDavSyncStorage {
   final WebDavStorageSource _source;
   final List<String> _directory;
   List<String> get _images => [..._directory, 'images'];
+  List<String> get _bases => [..._directory, 'bases'];
+
+  // Base objects are immutable and verified against their names. Keep a
+  // bounded hot set for currently active device manifests.
+  final _baseCache = <String, Uint8List>{};
+  int _baseCacheBytes = 0;
+  final _heads = <String, _DeltaHead>{};
 
   // Reuse only representations associated with a strong HTTP ETag. Scope
   // this cache to the selected source session and directory.
@@ -55,6 +72,7 @@ final class WebDavSyncStorage {
   Future<void> ensureDirectories({CancellationToken? cancellation}) async {
     await _ensureDirectory(_directory, cancellation);
     await _ensureDirectory(_images, cancellation);
+    if (incremental) await _ensureDirectory(_bases, cancellation);
   }
 
   Future<void> _ensureDirectory(
@@ -106,6 +124,7 @@ final class WebDavSyncStorage {
   >
   listSyncManifests({CancellationToken? cancellation}) async {
     _listedVersions.clear();
+    _heads.clear();
     _imageListing = null;
     final files = await _source._list(
       _locator(_directory, SourceEntryKind.directory),
@@ -291,6 +310,59 @@ final class WebDavSyncStorage {
     required CancellationToken? cancellation,
   }) async {
     _checkSize(bytes, maximumManifestBytes);
+    var payload = bytes;
+    if (incremental) {
+      final digest = sha256.convert(bytes).toString();
+      final previous = _heads[manifest];
+      if (previous?.digest == digest) return;
+      final base = previous?.base;
+      Uint8List head(String base, List<Object?> operations) =>
+          Uint8List.fromList(
+            utf8.encode(
+              jsonEncode({
+                'version': 1,
+                'base': base,
+                'digest': digest,
+                'operations': operations,
+              }),
+            ),
+          );
+      Uint8List? patch;
+      if (base != null) {
+        final baseBytes = await _readBase(base, cancellation);
+        final operations = _makeSyncDelta(baseBytes, bytes);
+        if (operations != null &&
+            sha256.convert(_applySyncDelta(baseBytes, operations)).toString() ==
+                digest) {
+          patch = head(base, operations);
+        }
+      }
+      // Avoid downloading long patch histories or sending large cumulative
+      // deltas. Publish the new immutable base before switching its head.
+      if (patch == null ||
+          patch.length > 512 * 1024 ||
+          patch.length * 5 >= bytes.length * 3) {
+        await _writeBase(digest, bytes, cancellation);
+        payload = head(digest, const []);
+      } else {
+        payload = patch;
+      }
+    }
+    await _writeManifestPayload(
+      manifest,
+      payload,
+      replaceExisting: replaceExisting,
+      cancellation: cancellation,
+    );
+  }
+
+  Future<void> _writeManifestPayload(
+    String manifest,
+    Uint8List bytes, {
+    required bool replaceExisting,
+    required CancellationToken? cancellation,
+  }) async {
+    _checkSize(bytes, maximumManifestBytes);
     _forgetManifest(manifest);
     _listedVersions.remove(manifest);
     if (replaceExisting) {
@@ -321,6 +393,98 @@ final class WebDavSyncStorage {
   }
 
   Future<Uint8List?> _readManifest(
+    String name,
+    CancellationToken? cancellation,
+  ) async {
+    final payload = await _readManifestPayload(name, cancellation);
+    if (!incremental) return payload;
+    _heads.remove(name);
+    if (payload == null) return null;
+    final head = _decodeDeltaHead(payload);
+    final base = await _readBase(head.base, cancellation);
+    final bytes = head.operations.isEmpty
+        ? base
+        : _applySyncDelta(base, head.operations);
+    if (bytes.length > maximumManifestBytes ||
+        sha256.convert(bytes).toString() != head.digest) {
+      throw _invalidDelta;
+    }
+    _heads[name] = head;
+    return Uint8List.fromList(bytes);
+  }
+
+  Future<Uint8List> _readBase(
+    String digest,
+    CancellationToken? cancellation,
+  ) async {
+    _source.session.check();
+    cancellation?.throwIfCancelled();
+    final cached = _baseCache.remove(digest);
+    if (cached != null) {
+      _baseCache[digest] = cached;
+      return cached;
+    }
+    final bytes = await _read(
+      _bases,
+      '$digest.json',
+      maximumManifestBytes,
+      cancellation,
+    );
+    if (bytes == null ||
+        bytes.isEmpty ||
+        sha256.convert(bytes).toString() != digest) {
+      throw _invalidDelta;
+    }
+    _rememberBase(digest, bytes);
+    return bytes;
+  }
+
+  void _rememberBase(String digest, Uint8List bytes) {
+    _baseCacheBytes -= _baseCache.remove(digest)?.length ?? 0;
+    while (_baseCacheBytes + bytes.length > _manifestCacheBudget) {
+      _baseCacheBytes -= _baseCache.remove(_baseCache.keys.first)!.length;
+    }
+    _baseCache[digest] = Uint8List.fromList(bytes);
+    _baseCacheBytes += bytes.length;
+  }
+
+  Future<void> _writeBase(
+    String digest,
+    Uint8List bytes,
+    CancellationToken? cancellation,
+  ) async {
+    final name = '$digest.json';
+    try {
+      final metadata = await _source._stat(
+        _locator([..._bases, name], SourceEntryKind.file),
+        cancellation,
+        allowRedirects: false,
+      );
+      if (metadata.kind != SourceEntryKind.file ||
+          metadata.size != null && metadata.size != bytes.length) {
+        throw _invalidDelta;
+      }
+      await _readBase(digest, cancellation);
+      return;
+    } on SourceException catch (error) {
+      if (error.kind != SourceErrorKind.notFound) rethrow;
+    }
+    final published = await _publish(
+      _bases,
+      name,
+      bytes,
+      contentType: 'application/json; charset=utf-8',
+      overwrite: false,
+      cancellation: cancellation,
+    );
+    if (!published) {
+      await _readBase(digest, cancellation);
+    } else {
+      _rememberBase(digest, bytes);
+    }
+  }
+
+  Future<Uint8List?> _readManifestPayload(
     String name,
     CancellationToken? cancellation,
   ) async {
@@ -499,7 +663,7 @@ final class WebDavSyncStorage {
   }) async {
     // Nutstore can ignore .tmp files. Keep the target extension with a
     // distinct prefix that never matches a published sync filename.
-    final extension = overwrite ? '.json' : '.png';
+    final extension = name.endsWith('.json') ? '.json' : '.png';
     final staging = _locator([
       ...directory,
       'manjian-pending-${generateUuidV4()}$extension',

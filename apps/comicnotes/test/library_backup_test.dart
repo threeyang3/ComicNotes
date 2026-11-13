@@ -296,6 +296,7 @@ void main() {
         'device': '00000000-0000-4000-8000-000000000001',
         'enabled': false,
         'lastSuccessfulSyncAt': '2026-11-01T12:00:00.000Z',
+        'incremental': true,
       };
       final sync = File('${data.path}/nutstore-sync.json')
         ..writeAsStringSync(

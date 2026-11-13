@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/material.dart';
 
 import '../settings/remote_folder_picker.dart';
@@ -16,6 +17,7 @@ const _help = '选择坚果云中的专用文件夹。要在多台设备间同�
 
 enum _SyncAction {
   chooseDirectory,
+  chooseIncrementalDirectory,
   reviewNoteConflicts,
   reviewOrganizationConflicts,
 }
@@ -55,10 +57,16 @@ Future<void> showNutstoreSyncPanel(
       allowCreate: true,
     );
     if (destination == null || !context.mounted) continue;
+    final incremental = action == _SyncAction.chooseIncrementalDirectory;
+    final directoryName = incremental
+        ? WebDavSyncStorage.incrementalDirectoryName
+        : WebDavSyncStorage.compatibleDirectoryName;
     final confirmed = await cnConfirm(
       context,
-      title: '使用此目录同步？',
-      message: '同步数据将写入「${destination.displayPath}」下的 Manjian Sync 文件夹。',
+      title: incremental ? '启用增量同步？' : '使用此目录同步？',
+      message:
+          '同步数据将写入「${destination.displayPath}」下的 $directoryName 文件夹。'
+          '${incremental ? '\n\n请先在各设备用原模式完成一次同步，再把需要互通的设备切到此模式。旧版设备仍使用原同步目录，切换后不会收到这里的新改动。' : ''}',
       confirm: '启用同步',
     );
     if (!confirmed || !context.mounted) continue;
@@ -67,6 +75,7 @@ Future<void> showNutstoreSyncPanel(
       await model.chooseFolder(
         destination.binding.source.id,
         destination.folder.locator,
+        incremental: incremental,
       );
     } catch (_) {
       if (context.mounted) {
@@ -86,7 +95,10 @@ Future<_SyncAction?> _showOptions(
     List<Map<String, Object?>> content() => [
       {'label': _scope},
       if (model.target case final target?)
-        {'type': 'heading', 'label': '${target.displayPath} · Manjian Sync'}
+        {
+          'type': 'heading',
+          'label': '${target.displayPath} · ${target.syncDirectoryName}',
+        }
       else
         {'label': _help},
       {'label': _status(model)},
@@ -115,7 +127,13 @@ Future<_SyncAction?> _showOptions(
       {
         'type': 'button',
         'id': 'choose',
-        'label': model.target == null ? '选择同步目录…' : '更改同步目录…',
+        'label': '选择兼容同步目录…',
+        'enabled': !model.busy,
+      },
+      {
+        'type': 'button',
+        'id': 'chooseIncremental',
+        'label': '选择增量同步目录…',
         'enabled': !model.busy,
       },
       if (model.target != null)
@@ -136,6 +154,8 @@ Future<_SyncAction?> _showOptions(
             await model.syncNow();
           case 'choose':
             await panel.close(_SyncAction.chooseDirectory.name);
+          case 'chooseIncremental':
+            await panel.close(_SyncAction.chooseIncrementalDirectory.name);
           case 'reviewNoteConflicts':
             await panel.close(_SyncAction.reviewNoteConflicts.name);
           case 'reviewOrganizationConflicts':
@@ -172,9 +192,13 @@ Future<_SyncAction?> _showOptions(
               const Text(_scope),
               const SizedBox(height: 12),
               if (model.target case final target?)
-                SelectableText('${target.displayPath} · Manjian Sync')
+                SelectableText(
+                  '${target.displayPath} · ${target.syncDirectoryName}',
+                )
               else
                 const Text(_help),
+              if (model.target?.incremental == true)
+                const Text('增量同步 · 仅与使用同一目录和模式的新版设备互通'),
               const SizedBox(height: 8),
               Semantics(liveRegion: true, child: Text(_status(model))),
               if (model.message case final message?) Text(message),
@@ -224,7 +248,16 @@ Future<_SyncAction?> _showOptions(
             onPressed: model.busy
                 ? null
                 : () => Navigator.pop(context, _SyncAction.chooseDirectory),
-            child: Text(model.target == null ? '选择同步目录…' : '更改同步目录…'),
+            child: const Text('兼容同步…'),
+          ),
+          TextButton(
+            onPressed: model.busy
+                ? null
+                : () => Navigator.pop(
+                    context,
+                    _SyncAction.chooseIncrementalDirectory,
+                  ),
+            child: const Text('增量同步…'),
           ),
         ],
       ),

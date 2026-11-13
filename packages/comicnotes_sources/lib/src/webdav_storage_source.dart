@@ -15,6 +15,7 @@ import 'source_exception.dart';
 import 'storage_source.dart';
 
 part 'webdav_sync_storage.dart';
+part 'webdav_sync_delta.dart';
 
 /// WebDAV over HTTPS. General manga access is read-only. Locators are relative
 /// to this account's root.
@@ -108,10 +109,17 @@ final class WebDavStorageSource
   void dispose() => session.revoke();
 
   /// Restrict synchronization writes to a dedicated child of [parent].
-  WebDavSyncStorage syncStorage(SourceLocator parent) {
+  WebDavSyncStorage syncStorage(
+    SourceLocator parent, {
+    bool incremental = false,
+  }) {
     session.check();
     if (!parent.value.endsWith('/')) throw _notDirectory;
-    return WebDavSyncStorage._(this, _relativeLocator(parent));
+    return WebDavSyncStorage._(
+      this,
+      _relativeLocator(parent),
+      incremental: incremental,
+    );
   }
 
   /// Creates one child collection for the sync directory picker.
