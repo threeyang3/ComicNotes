@@ -93,6 +93,8 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import '../reader/reader_launcher.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart'
+    show ReaderOpeningIndicator;
 import '../reading_stats/reading_statistics_store.dart';
 import '../reading_stats/reading_statistics_page.dart';
 import '../reviews/personal_review.dart';
@@ -345,7 +347,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   LibraryPublicationFilter _publicationFilter = LibraryPublicationFilter.all;
   LibraryAuthorFilter _authorFilter = const LibraryAuthorFilter.all();
   final _notesKey = GlobalKey<NotesGalleryState>();
-  bool _opening = false;
+  String? _openingTitle;
+  bool get _opening => _openingTitle != null;
   bool _listView = false;
   bool _singleBooks = false;
   Set<Object>? _batchSelection;
@@ -529,7 +532,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (_startupRestoreNavigation == _navigation) {
       _startupRestoreNavigation = null;
       ++_navigation;
-      if (_opening) setState(() => _opening = false);
+      if (_opening) setState(() => _openingTitle = null);
     }
   }
 
@@ -802,7 +805,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
       if (value == '欲读清单') _singleBooks = false;
       if (value == '已下载' || value == '本地导入') _singleBooks = true;
-      _opening = false;
+      _openingTitle = null;
     });
     if (value == '搜索') {
       await WidgetsBinding.instance.endOfFrame;
@@ -1015,7 +1018,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   )
                 : null,
           ),
-          body: Row(
+          body: _LibraryOpeningRow(
+            openingTitle: _openingTitle,
             children: [
               ResizableSidebar(
                 collapsed: _appPreferences.value.sidebarCollapsed,
@@ -1271,17 +1275,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   ? null
                                   : () => _openShelfAdd(selectedShelf!),
                             ),
-                            if (_opening)
-                              const Padding(
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: 24,
-                                  vertical: 6,
-                                ),
-                                child: Text(
-                                  '正在准备漫画，请稍候…',
-                                  style: TextStyle(fontSize: 13),
-                                ),
-                              ),
                             Expanded(
                               child: entries.isEmpty
                                   ? _EmptyLibrary(
@@ -2041,7 +2034,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _cancelStartupRestore();
     final navigation = ++_navigation;
     final storageScope = !fullSeries && _storageShelf ? _filter : null;
-    if (_opening) setState(() => _opening = false);
+    if (_opening) setState(() => _openingTitle = null);
     final route = PageRouteBuilder<({LibraryEntry entry, int? pageIndex})>(
       transitionDuration: Duration.zero,
       reverseTransitionDuration: Duration.zero,
@@ -3162,7 +3155,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ModalRoute.of(context)?.isCurrent == true),
       onLoading: (loading) {
         if (mounted && navigation == _navigation) {
-          setState(() => _opening = loading);
+          setState(() => _openingTitle = loading ? entry.series.title : null);
         }
       },
     );
@@ -6248,4 +6241,23 @@ class _AddPublicationDialogState extends State<_AddPublicationDialog> {
       ),
     );
   }
+}
+
+class _LibraryOpeningRow extends StatelessWidget {
+  const _LibraryOpeningRow({
+    required this.openingTitle,
+    required this.children,
+  });
+
+  final String? openingTitle;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      Row(children: children),
+      if (openingTitle case final title?) ReaderOpeningIndicator(title: title),
+    ],
+  );
 }

@@ -12,6 +12,8 @@ import 'dart:io';
 
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart'
+    show ReaderOpeningIndicator;
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
@@ -91,7 +93,8 @@ class _IPadLibraryState extends State<_IPadLibrary>
   bool _importing = false;
   Future<bool> Function()? _closeReader;
   int _tab = 0;
-  bool _opening = false;
+  String? _openingTitle;
+  bool get _opening => _openingTitle != null;
   LibraryAuthorFilter _authorFilter = const LibraryAuthorFilter.all();
   LibraryReadingFilter _readingFilter = LibraryReadingFilter.all;
   LibraryPublicationFilter _publicationFilter = LibraryPublicationFilter.all;
@@ -147,7 +150,9 @@ class _IPadLibraryState extends State<_IPadLibrary>
         if (mounted) setState(() => _tab = 0);
       },
       onLoading: (loading) {
-        if (mounted) setState(() => _opening = loading);
+        if (mounted) {
+          setState(() => _openingTitle = loading ? entry.series.title : null);
+        }
       },
     );
     if (identical(_closeReader, closeThisReader)) _closeReader = null;
@@ -435,41 +440,41 @@ class _IPadLibraryState extends State<_IPadLibrary>
     ),
     body: SafeArea(
       top: false,
-      child: Column(
+      child: Stack(
+        fit: StackFit.expand,
         children: [
-          if (_opening) const LinearProgressIndicator(),
-          Expanded(
-            child: IndexedStack(
-              index: _tab,
-              children: [
-                ListenableBuilder(
-                  listenable: deps.nutstoreSync,
-                  builder: (context, _) => _library(),
-                ),
-                SourcesScreen(
-                  controller: deps.sources,
-                  capabilities: _capabilities,
-                  onSettings: _accounts,
-                  onShow: _read,
-                ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Padding(
-                      padding: EdgeInsets.fromLTRB(24, 12, 24, 4),
-                      child: Text('下载时请保持漫笺在前台。若下载中断，可以在这里重试。'),
+          IndexedStack(
+            index: _tab,
+            children: [
+              ListenableBuilder(
+                listenable: deps.nutstoreSync,
+                builder: (context, _) => _library(),
+              ),
+              SourcesScreen(
+                controller: deps.sources,
+                capabilities: _capabilities,
+                onSettings: _accounts,
+                onShow: _read,
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(24, 12, 24, 4),
+                    child: Text('下载时请保持漫笺在前台。若下载中断，可以在这里重试。'),
+                  ),
+                  Expanded(
+                    child: DownloadQueuePanel(
+                      queue: deps.downloadQueue,
+                      catalog: deps.catalog,
                     ),
-                    Expanded(
-                      child: DownloadQueuePanel(
-                        queue: deps.downloadQueue,
-                        catalog: deps.catalog,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+                  ),
+                ],
+              ),
+            ],
           ),
+          if (_openingTitle case final title?)
+            ReaderOpeningIndicator(title: title),
         ],
       ),
     ),

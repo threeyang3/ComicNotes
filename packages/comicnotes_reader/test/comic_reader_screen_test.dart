@@ -1930,6 +1930,50 @@ void main() {
     expect(find.text('1 / 5'), findsOneWidget);
   });
 
+  testWidgets('toolbar brightness dims only the page and can be reset', (
+    tester,
+  ) async {
+    await _setViewport(tester);
+    final document = _TestDocument(2);
+    ReaderPreferences? saved;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: document,
+          onPreferencesChanged: (value) => saved = value,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final dimmer = find.byKey(const ValueKey('reader-dimming'));
+    final foreground = tester
+        .widget<AppBar>(find.byType(AppBar))
+        .foregroundColor;
+    expect(dimmer, findsNothing);
+
+    await tester.tap(find.byTooltip('阅读亮度'));
+    await tester.pumpAndSettle();
+    expect(find.text('100%'), findsOneWidget);
+    tester.widget<Slider>(find.byType(Slider)).onChanged!(.55);
+    await tester.pumpAndSettle();
+    expect(find.text('55%'), findsOneWidget);
+    expect(saved!.brightness, .55);
+    expect(tester.widget<ColoredBox>(dimmer).color.a, closeTo(.45, .001));
+    expect(
+      tester.widget<AppBar>(find.byType(AppBar)).foregroundColor,
+      foreground,
+    );
+
+    await tester.tap(find.text('恢复 100%'));
+    await tester.pumpAndSettle();
+    expect(dimmer, findsNothing);
+    expect(saved!.brightness, 1);
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Slider), findsNothing);
+    expect(document.readPages.where((page) => page == 0), hasLength(1));
+  });
+
   testWidgets('reader controls follow brightness without changing artwork', (
     tester,
   ) async {
