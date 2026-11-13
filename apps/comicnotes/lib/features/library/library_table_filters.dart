@@ -138,9 +138,9 @@ Future<LibraryFilterSelection?> showLibraryFilters(
                 ),
               for (final (index, filter) in conditions.indexed)
                 Padding(
+                  key: ValueKey(ids[index]),
                   padding: const EdgeInsets.only(bottom: 8),
                   child: _FilterRow(
-                    key: ValueKey(ids[index]),
                     filter: filter,
                     columns: columns,
                     onField: (column) =>
@@ -376,7 +376,6 @@ bool _hasNumber(LibraryListColumn column) => switch (column) {
 
 class _FilterRow extends StatelessWidget {
   const _FilterRow({
-    super.key,
     required this.filter,
     required this.columns,
     required this.onField,

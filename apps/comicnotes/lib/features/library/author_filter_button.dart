@@ -136,6 +136,10 @@ class _AuthorFilterDialogState extends State<_AuthorFilterDialog> {
     final options = _options
         .where((item) => libraryAuthorKey(item.label).contains(_query))
         .toList();
+    final indices = {
+      for (final (index, option) in options.indexed)
+        'author-option:${option.key}': index,
+    };
     return CNDialog(
       title: const Text('筛选作者'),
       maxWidth: 460,
@@ -183,6 +187,8 @@ class _AuthorFilterDialogState extends State<_AuthorFilterDialog> {
             else
               SliverList.builder(
                 itemCount: options.length,
+                findChildIndexCallback: (key) =>
+                    key is ValueKey<String> ? indices[key.value] : null,
                 itemBuilder: (context, index) {
                   final option = options[index];
                   return CNCheckboxListTile(

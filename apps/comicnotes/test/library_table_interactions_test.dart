@@ -159,6 +159,19 @@ void main() {
     expect(find.text('卷 2'), findsNothing);
     unawaited(open());
     await tester.pumpAndSettle();
+    final remainingField = find.byType(EditableText).last;
+    final remainingState = tester.state<EditableTextState>(remainingField);
+    await tester.tap(find.byTooltip('移除此条件').first);
+    await tester.pumpAndSettle();
+    expect(
+      tester.state<EditableTextState>(remainingField),
+      same(remainingState),
+    );
+    expect(tester.widget<EditableText>(remainingField).controller.text, '9');
+    await tester.tap(find.text('应用筛选'));
+    await tester.pumpAndSettle();
+    unawaited(open());
+    await tester.pumpAndSettle();
     await tester.tap(find.text('清除筛选'));
     await tester.pumpAndSettle();
     await rebuild();
