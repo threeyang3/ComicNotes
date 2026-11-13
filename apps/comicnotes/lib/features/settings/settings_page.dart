@@ -604,111 +604,197 @@ class _LibrarySettingPreview extends StatelessWidget {
         ? SeriesVolumeLayout.values.byName(value as String)
         : null;
     final gallery = volumeLayout?.galleryCoverWidth;
-    Widget block(double width, double height, Color color) => Container(
+    Widget book(int index, double width, {bool badge = false}) => SizedBox(
       width: width,
-      height: height,
-      decoration: BoxDecoration(
-        color: color,
+      height: width * 1.43,
+      child: ClipRRect(
         borderRadius: BorderRadius.circular(2),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            CNPosterPlaceholder(
+              title: const ['月与海', '纸飞机', '星际旅人'][index % 3],
+              seed: 'settings-book-$index',
+              showTitle: false,
+            ),
+            if (badge)
+              Positioned(
+                top: 2,
+                left: 2,
+                child: ColoredBox(
+                  color: palette.canvas,
+                  child: Text(
+                    '连载中',
+                    style: TextStyle(fontSize: 5, color: palette.accent),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
 
-    final content = switch (id) {
-      'volumeReadingStyle' => Row(
-        spacing: 5,
-        children: [
-          for (final read in [false, true])
-            if (value == 'buttons')
-              Icon(
-                read ? CupertinoIcons.circle_filled : CupertinoIcons.circle,
-                size: 13,
-                color: read ? CNColors.success : palette.textTertiary,
-              )
-            else
-              block(
-                24,
-                16,
-                read ? CNColors.success.withValues(alpha: .4) : palette.sidebar,
-              ),
-        ],
-      ),
-      'seriesVolumeLayout' when gallery == null => Column(
-        mainAxisSize: MainAxisSize.min,
-        spacing: 3,
-        children: [
-          for (var i = 0; i < 2; i++)
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 3,
-              children: [
-                for (
-                  var j = 0;
-                  j < (volumeLayout == SeriesVolumeLayout.adaptive ? 2 : 1);
-                  j++
-                )
-                  block(
-                    volumeLayout == SeriesVolumeLayout.adaptive ? 24 : 51,
-                    volumeLayout == SeriesVolumeLayout.compact ? 6 : 9,
-                    palette.sidebar,
-                  ),
-              ],
-            ),
-        ],
-      ),
-      'homeProgressStyle' =>
-        value == 'percentage'
-            ? Text(
-                '64%',
-                style: TextStyle(
-                  color: palette.accent,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
-              )
-            : block(39, 3, palette.accent),
-      _ => Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
+    Widget caption(String value, {Color? color}) => Text(
+      value,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(fontSize: 8, height: 1.1, color: color),
+    );
+
+    Widget volume(int index, double width) {
+      final reading = id == 'volumeReadingStyle';
+      final card = Row(
         spacing: 4,
         children: [
-          for (var i = 0; i < 3; i++)
+          book(index, width),
+          Expanded(child: caption('第 ${index + 1} 卷')),
+          if (reading)
+            value == 'buttons'
+                ? Icon(
+                    index == 0
+                        ? CupertinoIcons.circle
+                        : CupertinoIcons.circle_filled,
+                    size: 9,
+                    color: index == 0 ? palette.textTertiary : CNColors.success,
+                  )
+                : caption(
+                    index == 0 ? '未读' : '已读',
+                    color: palette.textSecondary,
+                  ),
+        ],
+      );
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(3),
+          color: reading && value == 'tinted' && index == 1
+              ? CNColors.success.withValues(alpha: .18)
+              : palette.sidebar.withValues(alpha: .65),
+        ),
+        child: Padding(padding: const EdgeInsets.all(2), child: card),
+      );
+    }
+
+    final width = gallery != null
+        ? (gallery / 6.5).clamp(15.0, 29.0)
+        : id.endsWith('CoverWidth')
+        ? (size / 8.4).clamp(15.0, 29.0)
+        : 24.0;
+    final content = switch (id) {
+      'volumeReadingStyle' => Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        spacing: 3,
+        children: [volume(0, 9), volume(1, 9)],
+      ),
+      'seriesVolumeLayout' when gallery == null => Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        spacing: 3,
+        children: [
+          for (
+            var i = 0;
+            i < (volumeLayout == SeriesVolumeLayout.compact ? 3 : 2);
+            i++
+          )
+            if (volumeLayout == SeriesVolumeLayout.adaptive)
+              Row(
+                spacing: 3,
+                children: [
+                  Expanded(child: volume(i * 2, 8)),
+                  Expanded(child: volume(i * 2 + 1, 8)),
+                ],
+              )
+            else
+              volume(i, volumeLayout == SeriesVolumeLayout.compact ? 6.5 : 11),
+        ],
+      ),
+      'homeProgressStyle' => Row(
+        spacing: 6,
+        children: [
+          book(0, 24),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 3,
+              children: [
+                if (value == 'percentage')
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      caption('第 1 卷'),
+                      caption('64%', color: palette.accent),
+                    ],
+                  )
+                else ...[
+                  caption('第 1 卷'),
+                  LinearProgressIndicator(
+                    value: .64,
+                    minHeight: 2,
+                    color: palette.accent,
+                  ),
+                  caption('第 64 / 100 页'),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+      _ => Row(
+        spacing: 4,
+        children: [
+          for (var i = 0; i < (100 / (width + 4)).floor(); i++)
             Column(
-              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
               spacing: 2,
               children: [
-                Stack(
-                  children: [
-                    block(
-                      gallery == null ? 10 + (size - 128) / 14 : gallery / 12,
-                      gallery == null ? 16 + (size - 128) / 11 : gallery / 8,
-                      palette.sidebar,
-                    ),
-                    if (id == 'showPublicationStatusOnCovers' && value == true)
-                      Positioned(
-                        top: 2,
-                        left: 2,
-                        child: block(6, 3, palette.accent),
-                      ),
-                  ],
+                book(
+                  i,
+                  width,
+                  badge: id == 'showPublicationStatusOnCovers' && value == true,
                 ),
                 if (id == 'showHomeComicTitles' && value == true)
-                  block(8, 2, palette.accent),
+                  Text(
+                    const ['月与海', '纸飞机', '星际旅人'][i % 3],
+                    style: const TextStyle(fontSize: 5.5),
+                  ),
               ],
             ),
         ],
       ),
     };
     return ExcludeSemantics(
-      child: Container(
-        width: 76,
-        height: 40,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: palette.canvas,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: palette.separator),
+      child: MediaQuery.withNoTextScaling(
+        child: Container(
+          width: 130,
+          height: 58,
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            color: palette.canvas,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: palette.separator),
+          ),
+          child: Row(
+            children: [
+              ColoredBox(
+                color: palette.sidebar,
+                child: SizedBox(
+                  width: 18,
+                  height: double.infinity,
+                  child: Icon(
+                    CupertinoIcons.book,
+                    size: 9,
+                    color: palette.accent,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: content,
+                ),
+              ),
+            ],
+          ),
         ),
-        child: content,
       ),
     );
   }

@@ -26,7 +26,6 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
   }
 
   private let channel: FlutterMethodChannel
-  private let showLibrary: () -> Void
   private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 620),
     styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
   private let search = NSSearchField()
@@ -46,9 +45,10 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
   private var hasShown = false
   private var observer: NSObjectProtocol?
 
-  init(channel: FlutterMethodChannel, showLibrary: @escaping () -> Void) {
+  var visibleWindow: NSWindow? { window.isVisible ? window : nil }
+
+  init(channel: FlutterMethodChannel) {
     self.channel = channel
-    self.showLibrary = showLibrary
     super.init()
     window.title = "漫笺设置"
     window.identifier = .init("manjian-settings-window")
@@ -339,8 +339,8 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       rowViews.append(preview)
     } else if item["preview"] as? Bool == true {
       let preview = NSImageView()
-      preview.widthAnchor.constraint(equalToConstant: 76).isActive = true
-      preview.heightAnchor.constraint(equalToConstant: 40).isActive = true
+      preview.widthAnchor.constraint(equalToConstant: 130).isActive = true
+      preview.heightAnchor.constraint(equalToConstant: 58).isActive = true
       preview.imageScaling = .scaleNone
       libraryPreviews[id] = preview
       rowViews.append(preview)
@@ -428,62 +428,116 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
   }
   private func libraryPreview(_ id: String, value: Any?) -> NSImage {
     let selection = valueText(value)
-    return NSImage(size: NSSize(width: 76, height: 40), flipped: false) { rect in
+    let skin = (snapshot["sections"] as? [[String: Any]])?
+      .compactMap { $0["items"] as? [[String: Any]] }.flatMap { $0 }
+      .first { $0["id"] as? String == "skin" }?["options"] as? [[String: String]]
+    let option = skin?.first { $0["value"] == valueText(self.value("skin")) }
+    let mode = window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? "dark" : "light"
+    let canvas = ManjianSkinPreview.color(option?[mode + "Canvas"]) ?? .controlBackgroundColor
+    let sidebar = ManjianSkinPreview.color(option?[mode + "Sidebar"]) ?? .windowBackgroundColor
+    let accent = ManjianSkinPreview.color(option?[mode + "Accent"]) ?? .controlAccentColor
+    return NSImage(size: NSSize(width: 130, height: 58), flipped: false) { rect in
       let frame = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
-      NSColor.quaternaryLabelColor.withAlphaComponent(0.09).setFill()
-      frame.fill()
-      NSColor.separatorColor.setStroke()
-      frame.stroke()
-      func block(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat,
-                 color: NSColor = .tertiaryLabelColor) {
+      func block(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ color: NSColor) {
         color.setFill()
         NSBezierPath(roundedRect: NSRect(x: x, y: y, width: w, height: h), xRadius: 2, yRadius: 2).fill()
       }
-      switch id {
-      case "homeProgressStyle" where selection == "percentage":
-        ("64%" as NSString).draw(at: NSPoint(x: 25, y: 13), withAttributes: [
-          .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
-          .foregroundColor: NSColor.controlAccentColor,
+      func text(_ value: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat, color: NSColor = .labelColor) {
+        (value as NSString).draw(at: NSPoint(x: x, y: y), withAttributes: [
+          .font: NSFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: color,
         ])
+      }
+      let inks = [
+        NSColor(srgbRed: 0.24, green: 0.37, blue: 0.50, alpha: 1),
+        NSColor(srgbRed: 0.48, green: 0.26, blue: 0.39, alpha: 1),
+        NSColor(srgbRed: 0.28, green: 0.43, blue: 0.34, alpha: 1),
+      ]
+      func cover(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ index: Int) {
+        let path = NSBezierPath(roundedRect: NSRect(x: x, y: y, width: w, height: h), xRadius: 2, yRadius: 2)
+        inks[index % inks.count].setFill()
+        path.fill()
+        NSGraphicsContext.saveGraphicsState()
+        path.addClip()
+        NSColor.white.withAlphaComponent(0.22).setFill()
+        let sweep = NSBezierPath()
+        sweep.move(to: NSPoint(x: x, y: y))
+        sweep.line(to: NSPoint(x: x + w, y: y + h * 0.65))
+        sweep.line(to: NSPoint(x: x + w, y: y + h * 0.31))
+        sweep.line(to: NSPoint(x: x + w * 0.35, y: y))
+        sweep.close()
+        sweep.fill()
+        block(x + w * 0.18, y + h * 0.78, w * 0.58, max(1, h * 0.08), .white.withAlphaComponent(0.85))
+        NSGraphicsContext.restoreGraphicsState()
+      }
+      NSGraphicsContext.saveGraphicsState()
+      frame.addClip()
+      canvas.setFill()
+      rect.fill()
+      block(0, 0, 19, 58, sidebar)
+      for y in [CGFloat(42), 34, 26] { block(5, y, 9, 2, accent.withAlphaComponent(y == 42 ? 0.65 : 0.22)) }
+      switch id {
       case "homeProgressStyle":
-        block(17, 18, 42, 3)
-        block(17, 18, 27, 3, color: .controlAccentColor)
-      case "volumeReadingStyle" where selection == "buttons":
-        NSColor.tertiaryLabelColor.setStroke()
-        NSBezierPath(ovalIn: NSRect(x: 23, y: 15, width: 10, height: 10)).stroke()
-        NSColor.systemGreen.withAlphaComponent(0.48).setFill()
-        NSBezierPath(ovalIn: NSRect(x: 43, y: 15, width: 10, height: 10)).fill()
+        cover(26, 8, 25, 41, 0)
+        text("第 1 卷", 58, 33, 8)
+        if selection == "percentage" {
+          text("64%", 98, 33, 9, color: accent)
+        } else {
+          block(58, 24, 59, 3, accent.withAlphaComponent(0.17))
+          block(58, 24, 38, 3, accent)
+          text("第 64 / 100 页", 58, 12, 7, color: .secondaryLabelColor)
+        }
       case "volumeReadingStyle":
-        block(13, 13, 22, 14)
-        block(41, 13, 22, 14, color: NSColor.systemGreen.withAlphaComponent(0.32))
+        for index in 0..<2 {
+          let y = CGFloat(32 - index * 23)
+          if selection != "buttons" {
+            block(24, y - 3, 100, 22, index == 0 ? sidebar : NSColor.systemGreen.withAlphaComponent(0.16))
+          }
+          cover(28, y, 11, 16, index)
+          text("第 \(index + 1) 卷", 45, y + 3, 8)
+          if selection == "buttons" {
+            let dot = NSBezierPath(ovalIn: NSRect(x: 109, y: y + 4, width: 8, height: 8))
+            if index == 0 { NSColor.tertiaryLabelColor.setStroke(); dot.stroke() }
+            else { NSColor.systemGreen.withAlphaComponent(0.55).setFill(); dot.fill() }
+          } else {
+            text(index == 0 ? "未读" : "已读", 102, y + 3, 7, color: .secondaryLabelColor)
+          }
+        }
       case "seriesVolumeLayout" where !selection.hasPrefix("gallery"):
-        let double = selection == "adaptive"
-        let height: CGFloat = selection == "compact" ? 6 : 10
-        for y in [CGFloat(10), 24] {
-          block(13, y, double ? 23 : 50, height)
-          if double { block(40, y, 23, height) }
+        let columns = selection == "adaptive" ? 2 : 1
+        let compact = selection == "compact"
+        for index in 0..<(columns * (compact ? 3 : 2)) {
+          let x = CGFloat(26 + (index % columns) * 49)
+          let y = CGFloat(42 - (index / columns) * (compact ? 15 : 22))
+          cover(x, y - 5, compact ? 8 : 11, compact ? 11 : 16, index)
+          text("第 \(index + 1) 卷", x + 15, y, 7)
+          block(x + 15, y - 3, columns == 2 ? 24 : 51, 2, sidebar)
         }
       default:
-        let size = ["gallerySmall": 12.0, "galleryMedium": 16.0, "galleryLarge": 20.0][selection]
-          ?? 12 + ((Double(selection) ?? 160) - 128) / 14
-        let width = CGFloat(size)
-        let height = width * 1.38
-        let start = (76 - width * 3 - 8) / 2
-        for i in 0..<3 {
-          let x = start + CGFloat(i) * (width + 4)
-          let y = (40 - height) / 2
-          block(x, y, width, height)
+        let sizes = ["128": 15.0, "160": 19.0, "200": 24.0, "240": 29.0,
+                     "gallerySmall": 16.0, "galleryMedium": 22.0, "galleryLarge": 29.0]
+        let width = CGFloat(sizes[selection] ?? 23)
+        let height = width * 1.43
+        let count = min(5, Int(100 / (width + 4)))
+        for index in 0..<count {
+          let x = 24 + CGFloat(index) * (width + 4)
+          let y = 47 - height
+          cover(x, y, width, height, index)
           if id == "showHomeComicTitles" && value as? Bool == true {
-            block(x, y - 4, width * 0.72, 2, color: .controlAccentColor)
+            text(["月与海", "纸飞机", "星际旅人"][index % 3], x, y - 9, 5.5)
           }
           if id == "showPublicationStatusOnCovers" && value as? Bool == true {
-            block(x + 2, y + height - 5, 6, 3, color: .controlAccentColor)
+            block(x + 2, y + height - 10, 17, 8, canvas)
+            text("连载中", x + 3, y + height - 9.5, 4.5, color: accent)
           }
         }
       }
+      NSGraphicsContext.restoreGraphicsState()
+      accent.withAlphaComponent(0.25).setStroke()
+      frame.stroke()
       return true
     }
   }
+
   private func settingIsAction(_ id: String) -> Bool {
     (snapshot["actions"] as? [String: Bool])?.keys.contains(id) == true
   }
@@ -512,12 +566,9 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
 
   @objc private func action(_ sender: NSControl) {
     guard !saving, let id = sender.identifier?.rawValue else { return }
-    let opensAccount = id == "accounts" || id == "bangumi"
-    if opensAccount { showLibrary() }
     channel.invokeMethod("action", arguments: ["id": id]) { [weak self] response in
       if let error = response as? FlutterError {
         self?.errorLabel.stringValue = error.message ?? "操作暂不可用。"
-        if opensAccount { self?.window.makeKeyAndOrderFront(nil) }
       }
     }
   }
@@ -601,15 +652,16 @@ private final class ManjianSkinPreview: NSView {
     }
   }
 
+  static func color(_ hex: String?) -> NSColor? {
+    guard let hex, let rgb = UInt32(hex, radix: 16) else { return nil }
+    return NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255,
+                   green: CGFloat((rgb >> 8) & 255) / 255,
+                   blue: CGFloat(rgb & 255) / 255, alpha: 1)
+  }
+
   private static func draw(_ option: [String: String], mode: String, in rect: NSRect) -> Bool {
-    func color(_ field: String) -> NSColor? {
-      guard let value = option[mode + field], let rgb = UInt32(value, radix: 16) else { return nil }
-      return NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255,
-                     green: CGFloat((rgb >> 8) & 255) / 255,
-                     blue: CGFloat(rgb & 255) / 255, alpha: 1)
-    }
-    guard let canvas = color("Canvas"), let sidebar = color("Sidebar"),
-          let panel = color("Panel"), let accent = color("Accent") else { return false }
+    guard let canvas = color(option[mode + "Canvas"]), let sidebar = color(option[mode + "Sidebar"]),
+          let panel = color(option[mode + "Panel"]), let accent = color(option[mode + "Accent"]) else { return false }
     let outline = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5),
                               xRadius: rect.height * 0.12, yRadius: rect.height * 0.12)
     NSGraphicsContext.saveGraphicsState()

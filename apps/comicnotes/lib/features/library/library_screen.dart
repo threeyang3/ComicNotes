@@ -135,6 +135,7 @@ class LibraryScreen extends StatefulWidget {
     this.downloadQueue,
     this.preparations,
     this.onAccounts,
+    this.onSettingsAccounts,
     this.onReconnectSource,
     this.appPreferences,
     this.readerPreferences,
@@ -149,6 +150,7 @@ class LibraryScreen extends StatefulWidget {
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
   final VoidCallback? onAccounts;
+  final Future<void> Function()? onSettingsAccounts;
   final Future<void> Function(SourceId)? onReconnectSource;
   final AppPreferencesStore? appPreferences;
   final ReaderPreferencesStore? readerPreferences;
@@ -316,8 +318,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
         readerPreferences: _readerPreferences,
         readStatuses: _readSettingsStatuses,
         statusChanges: _settingsStatusChanges,
-        onAccounts: widget.onAccounts,
-        onBangumi: _bangumi == null ? null : _openBangumi,
+        onAccounts:
+            widget.onSettingsAccounts ??
+            (widget.onAccounts == null
+                ? null
+                : () async => widget.onAccounts!()),
+        onBangumi: _bangumi == null
+            ? null
+            : () => showBangumiAccountDialog(
+                context,
+                _bangumi!,
+                parentSettings: true,
+              ),
         onReadingSync: _openReadingSync,
         onBaiduUpload: _openBaiduUpload,
         onNutstoreSync: _openNutstoreSync,
@@ -353,7 +365,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _listView = false;
   bool _singleBooks = false;
   Set<Object>? _batchSelection;
-  bool _showDownloadQueue = false;
+  String _beforeSearch = '主页';
   _LibrarySort _sort = _LibrarySort.recentRead;
   int _listSortRevision = 0;
   _VolumeSort _volumeSort = _VolumeSort.numberAscending;
@@ -790,10 +802,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     // Navigation intent is synchronous; disposal happens in a later frame.
     ++_navigation;
     if (_filter == '网盘来源') widget.sources?.leave();
-    if (_filter == '搜索' && value == '主页') {
-      _globalSearch.clear();
+    if (_filter == '搜索' && value != '搜索') {
+      if (value == '主页') _globalSearch.clear();
       _globalSearch.focusNode.unfocus();
     }
+    if (_filter != '搜索' && value == '搜索') _beforeSearch = _filter;
     setState(() {
       _filter = value;
       _readingFilter = reading;
@@ -812,6 +825,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
       await WidgetsBinding.instance.endOfFrame;
       if (mounted && _filter == '搜索') _globalSearch.focusNode.requestFocus();
     }
+  }
+
+  void _closeSearch() {
+    _globalSearch.clear();
+    unawaited(_selectSection(_beforeSearch));
   }
 
   Future<void> _openSettings({SettingsCategory? category}) async {
@@ -833,6 +851,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _openAuthor(String author) async {
     if (!await _returnToLibrary('作者作品')) return;
     await _selectSection('全部', author: LibraryAuthorFilter([author]));
+  }
+
+  Future<void> _openDownloadQueue() async {
+    final queue = widget.downloadQueue;
+    if (queue == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => Scaffold(
+          appBar: CNCompactWindowToolbar(
+            onBack: () => Navigator.pop(context),
+            title: const Text('下载队列'),
+            actions: const [],
+          ),
+          body: DownloadQueuePanel(
+            queue: queue,
+            catalog: _catalog,
+            showTitle: false,
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _openSearch() async {
@@ -982,8 +1021,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         if (batchSelection != null)
           const SingleActivator(LogicalKeyboardKey.escape): _finishSelection,
         if (_filter == '搜索')
-          const SingleActivator(LogicalKeyboardKey.escape): () =>
-              unawaited(_selectSection('主页')),
+          const SingleActivator(LogicalKeyboardKey.escape): _closeSearch,
       },
       child: Focus(
         autofocus: true,
@@ -998,24 +1036,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
             onSources: widget.sources == null
                 ? null
                 : () => _selectSection('网盘来源'),
-            search: _filter == '主页' || _filter == '搜索'
+            onSearch: _openSearch,
+            search: _filter == '搜索'
                 ? GlobalSearchField(
                     controller: _globalSearch,
                     compact: true,
-                    onTap: _filter == '主页'
-                        ? () => unawaited(_selectSection('搜索'))
-                        : null,
-                    onChanged: (text) {
-                      if (_filter == '主页' && text.trim().isNotEmpty) {
-                        unawaited(_selectSection('搜索'));
-                      }
-                    },
-                    onSubmitted: (_) {
-                      if (_filter == '主页') unawaited(_selectSection('搜索'));
-                    },
-                    onClear: _filter == '搜索'
-                        ? () => unawaited(_selectSection('主页'))
-                        : null,
+                    onClear: _closeSearch,
                   )
                 : null,
           ),
@@ -1188,231 +1214,202 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     : Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          if (_filter == '已下载' && widget.downloadQueue != null)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(24, 16, 24, 4),
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: CupertinoSlidingSegmentedControl<bool>(
-                                  groupValue: _showDownloadQueue,
-                                  children: const {
-                                    false: Text('已在本机'),
-                                    true: Text('队列'),
-                                  },
-                                  onValueChanged: (value) {
-                                    if (value != null) {
-                                      setState(() {
-                                        _showDownloadQueue = value;
-                                        _batchSelection = null;
-                                      });
-                                    }
-                                  },
-                                ),
-                              ),
-                            ),
-                          if (_filter == '已下载' &&
-                              _showDownloadQueue &&
-                              widget.downloadQueue != null)
-                            Expanded(
-                              child: DownloadQueuePanel(
-                                queue: widget.downloadQueue!,
-                                catalog: _catalog,
-                              ),
-                            )
-                          else ...[
-                            _LibraryHeader(
-                              authorFilter: _authorFilter,
-                              authors: allSeries.map((item) => item.series),
-                              onAuthorFilter: (value) =>
-                                  setState(() => _authorFilter = value),
-                              readingFilter: _readingFilter,
-                              publicationFilter: _publicationFilter,
-                              onPublicationFilter: (value) =>
-                                  setState(() => _publicationFilter = value),
-                              onReadingFilter: (value) =>
-                                  setState(() => _readingFilter = value),
-                              onAllTags: _filter.startsWith('tag:')
-                                  ? () => _selectSection('题材标签')
-                                  : null,
-                              title:
-                                  selectedShelf?.title ??
-                                  (_filter.startsWith('tag:')
-                                      ? _filter.substring(4)
-                                      : _filter),
-                              onBatch: batchSelection != null
-                                  ? _finishSelection
-                                  : entries.isEmpty || _opening
-                                  ? null
-                                  : () => setState(() => _batchSelection = {}),
-                              batchActions: batchSelection == null
-                                  ? null
-                                  : _batchActionBar(
-                                      batchSelection,
-                                      batchCandidates,
-                                      entries: selectedEntries,
-                                      onManage: () => _openBatchActions(
-                                        selectedEntries,
-                                        selectedShelf,
+                          _LibraryHeader(
+                            onDownloadQueue:
+                                _filter == '已下载' && widget.downloadQueue != null
+                                ? _openDownloadQueue
+                                : null,
+                            authorFilter: _authorFilter,
+                            authors: allSeries.map((item) => item.series),
+                            onAuthorFilter: (value) =>
+                                setState(() => _authorFilter = value),
+                            readingFilter: _readingFilter,
+                            publicationFilter: _publicationFilter,
+                            onPublicationFilter: (value) =>
+                                setState(() => _publicationFilter = value),
+                            onReadingFilter: (value) =>
+                                setState(() => _readingFilter = value),
+                            onAllTags: _filter.startsWith('tag:')
+                                ? () => _selectSection('题材标签')
+                                : null,
+                            title:
+                                selectedShelf?.title ??
+                                (_filter.startsWith('tag:')
+                                    ? _filter.substring(4)
+                                    : _filter),
+                            onBatch: batchSelection != null
+                                ? _finishSelection
+                                : entries.isEmpty || _opening
+                                ? null
+                                : () => setState(() => _batchSelection = {}),
+                            batchActions: batchSelection == null
+                                ? null
+                                : _batchActionBar(
+                                    batchSelection,
+                                    batchCandidates,
+                                    entries: selectedEntries,
+                                    onManage: () => _openBatchActions(
+                                      selectedEntries,
+                                      selectedShelf,
+                                    ),
+                                  ),
+                            count: _singleBooks
+                                ? entries.length
+                                : visibleSeries.length,
+                            singleBooks: _singleBooks,
+                            onToggleUnit: () =>
+                                setState(() => _singleBooks = !_singleBooks),
+                            listView: _listView,
+                            sort: _sort,
+                            coverWidth: _coverWidth,
+                            onToggleView: () =>
+                                setState(() => _listView = !_listView),
+                            onChooseColumns: _chooseListColumns,
+                            onSort: (value) => setState(() {
+                              _sort = value;
+                              _listSortRevision++;
+                            }),
+                            onCoverWidth: _setCoverWidth,
+                            onAddToShelf: selectedShelf == null
+                                ? null
+                                : () => _openShelfAdd(selectedShelf!),
+                          ),
+                          Expanded(
+                            child: entries.isEmpty
+                                ? _EmptyLibrary(
+                                    storageScope: _storageShelf
+                                        ? _filter
+                                        : null,
+                                    wantToRead: _filter == '欲读清单',
+                                    readingFilter: _readingFilter,
+                                    publicationFilter: _publicationFilter,
+                                    authorFiltered: !_authorFilter.isAll,
+                                    onAll: () => _selectSection('全部'),
+                                    filtered: _filter != '全部',
+                                    onAddToShelf: selectedShelf == null
+                                        ? null
+                                        : () => _openShelfAdd(selectedShelf!),
+                                  )
+                                : _singleBooks
+                                ? SingleBookView(
+                                    showPublicationStatusOnCovers:
+                                        _appPreferences
+                                            .value
+                                            .showPublicationStatusOnCovers,
+                                    onReview: _reviewPublication,
+                                    onRemark: _remarkPublication,
+                                    onFolderSettings: _entryFolderSettings,
+                                    onRenameVolume: _renamePublication,
+                                    onEditEditorial:
+                                        _catalog is SqliteLibraryCatalog
+                                        ? (entry) =>
+                                              _editEditorial(context, entry)
+                                        : null,
+                                    loadFilePaths: _loadFilePaths,
+                                    onCropCover: _canCropCovers
+                                        ? (entry) => _cropCover(entry)
+                                        : null,
+                                    onResetCover: _resetBookCover,
+                                    batchSelection: batchSelection,
+                                    onToggleBatchItem: _toggleBatchItem,
+                                    openMetadataDocument: widget.openDocument,
+                                    loadMetadata: _bookMetadata.load,
+                                    wantToRead: _catalog.wantToReadSeriesIds,
+                                    onToggleWantToRead: (entry) =>
+                                        _toggleWantToRead(entry.series.id),
+                                    downloaded: storage.downloaded,
+                                    imported: storage.imported,
+                                    onRemoveDownload: widget.offline == null
+                                        ? null
+                                        : _removeDownload,
+                                    onRemoveLocal: _localRemoval == null
+                                        ? null
+                                        : _removeLocal,
+                                    onPermanentlyDelete:
+                                        _catalog is SqliteLibraryCatalog
+                                        ? _permanentlyDelete
+                                        : null,
+                                    remoteRelocationAction:
+                                        _remoteRelocationAction,
+                                    entries: entries,
+                                    listView: _listView,
+                                    visibleColumns: _appPreferences
+                                        .value
+                                        .visibleSingleBookColumns,
+                                    columnStyles: _appPreferences
+                                        .value
+                                        .singleBookColumnStyles,
+                                    columnWidths: _appPreferences
+                                        .value
+                                        .singleBookColumnWidths,
+                                    onColumnWidthsChanged: (widths) =>
+                                        _saveListColumnWidths(true, widths),
+                                    sortResetKey: _listSortRevision,
+                                    coverWidth: _coverWidth,
+                                    covers: _covers,
+                                    fileAvailability: _fileAvailability,
+                                    onRead: _openEntry,
+                                    onToggleRead: (entry) {
+                                      if (_toggleVolumeRead(context, entry)) {
+                                        setState(() {});
+                                      }
+                                    },
+                                    onShelves: _editBookShelves,
+                                    onDetails: (entry) => _showSeries(
+                                      _catalog.seriesSummaries.firstWhere(
+                                        (s) => s.series.id == entry.series.id,
                                       ),
                                     ),
-                              count: _singleBooks
-                                  ? entries.length
-                                  : visibleSeries.length,
-                              singleBooks: _singleBooks,
-                              onToggleUnit: () =>
-                                  setState(() => _singleBooks = !_singleBooks),
-                              listView: _listView,
-                              sort: _sort,
-                              coverWidth: _coverWidth,
-                              onToggleView: () =>
-                                  setState(() => _listView = !_listView),
-                              onChooseColumns: _chooseListColumns,
-                              onSort: (value) => setState(() {
-                                _sort = value;
-                                _listSortRevision++;
-                              }),
-                              onCoverWidth: _setCoverWidth,
-                              onAddToShelf: selectedShelf == null
-                                  ? null
-                                  : () => _openShelfAdd(selectedShelf!),
-                            ),
-                            Expanded(
-                              child: entries.isEmpty
-                                  ? _EmptyLibrary(
-                                      storageScope: _storageShelf
-                                          ? _filter
-                                          : null,
-                                      wantToRead: _filter == '欲读清单',
-                                      readingFilter: _readingFilter,
-                                      publicationFilter: _publicationFilter,
-                                      authorFiltered: !_authorFilter.isAll,
-                                      onAll: () => _selectSection('全部'),
-                                      filtered: _filter != '全部',
-                                      onAddToShelf: selectedShelf == null
-                                          ? null
-                                          : () => _openShelfAdd(selectedShelf!),
-                                    )
-                                  : _singleBooks
-                                  ? SingleBookView(
-                                      showPublicationStatusOnCovers:
-                                          _appPreferences
-                                              .value
-                                              .showPublicationStatusOnCovers,
-                                      onReview: _reviewPublication,
-                                      onRemark: _remarkPublication,
-                                      onFolderSettings: _entryFolderSettings,
-                                      onRenameVolume: _renamePublication,
-                                      onEditEditorial:
-                                          _catalog is SqliteLibraryCatalog
-                                          ? (entry) =>
-                                                _editEditorial(context, entry)
-                                          : null,
-                                      loadFilePaths: _loadFilePaths,
-                                      onCropCover: _canCropCovers
-                                          ? (entry) => _cropCover(entry)
-                                          : null,
-                                      onResetCover: _resetBookCover,
-                                      batchSelection: batchSelection,
-                                      onToggleBatchItem: _toggleBatchItem,
-                                      openMetadataDocument: widget.openDocument,
-                                      loadMetadata: _bookMetadata.load,
-                                      wantToRead: _catalog.wantToReadSeriesIds,
-                                      onToggleWantToRead: (entry) =>
-                                          _toggleWantToRead(entry.series.id),
-                                      downloaded: storage.downloaded,
-                                      imported: storage.imported,
-                                      onRemoveDownload: widget.offline == null
-                                          ? null
-                                          : _removeDownload,
-                                      onRemoveLocal: _localRemoval == null
-                                          ? null
-                                          : _removeLocal,
-                                      onPermanentlyDelete:
-                                          _catalog is SqliteLibraryCatalog
-                                          ? _permanentlyDelete
-                                          : null,
-                                      remoteRelocationAction:
-                                          _remoteRelocationAction,
-                                      entries: entries,
-                                      listView: _listView,
-                                      visibleColumns: _appPreferences
-                                          .value
-                                          .visibleSingleBookColumns,
-                                      columnStyles: _appPreferences
-                                          .value
-                                          .singleBookColumnStyles,
-                                      columnWidths: _appPreferences
-                                          .value
-                                          .singleBookColumnWidths,
-                                      onColumnWidthsChanged: (widths) =>
-                                          _saveListColumnWidths(true, widths),
-                                      sortResetKey: _listSortRevision,
-                                      coverWidth: _coverWidth,
-                                      covers: _covers,
-                                      fileAvailability: _fileAvailability,
-                                      onRead: _openEntry,
-                                      onToggleRead: (entry) {
-                                        if (_toggleVolumeRead(context, entry)) {
-                                          setState(() {});
-                                        }
-                                      },
-                                      onShelves: _editBookShelves,
-                                      onDetails: (entry) => _showSeries(
-                                        _catalog.seriesSummaries.firstWhere(
-                                          (s) => s.series.id == entry.series.id,
-                                        ),
-                                      ),
-                                    )
-                                  : _listView
-                                  ? _PublicationList(
-                                      batchSelection: batchSelection,
-                                      onToggleBatchItem: _toggleBatchItem,
-                                      wantToRead: _catalog.wantToReadSeriesIds,
-                                      onToggleWantToRead: (summary) =>
-                                          _toggleWantToRead(summary.series.id),
-                                      series: visibleSeries,
-                                      visibleColumns: _appPreferences
-                                          .value
-                                          .visibleSeriesColumns,
-                                      columnStyles: _appPreferences
-                                          .value
-                                          .seriesColumnStyles,
-                                      columnWidths: _appPreferences
-                                          .value
-                                          .seriesColumnWidths,
-                                      onColumnWidthsChanged: (widths) =>
-                                          _saveListColumnWidths(false, widths),
-                                      sortResetKey: _listSortRevision,
-                                      availableLocal: storage.availableLocal,
-                                      tagsBySeries: tagsBySeries,
-                                      covers: _covers,
-                                      onOpen: _showSeries,
-                                      onRead: (summary) => _openEntry(
-                                        summary.lastRead ??
-                                            firstSeriesEntry(summary),
-                                      ),
-                                    )
-                                  : _PublicationGrid(
-                                      showPublicationStatusOnCovers:
-                                          _appPreferences
-                                              .value
-                                              .showPublicationStatusOnCovers,
-                                      batchSelection: batchSelection,
-                                      onToggleBatchItem: _toggleBatchItem,
-                                      wantToRead: _catalog.wantToReadSeriesIds,
-                                      onToggleWantToRead: (summary) =>
-                                          _toggleWantToRead(summary.series.id),
-                                      coverWidth: _coverWidth,
-                                      onRead: (summary) => _openEntry(
-                                        summary.lastRead ??
-                                            firstSeriesEntry(summary),
-                                      ),
-                                      series: visibleSeries,
-                                      covers: _covers,
-                                      onOpen: _showSeries,
+                                  )
+                                : _listView
+                                ? _PublicationList(
+                                    batchSelection: batchSelection,
+                                    onToggleBatchItem: _toggleBatchItem,
+                                    wantToRead: _catalog.wantToReadSeriesIds,
+                                    onToggleWantToRead: (summary) =>
+                                        _toggleWantToRead(summary.series.id),
+                                    series: visibleSeries,
+                                    visibleColumns: _appPreferences
+                                        .value
+                                        .visibleSeriesColumns,
+                                    columnStyles: _appPreferences
+                                        .value
+                                        .seriesColumnStyles,
+                                    columnWidths: _appPreferences
+                                        .value
+                                        .seriesColumnWidths,
+                                    onColumnWidthsChanged: (widths) =>
+                                        _saveListColumnWidths(false, widths),
+                                    sortResetKey: _listSortRevision,
+                                    availableLocal: storage.availableLocal,
+                                    tagsBySeries: tagsBySeries,
+                                    covers: _covers,
+                                    onOpen: _showSeries,
+                                    onRead: (summary) => _openEntry(
+                                      summary.lastRead ??
+                                          firstSeriesEntry(summary),
                                     ),
-                            ),
-                          ],
+                                  )
+                                : _PublicationGrid(
+                                    showPublicationStatusOnCovers:
+                                        _appPreferences
+                                            .value
+                                            .showPublicationStatusOnCovers,
+                                    batchSelection: batchSelection,
+                                    onToggleBatchItem: _toggleBatchItem,
+                                    wantToRead: _catalog.wantToReadSeriesIds,
+                                    onToggleWantToRead: (summary) =>
+                                        _toggleWantToRead(summary.series.id),
+                                    coverWidth: _coverWidth,
+                                    onRead: (summary) => _openEntry(
+                                      summary.lastRead ??
+                                          firstSeriesEntry(summary),
+                                    ),
+                                    series: visibleSeries,
+                                    covers: _covers,
+                                    onOpen: _showSeries,
+                                  ),
+                          ),
                         ],
                       ),
               ),
@@ -3573,6 +3570,7 @@ class _LibraryHeader extends StatelessWidget {
     required this.onCoverWidth,
     this.onAddToShelf,
     this.onAllTags,
+    this.onDownloadQueue,
   });
   final LibraryAuthorFilter authorFilter;
   final Iterable<Series> authors;
@@ -3582,7 +3580,7 @@ class _LibraryHeader extends StatelessWidget {
   final LibraryPublicationFilter publicationFilter;
   final ValueChanged<LibraryPublicationFilter> onPublicationFilter;
   final String title;
-  final VoidCallback? onAllTags;
+  final VoidCallback? onAllTags, onDownloadQueue;
   final int count;
   final bool listView;
   final bool singleBooks;
@@ -3729,6 +3727,13 @@ class _LibraryHeader extends StatelessWidget {
           icon: const Icon(Icons.checklist_rounded, size: 18),
         ),
         if (batchActions == null) ...[
+          if (onDownloadQueue != null)
+            IconButton(
+              tooltip: '下载队列',
+              style: button,
+              onPressed: onDownloadQueue,
+              icon: const Icon(CupertinoIcons.tray_full, size: 16),
+            ),
           if (onAddToShelf != null)
             IconButton(
               key: const ValueKey('shelf-add-button'),
@@ -3802,7 +3807,7 @@ class _LibraryHeader extends StatelessWidget {
               // Leave room for the title and count before wrapping the controls.
               final minimumWidth = batchActions != null
                   ? 210.0
-                  : onAddToShelf != null
+                  : onAddToShelf != null || onDownloadQueue != null
                   ? 510.0
                   : 470.0;
               if (constraints.maxWidth >= minimumWidth) {
