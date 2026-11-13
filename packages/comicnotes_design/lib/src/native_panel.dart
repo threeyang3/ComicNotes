@@ -7,10 +7,12 @@ class CNNativePanel {
     required this.title,
     required this.items,
     required this.onAction,
+    this.parentSettings = false,
   });
   final String title;
   List<Map<String, Object?>> items;
   final Future<void> Function(String id, Object? value) onAction;
+  final bool parentSettings;
   static const _channel = MethodChannel('comicnotes/panel');
   static CNNativePanel? _active;
   bool _open = false;
@@ -29,6 +31,7 @@ class CNNativePanel {
       return await _channel.invokeMethod<String>('show', {
         'title': title,
         'items': items,
+        if (parentSettings) 'parentSettings': true,
       });
     } finally {
       releaseModal();

@@ -134,6 +134,34 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     delegate = self
+    let kindleImages = FlutterMethodChannel(name: "comicnotes/kindle-images", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    kindleImages.setMethodCallHandler { call, result in
+      guard call.method == "render", let args = call.arguments as? [String: Any],
+            let bytes = args["bytes"] as? FlutterStandardTypedData,
+            let width = args["width"] as? Int, let height = args["height"] as? Int,
+            let quality = args["quality"] as? Double, let scale = args["scale"] as? Double,
+            let enhanceContrast = args["enhanceContrast"] as? Bool,
+            let rtl = args["rtl"] as? Bool,
+            let spread = args["spread"] as? String else {
+        result(FlutterMethodNotImplemented); return
+      }
+      let cover = args["cover"] as? String
+      DispatchQueue.global(qos: .userInitiated).async {
+        let response: Any = autoreleasepool {
+          do {
+            return try ManjianKindleImages.render(bytes.data, width: width, height: height,
+              quality: quality, scale: scale, rtl: rtl, spread: spread, cover: cover,
+              enhanceContrast: enhanceContrast).map { page in
+                ["bytes": FlutterStandardTypedData(bytes: page.data),
+                 "width": page.width, "height": page.height] as [String: Any]
+              }
+          } catch {
+            return FlutterError(code: "invalid_image", message: nil, details: nil)
+          }
+        }
+        DispatchQueue.main.async { result(response) }
+      }
+    }
     let readingProgressSync = ManjianReadingProgressSync()
     let progressChannel = FlutterMethodChannel(name: "comicnotes/reading-progress-sync", binaryMessenger: flutterViewController.engine.binaryMessenger)
     progressChannel.setMethodCallHandler { [weak self] call, result in
@@ -236,7 +264,17 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       guard let self else { result(nil); return }
       let args = call.arguments as? [String:Any] ?? [:]
       if call.method == "show" {
-        guard self.livePanel == nil, self.attachedSheet == nil else {
+        let fromSettings = args["parentSettings"] as? Bool == true
+        let parent: NSWindow
+        if fromSettings {
+          guard let settings = self.settingsWindow?.visibleWindow else {
+            result(FlutterError(code: "settings_closed", message: "请重新打开设置窗口。", details: nil)); return
+          }
+          parent = settings
+        } else {
+          parent = self
+        }
+        guard self.livePanel == nil, parent.attachedSheet == nil else {
           result(FlutterError(code: "panel_open", message: "请先关闭当前面板", details: nil)); return
         }
         let items = args["items"] as? [[String: Any]] ?? []
@@ -247,9 +285,10 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
           navigator: navigator, providerTabs: providerTabs)
         self.livePanel = panel
         if navigator == nil { panel.render(items) }
-        self.beginSheet(panel.window) { [weak self] _ in
-          result(panel.resultValue)
+        parent.beginSheet(panel.window) { [weak self] _ in
           self?.livePanel = nil
+          if fromSettings, parent.isVisible { parent.makeKeyAndOrderFront(nil) }
+          result(panel.resultValue)
         }
       } else if call.method == "directory" {
         let picker = NSOpenPanel()
@@ -376,6 +415,10 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       let args = call.arguments as? [String: String] ?? [:]
       if call.method == "openBangumiTokenPage" {
         guard let url = URL(string: "https://next.bgm.tv/demo/access-token") else { result(false); return }
+        result(NSWorkspace.shared.open(url)); return
+      }
+      if call.method == "openQQMail" {
+        guard let url = URL(string: "https://mail.qq.com/") else { result(false); return }
         result(NSWorkspace.shared.open(url)); return
       }
       if call.method == "openMetadataLink" {

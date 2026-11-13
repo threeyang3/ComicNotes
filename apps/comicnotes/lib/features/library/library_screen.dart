@@ -57,6 +57,8 @@ import '../settings/account_settings_status.dart';
 import '../settings/settings_category.dart';
 import '../settings/settings_page.dart';
 import '../settings/native_settings.dart';
+import '../kindle/kindle_mail.dart';
+import '../kindle/kindle_panel.dart';
 import '../settings/settings_status.dart';
 import '../settings/sync_settings_status.dart';
 import '../settings/local_storage_panel.dart';
@@ -315,6 +317,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         statusChanges: _settingsStatusChanges,
         onAccounts: widget.onAccounts,
         onBangumi: _bangumi == null ? null : _openBangumi,
+        onKindle: _kindleAvailable
+            ? () => showKindleSettings(_kindleMail)
+            : null,
         onReadingSync: _openReadingSync,
         onBaiduUpload: _openBaiduUpload,
         onNutstoreSync: _openNutstoreSync,
@@ -615,6 +620,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _globalSearch.dispose();
     _genreSearch.dispose();
     _nativeSettings?.dispose();
+    _kindleJob?.dispose();
     if (widget.appPreferences == null) _appPreferences.dispose();
     if (widget.readerPreferences == null) _readerPreferences.dispose();
     if (widget.preparations == null) _covers?.dispose();
@@ -1014,6 +1020,32 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         : null,
                   )
                 : null,
+            trailing: _kindleJob == null
+                ? null
+                : ListenableBuilder(
+                    listenable: _kindleJob!,
+                    builder: (context, _) {
+                      final job = _kindleJob!;
+                      return IconButton(
+                        tooltip: 'Kindle · ${job.status}',
+                        style: CNCompactWindowToolbar.buttonStyle(context),
+                        onPressed: () => _showKindleJob(context, job),
+                        icon: Badge(
+                          isLabelVisible:
+                              job.stage == KindleSendStage.failed ||
+                              job.stage == KindleSendStage.sent,
+                          child: job.running
+                              ? const SizedBox.square(
+                                  dimension: 15,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 1.6,
+                                  ),
+                                )
+                              : const Icon(CupertinoIcons.paperplane, size: 17),
+                        ),
+                      );
+                    },
+                  ),
           ),
           body: Row(
             children: [
@@ -1304,6 +1336,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                           _appPreferences
                                               .value
                                               .showPublicationStatusOnCovers,
+                                      onSendToKindle: _kindleAvailable
+                                          ? (entry) =>
+                                                _sendToKindle(context, entry)
+                                          : null,
                                       onReview: _reviewPublication,
                                       onRemark: _remarkPublication,
                                       onFolderSettings: _entryFolderSettings,
@@ -1793,6 +1829,82 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (mounted) setState(() {});
   }
 
+  static const _kindleMail = KindleMail();
+  KindleSendJob? _kindleJob;
+  bool _kindleOpening = false, _kindleDialogOpen = false;
+  bool get _kindleAvailable =>
+      _useNativeSettings && widget.documentsDirectory != null;
+
+  Future<void> _showKindleJob(BuildContext location, KindleSendJob job) async {
+    if (_kindleDialogOpen) return;
+    _kindleDialogOpen = true;
+    try {
+      await showKindleSendDialog(
+        location,
+        job,
+        onSend: () => unawaited(job.run()),
+      );
+    } finally {
+      _kindleDialogOpen = false;
+      if (mounted && !job.running && identical(_kindleJob, job)) {
+        setState(() => _kindleJob = null);
+        job.dispose();
+      }
+    }
+  }
+
+  Future<void> _sendToKindle(BuildContext location, LibraryEntry entry) async {
+    if (_kindleOpening || _kindleDialogOpen) return;
+    if (_kindleJob case final previous? when previous.running) {
+      await _showKindleJob(location, previous);
+      return;
+    }
+    _kindleOpening = true;
+    try {
+      final settings = await _kindleMail.read();
+      if (!mounted || !location.mounted) return;
+      if (settings == null) {
+        await _openSettings(category: SettingsCategory.accounts);
+        return;
+      }
+      final localCover = entry.publication.coverUri;
+      final job = KindleSendJob(
+        title: volumeDisplayName(
+          entry,
+          includeSeries: true,
+          includeVolumeTitle: true,
+        ),
+        author: entry.series.author,
+        mail: _kindleMail,
+        settings: settings,
+        openDocument: (token) =>
+            widget.openVolumeDocument?.call(entry.document.id, token) ??
+            widget.openDocument(entry.document.id),
+        cover: localCover?.scheme == 'file'
+            ? () async {
+                final file = File.fromUri(localCover!);
+                try {
+                  return await file.readAsBytes();
+                } on FileSystemException {
+                  return null;
+                }
+              }
+            : null,
+      );
+      _kindleJob?.dispose();
+      setState(() => _kindleJob = job);
+      if (settings.options.background) {
+        unawaited(job.run());
+      } else {
+        await _showKindleJob(location, job);
+      }
+    } catch (_) {
+      if (mounted) _showMessage('无法打开 Kindle 发送窗口，请检查本机钥匙串。');
+    } finally {
+      _kindleOpening = false;
+    }
+  }
+
   bool _editorialOpening = false;
   Future<void> _editEditorial(
     BuildContext location,
@@ -2155,6 +2267,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
             return _SeriesDetailScreen(
               onBrowseAuthor: _openAuthor,
               personalActivity: _seriesActivity(fullSummary),
+              onSendToKindle: _kindleAvailable
+                  ? (entry) => _sendToKindle(context, entry)
+                  : null,
               onReviewVolume: _reviewPublication,
               onRemarkVolume: _remarkPublication,
               onFolderSettingsVolume: _entryFolderSettings,
@@ -4406,6 +4521,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     this.discovery,
     this.relatedLinks,
     this.personalActivity,
+    this.onSendToKindle,
     this.onReviewVolume,
     this.onRemarkVolume,
     this.onFolderSettingsVolume,
@@ -4473,7 +4589,7 @@ class _SeriesDetailScreen extends StatelessWidget {
   final ValueChanged<LibraryEntry>? onEditEditorial;
   final Future<bool> Function(List<LibraryEntry>)? onRenameVolumes,
       onCropVolumes;
-  final ValueChanged<LibraryEntry>? onReviewVolume;
+  final ValueChanged<LibraryEntry>? onSendToKindle, onReviewVolume;
   final ValueChanged<LibraryEntry>? onRemarkVolume;
   final ValueChanged<LibraryEntry>? onFolderSettingsVolume;
   final ValueChanged<LibraryEntry> onMove;
@@ -4972,6 +5088,9 @@ class _SeriesDetailScreen extends StatelessWidget {
           onRemark: onRemarkVolume == null
               ? null
               : () => onRemarkVolume!(entry),
+          onSendToKindle: onSendToKindle == null
+              ? null
+              : () => onSendToKindle!(entry),
           onReview: onReviewVolume == null
               ? null
               : () => onReviewVolume!(entry),
@@ -5615,6 +5734,7 @@ class _SeriesVolumeRow extends StatelessWidget {
     this.layout = SeriesVolumeLayout.adaptive,
     this.readingStyle = VolumeReadingStyle.buttons,
     this.hasHiddenPublicationVersions = false,
+    this.onSendToKindle,
     this.onReview,
     this.onRemark,
     this.onFolderSettings,
@@ -5654,7 +5774,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   final VolumeReadingStyle readingStyle;
   final VoidCallback? onRenameVolume;
   final VoidCallback? onEditEditorial;
-  final VoidCallback? onReview;
+  final VoidCallback? onReview, onSendToKindle;
   final VoidCallback? onRemark;
   final VoidCallback? onFolderSettings;
   final VoidCallback? onCropCover, onResetCover;
@@ -6022,6 +6142,8 @@ class _SeriesVolumeRow extends StatelessWidget {
         onRenameVolume?.call();
       case 'editorial':
         onEditEditorial?.call();
+      case 'sendKindle':
+        onSendToKindle?.call();
       case 'bookMetadata':
         showBookMetadata(
           context,
@@ -6071,6 +6193,9 @@ class _SeriesVolumeRow extends StatelessWidget {
         ),
         if (onShowChapters != null)
           ('volumeChapters', '查看本卷目录…', CupertinoIcons.list_bullet),
+        if (onSendToKindle != null &&
+            availability == LibraryFileAvailability.readable)
+          ('sendKindle', '发送到 Kindle…', CupertinoIcons.paperplane),
         ('shelf', '单本加入书架', CupertinoIcons.bookmark),
         ('edition', '设置文件版本', CupertinoIcons.doc_on_doc),
         ('series', '更改所属系列', CupertinoIcons.square_stack_3d_up),
