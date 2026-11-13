@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#101115" />
+  <meta name="description" content="漫笺，一款为漫画收藏、阅读与画面笔记而设计的 macOS 应用。以系列和卷册整理漫画，在阅读时捕捉值得留下的画面，再从笔记回到原页。" />
+  <title>漫笺 Manjian — 阅读漫画，留下自己的注脚</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#content">跳转至内容</a>
+  <div class="read-progress" aria-hidden="true" id="read-progress"></div>
+  <header class="site-header">
+    <div class="header-inner wrap">
+      <a class="brand" href="#top" aria-label="漫笺首页"><span class="brand-mark" aria-hidden="true">笺</span><span class="brand-name">漫笺 <small>MANJIAN</small></span></a>
+      <nav class="top-nav" id="top-nav" aria-label="主导航">
+        <a href="#why">为何漫笺</a><a href="#library">整理书库</a><a href="#reading">沉浸阅读</a><a href="#notes">画面笔记</a><a href="guide/index.html">使用指南</a>
+      </nav>
+      <div class="nav-actions"><span class="status-dot"><i></i> macOS 测试版</span><button id="menu-toggle" class="menu-toggle" aria-controls="top-nav" aria-expanded="false" aria-label="展开菜单"><span></span><span></span></button></div>
+    </div>
+  </header>
+
+  <main id="content">
+    <section class="hero wrap" id="top">
+      <div class="hero-copy">
+        <div class="eyebrow"><span class="eyebrow-line"></span> 为热爱漫画的人，留下一处自己的阅读空间</div>
+        <h1>漫画读过以后，<br/><em>故事仍有回响。</em></h1>
+        <p class="hero-lead">从散落的文件与网盘，到有序的作品书库；从翻开每一页，到保存一个打动你的分镜。<strong>漫笺让阅读、整理与回顾自然相连。</strong></p>
+        <div class="hero-cta"><a class="button primary" href="#journey">探索漫笺 <span aria-hidden="true">↘</span></a><a class="button text-button" href="guide/index.html">阅读使用指南 <span aria-hidden="true">↗</span></a></div>
+        <p class="hero-note">适用于 macOS · 正在测试分发 · 尚无公开下载版本</p>
+      </div>
+      <div class="hero-frame image-shell"><span class="chrome-label">真实界面 · macOS 测试版</span><img src="assets/home.webp" width="1479" height="1010" alt="漫笺 Mac 应用主页：继续阅读书籍卡片、阅读进度、欲读清单及左侧导航" fetchpriority="high" /></div>
+      <div class="hero-foot"><span>01 — 从书库开始</span><span>真实的阅读，不需要被重新想象。</span><a href="#why">继续了解 <span aria-hidden="true">↓</span></a></div>
+    </section>
+
+    <section class="section section-why" id="why">
+      <div class="wrap">
+        <div class="intro-grid"><div class="section-id">ABOUT / 01</div><div><h2>不止是打开漫画文件。<br/><span>也不止是一个封面墙。</span></h2><p class="section-lead">大多数阅读器擅长把书打开。漫笺更在意的是：一本作品如何被整理、一次阅读如何留下痕迹，以及多年后你如何找到当时的感受。</p></div></div>
+        <div class="pillars">
+          <div class="pillar"><div class="pillar-no">01</div><div class="pillar-icon">▤</div><h3>作品有结构</h3><p>系列、卷册、文件版本与来源副本，各有清晰的位置。不必把所有漫画压成平铺的文件清单。</p></div>
+          <div class="pillar"><div class="pillar-no">02</div><div class="pillar-icon">◩</div><h3>画面有出处</h3><p>不仅保存文字，也保留漫画画面与对应页码。读完以后，摘录仍能带你回到原来的位置。</p></div>
+          <div class="pillar"><div class="pillar-no">03</div><div class="pillar-icon">↗</div><h3>笔记能继续生长</h3><p>摘录、标签、检索与回顾构成独立的笔记工作区，还能主动导出到其他知识工具。</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-journey" id="journey">
+      <div class="wrap">
+        <div class="section-head"><div><span class="section-id">THE READING JOURNEY</span><h2>从收藏，到阅读，再到留下。</h2></div><p>用四个真实使用场景，认识漫笺。</p></div>
+        <div class="journey-line" aria-label="阅读流程">
+          <a href="#library"><b>01</b><span>整理收藏</span></a><a href="#series"><b>02</b><span>走进作品</span></a><a href="#reading"><b>03</b><span>专注阅读</span></a><a href="#notes"><b>04</b><span>留下笔记</span></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section story-section" id="library">
+      <div class="wrap">
+        <div class="story-heading"><div class="section-id">01 / LIBRARY</div><div><span class="story-kicker">把散落的收藏，变成一座书库</span><h2>你的漫画，<br/><em>该有自己的秩序。</em></h2><p>按作品系列浏览，也能查看单本文件、阅读进度与欲读清单。一本漫画处于哪个阶段，可以一眼看清。</p></div></div>
+        <div class="gallery-panel">
+          <div class="gallery-tabs" role="tablist" aria-label="切换书库真实截图">
+            <button type="button" class="tab active" role="tab" aria-selected="true" aria-controls="lib-panel-home" id="tab-home" data-tab="home">主页</button>
+            <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="lib-panel-all" id="tab-all" data-tab="all">全部书库</button>
+            <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="lib-panel-want" id="tab-want" data-tab="want">欲读清单</button>
+          </div>
+          <div role="tabpanel" id="lib-panel-home" aria-labelledby="tab-home" data-panel="home"><img loading="lazy" src="assets/home.webp" alt="漫笺首页展示继续阅读、搜索与欲读清单" width="1479" height="1010" /></div>
+          <div role="tabpanel" id="lib-panel-all" aria-labelledby="tab-all" data-panel="all" hidden><img loading="lazy" src="assets/library-all.webp" alt="漫笺全部书库的系列封面网格、阅读状态与进度条" width="1479" height="1010" /></div>
+          <div role="tabpanel" id="lib-panel-want" aria-labelledby="tab-want" data-panel="want" hidden><img loading="lazy" src="assets/wishlist.webp" alt="漫笺欲读清单按系列展示想读的作品" width="1479" height="1010" /></div>
+          <div class="gallery-caption"><span>MAC APP · REAL SCREEN</span><span>不同视图之间的切换不会改变你的阅读记录</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section story-section second" id="series">
+      <div class="wrap story-split">
+        <div class="story-copy"><span class="section-id">02 / SERIES</span><span class="story-kicker">真正围绕一部作品整理</span><h2>不止一卷。<br/><em>是一个完整的系列。</em></h2><p>在系列详情中，作品信息、阅读进度、卷册列表和文件可用情况都放在一起。不同文件版本与本地、网盘副本分别管理，避免把“入库”误认为“已经下载”。</p><div class="detail-rows"><div><b>系列与卷册</b><span>让整套漫画的结构一目了然</span></div><div><b>版本与副本</b><span>区分文件版别和实际存放位置</span></div><div><b>阅读位置</b><span>回到上次读到的卷册和页面</span></div></div></div>
+        <figure class="story-visual image-shell"><img src="assets/series-detail.webp" width="1479" height="1010" loading="lazy" alt="真实系列详情页：封面、作品简介、卷册网格、台版标记、阅读进度与下载状态" /><figcaption>系列详情 · 实机截图</figcaption></figure>
+      </div>
+    </section>
+
+    <section class="section story-section" id="reading">
+      <div class="wrap">
+        <div class="story-heading"><div class="section-id">03 / READER</div><div><span class="story-kicker">让阅读回到画面本身</span><h2>读起来，要自由。<br/><em>也要安静。</em></h2><p>沉浸式阅读保留漫画的视觉语言。连续滚动、双页阅读、进度预览和章节导航，帮助你按自己的习惯进入故事。</p></div></div>
+        <div class="reading-feature"><figure class="image-shell"><img src="assets/reader-scroll.webp" width="1479" height="1010" loading="lazy" alt="漫画连续阅读真实界面：三幅横向连续排列的漫画分镜与底部进度条" /><figcaption>连续阅读 · 沉浸式阅读器</figcaption></figure><div class="reading-feature-note"><span>01 / 真实阅读界面</span><strong>画面是主角，工具在需要时出现。</strong><p>将复杂操作留在页面之外。保留位置、缩略图预览与随时可以呼出的阅读工具。</p></div></div>
+        <div class="reading-grid">
+          <figure class="image-shell"><img src="assets/reader-spread.webp" width="1479" height="1010" loading="lazy" alt="漫笺双页漫画阅读模式" /><figcaption>双页阅读</figcaption></figure>
+          <figure class="image-shell"><img src="assets/reader-navigation.webp" width="1479" height="1010" loading="lazy" alt="阅读进度条悬停时弹出漫画页面缩略预览" /><figcaption>进度缩略预览</figcaption></figure>
+          <figure class="image-shell"><img src="assets/reader-catalog.webp" width="1479" height="1010" loading="lazy" alt="漫笺阅读器目录、笔记和页面导航弹窗" /><figcaption>目录与页面导航</figcaption></figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section story-section notes-section" id="notes">
+      <div class="wrap">
+        <div class="story-heading"><div class="section-id">04 / NOTES</div><div><span class="story-kicker">漫笺的另一半，是阅读之后</span><h2>把触动你的那一格，<br/><em>留给未来的自己。</em></h2><p>看到一个值得记住的画面，框选、写下想法并保存出处。它不必停留在某本漫画里：你还可以跨作品查找、整理和回顾。</p></div></div>
+        <div class="notes-showcase"><figure class="image-shell notes-large"><img src="assets/capture-editor.webp" width="1479" height="1010" loading="lazy" alt="漫笺真实画面收藏编辑器：蓝色画面选区、截图预览、标题与感想编辑区域" /><figcaption><span>01</span> 阅读时 · 框选画面并留下文字</figcaption></figure><figure class="image-shell notes-large"><img src="assets/notes-workspace.webp" width="1479" height="1010" loading="lazy" alt="漫笺真实笔记工作区：笔记卡片墙、搜索与保存筛选功能入口" /><figcaption><span>02</span> 阅读后 · 在独立工作区继续整理</figcaption></figure></div>
+        <div class="notes-foot"><figure class="image-shell"><img src="assets/reader-notes.webp" width="1479" height="1010" loading="lazy" alt="阅读器中已记录笔记的列表弹窗，显示每条笔记的标题与页码" /></figure><div><span class="eyebrow-simple">ONE MORE DETAIL</span><h3>每一条笔记，<br/>都有回去的路。</h3><p>阅读器内可以直接查阅本卷的已存笔记；独立工作区则负责跨作品浏览、检索和整理。页面与出处的关系不会因为离开阅读器就消失。</p></div></div>
+      </div>
+    </section>
+
+    <section class="section section-more" id="more">
+      <div class="wrap"><div class="section-head"><div><span class="section-id">BEYOND THE PAGE</span><h2>还有很多细节，<br/>正在逐步完善。</h2></div><p>以下功能先用简短说明呈现；待补上真实操作截图后，再做完整展示。</p></div>
+        <div class="more-grid">
+          <div><span>01 / ORGANIZE</span><h3>批量整理</h3><p>卷册名称和封面处理支持预览与批量操作，减少逐本维护的重复劳动。</p><small>待补：批量封面、批量卷名实机截图</small></div>
+          <div><span>02 / SOURCES</span><h3>多来源管理</h3><p>将本地文件、网盘来源与完整离线副本分开理解；阅读缓存并不等同于整本下载。</p><small>待补：来源浏览、下载队列截图</small></div>
+          <div><span>03 / EXPORT</span><h3>笔记可携带</h3><p>支持主动导出和对接外部笔记工具。导出不是自动双向同步，相关边界会在指南中注明。</p><small>待补：Markdown、Eagle 或 Obsidian 导出结果</small></div>
+          <div><span>04 / SAFETY</span><h3>备份与接续</h3><p>区分同步、完整资料库备份与独立笔记备份，不把它们描述成同一种功能。</p><small>待补：备份入口与同步冲突界面</small></div>
+        </div></div>
+    </section>
+
+    <section class="end-section" id="start"><div class="wrap end-inner"><span class="section-id">START WITH MANJIAN</span><h2>让阅读留下的，<br/><em>不只是读完。</em></h2><p>从整理一本漫画开始。下一个让你停下来多看一眼的画面，值得有一个归处。</p><div><a class="button primary" href="guide/index.html">查看使用指南 <span aria-hidden="true">↗</span></a><a class="button text-button" href="#top">返回顶部 ↑</a></div><small>目前处于 macOS 测试分发阶段，安装包由维护者提供。</small></div></section>
+  </main>
+  <footer class="site-footer"><div class="wrap footer-inner"><div><strong>漫笺 · MANJIAN</strong><p>阅读漫画，留下自己的注脚。</p></div><div><a href="#why">产品介绍</a><a href="guide/index.html">使用指南</a><a href="#notes">画面笔记</a></div><p class="legal">本页面为基于真实界面的设计预览，并非新的软件发行版本。漫画封面与画面均来自用户提供的测试截图；公开发布前应复核展示授权。</p></div></footer>
+</body>
+</html>
