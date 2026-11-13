@@ -18,6 +18,7 @@ class NativeSettingsController with WidgetsBindingObserver {
     required this.readerPreferences,
     this.onAccounts,
     this.onBangumi,
+    this.onKindle,
     this.onReadingSync,
     this.onBaiduUpload,
     this.onNutstoreSync,
@@ -40,7 +41,7 @@ class NativeSettingsController with WidgetsBindingObserver {
 
   final AppPreferencesStore appPreferences;
   final ReaderPreferencesStore readerPreferences;
-  final FutureOr<void> Function()? onAccounts, onBangumi;
+  final FutureOr<void> Function()? onAccounts, onBangumi, onKindle;
   final VoidCallback? onBackup, onNotes, onReadingSync;
   final VoidCallback? onBaiduUpload,
       onNutstoreSync,
@@ -60,6 +61,7 @@ class NativeSettingsController with WidgetsBindingObserver {
   Map<String, VoidCallback?> get _actions => {
     'accounts': onAccounts,
     'bangumi': onBangumi,
+    'kindle': onKindle,
     'backup': onBackup,
     'notes': onNotes,
     'readingSync': onReadingSync,
@@ -197,6 +199,8 @@ class NativeSettingsController with WidgetsBindingObserver {
           await onAccounts?.call();
         case 'bangumi':
           await onBangumi?.call();
+        case 'kindle':
+          await onKindle?.call();
         default:
           callback();
       }

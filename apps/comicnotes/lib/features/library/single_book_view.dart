@@ -28,6 +28,7 @@ class SingleBookView extends StatelessWidget {
     this.onRenameVolume,
     this.onEditEditorial,
     this.onReview,
+    this.onSendToKindle,
     this.onRemark,
     this.onFolderSettings,
     required this.listView,
@@ -62,7 +63,7 @@ class SingleBookView extends StatelessWidget {
   final Future<List<BookFilePath>> Function(LibraryEntry)? loadFilePaths;
   final ValueChanged<LibraryEntry>? onRenameVolume;
   final ValueChanged<LibraryEntry>? onEditEditorial;
-  final ValueChanged<LibraryEntry>? onReview;
+  final ValueChanged<LibraryEntry>? onReview, onSendToKindle;
   final ValueChanged<LibraryEntry>? onRemark;
   final ValueChanged<LibraryEntry>? onFolderSettings;
   final List<LibraryEntry> entries;
@@ -336,6 +337,12 @@ class SingleBookView extends StatelessWidget {
           : CupertinoIcons.book,
       label: _unavailable(entry) ? '查看文件状态' : '打开阅读',
     ),
+    if (onSendToKindle != null && !_unavailable(entry))
+      libraryContextMenuItem(
+        value: 'sendKindle',
+        icon: CupertinoIcons.paperplane,
+        label: '发送到 Kindle…',
+      ),
     if (onToggleRead != null)
       libraryContextMenuItem(
         value: 'toggleRead',
@@ -446,6 +453,7 @@ class SingleBookView extends StatelessWidget {
 
   void _selectAction(BuildContext context, LibraryEntry entry, String value) {
     if (value == 'read') onRead(entry);
+    if (value == 'sendKindle') onSendToKindle?.call(entry);
     if (value == 'toggleRead') onToggleRead?.call(entry);
     if (value == 'wantToRead') onToggleWantToRead?.call(entry);
     if (value == 'shelves') onShelves(entry);

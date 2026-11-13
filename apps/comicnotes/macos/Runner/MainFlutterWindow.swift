@@ -389,6 +389,10 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
         guard let url = URL(string: "https://next.bgm.tv/demo/access-token") else { result(false); return }
         result(NSWorkspace.shared.open(url)); return
       }
+      if call.method == "openQQMail" {
+        guard let url = URL(string: "https://mail.qq.com/") else { result(false); return }
+        result(NSWorkspace.shared.open(url)); return
+      }
       if call.method == "openMetadataLink" {
         guard let raw = args["url"], let url = URL(string: raw),
           url.scheme == "https", url.query == nil, url.user == nil, url.password == nil,
