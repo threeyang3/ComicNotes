@@ -1,10 +1,13 @@
 #if os(macOS)
 import Foundation
+import zlib
 
-/// Appends a new catalog revision and outline objects to a classic-xref PDF.
+/// Appends a new catalog revision and outline objects to a PDF.
 /// No page, content stream, or image object is serialized again.
 enum PDFIncrementalOutline {
     private enum Unsupported: Error { case layout }
+    private static let objectLimit = 2_000_000
+    private static let xrefByteLimit = 32 * 1024 * 1024
 
     private struct Ref: Hashable {
         let number: Int
@@ -40,8 +43,7 @@ enum PDFIncrementalOutline {
         }
     }
 
-    /// Only tokens in the xref tables and the small dictionaries referenced by
-    /// the trailer and page tree are read. Image streams are never parsed here.
+    /// Reads cross-reference data and small dictionaries in the page tree.
     private struct Cursor {
         let bytes: Data
         var offset: Int
@@ -105,6 +107,29 @@ enum PDFIncrementalOutline {
             guard let number = Int(try word()), number >= 0 else { throw Unsupported.layout }
             return number
         }
+        mutating func integers() throws -> [Int] {
+            guard try word() == "[" else { throw Unsupported.layout }
+            var values: [Int] = []
+            while true {
+                let value = try word()
+                if value == "]" { return values }
+                guard let number = Int(value), number >= 0, values.count < objectLimit else {
+                    throw Unsupported.layout
+                }
+                values.append(number)
+            }
+        }
+        mutating func stream(length: Int) throws -> Data {
+            guard try word() == "stream", offset < stop else { throw Unsupported.layout }
+            if bytes[offset] == 13 { offset += 1 }
+            guard offset < stop, bytes[offset] == 10 else { throw Unsupported.layout }
+            offset += 1
+            guard length <= stop - offset else { throw Unsupported.layout }
+            let data = Data(bytes[offset..<(offset + length)])
+            offset += length
+            guard try word() == "endstream", try word() == "endobj" else { throw Unsupported.layout }
+            return data
+        }
         mutating func reference() throws -> Ref {
             let result = Ref(number: try integer(), generation: try integer())
             guard result.number > 0, result.generation <= 65535, try word() == "R" else { throw Unsupported.layout }
@@ -152,6 +177,126 @@ enum PDFIncrementalOutline {
         }
     }
 
+    private static func readTable(_ cursor: inout Cursor, entries: inout [Int: Entry],
+                                  check: () throws -> Void) throws -> DictionaryView {
+        while true {
+            let heading = try cursor.word()
+            if heading == "trailer" { return try cursor.dictionary() }
+            guard let start = Int(heading), start >= 0, start < objectLimit else { throw Unsupported.layout }
+            let count = try cursor.integer()
+            guard count > 0, count <= objectLimit - start else { throw Unsupported.layout }
+            for index in start..<(start + count) {
+                if index % 4096 == 0 { try check() }
+                let location = try cursor.integer()
+                let generation = try cursor.integer()
+                let status = try cursor.word()
+                guard status == "n" || status == "f", generation <= 65535 else { throw Unsupported.layout }
+                if entries[index] == nil {
+                    entries[index] = Entry(offset: location, generation: generation, inUse: status == "n")
+                }
+            }
+        }
+    }
+
+    private static func readXrefStream(_ cursor: inout Cursor, entries: inout [Int: Entry],
+                                       check: () throws -> Void) throws -> DictionaryView {
+        let ref = try cursor.integer()
+        guard ref > 0, ref < objectLimit, try cursor.integer() <= 65535,
+              try cursor.word() == "obj" else { throw Unsupported.layout }
+        let trailer = try cursor.dictionary()
+        func value(_ name: String) throws -> Cursor {
+            guard let range = trailer.fields[name] else { throw Unsupported.layout }
+            return Cursor(cursor.bytes, at: range.lowerBound, limit: range.upperBound)
+        }
+        var type = try value("/Type")
+        var sizeValue = try value("/Size")
+        var widthValue = try value("/W")
+        var lengthValue = try value("/Length")
+        let size = try sizeValue.integer()
+        let widths = try widthValue.integers()
+        let length = try lengthValue.integer()
+        guard try type.word() == "/XRef", size > 0, size <= objectLimit,
+              widths.count == 3, widths.allSatisfy({ $0 <= 8 }),
+              length <= xrefByteLimit, trailer.fields["/DecodeParms"] == nil else { throw Unsupported.layout }
+        let rowWidth = widths.reduce(0, +)
+        var index = trailer.fields["/Index"] == nil ? nil : try value("/Index")
+        let spans = try index?.integers() ?? [0, size]
+        guard rowWidth > 0, !spans.isEmpty, spans.count.isMultiple(of: 2) else { throw Unsupported.layout }
+        var rowCount = 0
+        var previousEnd = 0
+        for pair in stride(from: 0, to: spans.count, by: 2) {
+            let start = spans[pair], count = spans[pair + 1]
+            guard start >= previousEnd, start <= size, count > 0, count <= size - start else {
+                throw Unsupported.layout
+            }
+            previousEnd = start + count
+            rowCount += count
+        }
+        let expectedBytes = rowCount * rowWidth
+        guard expectedBytes <= xrefByteLimit else { throw Unsupported.layout }
+        let encoded = try cursor.stream(length: length)
+        let rows: Data
+        if trailer.fields["/Filter"] != nil {
+            var filter = try value("/Filter")
+            guard try filter.word() == "/FlateDecode" else { throw Unsupported.layout }
+            rows = try inflateXref(encoded, expectedBytes: expectedBytes)
+        } else {
+            rows = encoded
+        }
+        guard rows.count == expectedBytes else { throw Unsupported.layout }
+        var position = 0
+        func unsigned(_ width: Int) -> UInt64 {
+            var value: UInt64 = 0
+            for _ in 0..<width {
+                value = (value << 8) | UInt64(rows[position])
+                position += 1
+            }
+            return value
+        }
+        for pair in stride(from: 0, to: spans.count, by: 2) {
+            let start = spans[pair]
+            for number in start..<(start + spans[pair + 1]) {
+                if number % 4096 == 0 { try check() }
+                let kind = widths[0] == 0 ? 1 : unsigned(widths[0])
+                let location = unsigned(widths[1])
+                let third = unsigned(widths[2])
+                guard kind <= 2 else { throw Unsupported.layout }
+                if entries[number] != nil { continue }
+                if kind == 1 {
+                    guard location < UInt64(cursor.bytes.count), third <= 65535 else { throw Unsupported.layout }
+                    entries[number] = Entry(offset: Int(location), generation: Int(third), inUse: true)
+                } else {
+                    // Free and compressed objects both shadow older direct entries.
+                    entries[number] = Entry(offset: 0, generation: 0, inUse: false)
+                }
+            }
+        }
+        return trailer
+    }
+
+    private static func inflateXref(_ encoded: Data, expectedBytes: Int) throws -> Data {
+        var stream = z_stream()
+        guard inflateInit_(&stream, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else {
+            throw Unsupported.layout
+        }
+        defer { inflateEnd(&stream) }
+        var rows = Data(count: expectedBytes + 1)
+        let status = encoded.withUnsafeBytes { input in
+            rows.withUnsafeMutableBytes { output in
+                stream.next_in = UnsafeMutablePointer(mutating: input.bindMemory(to: Bytef.self).baseAddress)
+                stream.avail_in = uInt(input.count)
+                stream.next_out = output.bindMemory(to: Bytef.self).baseAddress
+                stream.avail_out = uInt(output.count)
+                return inflate(&stream, Z_FINISH)
+            }
+        }
+        guard status == Z_STREAM_END, stream.total_out == expectedBytes, stream.total_in == encoded.count else {
+            throw Unsupported.layout
+        }
+        rows.removeLast()
+        return rows
+    }
+
     /// Returns false for an unsupported cross-reference layout; the caller can
     /// try a verified system copy instead. I/O or cancellation errors propagate.
     static func append(source: URL, destination: URL, pageCount: Int,
@@ -186,26 +331,20 @@ enum PDFIncrementalOutline {
         var seen = Set<Int>()
         var xref: [Int: Entry] = [:]
         var trailers: [DictionaryView] = []
+        var latestUsesStream = false
         for _ in 0..<32 {
             try check()
             guard offset > 0, offset < bytes.count, seen.insert(offset).inserted else { throw Unsupported.layout }
-            var cursor = Cursor(bytes, at: offset, limit: offset + 32 * 1024 * 1024)
-            guard try cursor.word() == "xref" else { throw Unsupported.layout }
-            while true {
-                let heading = try cursor.word()
-                if heading == "trailer" { break }
-                guard let start = Int(heading), start >= 0, start <= 2_000_000 else { throw Unsupported.layout }
-                let count = try cursor.integer()
-                guard count > 0, count <= 2_000_000 - start else { throw Unsupported.layout }
-                for i in start..<(start + count) {
-                    let location = try cursor.integer()
-                    let generation = try cursor.integer()
-                    let status = try cursor.word()
-                    guard status == "n" || status == "f", generation <= 65535 else { throw Unsupported.layout }
-                    if xref[i] == nil { xref[i] = Entry(offset: location, generation: generation, inUse: status == "n") }
-                }
+            var cursor = Cursor(bytes, at: offset, limit: offset + xrefByteLimit)
+            let usesStream = try cursor.word() != "xref"
+            let trailer: DictionaryView
+            if usesStream {
+                cursor.offset = offset
+                trailer = try readXrefStream(&cursor, entries: &xref, check: check)
+            } else {
+                trailer = try readTable(&cursor, entries: &xref, check: check)
             }
-            let trailer = try cursor.dictionary()
+            if trailers.isEmpty { latestUsesStream = usesStream }
             guard trailer.fields["/XRefStm"] == nil, trailer.fields["/Encrypt"] == nil else { throw Unsupported.layout }
             trailers.append(trailer)
             guard let previous = trailer.fields["/Prev"] else { break }
@@ -263,7 +402,9 @@ enum PDFIncrementalOutline {
                 outline = max(outline, try value.integer())
             }
         }
-        guard outline <= 2_000_000 - chapters.count else { throw Unsupported.layout }
+        let newObjectsAfterOutline = chapters.count + (latestUsesStream ? 1 : 0)
+        guard outline < objectLimit - newObjectsAfterOutline else { throw Unsupported.layout }
+        let finalObject = outline + newObjectsAfterOutline
         var revision = Data("\n".utf8)
         func add(_ value: String) { revision.append(Data(value.utf8)) }
         var offsets: [(Int, Int, Int)] = []
@@ -290,6 +431,32 @@ enum PDFIncrementalOutline {
         }
         let newXref = bytes.count + revision.count
         guard newXref < 10_000_000_000 else { throw Unsupported.layout }
+        if latestUsesStream {
+            begin(finalObject)
+            // Emit the same index format as the latest revision, with an
+            // explicit entry for the new stream and a link to the old index.
+            var rows = Data()
+            for (_, position, generation) in offsets {
+                rows.append(1)
+                for shift in [32, 24, 16, 8, 0] {
+                    rows.append(UInt8(truncatingIfNeeded: position >> shift))
+                }
+                rows.append(UInt8(truncatingIfNeeded: generation >> 8))
+                rows.append(UInt8(truncatingIfNeeded: generation))
+            }
+            add("<< /Type /XRef /W [1 5 2] /Index [\(root.number) 1 \(outline) \(chapters.count + 2)]")
+            add("\n/Size \(finalObject + 1) /Root \(root.text) /Prev \(newest) /Length \(rows.count)")
+            for key in ["/Info", "/ID"] {
+                if let inherited = trailers.compactMap({ $0.fields[key] }).first {
+                    add("\n\(key) ")
+                    revision.append(bytes[inherited])
+                }
+            }
+            add("\n>>\nstream\n")
+            revision.append(rows)
+            add("\nendstream\nendobj\nstartxref\n\(newXref)\n%%EOF\n")
+            return revision
+        }
         add("xref\n\(root.number) 1\n")
         add(String(format: "%010lld %05d n \n", Int64(offsets[0].1), offsets[0].2))
         add("\(outline) \(chapters.count + 1)\n")
