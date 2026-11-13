@@ -25,6 +25,17 @@ void main() {
 
       await tester.tap(find.text('按序号生成'));
       await tester.pumpAndSettle();
+      for (final (label, field) in [
+        ('前缀', find.byKey(const ValueKey('batch-title-prefix'))),
+        ('后缀', find.byKey(const ValueKey('batch-title-suffix'))),
+        ('起始序号', find.byKey(const ValueKey('batch-title-start'))),
+        ('序号格式', find.byType(CNDropdownButtonFormField<int>)),
+      ]) {
+        expect(
+          tester.getBottomLeft(find.text(label)).dy,
+          lessThan(tester.getTopLeft(field).dy),
+        );
+      }
       await tester.enterText(
         find.byKey(const ValueKey('batch-title-prefix')),
         '卷-',
@@ -156,6 +167,7 @@ Future<void> _open(
 ) async {
   await tester.pumpWidget(
     MaterialApp(
+      theme: CNTheme.light().copyWith(platform: TargetPlatform.macOS),
       home: Scaffold(
         body: Builder(
           builder: (context) => TextButton(

@@ -46,6 +46,12 @@ class _BatchTitleEditor extends StatefulWidget {
 }
 
 class _BatchTitleEditorState extends State<_BatchTitleEditor> {
+  static const _ruleDecoration = InputDecoration(
+    isDense: true,
+    contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+  );
+  static const _ruleValueStyle = TextStyle(fontSize: 13);
+
   late final _titles = [
     for (final entry in widget.entries)
       TextEditingController(text: entry.publication.title),
@@ -115,6 +121,24 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
     }
   }
 
+  Widget _labeledRule(String label, Widget field) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      ExcludeSemantics(
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.labelMedium!.copyWith(
+            color: CNPalette.of(context).textSecondary,
+          ),
+        ),
+      ),
+      const SizedBox(height: CNSpace.xxs),
+      MergeSemantics(
+        child: Semantics(label: label, child: field),
+      ),
+    ],
+  );
+
   Widget _rules() => ExpansionTile(
     tilePadding: EdgeInsets.zero,
     childrenPadding: const EdgeInsets.only(bottom: 12),
@@ -124,20 +148,29 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
     title: const Text('按序号生成'),
     children: [
       Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
-            child: TextField(
-              key: const ValueKey('batch-title-prefix'),
-              controller: _prefix,
-              decoration: const InputDecoration(labelText: '前缀'),
+            child: _labeledRule(
+              '前缀',
+              TextField(
+                key: const ValueKey('batch-title-prefix'),
+                controller: _prefix,
+                style: _ruleValueStyle,
+                decoration: _ruleDecoration,
+              ),
             ),
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: TextField(
-              key: const ValueKey('batch-title-suffix'),
-              controller: _suffix,
-              decoration: const InputDecoration(labelText: '后缀'),
+            child: _labeledRule(
+              '后缀',
+              TextField(
+                key: const ValueKey('batch-title-suffix'),
+                controller: _suffix,
+                style: _ruleValueStyle,
+                decoration: _ruleDecoration,
+              ),
             ),
           ),
         ],
@@ -147,29 +180,37 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
-            child: TextField(
-              key: const ValueKey('batch-title-start'),
-              controller: _start,
-              keyboardType: TextInputType.number,
-              decoration: InputDecoration(
-                labelText: '起始序号',
-                errorText: _ruleError,
+            child: _labeledRule(
+              '起始序号',
+              TextField(
+                key: const ValueKey('batch-title-start'),
+                controller: _start,
+                keyboardType: TextInputType.number,
+                style: _ruleValueStyle,
+                decoration: _ruleDecoration.copyWith(errorText: _ruleError),
               ),
             ),
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: CNDropdownButtonFormField<int>(
-              value: _digits,
-              decoration: const InputDecoration(labelText: '序号格式'),
-              items: [
-                for (var digits = 1; digits <= 4; digits++)
-                  DropdownMenuItem(
-                    value: digits,
-                    child: Text('1'.padLeft(digits, '0')),
-                  ),
-              ],
-              onChanged: (value) => setState(() => _digits = value ?? 1),
+            child: _labeledRule(
+              '序号格式',
+              CNDropdownButtonFormField<int>(
+                value: _digits,
+                isExpanded: true,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyMedium?.merge(_ruleValueStyle),
+                decoration: _ruleDecoration,
+                items: [
+                  for (var digits = 1; digits <= 4; digits++)
+                    DropdownMenuItem(
+                      value: digits,
+                      child: Text('1'.padLeft(digits, '0')),
+                    ),
+                ],
+                onChanged: (value) => setState(() => _digits = value ?? 1),
+              ),
             ),
           ),
         ],
