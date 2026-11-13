@@ -40,23 +40,17 @@ public final class ComicNotesIPadPlugin: NSObject, FlutterPlugin, UIAdaptivePres
     ComicNotesIPadFileTransfer.register(with: registrar)
   }
 
-  /// SceneDelegate delivers cold and warm links. Keep only the newest pending
-  /// navigation intent, matching Dart's ready/pause contract, never credentials.
   @discardableResult
   public static func receive(_ url: URL) -> Bool {
     guard let value = IPadTransferPolicy.sourceLink(url) else { return false }
     if let receiver = active, receiver.linksReady {
       receiver.links.invokeMethod("open", arguments: value)
-    } else {
-      pendingLink = value
-    }
+    } else { pendingLink = value }
     return true
   }
 
   public func application(_ application: UIApplication, open url: URL,
-    options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-    Self.receive(url)
-  }
+    options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool { Self.receive(url) }
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
@@ -65,12 +59,9 @@ public final class ComicNotesIPadPlugin: NSObject, FlutterPlugin, UIAdaptivePres
       let pending = Self.pendingLink
       Self.pendingLink = nil
       result(pending)
-    case "pause":
-      linksReady = false
-      result(nil)
+    case "pause": linksReady = false; result(nil)
     case "setTheme":
-      guard let name = call.arguments as? String,
-            ["light", "dark", "system"].contains(name) else {
+      guard let name = call.arguments as? String, ["light", "dark", "system"].contains(name) else {
         result(error("invalid_theme", "无法识别外观设置。")); return
       }
       appearance = name == "light" ? .light : name == "dark" ? .dark : .unspecified
@@ -80,18 +71,14 @@ public final class ComicNotesIPadPlugin: NSObject, FlutterPlugin, UIAdaptivePres
       result(nil)
     case "writeImage", "shareImage", "saveToPhotos":
       guard let args = call.arguments as? [String: Any],
-            let data = (args["png"] as? FlutterStandardTypedData)?.data,
-            Self.validPNG(data) else {
+            let data = (args["png"] as? FlutterStandardTypedData)?.data, Self.validPNG(data) else {
         result(error("invalid_image", "图片为空、格式不正确或超过安全尺寸限制。")); return
       }
       if call.method == "writeImage" {
         UIPasteboard.general.setData(data, forPasteboardType: UTType.png.identifier)
         result(nil)
-      } else if call.method == "saveToPhotos" {
-        savePhoto(data, result: result)
-      } else {
-        share(data, args: args, result: result)
-      }
+      } else if call.method == "saveToPhotos" { savePhoto(data, result: result) }
+      else { share(data, args: args, result: result) }
     default: result(FlutterMethodNotImplemented)
     }
   }
@@ -99,8 +86,7 @@ public final class ComicNotesIPadPlugin: NSObject, FlutterPlugin, UIAdaptivePres
   private static func validPNG(_ data: Data) -> Bool {
     guard !data.isEmpty, data.count <= 64 * 1024 * 1024,
           data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]),
-          let source = CGImageSourceCreateWithData(data as CFData, nil),
-          CGImageSourceGetCount(source) == 1,
+          let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) == 1,
           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
           let width = props[kCGImagePropertyPixelWidth] as? NSNumber,
           let height = props[kCGImagePropertyPixelHeight] as? NSNumber else { return false }
@@ -158,9 +144,9 @@ public final class ComicNotesIPadPlugin: NSObject, FlutterPlugin, UIAdaptivePres
               y: min(max(y, bounds.minY), max(bounds.minY, bounds.maxY - 1)), width: 1, height: 1)
             popover.permittedArrowDirections = []
           }
-          sheet.completionWithItemsHandler = { [weak self] _, _, _, failure in
+          sheet.completionWithItemsHandler = { [weak self, weak sheet] _, _, _, failure in
             DispatchQueue.main.async {
-              guard let self else { return }
+              guard let self, let sheet, self.shareController === sheet else { return }
               self.finishShare(failure == nil ? nil : self.error("share_failed", "未能完成分享，请重试。"))
             }
           }
@@ -181,14 +167,15 @@ public final class ComicNotesIPadPlugin: NSObject, FlutterPlugin, UIAdaptivePres
     guard let result = shareResult else { return }
     shareResult = nil
     shareController = nil
-    if let directory = shareDirectory {
-      fileQueue.async { try? FileManager.default.removeItem(at: directory) }
-    }
+    if let directory = shareDirectory { fileQueue.async { try? FileManager.default.removeItem(at: directory) } }
     shareDirectory = nil
     result(failure)
   }
 
   public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    // A late dismissal from a previous sheet must not cancel a new operation.
+    guard let current = shareController,
+          presentationController.presentedViewController === current else { return }
     finishShare(nil)
   }
 
@@ -199,17 +186,13 @@ public final class ComicNotesIPadPlugin: NSObject, FlutterPlugin, UIAdaptivePres
     PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
       guard let self else { return }
       guard status == .authorized || status == .limited else {
-        DispatchQueue.main.async {
-          result(self.error("photo_access_denied", "相册写入未获授权，可改用系统分享。"))
-        }
+        DispatchQueue.main.async { result(self.error("photo_access_denied", "相册写入未获授权，可改用系统分享。")) }
         return
       }
       PHPhotoLibrary.shared().performChanges({
         PHAssetCreationRequest.forAsset().addResource(with: .photo, data: png, options: nil)
       }, completionHandler: { success, _ in
-        DispatchQueue.main.async {
-          result(success ? nil : self.error("photo_save_failed", "图片未能保存到相册。"))
-        }
+        DispatchQueue.main.async { result(success ? nil : self.error("photo_save_failed", "图片未能保存到相册。")) }
       })
     }
   }

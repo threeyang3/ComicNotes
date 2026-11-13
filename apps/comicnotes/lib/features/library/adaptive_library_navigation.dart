@@ -2,16 +2,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-/// Owns only the presentation of navigation. Bookmarks, shelves, selection and
-/// preferences remain in LibraryScreen. A drawer renders the existing rail;
-/// there is no second destination list which can drift out of sync.
+/// Presentation only: LibraryScreen still owns destinations, shelf selection,
+/// draft confirmation and preferences. The drawer renders its existing rail.
 class AdaptiveLibraryNavigation extends InheritedWidget {
-  const AdaptiveLibraryNavigation({
-    super.key,
-    required this.controller,
-    required this.compact,
-    required super.child,
-  });
+  const AdaptiveLibraryNavigation({super.key, required this.controller,
+    required this.compact, required super.child});
   final LibraryNavigationController controller;
   final bool compact;
 
@@ -40,7 +35,7 @@ class LibraryNavigationController extends ChangeNotifier {
     if (_disposed || !identical(owner, _owner)) return;
     _owner = null;
     _sidebar = null;
-    // Unmount can happen inside a frame; do not rebuild the parent then.
+    // Unmount can happen inside a frame; never rebuild the parent then.
   }
 
   Widget sidebar(double width) => _sidebar?.call(width, false) ??
@@ -48,15 +43,13 @@ class LibraryNavigationController extends ChangeNotifier {
 
   void toggle() {
     final scaffold = scaffoldKey.currentState;
-    if (scaffold == null) return;
-    if (scaffold.isDrawerOpen) {
-      scaffold.closeDrawer();
-    } else {
-      scaffold.openDrawer();
-    }
+    if (_disposed || scaffold == null) return;
+    scaffold.isDrawerOpen ? scaffold.closeDrawer() : scaffold.openDrawer();
   }
 
-  void close() => scaffoldKey.currentState?.closeDrawer();
+  void close() {
+    if (!_disposed) scaffoldKey.currentState?.closeDrawer();
+  }
 
   @override
   void dispose() {
@@ -67,13 +60,11 @@ class LibraryNavigationController extends ChangeNotifier {
   }
 }
 
-/// iPad wide/portrait/split-window layouts share the same child element.
-/// Width changes never rebuild a new library or reset an unsaved note editor.
+/// One stable child element across portrait, landscape and split-window widths.
 class AdaptiveLibraryFrame extends StatefulWidget {
   const AdaptiveLibraryFrame({super.key, required this.child});
   final Widget child;
   static const compactBreakpoint = 760.0;
-
   @override
   State<AdaptiveLibraryFrame> createState() => _AdaptiveLibraryFrameState();
 }
@@ -81,12 +72,8 @@ class AdaptiveLibraryFrame extends StatefulWidget {
 class _AdaptiveLibraryFrameState extends State<AdaptiveLibraryFrame> {
   final _navigation = LibraryNavigationController();
   bool? _compact;
-
   @override
-  void dispose() {
-    _navigation.dispose();
-    super.dispose();
-  }
+  void dispose() { _navigation.dispose(); super.dispose(); }
 
   @override
   Widget build(BuildContext context) {
@@ -95,38 +82,30 @@ class _AdaptiveLibraryFrameState extends State<AdaptiveLibraryFrame> {
       final compact = constraints.maxWidth < AdaptiveLibraryFrame.compactBreakpoint;
       if (_compact != compact) {
         _compact = compact;
-        if (!compact) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && _compact == false) _navigation.close();
-          });
-        }
+        if (!compact) WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _compact == false) _navigation.close();
+        });
       }
-      final drawerWidth = math.min(310.0, math.max(180.0, constraints.maxWidth - 48));
-      return AdaptiveLibraryNavigation(
-        controller: _navigation,
-        compact: compact,
+      final drawerWidth = math.min(310.0, math.max(0.0, constraints.maxWidth - 48));
+      return AdaptiveLibraryNavigation(controller: _navigation, compact: compact,
         child: Scaffold(
           key: _navigation.scaffoldKey,
+          // The workspace Scaffold owns keyboard avoidance. Resizing both
+          // scaffolds would subtract the keyboard twice in a split window.
+          resizeToAvoidBottomInset: false,
           drawerEnableOpenDragGesture: compact,
-          // Keep the ancestor structure stable when rotating or resizing.
-          drawer: Drawer(
-            width: drawerWidth,
-            child: SafeArea(child: ListenableBuilder(
-              listenable: _navigation,
+          drawer: Drawer(width: drawerWidth,
+            child: SafeArea(child: ListenableBuilder(listenable: _navigation,
               builder: (context, _) => Column(children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+                Padding(padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
                   child: Row(children: [
                     const Expanded(child: Text('漫笺',
-                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600))),
+                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600))),
                     IconButton(tooltip: '收起导航', onPressed: _navigation.close,
-                        icon: const Icon(Icons.close)),
-                  ]),
-                ),
+                      icon: const Icon(Icons.close)),
+                  ])),
                 Expanded(child: _navigation.sidebar(drawerWidth)),
-              ]),
-            )),
-          ),
+              ])))),
           body: SafeArea(top: false, child: widget.child),
         ),
       );
