@@ -134,6 +134,33 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     delegate = self
+    let kindleImages = FlutterMethodChannel(name: "comicnotes/kindle-images", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    kindleImages.setMethodCallHandler { call, result in
+      guard call.method == "render", let args = call.arguments as? [String: Any],
+            let bytes = args["bytes"] as? FlutterStandardTypedData,
+            let width = args["width"] as? Int, let height = args["height"] as? Int,
+            let limit = args["limit"] as? Int, let rtl = args["rtl"] as? Bool,
+            let spread = args["spread"] as? String else {
+        result(FlutterMethodNotImplemented); return
+      }
+      let cover = args["cover"] as? String
+      DispatchQueue.global(qos: .userInitiated).async {
+        let response: Any = autoreleasepool {
+          do {
+            return try ManjianKindleImages.render(bytes.data, width: width, height: height,
+              byteLimit: limit, rtl: rtl, spread: spread, cover: cover).map { page in
+                ["bytes": FlutterStandardTypedData(bytes: page.data),
+                 "width": page.width, "height": page.height] as [String: Any]
+              }
+          } catch ManjianKindleImages.Failure.byteLimit {
+            return FlutterError(code: "byte_limit", message: nil, details: nil)
+          } catch {
+            return FlutterError(code: "invalid_image", message: nil, details: nil)
+          }
+        }
+        DispatchQueue.main.async { result(response) }
+      }
+    }
     let readingProgressSync = ManjianReadingProgressSync()
     let progressChannel = FlutterMethodChannel(name: "comicnotes/reading-progress-sync", binaryMessenger: flutterViewController.engine.binaryMessenger)
     progressChannel.setMethodCallHandler { [weak self] call, result in
