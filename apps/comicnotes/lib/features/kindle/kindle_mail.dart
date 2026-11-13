@@ -8,6 +8,7 @@ import 'package:mailer/smtp_server.dart';
 
 import '../../platform/keychain_credential_store.dart';
 import 'kindle_epub.dart';
+import 'kindle_options.dart';
 
 class KindleMailSettings {
   const KindleMailSettings({
@@ -15,12 +16,14 @@ class KindleMailSettings {
     required this.recipient,
     required this.authorizationCode,
     required this.messageLimitMb,
+    this.options = const KindleOptions(),
   });
 
   final String sender;
   final String recipient;
   final String authorizationCode;
   final int messageLimitMb;
+  final KindleOptions options;
 
   // Base64 encodes every 3 bytes as 4 characters and adds CRLF per 76.
   // Leave additional room for the envelope, headers and multipart boundaries.
@@ -61,6 +64,10 @@ class KindleMailSettings {
       recipient: recipient,
       authorizationCode: authorizationCode,
       messageLimitMb: limit,
+      options: KindleOptions.fromFields(
+        fields,
+        defaults: saved?.options ?? const KindleOptions(),
+      ),
     );
   }
 }
@@ -94,6 +101,7 @@ class KindleMail {
       'recipient': settings.recipient,
       'authorizationCode': settings.authorizationCode,
       'messageLimitMb': settings.messageLimitMb.toString(),
+      ...settings.options.toFields(),
     }),
   );
 

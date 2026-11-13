@@ -636,6 +636,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _globalSearch.dispose();
     _genreSearch.dispose();
     _nativeSettings?.dispose();
+    _kindleJob?.dispose();
     if (widget.appPreferences == null) _appPreferences.dispose();
     if (widget.readerPreferences == null) _readerPreferences.dispose();
     if (widget.preparations == null) _covers?.dispose();
@@ -1049,6 +1050,32 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     onClear: _closeSearch,
                   )
                 : null,
+            trailing: _kindleJob == null
+                ? null
+                : ListenableBuilder(
+                    listenable: _kindleJob!,
+                    builder: (context, _) {
+                      final job = _kindleJob!;
+                      return IconButton(
+                        tooltip: 'Kindle · ${job.status}',
+                        style: CNCompactWindowToolbar.buttonStyle(context),
+                        onPressed: () => _showKindleJob(context, job),
+                        icon: Badge(
+                          isLabelVisible:
+                              job.stage == KindleSendStage.failed ||
+                              job.stage == KindleSendStage.sent,
+                          child: job.running
+                              ? const SizedBox.square(
+                                  dimension: 15,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 1.6,
+                                  ),
+                                )
+                              : const Icon(CupertinoIcons.paperplane, size: 17),
+                        ),
+                      );
+                    },
+                  ),
           ),
           body: _LibraryOpeningRow(
             openingTitle: _openingTitle,
@@ -1794,13 +1821,36 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   static const _kindleMail = KindleMail();
-  bool _kindleSending = false;
+  KindleSendJob? _kindleJob;
+  bool _kindleOpening = false, _kindleDialogOpen = false;
   bool get _kindleAvailable =>
       _useNativeSettings && widget.documentsDirectory != null;
 
+  Future<void> _showKindleJob(BuildContext location, KindleSendJob job) async {
+    if (_kindleDialogOpen) return;
+    _kindleDialogOpen = true;
+    try {
+      await showKindleSendDialog(
+        location,
+        job,
+        onSend: () => unawaited(job.run()),
+      );
+    } finally {
+      _kindleDialogOpen = false;
+      if (mounted && !job.running && identical(_kindleJob, job)) {
+        setState(() => _kindleJob = null);
+        job.dispose();
+      }
+    }
+  }
+
   Future<void> _sendToKindle(BuildContext location, LibraryEntry entry) async {
-    if (_kindleSending) return;
-    _kindleSending = true;
+    if (_kindleOpening || _kindleDialogOpen) return;
+    if (_kindleJob case final previous? when previous.running) {
+      await _showKindleJob(location, previous);
+      return;
+    }
+    _kindleOpening = true;
     try {
       final settings = await _kindleMail.read();
       if (!mounted || !location.mounted) return;
@@ -1808,8 +1858,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await _openSettings(category: SettingsCategory.accounts);
         return;
       }
-      await showKindleSendDialog(
-        location,
+      final localCover = entry.publication.coverUri;
+      final job = KindleSendJob(
         title: volumeDisplayName(
           entry,
           includeSeries: true,
@@ -1821,11 +1871,28 @@ class _LibraryScreenState extends State<LibraryScreen> {
         openDocument: (token) =>
             widget.openVolumeDocument?.call(entry.document.id, token) ??
             widget.openDocument(entry.document.id),
+        cover: localCover?.scheme == 'file'
+            ? () async {
+                final file = File.fromUri(localCover!);
+                try {
+                  return await file.readAsBytes();
+                } on FileSystemException {
+                  return null;
+                }
+              }
+            : null,
       );
+      _kindleJob?.dispose();
+      setState(() => _kindleJob = job);
+      if (settings.options.background) {
+        unawaited(job.run());
+      } else {
+        await _showKindleJob(location, job);
+      }
     } catch (_) {
       if (mounted) _showMessage('无法打开 Kindle 发送窗口，请检查本机钥匙串。');
     } finally {
-      _kindleSending = false;
+      _kindleOpening = false;
     }
   }
 

@@ -15,12 +15,13 @@ class LibraryWindowToolbar extends StatelessWidget
     required this.onSources,
     this.onSearch,
     this.search,
+    this.trailing,
   });
   final bool collapsed;
   final VoidCallback onToggleSidebar, onImport, onImportFolder, onAdd;
   final VoidCallback? onSources;
   final VoidCallback? onSearch;
-  final Widget? search;
+  final Widget? search, trailing;
 
   @override
   Size get preferredSize =>
@@ -118,6 +119,7 @@ class LibraryWindowToolbar extends StatelessWidget
                 ),
               ),
             ],
+            ?trailing,
           ],
         ),
       ),
