@@ -321,6 +321,14 @@ const settingsSections = <SettingsSection>[
       detail: '查看收藏、个人标签和追读进度。',
       button: '管理 Bangumi…',
     ),
+    SettingsItem(
+      'kindle',
+      '发送到 Kindle',
+      'paperplane',
+      SettingsControl.action,
+      detail: '使用 QQ 邮箱授权码发送漫画 EPUB。',
+      button: '配置发件',
+    ),
   ]),
   SettingsSection('sync', SettingsCategory.data, '同步与迁移', [
     SettingsItem(
