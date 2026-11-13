@@ -182,15 +182,32 @@ final class BaiduNetdiskStorageSource
   }) async {
     cancellation?.throwIfCancelled();
     final fsid = BaiduLocator.fsid(locator);
-    await _downloadLinks.link(fsid, cancellation: cancellation);
-    cancellation?.throwIfCancelled();
-    return BaiduRandomAccessDataSource(
+    final input = BaiduRandomAccessDataSource(
       sourceId: id,
       fsid: fsid,
       credentials: _api.credentials,
       downloadLinks: _downloadLinks,
       transport: _transport,
     );
+    // Resolve fresh metadata once, keeping not-found errors in the open phase
+    // so the application can try another replica. Cache initialization reuses
+    // this pinned result instead of invalidating and loading a second link.
+    final initializing = input.initialContentRevision();
+    try {
+      if (cancellation == null) {
+        await initializing;
+      } else {
+        await cancellation.wait(initializing);
+      }
+      cancellation?.throwIfCancelled();
+      return input;
+    } catch (_) {
+      // A cancelled waiter does not own the provider's shared metadata work.
+      // Observe its late completion while closing this abandoned handle.
+      initializing.ignore();
+      await input.close();
+      rethrow;
+    }
   }
 
   @override

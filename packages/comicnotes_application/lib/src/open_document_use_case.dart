@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -20,6 +22,7 @@ final class OpenDocumentUseCase {
     this.factory = const DefaultDocumentFactory(),
     this.remoteCacheBlockSize = 256 * 1024,
     this.remoteCacheMaxBytes = 32 * 1024 * 1024,
+    this.persistentCache,
     this.usage,
     this.offline,
   });
@@ -34,6 +37,7 @@ final class OpenDocumentUseCase {
   final DocumentFactory factory;
   final int remoteCacheBlockSize;
   final int remoteCacheMaxBytes;
+  final PersistentRangeCache? persistentCache;
 
   Future<ComicDocument> execute(
     DocumentId documentId, {
@@ -311,6 +315,11 @@ final class OpenDocumentUseCase {
           raw,
           blockSize: remoteCacheBlockSize,
           maxCachedBytes: remoteCacheMaxBytes,
+          persistentCache: persistentCache,
+          persistentIdentity: jsonEncode([
+            storage.id.value,
+            replica.locator.value,
+          ]),
         );
       }
       cancellation?.throwIfCancelled();

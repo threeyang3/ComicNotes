@@ -563,7 +563,8 @@ final class WebDavStorageSource
 final class _WebDavData
     implements
         CancellableRandomAccessDataSource,
-        VersionedRandomAccessDataSource {
+        VersionedRandomAccessDataSource,
+        InitialSourceRevision {
   _WebDavData(this.source, this.locator, this.metadata);
   final WebDavStorageSource source;
   final SourceLocator locator;
@@ -591,6 +592,12 @@ final class _WebDavData
   Future<String?> contentRevision() async {
     _checkOpen();
     return metadata.revision;
+  }
+
+  @override
+  Future<String?> initialContentRevision() async {
+    _checkOpen();
+    return metadata.strongEtag;
   }
 
   @override

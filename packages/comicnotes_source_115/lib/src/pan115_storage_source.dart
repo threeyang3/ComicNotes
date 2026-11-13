@@ -196,11 +196,7 @@ final class Pan115StorageSource
     CancellationToken? cancellation,
   }) => _run(cancellation, (token) async {
     final item = await _file(locator, token);
-    final link = await _credentials._withToken(
-      token,
-      (access) => _api._link(item, access, token),
-    );
-    return _Pan115Reader(this, item, link);
+    return _Pan115Reader(this, item);
   });
 
   @override
@@ -306,8 +302,9 @@ const _listingChanged = SourceException(
 final class _Pan115Reader
     implements
         CancellableRandomAccessDataSource,
-        VersionedRandomAccessDataSource {
-  _Pan115Reader(this._source, this._item, this._link);
+        VersionedRandomAccessDataSource,
+        InitialSourceRevision {
+  _Pan115Reader(this._source, this._item, [this._link]);
 
   final Pan115StorageSource _source;
   final _Pan115Item _item;
@@ -335,6 +332,13 @@ final class _Pan115Reader
     _compare(current);
     return _item.revision;
   }, reader: _lifetime.token);
+
+  @override
+  Future<String?> initialContentRevision() async {
+    _lifetime.token.throwIfCancelled();
+    _source.session.check();
+    return _item.revision;
+  }
 
   @override
   Future<Uint8List> read(int offset, int maxLength) =>
@@ -401,6 +405,13 @@ final class _Pan115Reader
     CancellationToken token, {
     String? range,
   }) async {
+    if (_link == null) {
+      final loading = _linkRenewal ??= _loadLink(
+        revalidate: false,
+      ).whenComplete(() => _linkRenewal = null);
+      await token.wait(loading);
+    }
+    token.throwIfCancelled();
     final generation = _linkGeneration;
     final http = _source._api._http;
     final response = await http.content(_link!, token, range: range);
@@ -408,28 +419,31 @@ final class _Pan115Reader
     await response.close();
     token.throwIfCancelled();
     if (_linkGeneration == generation) {
-      final renewal = _linkRenewal ??= _renewLink().whenComplete(
-        () => _linkRenewal = null,
-      );
+      final renewal = _linkRenewal ??= _loadLink(
+        revalidate: true,
+      ).whenComplete(() => _linkRenewal = null);
       await token.wait(renewal);
     }
     token.throwIfCancelled();
     return http.content(_link!, token, range: range);
   }
 
-  // One link can be rejected by several page reads at once. Keep renewal
-  // bound to the reader and session so cancelling one read leaves it alive.
-  Future<void> _renewLink() => _source._run(null, (token) async {
-    final current = await _source._resolve(_item.locator, token);
-    _compare(current);
-    final link = await _source._credentials._withToken(
-      token,
-      (access) => _source._api._link(current, access, token),
-    );
-    token.throwIfCancelled();
-    _link = link;
-    _linkGeneration++;
-  }, reader: _lifetime.token);
+  // Cache hits need no signed link. Both first acquisition and renewal are
+  // shared by this reader, so cancelling one page leaves other reads alive.
+  Future<void> _loadLink({required bool revalidate}) =>
+      _source._run(null, (token) async {
+        final current = revalidate
+            ? await _source._resolve(_item.locator, token)
+            : _item;
+        _compare(current);
+        final link = await _source._credentials._withToken(
+          token,
+          (access) => _source._api._link(current, access, token),
+        );
+        token.throwIfCancelled();
+        _link = link;
+        _linkGeneration++;
+      }, reader: _lifetime.token);
 
   @override
   Future<void> close() async {

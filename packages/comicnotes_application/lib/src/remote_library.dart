@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -54,11 +55,13 @@ class AddRemotePublication {
     this.inspector = const DefaultDocumentFactory(),
     this.cacheBlockSize = 256 * 1024,
     this.cacheMaxBytes = 32 * 1024 * 1024,
+    this.persistentCache,
   });
   final LibraryCatalog catalog;
   final DocumentInspector inspector;
   final Future<void> Function(Uint8List) validateFirstPage;
   final int cacheBlockSize, cacheMaxBytes;
+  final PersistentRangeCache? persistentCache;
 
   /// Registration is local-only: no stat, link, archive or image reads.
   Future<RemoteImportResult> register({
@@ -239,6 +242,11 @@ class AddRemotePublication {
         raw,
         blockSize: cacheBlockSize,
         maxCachedBytes: cacheMaxBytes,
+        persistentCache: persistentCache,
+        persistentIdentity: jsonEncode([
+          binding.source.id.value,
+          entry.locator.value,
+        ]),
       );
     } catch (_) {
       try {

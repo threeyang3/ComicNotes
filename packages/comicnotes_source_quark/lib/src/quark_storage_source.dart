@@ -385,7 +385,8 @@ final class _PendingQuarkStat {
 final class _QuarkRandomAccess
     implements
         CancellableRandomAccessDataSource,
-        VersionedRandomAccessDataSource {
+        VersionedRandomAccessDataSource,
+        InitialSourceRevision {
   _QuarkRandomAccess(
     this._source,
     this._item, {
@@ -413,6 +414,7 @@ final class _QuarkRandomAccess
   final _lifetime = CancellationController();
   _QuarkLink? _cachedLink;
   Future<_QuarkLink>? _pendingLink;
+  Future<String?>? _initialRevision;
   bool _linkNeedsValidation = false;
   String? _etag;
   String? _md5;
@@ -446,6 +448,24 @@ final class _QuarkRandomAccess
     if (preview == null || revision == null) return revision;
     return 'pdf-preview:$revision:${preview.size}:${preview.pageCount ?? ''}'
         ':${preview.mtime ?? ''}:${_md5 ?? ''}';
+  });
+
+  @override
+  Future<String?> initialContentRevision() => _api._run(_lifetime.token, (
+    token,
+  ) async {
+    // The preview endpoint does not establish that its md5 describes the
+    // rendered representation rather than the original PDF.
+    if (_preview != null) return null;
+    // The stat endpoint supplies only mtime. The fresh link response can carry
+    // a content digest; retain that link for the first actual cache miss.
+    final revision = await (_initialRevision ??= () async {
+      final link = await _getLink(token, ranged: true);
+      final digest = link.md5;
+      return digest == null ? null : 'md5:$digest';
+    }());
+    token.throwIfCancelled();
+    return revision;
   });
 
   Future<void> _checkCurrentVersion(CancellationToken cancellation) async {
@@ -614,7 +634,7 @@ final class _QuarkRandomAccess
       }
     }
     if ((next.size != null && next.size != _size) ||
-        (_md5 != null && next.md5 != null && next.md5 != _md5)) {
+        (_md5 != null && next.md5 != _md5)) {
       throw _changed;
     }
     cancellation.throwIfCancelled();

@@ -11,8 +11,8 @@ void main() {
   late Directory root;
   setUp(() async {
     root = await Directory.systemTemp.createTemp('manjian-upgrade-');
+    addTearDown(() => root.delete(recursive: true));
   });
-  tearDown(() async => root.delete(recursive: true));
   String path(String name) => '${root.path}/$name';
 
   test(
@@ -75,16 +75,28 @@ void main() {
     },
   );
 
-  test('rebuildable caches alone do not block a first installation', () async {
-    final cache = Directory(path('covers'))..createSync();
-    File('${cache.path}/thumbnail.png').writeAsStringSync('cached image');
-    final database = await openLibraryDatabase(root);
-    database.dispose();
-    expect(
-      File('${cache.path}/thumbnail.png').readAsStringSync(),
-      'cached image',
+  for (final name in [
+    'covers',
+    'remote-pdf-cache',
+    'remote-range-cache',
+    'series-link-icons',
+  ]) {
+    test(
+      'rebuildable $name alone does not block a first installation',
+      () async {
+        final cache = Directory(path(name))..createSync();
+        final cachedFile = File('${cache.path}/cached-data')
+          ..writeAsStringSync('replaceable bytes');
+        final database = await openLibraryDatabase(root);
+        try {
+          expect(database.userVersion, comicNotesSchemaVersion);
+          expect(cachedFile.readAsStringSync(), 'replaceable bytes');
+        } finally {
+          database.dispose();
+        }
+      },
     );
-  });
+  }
 
   test('newer schema is rejected without modifying the database', () async {
     final file = File(path('comicnotes.sqlite'));

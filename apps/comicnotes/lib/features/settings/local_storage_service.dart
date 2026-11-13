@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 enum StorageCacheKind {
   covers('covers'),
   remoteDocuments('remote-pdf-cache'),
+  remoteRanges('remote-range-cache'),
   linkIcons('series-link-icons');
 
   const StorageCacheKind(this.directoryName);

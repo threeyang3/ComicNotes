@@ -129,6 +129,18 @@ Future<AppDependencies> openAppDependencies({
     applicationBundle: _applicationBundle(),
     activities: cacheActivities,
   );
+  final rangeActivity = cacheActivities[StorageCacheKind.remoteRanges]!;
+  final persistentCache = PersistentRangeCache(
+    Directory(cachePath(StorageCacheKind.remoteRanges)),
+    acquire: rangeActivity.acquire,
+    generation: () => rangeActivity.generation,
+    onReadSummary: (sample) => debugPrint(
+      'Remote range cache versioned=${sample.versioned} '
+      'disk_hit_bytes=${sample.diskHitBytes} '
+      'source_read_ranges=${sample.sourceReadRanges} '
+      'source_read_bytes=${sample.sourceReadBytes}',
+    ),
+  );
   if (!isolated) {
     await LibraryBackup(directory.path).applyPendingRestore();
   }
@@ -248,11 +260,13 @@ Future<AppDependencies> openAppDependencies({
     sources: sources,
     usage: usage,
     offline: offline.store,
+    persistentCache: persistentCache,
   );
   final importer = AddRemotePublication(
     catalog: catalog,
     validateFirstPage: validatePageImage,
     inspector: factory,
+    persistentCache: persistentCache,
   );
   late final RemotePreparationController preparations;
   final covers = CoverCache(

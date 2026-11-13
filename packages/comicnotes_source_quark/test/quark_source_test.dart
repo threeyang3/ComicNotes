@@ -24,6 +24,132 @@ const _previewUrl = 'https://$_previewHost/object?signature=fixture';
 
 void main() {
   test(
+    'initial digest is fresh per open and reuses the acquired link',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      fixture.linkMd5 = md5.convert(fixture.content).toString();
+      final first = await fixture.source.openRandomAccess(
+        QuarkLocator.file(_fid),
+      );
+      addTearDown(first.close);
+      final initial = first as InitialSourceRevision;
+      final revision = 'md5:${fixture.linkMd5}';
+      expect(
+        await Future.wait([
+          initial.initialContentRevision(),
+          initial.initialContentRevision(),
+        ]),
+        [revision, revision],
+      );
+      expect(fixture.linkRequests, 1);
+      expect(fixture.downloaded, 0);
+      expect(
+        fixture.requests.where((r) => r.uri.path.endsWith('/file/info')),
+        hasLength(1),
+      );
+      expect(await first.read(1, 2), [1, 2]);
+      expect(fixture.linkRequests, 1);
+      await first.close();
+      await expectLater(
+        initial.initialContentRevision(),
+        _sourceFailure(SourceErrorKind.cancelled),
+      );
+
+      fixture.content[0] = 201;
+      fixture.linkMd5 = md5.convert(fixture.content).toString();
+      final second = await fixture.source.openRandomAccess(
+        QuarkLocator.file(_fid),
+      );
+      addTearDown(second.close);
+      final next = second as InitialSourceRevision;
+      expect(await next.initialContentRevision(), isNot(revision));
+      expect(fixture.linkRequests, 2);
+      expect(fixture.downloaded, 2);
+      fixture.session.revoke();
+      await expectLater(
+        next.initialContentRevision(),
+        _sourceFailure(SourceErrorKind.cancelled),
+      );
+    },
+  );
+
+  test(
+    'mtime or invalid digests never authorize persistent byte reuse',
+    () async {
+      for (final value in [null, '', 'mtime:$_mtime', 'not-a-digest']) {
+        final fixture = _Fixture()..linkMd5 = value;
+        addTearDown(fixture.close);
+        final input = await fixture.source.openRandomAccess(
+          QuarkLocator.file(_fid),
+        );
+        addTearDown(input.close);
+        final initial = input as InitialSourceRevision;
+        expect(await initial.initialContentRevision(), isNull);
+        expect(await initial.initialContentRevision(), isNull);
+        expect(fixture.linkRequests, 1);
+        expect(fixture.downloaded, 0);
+      }
+    },
+  );
+
+  test('renewal cannot lose or change a pinned content digest', () async {
+    for (final nextDigest in [null, '0' * 32]) {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      fixture.linkMd5 = md5.convert(fixture.content).toString();
+      final input = await fixture.source.openRandomAccess(
+        QuarkLocator.file(_fid),
+      );
+      addTearDown(input.close);
+      expect(
+        await (input as InitialSourceRevision).initialContentRevision(),
+        isNotNull,
+      );
+      fixture
+        ..linkMd5 = nextDigest
+        ..downloadReply = (_) =>
+            QuarkResponse(statusCode: 403, body: const Stream.empty());
+      await expectLater(
+        input.read(0, 2),
+        _sourceFailure(SourceErrorKind.integrity),
+      );
+      expect(fixture.linkRequests, 2);
+      expect(fixture.downloaded, 0);
+    }
+  });
+
+  test(
+    'PDF preview requires a validator for the rendered representation',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      fixture.row['file_name'] = '漫画.pdf';
+      fixture.previewReply = () => _json({
+        'code': 0,
+        'data': {
+          'fid': _fid,
+          'download_url': _previewUrl,
+          'size': fixture.content.length,
+          'page_number': 1,
+          'md5': md5.convert(fixture.content).toString(),
+        },
+      });
+      final preview = await fixture.source.openPdfPreview(
+        QuarkLocator.file(_fid),
+      );
+      addTearDown(preview.source.close);
+      expect(
+        await (preview.source as InitialSourceRevision)
+            .initialContentRevision(),
+        isNull,
+      );
+      expect(fixture.linkRequests, 0);
+      expect(fixture.downloaded, 0);
+    },
+  );
+
+  test(
     'preserves original FIDs, separates directories and validates locators',
     () {
       final file = QuarkLocator.file(_fid);

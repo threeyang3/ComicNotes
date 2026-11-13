@@ -71,10 +71,12 @@ class SessionStorageSource
 class _SessionData
     implements
         CancellableRandomAccessDataSource,
-        VersionedRandomAccessDataSource {
+        VersionedRandomAccessDataSource,
+        InitialSourceRevision {
   _SessionData(this.inner, this.session);
   final RandomAccessDataSource inner;
   final SourceSession session;
+  bool _closed = false;
   @override
   String get identifier => inner.identifier;
   @override
@@ -83,6 +85,16 @@ class _SessionData
     return input is VersionedRandomAccessDataSource
         ? input.contentRevision()
         : null;
+  });
+  @override
+  Future<String?> initialContentRevision() => session.protect(() async {
+    if (_closed) throw StateError('Data source is closed');
+    final input = inner;
+    final revision = input is InitialSourceRevision
+        ? await input.initialContentRevision()
+        : null;
+    if (_closed) throw StateError('Data source is closed');
+    return revision;
   });
   @override
   bool get supportsRandomAccess => inner.supportsRandomAccess;
@@ -119,5 +131,8 @@ class _SessionData
   Future<Uint8List> read(int offset, int maxLength) =>
       session.protect(() => inner.read(offset, maxLength));
   @override
-  Future<void> close() => inner.close();
+  Future<void> close() {
+    _closed = true;
+    return inner.close();
+  }
 }
