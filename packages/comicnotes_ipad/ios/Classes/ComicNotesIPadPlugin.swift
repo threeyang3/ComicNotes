@@ -4,13 +4,12 @@ import Photos
 import ImageIO
 import UniformTypeIdentifiers
 
-/// iPad system boundaries for existing shared Dart workflows. No networking,
-/// credentials, PDF engine, background scanning or extra runtime is installed.
+/// iPad bridges for the shared UI. No credentials, network clients or scanner.
 public final class ComicNotesIPadPlugin: NSObject, FlutterPlugin, UIAdaptivePresentationControllerDelegate {
   private static weak var active: ComicNotesIPadPlugin?
   private static var pendingLink: String?
-  private var linksReady = false
   private let links: FlutterMethodChannel
+  private var linksReady = false
   private let fileQueue = DispatchQueue(label: "com.manjian.ipad.export", qos: .userInitiated)
   private var shareResult: FlutterResult?
   private var shareDirectory: URL?
@@ -38,16 +37,14 @@ public final class ComicNotesIPadPlugin: NSObject, FlutterPlugin, UIAdaptivePres
         channel: FlutterMethodChannel(name: name, binaryMessenger: registrar.messenger()))
     }
     registrar.addApplicationDelegate(instance)
+    ComicNotesIPadFileTransfer.register(with: registrar)
   }
 
-  /// Called by SceneDelegate for cold and warm launches. Keep only the newest
-  /// pending navigation intent, matching Dart's existing ready/pause contract.
+  /// SceneDelegate delivers cold and warm links. Keep only the newest pending
+  /// navigation intent, matching Dart's ready/pause contract, never credentials.
   @discardableResult
   public static func receive(_ url: URL) -> Bool {
-    guard url.scheme?.lowercased() == "manjian",
-          let host = url.host?.lowercased(), ["note", "series", "document"].contains(host),
-          url.user == nil, url.password == nil, url.absoluteString.utf8.count <= 4096 else { return false }
-    let value = url.absoluteString
+    guard let value = IPadTransferPolicy.sourceLink(url) else { return false }
     if let receiver = active, receiver.linksReady {
       receiver.links.invokeMethod("open", arguments: value)
     } else {
@@ -88,7 +85,6 @@ public final class ComicNotesIPadPlugin: NSObject, FlutterPlugin, UIAdaptivePres
         result(error("invalid_image", "图片为空、格式不正确或超过安全尺寸限制。")); return
       }
       if call.method == "writeImage" {
-        // Never read the clipboard, and do not turn an image copy into a path.
         UIPasteboard.general.setData(data, forPasteboardType: UTType.png.identifier)
         result(nil)
       } else if call.method == "saveToPhotos" {
@@ -120,7 +116,8 @@ public final class ComicNotesIPadPlugin: NSObject, FlutterPlugin, UIAdaptivePres
     guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
       .first(where: { $0.activationState == .foregroundActive }),
       let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController,
-      root.viewIfLoaded?.window != nil, root.presentedViewController == nil else { return nil }
+      root.viewIfLoaded?.window != nil, root.presentedViewController == nil,
+      !root.isBeingPresented, !root.isBeingDismissed else { return nil }
     return root
   }
 
@@ -173,7 +170,9 @@ public final class ComicNotesIPadPlugin: NSObject, FlutterPlugin, UIAdaptivePres
         }
       } catch {
         try? FileManager.default.removeItem(at: directory)
-        DispatchQueue.main.async { self.finishShare(self.error("export_failed", "无法准备分享图片，请检查可用空间。")) }
+        DispatchQueue.main.async {
+          self.finishShare(self.error("export_failed", "无法准备分享图片，请检查可用空间。"))
+        }
       }
     }
   }
@@ -200,13 +199,17 @@ public final class ComicNotesIPadPlugin: NSObject, FlutterPlugin, UIAdaptivePres
     PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
       guard let self else { return }
       guard status == .authorized || status == .limited else {
-        DispatchQueue.main.async { result(self.error("photo_access_denied", "相册写入未获授权，可改用系统分享。")) }
+        DispatchQueue.main.async {
+          result(self.error("photo_access_denied", "相册写入未获授权，可改用系统分享。"))
+        }
         return
       }
       PHPhotoLibrary.shared().performChanges({
         PHAssetCreationRequest.forAsset().addResource(with: .photo, data: png, options: nil)
       }, completionHandler: { success, _ in
-        DispatchQueue.main.async { result(success ? nil : self.error("photo_save_failed", "图片未能保存到相册。")) }
+        DispatchQueue.main.async {
+          result(success ? nil : self.error("photo_save_failed", "图片未能保存到相册。"))
+        }
       })
     }
   }

@@ -2,14 +2,17 @@ import Flutter
 import UIKit
 import UniformTypeIdentifiers
 
-/// Transfers complete, staged backups through Files. It never retains access
-/// to arbitrary user folders, moves an original comic, or edits the live DB.
-final class ComicNotesIPadFileTransfer: NSObject, FlutterPlugin, UIDocumentPickerDelegate {
+/// Files receives complete copies. The live library and selected originals
+/// are never modified by this bridge; temporary imports carry an opaque lease.
+final class ComicNotesIPadFileTransfer: NSObject, FlutterPlugin,
+    UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
   private let queue = DispatchQueue(label: "com.manjian.ipad.file-transfer", qos: .userInitiated)
   private var result: FlutterResult?
   private var importing = false
+  private var processing = false
   private var picker: UIDocumentPickerViewController?
   private var imported: [String: URL] = [:]
+  private var releasing: Set<String> = []
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let instance = ComicNotesIPadFileTransfer()
@@ -19,16 +22,30 @@ final class ComicNotesIPadFileTransfer: NSObject, FlutterPlugin, UIDocumentPicke
 
   func handle(_ call: FlutterMethodCall, result reply: @escaping FlutterResult) {
     if call.method == "releaseImport" {
-      guard let token = call.arguments as? String, let directory = imported.removeValue(forKey: token) else {
+      guard let token = call.arguments as? String, let directory = imported[token] else {
         reply(nil); return
       }
-      queue.async {
+      guard !releasing.contains(token) else {
+        reply(failure("busy", "临时备份正在清理。")); return
+      }
+      releasing.insert(token)
+      queue.async { [weak self] in
+        guard let self else { return }
         do {
-          try FileManager.default.removeItem(at: directory)
-          DispatchQueue.main.async { reply(nil) }
+          if FileManager.default.fileExists(atPath: directory.path) {
+            try FileManager.default.removeItem(at: directory)
+          }
+          DispatchQueue.main.async {
+            self.releasing.remove(token)
+            self.imported.removeValue(forKey: token)
+            reply(nil)
+          }
         } catch {
-          DispatchQueue.main.async { reply(FlutterError(code: "cleanup_failed",
-            message: "临时备份未能清理，请检查可用存储。", details: nil)) }
+          DispatchQueue.main.async {
+            self.releasing.remove(token)
+            // Retain the lease so cleanup can be retried after a failure.
+            reply(self.failure("cleanup_failed", "临时备份未能清理，请检查可用存储。"))
+          }
         }
       }
       return
@@ -37,7 +54,7 @@ final class ComicNotesIPadFileTransfer: NSObject, FlutterPlugin, UIDocumentPicke
       reply(FlutterMethodNotImplemented); return
     }
     guard result == nil, let presenter = presenter() else {
-      reply(FlutterError(code: "busy", message: "请关闭当前系统窗口后再选择文件。", details: nil)); return
+      reply(failure("busy", "请关闭当前系统窗口后再选择文件。")); return
     }
     result = reply
     importing = call.method == "importBackup"
@@ -46,28 +63,29 @@ final class ComicNotesIPadFileTransfer: NSObject, FlutterPlugin, UIDocumentPicke
       return
     }
     guard let path = call.arguments as? String else {
-      finish(FlutterError(code: "invalid_path", message: "导出目录无效。", details: nil)); return
+      finish(failure("invalid_path", "导出目录无效。")); return
     }
-    // Only the app's own temporary output can be exported by this bridge.
     let candidate = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
-    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL
-    let resolved = candidate.resolvingSymlinksInPath().standardizedFileURL
-    guard resolved.path.hasPrefix(root.path + "/") else {
-      finish(FlutterError(code: "invalid_path", message: "请先在临时目录生成完整导出。", details: nil)); return
+    let root = FileManager.default.temporaryDirectory
+    guard IPadTransferPolicy.isDescendant(candidate, of: root) else {
+      finish(failure("invalid_path", "请先在临时目录生成完整导出。")); return
     }
+    let resolved = candidate.resolvingSymlinksInPath().standardizedFileURL
+    processing = true
     queue.async { [weak self] in
       guard let self else { return }
       do {
         try self.checkTree(resolved)
         DispatchQueue.main.async {
           guard let presenter = self.presenter() else {
-            self.finish(FlutterError(code: "unavailable", message: "请回到漫笺后重试。", details: nil)); return
+            self.finish(self.failure("unavailable", "请回到漫笺后重试。")); return
           }
+          self.processing = false
           self.present(UIDocumentPickerViewController(forExporting: [resolved], asCopy: true), from: presenter)
         }
       } catch {
         DispatchQueue.main.async {
-          self.finish(FlutterError(code: "invalid_export", message: "导出内容不是完整的普通文件目录。", details: nil))
+          self.finish(self.failure("invalid_export", "导出内容不是完整的普通文件目录。"))
         }
       }
     }
@@ -78,17 +96,24 @@ final class ComicNotesIPadFileTransfer: NSObject, FlutterPlugin, UIDocumentPicke
     picker.delegate = self
     self.picker = picker
     presenter.present(picker, animated: true)
+    picker.presentationController?.delegate = self
   }
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-    finish(importing ? nil : false)
+    if !processing { finish(importing ? nil : false) }
+  }
+
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    if !processing { finish(importing ? nil : false) }
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    guard result != nil, !processing else { return }
     guard let url = urls.first, urls.count == 1 else {
       finish(importing ? nil : false); return
     }
     if !importing { finish(true); return }
+    processing = true
     let accessed = url.startAccessingSecurityScopedResource()
     queue.async { [weak self] in
       defer { if accessed { url.stopAccessingSecurityScopedResource() } }
@@ -101,13 +126,19 @@ final class ComicNotesIPadFileTransfer: NSObject, FlutterPlugin, UIDocumentPicke
         let target = stage.appendingPathComponent("backup", isDirectory: true)
         var coordinationError: NSError?
         var copyError: Error?
-        NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges,
+        NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: url, options: .withoutChanges,
           error: &coordinationError) { source in
           do {
             let manifest = source.appendingPathComponent("backup.json")
             let attrs = try manifest.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
             guard attrs.isRegularFile == true, attrs.isSymbolicLink != true,
                   let size = attrs.fileSize, size > 0, size <= 8 * 1024 * 1024 else {
+              throw CocoaError(.fileReadCorruptFile)
+            }
+            let data = try Data(contentsOf: manifest)
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  json["format"] as? String == "manjian-library-backup",
+                  let version = json["version"] as? Int, (1...3).contains(version) else {
               throw CocoaError(.fileReadCorruptFile)
             }
             try self.checkTree(source)
@@ -127,8 +158,8 @@ final class ComicNotesIPadFileTransfer: NSObject, FlutterPlugin, UIDocumentPicke
       } catch {
         try? FileManager.default.removeItem(at: stage)
         DispatchQueue.main.async {
-          self.finish(FlutterError(code: "import_failed",
-            message: "未能读取备份。请选择含 backup.json 的完整漫笺备份目录，并检查空间与文件权限。", details: nil))
+          self.finish(self.failure("import_failed",
+            "未能读取备份。请选择含 backup.json 的完整漫笺备份目录，并检查空间与文件权限。"))
         }
       }
     }
@@ -159,13 +190,19 @@ final class ComicNotesIPadFileTransfer: NSObject, FlutterPlugin, UIDocumentPicke
     guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
       .first(where: { $0.activationState == .foregroundActive }),
       let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController,
-      root.viewIfLoaded?.window != nil, root.presentedViewController == nil else { return nil }
+      root.viewIfLoaded?.window != nil, root.presentedViewController == nil,
+      !root.isBeingPresented, !root.isBeingDismissed else { return nil }
     return root
+  }
+
+  private func failure(_ code: String, _ message: String) -> FlutterError {
+    FlutterError(code: code, message: message, details: nil)
   }
 
   private func finish(_ value: Any?) {
     let reply = result
     result = nil
+    processing = false
     picker = nil
     reply?(value)
   }

@@ -4,8 +4,24 @@ import 'package:flutter/services.dart';
 
 Future<void> showFileAssociations(BuildContext context) => showDialog<void>(
   context: context,
-  builder: (_) => const _FileAssociations(),
+  builder: (_) => Theme.of(context).platform == TargetPlatform.iOS
+      ? const _IPadOpenFiles() : const _FileAssociations(),
 );
+
+class _IPadOpenFiles extends StatelessWidget {
+  const _IPadOpenFiles();
+  @override
+  Widget build(BuildContext context) => CNDialog(
+    title: const Text('在 iPad 上打开漫画'),
+    content: const SizedBox(width: 460, child: Text(
+      '在“文件”中长按 CBZ、图片 EPUB 或 MOBI，选择“共享 → 漫笺预览”；'
+      '也可以使用漫笺顶栏的“＋”导入文件或文件夹。\n\n'
+      'iPad 不提供与 Finder“全部更改”相同的默认打开方式设置。'
+      '导入会保留原件，并建立应用内可持续读取的副本。PDF 暂不开放。',
+    )),
+    actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('完成'))],
+  );
+}
 
 class _FileAssociations extends StatefulWidget {
   const _FileAssociations();
@@ -17,21 +33,15 @@ class _FileAssociationsState extends State<_FileAssociations> {
   static const _channel = MethodChannel('comicnotes/file-access');
   String? _busy, _message;
   Future<void> _set(String extension) async {
-    setState(() {
-      _busy = extension;
-      _message = null;
-    });
+    setState(() { _busy = extension; _message = null; });
     try {
       await _channel.invokeMethod<void>('setDefault', extension);
       if (mounted) setState(() => _message = '已将 .$extension 文件的默认打开方式设为漫笺。');
     } on PlatformException catch (error) {
       if (mounted) setState(() => _message = error.message ?? '系统未更改默认打开方式。');
     } on MissingPluginException {
-      if (mounted) {
-        setState(
-          () => _message = '在 Finder 中选中漫画，打开“显示简介 → 打开方式”，选择漫笺并点“全部更改”。',
-        );
-      }
+      if (mounted) setState(() => _message =
+          '在 Finder 中选中漫画，打开“显示简介 → 打开方式”，选择漫笺并点“全部更改”。');
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -40,33 +50,18 @@ class _FileAssociationsState extends State<_FileAssociations> {
   @override
   Widget build(BuildContext context) => CNDialog(
     title: const Text('漫画文件的默认打开方式'),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
+    content: Column(mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('选择需要交给漫笺打开的格式。系统可能会要求确认；其他格式保持原来的打开方式。'),
         for (final (extension, label) in [
-          ('cbz', 'CBZ 漫画'),
-          ('epub', 'EPUB（漫笺用于图片漫画）'),
-          ('mobi', 'MOBI 6 图片漫画'),
-          ('pdf', 'PDF'),
-        ])
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(label),
-            trailing: TextButton(
-              onPressed: _busy == null ? () => _set(extension) : null,
-              child: Text(_busy == extension ? '正在设置…' : '设为默认'),
-            ),
-          ),
+          ('cbz', 'CBZ 漫画'), ('epub', 'EPUB（漫笺用于图片漫画）'),
+          ('mobi', 'MOBI 6 图片漫画'), ('pdf', 'PDF'),
+        ]) ListTile(contentPadding: EdgeInsets.zero, title: Text(label),
+            trailing: TextButton(onPressed: _busy == null ? () => _set(extension) : null,
+              child: Text(_busy == extension ? '正在设置…' : '设为默认'))),
         if (_message != null) Text(_message!),
-      ],
-    ),
-    actions: [
-      TextButton(
-        onPressed: _busy == null ? () => Navigator.pop(context) : null,
-        child: const Text('完成'),
-      ),
-    ],
+      ]),
+    actions: [TextButton(onPressed: _busy == null ? () => Navigator.pop(context) : null,
+        child: const Text('完成'))],
   );
 }
