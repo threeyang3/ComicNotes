@@ -1337,7 +1337,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                               .value
                                               .showPublicationStatusOnCovers,
                                       onSendToKindle: _kindleAvailable
-                                          ? (entry) => _sendToKindle(context, entry)
+                                          ? (entry) =>
+                                                _sendToKindle(context, entry)
                                           : null,
                                       onReview: _reviewPublication,
                                       onRemark: _remarkPublication,

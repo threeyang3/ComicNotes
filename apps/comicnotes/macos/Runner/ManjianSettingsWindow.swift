@@ -43,6 +43,8 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
   private var hasShown = false
   private var observer: NSObjectProtocol?
 
+  var visibleWindow: NSWindow? { window.isVisible ? window : nil }
+
   init(channel: FlutterMethodChannel) {
     self.channel = channel
     super.init()
