@@ -4,6 +4,15 @@ import 'package:flutter/material.dart';
 
 import 'author_filter.dart';
 
+Future<LibraryAuthorFilter?> showLibraryAuthorFilter(
+  BuildContext context, {
+  required LibraryAuthorFilter initial,
+  required List<LibraryAuthorOption> options,
+}) => showDialog<LibraryAuthorFilter>(
+  context: context,
+  builder: (_) => _AuthorFilterDialog(initial: initial, options: options),
+);
+
 /// Shared by the desktop library, shelf picker and iPad library. Candidates
 /// are collected only when the chooser opens, never from comic file contents.
 class LibraryAuthorFilterButton extends StatelessWidget {
@@ -37,12 +46,10 @@ class LibraryAuthorFilterButton extends StatelessWidget {
     final palette = CNPalette.of(context);
     final color = filter.isAll ? palette.textSecondary : palette.accent;
     Future<void> choose() async {
-      final result = await showDialog<LibraryAuthorFilter>(
-        context: context,
-        builder: (_) => _AuthorFilterDialog(
-          initial: filter,
-          options: libraryAuthorOptions(series),
-        ),
+      final result = await showLibraryAuthorFilter(
+        context,
+        initial: filter,
+        options: libraryAuthorOptions(series),
       );
       if (context.mounted && result != null) onChanged?.call(result);
     }

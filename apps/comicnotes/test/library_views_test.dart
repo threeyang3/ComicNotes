@@ -155,9 +155,7 @@ void main() {
     expect(progressBar.value, closeTo(2 / 3, .001));
     expect(progressBar.semanticLabel, '系列进度');
 
-    await tester.tap(find.byTooltip('书库选项'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('切换列表'));
+    await tester.tap(find.byTooltip('切换到列表视图'));
     await tester.pumpAndSettle();
     expect(find.text('最近读到'), findsOneWidget);
     expect(find.text('第 5 卷 · 10% · 日版'), findsOneWidget);
@@ -514,6 +512,8 @@ void main() {
           .width;
       await tester.tap(find.byTooltip('书库选项'));
       await tester.pumpAndSettle();
+      expect(find.text('切换网格'), findsNothing);
+      expect(find.text('切换列表'), findsNothing);
       await tester.tap(
         find.ancestor(
           of: find.text('封面尺寸：大'),
@@ -527,9 +527,7 @@ void main() {
         tester.getSize(find.byType(CNPosterCard).first).width,
         greaterThan(originalWidth),
       );
-      await tester.tap(find.byTooltip('书库选项'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('切换列表'));
+      await tester.tap(find.byTooltip('切换到列表视图'));
       await tester.pumpAndSettle();
       expect(find.byType(CNPosterCard), findsNothing);
       expect(find.byType(ComicCover), findsNothing);
@@ -552,7 +550,11 @@ void main() {
       );
       expect(
         tester.getTopLeft(cover).dx,
-        greaterThan(tester.getTopRight(row('Beta')).dx),
+        greaterThan(
+          tester
+              .getTopLeft(find.byKey(const ValueKey('library-preview-resize')))
+              .dx,
+        ),
       );
       await tester.tap(find.byTooltip('书库选项'));
       await tester.pumpAndSettle();
@@ -586,9 +588,7 @@ void main() {
       expect(find.text('Alpha volume'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('书库选项'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('切换网格'));
+      await tester.tap(find.byTooltip('切换到画廊视图'));
       await tester.pumpAndSettle();
       expect(find.byType(CNPosterCard), findsNWidgets(2));
       expect(catalog.entries.map((e) => e.document.id), ids);
@@ -634,14 +634,13 @@ void main() {
       ),
     );
 
-    Future<void> openMenu() async {
-      await tester.tap(find.byTooltip('书库选项'));
-      await tester.pumpAndSettle();
-    }
-
     Future<void> openColumns() async {
-      await openMenu();
-      await tester.tap(find.text('显示栏目…'));
+      final toolbar = find.byKey(const ValueKey('library-browse-controls'));
+      final columns = find.descendant(
+        of: toolbar,
+        matching: find.byKey(const ValueKey('library-table-columns')),
+      );
+      await tester.tap(columns);
       await tester.pumpAndSettle();
     }
 
@@ -653,11 +652,32 @@ void main() {
     expect(find.textContaining('CBZ'), findsNothing);
     await tester.tap(find.text('系列'));
     await tester.pumpAndSettle();
-    await openMenu();
-    expect(find.text('显示栏目…'), findsNothing);
-    await tester.tap(find.text('切换列表'));
+    expect(find.byKey(const ValueKey('library-table-columns')), findsNothing);
+    await tester.tap(find.byTooltip('切换到列表视图'));
     await tester.pumpAndSettle();
     expect(find.text('作者'), findsNothing);
+
+    final filter = find.descendant(
+      of: find.byKey(const ValueKey('library-browse-controls')),
+      matching: find.byKey(const ValueKey('library-table-filters')),
+    );
+    final columnButton = find.byKey(const ValueKey('library-table-columns'));
+    expect(tester.getCenter(filter).dy, tester.getCenter(columnButton).dy);
+    await tester.tap(filter);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('添加条件'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '无结果');
+    await tester.pump();
+    await tester.tap(find.text('应用筛选'));
+    await tester.pumpAndSettle();
+    expect(find.text('没有符合筛选条件的漫画'), findsOneWidget);
+    expect(find.byTooltip('筛选（1）'), findsOneWidget);
+    await tester.tap(filter);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清除筛选'));
+    await tester.pumpAndSettle();
+    expect(find.text('没有符合筛选条件的漫画'), findsNothing);
 
     await openColumns();
     await tester.tap(find.byTooltip('自定义库内卷数'));
@@ -682,10 +702,33 @@ void main() {
     expect(preferences.value.singleBookColumnStyles, isEmpty);
 
     await openColumns();
-    await tester.tap(find.widgetWithText(CNCheckboxListTile, '系列进度'));
+    final linkHandle = find.byKey(
+      const ValueKey('library-column-reorder-relatedLinks'),
+    );
+    final statusHandle = find.byKey(
+      const ValueKey('library-column-reorder-publicationStatus'),
+    );
+    final distance =
+        tester.getCenter(statusHandle).dy - tester.getCenter(linkHandle).dy;
+    await tester.drag(linkHandle, Offset(0, distance - 8));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('library-column-visible-progress')),
+    );
     await tester.tap(find.text('应用'));
     await tester.pumpAndSettle();
     expect(find.text('系列进度'), findsNothing);
+    expect(preferences.value.seriesColumnOrder.first, 'relatedLinks');
+    final linkHeader = find.byKey(
+      const ValueKey('library-column-header-relatedLinks'),
+    );
+    final statusHeader = find.byKey(
+      const ValueKey('library-column-header-publicationStatus'),
+    );
+    expect(
+      tester.getTopLeft(linkHeader).dx,
+      lessThan(tester.getTopLeft(statusHeader).dx),
+    );
     expect(find.text('作者'), findsOneWidget);
     expect(
       find.descendant(
@@ -704,12 +747,16 @@ void main() {
     expect(find.text('格式'), findsNothing);
     expect(find.text('CBZ'), findsNothing);
     await openColumns();
-    await tester.tap(find.widgetWithText(CNCheckboxListTile, '格式'));
+    await tester.tap(
+      find.byKey(const ValueKey('library-column-visible-format')),
+    );
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(preferences.value.visibleSingleBookColumns, isNull);
     await openColumns();
-    await tester.tap(find.widgetWithText(CNCheckboxListTile, '格式'));
+    await tester.tap(
+      find.byKey(const ValueKey('library-column-visible-format')),
+    );
     await tester.tap(find.text('应用'));
     await tester.pumpAndSettle();
     expect(find.text('格式'), findsOneWidget);
@@ -746,7 +793,7 @@ void main() {
     expect(find.text('单本').hitTestable(), findsOneWidget);
     expect(find.byTooltip('书库选项').hitTestable(), findsOneWidget);
     final controlsY = tester.getCenter(find.text('系列')).dy;
-    for (final tooltip in ['筛选阅读状态', '筛选连载状态', '开启多选', '书库选项']) {
+    for (final tooltip in ['筛选', '开启多选', '书库选项']) {
       expect(
         tester.getCenter(find.byTooltip(tooltip)).dy,
         closeTo(controlsY, 1),
@@ -757,13 +804,13 @@ void main() {
     expect(tester.getRect(toolbar).bottom, tester.getRect(heading).bottom);
     expect(tester.getRect(toolbar).right, 800 - 24);
 
-    tester.view.physicalSize = const Size(650, 600);
+    tester.view.physicalSize = const Size(540, 600);
     await tester.pumpAndSettle();
     expect(
       tester.getRect(toolbar).top,
       greaterThan(tester.getRect(heading).bottom),
     );
-    expect(tester.getRect(toolbar).right, 650 - 24);
+    expect(tester.getRect(toolbar).right, 540 - 24);
     expect(tester.takeException(), isNull);
   });
 }

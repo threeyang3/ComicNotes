@@ -14,6 +14,7 @@ import 'library_file_locations.dart';
 import 'library_resource_link_menu.dart';
 import 'library_columns.dart';
 import 'library_table.dart';
+import 'library_table_filters.dart';
 import 'shelf_grid.dart';
 import 'volume_display_name.dart';
 import 'publication_status.dart';
@@ -38,6 +39,14 @@ class SingleBookView extends StatelessWidget {
     this.columnWidths = const {},
     this.onColumnWidthsChanged,
     this.sortResetKey,
+    this.columnOrder = const [],
+    this.previewWidth = 0,
+    this.onPreviewWidthChanged,
+    this.tableKey,
+    this.tableFilters = const [],
+    this.onFilterColumn,
+    this.buildRelatedLinks,
+    this.buildLinkCell,
     this.covers,
     required this.onRead,
     required this.onShelves,
@@ -74,6 +83,13 @@ class SingleBookView extends StatelessWidget {
   final Map<String, double> columnWidths;
   final ValueChanged<Map<String, double>>? onColumnWidthsChanged;
   final Object? sortResetKey;
+  final List<String> columnOrder;
+  final double previewWidth;
+  final ValueChanged<double>? onPreviewWidthChanged;
+  final GlobalKey<LibraryTableState<LibraryEntry>>? tableKey;
+  final List<LibraryTableFilter> tableFilters;
+  final ValueChanged<LibraryListColumn>? onFilterColumn;
+  final Widget? Function(SeriesId)? buildRelatedLinks, buildLinkCell;
   final CoverCache? covers;
   final ValueChanged<LibraryEntry> onRead, onShelves, onDetails;
   final LibraryFileAvailability Function(LibraryEntry) fileAvailability;
@@ -139,9 +155,17 @@ class SingleBookView extends StatelessWidget {
           ),
         ),
         title: _title(entry),
-        subtitle: entry.series.author,
+        originalTitle: switch (entry.series.originalTitle?.trim()) {
+          final title?
+              when title.isNotEmpty && title != entry.series.title.trim() =>
+            title,
+          _ => null,
+        },
         description: entry.series.description,
+        relatedLinks: buildRelatedLinks?.call(entry.series.id),
         facts: [
+          if (entry.series.author case final author? when author.isNotEmpty)
+            ('作者', author),
           if (fileEdition(entry) case final edition?) ('版本', edition),
           if (entry.document.pageCount > 0)
             ('页数', '${entry.document.pageCount} 页'),
@@ -185,6 +209,7 @@ class SingleBookView extends StatelessWidget {
   Widget build(BuildContext context) {
     if (listView) {
       return LibraryTable<LibraryEntry>(
+        key: tableKey,
         items: entries,
         itemId: (entry) => entry.document.id,
         batchSelection: batchSelection,
@@ -195,11 +220,20 @@ class SingleBookView extends StatelessWidget {
         columnWidths: columnWidths,
         onColumnWidthsChanged: onColumnWidthsChanged,
         sortResetKey: sortResetKey,
+        columnOrder: columnOrder,
+        previewWidth: previewWidth,
+        onPreviewWidthChanged: onPreviewWidthChanged,
+        filters: tableFilters,
+        onFilterColumn: onFilterColumn,
         columns: [
           LibraryTableColumn(
             column: LibraryListColumn.publicationStatus,
             width: 82,
             value: (entry) => entry.series.publicationStatus.label,
+          ),
+          LibraryTableColumn<LibraryEntry>.links(
+            (entry) =>
+                buildLinkCell?.call(entry.series.id) ?? const SizedBox.shrink(),
           ),
           LibraryTableColumn(
             column: LibraryListColumn.author,

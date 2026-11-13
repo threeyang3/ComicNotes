@@ -304,6 +304,7 @@ class LocalComicImporter {
           id: id,
           format: format,
           title: info?.title ?? p.basenameWithoutExtension(origin),
+          originalFilename: p.basename(origin),
           pageCount: pageCount,
           fingerprint: fingerprint,
           pages: pages,

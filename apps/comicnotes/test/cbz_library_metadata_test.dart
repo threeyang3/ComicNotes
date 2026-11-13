@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:archive/archive.dart';
 import 'package:comicnotes/features/documents/local_document_factory.dart';
+import 'package:comicnotes/features/library/publication_names.dart';
 import 'package:comicnotes/features/library/volume_display_name.dart';
 import 'package:comicnotes/main.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -129,6 +130,7 @@ void main() {
       expect(entry.publication.number, 17);
       expect(entry.publication.releaseDate, DateTime.utc(2026, 4, 16));
       expect(entry.document.title, '内嵌卷册标题');
+      expect(publicationFullName(entry), '文件名备用（台版）第99卷.cbz');
       expect(entry.edition, '台版');
       expect(entry.editionIsManual, isFalse);
       final documentId = entry.document.id;

@@ -19,47 +19,38 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
-  testWidgets(
-    'credits prioritize the author row before abbreviating publisher',
-    (tester) async {
-      const author = '许辰与一位名字较长的共同作者';
-      const publisher = '吉林美术出版社、湖南美术出版社';
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: Align(
-              alignment: Alignment.topLeft,
-              child: SizedBox(
-                width: 150,
-                child: SeriesCredits(author: author, publisher: publisher),
-              ),
+  testWidgets('long credits stay readable and retain the publisher tooltip', (
+    tester,
+  ) async {
+    const author = '许辰与一位名字较长的共同作者';
+    const publisher = '吉林美术出版社、湖南美术出版社';
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 150,
+              child: SeriesCredits(author: author, publisher: publisher),
             ),
           ),
         ),
-      );
-      final authorText = find.text(author);
-      final publisherText = find.text(publisher);
-      expect(
-        (tester.getTopLeft(publisherText).dy - tester.getTopLeft(authorText).dy)
-            .abs(),
-        lessThan(5),
-      );
-      expect(tester.widget<Text>(authorText).maxLines, isNull);
-      expect(tester.widget<Text>(authorText).overflow, TextOverflow.visible);
-      expect(tester.widget<Text>(publisherText).maxLines, 1);
-      expect(
-        tester.widget<Text>(publisherText).overflow,
-        TextOverflow.ellipsis,
-      );
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer();
-      await mouse.moveTo(tester.getCenter(publisherText));
-      await tester.pumpAndSettle();
-      expect(find.text('出版社\n$publisher'), findsOneWidget);
-      await mouse.removePointer();
-      expect(tester.takeException(), isNull);
-    },
-  );
+      ),
+    );
+    final authorText = find.text(author);
+    final publisherText = find.text(publisher);
+    expect(
+      tester.getTopLeft(publisherText).dy,
+      greaterThan(tester.getBottomLeft(authorText).dy),
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    await mouse.moveTo(tester.getCenter(publisherText));
+    await tester.pumpAndSettle();
+    expect(find.text('出版社\n$publisher'), findsOneWidget);
+    await mouse.removePointer();
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'community tag settings react to whether personal tags are present',

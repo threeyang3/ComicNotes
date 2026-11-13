@@ -54,12 +54,15 @@ Future<Widget> _initializeApp(
     annotationStore: dependencies.annotationStore,
     documentsDirectory: dependencies.documentsDirectory,
     localStorage: dependencies.localStorage,
-    buildSeriesRelatedLinks: (id) => SeriesRelatedLinksBar(
-      key: ValueKey(id),
-      seriesId: id,
-      store: dependencies.seriesRelatedLinks,
-      icons: dependencies.seriesLinkIcons,
-    ),
+    buildSeriesRelatedLinks: (id, {bangumiId, inTable = false}) =>
+        SeriesRelatedLinksBar(
+          key: ValueKey(id),
+          seriesId: id,
+          store: dependencies.seriesRelatedLinks,
+          icons: dependencies.seriesLinkIcons,
+          bangumiId: bangumiId,
+          inTable: inTable,
+        ),
     openDocument: (documentId) => dependencies.preparations.open(documentId),
     openVolumeDocument: (documentId, cancellation) =>
         dependencies.preparations.open(documentId, cancellation: cancellation),

@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
+import '../library/publication_names.dart';
 import '../notes/note_editor.dart' show noteTitle;
 import 'global_search_controller.dart';
 
@@ -30,6 +31,8 @@ List<LibraryEntry> searchLibraryEntries(
       entry.series.originalTitle ?? '',
       entry.series.author ?? '',
       entry.publication.title,
+      publicationFullName(entry),
+      entry.document.originalFilename ?? '',
       entry.document.title ?? '',
       entry.edition ?? '',
       ...?tagsBySeries[entry.series.id.value],

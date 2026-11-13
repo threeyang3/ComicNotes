@@ -1,3 +1,4 @@
+import '../features/library/series_related_links_bar.dart';
 import '../features/folders/folder_settings_scope.dart';
 import '../features/editorial/editorial_quick_access.dart';
 import '../features/sources/remote_preparation_controller.dart';
@@ -87,7 +88,7 @@ class ComicNotesApp extends StatefulWidget {
   final NutstoreSyncController? nutstoreSync;
   final AgentSettings? agentSettings;
   final Stream<Uri>? agentResourceLinks;
-  final Widget Function(SeriesId)? buildSeriesRelatedLinks;
+  final SeriesRelatedLinksBuilder? buildSeriesRelatedLinks;
 
   @override
   State<ComicNotesApp> createState() => _ComicNotesAppState();

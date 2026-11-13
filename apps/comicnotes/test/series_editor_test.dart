@@ -249,7 +249,7 @@ void main() {
                 sources: fixture.sources,
                 offline: fixture.offline,
                 downloadQueue: queue,
-                buildSeriesRelatedLinks: (_) =>
+                buildSeriesRelatedLinks: (_, {bangumiId, inTable = false}) =>
                     const SizedBox(key: relatedLinksKey, width: 30, height: 30),
               ),
             ),

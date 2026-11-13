@@ -13,7 +13,10 @@ class ImportTitle {
 
   static String fileStem(String filename) => filename
       .trim()
-      .replaceFirst(RegExp(r'\.(cbz|pdf|epub|mobi)$', caseSensitive: false), '')
+      .replaceFirst(
+        RegExp(r'\.(cbz|cbr|pdf|epub|mobi)$', caseSensitive: false),
+        '',
+      )
       .trim();
 
   static String volumeLabel(int number) => '第 $number 卷';

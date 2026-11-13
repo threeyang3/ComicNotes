@@ -30,6 +30,7 @@ LibraryEntry _book(
       id: document,
       format: DocumentFormat.cbz,
       title: 'source-$id.cbz',
+      originalFilename: '原始文件-$id.cbz',
       pageCount: pending ? 0 : 10,
       fingerprint: pending ? null : 'a' * 64,
     ),
@@ -217,7 +218,7 @@ void main() {
   );
 
   test(
-    'title survives reopening and organization sync rejects an older title',
+    'names survive reopening and organization sync rejects an older display title',
     () {
       final directory = Directory.systemTemp.createTempSync(
         'publication-title-',
@@ -235,7 +236,10 @@ void main() {
         '00000000-0000-4000-8000-000000000001',
         encodeCover: (value) => value,
       );
-      original.savePublicationTitle(_publication, '保存后的卷名');
+      original.savePublicationTitles(
+        {_publication: (title: '保存后的卷名', expectedTitle: '原始卷名')},
+        fullTitles: {_publication: (title: '  自定义全名  ', expectedTitle: null)},
+      );
       original.close();
       originalClosed = true;
       final source = SqliteLibraryCatalog(sqlite3.open(path));
@@ -244,6 +248,24 @@ void main() {
         source.summaryForDocument(book.document.id)!.publication.title,
         '保存后的卷名',
       );
+      expect(source.entries.single.publication.fullTitle, '自定义全名');
+      expect(
+        source.entries.single.document.originalFilename,
+        '原始文件-shared.cbz',
+      );
+      expect(
+        () => source.savePublicationTitles(
+          {_publication: (title: '不应提交', expectedTitle: '保存后的卷名')},
+          fullTitles: {_publication: (title: null, expectedTitle: '已变化')},
+        ),
+        throwsStateError,
+      );
+      expect(source.entries.single.publication.title, '保存后的卷名');
+      source.savePublicationTitles(
+        {},
+        fullTitles: {_publication: (title: null, expectedTitle: '自定义全名')},
+      );
+      expect(source.entries.single.publication.fullTitle, isNull);
       final changed = source.organization.capture(
         '00000000-0000-4000-8000-000000000001',
         encodeCover: (value) => value,

@@ -275,7 +275,7 @@ void main() {
   test(
     'O20 real v5 database migration preserves all original rows and reopens',
     () async {
-      final identity = f.identity();
+      final identity = f.identity(legacyNames: true);
       f.db.execute('DROP TABLE offline_operations');
       for (final table in [
         'want_to_read_series',
@@ -301,10 +301,10 @@ void main() {
         f.db.select('PRAGMA user_version').single['user_version'],
         comicNotesSchemaVersion,
       );
-      expect(f.identity(), identity);
+      expect(f.identity(legacyNames: true), identity);
       f.db.dispose();
       f.openDb();
-      expect(f.identity(), identity);
+      expect(f.identity(legacyNames: true), identity);
     },
   );
   testWidgets('reader offers a whole-file download after a Range failure', (
@@ -387,15 +387,15 @@ void main() {
 
     failure = null;
     await openBook();
+    final completed = queuedState(queue, id, DownloadQueueState.completed);
     await tester.tap(add);
+    await driveWork(tester, completed);
     await tester.pumpAndSettle();
     final item = queue.itemFor(id);
-    expect(item?.state, DownloadQueueState.waiting);
     expect(item?.sourceReplicaId, entry.replica!.id);
     expect(item?.sourceId, source.id);
-    expect(queue.running, isFalse);
-    expect(source.downloadOpens, 0);
-    expect(f.coordinator.status(id), isNull);
+    expect(source.downloadOpens, 1);
+    expect(f.coordinator.status(id)?.phase, OfflinePhase.completed);
   });
 
   testWidgets(
@@ -441,10 +441,6 @@ void main() {
       };
       final id = f.entry.document.id;
       await tester.tap(find.byTooltip('加入队列'));
-      await tester.pumpAndSettle();
-      expect(queue.itemFor(id)?.state, DownloadQueueState.waiting);
-      expect(f.coordinator.active, isNull);
-      await tester.tap(find.text('开始队列'));
       await driveWork(tester, entered.future);
       await tester.pump();
       await tester.pageBack();

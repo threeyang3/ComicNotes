@@ -270,17 +270,15 @@ void main() {
     }
 
     await selectBoth();
-    await tester.tap(find.text('下载所选'));
-    await tester.pumpAndSettle();
-    expect(queue.items.map((item) => item.documentId), ids.reversed);
-    expect(find.byTooltip('多选'), findsOneWidget);
     final completed = Future.wait([
       for (final id in ids)
         queuedState(queue, id, DownloadQueueState.completed),
     ]);
-    queue.start();
+    await tester.tap(find.text('下载所选'));
     await driveWork(tester, completed);
     await tester.pumpAndSettle();
+    expect(queue.items.map((item) => item.documentId), ids.reversed);
+    expect(find.byTooltip('多选'), findsOneWidget);
     expect(find.byTooltip('已下载 · 离线可读'), findsNWidgets(2));
     expect(find.byTooltip('移除下载'), findsNothing);
 

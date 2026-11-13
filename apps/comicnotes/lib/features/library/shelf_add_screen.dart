@@ -109,6 +109,8 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
             row.series.author ?? '',
             for (final entry in row.entries) ...[
               entry.publication.title,
+              entry.publication.fullTitle ?? '',
+              entry.document.originalFilename ?? '',
               entry.document.title ?? '',
             ],
           ].any((value) => value.toLowerCase().contains(query));

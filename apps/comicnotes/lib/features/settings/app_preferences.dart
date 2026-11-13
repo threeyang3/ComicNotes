@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:comicnotes_design/comicnotes_design.dart' show CNSkin;
-import 'package:flutter/foundation.dart' show mapEquals, setEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 import 'package:flutter/material.dart';
 
 enum AppStartupPage { home, library, lastRead, search, notes }
@@ -97,6 +97,7 @@ class AppPreferences {
     this.homeProgressStyle = HomeProgressStyle.bar,
     this.seriesVolumesPerPage = 10,
     this.seriesVolumeLayout = SeriesVolumeLayout.adaptive,
+    this.alternateSeriesVolumeLayout = SeriesVolumeLayout.galleryMedium,
     this.seriesDescriptionPosition = SeriesInfoPosition.aboveVolumes,
     this.seriesResourceOverviewPosition = SeriesInfoPosition.aboveVolumes,
     this.sidebarCollapsed = false,
@@ -108,6 +109,9 @@ class AppPreferences {
     this.singleBookColumnStyles = const {},
     this.seriesColumnWidths = const {},
     this.singleBookColumnWidths = const {},
+    this.seriesColumnOrder = const [],
+    this.singleBookColumnOrder = const [],
+    this.libraryPreviewWidth = 0,
   });
 
   final ThemeMode theme;
@@ -129,6 +133,7 @@ class AppPreferences {
   final HomeProgressStyle homeProgressStyle;
   final int seriesVolumesPerPage;
   final SeriesVolumeLayout seriesVolumeLayout;
+  final SeriesVolumeLayout alternateSeriesVolumeLayout;
   final SeriesInfoPosition seriesDescriptionPosition;
   final SeriesInfoPosition seriesResourceOverviewPosition;
   final bool sidebarCollapsed;
@@ -140,6 +145,8 @@ class AppPreferences {
   final Map<String, LibraryColumnStyle> singleBookColumnStyles;
   final Map<String, double> seriesColumnWidths;
   final Map<String, double> singleBookColumnWidths;
+  final List<String> seriesColumnOrder, singleBookColumnOrder;
+  final double libraryPreviewWidth;
 
   AppPreferences copyWith({
     ThemeMode? theme,
@@ -157,6 +164,7 @@ class AppPreferences {
     HomeProgressStyle? homeProgressStyle,
     int? seriesVolumesPerPage,
     SeriesVolumeLayout? seriesVolumeLayout,
+    SeriesVolumeLayout? alternateSeriesVolumeLayout,
     SeriesInfoPosition? seriesDescriptionPosition,
     SeriesInfoPosition? seriesResourceOverviewPosition,
     bool? sidebarCollapsed,
@@ -164,6 +172,7 @@ class AppPreferences {
     double? noteGalleryCardWidth,
     Map<String, double>? seriesColumnWidths,
     Map<String, double>? singleBookColumnWidths,
+    double? libraryPreviewWidth,
   }) => AppPreferences(
     theme: theme ?? this.theme,
     skin: skin ?? this.skin,
@@ -183,6 +192,8 @@ class AppPreferences {
     homeProgressStyle: homeProgressStyle ?? this.homeProgressStyle,
     seriesVolumesPerPage: seriesVolumesPerPage ?? this.seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout ?? this.seriesVolumeLayout,
+    alternateSeriesVolumeLayout:
+        alternateSeriesVolumeLayout ?? this.alternateSeriesVolumeLayout,
     seriesDescriptionPosition:
         seriesDescriptionPosition ?? this.seriesDescriptionPosition,
     seriesResourceOverviewPosition:
@@ -197,12 +208,16 @@ class AppPreferences {
     seriesColumnWidths: seriesColumnWidths ?? this.seriesColumnWidths,
     singleBookColumnWidths:
         singleBookColumnWidths ?? this.singleBookColumnWidths,
+    seriesColumnOrder: seriesColumnOrder,
+    singleBookColumnOrder: singleBookColumnOrder,
+    libraryPreviewWidth: libraryPreviewWidth ?? this.libraryPreviewWidth,
   );
 
   AppPreferences _withLibraryColumns(
     bool singleBooks,
     Set<String>? columns,
     Map<String, LibraryColumnStyle>? styles,
+    List<String>? order,
   ) => AppPreferences(
     theme: theme,
     skin: skin,
@@ -219,6 +234,7 @@ class AppPreferences {
     homeProgressStyle: homeProgressStyle,
     seriesVolumesPerPage: seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout,
+    alternateSeriesVolumeLayout: alternateSeriesVolumeLayout,
     seriesDescriptionPosition: seriesDescriptionPosition,
     seriesResourceOverviewPosition: seriesResourceOverviewPosition,
     sidebarCollapsed: sidebarCollapsed,
@@ -234,6 +250,13 @@ class AppPreferences {
         : singleBookColumnStyles,
     seriesColumnWidths: seriesColumnWidths,
     singleBookColumnWidths: singleBookColumnWidths,
+    seriesColumnOrder: singleBooks
+        ? seriesColumnOrder
+        : order ?? seriesColumnOrder,
+    singleBookColumnOrder: singleBooks
+        ? order ?? singleBookColumnOrder
+        : singleBookColumnOrder,
+    libraryPreviewWidth: libraryPreviewWidth,
   );
 
   factory AppPreferences.fromJson(Map<String, dynamic> json) => AppPreferences(
@@ -285,6 +308,11 @@ class AppPreferences {
             .where((value) => value.name == json['seriesVolumeLayout'])
             .firstOrNull ??
         SeriesVolumeLayout.adaptive,
+    alternateSeriesVolumeLayout:
+        SeriesVolumeLayout.values
+            .where((value) => value.name == json['alternateSeriesVolumeLayout'])
+            .firstOrNull ??
+        SeriesVolumeLayout.galleryMedium,
     seriesDescriptionPosition: _readInfoPosition(
       json['seriesDescriptionPosition'],
     ),
@@ -306,6 +334,9 @@ class AppPreferences {
     singleBookColumnStyles: _readColumnStyles(json['singleBookColumnStyles']),
     seriesColumnWidths: _readColumnWidths(json['seriesColumnWidths']),
     singleBookColumnWidths: _readColumnWidths(json['singleBookColumnWidths']),
+    seriesColumnOrder: _readColumnOrder(json['seriesColumnOrder']),
+    singleBookColumnOrder: _readColumnOrder(json['singleBookColumnOrder']),
+    libraryPreviewWidth: _readPreviewWidth(json['libraryPreviewWidth']),
   );
 
   static double _readCoverWidth(Object? value) =>
@@ -343,6 +374,17 @@ class AppPreferences {
     }
     return Map.unmodifiable(widths);
   }
+
+  static List<String> _readColumnOrder(Object? value) => value is List
+      ? List.unmodifiable(
+          value.whereType<String>().where((id) => id.isNotEmpty).toSet(),
+        )
+      : const [];
+
+  static double _readPreviewWidth(Object? value) =>
+      value is num && value.isFinite && value > 0
+      ? value.clamp(160.0, 400.0).toDouble()
+      : 0;
 
   static Set<String>? _readVisibleColumns(Object? value) =>
       value is List && value.every((id) => id is String && id.isNotEmpty)
@@ -417,6 +459,7 @@ class AppPreferences {
     'homeProgressStyle': homeProgressStyle.name,
     'seriesVolumesPerPage': seriesVolumesPerPage,
     'seriesVolumeLayout': seriesVolumeLayout.name,
+    'alternateSeriesVolumeLayout': alternateSeriesVolumeLayout.name,
     'seriesDescriptionPosition': seriesDescriptionPosition.name,
     'seriesResourceOverviewPosition': seriesResourceOverviewPosition.name,
     'sidebarCollapsed': sidebarCollapsed,
@@ -433,6 +476,10 @@ class AppPreferences {
     if (seriesColumnWidths.isNotEmpty) 'seriesColumnWidths': seriesColumnWidths,
     if (singleBookColumnWidths.isNotEmpty)
       'singleBookColumnWidths': singleBookColumnWidths,
+    if (seriesColumnOrder.isNotEmpty) 'seriesColumnOrder': seriesColumnOrder,
+    if (singleBookColumnOrder.isNotEmpty)
+      'singleBookColumnOrder': singleBookColumnOrder,
+    if (libraryPreviewWidth > 0) 'libraryPreviewWidth': libraryPreviewWidth,
   };
 }
 
@@ -496,8 +543,33 @@ class AppPreferencesStore extends ChangeNotifier {
   void setSeriesVolumesPerPage(int value) => _save(
     _value.copyWith(seriesVolumesPerPage: AppPreferences._readPageSize(value)),
   );
-  void setSeriesVolumeLayout(SeriesVolumeLayout value) =>
-      _save(_value.copyWith(seriesVolumeLayout: value));
+  void setSeriesVolumeLayout(SeriesVolumeLayout value) {
+    final current = _value.seriesVolumeLayout;
+    final switchingView =
+        (current.galleryCoverWidth == null) !=
+        (value.galleryCoverWidth == null);
+    _save(
+      _value.copyWith(
+        seriesVolumeLayout: value,
+        alternateSeriesVolumeLayout: switchingView ? current : null,
+      ),
+    );
+  }
+
+  void toggleSeriesVolumeView() {
+    final current = _value.seriesVolumeLayout;
+    final alternate = _value.alternateSeriesVolumeLayout;
+    final gallery = current.galleryCoverWidth != null;
+    final isOtherView = gallery != (alternate.galleryCoverWidth != null);
+    setSeriesVolumeLayout(
+      isOtherView
+          ? alternate
+          : gallery
+          ? SeriesVolumeLayout.adaptive
+          : SeriesVolumeLayout.galleryMedium,
+    );
+  }
+
   void setSeriesDescriptionPosition(SeriesInfoPosition value) =>
       _save(_value.copyWith(seriesDescriptionPosition: value));
   void setSeriesResourceOverviewPosition(SeriesInfoPosition value) =>
@@ -515,11 +587,13 @@ class AppPreferencesStore extends ChangeNotifier {
     required bool singleBooks,
     required Set<String>? columns,
     Map<String, LibraryColumnStyle>? styles,
+    List<String>? order,
   }) => _save(
     _value._withLibraryColumns(
       singleBooks,
       columns == null ? null : Set.unmodifiable(columns),
       styles == null ? null : AppPreferences._normalizeColumnStyles(styles),
+      order == null ? null : AppPreferences._readColumnOrder(order),
     ),
   );
 
@@ -534,6 +608,12 @@ class AppPreferencesStore extends ChangeNotifier {
           : _value.copyWith(seriesColumnWidths: normalized),
     );
   }
+
+  void setLibraryPreviewWidth(double width) => _save(
+    _value.copyWith(
+      libraryPreviewWidth: AppPreferences._readPreviewWidth(width),
+    ),
+  );
 
   void _save(AppPreferences next) {
     if (next.theme == _value.theme &&
@@ -552,6 +632,8 @@ class AppPreferencesStore extends ChangeNotifier {
         next.homeProgressStyle == _value.homeProgressStyle &&
         next.seriesVolumesPerPage == _value.seriesVolumesPerPage &&
         next.seriesVolumeLayout == _value.seriesVolumeLayout &&
+        next.alternateSeriesVolumeLayout ==
+            _value.alternateSeriesVolumeLayout &&
         next.seriesDescriptionPosition == _value.seriesDescriptionPosition &&
         next.seriesResourceOverviewPosition ==
             _value.seriesResourceOverviewPosition &&
@@ -566,7 +648,10 @@ class AppPreferencesStore extends ChangeNotifier {
         mapEquals(next.seriesColumnStyles, _value.seriesColumnStyles) &&
         mapEquals(next.singleBookColumnStyles, _value.singleBookColumnStyles) &&
         mapEquals(next.seriesColumnWidths, _value.seriesColumnWidths) &&
-        mapEquals(next.singleBookColumnWidths, _value.singleBookColumnWidths)) {
+        mapEquals(next.singleBookColumnWidths, _value.singleBookColumnWidths) &&
+        listEquals(next.seriesColumnOrder, _value.seriesColumnOrder) &&
+        listEquals(next.singleBookColumnOrder, _value.singleBookColumnOrder) &&
+        next.libraryPreviewWidth == _value.libraryPreviewWidth) {
       return;
     }
     if (file case final target?) {

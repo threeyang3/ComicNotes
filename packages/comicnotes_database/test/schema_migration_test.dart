@@ -76,7 +76,14 @@ void main() {
       expect(db.userVersion, comicNotesSchemaVersion);
       for (final table in before.entries) {
         expect(
-          db.select('SELECT * FROM ${table.key} ORDER BY rowid'),
+          db
+              .select('SELECT * FROM ${table.key} ORDER BY rowid')
+              .map(
+                (row) => {
+                  for (final key in table.value.first.keys) key: row[key],
+                },
+              )
+              .toList(),
           table.value,
           reason: table.key,
         );
@@ -400,7 +407,14 @@ void main() {
       expect(catalog.wantToReadSeriesIds, isEmpty);
       for (final table in before.entries) {
         expect(
-          db.select('SELECT * FROM ${table.key} ORDER BY rowid'),
+          db
+              .select('SELECT * FROM ${table.key} ORDER BY rowid')
+              .map(
+                (row) => {
+                  for (final key in table.value.first.keys) key: row[key],
+                },
+              )
+              .toList(),
           table.value,
           reason: 'Migration must retain all rows in ${table.key}',
         );

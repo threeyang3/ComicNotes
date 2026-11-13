@@ -605,14 +605,11 @@ void main() {
           await tester.tap(find.text('单本'));
           await tester.pumpAndSettle();
         }
-        await tester.tap(find.byTooltip('筛选阅读状态'));
+        await tester.tap(find.byKey(const ValueKey('library-table-filters')));
         await tester.pumpAndSettle();
-        await tester.tap(
-          find.ancestor(
-            of: find.text('未读'),
-            matching: find.byWidgetPredicate((w) => w is CNCheckedMenuItem),
-          ),
-        );
+        await tester.tap(find.byKey(const ValueKey('reading-preset-unread')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('应用筛选'));
         await tester.pumpAndSettle();
         expect(find.byType(CNPosterCard), findsOneWidget);
         await tester.tap(find.byTooltip('开启多选'));
@@ -652,9 +649,7 @@ void main() {
           await tester.pumpAndSettle();
         }
         expect(find.byType(CNPosterCard), findsNWidgets(singleBooks ? 1 : 3));
-        await tester.tap(find.byTooltip('书库选项'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('切换列表'));
+        await tester.tap(find.byTooltip('切换到列表视图'));
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('开启多选'));
         await tester.pumpAndSettle();
