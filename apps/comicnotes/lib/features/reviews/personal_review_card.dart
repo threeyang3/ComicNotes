@@ -77,6 +77,7 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Wrap(
+          spacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             if (rating != null)
@@ -99,21 +100,15 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
               IconButton(
                 tooltip: editTooltip,
                 onPressed: _edit,
-                color: palette.textSecondary,
-                iconSize: 17,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                padding: const EdgeInsets.all(6),
-                icon: const Icon(Icons.rate_review_outlined),
+                style: CNCompactWindowToolbar.buttonStyle(context),
+                icon: const Icon(CupertinoIcons.text_bubble, size: 16),
               ),
             if (widget.loadBangumi != null || hasSources)
               IconButton(
                 tooltip: '来源评价',
                 onPressed: _showSources,
-                color: palette.textSecondary,
-                iconSize: 17,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                padding: const EdgeInsets.all(6),
-                icon: const Icon(Icons.cloud_download_outlined),
+                style: CNCompactWindowToolbar.buttonStyle(context),
+                icon: const Icon(CupertinoIcons.cloud_download, size: 16),
               ),
           ],
         ),

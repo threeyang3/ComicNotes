@@ -78,6 +78,7 @@ import 'import_title.dart';
 import 'book_metadata.dart';
 import 'volume_display_name.dart';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:async';
 import '../covers/cover_cache.dart';
 import '../covers/comic_cover.dart';
@@ -719,7 +720,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               Divider(height: 1, color: palette.separator),
               const SizedBox(height: 6),
               Wrap(
-                spacing: 4,
+                spacing: 6,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   ListenableBuilder(
@@ -728,7 +729,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       message: '阅读时间 · 查看统计',
                       child: TextButton.icon(
                         key: const ValueKey('series-reading-time'),
-                        icon: const Icon(CupertinoIcons.clock, size: 14),
+                        icon: const Icon(CupertinoIcons.clock, size: 16),
                         label: Text(
                           formatReadingTime(
                             _readingStatistics.totalMilliseconds(
@@ -738,7 +739,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         ),
                         style: TextButton.styleFrom(
                           foregroundColor: palette.textSecondary,
-                          minimumSize: const Size(0, 32),
+                          minimumSize: const Size(0, 30),
                           padding: const EdgeInsets.symmetric(horizontal: 4),
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           textStyle: CNTypography.bodySecondary,
@@ -3666,7 +3667,7 @@ class _LibraryHeader extends StatelessWidget {
     final toolbar = Wrap(
       alignment: WrapAlignment.end,
       key: const ValueKey('library-browse-controls'),
-      spacing: 10,
+      spacing: 6,
       runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
@@ -3688,6 +3689,7 @@ class _LibraryHeader extends StatelessWidget {
           ),
           Row(
             mainAxisSize: MainAxisSize.min,
+            spacing: 6,
             children: [
               _filterMenu(
                 context,
@@ -4797,6 +4799,51 @@ class _SeriesDetailScreen extends StatelessWidget {
                       else
                         SliverLayoutBuilder(
                           builder: (context, constraints) {
+                            if (preferences.seriesVolumeLayout.galleryCoverWidth
+                                case final target?) {
+                              const gap = 12.0;
+                              final columns = math.max(
+                                1,
+                                ((constraints.crossAxisExtent + gap) /
+                                        (target + gap))
+                                    .floor(),
+                              );
+                              final width = math.min(
+                                target * 1.15,
+                                (constraints.crossAxisExtent -
+                                        gap * (columns - 1)) /
+                                    columns,
+                              );
+                              final trailing =
+                                  constraints.crossAxisExtent -
+                                  width * columns -
+                                  gap * (columns - 1);
+                              return SliverPadding(
+                                padding: EdgeInsets.only(
+                                  right: math.max(0, trailing),
+                                ),
+                                sliver: SliverGrid.builder(
+                                  gridDelegate:
+                                      SliverGridDelegateWithFixedCrossAxisCount(
+                                        crossAxisCount: columns,
+                                        crossAxisSpacing: gap,
+                                        mainAxisSpacing: gap,
+                                        childAspectRatio:
+                                            CNLayout.posterAspectRatio,
+                                      ),
+                                  itemCount: visibleDocuments.length,
+                                  findChildIndexCallback: (key) =>
+                                      key is ValueKey<DocumentId>
+                                      ? documentOrder[key.value]
+                                      : null,
+                                  itemBuilder: (context, index) => _volumeTile(
+                                    context,
+                                    visibleDocuments[index],
+                                    selection,
+                                  ),
+                                ),
+                              );
+                            }
                             // Leave room for the cover and status in each cell.
                             final columns =
                                 preferences.seriesVolumeLayout ==
@@ -4961,84 +5008,81 @@ class _SeriesDetailScreen extends StatelessWidget {
         !entry.isSyncedOnly &&
         entry.baiduUpload == null &&
         !storage.remote.contains(id);
+    final row = _SeriesVolumeRow(
+      layout: appPreferences.value.seriesVolumeLayout,
+      readingStyle: appPreferences.value.volumeReadingStyle,
+      hasHiddenPublicationVersions: hiddenVersionPublications.contains(
+        entry.publication.id,
+      ),
+      onFolderSettings: onFolderSettingsVolume == null
+          ? null
+          : () => onFolderSettingsVolume!(entry),
+      onRemark: onRemarkVolume == null ? null : () => onRemarkVolume!(entry),
+      onReview: onReviewVolume == null ? null : () => onReviewVolume!(entry),
+      onRenameVolume: onRenameVolume == null
+          ? null
+          : () => onRenameVolume!(entry),
+      onEditEditorial: onEditEditorial == null
+          ? null
+          : () => onEditEditorial!(entry),
+      loadFilePaths: loadFilePaths == null ? null : () => loadFilePaths!(entry),
+      onCropCover: onCropBookCover == null
+          ? null
+          : () => onCropBookCover!(entry),
+      onResetCover: onResetBookCover == null
+          ? null
+          : () => onResetBookCover!(entry),
+      openMetadataDocument: openMetadataDocument,
+      loadMetadata: loadMetadata,
+      entry: entry,
+      availability: fileAvailability(entry),
+      covers: covers,
+      cachedCoversOnly: fullSeries,
+      offline: offline,
+      downloadQueue: downloadQueue,
+      onOpen: () => onOpen(entry),
+      selected: selection.isSelected(entry),
+      onToggleSelection: selection.toggleFor(entry),
+      onShowChapters: onShowChapters == null || !supportsSeriesChapters(entry)
+          ? null
+          : () => onShowChapters!(entry),
+      onBookShelves: () => onBookShelves(entry),
+      onToggleRead: () => onToggleRead(entry),
+      onEdition: () => onEdition(entry),
+      onMove: () => onMove(entry),
+      imported: imported,
+      downloaded: downloaded,
+      showUpload: showUpload,
+      onUpload:
+          showUpload &&
+              importCopy != null &&
+              onUpload != null &&
+              canSyncReadingProgress((
+                format: entry.document.format.name,
+                fingerprint: entry.document.fingerprint ?? '',
+                pageCount: entry.document.pageCount,
+              ))
+          ? () => onUpload!(entry, importCopy)
+          : null,
+      onRemoveLocal: imported && onRemoveLocal != null
+          ? () => onRemoveLocal!(entry)
+          : null,
+      onRemoveDownload: onRemoveDownload == null
+          ? null
+          : () => onRemoveDownload!(entry),
+      onPermanentlyDelete: onPermanentlyDelete == null
+          ? null
+          : () => onPermanentlyDelete!(entry),
+      remoteRelocationAction: remoteRelocationAction,
+    );
+    if (appPreferences.value.seriesVolumeLayout.galleryCoverWidth != null) {
+      return KeyedSubtree(key: ValueKey(id), child: row);
+    }
     return Column(
       key: ValueKey(id),
       children: [
         Divider(height: 1, color: CNPalette.of(context).separator),
-        _SeriesVolumeRow(
-          layout: appPreferences.value.seriesVolumeLayout,
-          readingStyle: appPreferences.value.volumeReadingStyle,
-          hasHiddenPublicationVersions: hiddenVersionPublications.contains(
-            entry.publication.id,
-          ),
-          onFolderSettings: onFolderSettingsVolume == null
-              ? null
-              : () => onFolderSettingsVolume!(entry),
-          onRemark: onRemarkVolume == null
-              ? null
-              : () => onRemarkVolume!(entry),
-          onReview: onReviewVolume == null
-              ? null
-              : () => onReviewVolume!(entry),
-          onRenameVolume: onRenameVolume == null
-              ? null
-              : () => onRenameVolume!(entry),
-          onEditEditorial: onEditEditorial == null
-              ? null
-              : () => onEditEditorial!(entry),
-          loadFilePaths: loadFilePaths == null
-              ? null
-              : () => loadFilePaths!(entry),
-          onCropCover: onCropBookCover == null
-              ? null
-              : () => onCropBookCover!(entry),
-          onResetCover: onResetBookCover == null
-              ? null
-              : () => onResetBookCover!(entry),
-          openMetadataDocument: openMetadataDocument,
-          loadMetadata: loadMetadata,
-          entry: entry,
-          availability: fileAvailability(entry),
-          covers: covers,
-          cachedCoversOnly: fullSeries,
-          offline: offline,
-          downloadQueue: downloadQueue,
-          onOpen: () => onOpen(entry),
-          selected: selection.isSelected(entry),
-          onToggleSelection: selection.toggleFor(entry),
-          onShowChapters:
-              onShowChapters == null || !supportsSeriesChapters(entry)
-              ? null
-              : () => onShowChapters!(entry),
-          onBookShelves: () => onBookShelves(entry),
-          onToggleRead: () => onToggleRead(entry),
-          onEdition: () => onEdition(entry),
-          onMove: () => onMove(entry),
-          imported: imported,
-          downloaded: downloaded,
-          showUpload: showUpload,
-          onUpload:
-              showUpload &&
-                  importCopy != null &&
-                  onUpload != null &&
-                  canSyncReadingProgress((
-                    format: entry.document.format.name,
-                    fingerprint: entry.document.fingerprint ?? '',
-                    pageCount: entry.document.pageCount,
-                  ))
-              ? () => onUpload!(entry, importCopy)
-              : null,
-          onRemoveLocal: imported && onRemoveLocal != null
-              ? () => onRemoveLocal!(entry)
-              : null,
-          onRemoveDownload: onRemoveDownload == null
-              ? null
-              : () => onRemoveDownload!(entry),
-          onPermanentlyDelete: onPermanentlyDelete == null
-              ? null
-              : () => onPermanentlyDelete!(entry),
-          remoteRelocationAction: remoteRelocationAction,
-        ),
+        row,
       ],
     );
   }
@@ -5097,12 +5141,15 @@ class _SeriesDetailScreen extends StatelessWidget {
               }
             },
             itemBuilder: (_) => [
-              for (final layout in SeriesVolumeLayout.values)
+              for (final layout in SeriesVolumeLayout.values) ...[
+                if (layout == SeriesVolumeLayout.gallerySmall)
+                  const PopupMenuDivider(),
                 CNCheckedMenuItem(
                   value: layout,
                   checked: appPreferences.value.seriesVolumeLayout == layout,
                   child: Text(layout.label),
                 ),
+              ],
               const PopupMenuDivider(),
               for (final size in AppPreferences.seriesPageSizes)
                 CNCheckedMenuItem(
@@ -5729,7 +5776,7 @@ class _SeriesVolumeRow extends StatelessWidget {
         ? 60.0
         : comfortable
         ? 96.0
-        : 72.0;
+        : 84.0;
     const detailFontSize = 11.0;
     const detailLineHeight = 1.25;
     final detailStyle = TextStyle(
@@ -5747,10 +5794,13 @@ class _SeriesVolumeRow extends StatelessWidget {
     final metadataAction =
         showDetails && selected == null && canShowBookMetadata(entry)
         ? SizedBox.square(
-            dimension: 30,
+            dimension: 22,
             child: IconButton(
               tooltip: '文件详情',
-              style: CNCompactWindowToolbar.buttonStyle(context),
+              style: CNCompactWindowToolbar.buttonStyle(context).copyWith(
+                fixedSize: const WidgetStatePropertyAll(Size.square(22)),
+                minimumSize: const WidgetStatePropertyAll(Size.square(22)),
+              ),
               onPressed: () => showBookMetadata(
                 context,
                 entry,
@@ -5770,13 +5820,12 @@ class _SeriesVolumeRow extends StatelessWidget {
       onPressed: onToggleRead,
       style: CNCompactWindowToolbar.buttonStyle(
         context,
-        foregroundColor: entry.isRead ? readColor : null,
+        foregroundColor: entry.isRead
+            ? readColor.withValues(alpha: .64)
+            : palette.textSecondary.withValues(alpha: .62),
       ),
       icon: const Icon(CupertinoIcons.circle, size: 16),
-      selectedIcon: const Icon(
-        CupertinoIcons.check_mark_circled_solid,
-        size: 16,
-      ),
+      selectedIcon: const Icon(CupertinoIcons.circle_filled, size: 14),
     );
     final Widget? storageAction;
     if (showUpload) {
@@ -5817,181 +5866,192 @@ class _SeriesVolumeRow extends StatelessWidget {
     } else {
       storageAction = null;
     }
+    final selectionMark = selected == null
+        ? null
+        : SizedBox.square(
+            dimension: 30,
+            child: Icon(
+              selected!
+                  ? CupertinoIcons.checkmark_square_fill
+                  : CupertinoIcons.square,
+              size: 17,
+              color: selected! ? palette.accent : palette.textSecondary,
+            ),
+          );
+    final localMark = imported
+        ? Tooltip(
+            message: '本地导入',
+            child: Icon(
+              CupertinoIcons.desktopcomputer,
+              size: 13,
+              color: palette.textSecondary,
+            ),
+          )
+        : null;
     final trailingActions = VolumeCardActions(
-      horizontal: compact || tinted,
+      anchored: true,
+      details: metadataAction,
       readStatus: tinted ? null : readAction,
       storage: storageAction,
-      selection: selected == null
-          ? null
-          : SizedBox.square(
-              dimension: 30,
-              child: Icon(
-                selected!
-                    ? CupertinoIcons.checkmark_square_fill
-                    : CupertinoIcons.square,
-                size: 17,
-                color: selected! ? palette.accent : palette.textSecondary,
-              ),
-            ),
+      local: localMark,
+      selection: selectionMark,
     );
-    final card = ListTile(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      onTap: selected == null ? onOpen : onToggleSelection,
-      selected: selected ?? false,
-      selectedColor: palette.textPrimary,
-      tileColor: tileTint,
-      selectedTileColor: palette.accent.withValues(alpha: .09),
-      hoverColor: palette.hover.withValues(alpha: .5),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-      horizontalTitleGap: 4,
-      minTileHeight: coverHeight + 12,
-      minVerticalPadding: 6,
-      title: Row(
-        children: [
-          SizedBox(
-            width: coverHeight * 2 / 3,
-            height: coverHeight,
-            child: Stack(
-              fit: StackFit.expand,
+    final cover = ComicCover(
+      title: entry.publication.title,
+      document: entry.document,
+      seriesCover: entry.publication.coverUri,
+      cache: covers,
+      cachedOnly: cachedCoversOnly,
+      centerInFrame: true,
+    );
+    final gallery = layout.galleryCoverWidth != null;
+    final card = gallery
+        ? _galleryCover(
+            context,
+            title: title,
+            cover: cover,
+            progress: currentPage == null ? null : currentPage / pageCount,
+            details: metadataAction,
+            storage: storageAction,
+            local: localMark,
+            readStatus: tinted ? null : readAction,
+            selection: selectionMark,
+            readTint: tileTint,
+          )
+        : ListTile(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+            onTap: selected == null ? onOpen : onToggleSelection,
+            selected: selected ?? false,
+            selectedColor: palette.textPrimary,
+            tileColor: tileTint,
+            selectedTileColor: palette.accent.withValues(alpha: .09),
+            hoverColor: palette.hover.withValues(alpha: .5),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+            horizontalTitleGap: 4,
+            minTileHeight: coverHeight + 12,
+            minVerticalPadding: 6,
+            title: Row(
               children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: ComicCover(
-                    title: entry.publication.title,
-                    document: entry.document,
-                    seriesCover: entry.publication.coverUri,
-                    cache: covers,
-                    cachedOnly: cachedCoversOnly,
-                    centerInFrame: true,
+                SizedBox(
+                  width: coverHeight * 2 / 3,
+                  height: coverHeight,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: cover,
                   ),
                 ),
-                if (metadataAction != null)
-                  PositionedDirectional(
-                    top: 2,
-                    end: 2,
-                    child: Material(
-                      color: palette.surfaceElevated,
-                      borderRadius: CNRadius.control,
-                      child: metadataAction,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: coverHeight),
-              child: Padding(
-                padding: EdgeInsets.only(top: compact ? 5 : 10),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: compact ? 1 : 3,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Tooltip(
-                            message: originalTitle == title
-                                ? title
-                                : '$title\n$originalTitle',
-                            triggerMode: TooltipTriggerMode.manual,
-                            child: Text(
-                              title,
-                              maxLines: comfortable ? 2 : 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (details.isNotEmpty)
-                      Text(
-                        details,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: detailStyle.copyWith(
-                          color: palette.textTertiary,
-                        ),
-                      ),
-                    if (currentPage != null)
-                      Row(
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: coverHeight),
+                    child: Padding(
+                      padding: EdgeInsets.only(top: compact ? 5 : 10),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: compact ? 1 : 3,
                         children: [
-                          Flexible(
-                            child: Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: SizedBox(
-                                width: compact ? 34 : 62,
-                                child: LinearProgressIndicator(
-                                  value: currentPage / pageCount,
-                                  minHeight: 3,
-                                  borderRadius: BorderRadius.circular(2),
-                                  color: palette.accent,
-                                  backgroundColor: palette.progressTrack,
-                                  semanticsLabel: '阅读进度',
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Tooltip(
+                                  message: originalTitle == title
+                                      ? title
+                                      : '$title\n$originalTitle',
+                                  triggerMode: TooltipTriggerMode.manual,
+                                  child: Text(
+                                    title,
+                                    maxLines: comfortable ? 2 : 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
                                 ),
                               ),
-                            ),
+                            ],
                           ),
-                          Flexible(
-                            flex: 2,
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerLeft,
+                          if (details.isNotEmpty)
+                            Text(
+                              details,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: detailStyle.copyWith(
+                                color: palette.textTertiary,
+                              ),
+                            ),
+                          if (currentPage != null)
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: SizedBox(
+                                      width: compact ? 34 : 62,
+                                      child: LinearProgressIndicator(
+                                        value: currentPage / pageCount,
+                                        minHeight: 3,
+                                        borderRadius: BorderRadius.circular(2),
+                                        color: palette.accent,
+                                        backgroundColor: palette.progressTrack,
+                                        semanticsLabel: '阅读进度',
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                Flexible(
+                                  flex: 2,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      '第 $currentPage / $pageCount 页',
+                                      maxLines: 1,
+                                      style: detailStyle,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            )
+                          else if (statusLabel != null)
+                            Text(
+                              statusLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: detailStyle,
+                            ),
+                          if (unavailable)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
                               child: Text(
-                                '第 $currentPage / $pageCount 页',
+                                availability ==
+                                        LibraryFileAvailability.disconnected
+                                    ? '暂不可读 · 来源账号未连接'
+                                    : entry.originLocations.isNotEmpty
+                                    ? '暂不可读 · ${entry.originLocations.first}'
+                                    : entry.isSyncedOnly
+                                    ? '已同步 · 此 Mac 暂不可读'
+                                    : '此 Mac 暂不可读',
                                 maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: detailStyle,
                               ),
                             ),
-                          ),
+                          if (entry.baiduUpload != null && !entry.isSyncedOnly)
+                            Text('已关联百度网盘副本', style: detailStyle),
                         ],
-                      )
-                    else if (statusLabel != null)
-                      Text(
-                        statusLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: detailStyle,
                       ),
-                    if (unavailable)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Text(
-                          availability == LibraryFileAvailability.disconnected
-                              ? '暂不可读 · 来源账号未连接'
-                              : entry.originLocations.isNotEmpty
-                              ? '暂不可读 · ${entry.originLocations.first}'
-                              : entry.isSyncedOnly
-                              ? '已同步 · 此 Mac 暂不可读'
-                              : '此 Mac 暂不可读',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: detailStyle,
-                        ),
-                      ),
-                    if (showUpload || imported)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Text('本地导入', style: detailStyle),
-                      ),
-                    if (entry.baiduUpload != null && !entry.isSyncedOnly)
-                      Text('已关联百度网盘副本', style: detailStyle),
-                  ],
+                    ),
+                  ),
                 ),
-              ),
+                const SizedBox(width: 6),
+                trailingActions,
+              ],
             ),
-          ),
-          const SizedBox(width: 6),
-          trailingActions,
-        ],
-      ),
-    );
+          );
     if (selected != null) return card;
 
     Future<void> openMenu(Offset position) async {
@@ -6007,6 +6067,102 @@ class _SeriesVolumeRow extends StatelessWidget {
       onSecondaryTapUp: (details) => openMenu(details.globalPosition),
       onLongPressStart: (details) => openMenu(details.globalPosition),
       child: card,
+    );
+  }
+
+  Widget _galleryCover(
+    BuildContext context, {
+    required String title,
+    required Widget cover,
+    required double? progress,
+    required Widget? details,
+    required Widget? storage,
+    required Widget? local,
+    required Widget? readStatus,
+    required Widget? selection,
+    required Color? readTint,
+  }) {
+    final palette = CNPalette.of(context);
+    Widget badge(Widget child) => Material(
+      color: palette.surfaceElevated.withValues(alpha: .95),
+      borderRadius: CNRadius.control,
+      child: child,
+    );
+    return Semantics(
+      label: title,
+      checked: selected,
+      button: true,
+      child: Material(
+        key: const ValueKey('series-gallery-cover'),
+        borderRadius: BorderRadius.circular(6),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: selected == null ? onOpen : onToggleSelection,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              cover,
+              if (readTint != null || selected == true)
+                IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: selected == true
+                            ? palette.accent
+                            : readTint!.withValues(alpha: .8),
+                        width: 2,
+                      ),
+                    ),
+                  ),
+                ),
+              if (selection != null || details != null)
+                PositionedDirectional(
+                  top: 5,
+                  end: 5,
+                  child: badge(selection ?? details!),
+                ),
+              if (selection == null && readStatus != null)
+                PositionedDirectional(
+                  top: 5,
+                  start: 5,
+                  child: badge(readStatus),
+                ),
+              if (selection == null && (storage != null || local != null))
+                PositionedDirectional(
+                  end: 5,
+                  bottom: progress == null ? 5 : 9,
+                  child: badge(
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ?storage,
+                        if (local != null)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 5),
+                            child: local,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              if (progress != null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 3,
+                    color: palette.accent,
+                    backgroundColor: palette.progressTrack,
+                    semanticsLabel: '阅读进度',
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

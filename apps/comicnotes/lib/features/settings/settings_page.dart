@@ -461,6 +461,21 @@ class _SettingsPageState extends State<SettingsPage>
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: LayoutBuilder(
         builder: (context, bounds) {
+          final Widget? preview = item.id == 'skin'
+              ? _SkinPreview(skin: CNSkin.values.byName(value as String))
+              : libraryVisualSettings.contains(item.id)
+              ? _LibrarySettingPreview(item.id, value)
+              : null;
+          if (preview != null && bounds.maxWidth >= 450) {
+            return Row(
+              spacing: 12,
+              children: [
+                Expanded(child: label),
+                Flexible(child: control),
+                preview,
+              ],
+            );
+          }
           final setting =
               bounds.maxWidth < 380 && item.control != SettingsControl.toggle
               ? Column(
@@ -483,18 +498,13 @@ class _SettingsPageState extends State<SettingsPage>
                     ),
                   ],
                 );
-          if (item.id != 'skin') return setting;
+          if (preview == null) return setting;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 10,
             children: [
               setting,
-              Padding(
-                padding: const EdgeInsets.only(left: 28),
-                child: _SkinPreview(
-                  skin: CNSkin.values.byName(value as String),
-                ),
-              ),
+              Align(alignment: Alignment.centerRight, child: preview),
             ],
           );
         },
@@ -578,6 +588,130 @@ class _SkinPreview extends StatelessWidget {
         ),
     ],
   );
+}
+
+class _LibrarySettingPreview extends StatelessWidget {
+  const _LibrarySettingPreview(this.id, this.value);
+
+  final String id;
+  final Object? value;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final size = double.tryParse(value.toString()) ?? 160;
+    final volumeLayout = id == 'seriesVolumeLayout'
+        ? SeriesVolumeLayout.values.byName(value as String)
+        : null;
+    final gallery = volumeLayout?.galleryCoverWidth;
+    Widget block(double width, double height, Color color) => Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(2),
+      ),
+    );
+
+    final content = switch (id) {
+      'volumeReadingStyle' => Row(
+        spacing: 5,
+        children: [
+          for (final read in [false, true])
+            if (value == 'buttons')
+              Icon(
+                read ? CupertinoIcons.circle_filled : CupertinoIcons.circle,
+                size: 13,
+                color: read ? CNColors.success : palette.textTertiary,
+              )
+            else
+              block(
+                24,
+                16,
+                read ? CNColors.success.withValues(alpha: .4) : palette.sidebar,
+              ),
+        ],
+      ),
+      'seriesVolumeLayout' when gallery == null => Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 3,
+        children: [
+          for (var i = 0; i < 2; i++)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 3,
+              children: [
+                for (
+                  var j = 0;
+                  j < (volumeLayout == SeriesVolumeLayout.adaptive ? 2 : 1);
+                  j++
+                )
+                  block(
+                    volumeLayout == SeriesVolumeLayout.adaptive ? 24 : 51,
+                    volumeLayout == SeriesVolumeLayout.compact ? 6 : 9,
+                    palette.sidebar,
+                  ),
+              ],
+            ),
+        ],
+      ),
+      'homeProgressStyle' =>
+        value == 'percentage'
+            ? Text(
+                '64%',
+                style: TextStyle(
+                  color: palette.accent,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              )
+            : block(39, 3, palette.accent),
+      _ => Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        spacing: 4,
+        children: [
+          for (var i = 0; i < 3; i++)
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 2,
+              children: [
+                Stack(
+                  children: [
+                    block(
+                      gallery == null ? 10 + (size - 128) / 14 : gallery / 12,
+                      gallery == null ? 16 + (size - 128) / 11 : gallery / 8,
+                      palette.sidebar,
+                    ),
+                    if (id == 'showPublicationStatusOnCovers' && value == true)
+                      Positioned(
+                        top: 2,
+                        left: 2,
+                        child: block(6, 3, palette.accent),
+                      ),
+                  ],
+                ),
+                if (id == 'showHomeComicTitles' && value == true)
+                  block(8, 2, palette.accent),
+              ],
+            ),
+        ],
+      ),
+    };
+    return ExcludeSemantics(
+      child: Container(
+        width: 76,
+        height: 40,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: palette.canvas,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: palette.separator),
+        ),
+        child: content,
+      ),
+    );
+  }
 }
 
 class _SkinWindow extends StatelessWidget {

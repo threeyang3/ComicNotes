@@ -345,6 +345,31 @@ void main() {
     expect(inVolume(tw, find.text('已读 · 台版 · 163 页')), findsOneWidget);
     expect(progressLabel, findsOneWidget);
 
+    final galleryCover = inVolume(
+      tw,
+      find.byKey(const ValueKey('series-gallery-cover')),
+    );
+    var previousWidth = 0.0;
+    for (final layout in [
+      SeriesVolumeLayout.gallerySmall,
+      SeriesVolumeLayout.galleryMedium,
+      SeriesVolumeLayout.galleryLarge,
+    ]) {
+      preferences.setSeriesVolumeLayout(layout);
+      await tester.pumpAndSettle();
+      expect(galleryCover, findsOneWidget);
+      expect(inVolume(tw, find.text('第 1 卷')), findsNothing);
+      expect(
+        inVolume(tw, find.byType(LinearProgressIndicator)),
+        findsOneWidget,
+      );
+      expect(inVolume(tw, find.byTooltip('加入队列')), findsOneWidget);
+      final width = tester.getSize(galleryCover).width;
+      expect(width, greaterThan(previousWidth));
+      previousWidth = width;
+    }
+    preferences.setSeriesVolumeLayout(SeriesVolumeLayout.compact);
+
     preferences.setSeriesReadingStatusSource(SeriesReadingStatusSource.bangumi);
     await tester.pumpAndSettle();
     expect(find.text('日版 · 未读'), findsNothing);
@@ -427,6 +452,22 @@ void main() {
     );
     expect(find.byTooltip('尚未上传网盘'), findsNothing);
     expect(upload.jobs, isEmpty);
+    final row = find.byKey(const ValueKey(local));
+    final localMark = find.descendant(
+      of: row,
+      matching: find.byTooltip('本地导入'),
+    );
+    final uploadCenter = tester.getCenter(icon);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(row));
+    await tester.pumpAndSettle();
+    final details = find.descendant(of: row, matching: find.byTooltip('文件详情'));
+    expect(tester.getCenter(details).dx, uploadCenter.dx);
+    expect(tester.getCenter(details).dy, lessThan(uploadCenter.dy));
+    expect(tester.getCenter(localMark).dx, uploadCenter.dx);
+    expect(tester.getCenter(localMark).dy, greaterThan(uploadCenter.dy));
+    expect(tester.getCenter(icon), uploadCenter);
+    await mouse.removePointer();
     await tester.tap(icon);
     await tester.pumpAndSettle();
     await tester.tap(find.text('取消'));

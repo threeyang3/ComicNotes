@@ -9,6 +9,16 @@ import 'settings_category.dart';
 
 enum SettingsControl { choice, toggle, slider, action }
 
+const libraryVisualSettings = {
+  'libraryCoverWidth',
+  'homeCoverWidth',
+  'showHomeComicTitles',
+  'homeProgressStyle',
+  'showPublicationStatusOnCovers',
+  'seriesVolumeLayout',
+  'volumeReadingStyle',
+};
+
 /// The Dart and AppKit presenters consume this same catalogue. Identifiers,
 /// accepted values, scope descriptions and labels must not drift by platform.
 class SettingsItem {
@@ -31,6 +41,7 @@ class SettingsItem {
     'kind': control.name,
     'detail': detail,
     'button': button,
+    if (libraryVisualSettings.contains(id)) 'preview': true,
     if (control == SettingsControl.choice)
       'options': [
         for (final entry in options.entries)
@@ -218,7 +229,14 @@ const settingsSections = <SettingsSection>[
         '卷册布局',
         'rectangle.grid.1x2',
         SettingsControl.choice,
-        options: {'adaptive': '双列卡片', 'comfortable': '单列卡片', 'compact': '紧凑列表'},
+        options: {
+          'adaptive': '双列卡片',
+          'comfortable': '单列卡片',
+          'compact': '紧凑列表',
+          'gallerySmall': '画廊 · 小封面',
+          'galleryMedium': '画廊 · 中封面',
+          'galleryLarge': '画廊 · 大封面',
+        },
       ),
       SettingsItem(
         'volumeReadingStyle',
@@ -336,7 +354,7 @@ const settingsSections = <SettingsSection>[
       'cloud',
       SettingsControl.action,
       detail: '连接网盘，在「网盘来源」浏览漫画。',
-      button: '管理网盘账号…',
+      button: '管理网盘账号',
     ),
     SettingsItem(
       'bangumi',
@@ -344,7 +362,7 @@ const settingsSections = <SettingsSection>[
       'star',
       SettingsControl.action,
       detail: '查看收藏、个人标签和追读进度。',
-      button: '管理 Bangumi…',
+      button: '管理 Bangumi',
     ),
   ]),
   SettingsSection('sync', SettingsCategory.data, '同步与迁移', [
