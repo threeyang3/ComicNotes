@@ -118,10 +118,13 @@ void main() {
           ),
         ),
       );
-      expect(find.text('跟随系统'), findsOneWidget);
+      final appearance = find.byKey(const ValueKey('setting-appearance'));
+      Finder appearanceValue(String label) =>
+          find.descendant(of: appearance, matching: find.text(label));
+      expect(appearanceValue('跟随系统'), findsOneWidget);
       app.setTheme(ThemeMode.dark);
       await tester.pumpAndSettle();
-      expect(find.text('深色'), findsOneWidget);
+      expect(appearanceValue('深色'), findsOneWidget);
       await tester.enterText(
         find.byKey(const ValueKey('settings-search')),
         '亮度',
