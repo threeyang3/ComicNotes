@@ -33,8 +33,92 @@ void main() {
     icons = _TestIcons();
   });
 
-  SeriesRelatedLinksBar bar(SeriesId id) =>
-      SeriesRelatedLinksBar(seriesId: id, store: store, icons: icons);
+  SeriesRelatedLinksBar bar(
+    SeriesId id, {
+    int? bangumiId,
+    bool inTable = false,
+  }) => SeriesRelatedLinksBar(
+    seriesId: id,
+    store: store,
+    icons: icons,
+    bangumiId: bangumiId,
+    inTable: inTable,
+  );
+
+  testWidgets('list links open directly in both modes and can be hidden', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1300, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    store.add(_series, url: _firstUrl, label: '站点一');
+    store.add(_series, url: _secondUrl, label: '站点二');
+    store.add(_series, url: 'https://example.invalid/3', label: '站点三');
+    store.add(_series, url: 'https://example.invalid/4', label: '站点四');
+    const channel = MethodChannel('comicnotes/platform');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final opened = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'openSeriesWebLink') return null;
+      opened.add(call.arguments['url'] as String);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(
+      ComicNotesApp(catalog: catalog, buildSeriesRelatedLinks: bar),
+    );
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('切换到列表视图'));
+    await tester.pumpAndSettle();
+    const header = ValueKey('library-column-header-relatedLinks');
+    final cell = find.byWidgetPredicate(
+      (widget) => widget is SeriesRelatedLinksBar && widget.inTable,
+    );
+    final firstLink = find.descendant(
+      of: cell,
+      matching: find.byTooltip('站点一 · example.invalid'),
+    );
+    expect(find.byKey(header), findsOneWidget);
+    expect(
+      find.descendant(of: cell, matching: find.byType(Text)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: cell, matching: find.byTooltip('添加网页书签')),
+      findsNothing,
+    );
+    await tester.tap(firstLink);
+    await tester.pumpAndSettle();
+    expect(opened, [_firstUrl]);
+
+    await tester.tap(find.byTooltip('更多相关链接'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('站点四 · example.invalid'));
+    await tester.pumpAndSettle();
+    expect(opened.last, 'https://example.invalid/4');
+
+    await tester.tap(find.text('单本'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(header), findsOneWidget);
+    await tester.tap(firstLink);
+    await tester.pumpAndSettle();
+    expect(opened.last, _firstUrl);
+
+    await tester.tap(find.byKey(const ValueKey('library-table-columns')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('library-column-visible-relatedLinks')),
+    );
+    await tester.tap(find.text('应用'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(header), findsNothing);
+    expect(cell, findsNothing);
+    expect(icons.attempts, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('series details manage manual links and hand off the exact URL', (
     tester,

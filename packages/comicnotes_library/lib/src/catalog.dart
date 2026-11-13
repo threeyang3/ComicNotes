@@ -4,6 +4,7 @@ import 'library_remarks.dart';
 import 'remote_import.dart';
 
 typedef PublicationTitleChange = ({String title, String expectedTitle});
+typedef PublicationFullTitleChange = ({String? title, String? expectedTitle});
 
 abstract interface class LibraryCatalog {
   List<LibraryEntry> get entries;
@@ -26,8 +27,10 @@ abstract interface class LibraryCatalog {
 
   /// Saves all selected titles together, provided their original titles match.
   void savePublicationTitles(
-    Map<PublicationId, PublicationTitleChange> changes,
-  );
+    Map<PublicationId, PublicationTitleChange> changes, {
+    Map<PublicationId, PublicationFullTitleChange> fullTitles = const {},
+    bool useAsDisplayTitles = false,
+  });
   void saveDocumentEdition(
     DocumentId id,
     String? edition, {
@@ -386,6 +389,7 @@ class MemoryLibraryCatalog
         id: document.id,
         format: document.format,
         title: old.document.title,
+        originalFilename: old.document.originalFilename,
         pageCount: document.pageCount,
         fingerprint: document.fingerprint,
         createdAt: old.document.createdAt,
@@ -419,6 +423,7 @@ class MemoryLibraryCatalog
         id: d.id,
         format: d.format,
         title: d.title,
+        originalFilename: d.originalFilename,
         pageCount: 0,
         createdAt: d.createdAt,
         preparationError: message,
@@ -452,10 +457,15 @@ class MemoryLibraryCatalog
         .where((current) => current.publication.id == entry.publication.id)
         .firstOrNull
         ?.publication;
-    if (publication != null && publication.title != entry.publication.title) {
+    if (publication != null) {
       entry = _withPublication(
         entry,
-        _publicationWithTitle(entry.publication, publication.title),
+        _publicationWithNames(
+          entry.publication,
+          publication.title,
+          publication.fullTitle,
+          publication.hasDisplayTitle,
+        ),
       );
     }
     final readOverride = _entries
@@ -557,6 +567,8 @@ class MemoryLibraryCatalog
           id: publication.id,
           seriesId: publication.seriesId,
           title: publication.title,
+          fullTitle: publication.fullTitle,
+          hasDisplayTitle: publication.hasDisplayTitle,
           type: publication.type,
           number: publication.number,
           sortOrder: publication.sortOrder,
@@ -589,7 +601,12 @@ class MemoryLibraryCatalog
       if (entry.publication.id == id) {
         _entries[i] = _withPublication(
           entry,
-          _publicationWithTitle(entry.publication, value),
+          _publicationWithNames(
+            entry.publication,
+            value,
+            entry.publication.fullTitle,
+            false,
+          ),
         );
       }
     }
@@ -597,40 +614,61 @@ class MemoryLibraryCatalog
 
   @override
   void savePublicationTitles(
-    Map<PublicationId, PublicationTitleChange> changes,
-  ) {
+    Map<PublicationId, PublicationTitleChange> changes, {
+    Map<PublicationId, PublicationFullTitleChange> fullTitles = const {},
+    bool useAsDisplayTitles = false,
+  }) {
     final current = {
-      for (final entry in _entries)
-        entry.publication.id: entry.publication.title,
+      for (final entry in _entries) entry.publication.id: entry.publication,
     };
     final titles = <PublicationId, String>{};
     for (final entry in changes.entries) {
       final title = entry.value.title.trim();
       if (title.isEmpty) throw ArgumentError('请输入卷名');
-      if (current[entry.key] != entry.value.expectedTitle) {
+      if (current[entry.key]?.title != entry.value.expectedTitle) {
         throw StateError('卷名已变化或卷册已移除，请重新打开后再保存。');
       }
       titles[entry.key] = title;
     }
+    for (final entry in fullTitles.entries) {
+      final publication = current[entry.key];
+      if (publication == null ||
+          publication.fullTitle != entry.value.expectedTitle) {
+        throw StateError('卷名已变化或卷册已移除，请重新打开后再保存。');
+      }
+    }
     for (var index = 0; index < _entries.length; index++) {
       final entry = _entries[index];
-      final title = titles[entry.publication.id];
-      if (title != null) {
+      final publication = entry.publication;
+      final title = titles[publication.id];
+      final fullTitle = fullTitles[publication.id];
+      if (title != null || fullTitle != null) {
         _entries[index] = _withPublication(
           entry,
-          _publicationWithTitle(entry.publication, title),
+          _publicationWithNames(
+            publication,
+            title ?? publication.title,
+            fullTitle == null
+                ? publication.fullTitle
+                : normalizePublicationFullTitle(fullTitle.title),
+            title == null ? publication.hasDisplayTitle : useAsDisplayTitles,
+          ),
         );
       }
     }
   }
 
-  static Publication _publicationWithTitle(
+  static Publication _publicationWithNames(
     Publication publication,
     String title,
+    String? fullTitle,
+    bool hasDisplayTitle,
   ) => Publication(
     id: publication.id,
     seriesId: publication.seriesId,
     title: title,
+    fullTitle: fullTitle,
+    hasDisplayTitle: hasDisplayTitle,
     type: publication.type,
     number: publication.number,
     sortOrder: publication.sortOrder,
@@ -675,6 +713,8 @@ class MemoryLibraryCatalog
           id: p.id,
           seriesId: target.id,
           title: p.title,
+          fullTitle: p.fullTitle,
+          hasDisplayTitle: p.hasDisplayTitle,
           type: p.type,
           number: p.number,
           sortOrder: p.sortOrder,

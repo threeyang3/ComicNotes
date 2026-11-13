@@ -6,8 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../platform/series_web_link.dart';
+import '../discovery/series_metadata_panel.dart';
 import 'series_link_icons.dart';
 import 'series_related_links_store.dart';
+
+typedef SeriesRelatedLinksBuilder =
+    Widget Function(SeriesId id, {int? bangumiId, bool inTable});
+
+typedef _TableLink = ({String label, Widget icon, VoidCallback open});
 
 class SeriesRelatedLinksBar extends StatefulWidget {
   const SeriesRelatedLinksBar({
@@ -15,11 +21,15 @@ class SeriesRelatedLinksBar extends StatefulWidget {
     required this.seriesId,
     required this.store,
     required this.icons,
+    this.bangumiId,
+    this.inTable = false,
   });
 
   final SeriesId seriesId;
   final SeriesRelatedLinksStore store;
   final SeriesLinkIcons icons;
+  final int? bangumiId;
+  final bool inTable;
 
   @override
   State<SeriesRelatedLinksBar> createState() => _SeriesRelatedLinksBarState();
@@ -35,12 +45,15 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
   @override
   Widget build(BuildContext context) {
     final links = _links;
+    final bangumiId = widget.bangumiId;
+    if (widget.inTable) return _tableIcons(links, bangumiId);
     final palette = CNPalette.of(context);
     return Wrap(
       spacing: 2,
       runSpacing: 2,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
+        if (bangumiId != null) BangumiSubjectLink(id: bangumiId),
         for (final link in links)
           GestureDetector(
             key: ValueKey(link.id),
@@ -67,16 +80,86 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
     );
   }
 
+  Widget _tableIcons(List<SeriesRelatedLink> links, int? bangumiId) {
+    final items = <_TableLink>[
+      if (bangumiId != null)
+        (
+          label: '打开 Bangumi 条目',
+          icon: const BangumiSubjectIcon(),
+          open: () => openBangumiSubject(bangumiId),
+        ),
+      for (final link in links)
+        (
+          label: [?link.label, link.uri.host].join(' · '),
+          icon: _siteIcon(link.uri),
+          open: () => _open(link),
+        ),
+    ];
+    if (items.isEmpty) return const SizedBox.shrink();
+    const buttonSize = 24.0;
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final capacity = (bounds.maxWidth / buttonSize).floor();
+        final visible = capacity >= items.length
+            ? items.length
+            : (capacity - 1).clamp(0, items.length);
+        final hidden = items.skip(visible).toList();
+        return Row(
+          children: [
+            for (final item in items.take(visible))
+              _iconButton(
+                tooltip: item.label,
+                icon: item.icon,
+                onPressed: item.open,
+                size: buttonSize,
+              ),
+            if (hidden.isNotEmpty && capacity > 0)
+              CNPopupMenuButton<int>(
+                tooltip: '更多相关链接',
+                style: IconButton.styleFrom(
+                  fixedSize: const Size.square(buttonSize),
+                  minimumSize: const Size.square(buttonSize),
+                  padding: EdgeInsets.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: const Icon(CupertinoIcons.ellipsis, size: 16),
+                onSelected: (index) => hidden[index].open(),
+                itemBuilder: (_) => [
+                  for (final (index, item) in hidden.indexed)
+                    PopupMenuItem(
+                      value: index,
+                      child: Row(
+                        spacing: 8,
+                        children: [
+                          item.icon,
+                          Flexible(
+                            child: Text(
+                              item.label,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+          ],
+        );
+      },
+    );
+  }
+
   Widget _iconButton({
     required String tooltip,
     required Widget icon,
     required VoidCallback onPressed,
+    double size = 30,
   }) => IconButton(
     tooltip: tooltip,
     onPressed: onPressed,
     style: IconButton.styleFrom(
-      minimumSize: const Size.square(30),
-      fixedSize: const Size.square(30),
+      minimumSize: Size.square(size),
+      fixedSize: Size.square(size),
       padding: EdgeInsets.zero,
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     ),

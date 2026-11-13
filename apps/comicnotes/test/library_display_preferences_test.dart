@@ -143,6 +143,28 @@ void main() {
       preferences.setSeriesVolumeLayout(SeriesVolumeLayout.compact);
       await tester.pumpAndSettle();
       expect(tester.getSize(first).height, lessThan(comfortableHeight));
+      await tester.tap(find.byTooltip('切换到卷册画廊'));
+      await tester.pumpAndSettle();
+      expect(
+        preferences.value.seriesVolumeLayout,
+        SeriesVolumeLayout.galleryMedium,
+      );
+      expect(find.byKey(const ValueKey('series-gallery-cover')), findsWidgets);
+      await tester.tap(find.byTooltip('卷册显示设置'));
+      await tester.pumpAndSettle();
+      expect(find.text('紧凑列表'), findsNothing);
+      await tester.tap(find.text('画廊 · 大封面'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('切换到卷册列表'));
+      await tester.pumpAndSettle();
+      expect(preferences.value.seriesVolumeLayout, SeriesVolumeLayout.compact);
+      expect(find.byKey(const ValueKey('series-gallery-cover')), findsNothing);
+      await tester.tap(find.byTooltip('切换到卷册画廊'));
+      await tester.pumpAndSettle();
+      expect(
+        preferences.value.seriesVolumeLayout,
+        SeriesVolumeLayout.galleryLarge,
+      );
       expect(find.text('1 / 2'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());

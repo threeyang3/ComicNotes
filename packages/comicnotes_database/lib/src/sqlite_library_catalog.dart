@@ -244,13 +244,15 @@ class SqliteLibraryCatalog
         instr(lower(COALESCE(s.original_title,'')), lower(?)) > 0 OR
         instr(lower(COALESCE(s.author,'')), lower(?)) > 0 OR
         instr(lower(p.title), lower(?)) > 0 OR
+        instr(lower(COALESCE(p.full_title,'')), lower(?)) > 0 OR
+        instr(lower(COALESCE(d.original_filename,'')), lower(?)) > 0 OR
         instr(lower(COALESCE(d.title,'')), lower(?)) > 0 OR
         instr(lower(COALESCE(de.label,'')), lower(?)) > 0
       )''',
       ],
       parameters: [
         if (seriesId != null) seriesId.value,
-        if (term.isNotEmpty) ...List.filled(6, term),
+        if (term.isNotEmpty) ...List.filled(8, term),
       ],
       limit: limit,
       offset: offset,
@@ -277,6 +279,7 @@ class SqliteLibraryCatalog
     final rows = _database.select(
       '''
       SELECT s.*, de.label AS document_edition, de.manual AS edition_manual, p.id AS publication_id, p.title AS publication_title,
+             p.full_title AS publication_full_title, p.custom_display_title, d.original_filename,
              p.type AS publication_type, p.number AS publication_number,
              p.sort_order AS publication_sort_order, p.release_date, p.cover_uri AS publication_cover,
              d.id AS document_id, d.format, d.title AS document_title, d.page_count,
@@ -381,6 +384,8 @@ class SqliteLibraryCatalog
           id: PublicationId(row['publication_id'] as String),
           seriesId: SeriesId(row['id'] as String),
           title: row['publication_title'] as String,
+          fullTitle: row['publication_full_title'] as String?,
+          hasDisplayTitle: row['custom_display_title'] == 1,
           type: PublicationType.values.byName(
             row['publication_type'] as String,
           ),
@@ -395,6 +400,7 @@ class SqliteLibraryCatalog
           id: DocumentId(documentId),
           format: DocumentFormat.values.byName(row['format'] as String),
           title: row['document_title'] as String?,
+          originalFilename: row['original_filename'] as String?,
           pageCount: row['page_count'] as int,
           preparationError: forSync
               ? null
@@ -1111,19 +1117,21 @@ class SqliteLibraryCatalog
     final value = title.trim();
     if (value.isEmpty) throw ArgumentError('请输入卷名');
     commitOrganizationChanges(() {
-      _database.execute('UPDATE publications SET title=? WHERE id=?', [
-        value,
-        id.value,
-      ]);
+      _database.execute(
+        'UPDATE publications SET title=?, custom_display_title=0 WHERE id=?',
+        [value, id.value],
+      );
       if (_database.updatedRows == 0) throw StateError('此卷已不在书库中');
     });
   }
 
   @override
   void savePublicationTitles(
-    Map<PublicationId, PublicationTitleChange> changes,
-  ) {
-    if (changes.isEmpty) return;
+    Map<PublicationId, PublicationTitleChange> changes, {
+    Map<PublicationId, PublicationFullTitleChange> fullTitles = const {},
+    bool useAsDisplayTitles = false,
+  }) {
+    if (changes.isEmpty && fullTitles.isEmpty) return;
     final titles = {
       for (final entry in changes.entries) entry.key: entry.value.title.trim(),
     };
@@ -1133,8 +1141,26 @@ class SqliteLibraryCatalog
     commitOrganizationChanges(() {
       for (final entry in changes.entries) {
         _database.execute(
-          'UPDATE publications SET title=? WHERE id=? AND title=?',
-          [titles[entry.key], entry.key.value, entry.value.expectedTitle],
+          'UPDATE publications SET title=?, custom_display_title=? WHERE id=? AND title=?',
+          [
+            titles[entry.key],
+            useAsDisplayTitles ? 1 : 0,
+            entry.key.value,
+            entry.value.expectedTitle,
+          ],
+        );
+        if (_database.updatedRows == 0) {
+          throw StateError('卷名已变化或卷册已移除，请重新打开后再保存。');
+        }
+      }
+      for (final entry in fullTitles.entries) {
+        _database.execute(
+          'UPDATE publications SET full_title=? WHERE id=? AND full_title IS ?',
+          [
+            normalizePublicationFullTitle(entry.value.title),
+            entry.key.value,
+            entry.value.expectedTitle,
+          ],
         );
         if (_database.updatedRows == 0) {
           throw StateError('卷名已变化或卷册已移除，请重新打开后再保存。');
@@ -2659,6 +2685,12 @@ class SqliteLibraryCatalog
             ? [replica.location]
             : imported.originLocations,
       );
+      if (document.originalFilename case final filename?) {
+        _database.execute(
+          'UPDATE documents SET original_filename=? WHERE id=? AND original_filename IS NULL',
+          [filename, id.value],
+        );
+      }
       _database.execute(
         'DELETE FROM library_synced_documents WHERE document_id=?',
         [id.value],
@@ -2723,8 +2755,8 @@ class SqliteLibraryCatalog
       );
     _database.execute(
       '''INSERT INTO publications
-        (id, series_id, type, title, sort_order, number, release_date, cover_uri)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        (id, series_id, type, title, sort_order, number, release_date, cover_uri, full_title, custom_display_title)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET series_id=excluded.series_id, type=excluded.type,
           sort_order=CASE WHEN $preserveNumber=1 THEN publications.sort_order ELSE excluded.sort_order END,
           number=CASE WHEN $preserveNumber=1 THEN publications.number ELSE excluded.number END,
@@ -2738,14 +2770,17 @@ class SqliteLibraryCatalog
         publication.number,
         publication.releaseDate?.toUtc().toIso8601String(),
         publication.coverUri?.toString(),
+        normalizePublicationFullTitle(publication.fullTitle),
+        publication.hasDisplayTitle ? 1 : 0,
       ],
     );
     _database.execute(
       '''INSERT INTO documents
-        (id, format, title, page_count, fingerprint, created_at, updated_at, preparation_error, expected_remote_size, expected_remote_revision)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, format, title, page_count, fingerprint, created_at, updated_at, preparation_error, expected_remote_size, expected_remote_revision, original_filename)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET format=excluded.format, title=excluded.title,
           page_count=excluded.page_count,
+          original_filename=COALESCE(documents.original_filename, excluded.original_filename),
           fingerprint=COALESCE(excluded.fingerprint, documents.fingerprint),
           updated_at=excluded.updated_at''',
       [
@@ -2759,6 +2794,7 @@ class SqliteLibraryCatalog
         document.preparationError,
         document.expectedRemoteSize,
         document.expectedRemoteRevision,
+        document.originalFilename,
       ],
     );
     _database.execute(

@@ -94,7 +94,10 @@ void main() {
       expect(library.children.whereType<CNSidebarItem>().first.label, '全部');
       await _section(tester, '全部');
       expect(find.byType(LibraryHome), findsNothing);
-      expect(find.byTooltip('筛选阅读状态'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('library-table-filters')),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     },
   );
@@ -215,9 +218,11 @@ void main() {
     ]);
     await tester.pumpWidget(ComicNotesApp(catalog: catalog));
     await _section(tester, '全部');
-    await tester.tap(find.byTooltip('筛选阅读状态'));
+    await tester.tap(find.byKey(const ValueKey('library-table-filters')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('已读完'));
+    await tester.tap(find.byKey(const ValueKey('reading-preset-completed')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('应用筛选'));
     await tester.pumpAndSettle();
     expect(find.byType(CNPosterCard), findsOneWidget);
     expect(find.text('Series done'), findsOneWidget);
@@ -254,14 +259,11 @@ void main() {
       ]);
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
       await _section(tester, '本地导入');
-      await tester.tap(find.byTooltip('筛选阅读状态'));
+      await tester.tap(find.byKey(const ValueKey('library-table-filters')));
       await tester.pumpAndSettle();
-      await tester.tap(
-        find.ancestor(
-          of: find.text('已读完'),
-          matching: find.byWidgetPredicate((w) => w is CNCheckedMenuItem),
-        ),
-      );
+      await tester.tap(find.byKey(const ValueKey('reading-preset-completed')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('应用筛选'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('系列'));
       await tester.pumpAndSettle();

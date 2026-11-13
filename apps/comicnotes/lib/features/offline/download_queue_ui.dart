@@ -109,7 +109,7 @@ Future<DocumentReplicaId?> chooseDownloadSource(
   );
 }
 
-void showDownloadEnqueueSummary(
+void finishDownloadEnqueue(
   BuildContext context,
   DownloadQueue queue,
   List<DownloadEnqueueResult> results, {
@@ -120,7 +120,7 @@ void showDownloadEnqueueSummary(
   for (final result in results) {
     counts.update(result, (count) => count + 1, ifAbsent: () => 1);
   }
-  final added = counts[DownloadEnqueueResult.added] ?? 0;
+  if (counts.containsKey(DownloadEnqueueResult.added)) queue.start();
   final details = [
     for (final (result, label) in [
       (DownloadEnqueueResult.added, '新增排队'),
@@ -142,9 +142,6 @@ void showDownloadEnqueueSummary(
             if (failure != null) downloadQueueReason(failure),
           ].join(' '),
         ),
-        action: failure == null && added > 0 && !queue.running
-            ? SnackBarAction(label: '开始队列', onPressed: queue.start)
-            : null,
       ),
     );
 }

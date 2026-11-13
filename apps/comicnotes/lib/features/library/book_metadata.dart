@@ -12,6 +12,7 @@ import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import 'document_edition_editor.dart';
 import 'import_title.dart';
+import 'publication_names.dart';
 import 'volume_display_name.dart';
 import 'book_file_paths.dart';
 
@@ -177,6 +178,7 @@ class _BookMetadataContent extends StatelessWidget {
     final number = volumeNumberHint ?? int.tryParse(info?.number ?? '');
     final volume = number == null ? null : ImportTitle.volumeLabel(number);
     final displayVolume = volumeDisplayName(entry, includeVolumeTitle: true);
+    final filename = originalVolumeFilename(entry);
     final volumeTitle = displayVolume == volume || displayVolume == seriesTitle
         ? null
         : volumeNumberHint != null && displayVolume.startsWith('$volume · ')
@@ -238,6 +240,8 @@ class _BookMetadataContent extends StatelessWidget {
             ],
             footer: _BookPaths(paths: paths, loading: pathsLoading),
             wideFields: [
+              ('卷册全名', entry.publication.fullTitle ?? filename),
+              if (entry.publication.fullTitle != null) ('原始文件名', filename),
               ('文件书名', fileTitle),
               ('导入标题', _distinct(document.title, knownTitles)),
             ],

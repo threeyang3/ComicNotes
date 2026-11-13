@@ -101,7 +101,7 @@ class _OfflineActionsState extends State<OfflineActions> {
     final candidates = model.remoteCandidates(id);
     final source = await chooseDownloadSource(context, queue, candidates);
     if (!mounted || (candidates.length > 1 && source == null)) return;
-    showDownloadEnqueueSummary(context, queue, [
+    finishDownloadEnqueue(context, queue, [
       queue.enqueue(id, sourceReplica: source),
     ]);
   });

@@ -31,6 +31,7 @@ final class SqliteDocumentStore
       id: documentId,
       format: DocumentFormat.values.byName(row['format'] as String),
       title: row['title'] as String?,
+      originalFilename: row['original_filename'] as String?,
       pageCount: row['page_count'] as int,
       preparationError: row['preparation_error'] as String?,
       expectedRemoteSize: row['expected_remote_size'] as int?,

@@ -30,7 +30,20 @@ class LibraryWindowToolbar extends StatelessWidget
   @override
   Widget build(BuildContext context) {
     final native = CNCompactWindowToolbar.available;
-    final style = CNCompactWindowToolbar.buttonStyle(context);
+    final palette = CNPalette.of(context);
+    const buttonWidth = 27.0;
+    final style = IconButton.styleFrom(
+      foregroundColor: palette.textSecondary,
+      fixedSize: const Size(buttonWidth, 28),
+      minimumSize: const Size(buttonWidth, 28),
+      padding: EdgeInsets.zero,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+    final cluster = BoxDecoration(
+      color: palette.textPrimary.withValues(alpha: palette.dark ? .05 : .04),
+      border: Border.all(color: palette.separator.withValues(alpha: .58)),
+      borderRadius: CNRadius.control,
+    );
     return Padding(
       key: const ValueKey('library-window-toolbar'),
       padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
@@ -43,42 +56,66 @@ class LibraryWindowToolbar extends StatelessWidget
                 key: ValueKey('library-native-window-controls-space'),
                 width: 65,
               ),
-            IconButton(
-              key: ValueKey(collapsed ? 'sidebar-expand' : 'sidebar-collapse'),
-              tooltip: collapsed ? '展开侧栏' : '收起侧栏',
-              style: style,
-              onPressed: onToggleSidebar,
-              icon: const Icon(CupertinoIcons.sidebar_left, size: 17),
-            ),
-            const SizedBox(width: 6),
-            CNPopupMenuButton<String>(
-              key: const ValueKey('library-import-menu'),
-              tooltip: '导入漫画',
-              style: style,
-              icon: const Icon(CupertinoIcons.plus, size: 18),
-              onSelected: (value) {
-                switch (value) {
-                  case 'local':
-                    onImport();
-                  case 'folder':
-                    onImportFolder();
-                  case 'record':
-                    onAdd();
-                  case 'cloud':
-                    onSources?.call();
-                }
-              },
-              itemBuilder: (_) => [
-                const PopupMenuItem(value: 'local', child: Text('导入本地文件…')),
-                const PopupMenuItem(value: 'folder', child: Text('导入本地文件夹…')),
-                if (onSources != null)
-                  const PopupMenuItem(value: 'cloud', child: Text('从网盘添加…')),
-                const PopupMenuDivider(),
-                const PopupMenuItem(value: 'record', child: Text('手动创建条目…')),
-              ],
+            DecoratedBox(
+              decoration: cluster,
+              child: Padding(
+                padding: const EdgeInsets.all(2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      key: ValueKey(
+                        collapsed ? 'sidebar-expand' : 'sidebar-collapse',
+                      ),
+                      tooltip: collapsed ? '展开侧栏' : '收起侧栏',
+                      style: style,
+                      onPressed: onToggleSidebar,
+                      icon: const Icon(CupertinoIcons.sidebar_left, size: 16),
+                    ),
+                    CNPopupMenuButton<String>(
+                      key: const ValueKey('library-import-menu'),
+                      tooltip: '导入漫画',
+                      style: style,
+                      icon: const Icon(CupertinoIcons.plus, size: 17),
+                      onSelected: (value) {
+                        switch (value) {
+                          case 'local':
+                            onImport();
+                          case 'folder':
+                            onImportFolder();
+                          case 'record':
+                            onAdd();
+                          case 'cloud':
+                            onSources?.call();
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        const PopupMenuItem(
+                          value: 'local',
+                          child: Text('导入本地文件…'),
+                        ),
+                        const PopupMenuItem(
+                          value: 'folder',
+                          child: Text('导入本地文件夹…'),
+                        ),
+                        if (onSources != null)
+                          const PopupMenuItem(
+                            value: 'cloud',
+                            child: Text('从网盘添加…'),
+                          ),
+                        const PopupMenuDivider(),
+                        const PopupMenuItem(
+                          value: 'record',
+                          child: Text('手动创建条目…'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ),
             if (onSearch != null || search != null) ...[
-              const SizedBox(width: 6),
+              const SizedBox(width: 4),
               Expanded(
                 child: Align(
                   alignment: Alignment.centerLeft,
@@ -92,7 +129,7 @@ class LibraryWindowToolbar extends StatelessWidget
                             ? Duration.zero
                             : const Duration(milliseconds: 180),
                         curve: Curves.easeOutCubic,
-                        width: search == null ? 32 : fieldWidth,
+                        width: search == null ? buttonWidth : fieldWidth,
                         height: 32,
                         clipBehavior: Clip.hardEdge,
                         decoration: const BoxDecoration(),
@@ -110,7 +147,7 @@ class LibraryWindowToolbar extends StatelessWidget
                                 style: style,
                                 icon: const Icon(
                                   CupertinoIcons.search,
-                                  size: 17,
+                                  size: 16,
                                 ),
                               ),
                       );

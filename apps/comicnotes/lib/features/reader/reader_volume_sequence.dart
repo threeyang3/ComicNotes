@@ -3,6 +3,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 
 import '../library/document_edition_editor.dart' show fileEdition;
 import '../library/import_title.dart' show ImportTitle;
+import '../library/publication_names.dart' show publicationFullName;
 import '../library/volume_display_name.dart'
     show confirmedVolumeNumber, volumeNumber;
 
@@ -140,6 +141,7 @@ String? readerVolumeEdition(LibraryEntry entry) =>
 // Reuse its display hint without treating it as a confirmed reading order.
 int? readerVolumeSuggestedNumber(LibraryEntry entry) =>
     entry.publication.type == PublicationType.volume &&
+        !entry.publication.hasDisplayTitle &&
         entry.publication.number == null &&
         entry.document.title == entry.publication.title
     ? volumeNumber(entry)
@@ -159,7 +161,7 @@ String readerVolumeDetails(
   bool includeTitle = true,
   bool includeFormat = true,
 }) => [
-  if (includeTitle) entry.document.title ?? entry.publication.title,
+  if (includeTitle) publicationFullName(entry),
   if (includeFormat) entry.document.format.name.toUpperCase(),
   switch (entry.replica) {
     null => '读取位置待确认',
@@ -172,7 +174,9 @@ String readerVolumeDetails(
 
 String _volumeTitle(Publication publication) {
   final number = confirmedVolumeNumber(publication);
-  return number == null ? publication.title : ImportTitle.volumeLabel(number);
+  return number == null || publication.hasDisplayTitle
+      ? publication.title
+      : ImportTitle.volumeLabel(number);
 }
 
 (int?, PublicationId?) _volumeKey(LibraryEntry entry) {

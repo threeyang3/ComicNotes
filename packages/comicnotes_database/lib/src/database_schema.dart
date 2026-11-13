@@ -2,7 +2,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'schema_v31.dart' as legacy;
 
-const comicNotesSchemaVersion = 33;
+const comicNotesSchemaVersion = 34;
 
 /// Each committed stage is independently recoverable. No historic record or
 /// whole-file verification proof is deleted by the sampled-evidence upgrade.
@@ -54,17 +54,29 @@ void migrateComicNotesDatabase(Database database) {
     });
     version = 32;
   }
-  if (version != 32)
-    throw StateError('Unexpected companion migration baseline');
-  _migrate(database, 33, () {
-    database.execute('''ALTER TABLE document_companion_identities
+  if (version == 32) {
+    _migrate(database, 33, () {
+      database.execute('''ALTER TABLE document_companion_identities
       ADD COLUMN sample_json TEXT''');
-    database.execute('''ALTER TABLE document_companion_publications
+      database.execute('''ALTER TABLE document_companion_publications
       ADD COLUMN verification_kind TEXT NOT NULL DEFAULT 'full-v1'
       CHECK(verification_kind IN ('full-v1','sampled-v1'))''');
-    database.execute('''ALTER TABLE document_companion_publications
+      database.execute('''ALTER TABLE document_companion_publications
       ADD COLUMN evidence_digest TEXT''');
-  });
+    });
+    version = 33;
+  }
+  if (version == 33) {
+    _migrate(database, 34, () {
+      database.execute('ALTER TABLE publications ADD COLUMN full_title TEXT');
+      database.execute(
+        'ALTER TABLE publications ADD COLUMN custom_display_title INTEGER NOT NULL DEFAULT 0',
+      );
+      database.execute(
+        'ALTER TABLE documents ADD COLUMN original_filename TEXT',
+      );
+    });
+  }
 }
 
 void _migrate(Database database, int version, void Function() apply) {

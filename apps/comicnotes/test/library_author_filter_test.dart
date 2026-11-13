@@ -182,17 +182,46 @@ void main() {
         await tester.tap(find.text('单本'));
         await tester.pumpAndSettle();
       }
-      await tester.tap(find.byTooltip('书库选项'));
+      await tester.tap(find.byTooltip('切换到列表视图'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('切换列表'));
+      final filter = find.byKey(const ValueKey('library-table-filters'));
+      Future<void> openFilters() async {
+        await tester.tap(filter);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> applyFilters() async {
+        await tester.tap(find.text('应用筛选'));
+        await tester.pumpAndSettle();
+      }
+
+      await openFilters();
+      await tester.tap(find.byKey(const ValueKey('author-preset-作者甲')));
       await tester.pumpAndSettle();
-      await _chooseAuthor(tester, '作者甲');
+      await applyFilters();
       _expectDocuments(tester, singleBooks, ['a-unread', 'a-read', 'c-unread']);
-      await _chooseStatus(tester, '筛选连载状态', '连载中');
-      await _chooseStatus(tester, '筛选阅读状态', '未读');
-      _expectDocuments(tester, singleBooks, ['a-unread']);
-      await tester.tap(find.byTooltip('清除作者筛选'));
+      await openFilters();
+      await tester.tap(
+        find.byKey(const ValueKey('publication-preset-ongoing')),
+      );
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('reading-preset-unread')));
+      await tester.pumpAndSettle();
+      await applyFilters();
+      _expectDocuments(tester, singleBooks, ['a-unread']);
+      expect(find.byTooltip('筛选（3）'), findsOneWidget);
+
+      await openFilters();
+      await tester.tap(find.text('查找作者'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('author-filter-search')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('清空选择'));
+      await tester.tap(find.byKey(const ValueKey('author-filter-apply')));
+      await tester.pumpAndSettle();
+      await applyFilters();
       _expectDocuments(tester, singleBooks, ['a-unread', 'b-unread']);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());

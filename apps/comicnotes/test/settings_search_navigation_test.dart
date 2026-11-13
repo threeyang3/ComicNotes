@@ -135,7 +135,12 @@ void main() {
       expect(find.byType(GlobalSearchPage), findsNothing);
       expect(field, findsNothing);
       final searchBounds = tester.getRect(search);
-      expect(searchBounds.left, greaterThan(tester.getRect(import).right));
+      final sidebar = find.byKey(const ValueKey('sidebar-collapse'));
+      final sidebarBounds = tester.getRect(sidebar);
+      final importBounds = tester.getRect(import);
+      expect(sidebarBounds.width, lessThan(30));
+      expect(importBounds.left, sidebarBounds.right);
+      expect(searchBounds.left - importBounds.right, inInclusiveRange(0, 7));
       await tester.tap(search);
       await tester.pumpAndSettle();
       expect(find.byType(GlobalSearchPage), findsOneWidget);

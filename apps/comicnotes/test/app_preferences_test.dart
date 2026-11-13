@@ -27,6 +27,7 @@ void main() {
       singleBooks: true,
       widths: {'title': 190},
     );
+    preferences.setLibraryPreviewWidth(285);
     final columns = {'author', 'progress'};
     final styles = <String, LibraryColumnStyle>{
       'author': (title: ' 漫画家 ', template: '  '),
@@ -37,11 +38,13 @@ void main() {
       singleBooks: false,
       columns: columns,
       styles: styles,
+      order: ['progress', 'author'],
     );
     preferences.setVisibleLibraryColumns(
       singleBooks: true,
       columns: {},
       styles: {'title': (title: '卷名', template: null)},
+      order: ['file', 'progress'],
     );
     columns.clear();
     styles.clear();
@@ -78,6 +81,9 @@ void main() {
     );
     expect(reopened.value.visibleSeriesColumns, {'author', 'progress'});
     expect(reopened.value.visibleSingleBookColumns, isEmpty);
+    expect(reopened.value.seriesColumnOrder, ['progress', 'author']);
+    expect(reopened.value.singleBookColumnOrder, ['file', 'progress']);
+    expect(reopened.value.libraryPreviewWidth, 285);
     expect(reopened.value.seriesColumnWidths, {'title': 280, 'author': 124.5});
     expect(reopened.value.singleBookColumnWidths, {'title': 190});
     expect(reopened.value.seriesColumnStyles, {
