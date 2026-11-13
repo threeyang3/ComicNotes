@@ -36,7 +36,7 @@ void main() {
             documentId: 'd',
             pageId: 'p$i',
             pageIndex: i,
-            kind: AnnotationKind.bookmark,
+            kind: AnnotationKind.pageNote,
             title: '章节 $i',
             body: '',
             createdAt: DateTime.utc(2026),
@@ -51,8 +51,7 @@ void main() {
               catalog: MemoryLibraryCatalog([entry]),
               store: store,
               preferences: preferences,
-              openDocument: (_) async =>
-                  throw StateError('No source IO for bookmark layout'),
+              openDocument: (_) async => throw StateError('source is offline'),
               onRead: (_, _) async {},
             ),
           ),

@@ -40,7 +40,7 @@ void main() {
       id: 'n',
       documentId: 'd',
       pageId: 'page',
-      kind: AnnotationKind.bookmark,
+      kind: AnnotationKind.pageNote,
       body: '',
       createdAt: DateTime.utc(2026),
       updatedAt: DateTime.utc(2026),

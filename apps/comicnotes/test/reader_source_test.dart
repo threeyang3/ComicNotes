@@ -460,7 +460,7 @@ void main() {
       final fixture = _Fixture();
       final note = Annotation.fromJson({
         ...fixture.note.toJson(),
-        'kind': 'bookmark',
+        'kind': 'pageNote',
         'region': null,
       });
       final store = MemoryAnnotationStore([note]);

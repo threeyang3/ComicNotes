@@ -295,7 +295,7 @@ MemoryAnnotationStore _store() => MemoryAnnotationStore([
       documentId: index < 3 ? 'doc-a' : 'doc-b',
       pageId: 'page-$index',
       pageIndex: index,
-      kind: AnnotationKind.bookmark,
+      kind: AnnotationKind.pageNote,
       title: '笔记 $index',
       body: '正文 $index',
       createdAt: DateTime.utc(2026),

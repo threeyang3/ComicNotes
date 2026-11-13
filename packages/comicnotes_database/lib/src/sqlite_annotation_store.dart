@@ -138,8 +138,16 @@ class SqliteAnnotationStore implements AnnotationStore {
   );
 
   @override
-  List<Annotation> sourceRepresentatives() => _database
-      .select('''SELECT * FROM (
+  List<Annotation> sourceRepresentatives({
+    Iterable<AnnotationKind> kinds = const [],
+  }) {
+    final parameters = <Object?>[];
+    final where = _where(
+      AnnotationQuery(kinds: kinds, deletion: AnnotationDeletion.all),
+      parameters,
+    );
+    return _database
+        .select('''SELECT * FROM (
         SELECT a.*, ROW_NUMBER() OVER (
           PARTITION BY a.document_id
           ORDER BY CASE WHEN json_type(a.source_json, '\$.seriesId') = 'text'
@@ -147,10 +155,11 @@ class SqliteAnnotationStore implements AnnotationStore {
                         THEN 0 ELSE 1 END,
                    (a.source_json IS NULL), ${_timestamp('a.updated_at')} DESC, a.id
         ) AS source_rank
-        FROM annotations a
-      ) WHERE source_rank = 1 ORDER BY document_id''')
-      .map(_decode)
-      .toList();
+        FROM annotations a WHERE $where
+      ) WHERE source_rank = 1 ORDER BY document_id''', parameters)
+        .map(_decode)
+        .toList();
+  }
 
   @override
   List<Annotation> query(AnnotationQuery query) =>
@@ -285,14 +294,19 @@ class SqliteAnnotationStore implements AnnotationStore {
       "THEN '000' ELSE substr($column, 24, 3) END)";
 
   @override
-  List<String> recentTags({int limit = 24}) {
+  List<String> recentTags({
+    int limit = 24,
+    Iterable<AnnotationKind> kinds = const [],
+  }) {
     if (limit < 0) throw ArgumentError.value(limit, 'limit');
+    final parameters = <Object?>[];
+    final where = _where(AnnotationQuery(kinds: kinds), parameters);
     return _database
         .select(
           '''SELECT t.tag FROM annotation_tags t
-      JOIN annotations a ON a.id = t.annotation_id WHERE a.deleted_at IS NULL
+      JOIN annotations a ON a.id = t.annotation_id WHERE $where
       GROUP BY t.tag ORDER BY MAX(${_timestamp('a.updated_at')}) DESC, t.tag LIMIT ?''',
-          [limit],
+          [...parameters, limit],
         )
         .map((row) => row['tag'] as String)
         .toList();
