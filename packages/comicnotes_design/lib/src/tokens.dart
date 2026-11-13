@@ -316,13 +316,14 @@ abstract final class CNTheme {
     final base = dark();
     const ink = Color(0xFF202024);
     const secondary = Color(0xFF64646B);
+    const surface = Colors.white;
     final theme = base.copyWith(
       brightness: Brightness.light,
       colorScheme: const ColorScheme.light(
         primary: Color(0xFF007AFF),
         onPrimary: Colors.white,
         secondary: Color(0xFF007AFF),
-        surface: Colors.white,
+        surface: surface,
         onSurface: ink,
         onSurfaceVariant: secondary,
         surfaceContainerLow: Color(0xFFF5F5F7),
@@ -330,6 +331,7 @@ abstract final class CNTheme {
         outline: Color(0xFFB8B8C0),
         outlineVariant: Color(0xFFE2E2E7),
       ),
+      canvasColor: surface, // Uncolored Material still uses this fallback.
       scaffoldBackgroundColor: const Color(0xFFFCFCFC),
       dividerColor: const Color(0xFFE2E2E7),
       dividerTheme: const DividerThemeData(
