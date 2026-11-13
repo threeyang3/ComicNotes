@@ -12,6 +12,7 @@ import '../library/volume_display_name.dart';
 import 'batch_cover_crop.dart';
 import 'cover_cache.dart';
 import 'cover_crop.dart';
+import 'cover_crop_preview.dart';
 
 export 'batch_cover_crop.dart' show BatchCoverCropResult;
 
@@ -71,6 +72,7 @@ class _BatchCoverCropDialog extends StatefulWidget {
 
 class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
   CoverCropPreset _preset = CoverCropPreset.rightHalf;
+  StandardCoverFrame? _standardFrame;
   bool _currentCover = false;
   int _index = 0;
   int _previewRequest = 0;
@@ -82,6 +84,10 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
   String? _error;
   ui.Image? _image;
   BatchCoverCropResult? _result;
+
+  bool get _usesStandardFrame => _preset == CoverCropPreset.standardCoverFrame;
+  bool get _canApply =>
+      !_loading && (!_usesStandardFrame || _standardFrame != null);
 
   @override
   void initState() {
@@ -106,18 +112,20 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
       while (mounted && !_running) {
         final request = _previewRequest;
         final entry = widget.entries[_index];
+        final preset = _preset;
         try {
           final bytes = await readBatchCoverCropSource(
             widget.covers,
             entry,
             availableLocalDocuments: widget.availableLocalDocuments,
             useCurrentCover: _currentCover,
+            preferCachedThumbnail: preset != CoverCropPreset.standardCoverFrame,
           );
           if (!mounted || _running) return;
           if (request != _previewRequest) continue;
           final image = await decodeCoverCropPreview(
             bytes,
-            maxEdge: batchCoverPreviewMaxEdge,
+            maxEdge: batchCoverCropMaxEdge(preset),
           );
           if (!mounted || _running || request != _previewRequest) {
             image.dispose();
@@ -128,6 +136,13 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
           setState(() {
             _image = image;
             _loading = false;
+            if (_usesStandardFrame && _standardFrame == null) {
+              final size = _coverSize(image);
+              _standardFrame = StandardCoverFrame.fromCrop(
+                coverCropForPreset(_preset, size),
+                size,
+              );
+            }
           });
           if (previous != null) {
             WidgetsBinding.instance.addPostFrameCallback(
@@ -152,8 +167,38 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
     }
   }
 
+  void _choosePreset(CoverCropPreset preset) {
+    if (_preset == preset) return;
+    final wasStandardFrame = _usesStandardFrame;
+    setState(() => _preset = preset);
+    if (_usesStandardFrame != wasStandardFrame) _requestPreview();
+  }
+
+  Size _coverSize(ui.Image image) =>
+      Size(image.width.toDouble(), image.height.toDouble());
+
+  Widget _buildPreview(ui.Image image, Color accent) {
+    if (!_usesStandardFrame) {
+      return CustomPaint(painter: _CoverPreviewPainter(image, _preset, accent));
+    }
+    final size = _coverSize(image);
+    return CoverCropPreview(
+      image: image,
+      crop: _standardFrame!.cropFor(size),
+      aspectRatio: standardCoverAspectRatio,
+      editable: true,
+      showOriginal: false,
+      onChanged: (crop) => setState(
+        () => _standardFrame = StandardCoverFrame.fromCrop(crop, size),
+      ),
+    );
+  }
+
   Future<void> _run() async {
-    if (_running || _loading) return;
+    if (_running || !_canApply) return;
+    final preset = _preset;
+    final standardFrame = _standardFrame;
+    final currentCover = _currentCover;
     final previous = _image;
     setState(() {
       _running = true;
@@ -164,17 +209,18 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
     if (previous != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
     }
-    final currentCover = _currentCover;
     final result = await cropPublicationCovers(
       catalog: widget.catalog,
       entries: widget.entries,
-      preset: _preset,
+      preset: preset,
+      standardFrame: standardFrame,
       applicationSupport: widget.applicationSupport,
       loadOriginal: (entry) => readBatchCoverCropSource(
         widget.covers,
         entry,
         availableLocalDocuments: widget.availableLocalDocuments,
         useCurrentCover: currentCover,
+        preferCachedThumbnail: preset != CoverCropPreset.standardCoverFrame,
       ),
       isCancelled: () => _stop || !mounted,
       onProgress: (processed, _) {
@@ -251,7 +297,7 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
                         message: _presetLabel(preset),
                         child: OutlinedButton(
                           key: ValueKey('batch-cover-${preset.name}'),
-                          onPressed: () => setState(() => _preset = preset),
+                          onPressed: () => _choosePreset(preset),
                           style: OutlinedButton.styleFrom(
                             foregroundColor: _preset == preset
                                 ? palette.accent
@@ -281,6 +327,13 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
                   ],
                 ),
                 const SizedBox(height: 12),
+                if (_usesStandardFrame) ...[
+                  Text(
+                    '拖动选框调整位置，拖动四角调整大小。所有选中的卷册共用同一套 2:3 构图，可切换预览核对。',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 SizedBox(
                   height: (MediaQuery.sizeOf(context).height * .3).clamp(
                     120.0,
@@ -298,13 +351,7 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
                             ),
                           ),
                         )
-                      : CustomPaint(
-                          painter: _CoverPreviewPainter(
-                            _image!,
-                            _preset,
-                            palette.accent,
-                          ),
-                        ),
+                      : _buildPreview(_image!, palette.accent),
                 ),
                 Row(
                   children: [
@@ -393,7 +440,7 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
             ),
             FilledButton(
               key: const ValueKey('batch-cover-apply'),
-              onPressed: _loading ? null : _run,
+              onPressed: _canApply ? _run : null,
               child: Text('应用到 ${widget.entries.length} 卷'),
             ),
           ],
@@ -409,6 +456,7 @@ const _presets = [
   CoverCropPreset.portrait,
   CoverCropPreset.book,
   CoverCropPreset.square,
+  CoverCropPreset.standardCoverFrame,
 ];
 
 String _presetLabel(CoverCropPreset preset) => switch (preset) {
@@ -417,6 +465,7 @@ String _presetLabel(CoverCropPreset preset) => switch (preset) {
   CoverCropPreset.portrait => '居中 2:3',
   CoverCropPreset.book => '居中 3:4',
   CoverCropPreset.square => '居中 1:1',
+  CoverCropPreset.standardCoverFrame => '标准封面框',
   CoverCropPreset.free => '完整',
 };
 

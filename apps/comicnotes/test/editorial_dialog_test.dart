@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:comicnotes/features/editorial/editorial_dialog.dart';
 import 'package:comicnotes/features/editorial/editorial_session.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
@@ -12,6 +13,37 @@ import 'package:flutter_test/flutter_test.dart';
 import 'editorial_fixture.dart';
 
 void main() {
+  testWidgets(
+    'editorial tabs paint on a light Material surface in light mode',
+    (tester) async {
+      final fixture = EditorialFixture();
+      addTearDown(fixture.close);
+      await _openEditor(
+        tester,
+        _session(fixture, EditorialTestNative()),
+        theme: CNTheme.light(),
+      );
+
+      for (final label in ['资料', '文字识别']) {
+        final tab = find.widgetWithText(ChoiceChip, label);
+        expect(tester.widget<ChoiceChip>(tab).selected, isFalse);
+        final labelElement = tester.element(
+          find.descendant(of: tab, matching: find.text(label)),
+        );
+        // The transparent unselected chip ink reveals this Material canvas.
+        expect(Material.of(labelElement).color, Colors.white);
+      }
+      await _selectTab(tester, '资料');
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '资料'))
+            .selected,
+        isTrue,
+      );
+    },
+  );
+
   testWidgets(
     'current-page chapter is only persisted after saving the editor',
     (tester) async {
@@ -461,6 +493,7 @@ Future<void> _openEditor(
   double width = 1100,
   double height = 900,
   TargetPlatform platform = TargetPlatform.macOS,
+  ThemeData? theme,
   int pageIndex = 0,
   int quarterTurns = 0,
   ValueChanged<EditorialResult?>? onResult,
@@ -474,7 +507,9 @@ Future<void> _openEditor(
   });
   await tester.pumpWidget(
     MaterialApp(
-      theme: ThemeData(platform: platform, useMaterial3: true),
+      theme: (theme ?? ThemeData(useMaterial3: true)).copyWith(
+        platform: platform,
+      ),
       home: Builder(
         builder: (context) => Scaffold(
           body: TextButton(

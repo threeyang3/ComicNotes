@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:crypto/crypto.dart';
 
@@ -31,10 +32,21 @@ Future<Uint8List> readCoverCropSource(
   }
 }
 
-enum CoverCropPreset { free, portrait, book, square, leftHalf, rightHalf }
+enum CoverCropPreset {
+  free,
+  standardCoverFrame,
+  portrait,
+  book,
+  square,
+  leftHalf,
+  rightHalf,
+}
+
+const double standardCoverAspectRatio = CNLayout.posterAspectRatio;
 
 double? coverCropAspectRatio(CoverCropPreset preset) => switch (preset) {
-  CoverCropPreset.portrait => 2 / 3,
+  CoverCropPreset.standardCoverFrame ||
+  CoverCropPreset.portrait => standardCoverAspectRatio,
   CoverCropPreset.book => 3 / 4,
   CoverCropPreset.square => 1,
   _ => null,
@@ -49,12 +61,57 @@ ui.Rect coverCropForPreset(CoverCropPreset preset, ui.Size imageSize) {
   if (preset == CoverCropPreset.rightHalf) {
     return const ui.Rect.fromLTWH(.5, 0, .5, 1);
   }
+  if (preset == CoverCropPreset.standardCoverFrame) {
+    return const StandardCoverFrame().cropFor(imageSize);
+  }
   final aspectRatio = coverCropAspectRatio(preset);
   if (aspectRatio == null) return const ui.Rect.fromLTWH(0, 0, 1, 1);
   final ratio = aspectRatio / imageSize.aspectRatio;
   final width = math.min(1.0, ratio);
   final height = math.min(1.0, 1 / ratio);
   return ui.Rect.fromLTWH((1 - width) / 2, (1 - height) / 2, width, height);
+}
+
+/// The size is a fraction of the largest 2:3 crop that fits. The position is
+/// measured over the remaining travel on each axis, so an edge stays aligned
+/// even when covers in a batch have different source dimensions.
+class StandardCoverFrame {
+  const StandardCoverFrame()
+    : _scale = .85,
+      _position = const ui.Offset(.5, .5);
+
+  const StandardCoverFrame._(this._scale, this._position);
+
+  factory StandardCoverFrame.fromCrop(ui.Rect crop, ui.Size imageSize) {
+    final largest = coverCropForPreset(CoverCropPreset.portrait, imageSize);
+    double travelFraction(double start, double length) {
+      final travel = 1 - length;
+      return travel < 1e-9 ? .5 : (start / travel).clamp(0.0, 1.0);
+    }
+
+    return StandardCoverFrame._(
+      (crop.width / largest.width).clamp(0.0, 1.0),
+      ui.Offset(
+        travelFraction(crop.left, crop.width),
+        travelFraction(crop.top, crop.height),
+      ),
+    );
+  }
+
+  final double _scale;
+  final ui.Offset _position;
+
+  ui.Rect cropFor(ui.Size imageSize) {
+    final largest = coverCropForPreset(CoverCropPreset.portrait, imageSize);
+    final width = largest.width * _scale;
+    final height = largest.height * _scale;
+    return ui.Rect.fromLTWH(
+      (1 - width) * _position.dx,
+      (1 - height) * _position.dy,
+      width,
+      height,
+    );
+  }
 }
 
 ui.Rect moveCoverCrop(ui.Rect crop, ui.Offset delta) => ui.Rect.fromLTWH(

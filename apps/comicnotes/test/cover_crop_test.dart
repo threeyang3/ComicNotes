@@ -318,6 +318,58 @@ void main() {
   );
 
   testWidgets(
+    'standard frame saves an off-center front cover without the wraparound',
+    (tester) async {
+      final root = (await tester.runAsync(workspace))!;
+      final wraparound = img.Image(width: 390, height: 210);
+      img.fill(wraparound, color: img.ColorRgb8(220, 25, 30));
+      img.fillRect(
+        wraparound,
+        x1: 212,
+        y1: 13,
+        x2: 337,
+        y2: 196,
+        color: img.ColorRgb8(25, 50, 220),
+      );
+      Uri? result;
+      await _openEditor(
+        tester,
+        root,
+        source: () async => Uint8List.fromList(img.encodePng(wraparound)),
+        onResult: (value) => result = value,
+      );
+      await _choosePreset(tester, 'standardCoverFrame');
+      final selection = find.byKey(const ValueKey('cover-crop-selection'));
+      final original = tester.getRect(find.byType(RawImage));
+      final initial = tester.getRect(selection);
+      final target = Offset(
+        original.left + original.width * (275 / 390),
+        original.center.dy,
+      );
+      await tester.drag(selection, target - initial.center);
+      await tester.pump();
+      expect(tester.getRect(selection).center.dx, closeTo(target.dx, .01));
+      await tester.tap(find.byKey(const ValueKey('cover-crop-save')));
+      await _settleImageWork(tester);
+
+      expect(result, isNotNull);
+      final saved = img.decodePng(File.fromUri(result!).readAsBytesSync())!;
+      expect(
+        saved.width / saved.height,
+        closeTo(standardCoverAspectRatio, .005),
+      );
+      for (final (x, y) in [
+        (0, 0),
+        (0, saved.height - 1),
+        (saved.width - 1, 0),
+        (saved.width - 1, saved.height - 1),
+      ]) {
+        expect(saved.getPixel(x, y).b, 220);
+      }
+    },
+  );
+
+  testWidgets(
     'editor can return to the original comic and save a selected half',
     (tester) async {
       final root = (await tester.runAsync(workspace))!;
