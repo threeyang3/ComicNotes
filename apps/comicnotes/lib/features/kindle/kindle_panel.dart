@@ -218,7 +218,7 @@ class KindleSendJob extends ChangeNotifier {
   Duration conversionTime = Duration.zero, sendTime = Duration.zero;
   String? error;
   CancellationController? _cancellation;
-  bool _disposed = false;
+  bool _disposed = false, _optimizing = false;
 
   bool get running =>
       stage == KindleSendStage.opening ||
@@ -244,6 +244,7 @@ class KindleSendJob extends ChangeNotifier {
     _cancellation = cancellation;
     stage = KindleSendStage.opening;
     error = null;
+    _optimizing = false;
     page = total = bytes = 0;
     conversionTime = sendTime = Duration.zero;
     _changed();
@@ -274,6 +275,7 @@ class KindleSendJob extends ChangeNotifier {
           cancellation: cancellation.token,
           options: options,
           coverOverride: override,
+          onOptimizing: () => _optimizing = true,
           onPage: (page, total) {
             stage = KindleSendStage.converting;
             this.page = page;
@@ -327,7 +329,12 @@ class KindleSendJob extends ChangeNotifier {
   String get status => switch (stage) {
     KindleSendStage.ready => '准备发送',
     KindleSendStage.opening => canCancel ? '正在打开漫画' : '正在取消',
-    KindleSendStage.converting => canCancel ? '正在转换 $page / $total' : '正在取消',
+    KindleSendStage.converting =>
+      !canCancel
+          ? '正在取消'
+          : _optimizing
+          ? '正在压缩以适配附件上限 $page / $total'
+          : '正在转换 $page / $total',
     KindleSendStage.sending => '正在通过 QQ 邮箱发送',
     KindleSendStage.sent => 'QQ 邮箱已接受邮件',
     KindleSendStage.failed => '发送失败',
@@ -433,6 +440,11 @@ class _KindleSendDialogState extends State<_KindleSendDialog> {
                   (v) => v.label,
                   (v) => _select(spread: v),
                 ),
+                if (job.options.spread == KindleSpread.both)
+                  Text(
+                    '识别到画面跨过中缝时，会在拆页后附上完整图。',
+                    style: TextStyle(color: palette.textSecondary),
+                  ),
                 _choice(
                   '封面',
                   job.options.cover,
