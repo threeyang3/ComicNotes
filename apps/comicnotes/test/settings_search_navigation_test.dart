@@ -239,6 +239,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await _searchShortcut(tester);
       await tester.enterText(
         find.byKey(const ValueKey('global-search-field')),
         '仅用于定位',
