@@ -306,7 +306,7 @@ Future<void> _mount(
         documentId: 'document',
         pageId: 'page-$index',
         pageIndex: index,
-        kind: AnnotationKind.bookmark,
+        kind: AnnotationKind.pageNote,
         title: title,
         body: '留意画面节奏与人物的细微神态。',
         tags: ['分镜', '表情'],
@@ -332,8 +332,7 @@ Future<void> _mount(
             catalog: MemoryLibraryCatalog([entry]),
             store: notes,
             savedViews: savedViews,
-            openDocument: (_) async =>
-                throw StateError('bookmark has no image'),
+            openDocument: (_) async => throw StateError('source is offline'),
             onRead: (_, _) async {},
           ),
         ),

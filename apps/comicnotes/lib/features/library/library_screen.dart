@@ -900,6 +900,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _openSearchNote(Annotation note) async {
+    if (note.kind == AnnotationKind.bookmark) {
+      final entry = _entryForSource(note.documentId);
+      if (entry == null) {
+        _showMessage('这条书签的原作暂不可用。');
+        return;
+      }
+      await _openEntry(entry, targetAnnotation: note, lookupOnly: true);
+      return;
+    }
     await _selectSection('笔记');
     await WidgetsBinding.instance.endOfFrame;
     if (mounted && _filter == '笔记') {
