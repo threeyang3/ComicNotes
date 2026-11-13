@@ -135,7 +135,7 @@ void main() {
     await change('homeProgressStyle', 'percentage');
     await change('seriesVolumesPerPage', 50);
     await change('seriesVolumeLayout', 'comfortable');
-    await change('skin', 'fjord');
+    await change('skin', 'lagoon');
     await change('volumeReadingStyle', 'tinted');
     app.setShelfIcon('mystery', ShelfGlyph.moon);
     app.setShelfIcon('finished', ShelfGlyph.star);
@@ -149,7 +149,16 @@ void main() {
     expect(saved['homeProgressStyle'], 'percentage');
     expect(saved['seriesVolumesPerPage'], 50);
     expect(saved['seriesVolumeLayout'], 'comfortable');
-    expect(saved['skin'], 'fjord');
+    expect(saved['skin'], 'lagoon');
+    final options =
+        (saved['sections'] as List)
+                .expand((section) => section['items'] as List)
+                .singleWhere((item) => item['id'] == 'skin')['options']
+            as List;
+    final lagoon = options.singleWhere((item) => item['value'] == 'lagoon');
+    expect(lagoon['label'], '青瓷');
+    expect(lagoon['lightCanvas'], 'eaf5f3');
+    expect(lagoon['darkCanvas'], '172729');
     expect(saved['volumeReadingStyle'], 'tinted');
     expect(saved['seriesDescriptionPosition'], 'belowVolumes');
     expect(saved['seriesResourceOverviewPosition'], 'hidden');
@@ -161,7 +170,7 @@ void main() {
     expect(restored.value.homeProgressStyle, HomeProgressStyle.percentage);
     expect(restored.value.seriesVolumesPerPage, 50);
     expect(restored.value.seriesVolumeLayout, SeriesVolumeLayout.comfortable);
-    expect(restored.value.skin, CNSkin.fjord);
+    expect(restored.value.skin, CNSkin.lagoon);
     expect(restored.value.theme, ThemeMode.system);
     expect(restored.value.volumeReadingStyle, VolumeReadingStyle.tinted);
     expect(restored.value.shelfIcons, {'mystery': ShelfGlyph.moon});

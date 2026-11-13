@@ -3653,38 +3653,84 @@ class _LibraryHeader extends StatelessWidget {
               label: const Text('全部题材标签'),
             ),
           Row(
+            key: const ValueKey('library-heading'),
+            spacing: 10,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
             children: [
-              Expanded(
-                child: Row(
-                  key: const ValueKey('library-heading'),
-                  spacing: 10,
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.displaySmall!.copyWith(
+                    fontSize: 28,
+                    letterSpacing: 0,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Text(
+                singleBooks ? '$count 本' : '$count 个系列',
+                style: TextStyle(fontSize: 12, color: palette.textSecondary),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            key: const ValueKey('library-browse-controls'),
+            spacing: 10,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (batchActions == null) ...[
+                SizedBox(
+                  width: 116,
+                  child: CupertinoSlidingSegmentedControl<bool>(
+                    groupValue: singleBooks,
+                    children: const {
+                      false: Text('系列', style: TextStyle(fontSize: 12)),
+                      true: Text('单本', style: TextStyle(fontSize: 12)),
+                    },
+                    onValueChanged: (value) {
+                      if (value != null && value != singleBooks) {
+                        onToggleUnit();
+                      }
+                    },
+                  ),
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Flexible(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.displaySmall!
-                            .copyWith(
-                              fontSize: 28,
-                              letterSpacing: 0,
-                              fontWeight: FontWeight.w700,
-                            ),
-                      ),
+                    _filterMenu(
+                      context,
+                      tooltip: '筛选阅读状态',
+                      icon: CupertinoIcons.line_horizontal_3_decrease,
+                      selected: readingFilter,
+                      active: readingFilter != LibraryReadingFilter.all,
+                      values: LibraryReadingFilter.values,
+                      label: (value) => value.label,
+                      onSelected: onReadingFilter,
                     ),
-                    Text(
-                      singleBooks ? '$count 本' : '$count 个系列',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: palette.textSecondary,
-                      ),
+                    _filterMenu(
+                      context,
+                      tooltip: '筛选连载状态',
+                      icon: CupertinoIcons.calendar,
+                      selected: publicationFilter,
+                      active: publicationFilter != LibraryPublicationFilter.all,
+                      values: LibraryPublicationFilter.values,
+                      label: (value) => value.label,
+                      onSelected: onPublicationFilter,
+                    ),
+                    LibraryAuthorFilterButton(
+                      filter: authorFilter,
+                      series: authors,
+                      onChanged: onAuthorFilter,
+                      compact: true,
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(width: 6),
+              ],
               IconButton(
                 tooltip: batchActions == null ? '开启多选' : '退出多选',
                 style: button,
@@ -3755,63 +3801,7 @@ class _LibraryHeader extends StatelessWidget {
               ],
             ],
           ),
-          const SizedBox(height: 10),
-          batchActions ??
-              Wrap(
-                key: const ValueKey('library-browse-controls'),
-                spacing: 10,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  SizedBox(
-                    width: 116,
-                    child: CupertinoSlidingSegmentedControl<bool>(
-                      groupValue: singleBooks,
-                      children: const {
-                        false: Text('系列', style: TextStyle(fontSize: 12)),
-                        true: Text('单本', style: TextStyle(fontSize: 12)),
-                      },
-                      onValueChanged: (value) {
-                        if (value != null && value != singleBooks) {
-                          onToggleUnit();
-                        }
-                      },
-                    ),
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _filterMenu(
-                        context,
-                        tooltip: '筛选阅读状态',
-                        icon: CupertinoIcons.line_horizontal_3_decrease,
-                        selected: readingFilter,
-                        active: readingFilter != LibraryReadingFilter.all,
-                        values: LibraryReadingFilter.values,
-                        label: (value) => value.label,
-                        onSelected: onReadingFilter,
-                      ),
-                      _filterMenu(
-                        context,
-                        tooltip: '筛选连载状态',
-                        icon: CupertinoIcons.calendar,
-                        selected: publicationFilter,
-                        active:
-                            publicationFilter != LibraryPublicationFilter.all,
-                        values: LibraryPublicationFilter.values,
-                        label: (value) => value.label,
-                        onSelected: onPublicationFilter,
-                      ),
-                      LibraryAuthorFilterButton(
-                        filter: authorFilter,
-                        series: authors,
-                        onChanged: onAuthorFilter,
-                        compact: true,
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+          ?batchActions,
         ],
       ),
     );
@@ -5716,8 +5706,8 @@ class _SeriesVolumeRow extends StatelessWidget {
     final coverHeight = compact
         ? 60.0
         : comfortable
-        ? 108.0
-        : 84.0;
+        ? 96.0
+        : 72.0;
     const detailFontSize = 11.0;
     const detailLineHeight = 1.25;
     final detailStyle = TextStyle(
@@ -5732,29 +5722,24 @@ class _SeriesVolumeRow extends StatelessWidget {
                     : '准备页数与封面 · 点击优先打开')
               : '解析失败 · 点击重试')
         : null;
-    final progressSlotHeight =
-        MediaQuery.textScalerOf(context).scale(detailFontSize) *
-            detailLineHeight +
-        2;
-    final metadataAction = canShowBookMetadata(entry)
+    final metadataAction =
+        showDetails && selected == null && canShowBookMetadata(entry)
         ? SizedBox.square(
             dimension: 30,
-            child: showDetails
-                ? IconButton(
-                    tooltip: '文件详情',
-                    style: CNCompactWindowToolbar.buttonStyle(context),
-                    onPressed: () => showBookMetadata(
-                      context,
-                      entry,
-                      openDocument: openMetadataDocument,
-                      loadMetadata: loadMetadata,
-                      loadFilePaths: loadFilePaths,
-                      covers: covers,
-                      onEditEditorial: onEditEditorial,
-                    ),
-                    icon: const Icon(CupertinoIcons.info_circle, size: 16),
-                  )
-                : null,
+            child: IconButton(
+              tooltip: '文件详情',
+              style: CNCompactWindowToolbar.buttonStyle(context),
+              onPressed: () => showBookMetadata(
+                context,
+                entry,
+                openDocument: openMetadataDocument,
+                loadMetadata: loadMetadata,
+                loadFilePaths: loadFilePaths,
+                covers: covers,
+                onEditEditorial: onEditEditorial,
+              ),
+              icon: const Icon(CupertinoIcons.info_circle, size: 16),
+            ),
           )
         : null;
     final readAction = IconButton(
@@ -5811,8 +5796,7 @@ class _SeriesVolumeRow extends StatelessWidget {
       storageAction = null;
     }
     final trailingActions = VolumeCardActions(
-      horizontal: compact,
-      details: metadataAction,
+      horizontal: compact || tinted,
       readStatus: tinted ? null : readAction,
       storage: storageAction,
       selection: selected == null
@@ -5841,135 +5825,144 @@ class _SeriesVolumeRow extends StatelessWidget {
       minTileHeight: coverHeight + 12,
       minVerticalPadding: 6,
       title: Row(
-        crossAxisAlignment: compact
-            ? CrossAxisAlignment.center
-            : CrossAxisAlignment.start,
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: SizedBox(
-              width: coverHeight * 2 / 3,
-              height: coverHeight,
-              child: ComicCover(
-                title: entry.publication.title,
-                document: entry.document,
-                seriesCover: entry.publication.coverUri,
-                cache: covers,
-                cachedOnly: cachedCoversOnly,
-                centerInFrame: true,
-              ),
+          SizedBox(
+            width: coverHeight * 2 / 3,
+            height: coverHeight,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: ComicCover(
+                    title: entry.publication.title,
+                    document: entry.document,
+                    seriesCover: entry.publication.coverUri,
+                    cache: covers,
+                    cachedOnly: cachedCoversOnly,
+                    centerInFrame: true,
+                  ),
+                ),
+                if (metadataAction != null)
+                  PositionedDirectional(
+                    top: 2,
+                    end: 2,
+                    child: Material(
+                      color: palette.surfaceElevated,
+                      borderRadius: CNRadius.control,
+                      child: metadataAction,
+                    ),
+                  ),
+              ],
             ),
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: coverHeight),
+              child: Padding(
+                padding: EdgeInsets.only(top: compact ? 5 : 10),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: compact ? 1 : 3,
                   children: [
-                    Expanded(
-                      child: Tooltip(
-                        message: originalTitle == title
-                            ? title
-                            : '$title\n$originalTitle',
-                        triggerMode: TooltipTriggerMode.manual,
-                        child: Text(
-                          title,
-                          maxLines: comfortable ? 2 : 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Tooltip(
+                            message: originalTitle == title
+                                ? title
+                                : '$title\n$originalTitle',
+                            triggerMode: TooltipTriggerMode.manual,
+                            child: Text(
+                              title,
+                              maxLines: comfortable ? 2 : 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                           ),
                         ),
-                      ),
+                      ],
                     ),
-                  ],
-                ),
-                if (details.isNotEmpty)
-                  Text(
-                    details,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: detailStyle.copyWith(color: palette.textTertiary),
-                  ),
-                if (!compact || currentPage != null || statusLabel != null)
-                  SizedBox(
-                    height: progressSlotHeight,
-                    child: currentPage != null
-                        ? LayoutBuilder(
-                            builder: (context, constraints) => Row(
-                              children: [
-                                Flexible(
-                                  child: Padding(
-                                    padding: const EdgeInsets.only(right: 6),
-                                    child: SizedBox(
-                                      width: 36,
-                                      child: LinearProgressIndicator(
-                                        value: currentPage / pageCount,
-                                        minHeight: 3,
-                                        borderRadius: BorderRadius.circular(2),
-                                        color: palette.accent,
-                                        backgroundColor: palette.progressTrack,
-                                        semanticsLabel: '阅读进度',
-                                      ),
-                                    ),
-                                  ),
+                    if (details.isNotEmpty)
+                      Text(
+                        details,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: detailStyle.copyWith(
+                          color: palette.textTertiary,
+                        ),
+                      ),
+                    if (currentPage != null)
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: SizedBox(
+                                width: compact ? 34 : 62,
+                                child: LinearProgressIndicator(
+                                  value: currentPage / pageCount,
+                                  minHeight: 3,
+                                  borderRadius: BorderRadius.circular(2),
+                                  color: palette.accent,
+                                  backgroundColor: palette.progressTrack,
+                                  semanticsLabel: '阅读进度',
                                 ),
-                                ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                    maxWidth: constraints.maxWidth,
-                                  ),
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.centerLeft,
-                                    child: Text(
-                                      '第 $currentPage / $pageCount 页',
-                                      maxLines: 1,
-                                      style: detailStyle,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          )
-                        : statusLabel == null
-                        ? null
-                        : Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              statusLabel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: detailStyle,
+                              ),
                             ),
                           ),
-                  ),
-                if (unavailable)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      availability == LibraryFileAvailability.disconnected
-                          ? '暂不可读 · 来源账号未连接'
-                          : entry.originLocations.isNotEmpty
-                          ? '暂不可读 · ${entry.originLocations.first}'
-                          : entry.isSyncedOnly
-                          ? '已同步 · 此 Mac 暂不可读'
-                          : '此 Mac 暂不可读',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: detailStyle,
-                    ),
-                  ),
-                if (showUpload || imported)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text('本地导入', style: detailStyle),
-                  ),
-                if (entry.baiduUpload != null && !entry.isSyncedOnly)
-                  Text('已关联百度网盘副本', style: detailStyle),
-              ],
+                          Flexible(
+                            flex: 2,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                '第 $currentPage / $pageCount 页',
+                                maxLines: 1,
+                                style: detailStyle,
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    else if (statusLabel != null)
+                      Text(
+                        statusLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: detailStyle,
+                      ),
+                    if (unavailable)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          availability == LibraryFileAvailability.disconnected
+                              ? '暂不可读 · 来源账号未连接'
+                              : entry.originLocations.isNotEmpty
+                              ? '暂不可读 · ${entry.originLocations.first}'
+                              : entry.isSyncedOnly
+                              ? '已同步 · 此 Mac 暂不可读'
+                              : '此 Mac 暂不可读',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: detailStyle,
+                        ),
+                      ),
+                    if (showUpload || imported)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text('本地导入', style: detailStyle),
+                      ),
+                    if (entry.baiduUpload != null && !entry.isSyncedOnly)
+                      Text('已关联百度网盘副本', style: detailStyle),
+                  ],
+                ),
+              ),
             ),
           ),
           const SizedBox(width: 6),

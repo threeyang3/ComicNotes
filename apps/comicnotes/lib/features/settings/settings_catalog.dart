@@ -1,5 +1,6 @@
 import 'package:comicnotes_reader/comicnotes_reader.dart';
-import 'package:comicnotes_design/comicnotes_design.dart' show CNSkin;
+import 'package:comicnotes_design/comicnotes_design.dart'
+    show CNPalette, CNSkin;
 import 'package:flutter/material.dart';
 
 import '../reader/reader_preferences_store.dart';
@@ -33,8 +34,29 @@ class SettingsItem {
     if (control == SettingsControl.choice)
       'options': [
         for (final entry in options.entries)
-          {'value': entry.key, 'label': entry.value},
+          {
+            'value': entry.key,
+            'label': entry.value,
+            if (id == 'skin')
+              ..._skinPreviewMessage(CNSkin.values.byName(entry.key)),
+          },
       ],
+  };
+}
+
+Map<String, String> _skinPreviewMessage(CNSkin skin) {
+  String hex(Color color) => color.toARGB32().toRadixString(16).substring(2);
+  final light = CNPalette.forSkin(skin, dark: false);
+  final dark = CNPalette.forSkin(skin, dark: true);
+  return {
+    'lightCanvas': hex(light.canvas),
+    'lightSidebar': hex(light.sidebar),
+    'lightPanel': hex(light.surfaceElevated),
+    'lightAccent': hex(light.accent),
+    'darkCanvas': hex(dark.canvas),
+    'darkSidebar': hex(dark.sidebar),
+    'darkPanel': hex(dark.surfaceElevated),
+    'darkAccent': hex(dark.accent),
   };
 }
 
@@ -83,6 +105,9 @@ const settingsSections = <SettingsSection>[
           'moss': '苔绿',
           'lavender': '藤紫',
           'rose': '晚霞',
+          'graphite': '石墨',
+          'lagoon': '青瓷',
+          'persimmon': '柿红',
         },
       ),
       SettingsItem(

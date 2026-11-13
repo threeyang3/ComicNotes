@@ -56,18 +56,21 @@ void main() {
       expect(metadata, findsOneWidget);
       expect(find.text('系列未读'), findsOneWidget);
       final coverRect = tester.getRect(cover);
+      final highlight = find.byKey(const ValueKey('poster-cover-highlight'));
       expect(tester.getTopLeft(metadata).dy - coverRect.bottom, lessThan(16));
 
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: coverRect.center);
       await tester.pumpAndSettle();
       final titleRect = tester.getRect(title);
+      expect(tester.getRect(highlight), coverRect);
       expect(titleRect.top, greaterThan(coverRect.center.dy));
       expect(titleRect.bottom, lessThanOrEqualTo(coverRect.bottom));
 
       await mouse.moveTo(tester.getCenter(metadata));
       await tester.pumpAndSettle();
       expect(title, findsNothing);
+      expect(highlight, findsNothing);
       await mouse.removePointer();
 
       final focus = Focus.of(tester.element(cover));
@@ -289,7 +292,7 @@ void main() {
     final download = tester.getRect(inVolume(tw, find.byTooltip('加入队列')));
     final card = tester.getRect(find.byKey(const ValueKey(tw)));
     expect(card.right - download.right, inInclusiveRange(4, 12));
-    expect(cover.bottom - download.bottom, inInclusiveRange(-12, 12));
+    expect(download.center.dy, inInclusiveRange(cover.top, cover.bottom));
     expect(find.text('尚未下载'), findsNothing);
     expect(find.text('加入队列'), findsNothing);
     expect(find.text('日版 · 未读'), findsOneWidget);
@@ -701,6 +704,13 @@ void main() {
     expect(find.text('系列').hitTestable(), findsOneWidget);
     expect(find.text('单本').hitTestable(), findsOneWidget);
     expect(find.byTooltip('书库选项').hitTestable(), findsOneWidget);
+    final controlsY = tester.getCenter(find.text('系列')).dy;
+    for (final tooltip in ['筛选阅读状态', '筛选连载状态', '开启多选', '书库选项']) {
+      expect(
+        tester.getCenter(find.byTooltip(tooltip)).dy,
+        closeTo(controlsY, 1),
+      );
+    }
     expect(tester.takeException(), isNull);
   });
 }

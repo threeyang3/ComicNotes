@@ -381,7 +381,18 @@ class _SettingsPageState extends State<SettingsPage>
               CNCheckedMenuItem(
                 value: option.key,
                 checked: option.key == value,
-                child: Text(option.value),
+                child: item.id == 'skin'
+                    ? Row(
+                        spacing: 8,
+                        children: [
+                          _SkinPreview(
+                            skin: CNSkin.values.byName(option.key),
+                            compact: true,
+                          ),
+                          Text(option.value),
+                        ],
+                      )
+                    : Text(option.value),
               ),
           ],
           child: Container(
@@ -449,28 +460,44 @@ class _SettingsPageState extends State<SettingsPage>
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: LayoutBuilder(
-        builder: (context, bounds) =>
-            bounds.maxWidth < 380 && item.control != SettingsControl.toggle
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  label,
-                  const SizedBox(height: 8),
-                  Align(alignment: Alignment.centerRight, child: control),
-                ],
-              )
-            : Row(
-                children: [
-                  Expanded(child: label),
-                  const SizedBox(width: 12),
-                  Flexible(
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: control,
+        builder: (context, bounds) {
+          final setting =
+              bounds.maxWidth < 380 && item.control != SettingsControl.toggle
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    label,
+                    const SizedBox(height: 8),
+                    Align(alignment: Alignment.centerRight, child: control),
+                  ],
+                )
+              : Row(
+                  children: [
+                    Expanded(child: label),
+                    const SizedBox(width: 12),
+                    Flexible(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: control,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                );
+          if (item.id != 'skin') return setting;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 10,
+            children: [
+              setting,
+              Padding(
+                padding: const EdgeInsets.only(left: 28),
+                child: _SkinPreview(
+                  skin: CNSkin.values.byName(value as String),
+                ),
               ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -520,4 +547,92 @@ class _SettingsPageState extends State<SettingsPage>
         'reader.swapSplitHalves': 'swap-halves',
       }[id] ??
       id.replaceFirst('reader.', '');
+}
+
+class _SkinPreview extends StatelessWidget {
+  const _SkinPreview({required this.skin, this.compact = false});
+
+  final CNSkin skin;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    spacing: compact ? 4 : 10,
+    children: [
+      for (final dark in [false, true])
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 4,
+          children: [
+            _SkinWindow(
+              palette: CNPalette.forSkin(skin, dark: dark),
+              compact: compact,
+            ),
+            if (!compact)
+              Text(
+                dark ? '深色' : '浅色',
+                style: Theme.of(context).textTheme.labelSmall,
+              ),
+          ],
+        ),
+    ],
+  );
+}
+
+class _SkinWindow extends StatelessWidget {
+  const _SkinWindow({required this.palette, required this.compact});
+
+  final CNPalette palette;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: compact ? 26 : 94,
+    height: compact ? 16 : 48,
+    clipBehavior: Clip.antiAlias,
+    decoration: BoxDecoration(
+      color: palette.canvas,
+      border: Border.all(color: palette.separator),
+      borderRadius: BorderRadius.circular(compact ? 3 : 6),
+    ),
+    child: Row(
+      children: [
+        ColoredBox(
+          color: palette.sidebar,
+          child: SizedBox(width: compact ? 7 : 25, height: double.infinity),
+        ),
+        Expanded(
+          child: Padding(
+            padding: EdgeInsets.all(compact ? 3 : 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: compact ? 2 : 4,
+              children: [
+                ColoredBox(
+                  color: palette.accent,
+                  child: SizedBox(
+                    width: compact ? 8 : 23,
+                    height: compact ? 2 : 4,
+                  ),
+                ),
+                Expanded(
+                  child: Row(
+                    spacing: compact ? 2 : 4,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < 3; i++)
+                        Expanded(
+                          child: ColoredBox(color: palette.surfaceElevated),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }

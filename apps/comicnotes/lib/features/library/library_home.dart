@@ -533,7 +533,7 @@ class _HomePoster extends StatelessWidget {
           onSecondaryTapDown: (details) => showMenuAt(details.globalPosition),
           borderRadius: BorderRadius.circular(4),
           focusColor: palette.accent.withValues(alpha: .18),
-          hoverColor: palette.hover.withValues(alpha: .45),
+          hoverColor: Colors.transparent,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

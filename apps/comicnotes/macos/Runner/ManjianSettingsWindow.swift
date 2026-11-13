@@ -36,6 +36,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
   private var controls: [String: NSControl] = [:]
   private var brightnessLabel: NSTextField?
   private var systemLabel: NSTextField?
+  private var skinPreview: ManjianSkinPreview?
   private var bridgeId: String?
   private var revision = -1
   private var saving = false
@@ -206,6 +207,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     controls.removeAll()
     brightnessLabel = nil
     systemLabel = nil
+    skinPreview = nil
     let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     let actions = snapshot["actions"] as? [String: Bool] ?? [:]
     var views: [NSView] = []
@@ -288,6 +290,9 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       for choice in item["options"] as? [[String: String]] ?? [] {
         menu.addItem(withTitle: choice["label"] ?? "")
         menu.lastItem?.representedObject = choice["value"]
+        if id == "skin" {
+          menu.lastItem?.image = ManjianSkinPreview.menuImage(choice)
+        }
       }
       menu.widthAnchor.constraint(equalToConstant: 220).isActive = true
       control = menu
@@ -319,6 +324,12 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     row.alignment = .centerY
     row.spacing = 12
     var contents: [NSView] = [row]
+    if id == "skin" {
+      let preview = ManjianSkinPreview(options: item["options"] as? [[String: String]] ?? [])
+      preview.heightAnchor.constraint(equalToConstant: 62).isActive = true
+      skinPreview = preview
+      contents.append(preview)
+    }
     if kind == "action" {
       let statuses = (snapshot["statuses"] as? [String: [[String: Any]]])?[id] ?? []
       if statuses.isEmpty {
@@ -361,6 +372,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     id.hasPrefix("reader.") ? (snapshot["reader"] as? [String: Any])?[String(id.dropFirst(7))] : snapshot[id]
   }
   private func applyValues() {
+    skinPreview?.show(valueText(value("skin")))
     for (id, control) in controls {
       if let menu = control as? NSPopUpButton {
         if let item = menu.itemArray.first(where: {
@@ -436,6 +448,91 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
 
 private final class ManjianSettingsDocumentView: NSView {
   override var isFlipped: Bool { true }
+}
+
+private final class ManjianSkinPreview: NSView {
+  private let options: [[String: String]]
+  private let light = NSImageView()
+  private let dark = NSImageView()
+
+  init(options: [[String: String]]) {
+    self.options = options
+    super.init(frame: .zero)
+    func column(_ image: NSImageView, title: String) -> NSStackView {
+      image.imageScaling = .scaleNone
+      image.widthAnchor.constraint(equalToConstant: 94).isActive = true
+      image.heightAnchor.constraint(equalToConstant: 42).isActive = true
+      let name = NSTextField(labelWithString: title)
+      name.font = .systemFont(ofSize: 11)
+      name.textColor = .secondaryLabelColor
+      let stack = NSStackView(views: [image, name])
+      stack.orientation = .vertical
+      stack.alignment = .centerX
+      stack.spacing = 3
+      return stack
+    }
+    let row = NSStackView(views: [column(light, title: "浅色"), column(dark, title: "深色")])
+    row.alignment = .top
+    row.spacing = 10
+    row.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(row)
+    NSLayoutConstraint.activate([
+      row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 32),
+      row.topAnchor.constraint(equalTo: topAnchor),
+    ])
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  func show(_ value: String) {
+    guard let option = options.first(where: { $0["value"] == value }) else { return }
+    for (view, mode) in [(light, "light"), (dark, "dark")] {
+      view.image = NSImage(size: NSSize(width: 94, height: 42), flipped: false) { rect in
+        Self.draw(option, mode: mode, in: rect)
+      }
+      view.setAccessibilityLabel((option["label"] ?? "") + (mode == "light" ? "浅色预览" : "深色预览"))
+    }
+  }
+
+  static func menuImage(_ option: [String: String]) -> NSImage {
+    NSImage(size: NSSize(width: 42, height: 13), flipped: false) { _ in
+      draw(option, mode: "light", in: NSRect(x: 0, y: 0, width: 19, height: 13))
+        && draw(option, mode: "dark", in: NSRect(x: 23, y: 0, width: 19, height: 13))
+    }
+  }
+
+  private static func draw(_ option: [String: String], mode: String, in rect: NSRect) -> Bool {
+    func color(_ field: String) -> NSColor? {
+      guard let value = option[mode + field], let rgb = UInt32(value, radix: 16) else { return nil }
+      return NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255,
+                     green: CGFloat((rgb >> 8) & 255) / 255,
+                     blue: CGFloat(rgb & 255) / 255, alpha: 1)
+    }
+    guard let canvas = color("Canvas"), let sidebar = color("Sidebar"),
+          let panel = color("Panel"), let accent = color("Accent") else { return false }
+    let outline = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5),
+                              xRadius: rect.height * 0.12, yRadius: rect.height * 0.12)
+    NSGraphicsContext.saveGraphicsState()
+    outline.addClip()
+    canvas.setFill()
+    rect.fill()
+    sidebar.setFill()
+    NSRect(x: rect.minX, y: rect.minY, width: rect.width * 0.27, height: rect.height).fill()
+    panel.setFill()
+    for index in 0..<3 {
+      NSRect(x: rect.minX + rect.width * (0.35 + CGFloat(index) * 0.19),
+             y: rect.minY + rect.height * 0.19,
+             width: rect.width * 0.15, height: rect.height * 0.43).fill()
+    }
+    accent.setFill()
+    NSRect(x: rect.minX + rect.width * 0.35, y: rect.minY + rect.height * 0.74,
+           width: rect.width * 0.24, height: max(1, rect.height * 0.09)).fill()
+    NSGraphicsContext.restoreGraphicsState()
+    accent.withAlphaComponent(0.28).setStroke()
+    outline.lineWidth = 1
+    outline.stroke()
+    return true
+  }
 }
 
 private final class ManjianSettingsSectionView: NSView {
