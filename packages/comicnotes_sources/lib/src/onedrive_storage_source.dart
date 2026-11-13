@@ -453,7 +453,8 @@ final class _OneDriveItem {
 final class _OneDriveFile
     implements
         CancellableRandomAccessDataSource,
-        VersionedRandomAccessDataSource {
+        VersionedRandomAccessDataSource,
+        InitialSourceRevision {
   _OneDriveFile(this.source, this.locator, this._item);
 
   final OneDriveStorageSource source;
@@ -480,6 +481,17 @@ final class _OneDriveFile
   Future<String?> contentRevision() async {
     _lifetime.token.throwIfCancelled();
     return _item.revision;
+  }
+
+  @override
+  Future<String?> initialContentRevision() async {
+    _lifetime.token.throwIfCancelled();
+    final revision = _item.revision;
+    return revision == null ||
+            revision.trim().isEmpty ||
+            revision.startsWith('W/')
+        ? null
+        : revision;
   }
 
   @override

@@ -79,14 +79,17 @@ class UpgradeAuditTests(unittest.TestCase):
         self.assertIn('file changed or missing: nutstore-sync.json', issues)
 
     def test_only_root_caches_are_excluded(self):
-        (self.root / 'covers').mkdir()
-        (self.root / 'covers/cache.png').write_bytes(b'cache')
-        nested = self.root / 'documents/covers'
-        nested.mkdir(parents=True)
-        (nested / 'user.png').write_bytes(b'durable')
+        names = ['covers', 'remote-pdf-cache', 'remote-range-cache', 'series-link-icons']
+        for name in names:
+            (self.root / name).mkdir()
+            (self.root / name / 'cached-data').write_bytes(b'cache')
+            nested = self.root / 'documents' / name
+            nested.mkdir(parents=True)
+            (nested / 'user-data').write_bytes(b'durable')
         result = audit.capture(self.root)
-        self.assertNotIn('covers/cache.png', result['files'])
-        self.assertIn('documents/covers/user.png', result['files'])
+        for name in names:
+            self.assertNotIn(f'{name}/cached-data', result['files'])
+            self.assertIn(f'documents/{name}/user-data', result['files'])
 
     def test_committed_wal_data_is_captured(self):
         writer = sqlite3.connect(self.database)

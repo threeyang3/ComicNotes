@@ -270,6 +270,203 @@ void main() {
   );
 
   test(
+    'parallel open and companion lookup share only in-flight metadata',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.session.revoke);
+      final gate = fixture.metadataGate = Completer<void>();
+      final cancel = CancellationController();
+      final cancelled = expectLater(
+        fixture.source.stat(_file, cancellation: cancel.token),
+        _fails(SourceErrorKind.cancelled),
+      );
+      final opening = fixture.source.openRandomAccess(_file);
+      final companion = fixture.source.siblingWithSuffix(
+        _file,
+        '.mangatag.json',
+      );
+      await fixture.metadataStarted.future;
+      await Future<void>.delayed(Duration.zero);
+      final request = fixture.requests.single;
+      cancel.cancel();
+      await cancelled;
+      expect(request.aborted, isFalse);
+      gate.complete();
+      final input = await opening;
+      addTearDown(input.close);
+      expect(await companion, isNull);
+      expect(fixture.metadataCalls, 1);
+      expect(fixture.links, 0);
+      fixture.content[0] = 201;
+      await expectLater(
+        (input as VersionedRandomAccessDataSource).contentRevision(),
+        _fails(SourceErrorKind.integrity),
+      );
+      expect(fixture.metadataCalls, 2);
+    },
+  );
+
+  test('initial SHA1 uses fresh metadata without acquiring a link', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.session.revoke);
+    final first = await fixture.source.openRandomAccess(_file);
+    addTearDown(first.close);
+    final initial = first as InitialSourceRevision;
+    final revision = await initial.initialContentRevision();
+    expect(revision, 'sha1:${fixture.hash}:${fixture.content.length}');
+    expect(await initial.initialContentRevision(), revision);
+    expect(fixture.metadataCalls, 1);
+    expect(fixture.links, 0);
+    expect(await Future.wait([first.read(1, 2), first.read(4, 2)]), [
+      fixture.content.sublist(1, 3),
+      fixture.content.sublist(4, 6),
+    ]);
+    expect(fixture.links, 1);
+    expect(fixture.metadataCalls, 1);
+    await first.close();
+    await expectLater(
+      initial.initialContentRevision(),
+      _fails(SourceErrorKind.cancelled),
+    );
+
+    fixture.content[0] = 201;
+    final second = await fixture.source.openRandomAccess(_file);
+    addTearDown(second.close);
+    expect(
+      await (second as InitialSourceRevision).initialContentRevision(),
+      isNot(revision),
+    );
+    expect(fixture.metadataCalls, 2);
+    expect(fixture.links, 1);
+    fixture.session.revoke();
+    await expectLater(
+      second.initialContentRevision(),
+      _fails(SourceErrorKind.cancelled),
+    );
+  });
+
+  test(
+    'warm disk hits require fresh SHA1 but no download link or Range',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        '115-range-cache-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final fixture = _Fixture();
+      addTearDown(fixture.session.revoke);
+      Future<CachedRandomAccessDataSource> open() async {
+        final input = CachedRandomAccessDataSource(
+          await fixture.source.openRandomAccess(_file),
+          blockSize: 4,
+          maxCachedBytes: 16,
+          persistentCache: PersistentRangeCache(directory),
+        );
+        addTearDown(input.close);
+        return input;
+      }
+
+      final first = await open();
+      expect(await first.read(0, 8), fixture.content.sublist(0, 8));
+      await first.close();
+      expect(fixture.metadataCalls, 1);
+      expect(fixture.links, 1);
+      expect(fixture.transferred, 8);
+
+      final second = await open();
+      expect(await second.read(0, 8), fixture.content.sublist(0, 8));
+      expect(second.persistentHitBytes, 8);
+      expect(second.upstreamReadRequests, 0);
+      expect(fixture.metadataCalls, 2);
+      expect(fixture.links, 1);
+      expect(fixture.transferred, 8);
+      await second.close();
+
+      fixture.content[0] = 201;
+      final changed = await open();
+      expect(await changed.read(0, 8), fixture.content.sublist(0, 8));
+      expect(changed.persistentHitBytes, 0);
+      expect(fixture.metadataCalls, 3);
+      expect(fixture.links, 2);
+      expect(fixture.transferred, 16);
+    },
+  );
+
+  test('closing a reader cancels its first lazy link acquisition', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.session.revoke);
+    final gate = fixture.linkGate = Completer<void>();
+    addTearDown(() {
+      if (!gate.isCompleted) gate.complete();
+    });
+    final input = await fixture.source.openRandomAccess(_file);
+    addTearDown(input.close);
+    final pending = expectLater(
+      input.read(0, 2),
+      _fails(SourceErrorKind.cancelled),
+    );
+    await fixture.linkStarted.future;
+    final request = fixture.requests.last;
+    await input.close();
+    await pending;
+    expect(request.aborted, isTrue);
+    gate.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(fixture.transferred, 0);
+    expect(fixture.links, 1);
+  });
+
+  test(
+    'last metadata waiter cancels IO and a later caller starts fresh',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.session.revoke);
+      final gate = fixture.metadataGate = Completer<void>();
+      final first = CancellationController();
+      final second = CancellationController();
+      final checks = [
+        expectLater(
+          fixture.source.stat(_file, cancellation: first.token),
+          _fails(SourceErrorKind.cancelled),
+        ),
+        expectLater(
+          fixture.source.stat(_file, cancellation: second.token),
+          _fails(SourceErrorKind.cancelled),
+        ),
+      ];
+      await fixture.metadataStarted.future;
+      await Future<void>.delayed(Duration.zero);
+      final request = fixture.requests.single;
+      first.cancel();
+      second.cancel();
+      await Future.wait(checks);
+      expect(request.aborted, isTrue);
+      fixture.metadataGate = null;
+      expect((await fixture.source.stat(_file)).size, fixture.content.length);
+      expect(fixture.metadataCalls, 2);
+      gate.complete();
+    },
+  );
+
+  test('failed shared metadata is not retained', () async {
+    final fixture = _Fixture()..fileError = 503;
+    addTearDown(fixture.session.revoke);
+    await Future.wait([
+      expectLater(
+        fixture.source.stat(_file),
+        _fails(SourceErrorKind.unavailable),
+      ),
+      expectLater(
+        fixture.source.openRandomAccess(_file),
+        _fails(SourceErrorKind.unavailable),
+      ),
+    ]);
+    expect(fixture.requests, hasLength(1));
+    fixture.fileError = null;
+    expect((await fixture.source.stat(_file)).size, fixture.content.length);
+    expect(fixture.requests, hasLength(2));
+  });
+
+  test(
     'opens an actual CBZ and reads nonconsecutive pages over ranges',
     () async {
       final archive = Archive();
@@ -364,6 +561,42 @@ void main() {
     expect(fixture.metadataCalls, 2);
     expect(fixture.links, 2);
   });
+
+  test(
+    'cancelling download during link renewal stops owned metadata IO',
+    () async {
+      final fixture = _Fixture()..expired = true;
+      addTearDown(fixture.session.revoke);
+      final gate = Completer<void>();
+      addTearDown(() {
+        if (!gate.isCompleted) gate.complete();
+      });
+      final cancellation = CancellationController();
+      final stream = StreamIterator(
+        fixture.source.openDownload(_file, cancellation: cancellation.token),
+      );
+      addTearDown(stream.cancel);
+      final cancelled = expectLater(
+        stream.moveNext(),
+        _fails(SourceErrorKind.cancelled),
+      );
+      await fixture.metadataStarted.future;
+      // The initial stat is already dispatched; hold only renewal metadata.
+      fixture.metadataGate = gate;
+      await Future<void>.delayed(Duration.zero);
+      expect(fixture.metadataCalls, 2);
+      final renewal = fixture.requests.last;
+      expect(renewal.uri.path, '/open/folder/get_info');
+      cancellation.cancel();
+      await cancelled;
+      await Future<void>.delayed(Duration.zero);
+      expect(renewal.aborted, isTrue);
+      gate.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(fixture.links, 1);
+      expect(fixture.transferred, 0);
+    },
+  );
 
   test(
     'Range rejects full, wrong-range and short responses; explicit download hashes bytes',
@@ -618,6 +851,8 @@ final class _Fixture {
   final saved = <CredentialBundle>[];
   final refreshStarted = Completer<void>();
   final twoExpiredReads = Completer<void>();
+  final metadataStarted = Completer<void>();
+  final linkStarted = Completer<void>();
   late final Pan115Api api;
   late final Pan115StorageSource source;
   var fileName = _name;
@@ -650,6 +885,7 @@ final class _Fixture {
   void Function()? beforeSecondPage;
   Completer<void>? refreshGate;
   Completer<void>? metadataGate;
+  Completer<void>? linkGate;
 
   String get fileId => Pan115Locator.fileId(_file)!;
   String get hash => sha1.convert(content).toString();
@@ -706,6 +942,7 @@ final class _Fixture {
             });
           case '/open/folder/get_info':
             metadataCalls++;
+            if (!metadataStarted.isCompleted) metadataStarted.complete();
             await metadataGate?.future;
             return _Response.json({
               'state': true,
@@ -729,6 +966,8 @@ final class _Fixture {
             expect(request.method, 'POST');
             expect(utf8.decode(request.form), 'pick_code=pick-code');
             links++;
+            if (!linkStarted.isCompleted) linkStarted.complete();
+            await linkGate?.future;
             return _Response.json({
               'state': true,
               'data': {
@@ -839,6 +1078,7 @@ final class _Request implements HttpClientRequest {
   final Uri uri;
   final Future<_Response> Function(_Request) _respond;
   final form = <int>[];
+  bool aborted = false;
 
   @override
   final _Headers headers = _Headers();
@@ -851,7 +1091,7 @@ final class _Request implements HttpClientRequest {
   void add(List<int> data) => form.addAll(data);
 
   @override
-  void abort([Object? exception, StackTrace? stackTrace]) {}
+  void abort([Object? exception, StackTrace? stackTrace]) => aborted = true;
 
   @override
   Future<HttpClientResponse> close() {

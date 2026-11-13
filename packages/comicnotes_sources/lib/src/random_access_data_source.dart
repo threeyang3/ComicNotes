@@ -88,3 +88,22 @@ abstract interface class VersionedRandomAccessDataSource
     implements RandomAccessDataSource {
   Future<String?> contentRevision();
 }
+
+/// A fresh, strong content revision for reusing bytes from an earlier open.
+///
+/// Call before reading bytes, and obtain [length] after this call completes.
+/// Implementations may reuse metadata fetched by the current open or request a
+/// fresh server validator. They must not trust metadata retained from an earlier
+/// open, signed download URLs, file size alone, modification times or weak ETags.
+/// A missing reliable validator returns null and disables cross-open byte reuse.
+///
+/// The result is fixed for this handle. Calling again must still check that the
+/// handle and its account session are active. Subsequent network reads must keep
+/// the same representation/version or report an integrity failure.
+///
+/// This revision is only one part of a cache key: callers must also isolate the
+/// account/source, stable [identifier], representation and [length].
+abstract interface class InitialSourceRevision
+    implements RandomAccessDataSource {
+  Future<String?> initialContentRevision();
+}

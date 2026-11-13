@@ -630,14 +630,7 @@ class ReaderLauncher {
     CancellationToken? cancellation,
   }) async {
     final id = entry.document.id;
-    final openClock =
-        quarkExperimentEnabled &&
-            (entry.document.format == DocumentFormat.cbz ||
-                entry.document.format == DocumentFormat.epub ||
-                entry.document.format == DocumentFormat.mobi ||
-                entry.document.format == DocumentFormat.pdf)
-        ? (Stopwatch()..start())
-        : null;
+    final openClock = Stopwatch()..start();
     ComicDocument? document;
     void ensureActive() {
       cancellation?.throwIfCancelled();
@@ -675,6 +668,12 @@ class ReaderLauncher {
             ? await openVolumeDocument!(id, cancellation)
             : await openDocument(id);
       }
+      final documentReadyMilliseconds = openClock.elapsedMilliseconds;
+      final remoteOpenClock =
+          document is LeasedDocument &&
+              document.replicaKind == DocumentReplicaKind.remote
+          ? openClock
+          : null;
       ensureActive();
       if (document.id != id || document.pageCount == 0) {
         throw const ReaderSourceUnavailable('打开的文件与书库记录不一致，或文件没有可阅读页面。');
@@ -724,12 +723,12 @@ class ReaderLauncher {
                 .clamp(0, document.pageCount - 1)
                 .toInt();
       final quarkClock = switch (document) {
-        _ when preview != null => openClock,
+        _ when preview != null && quarkExperimentEnabled => openClock,
         LeasedDocument(
           replicaKind: DocumentReplicaKind.remote,
           replicaLocator: final locator?,
         )
-            when openClock != null &&
+            when quarkExperimentEnabled &&
                 (entry.document.format == DocumentFormat.cbz ||
                     entry.document.format == DocumentFormat.epub) &&
                 QuarkLocator.fileId(locator) != null =>
@@ -774,17 +773,27 @@ class ReaderLauncher {
           ? annotationStore.forDocument(entry.document.id.value)
           : const <Annotation>[];
       final annotations = <Annotation>[];
+      final pendingAttachmentMigrations = <Annotation>[];
       final attachmentStore = attachments;
       for (final annotation in storedAnnotations) {
         try {
           if (attachmentStore != null &&
               annotation.kind != AnnotationKind.bookmark) {
-            final migrated = await attachmentStore.migrateLegacyPage(
-              annotation,
-              opened,
-              store: annotationStore,
-            );
-            if (migrated != null) annotations.add(migrated);
+            if (annotation.pageId.value == 'legacy-${annotation.pageIndex}') {
+              // An old anchor may conflict with the durable crop's source.json.
+              // Verify it before displaying a region on a stable page.
+              final migrated = await attachmentStore.migrateLegacyPage(
+                annotation,
+                opened,
+                store: annotationStore,
+              );
+              if (migrated != null) annotations.add(migrated);
+            } else {
+              // Modern notes already have stable page IDs. Repairing leftover
+              // attachment metadata does not need to hold up the first frame.
+              annotations.add(annotation);
+              pendingAttachmentMigrations.add(annotation);
+            }
           } else {
             final resolved = resolveLegacyNotePage(annotation, opened);
             if (resolved != null) annotationStore.save(resolved);
@@ -817,14 +826,44 @@ class ReaderLauncher {
         preferences: readerPreferences,
         recordProgress: recordProgress,
         annotations: annotations,
+        pendingAttachmentMigrations: pendingAttachmentMigrations,
         sourceAnnotation: sourceAnnotation,
         quarkClock: quarkClock,
+        remoteOpenClock: remoteOpenClock,
+        documentReadyMilliseconds: documentReadyMilliseconds,
+        readerReadyMilliseconds: openClock.elapsedMilliseconds,
         preview: preview,
       );
       document = null;
       return result;
     } finally {
       if (document != null) await _closeDocument(document);
+    }
+  }
+
+  Future<void> _migrateAttachmentsAfterFirstFrame(
+    _ReaderVolume volume,
+    bool Function() isCurrent,
+  ) async {
+    final attachmentStore = attachments;
+    if (attachmentStore == null || volume.attachmentMigrationStarted) return;
+    volume.attachmentMigrationStarted = true;
+    try {
+      for (final note in volume.pendingAttachmentMigrations) {
+        if (!isCurrent()) return;
+        try {
+          await attachmentStore.migrateLegacyPage(
+            note,
+            volume.document,
+            store: annotationStore,
+          );
+        } catch (_) {
+          // Repair is retryable on reopening or when this note is used. A
+          // failed attachment must never make the comic unreadable.
+        }
+      }
+    } finally {
+      volume.pendingAttachmentMigrations.clear();
     }
   }
 
@@ -1051,9 +1090,23 @@ class ReaderLauncher {
             ? entry.publication.title
             : readerVolumeTitle(entry),
         initialPage: volume.page,
-        openPageClock: volume.quarkClock,
+        openPageClock: volume.remoteOpenClock ?? volume.quarkClock,
         onPageFrameReady: (sample) {
           activity?.markFrameReady();
+          unawaited(
+            _migrateAttachmentsAfterFirstFrame(volume, isCurrentVolume),
+          );
+          if (sample.fromPage == null &&
+              volume.remoteOpenClock != null &&
+              !volume.openTimingReported) {
+            volume.openTimingReported = true;
+            debugPrint(
+              'Reader open format=${entry.document.format.name} '
+              'document_ms=${volume.documentReadyMilliseconds} '
+              'reader_ms=${volume.readerReadyMilliseconds} '
+              'first_frame_ms=${sample.elapsed.inMilliseconds}',
+            );
+          }
           if (!volume.rememberedAsLastRead &&
               context.mounted &&
               ModalRoute.of(context)?.isActive == true) {
@@ -1294,6 +1347,18 @@ class ReaderLauncher {
       await service.save(saved);
       return;
     }
+    // A note can be edited before the background pass reaches it. Reconcile its
+    // existing attachment first, under the attachment store's normal lock.
+    final existing = annotationStore
+        .query(AnnotationQuery(annotationIds: [saved.id], limit: 1))
+        .firstOrNull;
+    if (existing != null) {
+      await attachments!.migrateLegacyPage(
+        existing,
+        document,
+        store: annotationStore,
+      );
+    }
     final page = notePageIndex(document, saved);
     await attachments!.commit(
       saved,
@@ -1329,8 +1394,12 @@ class _ReaderVolume {
     required this.preferences,
     required this.recordProgress,
     required this.annotations,
+    required this.pendingAttachmentMigrations,
     required this.sourceAnnotation,
     required this.quarkClock,
+    required this.remoteOpenClock,
+    required this.documentReadyMilliseconds,
+    required this.readerReadyMilliseconds,
     required this.preview,
   }) : completedReading = entry.progress?.completed == true;
 
@@ -1339,8 +1408,11 @@ class _ReaderVolume {
   final int page;
   final ReaderPreferences preferences;
   final List<Annotation> annotations;
+  final List<Annotation> pendingAttachmentMigrations;
   final Annotation? sourceAnnotation;
   final Stopwatch? quarkClock;
+  final Stopwatch? remoteOpenClock;
+  final int documentReadyMilliseconds, readerReadyMilliseconds;
   final QuarkReaderPreviewDocument? preview;
   final editorKey = GlobalKey<NoteComposerState>();
   final capturePromptKey = GlobalKey<NoteCapturePromptHostState>();
@@ -1349,6 +1421,7 @@ class _ReaderVolume {
   bool completedReading;
   bool handedToReader = false;
   bool rememberedAsLastRead = false;
+  bool attachmentMigrationStarted = false, openTimingReported = false;
 
   Future<void> closeIfUnhanded() async {
     if (!handedToReader) await _closeDocument(document);

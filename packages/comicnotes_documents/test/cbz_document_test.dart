@@ -455,6 +455,71 @@ void main() {
     );
   }
 
+  for (final offset in [0, 123]) {
+    test(
+      'large remote page combines its header with the first bounded batch at $offset',
+      () async {
+        const blockSize = 256 * 1024;
+        const name = '1.png';
+        // End at a cache boundary to isolate the avoidable header round trip.
+        final page = Uint8List(8 * blockSize - offset - 30 - name.length);
+        for (var i = 0; i < page.length; i++) {
+          page[i] = i % 251;
+        }
+        final archive = Archive();
+        if (offset > 0) {
+          const prefixName = 'prefix.bin';
+          final prefix = Uint8List(offset - 30 - prefixName.length);
+          archive.addFile(
+            ArchiveFile.noCompress(prefixName, prefix.length, prefix),
+          );
+        }
+        archive
+          ..addFile(ArchiveFile.noCompress(name, page.length, page))
+          ..addFile(
+            ArchiveFile.noCompress(
+              'padding.bin',
+              4 * blockSize,
+              Uint8List(4 * blockSize),
+            ),
+          );
+        final upstream = _MemoryDataSource(ZipEncoder().encodeBytes(archive));
+        final document = await CbzDocument.openSource(
+          CachedRandomAccessDataSource(upstream),
+          id: const DocumentId('large-remote-page'),
+        );
+        addTearDown(document.close);
+        upstream.ranges.clear();
+
+        expect(await document.readPage(0), page);
+        expect(upstream.ranges, [
+          (0, 4 * blockSize),
+          (4 * blockSize, 4 * blockSize),
+        ]);
+        expect(
+          upstream.ranges.every((range) => range.$2 <= 4 * blockSize),
+          isTrue,
+        );
+      },
+    );
+  }
+
+  test('entry prefixes respect a cache smaller than one ZIP header', () async {
+    final page = Uint8List.fromList(List.generate(200, (i) => i));
+    final archive = Archive()
+      ..addFile(ArchiveFile.noCompress('1.png', page.length, page))
+      ..addFile(ArchiveFile.noCompress('padding.bin', 512, Uint8List(512)));
+    final upstream = _MemoryDataSource(ZipEncoder().encodeBytes(archive));
+    final document = await CbzDocument.openSource(
+      CachedRandomAccessDataSource(upstream, blockSize: 8, maxCachedBytes: 16),
+      id: const DocumentId('tiny-cache'),
+    );
+    addTearDown(document.close);
+    upstream.ranges.clear();
+    expect(await document.readPage(0), page);
+    expect(upstream.ranges.every((range) => range.$2 <= 16), isTrue);
+  });
+
   test('reuses persisted page IDs and separates duplicate entries', () async {
     final random = Random(42);
     final pageBytes = List<int>.generate(

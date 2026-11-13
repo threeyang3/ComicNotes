@@ -18,6 +18,7 @@ class RemotePreparationController extends ChangeNotifier {
     required this.openRaw,
     this.openRawCancellable,
     this.openPreview,
+    this.usage,
     this.covers,
     this.capabilities = DocumentCapabilities.all,
   }) {
@@ -41,6 +42,7 @@ class RemotePreparationController extends ChangeNotifier {
   openPreview;
   final CoverCache? covers;
   final DocumentCapabilities capabilities;
+  final ReplicaUsage? usage;
   late final StreamSubscription<void> _subscription;
   final Map<DocumentId, ({DocumentReplicaId source, Future<void> done})>
   _inFlight = {};
@@ -132,10 +134,11 @@ class RemotePreparationController extends ChangeNotifier {
     }
   }
 
-  Future<void> _prepare(
+  Future<ComicDocument?> _prepare(
     DocumentId id, {
     CancellationToken? cancellation,
     DocumentReplica? sourceReplica,
+    bool forReading = false,
   }) async {
     cancellation?.throwIfCancelled();
     final format = _entry(id)?.document.format;
@@ -144,7 +147,7 @@ class RemotePreparationController extends ChangeNotifier {
       // Only the initiating operation controls a shared inspection.
       try {
         await (cancellation?.wait(pending.done) ?? pending.done);
-        return;
+        return null;
       } catch (_) {
         cancellation?.throwIfCancelled();
         // A failure on another replica does not invalidate the chosen one.
@@ -154,7 +157,7 @@ class RemotePreparationController extends ChangeNotifier {
       }
     }
     final entry = _entry(id);
-    if (entry == null || !entry.document.needsPreparation) return;
+    if (entry == null || !entry.document.needsPreparation) return null;
     final replica = sourceReplica ?? entry.replica;
     if (replica == null) throw const OfflineException('sourceUnavailable');
     final operation = CancellationController();
@@ -165,11 +168,16 @@ class RemotePreparationController extends ChangeNotifier {
       replica,
       operation.token,
       forDownload: sourceReplica != null,
+      forReading: forReading,
     );
-    _inFlight[id] = (source: replica.id, done: pending);
+    // Other callers may join the preparation, but the initiating reader alone
+    // owns its open document. Joiners open their own handle after the commit.
+    final done = pending.then<void>((_) {});
+    done.ignore();
+    _inFlight[id] = (source: replica.id, done: done);
     _changed();
     try {
-      await pending;
+      return await pending;
     } finally {
       stopOnCancel?.call();
       stopOnDispose();
@@ -178,11 +186,12 @@ class RemotePreparationController extends ChangeNotifier {
     }
   }
 
-  Future<void> _inspect(
+  Future<ComicDocument?> _inspect(
     LibraryEntry entry,
     DocumentReplica replica,
     CancellationToken cancellation, {
     required bool forDownload,
+    required bool forReading,
   }) async {
     final id = entry.document.id;
     try {
@@ -197,34 +206,48 @@ class RemotePreparationController extends ChangeNotifier {
       final useRegisteredVersion =
           replica.id == entry.replica?.id &&
           (forDownload || entry.document.preparationError == null);
+      final sourceEntry = SourceEntry(
+        locator: replica.locator,
+        name:
+            '${entry.document.title ?? entry.publication.title}.${entry.document.format.name}',
+        kind: SourceEntryKind.file,
+        // A user retry of an unparsed entry accepts the current remote version.
+        // There is no established page identity yet; stat-before/after still
+        // protects against a file changing during inspection.
+        size: useRegisteredVersion ? entry.document.expectedRemoteSize : null,
+        revision: useRegisteredVersion
+            ? entry.document.expectedRemoteRevision
+            : null,
+      );
+      final Future<void> Function(Document, Uint8List)? onCoverPrepared =
+          coverCache == null
+          ? null
+          : (document, bytes) => coverCache.storePrepared(
+              document,
+              bytes,
+              expectedGeneration: coverGeneration!,
+            );
+      if (forReading) {
+        final prepared = await importer.prepareForReading(
+          binding: SourceBinding(registry, source),
+          entry: sourceEntry,
+          title: entry.publication.title,
+          seriesId: entry.series.id,
+          cancellation: cancellation,
+          onCoverPrepared: onCoverPrepared,
+          usage: usage,
+        );
+        return prepared.document;
+      }
       await importer.execute(
         binding: SourceBinding(registry, source),
-        entry: SourceEntry(
-          locator: replica.locator,
-          name:
-              '${entry.document.title ?? entry.publication.title}.${entry.document.format.name}',
-          kind: SourceEntryKind.file,
-          // A user retry of an unparsed entry accepts the current remote version.
-          // There is no established page identity yet; stat-before/after still
-          // protects against a file changing during inspection.
-          size: useRegisteredVersion ? entry.document.expectedRemoteSize : null,
-          revision: useRegisteredVersion
-              ? entry.document.expectedRemoteRevision
-              : null,
-        ),
+        entry: sourceEntry,
         title: entry.publication.title,
         seriesId: entry.series.id,
         cancellation: cancellation,
-        onCoverPrepared: coverCache == null
-            ? null
-            : (document, bytes) async {
-                await coverCache.storePrepared(
-                  document,
-                  bytes,
-                  expectedGeneration: coverGeneration!,
-                );
-              },
+        onCoverPrepared: onCoverPrepared,
       );
+      return null;
     } catch (error) {
       if (!_disposed && !cancellation.isCancelled) {
         catalog.setPreparationError(id, sourceMessage(error));
@@ -237,7 +260,9 @@ class RemotePreparationController extends ChangeNotifier {
     DocumentId id,
     DocumentReplica replica,
     CancellationToken cancellation,
-  ) => _prepare(id, cancellation: cancellation, sourceReplica: replica);
+  ) async {
+    await _prepare(id, cancellation: cancellation, sourceReplica: replica);
+  }
 
   /// Prepare only the book whose detail cover is being requested. CoverCache
   /// serializes these requests and promotes them ahead of queued thumbnails;
@@ -268,7 +293,12 @@ class RemotePreparationController extends ChangeNotifier {
     CancellationToken? cancellation,
     bool readMobiByPage = false,
   }) async {
-    cancellation?.throwIfCancelled();
+    void check() {
+      _lifetime.token.throwIfCancelled();
+      cancellation?.throwIfCancelled();
+    }
+
+    check();
     final entry = _entry(id);
     if (entry != null) capabilities.requireSupported(entry.document.format);
     _foreground++;
@@ -292,15 +322,22 @@ class RemotePreparationController extends ChangeNotifier {
         cancellation: cancellation,
         readMobiByPage: readMobiByPage,
       );
+      check();
       if (document == null) {
-        await _prepare(id, cancellation: cancellation);
-        cancellation?.throwIfCancelled();
-        final cancellable = openRawCancellable;
-        document = cancellation != null && cancellable != null
-            ? await cancellable(id, cancellation: cancellation)
-            : await openRaw(id);
+        document = await _prepare(
+          id,
+          cancellation: cancellation,
+          forReading: true,
+        );
+        check();
+        if (document == null) {
+          final cancellable = openRawCancellable;
+          document = cancellation != null && cancellable != null
+              ? await cancellable(id, cancellation: cancellation)
+              : await openRaw(id);
+        }
       }
-      cancellation?.throwIfCancelled();
+      check();
       return LeasedDocument(document, release);
     } catch (_) {
       // Never abandon an opener that may still return an owned document.

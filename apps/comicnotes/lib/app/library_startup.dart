@@ -6,6 +6,8 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import '../features/settings/local_storage_service.dart' show StorageCacheKind;
+
 /// Safe, user-facing startup failures; never display a raw SQLite exception.
 class LibraryStartupException implements Exception {
   const LibraryStartupException(this.message);
@@ -29,10 +31,12 @@ Future<Database> openLibraryDatabase(Directory directory) async {
     final type = await FileSystemEntity.type(file.path, followLinks: false);
     final existed = type != FileSystemEntityType.notFound;
     if (!existed) {
-      // Only the three explicitly rebuildable caches may survive a genuinely
+      // Only explicitly rebuildable caches may survive a genuinely
       // new library. Unknown files and even empty durable directories are not
       // evidence that it is safe to recreate a missing database.
-      const disposable = {'covers', 'remote-pdf-cache', 'series-link-icons'};
+      final disposable = {
+        for (final kind in StorageCacheKind.values) kind.directoryName,
+      };
       await for (final item in directory.list(followLinks: false)) {
         final name = p.basename(item.path);
         if (item is File && name == '.DS_Store') continue;

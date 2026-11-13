@@ -20,7 +20,8 @@ VERSION = 1
 DATABASE = 'comicnotes.sqlite'
 SKIP_ROOT = {
     DATABASE, DATABASE + '-wal', DATABASE + '-shm', DATABASE + '-journal',
-    'covers', 'remote-pdf-cache', 'series-link-icons', 'upgrade-recovery',
+    'covers', 'remote-pdf-cache', 'remote-range-cache', 'series-link-icons',
+    'upgrade-recovery',
 }
 
 

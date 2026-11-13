@@ -34,6 +34,245 @@ void main() {
   );
 
   test(
+    'foreground preparation opens once and hands off its first page',
+    () async {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final catalog = SqliteLibraryCatalog(db);
+      final remote = RemoteFixture(remoteArchive(count: 2));
+      final registry = SourceRegistry([remote]);
+      final importer = AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      );
+      final added = await register(importer, registry, remote, 'one');
+      final usage = ReplicaUsage();
+      final coordinator = RemotePreparationController(
+        catalog: catalog,
+        registry: registry,
+        importer: importer,
+        usage: usage,
+        openRaw: (_) => throw StateError('prepared archive was reopened'),
+      )..setWindowHidden(true);
+      addTearDown(coordinator.dispose);
+
+      final document = await coordinator.open(added.entry.document.id);
+      addTearDown(document.close);
+      expect(remote.opens, 1);
+      expect(remote.closes, 0);
+      expect(
+        catalog.browseDocument(document.id)!.document.needsPreparation,
+        false,
+      );
+      expect(
+        (document as LeasedDocument).replicaKind,
+        DocumentReplicaKind.remote,
+      );
+      final reads = remote.reads;
+      await checkImage(await document.readPage(0));
+      expect(
+        remote.reads,
+        reads,
+        reason: 'first page is handed over without IO',
+      );
+      final replica = catalog.browseDocument(document.id)!.replica!;
+      expect(
+        () => usage.deleting(replica.id),
+        throwsA(isA<OfflineException>()),
+      );
+      await document.close();
+      expect(remote.closes, 1);
+      expect(coordinator.isReading, false);
+      usage.deleting(replica.id)();
+    },
+  );
+
+  test(
+    'concurrent foreground readers never share document ownership',
+    () async {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final catalog = SqliteLibraryCatalog(db);
+      final remote = RemoteFixture(remoteArchive(count: 2));
+      final registry = SourceRegistry([remote]);
+      final importer = AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      );
+      final added = await register(importer, registry, remote, 'one');
+      final store = SqliteDocumentStore(db);
+      final opener = OpenDocumentUseCase(
+        documents: store,
+        replicas: store,
+        pageMaps: catalog,
+        sources: registry,
+      );
+      final entered = Completer<void>(), resume = Completer<void>();
+      remote.beforeStat = () async {
+        if (!entered.isCompleted) entered.complete();
+        await resume.future;
+      };
+      final coordinator = RemotePreparationController(
+        catalog: catalog,
+        registry: registry,
+        importer: importer,
+        openRaw: opener.execute,
+      )..setWindowHidden(true);
+      addTearDown(coordinator.dispose);
+      final firstOpen = coordinator.open(added.entry.document.id);
+      await entered.future;
+      final secondOpen = coordinator.open(added.entry.document.id);
+      await Future<void>.delayed(Duration.zero);
+      resume.complete();
+      final documents = await Future.wait([firstOpen, secondOpen]);
+      for (final document in documents) {
+        addTearDown(document.close);
+      }
+      expect(
+        remote.opens,
+        2,
+        reason: 'one preparation and one independent reader',
+      );
+      expect(remote.closes, 0);
+      await documents.first.close();
+      expect(remote.closes, 1);
+      expect(coordinator.isReading, true);
+      await checkImage(await documents.last.readPage(1));
+      await documents.last.close();
+      expect(remote.closes, 2);
+      expect(coordinator.isReading, false);
+    },
+  );
+
+  test(
+    'foreground joins background preparation without taking its handle',
+    () async {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final catalog = SqliteLibraryCatalog(db);
+      final remote = RemoteFixture(remoteArchive(count: 2));
+      final registry = SourceRegistry([remote]);
+      var validations = 0;
+      final importer = AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: (bytes) async {
+          validations++;
+          await checkImage(bytes);
+        },
+      );
+      final added = await register(importer, registry, remote, 'one');
+      final store = SqliteDocumentStore(db);
+      final opener = OpenDocumentUseCase(
+        documents: store,
+        replicas: store,
+        pageMaps: catalog,
+        sources: registry,
+      );
+      final entered = Completer<void>(), resume = Completer<void>();
+      remote.beforeStat = () async {
+        if (!entered.isCompleted) entered.complete();
+        await resume.future;
+      };
+      final coordinator = RemotePreparationController(
+        catalog: catalog,
+        registry: registry,
+        importer: importer,
+        openRaw: opener.execute,
+      );
+      addTearDown(coordinator.dispose);
+      await entered.future;
+      final opening = coordinator.open(added.entry.document.id);
+      await Future<void>.delayed(Duration.zero);
+      resume.complete();
+      final document = await opening;
+      addTearDown(document.close);
+      expect(validations, 1);
+      expect(remote.opens, 2);
+      expect(
+        remote.closes,
+        1,
+        reason: 'background work retains its own lifecycle',
+      );
+      await checkImage(await document.readPage(0));
+      await document.close();
+      expect(remote.closes, 2);
+    },
+  );
+
+  test('disposed controller rejects opens before starting source IO', () async {
+    final catalog = MemoryLibraryCatalog();
+    final registry = SourceRegistry([]);
+    var opens = 0;
+    final coordinator = RemotePreparationController(
+      catalog: catalog,
+      registry: registry,
+      importer: AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      ),
+      openRaw: (_) {
+        opens++;
+        throw StateError('disposed opener');
+      },
+    );
+    coordinator.dispose();
+    await expectLater(
+      coordinator.open(const DocumentId('already-prepared')),
+      throwsA(isA<SourceException>()),
+    );
+    expect(opens, 0);
+    expect(coordinator.isReading, false);
+  });
+
+  test(
+    'dispose closes a late raw document instead of handing it to a reader',
+    () async {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final catalog = SqliteLibraryCatalog(db);
+      final remote = RemoteFixture(remoteArchive(count: 2));
+      final registry = SourceRegistry([remote]);
+      final importer = AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      );
+      final added = await register(importer, registry, remote, 'one');
+      final store = SqliteDocumentStore(db);
+      final opener = OpenDocumentUseCase(
+        documents: store,
+        replicas: store,
+        pageMaps: catalog,
+        sources: registry,
+      );
+      final entered = Completer<void>(), resume = Completer<void>();
+      final coordinator = RemotePreparationController(
+        catalog: catalog,
+        registry: registry,
+        importer: importer,
+        openRaw: (id) async {
+          final document = await opener.execute(id);
+          entered.complete();
+          await resume.future;
+          return document;
+        },
+      )..setWindowHidden(true);
+      final first = await coordinator.open(added.entry.document.id);
+      await first.close();
+      final opening = expectLater(
+        coordinator.open(added.entry.document.id),
+        throwsA(isA<SourceException>()),
+      );
+      await entered.future;
+      coordinator.dispose();
+      resume.complete();
+      await opening;
+      expect(remote.opens, 2);
+      expect(remote.closes, 2);
+      expect(coordinator.isReading, false);
+    },
+  );
+
+  test(
     'quick batch registration uses zero network calls and survives SQLite reopen',
     () async {
       final dir = Directory.systemTemp.createTempSync('manjian-pending-');

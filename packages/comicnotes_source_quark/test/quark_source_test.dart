@@ -24,6 +24,132 @@ const _previewUrl = 'https://$_previewHost/object?signature=fixture';
 
 void main() {
   test(
+    'initial digest is fresh per open and reuses the acquired link',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      fixture.linkMd5 = md5.convert(fixture.content).toString();
+      final first = await fixture.source.openRandomAccess(
+        QuarkLocator.file(_fid),
+      );
+      addTearDown(first.close);
+      final initial = first as InitialSourceRevision;
+      final revision = 'md5:${fixture.linkMd5}';
+      expect(
+        await Future.wait([
+          initial.initialContentRevision(),
+          initial.initialContentRevision(),
+        ]),
+        [revision, revision],
+      );
+      expect(fixture.linkRequests, 1);
+      expect(fixture.downloaded, 0);
+      expect(
+        fixture.requests.where((r) => r.uri.path.endsWith('/file/info')),
+        hasLength(1),
+      );
+      expect(await first.read(1, 2), [1, 2]);
+      expect(fixture.linkRequests, 1);
+      await first.close();
+      await expectLater(
+        initial.initialContentRevision(),
+        _sourceFailure(SourceErrorKind.cancelled),
+      );
+
+      fixture.content[0] = 201;
+      fixture.linkMd5 = md5.convert(fixture.content).toString();
+      final second = await fixture.source.openRandomAccess(
+        QuarkLocator.file(_fid),
+      );
+      addTearDown(second.close);
+      final next = second as InitialSourceRevision;
+      expect(await next.initialContentRevision(), isNot(revision));
+      expect(fixture.linkRequests, 2);
+      expect(fixture.downloaded, 2);
+      fixture.session.revoke();
+      await expectLater(
+        next.initialContentRevision(),
+        _sourceFailure(SourceErrorKind.cancelled),
+      );
+    },
+  );
+
+  test(
+    'mtime or invalid digests never authorize persistent byte reuse',
+    () async {
+      for (final value in [null, '', 'mtime:$_mtime', 'not-a-digest']) {
+        final fixture = _Fixture()..linkMd5 = value;
+        addTearDown(fixture.close);
+        final input = await fixture.source.openRandomAccess(
+          QuarkLocator.file(_fid),
+        );
+        addTearDown(input.close);
+        final initial = input as InitialSourceRevision;
+        expect(await initial.initialContentRevision(), isNull);
+        expect(await initial.initialContentRevision(), isNull);
+        expect(fixture.linkRequests, 1);
+        expect(fixture.downloaded, 0);
+      }
+    },
+  );
+
+  test('renewal cannot lose or change a pinned content digest', () async {
+    for (final nextDigest in [null, '0' * 32]) {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      fixture.linkMd5 = md5.convert(fixture.content).toString();
+      final input = await fixture.source.openRandomAccess(
+        QuarkLocator.file(_fid),
+      );
+      addTearDown(input.close);
+      expect(
+        await (input as InitialSourceRevision).initialContentRevision(),
+        isNotNull,
+      );
+      fixture
+        ..linkMd5 = nextDigest
+        ..downloadReply = (_) =>
+            QuarkResponse(statusCode: 403, body: const Stream.empty());
+      await expectLater(
+        input.read(0, 2),
+        _sourceFailure(SourceErrorKind.integrity),
+      );
+      expect(fixture.linkRequests, 2);
+      expect(fixture.downloaded, 0);
+    }
+  });
+
+  test(
+    'PDF preview requires a validator for the rendered representation',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      fixture.row['file_name'] = '漫画.pdf';
+      fixture.previewReply = () => _json({
+        'code': 0,
+        'data': {
+          'fid': _fid,
+          'download_url': _previewUrl,
+          'size': fixture.content.length,
+          'page_number': 1,
+          'md5': md5.convert(fixture.content).toString(),
+        },
+      });
+      final preview = await fixture.source.openPdfPreview(
+        QuarkLocator.file(_fid),
+      );
+      addTearDown(preview.source.close);
+      expect(
+        await (preview.source as InitialSourceRevision)
+            .initialContentRevision(),
+        isNull,
+      );
+      expect(fixture.linkRequests, 0);
+      expect(fixture.downloaded, 0);
+    },
+  );
+
+  test(
     'preserves original FIDs, separates directories and validates locators',
     () {
       final file = QuarkLocator.file(_fid);
@@ -745,6 +871,271 @@ void main() {
   );
 
   test(
+    'parallel open and companion lookup share only in-flight metadata',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      final locator = QuarkLocator.file(_fid);
+      final started = Completer<void>();
+      final release = Completer<void>();
+      fixture.statReply = () {
+        if (!started.isCompleted) started.complete();
+        return _heldJson({'code': 0, 'data': fixture.row}, release.future);
+      };
+      final cancel = CancellationController();
+      final cancelled = expectLater(
+        fixture.source.stat(locator, cancellation: cancel.token),
+        _sourceFailure(SourceErrorKind.cancelled),
+      );
+      final opening = fixture.source.openRandomAccess(locator);
+      final companion = fixture.source.siblingWithSuffix(
+        locator,
+        '.mangatag.json',
+      );
+      await started.future;
+      await Future<void>.delayed(Duration.zero);
+      final metadata = fixture.requests.single;
+      cancel.cancel();
+      await cancelled;
+      expect(metadata.cancellation.isCancelled, isFalse);
+      release.complete();
+      final input = await opening;
+      addTearDown(input.close);
+      expect(await companion, isNull);
+      expect(
+        fixture.requests.where((r) => r.uri.path.endsWith('/file/info')),
+        hasLength(1),
+      );
+      fixture
+        ..statReply = null
+        ..row = {...fixture.row, 'updated_at': _mtime + 1};
+      await expectLater(
+        (input as VersionedRandomAccessDataSource).contentRevision(),
+        _sourceFailure(SourceErrorKind.integrity),
+      );
+      expect(
+        fixture.requests.where((r) => r.uri.path.endsWith('/file/info')),
+        hasLength(2),
+        reason: 'A later version check must fetch fresh metadata',
+      );
+    },
+  );
+
+  test(
+    'last metadata waiter cancels IO and a later caller starts fresh',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      final locator = QuarkLocator.file(_fid);
+      final started = Completer<void>();
+      final release = Completer<void>();
+      fixture.statReply = () {
+        if (!started.isCompleted) started.complete();
+        return _heldJson({'code': 0, 'data': fixture.row}, release.future);
+      };
+      final first = CancellationController();
+      final second = CancellationController();
+      final checks = [
+        expectLater(
+          fixture.source.stat(locator, cancellation: first.token),
+          _sourceFailure(SourceErrorKind.cancelled),
+        ),
+        expectLater(
+          fixture.source.stat(locator, cancellation: second.token),
+          _sourceFailure(SourceErrorKind.cancelled),
+        ),
+      ];
+      await started.future;
+      await Future<void>.delayed(Duration.zero);
+      final metadata = fixture.requests.single;
+      first.cancel();
+      second.cancel();
+      await Future.wait(checks);
+      expect(metadata.cancellation.isCancelled, isTrue);
+      fixture.statReply = null;
+      expect((await fixture.source.stat(locator)).size, fixture.content.length);
+      expect(fixture.requests, hasLength(2));
+      release.complete();
+    },
+  );
+
+  test('failed shared metadata is not retained', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.close);
+    final locator = QuarkLocator.file(_fid);
+    fixture.statReply = () => _json({}, statusCode: 503);
+    await Future.wait([
+      expectLater(
+        fixture.source.stat(locator),
+        _sourceFailure(SourceErrorKind.unavailable),
+      ),
+      expectLater(
+        fixture.source.openRandomAccess(locator),
+        _sourceFailure(SourceErrorKind.unavailable),
+      ),
+    ]);
+    expect(fixture.requests, hasLength(1));
+    fixture.statReply = null;
+    expect((await fixture.source.stat(locator)).size, fixture.content.length);
+    expect(fixture.requests, hasLength(2));
+  });
+
+  test(
+    'concurrent cold ranges share a link while page cancellation is isolated',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      final input = await fixture.source.openRandomAccess(
+        QuarkLocator.file(_fid),
+      );
+      addTearDown(input.close);
+      final started = Completer<void>();
+      final release = Completer<void>();
+      fixture.linkReply = () {
+        if (!started.isCompleted) started.complete();
+        return _heldLink(fixture, release.future);
+      };
+      final cancel = CancellationController();
+      final first = input.readExact(0, 3, cancellation: cancel.token);
+      final cancelled = expectLater(
+        first,
+        _sourceFailure(SourceErrorKind.cancelled),
+      );
+      final second = input.read(8, 3);
+      await started.future;
+      expect(fixture.linkRequests, 1);
+      cancel.cancel();
+      await cancelled;
+      expect(
+        fixture.requests.last.cancellation.isCancelled,
+        isFalse,
+        reason: 'The remaining page still owns the shared link request',
+      );
+      release.complete();
+      expect(await second, [8, 9, 10]);
+      expect(await input.read(16, 2), [16, 17]);
+      expect(fixture.linkRequests, 1);
+      expect(fixture.downloaded, 5);
+    },
+  );
+
+  test(
+    'concurrent expired ranges share validation and ignore late old rejections',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      final input = await fixture.source.openRandomAccess(
+        QuarkLocator.file(_fid),
+      );
+      addTearDown(input.close);
+      expect(await input.read(0, 1), [0]);
+      final renewing = Completer<void>();
+      final release = Completer<void>();
+      final lateRejection = Completer<QuarkResponse>();
+      fixture.linkReply = () {
+        if (!renewing.isCompleted) renewing.complete();
+        return _heldLink(fixture, release.future, url: 'https://$_cdn/renewed');
+      };
+      fixture.downloadReply = (request) {
+        if (request.uri.path == '/object') {
+          if (request.headers['Range'] == 'bytes=32-34') {
+            return lateRejection.future;
+          }
+          return QuarkResponse(statusCode: 403, body: const Stream.empty());
+        }
+        return fixture.range(request);
+      };
+      final first = input.read(16, 3);
+      final second = input.read(24, 3);
+      final late = input.read(32, 3);
+      await renewing.future;
+      release.complete();
+      expect(await first, [16, 17, 18]);
+      expect(await second, [24, 25, 26]);
+      lateRejection.complete(
+        QuarkResponse(statusCode: 403, body: const Stream.empty()),
+      );
+      expect(await late, [32, 33, 34]);
+      expect(fixture.linkRequests, 2);
+      expect(
+        fixture.requests.where((r) => r.uri.path.endsWith('/file/info')),
+        hasLength(2),
+        reason: 'One initial stat and one renewal stat cover all three pages',
+      );
+      expect(fixture.downloaded, 10);
+    },
+  );
+
+  test('failed shared link creation can be retried', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.close);
+    final input = await fixture.source.openRandomAccess(
+      QuarkLocator.file(_fid),
+    );
+    addTearDown(input.close);
+    fixture.linkReply = () => _json({}, statusCode: 503);
+    await Future.wait([
+      expectLater(
+        input.read(0, 3),
+        _sourceFailure(SourceErrorKind.unavailable),
+      ),
+      expectLater(
+        input.read(8, 3),
+        _sourceFailure(SourceErrorKind.unavailable),
+      ),
+    ]);
+    expect(fixture.linkRequests, 1);
+    fixture.linkReply = null;
+    expect(await input.read(8, 3), [8, 9, 10]);
+    expect(fixture.linkRequests, 2);
+  });
+
+  for (final revokeSession in [false, true]) {
+    test(
+      '${revokeSession ? 'revoking the session' : 'closing the document'} cancels a shared pending link',
+      () async {
+        final fixture = _Fixture();
+        addTearDown(fixture.close);
+        final input = await fixture.source.openRandomAccess(
+          QuarkLocator.file(_fid),
+        );
+        addTearDown(input.close);
+        final started = Completer<void>();
+        final release = Completer<void>();
+        fixture.linkReply = () {
+          if (!started.isCompleted) started.complete();
+          return _heldLink(fixture, release.future);
+        };
+        final first = expectLater(
+          input.read(0, 3),
+          _sourceFailure(SourceErrorKind.cancelled),
+        );
+        final second = expectLater(
+          input.read(8, 3),
+          _sourceFailure(SourceErrorKind.cancelled),
+        );
+        await started.future;
+        final linkRequest = fixture.requests.last;
+        if (revokeSession) {
+          fixture.session.revoke();
+        } else {
+          await input.close();
+        }
+        await Future.wait([first, second]);
+        expect(linkRequest.cancellation.isCancelled, isTrue);
+        release.complete();
+        await Future<void>.delayed(Duration.zero);
+        expect(fixture.linkRequests, 1);
+        expect(fixture.downloaded, 0);
+        await expectLater(
+          input.read(0, 1),
+          _sourceFailure(SourceErrorKind.cancelled),
+        );
+      },
+    );
+  }
+
+  test(
     'original link route comparison preserves account and cookie scope',
     () async {
       final accountId =
@@ -1023,6 +1414,54 @@ void main() {
       expect(samples, hasLength(2));
     },
   );
+
+  for (final renewal in [false, true]) {
+    test(
+      'cancelling download during ${renewal ? 'link renewal' : 'initial link creation'} stops owned IO',
+      () async {
+        final fixture = _Fixture();
+        addTearDown(fixture.close);
+        final started = Completer<void>();
+        final release = Completer<void>();
+        addTearDown(() {
+          if (!release.isCompleted) release.complete();
+        });
+        fixture.linkReply = () {
+          if (renewal && fixture.linkRequests == 1) return null;
+          if (!started.isCompleted) started.complete();
+          return _heldLink(fixture, release.future);
+        };
+        fixture.downloadReply = (_) =>
+            QuarkResponse(statusCode: 403, body: const Stream.empty());
+        final cancellation = CancellationController();
+        final stream = StreamIterator(
+          fixture.source.openDownload(
+            QuarkLocator.file(_fid),
+            cancellation: cancellation.token,
+          ),
+        );
+        addTearDown(stream.cancel);
+        final cancelled = expectLater(
+          stream.moveNext(),
+          _sourceFailure(SourceErrorKind.cancelled),
+        );
+        await started.future;
+        final linkRequest = fixture.requests.last;
+        final requests = fixture.requests.length;
+        expect(linkRequest.uri.path, endsWith('/file/download'));
+        cancellation.cancel();
+        await cancelled;
+        await Future<void>.delayed(Duration.zero);
+        expect(linkRequest.cancellation.isCancelled, isTrue);
+        release.complete();
+        await Future<void>.delayed(Duration.zero);
+        expect(fixture.requests, hasLength(requests));
+        expect(fixture.linkRequests, renewal ? 2 : 1);
+        expect(fixture.downloaded, 0);
+        expect(fixture.transport.closed, isFalse);
+      },
+    );
+  }
 
   for (final (description, headers, bytes, expected) in [
     (
@@ -1459,6 +1898,29 @@ QuarkResponse _pdfPreviewResponse(int size, {String url = _url}) => _json({
   'code': 0,
   'data': {'fid': _fid, 'download_url': url, 'size': size, 'page_number': 1},
 });
+
+QuarkResponse _heldLink(
+  _Fixture fixture,
+  Future<void> release, {
+  String url = _url,
+}) => _heldJson({
+  'code': 0,
+  'data': [
+    {
+      'fid': _fid,
+      'download_url': url,
+      'size': fixture.content.length,
+      'updated_at': _mtime,
+    },
+  ],
+}, release);
+
+QuarkResponse _heldJson(Object payload, Future<void> release) => QuarkResponse(
+  statusCode: 200,
+  body: Stream.fromFuture(
+    release.then((_) => utf8.encode(jsonEncode(payload))),
+  ),
+);
 
 Uint8List _previewPdf() {
   const objects = [

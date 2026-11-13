@@ -9,6 +9,51 @@ import 'package:crypto/crypto.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('initial revision accepts only a fresh strong ETag', () async {
+    for (final tag in ['"revision1"', 'W/"revision1"', '', null]) {
+      var calls = 0;
+      var currentTag = tag;
+      final source = await _fixture((request) async {
+        calls++;
+        expect(request.method, 'PROPFIND');
+        await _xml(
+          request,
+          _row('/dav/book.cbz').replaceFirst(
+            '<getetag>"revision1"</getetag>',
+            currentTag == null ? '' : '<getetag>$currentTag</getetag>',
+          ),
+        );
+      });
+      final first = await source.openRandomAccess(
+        SourceLocator('webdav:/book.cbz'),
+      );
+      addTearDown(first.close);
+      final initial = first as InitialSourceRevision;
+      final expected = tag == '"revision1"' ? tag : null;
+      expect(await initial.initialContentRevision(), expected);
+      expect(await initial.initialContentRevision(), expected);
+      expect(calls, 1);
+      await first.close();
+      await expectLater(initial.initialContentRevision(), throwsStateError);
+
+      currentTag = '"revision2"';
+      final second = await source.openRandomAccess(
+        SourceLocator('webdav:/book.cbz'),
+      );
+      addTearDown(second.close);
+      final next = second as InitialSourceRevision;
+      expect(await next.initialContentRevision(), '"revision2"');
+      expect(second.identifier, first.identifier);
+      expect(calls, 2);
+      source.session.revoke();
+      await expectLater(
+        next.initialContentRevision(),
+        _failsWith(SourceErrorKind.cancelled),
+      );
+      expect(calls, 2);
+    }
+  });
+
   test(
     'creates only the requested WebDAV folder and rejects a duplicate',
     () async {
