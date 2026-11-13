@@ -64,7 +64,7 @@ Future<Uint8List> readBatchCoverCropSource(
   Set<DocumentId> availableLocalDocuments = const {},
   bool useCurrentCover = false,
   bool preferCachedThumbnail = true,
-}) {
+}) async {
   if (useCurrentCover && entry.publication.coverUri?.scheme == 'file') {
     return readCoverCropSource(
       covers,
@@ -72,49 +72,31 @@ Future<Uint8List> readBatchCoverCropSource(
       coverUri: entry.publication.coverUri,
     );
   }
-  if (preferCachedThumbnail) {
-    return _readCachedBatchCover(
-      covers,
-      entry,
-      availableLocalDocuments: availableLocalDocuments,
+  // A cached cover is the only safe source when opening the remote original
+  // might trigger an implicit full-book download.
+  final cachedOnly =
+      (entry.document.format == DocumentFormat.pdf ||
+          entry.document.format == DocumentFormat.mobi) &&
+      entry.replica?.kind == DocumentReplicaKind.remote &&
+      !_hasLocalCoverSource(entry, availableLocalDocuments);
+  if (preferCachedThumbnail || cachedOnly) {
+    final cached = await covers.load(
+      entry.document,
+      cachedOnly: true,
+      priority: CoverPriority.foreground,
     );
+    if (cached != null) return cached.readAsBytes();
   }
-  // MOBI and legacy PDF validation can read/cache an entire remote file. A
-  // batch cover action must not turn into an implicit full-book download.
-  if ((entry.document.format == DocumentFormat.pdf ||
-          entry.document.format == DocumentFormat.mobi) &&
-      entry.replica?.kind == DocumentReplicaKind.remote &&
-      !_hasLocalCoverSource(entry, availableLocalDocuments)) {
+  if (cachedOnly) {
     throw const FormatException('请先下载此卷，再批量裁剪原漫画封面。');
   }
   return readCoverCropSource(covers, entry.document.id);
 }
 
-const batchCoverPreviewMaxEdge = 880;
-
-Future<Uint8List> _readCachedBatchCover(
-  CoverCache covers,
-  LibraryEntry entry, {
-  required Set<DocumentId> availableLocalDocuments,
-}) async {
-  // Batch presets export at no more than 440 x 660, so the original document
-  // thumbnail already has enough pixels while avoiding an archive reopen.
-  final cached = await covers.load(
-    entry.document,
-    cachedOnly: true,
-    priority: CoverPriority.foreground,
-  );
-  if (cached != null) return cached.readAsBytes();
-  // MOBI and legacy PDF validation can read/cache an entire remote file. A
-  // cache miss must not turn a batch cover action into a full-book download.
-  if ((entry.document.format == DocumentFormat.pdf ||
-          entry.document.format == DocumentFormat.mobi) &&
-      entry.replica?.kind == DocumentReplicaKind.remote &&
-      !_hasLocalCoverSource(entry, availableLocalDocuments)) {
-    throw const FormatException('请先下载此卷，再批量裁剪原漫画封面。');
-  }
-  return readCoverCropSource(covers, entry.document.id);
-}
+// A narrow frame may select a small part of the cover. Use a larger bounded
+// decode for it, with the same input and decode size in preview and apply.
+int batchCoverCropMaxEdge(CoverCropPreset preset) =>
+    preset == CoverCropPreset.standardCoverFrame ? 1600 : 880;
 
 /// A small bounded pool overlaps source I/O and image encoding without keeping
 /// the whole publication batch decoded in memory. Each successful publication
@@ -123,6 +105,7 @@ Future<BatchCoverCropResult> cropPublicationCovers({
   required LibraryCatalog catalog,
   required List<LibraryEntry> entries,
   required CoverCropPreset preset,
+  StandardCoverFrame? standardFrame,
   required Directory applicationSupport,
   required Future<Uint8List> Function(LibraryEntry) loadOriginal,
   bool Function()? isCancelled,
@@ -131,6 +114,9 @@ Future<BatchCoverCropResult> cropPublicationCovers({
 }) async {
   if (preset == CoverCropPreset.free) {
     throw ArgumentError.value(preset, 'preset', '批量裁剪需要选择裁剪规则');
+  }
+  if (preset == CoverCropPreset.standardCoverFrame && standardFrame == null) {
+    throw ArgumentError.notNull('standardFrame');
   }
   if (parallelism < 1) {
     throw ArgumentError.value(parallelism, 'parallelism');
@@ -157,13 +143,13 @@ Future<BatchCoverCropResult> cropPublicationCovers({
         if (isCancelled?.call() == true) return;
         image = await decodeCoverCropPreview(
           bytes,
-          maxEdge: batchCoverPreviewMaxEdge,
+          maxEdge: batchCoverCropMaxEdge(preset),
         );
         if (isCancelled?.call() == true) return;
-        final crop = coverCropForPreset(
-          preset,
-          ui.Size(image.width.toDouble(), image.height.toDouble()),
-        );
+        final size = ui.Size(image.width.toDouble(), image.height.toDouble());
+        final crop = preset == CoverCropPreset.standardCoverFrame
+            ? standardFrame!.cropFor(size)
+            : coverCropForPreset(preset, size);
         final output = await encodeCoverCrop(image, crop);
         if (isCancelled?.call() == true) return;
         final current = catalog.browseDocument(entry.document.id);

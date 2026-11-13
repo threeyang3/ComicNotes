@@ -1,13 +1,12 @@
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:comicnotes_design/comicnotes_design.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'cover_crop.dart';
+import 'cover_crop_preview.dart';
 
 /// Returns a durable file URI only after Save; cancel leaves the catalog and
 /// source untouched. Supply [loadComicOriginal] when the selected cover is a
@@ -189,7 +188,7 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
                       ? const Center(child: CircularProgressIndicator())
                       : image == null || _loadError != null
                       ? const Center(child: Icon(Icons.broken_image_outlined))
-                      : _CropPreview(
+                      : CoverCropPreview(
                           image: image,
                           crop: _crop,
                           aspectRatio: coverCropAspectRatio(_preset),
@@ -275,7 +274,11 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
                   ),
                 ],
               ),
-              const Text('拖动选区移动，拖动四角调整大小。仅保存封面副本，原漫画保持完整。'),
+              Text(
+                _preset == CoverCropPreset.standardCoverFrame
+                    ? '把 2:3 选框拖到正封上，再拖动四角缩放，让书脊和封皮边缘留在框外。'
+                    : '拖动选区移动，拖动四角调整大小。仅保存封面副本，原漫画保持完整。',
+              ),
             ],
           ),
         ),
@@ -303,193 +306,10 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
 
 String _presetLabel(CoverCropPreset preset) => switch (preset) {
   CoverCropPreset.free => '自由',
+  CoverCropPreset.standardCoverFrame => '标准封面框（2:3）',
   CoverCropPreset.portrait => '2:3',
   CoverCropPreset.book => '3:4',
   CoverCropPreset.square => '1:1',
   CoverCropPreset.leftHalf => '左半页',
   CoverCropPreset.rightHalf => '右半页',
 };
-
-class _CropPreview extends StatefulWidget {
-  const _CropPreview({
-    required this.image,
-    required this.crop,
-    required this.aspectRatio,
-    required this.editable,
-    required this.showOriginal,
-    required this.onChanged,
-  });
-
-  final ui.Image image;
-  final Rect crop;
-  final double? aspectRatio;
-  final bool editable;
-  final bool showOriginal;
-  final ValueChanged<Rect> onChanged;
-
-  @override
-  State<_CropPreview> createState() => _CropPreviewState();
-}
-
-class _CropPreviewState extends State<_CropPreview> {
-  Rect _dragCrop = Rect.zero;
-  Offset _dragStart = Offset.zero;
-
-  void _startDrag(DragStartDetails details) {
-    _dragCrop = widget.crop;
-    _dragStart = details.globalPosition;
-  }
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final image = widget.image;
-      final crop = widget.crop;
-      final size = constraints.biggest;
-      final imageSize = Size(image.width.toDouble(), image.height.toDouble());
-      final fitted = applyBoxFit(
-        BoxFit.contain,
-        imageSize,
-        Size(math.max(1, size.width - 48), math.max(1, size.height - 48)),
-      ).destination;
-      final imageRect = Alignment.center.inscribe(fitted, Offset.zero & size);
-      final selection = Rect.fromLTWH(
-        imageRect.left + crop.left * fitted.width,
-        imageRect.top + crop.top * fitted.height,
-        crop.width * fitted.width,
-        crop.height * fitted.height,
-      );
-      Offset normalize(Offset delta) =>
-          Offset(delta.dx / fitted.width, delta.dy / fitted.height);
-      return Stack(
-        children: [
-          Positioned.fromRect(
-            rect: imageRect,
-            child: RawImage(
-              image: image,
-              fit: BoxFit.fill,
-              filterQuality: FilterQuality.medium,
-            ),
-          ),
-          if (!widget.showOriginal) ...[
-            Positioned.fill(
-              child: IgnorePointer(
-                child: CustomPaint(
-                  painter: _CropOverlay(
-                    imageRect,
-                    selection,
-                    Theme.of(context).colorScheme.primary,
-                  ),
-                ),
-              ),
-            ),
-            if (widget.editable) ...[
-              Positioned.fromRect(
-                rect: selection,
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.move,
-                  child: GestureDetector(
-                    key: const ValueKey('cover-crop-selection'),
-                    behavior: HitTestBehavior.opaque,
-                    dragStartBehavior: DragStartBehavior.down,
-                    onPanStart: _startDrag,
-                    onPanUpdate: (event) => widget.onChanged(
-                      moveCoverCrop(
-                        _dragCrop,
-                        normalize(event.globalPosition - _dragStart),
-                      ),
-                    ),
-                    child: const SizedBox.expand(),
-                  ),
-                ),
-              ),
-              for (final (fromLeft, fromTop) in [
-                (true, true),
-                (false, true),
-                (true, false),
-                (false, false),
-              ])
-                Positioned(
-                  left: (fromLeft ? selection.left : selection.right) - 20,
-                  top: (fromTop ? selection.top : selection.bottom) - 20,
-                  width: 40,
-                  height: 40,
-                  child: Semantics(
-                    label: '调整${fromTop ? '上' : '下'}${fromLeft ? '左' : '右'}角',
-                    child: MouseRegion(
-                      cursor: fromLeft == fromTop
-                          ? SystemMouseCursors.resizeUpLeftDownRight
-                          : SystemMouseCursors.resizeUpRightDownLeft,
-                      child: GestureDetector(
-                        key: ValueKey('cover-crop-handle-$fromLeft-$fromTop'),
-                        behavior: HitTestBehavior.opaque,
-                        dragStartBehavior: DragStartBehavior.down,
-                        onPanStart: _startDrag,
-                        onPanUpdate: (event) => widget.onChanged(
-                          resizeCoverCrop(
-                            _dragCrop,
-                            normalize(event.globalPosition - _dragStart),
-                            fromLeft: fromLeft,
-                            fromTop: fromTop,
-                            imageSize: imageSize,
-                            aspectRatio: widget.aspectRatio,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ],
-        ],
-      );
-    },
-  );
-}
-
-class _CropOverlay extends CustomPainter {
-  const _CropOverlay(this.image, this.crop, this.color);
-  final Rect image;
-  final Rect crop;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final shade = Path()
-      ..fillType = PathFillType.evenOdd
-      ..addRect(image)
-      ..addRect(crop);
-    canvas.drawPath(shade, Paint()..color = Colors.black54);
-    canvas.drawRect(
-      crop,
-      Paint()
-        ..color = color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2,
-    );
-    final grid = Paint()
-      ..color = Colors.white54
-      ..strokeWidth = 1;
-    for (var step = 1; step < 3; step++) {
-      final x = crop.left + crop.width * step / 3;
-      final y = crop.top + crop.height * step / 3;
-      canvas.drawLine(Offset(x, crop.top), Offset(x, crop.bottom), grid);
-      canvas.drawLine(Offset(crop.left, y), Offset(crop.right, y), grid);
-    }
-    for (final corner in [
-      crop.topLeft,
-      crop.topRight,
-      crop.bottomLeft,
-      crop.bottomRight,
-    ]) {
-      canvas.drawCircle(corner, 6, Paint()..color = color);
-      canvas.drawCircle(corner, 3, Paint()..color = Colors.white);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_CropOverlay oldDelegate) =>
-      oldDelegate.image != image ||
-      oldDelegate.crop != crop ||
-      oldDelegate.color != color;
-}
