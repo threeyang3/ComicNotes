@@ -1,6 +1,30 @@
-# 用本机 Agent 导入与整理漫画
+# 用 MCP 操作漫笺
 
-漫笺通过本机 MCP 让 Codex 等客户端查询当前资料库、登记已授权百度网盘中的漫画并整理书目。百度网盘 MCP 负责发现候选，漫笺 MCP 使用应用自身连接的账号重新核验，再登记和准备阅读。两个 MCP 都由客户端调用。
+漫笺通过本机 MCP 让 Codex 等客户端查询和整理资料库、导入网盘漫画、编辑笔记与卷册资料、管理下载及同步。通过 `open_workflow` 可以打开导出、备份、账号管理、发送 Kindle 等原生窗口。
+
+## 新版功能
+
+运行支持 `capabilityVersion: 4` 的漫笺，并让客户端重新载入新版适配器。当前有 38 个工具。已有调用可以继续使用原来的工具名。
+
+| 要做的事 | 工具 |
+| --- | --- |
+| 查询书架、文件版本、阅读位置与页 ID | `list_shelves`、`get_document`、`list_document_pages` |
+| 搜索、读取与编辑笔记 | `search_annotations`、`get_annotation`、`create_annotation`、`change_annotation`，支持回收站、恢复与笔记深链 |
+| 修改阅读进度、个人评价与整理备注 | `set_reading_progress`、`save_personal_review`、`get_library_remark`、`save_library_remark` |
+| 整理卷册资料和目录 | `get_editorial`、`save_editorial`、`search_volume_metadata`，包含台版与日版检索范围及出版社补充资料 |
+| 浏览网盘和登记远程漫画 | `list_sources`、`browse_source`、`preview_imports`、`commit_imports`，使用漫笺已连接的账号 |
+| 管理离线下载、坚果云同步和本机偏好 | `list_downloads`、`manage_downloads`、`get_sync_status`、`sync_now`、`get_preferences`、`set_preferences` |
+| 打开需要交互的功能 | `open_workflow`，支持本地导入、批量命名与裁封面、卷册资料、笔记导出与发布、备份恢复、账号及同步配置、发送 Kindle |
+
+新增写入工具建议传入 `get_library_info` 返回的 `libraryId`。笔记、书目资料、阅读进度、评价和备注的写入接口使用当前修订或原值核对变更。下载工具支持选择 `replicaId`。除百度可使用 fsid 或精确路径，其他网盘使用 `browse_source` 返回的 locator，导入提交时重新核对文件版本。
+
+例如，要求漫笺打开指定卷册的 Kindle 发送窗口。
+
+```json
+{"workflow":"kindleSend","documentId":"document-from-get-document"}
+```
+
+`dispatched: true` 表示漫笺已接收打开请求。账号授权、选择本机文件和目录、备份恢复、发送以及文件删除由用户在窗口内完成。笔记截图取自阅读器。凭据由系统钥匙串及应用管理。
 
 ## 在 Codex 中启用
 
@@ -81,7 +105,7 @@ HTTP 成功响应为 `{"result":{...}}`，失败响应为 `{"error":{"code":"...
 | `preview_library_changes` | `changes` 为 1–100 项整理 patch。计划包含基于预览时的资料检查。 |
 | `apply_library_changes` | `planId`、`requestId`。应用计划并返回 `operationId`。已被编辑的目标会要求重新预览。 |
 | `undo_operation` | `operationId`。入库任务使用其 `jobId`。有后续编辑、阅读或笔记依赖时会保留对应数据并报告冲突。 |
-| `open_resource` | `seriesId` 或 `documentId` 二选一。返回派发状态，界面按现有深链流程处理并保护未保存工作。 |
+| `open_resource` | `seriesId`、`documentId` 或 `annotationId` 三选一。返回派发状态，界面按现有深链流程处理并保护未保存工作。 |
 
 `list_annotations` 自 `capabilityVersion: 2` 可用。结果含 `libraryId`、`documentId`、`items` 和 `nextOffset`。每项含 `documentId`、`annotationId`、`pageId`、`kind`（`region`、`pageNote` 或 `bookmark`）及漫笺原生笔记 `link`。若已有页序，`pageIndex` 从 0 起算。标题或无标题时的正文摘要最多 160 个字符，截图、附件和完整正文留在漫笺。可使用原样 `link` 回到笔记。书库切换时若提供旧 `libraryId`，返回 `library_mismatch`。当前库找不到指定单本时，返回 `document_not_found`。
 
@@ -113,8 +137,8 @@ HTTP 成功响应为 `{"result":{...}}`，失败响应为 `{"error":{"code":"...
 
 | `kind` | 目标和 `patch` |
 | --- | --- |
-| `series` | `id` 为系列 ID。可改 `title`、`originalTitle`、`sortTitle`、`author`、`description`。 |
-| `publication` | `id` 为卷册 ID。可改 `title`、`seriesId`、`type`、`number`、`sortOrder`、`releaseDate`。类型支持 `volume`、`chapter`、`special`、`fanbook`、`artbook`、`other`。发行日期使用 ISO 8601。 |
+| `series` | `id` 为系列 ID。可改 `title`、`originalTitle`、`sortTitle`、`author`、`description`、`publicationStatus`。 |
+| `publication` | `id` 为卷册 ID。可改显示名 `title`、全名 `fullTitle`、`seriesId`、`type`、`number`、`sortOrder`、`releaseDate`。类型支持 `volume`、`chapter`、`special`、`fanbook`、`artbook`、`other`。发行日期使用 ISO 8601。 |
 | `edition` | `documentId`，以及 `label`。 |
 | `wantToRead` | `seriesId`，以及 `included`。 |
 | `shelf` | 更新／删除时传 `shelfId`，创建时传标题。可改 `title`、`sortOrder`，或传 `delete: true`。 |
@@ -138,4 +162,4 @@ HTTP 成功响应为 `{"result":{...}}`，失败响应为 `{"error":{"code":"...
 
 旧登记缺少可核对的版本证据时返回 `existing_version_unverified`，保留原有条目供核对。撤销入库会先检查整批新增条目的后续依赖，有任一冲突时可从 `details.documentId` 找到该条目。
 
-凭据授权覆盖当前资料库的书目与笔记摘要查询、个人评价与阅读时间只读查询、导入、有限整理、撤销和深链打开。个人评价接口包含完整短评及已关联来源的非秘密账号标识，适合交给你信任的本机客户端。Agent 凭据保存在本机 Keychain。应用设置可暂停监听，轮换凭据可撤销客户端后续访问。网页书签会按用户保存的原网址返回。来源密码、网盘令牌、临时下载地址及任意本机文件均在授权范围之外。
+凭据授权覆盖当前资料库的查询和编辑，包含完整笔记和短评、阅读进度，以及用已连接账号浏览网盘、下载和同步。请将凭据交给你信任的本机客户端。Agent 凭据保存在本机 Keychain。应用设置可暂停监听，轮换凭据可撤销客户端后续访问。网页书签会按用户保存的原网址返回。来源密码、网盘令牌和临时下载地址由应用内部管理。

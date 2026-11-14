@@ -24,20 +24,22 @@ const file = z.strictObject({
   fsid: z.string().regex(/^[1-9]\d{0,19}$/).optional()
     .describe('Decimal string. Preserve the exact identifier from the source.'),
   path: path.optional(),
+  locator: z.string().min(1).max(4096).optional()
+    .describe('Use the exact non-Baidu locator returned by browse_source.'),
   name: title.optional(),
   size: z.int().positive().optional(),
-  revision: id.optional(),
+  revision: z.string().min(1).max(1024).optional(),
   modifiedAt: date.optional(),
   ...organization,
-}).refine(({ fsid, path: filePath }) => fsid || filePath, {
-  message: 'Supply fsid or path.',
+}).refine(({ fsid, path: filePath, locator }) => locator ? !fsid && !filePath : fsid || filePath, {
+  message: 'Supply a cloud locator or Baidu fsid/path.',
 });
 const importInput = z.strictObject({
-  provider: z.literal('baidu').optional(),
+  provider: z.enum(['baidu', 'nutstore', 'webdav', 'onedrive', 'quark', '115']).optional(),
   sourceId: id,
   accountId: id,
   files: z.array(file).min(1).max(500).optional(),
-  directory: path.optional(),
+  directory: z.string().min(1).max(4096).optional(),
   recursive: z.boolean().optional(),
   defaults: z.strictObject(organization).optional(),
   download: z.boolean().optional(),
@@ -58,6 +60,7 @@ const change = z.discriminatedUnion('kind', [
       sortTitle: nullableText.optional(),
       author: nullableText.optional(),
       description: z.string().max(12_000).nullable().optional(),
+      publicationStatus: z.enum(['unknown', 'ongoing', 'completed']).optional(),
     }),
   }),
   z.strictObject({
@@ -70,6 +73,7 @@ const change = z.discriminatedUnion('kind', [
       number: volumeNumber.nullable().optional(),
       sortOrder: volumeNumber.optional(),
       releaseDate: date.nullable().optional(),
+      fullTitle: nullableText.optional(),
     }),
   }),
   z.strictObject({
@@ -115,6 +119,34 @@ const change = z.discriminatedUnion('kind', [
 const plan = z.strictObject({ planId: requestId, requestId });
 const importPlan = plan.extend({ allowPartial: z.boolean().optional() });
 const job = z.strictObject({ jobId: requestId });
+const library = { libraryId: id.optional().describe('Expected libraryId from get_library_info.') };
+const document = { ...library, documentId: id };
+const target = { ...library, targetType: z.enum(['series', 'publication']), targetId: id };
+const revision = z.string().regex(/^[0-9a-f]{64}$/);
+const tags = z.array(z.string().min(1).max(128)).max(32);
+const reviewStatus = z.enum(['inbox', 'organized']);
+const noteFields = {
+  title: z.string().max(300).optional(),
+  body: z.string().max(20000).optional(),
+  tags: tags.optional(),
+  reviewStatus: reviewStatus.optional(),
+};
+const editorialFields = z.record(z.string(), z.string().max(12000).nullable());
+const documentWorkflows = [
+  'editorial', 'matchMetadata', 'kindleSend', 'cropCover', 'renameVolume',
+  'renameSeriesVolumes', 'cropSeriesVolumes', 'removeDownload', 'removeLocalImport',
+  'attachLocalFile', 'fileLocations', 'editSeries', 'readVolume', 'uploadVolume', 'deleteVolume',
+  'folderSettings', 'reviewVolume', 'remarkVolume', 'reviewSeriesChapters',
+];
+const workflows = [
+  'home', 'library', 'wantToRead', 'downloaded', 'localImports', 'tags', 'notes',
+  'statistics', 'sources', 'search', 'importFiles', 'importFolder', 'downloadQueue',
+  'settings', 'readingSettings', 'accountSettings', 'dataSettings', 'cloudAccounts',
+  'bangumi', 'kindleSettings', 'nutstoreSync', 'icloudSync', 'uploadSettings', 'backup',
+  'localStorage', 'fileAssociations', 'agentSettings', ...documentWorkflows,
+  'exportNotesMarkdown', 'exportNotesHtml', 'exportNotesEagle', 'publishNotes',
+  'backupNotes', 'restoreNotes', 'noteTags', 'noteTrash',
+];
 
 export const tools = {
   get_library_info: {
@@ -164,7 +196,7 @@ export const tools = {
     annotations: { readOnlyHint: true },
   },
   preview_imports: {
-    description: 'Verify selected Baidu account files or one explicitly scoped directory. Returns a frozen plan with file/version evidence and duplicate candidates. Does not register or download comics.',
+    description: 'Verify files or one explicitly scoped directory on a connected cloud account. Use Baidu fsid/path or the locator from browse_source for other providers. Returns a frozen plan with version evidence.',
     inputSchema: importInput,
   },
   commit_imports: {
@@ -201,10 +233,157 @@ export const tools = {
     inputSchema: z.strictObject({ operationId: requestId }),
   },
   open_resource: {
-    description: 'Open a registered series or document in Manjian through its existing resource link. Keeps reading progress.',
-    inputSchema: z.strictObject({ seriesId: id.optional(), documentId: id.optional() })
-      .refine(({ seriesId, documentId }) => Boolean(seriesId) !== Boolean(documentId), {
-        message: 'Supply either seriesId or documentId.',
+    description: 'Open a registered series, document, or note anchor in Manjian. Keeps reading progress.',
+    inputSchema: z.strictObject({
+      ...library, seriesId: id.optional(), documentId: id.optional(), annotationId: id.optional(),
+    }).refine(({ seriesId, documentId, annotationId }) =>
+      [seriesId, documentId, annotationId].filter(Boolean).length === 1, {
+        message: 'Supply one resource ID.',
+      }),
+    annotations: { destructiveHint: false },
+  },
+  list_shelves: {
+    description: 'List custom shelves with stable IDs for shelf membership changes.',
+    inputSchema: z.strictObject(library),
+    annotations: { readOnlyHint: true },
+  },
+  get_document: {
+    description: 'Read a registered edition, its replicas, page count, read state and saved reading position.',
+    inputSchema: z.strictObject(document),
+    annotations: { readOnlyHint: true },
+  },
+  list_document_pages: {
+    description: 'List verified page IDs and zero-based indices from the local catalog. Does not fetch a remote file.',
+    inputSchema: z.strictObject({ ...document, ...page }),
+    annotations: { readOnlyHint: true },
+  },
+  search_annotations: {
+    description: 'Search notes across the library, optionally including the trash. Returns paginated summaries and note IDs.',
+    inputSchema: z.strictObject({
+      ...library, ...page, documentId: id.optional(), query: z.string().max(300).optional(),
+      deletion: z.enum(['active', 'deleted', 'all']).optional(), reviewStatus: reviewStatus.optional(),
+      kind: z.enum(['region', 'pageNote', 'bookmark']).optional(), tags: tags.optional(),
+      tagMatch: z.enum(['all', 'any']).optional(),
+      sort: z.enum(['updatedAt', 'createdAt', 'readingOrder']).optional(),
+    }),
+    annotations: { readOnlyHint: true },
+  },
+  get_annotation: {
+    description: 'Read a note’s full text, image-region coordinates if applicable, and revision for editing. Image files stay in Manjian.',
+    inputSchema: z.strictObject({ ...library, annotationId: id }),
+    annotations: { readOnlyHint: true },
+  },
+  create_annotation: {
+    description: 'Create a page note or bookmark on a verified page ID from list_document_pages.',
+    inputSchema: z.strictObject({
+      ...document, pageId: id, kind: z.enum(['pageNote', 'bookmark']).optional(), ...noteFields,
+    }),
+    annotations: { destructiveHint: false },
+  },
+  change_annotation: {
+    description: 'Edit, move to trash, or restore a note using the revision from get_annotation. Omit unchanged fields.',
+    inputSchema: z.strictObject({
+      ...library, annotationId: id, expectedRevision: revision,
+      action: z.enum(['edit', 'trash', 'restore']), ...noteFields,
+    }),
+  },
+  set_reading_progress: {
+    description: 'Set a saved page, completion, or manual read status. For page or completion changes, copy expectedUpdatedAt from get_document, using null for an empty record.',
+    inputSchema: z.strictObject({
+      ...document, pageIndex: nonnegative.optional(), completed: z.boolean().optional(),
+      isRead: z.boolean().optional(), expectedUpdatedAt: date.nullable().optional(),
+    }),
+  },
+  save_personal_review: {
+    description: 'Save or explicitly clear a local series or volume review. Use the revision from get_personal_review, or 0 for a new review.',
+    inputSchema: z.strictObject({
+      ...target, expectedRevision: nonnegative, rating: z.number().min(0).max(10).nullable().optional(),
+      comment: z.string().max(10000).optional(), clear: z.boolean().optional(),
+    }),
+  },
+  get_library_remark: {
+    description: 'Read the personal organization remark for a series or volume.',
+    inputSchema: z.strictObject(target),
+    annotations: { readOnlyHint: true },
+  },
+  save_library_remark: {
+    description: 'Update a series or volume remark after reading it. Use an empty text to clear it.',
+    inputSchema: z.strictObject({
+      ...target, text: z.string().max(10000), expectedText: z.string().max(10000),
+    }),
+  },
+  get_editorial: {
+    description: 'Read metadata, chapter anchors, saved revisions and library fields for a verified document.',
+    inputSchema: z.strictObject(document),
+    annotations: { readOnlyHint: true },
+  },
+  search_volume_metadata: {
+    description: 'Query one catalogue for the selected volume, rank evidence and return suggested fields without saving. To request verified publisher metadata, pass a candidate ID from the same query.',
+    inputSchema: z.strictObject({
+      ...document, source: z.enum(['ndl', 'taiwanIsbn', 'mangaBaka', 'aniList', 'mangaDex']),
+      scope: z.enum(['current', 'japanese']).optional(),
+      query: z.string().min(1).max(160).optional(), supplementCandidateId: id.optional(),
+    }),
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  save_editorial: {
+    description: 'Save document metadata and reviewed chapter anchors with the revision from get_editorial. For changed book fields pass both the old and new values.',
+    inputSchema: z.strictObject({
+      ...document, expectedRevision: revision,
+      content: z.strictObject({
+        overridesChapters: z.boolean(), chapters: z.array(z.record(z.string(), z.unknown())).max(4096),
+        metadata: editorialFields, provenance: z.record(z.string(), z.string().max(4096)).optional(),
+      }),
+      libraryChanges: editorialFields.optional(), expectedLibraryFields: editorialFields.optional(),
+      resolveConflicts: z.boolean().optional(),
+    }),
+  },
+  list_downloads: {
+    description: 'List the current offline download queue, including running state and issues.',
+    inputSchema: z.strictObject({ ...library, ...page }),
+    annotations: { readOnlyHint: true },
+  },
+  manage_downloads: {
+    description: 'Enqueue or manage existing offline downloads. Enqueue starts downloading by default. Specify a replicaId when choosing among multiple sources.',
+    inputSchema: z.strictObject({
+      ...library, ...page, documentId: id.optional(), replicaId: id.optional(), start: z.boolean().optional(),
+      action: z.enum(['enqueue', 'start', 'stop', 'cancelCurrent', 'clearFinished', 'retry', 'remove', 'moveUp', 'moveDown']),
+    }),
+  },
+  get_sync_status: {
+    description: 'Read Nutstore mode, last successful sync and unresolved conflict counts locally.',
+    inputSchema: z.strictObject(library),
+    annotations: { readOnlyHint: true },
+  },
+  get_preferences: {
+    description: 'Read current appearance and default reader preferences. These settings are local to this installation.',
+    inputSchema: z.strictObject(library),
+    annotations: { readOnlyHint: true },
+  },
+  set_preferences: {
+    description: 'Patch appearance or default reader preferences with values supported by Manjian. Read the current keys with get_preferences. Use 0.2–1 for reader brightness.',
+    inputSchema: z.strictObject({
+      ...library, scope: z.enum(['appearance', 'reading']), patch: z.record(z.string(), z.unknown()),
+    }),
+  },
+  browse_source: {
+    description: 'List a connected cloud account’s root or use a directory locator returned on a previous page to browse a subfolder. Uses Manjian’s existing account session.',
+    inputSchema: z.strictObject({
+      ...library, ...page, sourceId: id, accountId: id,
+      directory: z.string().min(1).max(4096).optional(),
+    }),
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  sync_now: {
+    description: 'Start an explicitly requested sync with the currently configured Nutstore account and directory. May transfer user data.',
+    inputSchema: z.strictObject(library),
+    annotations: { openWorldHint: true, destructiveHint: false },
+  },
+  open_workflow: {
+    description: 'Open an existing Manjian screen or interactive workflow. The user completes native selection, review or confirmation. Returns dispatch status.',
+    inputSchema: z.strictObject({ ...library, workflow: z.enum(workflows), documentId: id.optional() })
+      .refine(({ workflow, documentId }) => documentWorkflows.includes(workflow) === Boolean(documentId), {
+        message: 'Supply documentId only for a volume workflow.',
       }),
     annotations: { destructiveHint: false },
   },

@@ -45,6 +45,8 @@ Future<Widget> _initializeApp(
   }
   return ComicNotesApp(
     catalog: dependencies.catalog,
+    appPreferences: dependencies.appPreferences,
+    readerPreferences: dependencies.readerPreferences,
     readingStatistics: dependencies.readingStatistics,
     personalReviews: dependencies.personalReviews,
     accounts: dependencies.accounts,

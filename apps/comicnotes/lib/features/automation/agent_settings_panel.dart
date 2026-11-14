@@ -134,7 +134,9 @@ class _AgentSettingsPanelState extends State<_AgentSettingsPanel> {
                     '最近连接 ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(seen))}',
                   ),
                 const SizedBox(height: 8),
-                const Text('本机凭据允许客户端查询与整理当前资料库。复制的配置包含凭据，请保存在本机并妥善保管。'),
+                const Text(
+                  '本机凭据允许客户端读取和编辑当前资料库，包括笔记正文、阅读进度和评价，也可使用已连接的网盘。请仅授权你信任的客户端。',
+                ),
                 const SizedBox(height: 14),
                 TextField(
                   controller: _adapterPath,

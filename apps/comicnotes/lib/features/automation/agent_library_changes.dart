@@ -208,6 +208,7 @@ extension _AgentLibraryChanges on AgentLibraryService {
         'sortTitle',
         'author',
         'description',
+        'publicationStatus',
       },
       'publication' => const {
         'title',
@@ -216,6 +217,7 @@ extension _AgentLibraryChanges on AgentLibraryService {
         'sortOrder',
         'seriesId',
         'releaseDate',
+        'fullTitle',
       },
       'edition' => const {'label'},
       'wantToRead' || 'shelfMembership' => const {'included'},
@@ -374,7 +376,13 @@ extension _AgentLibraryChanges on AgentLibraryService {
               max: 12000,
             ),
             coverUri: old.coverUri,
-            publicationStatus: old.publicationStatus,
+            publicationStatus:
+                _enumArg(
+                  patch,
+                  'publicationStatus',
+                  PublicationStatus.values,
+                ) ??
+                old.publicationStatus,
             createdAt: old.createdAt,
           ),
           lockFields: {
@@ -472,12 +480,28 @@ extension _AgentLibraryChanges on AgentLibraryService {
       throw _invalid('releaseDate must be ISO 8601.');
     }
     if (target != null) catalog.movePublication(PublicationId(id), target);
+    if (patch.containsKey('fullTitle') || patch.containsKey('title')) {
+      catalog.savePublicationTitles(
+        {
+          if (patch.containsKey('title'))
+            PublicationId(id): (
+              title: _requiredText(patch, 'title', max: 300).trim(),
+              expectedTitle: row['title'] as String,
+            ),
+        },
+        fullTitles: {
+          if (patch.containsKey('fullTitle'))
+            PublicationId(id): (
+              title: _text(patch, 'fullTitle', max: 1024, allowEmpty: true),
+              expectedTitle: row['full_title'] as String?,
+            ),
+        },
+        useAsDisplayTitles: true,
+      );
+    }
     database.execute(
-      'UPDATE publications SET title=?,type=?,number=?,sort_order=?,release_date=? WHERE id=?',
+      'UPDATE publications SET type=?,number=?,sort_order=?,release_date=? WHERE id=?',
       [
-        patch.containsKey('title')
-            ? _requiredText(patch, 'title', max: 300).trim()
-            : row['title'],
         type,
         patch.containsKey('number')
             ? _integer(patch, 'number', min: 0, max: 1000000)

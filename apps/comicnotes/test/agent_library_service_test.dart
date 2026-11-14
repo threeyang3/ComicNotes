@@ -6,13 +6,19 @@ import 'dart:typed_data';
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/automation/agent_library_service.dart';
 import 'package:comicnotes/features/automation/agent_server.dart';
+import 'package:comicnotes/features/editorial/online_metadata_client.dart';
+import 'package:comicnotes/features/editorial/online_metadata_match.dart';
 import 'package:comicnotes/features/library/series_related_links_store.dart';
 import 'package:comicnotes/features/notes/note_source_link.dart';
 import 'package:comicnotes/features/offline/download_queue.dart';
 import 'package:comicnotes/features/offline/download_queue_store.dart';
 import 'package:comicnotes/features/reading_stats/reading_statistics_store.dart';
+import 'package:comicnotes/features/reader/reader_preferences_store.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes/features/reviews/personal_review.dart';
 import 'package:comicnotes/features/sources/remote_preparation_controller.dart';
+import 'package:comicnotes/features/sources/sources_controller.dart'
+    show BrowseSourceInfo;
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -35,6 +41,249 @@ void main() {
   final bytes = remoteArchive(count: 2);
   setUp(() async => library = await _Library.create(bytes));
   tearDown(() async => library.close());
+
+  test(
+    'cloud locator imports revalidate the frozen version on commit',
+    () async {
+      final remote = _WebDav(bytes);
+      library.registry.register(remote);
+      final now = DateTime.utc(2026, 11, 14);
+      library.accounts.save(
+        SourceAccount(
+          id: remote.id,
+          provider: 'webdav',
+          accountId: 'fixture-dav',
+          authProfileId: 'fixture',
+          displayName: 'Fixture WebDAV',
+          credentialRef: 'fixture-only',
+          createdAt: now,
+          updatedAt: now,
+          lifecycle: SourceLifecycle.configured,
+          enabled: true,
+        ),
+      );
+      Future<Map<String, Object?>> preview() =>
+          library.service.call('preview_imports', {
+            'sourceId': remote.id.value,
+            'accountId': 'fixture-dav',
+            'directory': 'webdav:/漫画/',
+            'recursive': false,
+            'defaults': {'newSeriesTitle': 'WebDAV 工作'},
+          });
+      final first = await preview();
+      expect(
+        (first['items'] as List).single['source']['locator'],
+        _WebDav.file.value,
+      );
+      remote.revision = 'changed';
+      final stale = await library.service.call('commit_imports', {
+        'planId': first['planId'],
+        'requestId': 'dav-stale',
+      });
+      final staleJob = await library.waitForJob(stale['jobId']);
+      expect((staleJob['items'] as List).single['code'], 'version_changed');
+      expect(library.catalog.summaryEntries, isEmpty);
+      final fresh = await preview();
+      final committed = await library.service.call('commit_imports', {
+        'planId': fresh['planId'],
+        'requestId': 'dav-fresh',
+      });
+      final job = await library.waitForJob(committed['jobId']);
+      expect((job['items'] as List).single['state'], 'registered');
+      expect(library.catalog.summaryEntries.single.series.title, 'WebDAV 工作');
+    },
+  );
+
+  test(
+    'agent uses verified pages, revisions and existing workflow targets',
+    () async {
+      final preview = await library.preview(_fsid);
+      final job = await library.service.call('commit_imports', {
+        'planId': preview['planId'],
+        'requestId': 'workflows-import',
+      });
+      final finished = await library.waitForJob(job['jobId']);
+      final documentId =
+          (finished['items'] as List).single['documentId'] as String;
+      final args = {'documentId': documentId};
+      final service = library.service;
+      final pages = await service.call('list_document_pages', {
+        ...args,
+        'limit': 1,
+      });
+      final pageId = (pages['items'] as List).single['pageId'] as String;
+      expect(pages['nextOffset'], 1);
+
+      final newNote = await service.call('create_annotation', {
+        ...args,
+        'pageId': pageId,
+        'body': '可搜索的摘录',
+        'tags': ['漫画'],
+      });
+      final id = (newNote['annotation'] as Map)['id'];
+      final edited = await service.call('change_annotation', {
+        'annotationId': id,
+        'expectedRevision': newNote['revision'],
+        'action': 'edit',
+        'title': '读书笔记',
+      });
+      expect((edited['annotation'] as Map)['pageId'], pageId);
+      expect((edited['annotation'] as Map)['body'], '可搜索的摘录');
+      expect(
+        (await service.call('search_annotations', {'query': '可搜索'}))['items'],
+        hasLength(1),
+      );
+      await expectLater(
+        service.call('change_annotation', {
+          'annotationId': id,
+          'expectedRevision': newNote['revision'],
+          'action': 'trash',
+        }),
+        throwsA(_error('revision_conflict')),
+      );
+      await service.call('open_resource', {'annotationId': id});
+      expect(library.opened.single.host, 'note');
+      final trashed = await service.call('change_annotation', {
+        'annotationId': id,
+        'expectedRevision': edited['revision'],
+        'action': 'trash',
+      });
+      expect(
+        (await service.call('search_annotations', {
+          'deletion': 'deleted',
+        }))['items'],
+        hasLength(1),
+      );
+      await service.call('change_annotation', {
+        'annotationId': id,
+        'expectedRevision': trashed['revision'],
+        'action': 'restore',
+      });
+      expect(
+        library.annotations.noteForSync(AnnotationId(id as String))?.deletedAt,
+        isNull,
+      );
+
+      final document = await service.call('set_reading_progress', {
+        ...args,
+        'pageIndex': 1,
+        'expectedUpdatedAt': null,
+      });
+      expect((document['progress'] as Map)['pageIndex'], 1);
+      await expectLater(
+        service.call('set_reading_progress', {
+          ...args,
+          'pageIndex': 0,
+          'expectedUpdatedAt': null,
+        }),
+        throwsA(_error('revision_conflict')),
+      );
+      expect(
+        library.catalog
+            .browseDocument(DocumentId(documentId))
+            ?.progress
+            ?.pageIndex,
+        1,
+      );
+
+      final work = {'targetId': document['seriesId'], 'targetType': 'series'};
+      final review = await service.call('save_personal_review', {
+        ...work,
+        'rating': 8.5,
+        'comment': '本机短评',
+        'expectedRevision': 0,
+      });
+      expect((review['review'] as Map)['rating'], 8.5);
+      final remark = await service.call('save_library_remark', {
+        ...work,
+        'text': '整理备注',
+        'expectedText': '',
+      });
+      expect(remark['text'], '整理备注');
+      await expectLater(
+        service.call('save_library_remark', {
+          ...work,
+          'text': '覆盖',
+          'expectedText': '',
+        }),
+        throwsA(_error('revision_conflict')),
+      );
+
+      final state = await service.call('get_editorial', args);
+      final metadata = await service.call('search_volume_metadata', {
+        ...args,
+        'source': 'taiwanIsbn',
+        'query': 'Synthetic',
+        'scope': 'current',
+      });
+      expect((metadata['matches'] as List).single['publisher'], '测试出版社');
+      expect(
+        (await service.call('get_editorial', args))['revision'],
+        state['revision'],
+      );
+      final revision = await service.call('save_editorial', {
+        ...args,
+        'expectedRevision': state['revision'],
+        'content': {
+          'overridesChapters': false,
+          'chapters': [],
+          'metadata': {'publisher': '测试出版社'},
+        },
+      });
+      expect((revision['content'] as Map)['metadata'], {'publisher': '测试出版社'});
+      expect(
+        (await service.call('manage_downloads', {
+          ...args,
+          'action': 'enqueue',
+          'start': false,
+        }))['result'],
+        'added',
+      );
+      expect((await service.call('list_downloads', {}))['running'], false);
+      expect((await service.call('list_downloads', {}))['items'], hasLength(1));
+      expect((await service.call('get_sync_status', {}))['enabled'], false);
+      final preferences = await service.call('set_preferences', {
+        'scope': 'reading',
+        'patch': {'brightness': .75, 'direction': 'rightToLeft'},
+      });
+      expect((preferences['readerDefaults'] as Map)['brightness'], .75);
+      expect(library.readingPreferences.defaults.direction, 'rightToLeft');
+      await expectLater(
+        service.call('set_preferences', {
+          'scope': 'appearance',
+          'patch': {'theme': 'dark', 'bogus': true},
+        }),
+        throwsA(_error('invalid_arguments')),
+      );
+      expect(library.appearance.value.theme.name, 'system');
+      await service.call('set_preferences', {
+        'scope': 'appearance',
+        'patch': {'theme': 'dark', 'homeCoverWidth': 160},
+      });
+      expect(library.appearance.value.theme.name, 'dark');
+
+      await service.call('open_workflow', {...args, 'workflow': 'kindleSend'});
+      await service.call('open_workflow', {'workflow': 'backup'});
+      expect(library.workflows, [
+        (AgentWorkflow.kindleSend, DocumentId(documentId)),
+        (AgentWorkflow.backup, null),
+      ]);
+      expect(
+        (await service.call('browse_source', {
+          ...library.binding,
+          'limit': 1,
+        }))['nextOffset'],
+        1,
+      );
+      await expectLater(
+        service.call('browse_source', {
+          ...library.binding,
+          'accountId': 'wrong',
+        }),
+        throwsA(_error('account_mismatch')),
+      );
+    },
+  );
 
   test('annotation pages use stable source identities and only read', () async {
     const seriesId = SeriesId('noted-series');
@@ -194,7 +443,7 @@ void main() {
       library.db.execute('PRAGMA query_only=ON');
       final service = library.service;
       final info = await service.call('get_library_info', {});
-      expect(info['capabilityVersion'], 3);
+      expect(info['capabilityVersion'], 4);
       final libraryId = info['libraryId'] as String;
       final volumeArgs = {
         'targetType': 'publication',
@@ -396,6 +645,32 @@ void main() {
     },
   );
 
+  testWidgets('interactive agent requests use the existing library window', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 860));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final links = StreamController<Uri>.broadcast();
+    addTearDown(links.close);
+    await tester.pumpWidget(
+      ComicNotesApp(
+        catalog: library.catalog,
+        downloadQueue: library.queue,
+        agentResourceLinks: links.stream,
+      ),
+    );
+    await tester.pumpAndSettle();
+    links.add(Uri.parse('manjian-agent://workflow/downloadQueue'));
+    await tester.pumpAndSettle();
+    expect(find.text('下载队列'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    links.add(Uri.parse('manjian-agent://workflow/notes'));
+    await tester.pumpAndSettle();
+    expect(find.text('笔记工作区'), findsWidgets);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   if (Platform.environment['MANJIAN_MCP_E2E'] == '1') {
     test('SDK discovers and calls real service tools over HTTP', () async {
       final token = generateUuidV4();
@@ -513,6 +788,22 @@ void main() {
       expect(sourceLink.documentId, documentId);
       expect(sourceLink.annotationId, const AnnotationId('sdk-note'));
       expect(sourceLink.pageId, page.id);
+      final full = await call('get_annotation', {'annotationId': 'sdk-note'});
+      final changed = await call('change_annotation', {
+        'action': 'edit',
+        'annotationId': 'sdk-note',
+        'expectedRevision': full['revision'],
+        'body': 'Updated through stdio',
+      });
+      expect((changed['annotation'] as Map)['body'], 'Updated through stdio');
+      await call('open_workflow', {
+        'workflow': 'renameVolume',
+        'documentId': documentId.value,
+      });
+      expect(library.workflows.single, (
+        AgentWorkflow.renameVolume,
+        documentId,
+      ));
     });
   }
 
@@ -776,7 +1067,10 @@ class _Library {
   late DownloadQueue queue;
   late SeriesRelatedLinksStore links;
   late AgentLibraryService service;
+  final appearance = AppPreferencesStore();
+  final readingPreferences = ReaderPreferencesStore();
   final opened = <Uri>[];
+  final workflows = <(AgentWorkflow, DocumentId?)>[];
 
   static Future<_Library> create(Uint8List bytes) async {
     final root = await Directory.systemTemp.createTemp('manjian-agent-test-');
@@ -841,6 +1135,19 @@ class _Library {
       links: links,
       syncConfigured: () => false,
       openResource: (uri) async => opened.add(uri),
+      openWorkflow: (workflow, document) async =>
+          workflows.add((workflow, document)),
+      browseSources: () => [
+        BrowseSourceInfo(
+          remote.id,
+          'Fixture',
+          BaiduLocator.directory('/Comics'),
+          'ready',
+        ),
+      ],
+      createMetadataSearcher: _MetadataFixture.new,
+      appPreferences: appearance,
+      readerPreferences: readingPreferences,
     );
   }
 
@@ -889,6 +1196,8 @@ class _Library {
   }
 
   Future<void> close() async {
+    appearance.dispose();
+    readingPreferences.dispose();
     service.personalReviews.dispose();
     service.readingStatistics.dispose();
     preparations.dispose();
@@ -896,6 +1205,53 @@ class _Library {
     catalog.close();
     await directory.delete(recursive: true);
   }
+}
+
+class _MetadataFixture implements OnlineMetadataSearcher {
+  @override
+  Future<List<OnlineMetadataCandidate>> search(
+    OnlineMetadataSource source,
+    String query, {
+    bool refresh = false,
+    int? volume,
+  }) async => [
+    OnlineMetadataCandidate(
+      source: source,
+      id: 'synthetic-1',
+      title: query,
+      publisher: '测试出版社',
+      volume: '${volume ?? 1}',
+      language: 'zh-TW',
+    ),
+  ];
+
+  @override
+  void close() {}
+}
+
+class _WebDav extends RemoteFixture {
+  _WebDav(super.bytes) : super(id: const SourceId('fixture-dav'));
+  static final file = SourceLocator('webdav:/漫画/卷一.cbz');
+
+  @override
+  Future<List<SourceEntry>> list(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) async => [
+    SourceEntry(locator: file, name: '卷一.cbz', kind: SourceEntryKind.file),
+  ];
+
+  @override
+  Future<SourceStat> stat(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) async => SourceStat(
+    locator: locator,
+    kind: SourceEntryKind.file,
+    size: bytes.length,
+    name: '卷一.cbz',
+    revision: revision,
+  );
 }
 
 class _Baidu extends RemoteFixture {

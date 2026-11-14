@@ -27,6 +27,8 @@ import '../features/library/series_link_icons.dart';
 import '../features/library/series_related_links_store.dart';
 import '../features/settings/account_settings_status.dart';
 import '../features/settings/local_storage_service.dart';
+import '../features/settings/app_preferences.dart';
+import '../features/reader/reader_preferences_store.dart';
 import 'dart:ui' as ui;
 import 'dart:io';
 import 'dart:convert';
@@ -73,6 +75,8 @@ class AppDependencies {
     required this.localStorage,
     required this.readingStatistics,
     required this.personalReviews,
+    required this.appPreferences,
+    required this.readerPreferences,
   });
 
   final RemotePreparationController preparations;
@@ -95,6 +99,8 @@ class AppDependencies {
   final LocalStorageService localStorage;
   final ReadingStatisticsStore readingStatistics;
   final PersonalReviewStore personalReviews;
+  final AppPreferencesStore appPreferences;
+  final ReaderPreferencesStore readerPreferences;
 }
 
 Future<AppDependencies> openAppDependencies({
@@ -395,6 +401,28 @@ Future<AppDependencies> openAppDependencies({
     onChanged: catalog.organizationDidChange,
   );
   final agentLinks = StreamController<Uri>.broadcast();
+  final appPreferences = AppPreferencesStore(
+    file: File(p.join(directory.path, 'app-preferences.json')),
+  );
+  final readerPreferences = ReaderPreferencesStore(
+    file: File(p.join(directory.path, 'reader-preferences.json')),
+  );
+  Future<void> dispatchAgentLink(Uri uri) async {
+    if (!agentLinks.hasListener) {
+      throw const AgentToolException(
+        'ui_not_ready',
+        'Wait for the Manjian library window to open, then retry.',
+        statusCode: 503,
+      );
+    }
+    if (Platform.isMacOS) {
+      await const MethodChannel(
+        'comicnotes/platform',
+      ).invokeMethod<void>('showLibraryWindow');
+    }
+    agentLinks.add(uri);
+  }
+
   final agent = AgentLibraryService(
     personalReviews: personalReviews,
     readingStatistics: readingStatistics,
@@ -409,21 +437,24 @@ Future<AppDependencies> openAppDependencies({
     links: seriesRelatedLinks,
     syncConfigured: () => nutstoreSync.wasConfigured,
     lastSyncSnapshotAt: () => nutstoreSync.lastPublishedSnapshotAt,
-    openResource: (uri) async {
-      if (!agentLinks.hasListener) {
-        throw const AgentToolException(
-          'ui_not_ready',
-          'Wait for the Manjian library window to open, then retry.',
-          statusCode: 503,
-        );
-      }
-      if (Platform.isMacOS) {
-        await const MethodChannel(
-          'comicnotes/platform',
-        ).invokeMethod<void>('showLibraryWindow');
-      }
-      agentLinks.add(uri);
-    },
+    nutstoreSync: nutstoreSync,
+    browseSources: () => browsing.sources,
+    appPreferences: appPreferences,
+    readerPreferences: readerPreferences,
+    onAnnotationsChanged: () => agentLinks.add(
+      Uri(scheme: 'manjian-agent', host: 'annotations-changed'),
+    ),
+    openResource: dispatchAgentLink,
+    openWorkflow: (workflow, documentId) => dispatchAgentLink(
+      Uri(
+        scheme: 'manjian-agent',
+        host: 'workflow',
+        path: '/${workflow.name}',
+        queryParameters: documentId == null
+            ? null
+            : {'document': documentId.value},
+      ),
+    ),
   );
   const credentials = KeychainCredentialStore();
   final agentKey =
@@ -467,6 +498,8 @@ Future<AppDependencies> openAppDependencies({
     localStorage: localStorage,
     readingStatistics: readingStatistics,
     personalReviews: personalReviews,
+    appPreferences: appPreferences,
+    readerPreferences: readerPreferences,
   );
 }
 

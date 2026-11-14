@@ -68,6 +68,7 @@ import '../settings/sync_settings_status.dart';
 import '../settings/local_storage_panel.dart';
 import '../settings/local_storage_service.dart';
 import '../automation/agent_settings.dart';
+import '../automation/agent_library_service.dart' show AgentWorkflow;
 import '../automation/agent_settings_panel.dart';
 import '../sync/reading_progress_sync.dart';
 import '../sync/reading_progress_sync_panel.dart';
@@ -401,6 +402,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   int _uploadBindingRevision = 0;
   int _nutstoreLibraryRevision = 0;
   int _nutstoreNotesRevision = 0;
+  int _agentNotesRevision = 0;
   final _storageRevision = ValueNotifier(0);
   StreamSubscription<void>? _offlineChanges;
   StreamSubscription<void>? _librarySourceChanges;
@@ -501,9 +503,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        _agentLinks = widget.agentResourceLinks?.listen(
-          (uri) => unawaited(_openSourceUrl(uri.toString())),
-        );
+        _agentLinks = widget.agentResourceLinks?.listen((uri) {
+          if (uri.scheme != 'manjian-agent') {
+            unawaited(_openSourceUrl(uri.toString()));
+          } else if (uri.host == 'annotations-changed') {
+            setState(() => _agentNotesRevision++);
+          } else if (uri.host == 'workflow') {
+            unawaited(_openAgentWorkflow(uri));
+          }
+        });
         unawaited(_startLinksAndRestoreReading());
         if (_filter == '搜索') _globalSearch.focusNode.requestFocus();
       }
@@ -1213,7 +1221,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ? NotesGallery(
                         key: _notesKey,
                         syncRevision:
-                            _nutstoreNotesRevision + _nutstoreLibraryRevision,
+                            _nutstoreNotesRevision +
+                            _nutstoreLibraryRevision +
+                            _agentNotesRevision,
                         catalog: _catalog,
                         store: widget.annotationStore,
                         attachments: _noteAttachments,
@@ -1993,7 +2003,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  Future<void> _sendToKindle(BuildContext location, LibraryEntry entry) async {
+  Future<void> _sendToKindle(
+    BuildContext location,
+    LibraryEntry entry, {
+    bool showReview = false,
+  }) async {
     if (_kindleOpening || _kindleDialogOpen) return;
     if (_kindleJob case final previous? when previous.running) {
       await _showKindleJob(location, previous);
@@ -2033,7 +2047,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
       _kindleJob?.dispose();
       setState(() => _kindleJob = job);
-      if (settings.options.background) {
+      if (settings.options.background && !showReview) {
         unawaited(job.run());
       } else {
         await _showKindleJob(location, job);
@@ -3526,6 +3540,162 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   LibraryEntry? _entryForSource(DocumentId id) =>
       _catalog.browseDocument(_catalog.resolveDocumentAlias(id) ?? id);
+
+  Future<void> _openAgentWorkflow(Uri uri) async {
+    final workflow = AgentWorkflow.values
+        .where((item) => uri.path == '/${item.name}')
+        .firstOrNull;
+    if (workflow == null || !await _leaveForSource() || !mounted) return;
+    final document = uri.queryParameters['document'];
+    final entry = document == null
+        ? null
+        : _entryForSource(DocumentId(document));
+    if (workflow.requiresDocument && entry == null) {
+      _showMessage('当前书库找不到指定卷册。');
+      return;
+    }
+    final section = switch (workflow) {
+      AgentWorkflow.home => '主页',
+      AgentWorkflow.library => '全部',
+      AgentWorkflow.wantToRead => '欲读清单',
+      AgentWorkflow.downloaded => '已下载',
+      AgentWorkflow.localImports => '本地导入',
+      AgentWorkflow.tags => '题材标签',
+      AgentWorkflow.notes => '笔记',
+      AgentWorkflow.statistics => '阅读统计',
+      AgentWorkflow.sources => '网盘来源',
+      AgentWorkflow.search => '搜索',
+      _ => null,
+    };
+    if (section != null) {
+      await _selectSection(section);
+      return;
+    }
+    switch (workflow) {
+      case AgentWorkflow.importFiles:
+        await _importCbz();
+      case AgentWorkflow.importFolder:
+        await _importFolder();
+      case AgentWorkflow.downloadQueue:
+        await _openDownloadQueue();
+      case AgentWorkflow.settings:
+        await _openSettings(category: SettingsCategory.general);
+      case AgentWorkflow.readingSettings:
+        await _openSettings(category: SettingsCategory.reading);
+      case AgentWorkflow.accountSettings:
+        await _openSettings(category: SettingsCategory.accounts);
+      case AgentWorkflow.dataSettings:
+        await _openSettings(category: SettingsCategory.data);
+      case AgentWorkflow.cloudAccounts:
+        if (widget.onSettingsAccounts case final open?) {
+          await open();
+        } else {
+          widget.onAccounts?.call();
+        }
+      case AgentWorkflow.bangumi:
+        _openBangumi();
+      case AgentWorkflow.kindleSettings:
+        if (_kindleAvailable) await showKindleSettings(_kindleMail);
+      case AgentWorkflow.nutstoreSync:
+        _openNutstoreSync?.call();
+      case AgentWorkflow.icloudSync:
+        _openReadingSync?.call();
+      case AgentWorkflow.uploadSettings:
+        _openBaiduUpload?.call();
+      case AgentWorkflow.backup:
+        if (widget.documentsDirectory case final directory?) {
+          await showBackupPanel(
+            context,
+            LibraryBackup(p.dirname(directory)),
+            _downloadBusy,
+          );
+        }
+      case AgentWorkflow.localStorage:
+        _openLocalStorage?.call();
+      case AgentWorkflow.fileAssociations:
+        if (_useNativeSettings) await showFileAssociations(context);
+      case AgentWorkflow.agentSettings:
+        _openAgentSettings?.call();
+      case AgentWorkflow.editorial:
+        await _editEditorial(context, entry!);
+      case AgentWorkflow.matchMetadata:
+        await EditorialAccessScope.maybeOf(
+          context,
+        )?.match(context, entry!.document.id);
+      case AgentWorkflow.reviewSeriesChapters:
+        await EditorialAccessScope.maybeOf(
+          context,
+        )?.openSeries(context, entry!.series.id);
+      case AgentWorkflow.kindleSend:
+        if (_kindleAvailable) {
+          await _sendToKindle(context, entry!, showReview: true);
+        }
+      case AgentWorkflow.cropCover:
+        await _cropCover(entry!);
+      case AgentWorkflow.renameVolume:
+        await _renamePublication(entry!);
+      case AgentWorkflow.renameSeriesVolumes:
+        await _renamePublications(
+          _catalog.entries
+              .where((item) => item.series.id == entry!.series.id)
+              .toList(),
+        );
+      case AgentWorkflow.cropSeriesVolumes:
+        await _cropPublications(
+          _catalog.entries
+              .where((item) => item.series.id == entry!.series.id)
+              .toList(),
+        );
+      case AgentWorkflow.removeDownload:
+        await _removeDownload(entry!);
+      case AgentWorkflow.removeLocalImport:
+        await _removeLocal(entry!);
+      case AgentWorkflow.attachLocalFile:
+        await _importCbz(reattachTo: entry!.document.id);
+      case AgentWorkflow.fileLocations:
+        await _showFileLocations(entry!);
+      case AgentWorkflow.editSeries:
+        if (await editSeries(context, _catalog, entry!.series) && mounted) {
+          _refreshStorage();
+        }
+      case AgentWorkflow.readVolume:
+        await _openEntry(entry!);
+      case AgentWorkflow.folderSettings:
+        await _entryFolderSettings(entry!);
+      case AgentWorkflow.reviewVolume:
+        await _reviewPublication(entry!);
+      case AgentWorkflow.remarkVolume:
+        await _remarkPublication(entry!);
+      case AgentWorkflow.uploadVolume:
+        final upload = widget.baiduImportUpload;
+        if (upload == null) return;
+        final replica = LibraryStorage([
+          entry!,
+        ], offline: widget.offline).managedImports[entry.document.id];
+        if (replica == null) {
+          _showMessage('请先导入要上传的本机文件。');
+          return;
+        }
+        await _uploadImportedVolume(context, entry, replica);
+      case AgentWorkflow.deleteVolume:
+        await _permanentlyDelete(entry!);
+      case AgentWorkflow.exportNotesMarkdown ||
+          AgentWorkflow.exportNotesHtml ||
+          AgentWorkflow.exportNotesEagle ||
+          AgentWorkflow.publishNotes ||
+          AgentWorkflow.backupNotes ||
+          AgentWorkflow.restoreNotes ||
+          AgentWorkflow.noteTags ||
+          AgentWorkflow.noteTrash:
+        await _selectSection('笔记');
+        await WidgetsBinding.instance.endOfFrame;
+        if (mounted && _filter == '笔记') {
+          await _notesKey.currentState?.openAgentAction(workflow.name);
+        }
+      default:
+        return;
+    }
+  }
 
   Future<bool> _leaveForSource() async {
     bool blocked() {

@@ -506,6 +506,8 @@ class AppPreferencesStore extends ChangeNotifier {
   AppPreferences _value = const AppPreferences();
   AppPreferences get value => _value;
 
+  void applySettings(AppPreferences value) => _save(value);
+
   void setTheme(ThemeMode value) => _save(_value.copyWith(theme: value));
   void setSkin(CNSkin value) => _save(_value.copyWith(skin: value));
   void setVolumeReadingStyle(VolumeReadingStyle value) =>

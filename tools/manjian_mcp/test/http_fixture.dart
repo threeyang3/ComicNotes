@@ -8,11 +8,13 @@ Future<void> main() async {
     return switch (tool) {
       'get_library_info' => {
         'apiVersion': 1,
-        'capabilityVersion': 3,
+        'capabilityVersion': 4,
         'libraryId': 'fixture-library',
       },
       'preview_imports' ||
       'get_personal_review' ||
+      'open_workflow' ||
+      'change_annotation' ||
       'get_reading_statistics' => {'verifiedInput': arguments},
       _ => throw const AgentToolException(
         'not_found',

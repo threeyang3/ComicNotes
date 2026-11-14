@@ -5,6 +5,8 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart'
+    show ReaderPreferences;
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
@@ -15,18 +17,113 @@ import '../library/library_resource_link.dart';
 import '../library/library_storage.dart';
 import '../library/series_related_links_store.dart';
 import '../library/series_resource_overview.dart';
+import '../editorial/online_metadata_client.dart';
+import '../editorial/online_metadata_match.dart';
 import '../notes/note_source_link.dart';
 import '../offline/download_queue.dart';
 import '../reading_stats/reading_statistics_store.dart';
+import '../reader/reader_preferences_store.dart';
 import '../reviews/personal_review.dart';
 import '../reviews/personal_review_store.dart';
 import '../sources/remote_preparation_controller.dart';
+import '../settings/app_preferences.dart';
+import '../sources/sources_controller.dart' show BrowseSourceInfo;
+import '../sync/nutstore_sync.dart';
 import 'agent_server.dart';
 
 part 'agent_imports.dart';
 part 'agent_library_changes.dart';
+part 'agent_workflows.dart';
 
 typedef _Json = Map<String, Object?>;
+const _agentCloudProviders = {
+  'baidu',
+  'nutstore',
+  'webdav',
+  'onedrive',
+  'quark',
+  '115',
+};
+
+enum AgentWorkflow {
+  home,
+  library,
+  wantToRead,
+  downloaded,
+  localImports,
+  tags,
+  notes,
+  statistics,
+  sources,
+  search,
+  importFiles,
+  importFolder,
+  downloadQueue,
+  settings,
+  readingSettings,
+  accountSettings,
+  dataSettings,
+  cloudAccounts,
+  bangumi,
+  kindleSettings,
+  nutstoreSync,
+  icloudSync,
+  uploadSettings,
+  backup,
+  localStorage,
+  fileAssociations,
+  agentSettings,
+  editorial,
+  matchMetadata,
+  reviewSeriesChapters,
+  kindleSend,
+  cropCover,
+  renameVolume,
+  renameSeriesVolumes,
+  cropSeriesVolumes,
+  removeDownload,
+  removeLocalImport,
+  attachLocalFile,
+  fileLocations,
+  editSeries,
+  readVolume,
+  folderSettings,
+  reviewVolume,
+  remarkVolume,
+  uploadVolume,
+  deleteVolume,
+  exportNotesMarkdown,
+  exportNotesHtml,
+  exportNotesEagle,
+  publishNotes,
+  backupNotes,
+  restoreNotes,
+  noteTags,
+  noteTrash;
+
+  bool get requiresDocument => switch (this) {
+    editorial ||
+    matchMetadata ||
+    reviewSeriesChapters ||
+    kindleSend ||
+    cropCover ||
+    renameVolume ||
+    renameSeriesVolumes ||
+    cropSeriesVolumes ||
+    removeDownload ||
+    removeLocalImport ||
+    attachLocalFile ||
+    fileLocations ||
+    editSeries ||
+    readVolume ||
+    folderSettings ||
+    reviewVolume ||
+    remarkVolume ||
+    uploadVolume ||
+    deleteVolume => true,
+    _ => false,
+  };
+}
 
 class AgentLibraryService {
   AgentLibraryService({
@@ -42,6 +139,13 @@ class AgentLibraryService {
     required this.syncConfigured,
     required this.openResource,
     this.lastSyncSnapshotAt,
+    this.nutstoreSync,
+    this.openWorkflow,
+    this.browseSources,
+    this.createMetadataSearcher = OnlineMetadataClient.new,
+    this.appPreferences,
+    this.readerPreferences,
+    this.onAnnotationsChanged,
     PersonalReviewStore? personalReviews,
     ReadingStatisticsStore? readingStatistics,
   }) : personalReviews = personalReviews ?? PersonalReviewStore(database),
@@ -70,6 +174,13 @@ class AgentLibraryService {
   final Future<void> Function(Uri) openResource;
   final PersonalReviewStore personalReviews;
   final ReadingStatisticsStore readingStatistics;
+  final NutstoreSyncController? nutstoreSync;
+  final Future<void> Function(AgentWorkflow, DocumentId?)? openWorkflow;
+  final List<BrowseSourceInfo> Function()? browseSources;
+  final OnlineMetadataSearcher Function() createMetadataSearcher;
+  final AppPreferencesStore? appPreferences;
+  final ReaderPreferencesStore? readerPreferences;
+  final void Function()? onAnnotationsChanged;
   late final String _libraryId;
   final _running = <String, CancellationController>{};
   String get _syncState => syncConfigured() ? 'pending' : 'notConfigured';
@@ -92,7 +203,7 @@ class AgentLibraryService {
   ) async => switch (tool) {
     'get_library_info' => {
       'apiVersion': 1,
-      'capabilityVersion': 3,
+      'capabilityVersion': 4,
       'libraryId': _libraryId,
       'connected': true,
       'syncConfigured': syncConfigured(),
@@ -112,6 +223,28 @@ class AgentLibraryService {
     'preview_library_changes' => _previewChanges(args),
     'apply_library_changes' => _applyChanges(args),
     'undo_operation' => _undo(args),
+    'list_shelves' => _listShelves(args),
+    'get_document' => _getDocument(args),
+    'list_document_pages' => _listPages(args),
+    'search_annotations' => _searchNotes(args),
+    'get_annotation' => _getNote(args),
+    'create_annotation' => _createNote(args),
+    'change_annotation' => _changeNote(args),
+    'set_reading_progress' => _setProgress(args),
+    'save_personal_review' => _saveReview(args),
+    'get_library_remark' => _libraryRemark(args, write: false),
+    'save_library_remark' => _libraryRemark(args, write: true),
+    'get_editorial' => _getEditorial(args),
+    'save_editorial' => _saveEditorial(args),
+    'list_downloads' => _downloads(args),
+    'manage_downloads' => _manageDownloads(args),
+    'get_sync_status' => _syncStatus(args),
+    'sync_now' => await _syncNow(args),
+    'open_workflow' => await _openWorkflow(args),
+    'browse_source' => await _browseSource(args),
+    'search_volume_metadata' => await _searchVolumeMetadata(args),
+    'get_preferences' => _getPreferences(args),
+    'set_preferences' => _setPreferences(args),
     _ => throw const AgentToolException(
       'unknown_tool',
       'Unknown Manjian tool.',
@@ -122,7 +255,8 @@ class AgentLibraryService {
   _Json _listSources() => {
     'sources': [
       for (final row in accounts.all())
-        if (row.provider != 'quark')
+        if (row.provider != 'quark' ||
+            browseSources?.call().any((source) => source.id == row.id) == true)
           {
             'sourceId': row.id.value,
             'provider': row.provider,
@@ -136,9 +270,17 @@ class AgentLibraryService {
               if (_isConnected(row) &&
                   registry.require(row.id).capabilities.stat)
                 'stat',
-              if (_isConnected(row) && row.provider == 'baidu') 'agentImport',
-              if (_isConnected(row) && row.provider == 'baidu')
+              if (_isConnected(row) &&
+                  _agentCloudProviders.contains(row.provider) &&
+                  registry.require(row.id).capabilities.stat)
+                'agentImport',
+              if (_isConnected(row) &&
+                  _agentCloudProviders.contains(row.provider) &&
+                  registry.require(row.id).capabilities.randomAccess)
                 'queueOfflineDownload',
+              if (_isConnected(row) &&
+                  registry.require(row.id).capabilities.download)
+                'download',
             ],
           },
     ],
@@ -250,23 +392,28 @@ class AgentLibraryService {
     }
   }
 
-  _Json _getPersonalReview(_Json args) {
-    _checkLibrary(args);
+  ReviewTarget _reviewTarget(_Json args) {
     final kind = switch (_requiredText(args, 'targetType', max: 32)) {
       'publication' => ReviewTargetKind.publication,
       'series' => ReviewTargetKind.series,
       _ => throw _invalid('targetType must be publication or series.'),
     };
     final id = _requiredText(args, 'targetId', max: 256);
-    final ReviewTarget target;
     try {
-      target = ReviewTarget(kind: kind, id: id);
+      return ReviewTarget(kind: kind, id: id);
     } on FormatException {
       throw _invalid('targetId must be a valid identifier.');
     }
+  }
+
+  _Json _getPersonalReview(_Json args) {
+    _checkLibrary(args);
     // Personal data outlives removed library files. A missing review is null;
     // an explicit clear remains a versioned tombstone in this full envelope.
-    return personalReviews.exportReview(target, libraryId: _libraryId);
+    return personalReviews.exportReview(
+      _reviewTarget(args),
+      libraryId: _libraryId,
+    );
   }
 
   _Json _getReadingStatistics(_Json args) {
@@ -324,7 +471,10 @@ class AgentLibraryService {
       'seriesId': entry.series.id.value,
       'seriesTitle': entry.series.title,
       'publicationId': entry.publication.id.value,
+      'publicationStatus': entry.series.publicationStatus.name,
       'title': entry.publication.title,
+      'fullTitle':
+          entry.publication.fullTitle ?? entry.document.originalFilename,
       'volumeNumber': entry.publication.number,
       'publicationType': entry.publication.type.name,
       'sortOrder': entry.publication.sortOrder,
@@ -349,6 +499,8 @@ class AgentLibraryService {
         for (final replica in replicas)
           {
             'kind': replica.kind.name,
+            'replicaId': replica.id.value,
+            'sourceId': replica.sourceId.value,
             'available':
                 replica.availability == DocumentAvailability.available &&
                 (replica.kind != DocumentReplicaKind.remote ||
@@ -360,16 +512,25 @@ class AgentLibraryService {
   }
 
   Future<_Json> _open(_Json args) async {
+    _checkLibrary(args);
     final seriesId = _text(args, 'seriesId');
     final documentId = _text(args, 'documentId');
-    if ((seriesId == null) == (documentId == null)) {
-      throw _invalid('Choose one seriesId or documentId.');
+    final annotationId = _text(args, 'annotationId', max: 256);
+    if ([seriesId, documentId, annotationId].whereType<String>().length != 1) {
+      throw _invalid('Choose one seriesId, documentId or annotationId.');
     }
     final Uri uri;
     if (seriesId != null) {
       final id = SeriesId(seriesId);
       if (catalog.findSeries(id) == null) throw _missing('series');
       uri = SeriesResourceLink(id).uri;
+    } else if (annotationId != null) {
+      final note = _noteById(AnnotationId(annotationId));
+      if (note.deletedAt != null) throw _missing('annotation');
+      if (catalog.browseDocument(note.documentId) == null) {
+        throw _missing('document');
+      }
+      uri = NoteSourceLink.fromAnnotation(note).uri;
     } else {
       final id = DocumentId(documentId!);
       if (catalog.browseDocument(id) == null) throw _missing('document');

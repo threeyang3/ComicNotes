@@ -100,6 +100,28 @@ class NotesGallery extends StatefulWidget {
 }
 
 class NotesGalleryState extends State<NotesGallery> {
+  Future<void> openAgentAction(String action) async {
+    if (!await confirmLeave() || !mounted) return;
+    switch (action) {
+      case 'exportNotesMarkdown':
+        await _export(_ExportFormat.markdown);
+      case 'exportNotesHtml':
+        await _export(_ExportFormat.html);
+      case 'exportNotesEagle':
+        await _export(_ExportFormat.eagle);
+      case 'publishNotes':
+        await _export(_ExportFormat.publication);
+      case 'backupNotes':
+        await _maintain(_Maintenance.backup);
+      case 'restoreNotes':
+        await _maintain(_Maintenance.restore);
+      case 'noteTags':
+        await _maintain(_Maintenance.tags);
+      case 'noteTrash':
+        if (!_trash) await _toggleTrash();
+    }
+  }
+
   late final _thumbnails = NoteThumbnails(
     widget.openDocument,
     attachments: widget.attachments,
