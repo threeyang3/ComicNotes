@@ -7,9 +7,83 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+    'window glass keeps the focused import menu and its callbacks',
+    (tester) async {
+      final originalAvailable = CNNativeGlass.available;
+      CNNativeGlass.available = true;
+      addTearDown(() => CNNativeGlass.available = originalAvailable);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (_) async => null,
+      );
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(
+          SystemChannels.platform_views,
+          null,
+        ),
+      );
+      final enabled = ValueNotifier(false);
+      addTearDown(enabled.dispose);
+      var folderImports = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light().copyWith(platform: TargetPlatform.macOS),
+          home: ValueListenableBuilder<bool>(
+            valueListenable: enabled,
+            builder: (context, useGlass, _) => CNLiquidGlassScope(
+              enabled: useGlass,
+              child: Scaffold(
+                appBar: LibraryWindowToolbar(
+                  collapsed: false,
+                  onToggleSidebar: () {},
+                  onImport: () {},
+                  onImportFolder: () => folderImports++,
+                  onAdd: () {},
+                  onSources: null,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final importMenu = find.byTooltip('导入漫画');
+      final originalBounds = tester.getRect(importMenu);
+      expect(find.byType(AppKitView), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      final focusedImport = FocusManager.instance.primaryFocus;
+      expect(focusedImport, isNotNull);
+
+      enabled.value = true;
+      await tester.pumpAndSettle();
+      expect(tester.getRect(importMenu), originalBounds);
+      expect(
+        tester.widget<AppKitView>(find.byType(AppKitView)).viewType,
+        'comicnotes/glass-backdrop',
+      );
+      expect(FocusManager.instance.primaryFocus, same(focusedImport));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('导入本地文件夹…'));
+      await tester.pumpAndSettle();
+      expect(folderImports, 1);
+
+      enabled.value = false;
+      await tester.pumpAndSettle();
+      expect(find.byType(AppKitView), findsNothing);
+      expect(tester.getRect(importMenu), originalBounds);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
   testWidgets(
     'native window controls keep their row while sidebar completely hides',
     (tester) async {

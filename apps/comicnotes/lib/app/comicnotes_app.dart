@@ -108,6 +108,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
       ReaderPreferencesStore(file: _preferenceFile('reader-preferences.json'));
   final _nativeAppearance = const NativeAppearance();
   ThemeMode? _nativeTheme;
+  bool? _nativeLiquidGlass;
   bool _windowHidden = false;
 
   @override
@@ -138,6 +139,27 @@ class _ComicNotesAppState extends State<ComicNotesApp>
   }
 
   void _syncNativeAppearance() {
+    final liquidGlass = _appPreferences.value.liquidGlass;
+    if (_nativeLiquidGlass != liquidGlass) {
+      _nativeLiquidGlass = liquidGlass;
+      unawaited(
+        CNNativeGlass.setEnabled(liquidGlass).catchError((
+          Object error,
+          StackTrace stack,
+        ) {
+          FlutterError.reportError(
+            FlutterErrorDetails(
+              exception: error,
+              stack: stack,
+              library: 'comicnotes appearance',
+              context: ErrorDescription(
+                'while updating the native Liquid Glass preference',
+              ),
+            ),
+          );
+        }),
+      );
+    }
     final theme = _appPreferences.value.theme;
     if (theme == _nativeTheme) return;
     _nativeTheme = theme;
@@ -213,11 +235,16 @@ class _ComicNotesAppState extends State<ComicNotesApp>
         theme: CNTheme.light(skin: _appPreferences.value.skin),
         darkTheme: CNTheme.dark(skin: _appPreferences.value.skin),
         themeMode: _appPreferences.value.theme,
-        builder: (context, child) => EditorialAccessScope(
-          catalog: widget.catalog,
-          openDocument: _open,
-          onChanged: _editorialChanged,
-          child: child ?? const SizedBox.shrink(),
+        builder: (context, child) => CNLiquidGlassScope(
+          enabled: _appPreferences.value.liquidGlass,
+          child: CNNoticeTheme(
+            child: EditorialAccessScope(
+              catalog: widget.catalog,
+              openDocument: _open,
+              onChanged: _editorialChanged,
+              child: child ?? const SizedBox.shrink(),
+            ),
+          ),
         ),
         home: Builder(
           builder: (context) => LibraryScreen(

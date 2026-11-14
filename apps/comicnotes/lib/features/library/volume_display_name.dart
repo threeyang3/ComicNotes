@@ -1,6 +1,7 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
+import 'edition_tags.dart' show withoutEditionTagSuffix;
 import 'import_title.dart';
 import 'publication_names.dart';
 
@@ -45,7 +46,7 @@ String volumeDisplayName(
 }
 
 String? _specificVolumeTitle(LibraryEntry entry, int number) {
-  final title = entry.publication.title.trim();
+  final title = withoutEditionTagSuffix(entry.publication.title.trim());
   final parsed = ImportTitle.parse(title);
   final subtitle = _parsedVolumeSubtitle(parsed, number);
   if (subtitle != null) return subtitle;
@@ -66,7 +67,10 @@ String? _specificVolumeTitle(LibraryEntry entry, int number) {
   final filename = originalVolumeFilename(entry) ?? entry.document.title;
   return filename == null
       ? null
-      : _parsedVolumeSubtitle(ImportTitle.parse(filename), number);
+      : _parsedVolumeSubtitle(
+          ImportTitle.parse(withoutEditionTagSuffix(filename)),
+          number,
+        );
 }
 
 String? _parsedVolumeSubtitle(ImportTitle title, int number) {

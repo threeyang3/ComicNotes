@@ -600,7 +600,7 @@ void main() {
       );
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('单本'));
+      await tester.tap(find.byTooltip('切换到单本'));
       await tester.pumpAndSettle();
       await tester.longPress(find.byType(ComicCover));
       await tester.pumpAndSettle();
@@ -637,7 +637,7 @@ void main() {
             .coverDigests,
         contains(reference.substring('manjian-cover:'.length)),
       );
-      await tester.tap(find.text('系列'));
+      await tester.tap(find.byTooltip('切换到系列'));
       await _settleImageWork(tester, until: artwork);
       expect(
         tester.widget<ComicCover>(find.byType(ComicCover)).seriesCover,
@@ -645,7 +645,7 @@ void main() {
       );
       expect(tester.widget<Image>(artwork).fit, BoxFit.contain);
       expect(catalog.findSeries(entry.series.id)!.coverUri, isNull);
-      await tester.tap(find.text('单本'));
+      await tester.tap(find.byTooltip('切换到单本'));
       await tester.pumpAndSettle();
       await tester.longPress(find.byType(ComicCover));
       await tester.pumpAndSettle();
@@ -666,7 +666,7 @@ void main() {
         isEmpty,
       );
       expect(notifications, greaterThanOrEqualTo(2));
-      await tester.tap(find.text('系列'));
+      await tester.tap(find.byTooltip('切换到系列'));
       await tester.pumpAndSettle();
       expect(
         tester.widget<ComicCover>(find.byType(ComicCover)).seriesCover,

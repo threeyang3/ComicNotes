@@ -3,6 +3,7 @@ import 'package:comicnotes/main.dart';
 import 'package:comicnotes/features/notes/notes_gallery.dart';
 import 'package:comicnotes/features/reader/reader_launcher.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -194,10 +195,14 @@ void main() {
           ),
       ]);
       final preferences = ReaderPreferencesStore();
+      final appPreferences = AppPreferencesStore()
+        ..setReaderControlsAutoHideSeconds(5);
+      addTearDown(appPreferences.dispose);
       final launcher = ReaderLauncher(
         catalog: catalog,
         annotationStore: MemoryAnnotationStore(),
         preferences: preferences,
+        appPreferences: appPreferences,
         openDocument: (id) async => _TestDocument('test', id: id),
       );
       await tester.pumpWidget(
@@ -214,6 +219,17 @@ void main() {
       );
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
+      final reader = find.byType(ComicReaderScreen);
+      expect(
+        tester.widget<ComicReaderScreen>(reader).controlsAutoHideSeconds,
+        5,
+      );
+      appPreferences.setReaderControlsAutoHideSeconds(10);
+      await tester.pump();
+      expect(
+        tester.widget<ComicReaderScreen>(reader).controlsAutoHideSeconds,
+        10,
+      );
       await tester.tap(find.byTooltip('阅读布局'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('垂直翻页'));
@@ -223,6 +239,10 @@ void main() {
       expect(find.text('继续阅读：Volume 2'), findsOneWidget);
       await tester.tap(find.text('继续阅读下一本'));
       await _pumpReaderVolume(tester, 'Volume 2');
+      expect(
+        tester.widget<ComicReaderScreen>(reader).controlsAutoHideSeconds,
+        10,
+      );
       expect(find.text('Volume 2'), findsOneWidget);
       expect(find.text('2 / 2'), findsOneWidget);
       expect(
@@ -424,7 +444,13 @@ void main() {
         findsOneWidget,
       );
     }
-    expect(find.text('日版 · 2 页'), findsOneWidget);
+    final alternate = find.byKey(ValueKey(alternateDocument.id));
+    for (final label in ['日版', '2 页']) {
+      expect(
+        find.descendant(of: alternate, matching: find.text(label)),
+        findsOneWidget,
+      );
+    }
     expect(
       find.descendant(
         of: find.byKey(ValueKey(alternateDocument.id)),

@@ -10,7 +10,9 @@ import '../discovery/comic_discovery.dart';
 import '../discovery/series_metadata_panel.dart';
 import '../discovery/wikipedia_publication_panel.dart';
 import '../settings/app_preferences.dart';
+import 'edition_tags.dart';
 import 'library_file_locations.dart';
+import 'library_macos_chrome.dart';
 import 'series_cover.dart';
 import 'publication_status.dart';
 import 'series_resource_overview.dart';
@@ -30,7 +32,8 @@ class SeriesDetailHeader extends StatelessWidget {
     this.buildShelfMenu,
   });
 
-  static const actionHeight = 42.0;
+  static double actionHeight(BuildContext context) =>
+      usesMacLibraryChrome(context) ? 36 : 42;
 
   final SeriesSummary summary;
   final VoidCallback? onContinue;
@@ -42,7 +45,9 @@ class SeriesDetailHeader extends StatelessWidget {
   final VoidCallback? onToggleWantToRead;
   final Widget? Function(bool compact)? buildShelfMenu;
 
-  Widget _wantToReadAction(CNPalette palette, {required bool compact}) {
+  Widget _wantToReadAction(BuildContext context, {required bool compact}) {
+    final palette = CNPalette.of(context);
+    final mac = usesMacLibraryChrome(context);
     final tooltip = wantToRead ? '移出欲读清单' : '加入欲读清单';
     if (compact) {
       return CNGlass(
@@ -50,6 +55,7 @@ class SeriesDetailHeader extends StatelessWidget {
         child: IconButton(
           tooltip: tooltip,
           color: wantToRead ? palette.accent : null,
+          style: mac ? macLibraryIconStyle(context, active: wantToRead) : null,
           onPressed: onToggleWantToRead,
           icon: const Icon(CupertinoIcons.bookmark, size: 17),
         ),
@@ -60,15 +66,31 @@ class SeriesDetailHeader extends StatelessWidget {
       message: tooltip,
       child: TextButton(
         onPressed: onToggleWantToRead,
-        style: TextButton.styleFrom(
-          foregroundColor: wantToRead ? palette.accent : palette.textSecondary,
-          backgroundColor: palette.hover.withValues(alpha: .6),
-          minimumSize: const Size(0, actionHeight),
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          shape: const StadiumBorder(),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          visualDensity: VisualDensity.standard,
-        ),
+        style:
+            TextButton.styleFrom(
+              foregroundColor: wantToRead
+                  ? palette.accent
+                  : palette.textSecondary,
+              backgroundColor: mac
+                  ? (wantToRead
+                        ? palette.selected
+                        : macLibraryControlGroup(context).color)
+                  : palette.hover.withValues(alpha: .6),
+              minimumSize: Size(0, actionHeight(context)),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              textStyle: mac ? const TextStyle(fontSize: 13) : null,
+              shape: mac ? macLibraryControlShape : const StadiumBorder(),
+              splashFactory: mac ? NoSplash.splashFactory : null,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.standard,
+            ).copyWith(
+              side: mac
+                  ? macLibraryFocusSide(
+                      context,
+                      idle: BorderSide(color: palette.separator, width: .5),
+                    )
+                  : null,
+            ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -89,6 +111,7 @@ class SeriesDetailHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
+    final mac = usesMacLibraryChrome(context);
     final series = summary.series;
     final originalTitle = series.originalTitle?.trim() ?? '';
     final reading = onContinue ?? onStart;
@@ -128,7 +151,7 @@ class SeriesDetailHeader extends StatelessWidget {
               );
         final secondaryActions = [
           if (onToggleWantToRead != null)
-            _wantToReadAction(palette, compact: compactActions),
+            _wantToReadAction(context, compact: compactActions),
           ?buildShelfMenu?.call(compactActions),
         ];
         return Column(
@@ -147,13 +170,16 @@ class SeriesDetailHeader extends StatelessWidget {
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text(
-                    series.title,
-                    style: TextStyle(
-                      fontSize: compact ? 24 : 30,
-                      height: 1.18,
-                      fontWeight: FontWeight.w700,
-                      color: palette.textPrimary,
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      series.title,
+                      style: TextStyle(
+                        fontSize: compact ? 24 : (mac ? 28 : 30),
+                        height: 1.18,
+                        fontWeight: FontWeight.w700,
+                        color: palette.textPrimary,
+                      ),
                     ),
                   ),
                   if (originalTitle.isNotEmpty &&
@@ -219,14 +245,31 @@ class _SeriesReadingAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const style = ButtonStyle(
+    final mac = usesMacLibraryChrome(context);
+    final palette = CNPalette.of(context);
+    final style = ButtonStyle(
       minimumSize: WidgetStatePropertyAll(
-        Size(0, SeriesDetailHeader.actionHeight),
+        Size(0, SeriesDetailHeader.actionHeight(context)),
       ),
-      padding: WidgetStatePropertyAll(
+      padding: const WidgetStatePropertyAll(
         EdgeInsets.symmetric(horizontal: 12, vertical: 5),
       ),
-      shape: WidgetStatePropertyAll(StadiumBorder()),
+      shape: WidgetStatePropertyAll(
+        mac ? macLibraryControlShape : const StadiumBorder(),
+      ),
+      side: mac
+          ? macLibraryFocusSide(
+              context,
+              idle: unavailable
+                  ? BorderSide(color: palette.separator)
+                  : BorderSide.none,
+              accented: !unavailable,
+            )
+          : null,
+      textStyle: mac
+          ? const WidgetStatePropertyAll(TextStyle(fontSize: 13))
+          : null,
+      splashFactory: mac ? NoSplash.splashFactory : null,
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       visualDensity: VisualDensity.standard,
     );
@@ -237,7 +280,9 @@ class _SeriesReadingAction extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Icon(
-          unavailable ? Icons.info_outline : Icons.menu_book_rounded,
+          mac
+              ? (unavailable ? CupertinoIcons.info_circle : CupertinoIcons.book)
+              : (unavailable ? Icons.info_outline : Icons.menu_book_rounded),
           size: 17,
         ),
         const SizedBox(width: 7),
@@ -431,13 +476,23 @@ class _LocalReadingStatus extends StatelessWidget {
           for (final edition in editions)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
-              child: Text(
-                editions.length == 1
-                    ? _status(edition)
-                    : '${edition.edition ?? '未注明版本'} · ${_status(edition)}',
-                style: CNTypography.bodySecondary.copyWith(
-                  color: palette.textSecondary,
-                ),
+              child: Wrap(
+                spacing: 5,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (editions.length > 1)
+                    for (final label in buildEditionLabels(
+                      edition.edition ?? '未注明版本',
+                    ))
+                      EditionTag(label: label),
+                  Text(
+                    _status(edition),
+                    style: CNTypography.bodySecondary.copyWith(
+                      color: palette.textSecondary,
+                    ),
+                  ),
+                ],
               ),
             ),
         ],

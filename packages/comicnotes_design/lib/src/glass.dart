@@ -2,7 +2,183 @@ import 'native_glass.dart';
 import 'tokens.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:flutter/services.dart';
+
+class CNLiquidGlassScope extends InheritedWidget {
+  const CNLiquidGlassScope({
+    super.key,
+    required this.enabled,
+    required super.child,
+  });
+
+  final bool enabled;
+
+  static bool isEnabled(BuildContext context) =>
+      CNNativeGlass.available &&
+      Theme.of(context).platform == TargetPlatform.macOS &&
+      !MediaQuery.highContrastOf(context) &&
+      (context
+              .dependOnInheritedWidgetOfExactType<CNLiquidGlassScope>()
+              ?.enabled ??
+          false);
+
+  @override
+  bool updateShouldNotify(CNLiquidGlassScope oldWidget) =>
+      enabled != oldWidget.enabled;
+}
+
+/// Draws one AppKit material behind a group. Flutter keeps ownership of the
+/// foreground, including its focus tree, shortcuts, menus, and gestures.
+class CNLiquidGlass extends StatelessWidget {
+  const CNLiquidGlass({
+    super.key,
+    required this.child,
+    this.radius = 16,
+    this.enabled = true,
+    this.fallbackDecoration,
+  });
+
+  final Widget child;
+  final double radius;
+  final bool enabled;
+  final BoxDecoration? fallbackDecoration;
+
+  @override
+  Widget build(BuildContext context) {
+    final prefersGlass = enabled && CNLiquidGlassScope.isEnabled(context);
+    final palette = CNPalette.of(context);
+    final fallbackColor = fallbackDecoration?.color ?? palette.surfaceElevated;
+    return ValueListenableBuilder(
+      valueListenable: CNNativeGlass.systemAllowsGlass,
+      child: child,
+      builder: (context, allowed, child) {
+        final active = prefersGlass && allowed;
+        return Stack(
+          children: [
+            Positioned.fill(
+              child: active
+                  ? ExcludeFocus(
+                      child: ExcludeSemantics(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(radius),
+                          child: AppKitView(
+                            key: ValueKey((
+                              radius,
+                              palette.dark,
+                              fallbackColor,
+                            )),
+                            viewType: 'comicnotes/glass-backdrop',
+                            hitTestBehavior:
+                                PlatformViewHitTestBehavior.transparent,
+                            creationParamsCodec: const StandardMessageCodec(),
+                            creationParams: {
+                              'radius': radius,
+                              'dark': palette.dark,
+                              'fallback': fallbackColor.toARGB32(),
+                            },
+                          ),
+                        ),
+                      ),
+                    )
+                  : DecoratedBox(
+                      decoration: fallbackDecoration ?? const BoxDecoration(),
+                    ),
+            ),
+            // Foreground paint bounds keep AppKit from taking Flutter input.
+            ColoredBox(
+              color: active ? const Color(0x01000000) : Colors.transparent,
+              child: child,
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// A compact macOS control capsule with a solid accessibility fallback.
+/// Controls alongside scrolling content can share its finish without sampling
+/// the content beneath them.
+class CNMacControlGroup extends StatelessWidget {
+  const CNMacControlGroup({
+    super.key,
+    required this.child,
+    this.liveGlass = true,
+    this.glassEnabled = true,
+    this.radius = 17,
+    this.padding = const EdgeInsets.all(2),
+  });
+
+  final Widget child;
+  final bool liveGlass;
+  final bool glassEnabled;
+  final double radius;
+  final EdgeInsetsGeometry padding;
+
+  static BoxDecoration decoration(BuildContext context, {double radius = 17}) {
+    final palette = CNPalette.of(context);
+    final contrast = MediaQuery.highContrastOf(context);
+    return BoxDecoration(
+      color: Color.alphaBlend(
+        palette.textPrimary.withValues(alpha: palette.dark ? .055 : .04),
+        palette.canvas,
+      ),
+      borderRadius: BorderRadius.circular(radius),
+      border: Border.all(
+        color: contrast ? palette.textSecondary : palette.separator,
+        width: contrast ? 1 : .5,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (Theme.of(context).platform != TargetPlatform.macOS) return child;
+    final fallback = decoration(context, radius: radius);
+    final content = Padding(padding: padding, child: child);
+    if (liveGlass) {
+      return CNLiquidGlass(
+        enabled: glassEnabled,
+        radius: radius,
+        fallbackDecoration: fallback,
+        child: content,
+      );
+    }
+    final prefersGlass = glassEnabled && CNLiquidGlassScope.isEnabled(context);
+    final palette = CNPalette.of(context);
+    return ValueListenableBuilder(
+      valueListenable: CNNativeGlass.systemAllowsGlass,
+      child: content,
+      builder: (context, allowed, child) => DecoratedBox(
+        decoration: prefersGlass && allowed
+            ? fallback.copyWith(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: palette.dark
+                      ? [
+                          Color.lerp(palette.canvas, Colors.white, .035)!,
+                          Color.lerp(palette.canvas, Colors.black, .10)!,
+                        ]
+                      : [
+                          Color.lerp(palette.canvas, Colors.white, .80)!,
+                          Color.lerp(palette.canvas, palette.sidebar, .52)!,
+                        ],
+                ),
+                border: Border.all(
+                  color: palette.textPrimary.withValues(
+                    alpha: palette.dark ? .17 : .13,
+                  ),
+                  width: .65,
+                ),
+              )
+            : fallback,
+        child: child,
+      ),
+    );
+  }
+}
 
 /// A restrained control surface. Native-only groups can use AppKit; mixed
 /// groups use a stable tinted surface rather than another live backdrop blur.
@@ -168,6 +344,9 @@ class CNCompactWindowToolbar extends StatelessWidget
     this.title,
     this.foregroundColor,
     this.reserveWindowButtons = true,
+    this.glassActions = true,
+    this.glassActionsEnabled = true,
+    this.liveGlassActions = true,
   });
 
   static bool available = false;
@@ -188,47 +367,72 @@ class CNCompactWindowToolbar extends StatelessWidget
   static ButtonStyle buttonStyle(
     BuildContext context, {
     Color? foregroundColor,
-  }) => IconButton.styleFrom(
-    foregroundColor: foregroundColor ?? CNPalette.of(context).textSecondary,
-    fixedSize: const Size.square(30),
-    minimumSize: const Size.square(30),
-    padding: EdgeInsets.zero,
-    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-  );
+  }) {
+    final palette = CNPalette.of(context);
+    final foreground = foregroundColor ?? palette.textSecondary;
+    return IconButton.styleFrom(
+      foregroundColor: foreground,
+      fixedSize: const Size.square(30),
+      minimumSize: const Size.square(30),
+      padding: EdgeInsets.zero,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    ).copyWith(
+      shape: const WidgetStatePropertyAll(
+        RoundedRectangleBorder(borderRadius: CNRadius.control),
+      ),
+      side: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.focused)
+            ? BorderSide(color: palette.accent, width: 2)
+            : BorderSide.none,
+      ),
+    );
+  }
 
   final VoidCallback onBack;
   final List<Widget> actions;
   final Widget? title;
   final Color? foregroundColor;
   final bool reserveWindowButtons;
+  final bool glassActions;
+  final bool glassActionsEnabled;
+  final bool liveGlassActions;
 
   @override
   Size get preferredSize => const Size.fromHeight(height);
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
-    child: AppBar(
-      primary: false,
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      scrolledUnderElevation: 0,
-      toolbarHeight: 36,
-      leadingWidth: reserveWindowButtons ? 95 : 30,
-      leading: Align(
-        alignment: Alignment.centerRight,
-        child: IconButton(
-          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-          style: buttonStyle(context, foregroundColor: foregroundColor),
-          onPressed: onBack,
-          icon: const Icon(CupertinoIcons.chevron_left, size: 14),
-        ),
+  Widget build(BuildContext context) {
+    final tooltip = MaterialLocalizations.of(context).backButtonTooltip;
+    final back = IconButton(
+      tooltip: tooltip,
+      style: buttonStyle(context, foregroundColor: foregroundColor),
+      onPressed: onBack,
+      icon: const Icon(CupertinoIcons.chevron_left, size: 14),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+      child: AppBar(
+        primary: false,
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        toolbarHeight: 36,
+        leadingWidth: reserveWindowButtons ? 95 : 30,
+        leading: Align(alignment: AlignmentDirectional.centerEnd, child: back),
+        title: title,
+        centerTitle: true,
+        actions: glassActions && actions.isNotEmpty
+            ? [
+                CNMacControlGroup(
+                  glassEnabled: glassActionsEnabled,
+                  liveGlass: liveGlassActions,
+                  child: Row(mainAxisSize: MainAxisSize.min, children: actions),
+                ),
+              ]
+            : actions,
       ),
-      title: title,
-      centerTitle: true,
-      actions: actions,
-    ),
-  );
+    );
+  }
 }
 
 /// Shared desktop menu row. Height is a minimum, so large text can grow rather

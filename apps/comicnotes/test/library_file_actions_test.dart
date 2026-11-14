@@ -60,7 +60,7 @@ void main() {
       );
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('单本'));
+      await tester.tap(find.byTooltip('切换到单本'));
       await tester.pumpAndSettle();
       await tester.longPress(find.byType(ComicCover));
       await tester.pumpAndSettle();
@@ -79,7 +79,7 @@ void main() {
       await tester.tap(find.text('完成'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('系列'));
+      await tester.tap(find.byTooltip('切换到系列'));
       await tester.pumpAndSettle();
       await tester.tap(find.byType(CNPosterCard));
       await tester.pumpAndSettle();

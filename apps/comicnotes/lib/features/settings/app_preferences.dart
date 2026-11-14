@@ -80,14 +80,28 @@ enum CommunityTagVisibility {
   };
 }
 
+enum CommunityTagLimit {
+  five(5),
+  eight(8),
+  ten(10),
+  fifteen(15),
+  twenty(20),
+  all(null);
+
+  const CommunityTagLimit(this.maximum);
+  final int? maximum;
+}
+
 class AppPreferences {
   const AppPreferences({
     this.theme = ThemeMode.system,
     this.skin = CNSkin.classic,
+    this.liquidGlass = false,
     this.volumeReadingStyle = VolumeReadingStyle.buttons,
     this.shelfIcons = const {},
     this.startupPage = AppStartupPage.home,
     this.communityTagVisibility = CommunityTagVisibility.automatic,
+    this.communityTagLimit = CommunityTagLimit.five,
     this.seriesRatingSource = SeriesRatingSource.community,
     this.seriesReadingStatusSource = SeriesReadingStatusSource.local,
     this.showPublicationStatusOnCovers = true,
@@ -101,6 +115,8 @@ class AppPreferences {
     this.seriesDescriptionPosition = SeriesInfoPosition.aboveVolumes,
     this.seriesResourceOverviewPosition = SeriesInfoPosition.aboveVolumes,
     this.sidebarCollapsed = false,
+    this.sidebarIconsOnly = false,
+    this.readerControlsAutoHideSeconds = defaultReaderControlsAutoHideSeconds,
     this.noteGalleryLayout = NoteGalleryLayout.grid,
     this.noteGalleryCardWidth = 280,
     this.visibleSeriesColumns,
@@ -116,16 +132,20 @@ class AppPreferences {
 
   final ThemeMode theme;
   final CNSkin skin;
+  final bool liquidGlass;
   final VolumeReadingStyle volumeReadingStyle;
   final Map<String, ShelfGlyph> shelfIcons;
   final AppStartupPage startupPage;
   final CommunityTagVisibility communityTagVisibility;
+  final CommunityTagLimit communityTagLimit;
   final SeriesRatingSource seriesRatingSource;
   final SeriesReadingStatusSource seriesReadingStatusSource;
   final bool showPublicationStatusOnCovers;
   static const libraryCoverWidths = [128.0, 160.0, 200.0, 240.0];
   static const seriesPageSizes = [10, 20, 50, 100];
   static const noteGalleryCardWidths = [160.0, 220.0, 280.0, 360.0];
+  static const readerControlsAutoHideChoices = [2, 3, 5, 10];
+  static const defaultReaderControlsAutoHideSeconds = 3;
 
   final double libraryCoverWidth;
   final double homeCoverWidth;
@@ -137,6 +157,8 @@ class AppPreferences {
   final SeriesInfoPosition seriesDescriptionPosition;
   final SeriesInfoPosition seriesResourceOverviewPosition;
   final bool sidebarCollapsed;
+  final bool sidebarIconsOnly;
+  final int readerControlsAutoHideSeconds;
   final NoteGalleryLayout noteGalleryLayout;
   final double noteGalleryCardWidth;
   final Set<String>? visibleSeriesColumns;
@@ -151,10 +173,12 @@ class AppPreferences {
   AppPreferences copyWith({
     ThemeMode? theme,
     CNSkin? skin,
+    bool? liquidGlass,
     VolumeReadingStyle? volumeReadingStyle,
     Map<String, ShelfGlyph>? shelfIcons,
     AppStartupPage? startupPage,
     CommunityTagVisibility? communityTagVisibility,
+    CommunityTagLimit? communityTagLimit,
     SeriesRatingSource? seriesRatingSource,
     SeriesReadingStatusSource? seriesReadingStatusSource,
     bool? showPublicationStatusOnCovers,
@@ -168,6 +192,8 @@ class AppPreferences {
     SeriesInfoPosition? seriesDescriptionPosition,
     SeriesInfoPosition? seriesResourceOverviewPosition,
     bool? sidebarCollapsed,
+    bool? sidebarIconsOnly,
+    int? readerControlsAutoHideSeconds,
     NoteGalleryLayout? noteGalleryLayout,
     double? noteGalleryCardWidth,
     Map<String, double>? seriesColumnWidths,
@@ -176,11 +202,13 @@ class AppPreferences {
   }) => AppPreferences(
     theme: theme ?? this.theme,
     skin: skin ?? this.skin,
+    liquidGlass: liquidGlass ?? this.liquidGlass,
     volumeReadingStyle: volumeReadingStyle ?? this.volumeReadingStyle,
     shelfIcons: shelfIcons ?? this.shelfIcons,
     startupPage: startupPage ?? this.startupPage,
     communityTagVisibility:
         communityTagVisibility ?? this.communityTagVisibility,
+    communityTagLimit: communityTagLimit ?? this.communityTagLimit,
     seriesRatingSource: seriesRatingSource ?? this.seriesRatingSource,
     seriesReadingStatusSource:
         seriesReadingStatusSource ?? this.seriesReadingStatusSource,
@@ -199,6 +227,9 @@ class AppPreferences {
     seriesResourceOverviewPosition:
         seriesResourceOverviewPosition ?? this.seriesResourceOverviewPosition,
     sidebarCollapsed: sidebarCollapsed ?? this.sidebarCollapsed,
+    sidebarIconsOnly: sidebarIconsOnly ?? this.sidebarIconsOnly,
+    readerControlsAutoHideSeconds:
+        readerControlsAutoHideSeconds ?? this.readerControlsAutoHideSeconds,
     noteGalleryLayout: noteGalleryLayout ?? this.noteGalleryLayout,
     noteGalleryCardWidth: noteGalleryCardWidth ?? this.noteGalleryCardWidth,
     visibleSeriesColumns: visibleSeriesColumns,
@@ -221,10 +252,12 @@ class AppPreferences {
   ) => AppPreferences(
     theme: theme,
     skin: skin,
+    liquidGlass: liquidGlass,
     volumeReadingStyle: volumeReadingStyle,
     shelfIcons: shelfIcons,
     startupPage: startupPage,
     communityTagVisibility: communityTagVisibility,
+    communityTagLimit: communityTagLimit,
     seriesRatingSource: seriesRatingSource,
     seriesReadingStatusSource: seriesReadingStatusSource,
     showPublicationStatusOnCovers: showPublicationStatusOnCovers,
@@ -238,6 +271,8 @@ class AppPreferences {
     seriesDescriptionPosition: seriesDescriptionPosition,
     seriesResourceOverviewPosition: seriesResourceOverviewPosition,
     sidebarCollapsed: sidebarCollapsed,
+    sidebarIconsOnly: sidebarIconsOnly,
+    readerControlsAutoHideSeconds: readerControlsAutoHideSeconds,
     noteGalleryLayout: noteGalleryLayout,
     noteGalleryCardWidth: noteGalleryCardWidth,
     visibleSeriesColumns: singleBooks ? visibleSeriesColumns : columns,
@@ -270,6 +305,7 @@ class AppPreferences {
             .where((value) => value.name == json['skin'])
             .firstOrNull ??
         CNSkin.classic,
+    liquidGlass: json['liquidGlass'] == true,
     volumeReadingStyle: json['volumeReadingStyle'] == 'tinted'
         ? VolumeReadingStyle.tinted
         : VolumeReadingStyle.buttons,
@@ -286,6 +322,11 @@ class AppPreferences {
         (json['showCommunityTagsWithPersonal'] == true
             ? CommunityTagVisibility.alwaysShow
             : CommunityTagVisibility.automatic),
+    communityTagLimit:
+        CommunityTagLimit.values
+            .where((value) => value.name == json['communityTagLimit'])
+            .firstOrNull ??
+        CommunityTagLimit.five,
     seriesRatingSource: json['seriesRatingSource'] == 'personal'
         ? SeriesRatingSource.personal
         : SeriesRatingSource.community,
@@ -320,6 +361,10 @@ class AppPreferences {
       json['seriesResourceOverviewPosition'],
     ),
     sidebarCollapsed: json['sidebarCollapsed'] == true,
+    sidebarIconsOnly: json['sidebarIconsOnly'] == true,
+    readerControlsAutoHideSeconds: _readReaderControlsAutoHideSeconds(
+      json['readerControlsAutoHideSeconds'],
+    ),
     noteGalleryLayout:
         NoteGalleryLayout.values
             .where((value) => value.name == json['noteGalleryLayout'])
@@ -442,14 +487,21 @@ class AppPreferences {
     });
   }
 
+  static int _readReaderControlsAutoHideSeconds(Object? value) =>
+      value is int && readerControlsAutoHideChoices.contains(value)
+      ? value
+      : defaultReaderControlsAutoHideSeconds;
+
   Map<String, Object> toJson() => {
     'theme': theme.name,
     'skin': skin.name,
+    'liquidGlass': liquidGlass,
     'volumeReadingStyle': volumeReadingStyle.name,
     if (shelfIcons.isNotEmpty)
       'shelfIcons': shelfIcons.map((id, icon) => MapEntry(id, icon.name)),
     'startupPage': startupPage.name,
     'communityTagVisibility': communityTagVisibility.name,
+    'communityTagLimit': communityTagLimit.name,
     'seriesRatingSource': seriesRatingSource.name,
     'seriesReadingStatusSource': seriesReadingStatusSource.name,
     'showPublicationStatusOnCovers': showPublicationStatusOnCovers,
@@ -463,6 +515,8 @@ class AppPreferences {
     'seriesDescriptionPosition': seriesDescriptionPosition.name,
     'seriesResourceOverviewPosition': seriesResourceOverviewPosition.name,
     'sidebarCollapsed': sidebarCollapsed,
+    'sidebarIconsOnly': sidebarIconsOnly,
+    'readerControlsAutoHideSeconds': readerControlsAutoHideSeconds,
     'noteGalleryLayout': noteGalleryLayout.name,
     'noteGalleryCardWidth': noteGalleryCardWidth,
     if (visibleSeriesColumns case final columns?)
@@ -510,6 +564,7 @@ class AppPreferencesStore extends ChangeNotifier {
 
   void setTheme(ThemeMode value) => _save(_value.copyWith(theme: value));
   void setSkin(CNSkin value) => _save(_value.copyWith(skin: value));
+  void setLiquidGlass(bool value) => _save(_value.copyWith(liquidGlass: value));
   void setVolumeReadingStyle(VolumeReadingStyle value) =>
       _save(_value.copyWith(volumeReadingStyle: value));
   void setShelfIcon(String id, ShelfGlyph value) {
@@ -526,6 +581,8 @@ class AppPreferencesStore extends ChangeNotifier {
       _save(_value.copyWith(startupPage: value));
   void setCommunityTagVisibility(CommunityTagVisibility value) =>
       _save(_value.copyWith(communityTagVisibility: value));
+  void setCommunityTagLimit(CommunityTagLimit value) =>
+      _save(_value.copyWith(communityTagLimit: value));
   void setSeriesRatingSource(SeriesRatingSource value) =>
       _save(_value.copyWith(seriesRatingSource: value));
   void setSeriesReadingStatusSource(SeriesReadingStatusSource value) =>
@@ -578,6 +635,14 @@ class AppPreferencesStore extends ChangeNotifier {
       _save(_value.copyWith(seriesResourceOverviewPosition: value));
   void setSidebarCollapsed(bool value) =>
       _save(_value.copyWith(sidebarCollapsed: value));
+  void setSidebarIconsOnly(bool value) =>
+      _save(_value.copyWith(sidebarIconsOnly: value));
+  void setReaderControlsAutoHideSeconds(int value) => _save(
+    _value.copyWith(
+      readerControlsAutoHideSeconds:
+          AppPreferences._readReaderControlsAutoHideSeconds(value),
+    ),
+  );
   void setNoteGalleryLayout(NoteGalleryLayout value) =>
       _save(_value.copyWith(noteGalleryLayout: value));
   void setNoteGalleryCardWidth(double value) => _save(
@@ -620,10 +685,12 @@ class AppPreferencesStore extends ChangeNotifier {
   void _save(AppPreferences next) {
     if (next.theme == _value.theme &&
         next.skin == _value.skin &&
+        next.liquidGlass == _value.liquidGlass &&
         next.volumeReadingStyle == _value.volumeReadingStyle &&
         mapEquals(next.shelfIcons, _value.shelfIcons) &&
         next.startupPage == _value.startupPage &&
         next.communityTagVisibility == _value.communityTagVisibility &&
+        next.communityTagLimit == _value.communityTagLimit &&
         next.seriesRatingSource == _value.seriesRatingSource &&
         next.seriesReadingStatusSource == _value.seriesReadingStatusSource &&
         next.showPublicationStatusOnCovers ==
@@ -640,6 +707,9 @@ class AppPreferencesStore extends ChangeNotifier {
         next.seriesResourceOverviewPosition ==
             _value.seriesResourceOverviewPosition &&
         next.sidebarCollapsed == _value.sidebarCollapsed &&
+        next.sidebarIconsOnly == _value.sidebarIconsOnly &&
+        next.readerControlsAutoHideSeconds ==
+            _value.readerControlsAutoHideSeconds &&
         next.noteGalleryLayout == _value.noteGalleryLayout &&
         next.noteGalleryCardWidth == _value.noteGalleryCardWidth &&
         setEquals(next.visibleSeriesColumns, _value.visibleSeriesColumns) &&

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:ui' as ui;
 import 'package:comicnotes/features/covers/comic_cover.dart';
+import 'package:comicnotes/features/library/edition_tags.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes/features/library/series_cover.dart';
 import 'package:comicnotes/features/library/series_resource_overview_panel.dart';
@@ -499,7 +500,7 @@ void main() {
             find
                 .descendant(
                   of: find.byKey(const ValueKey(DocumentId('d3'))),
-                  matching: find.text('台版 · 180 页'),
+                  matching: find.text('180 页'),
                 )
                 .hitTestable(),
             findsOneWidget,
@@ -675,13 +676,23 @@ void main() {
         ('d', null),
         ('e', '自制全彩'),
       ]) {
+        final book = books.singleWhere((book) => book.id == pair.$1);
         expect(
           find.descendant(
             of: row(pair.$1),
-            matching: find.text([?pair.$2, '10 页'].join(' · ')),
+            matching: find.text(book.read == null ? '10 页' : '第 2 / 10 页'),
           ),
           findsOneWidget,
         );
+        final editionTags = find.descendant(
+          of: row(pair.$1),
+          matching: find.byType(EditionTag),
+        );
+        if (pair.$2 == null) {
+          expect(editionTags, findsNothing);
+        } else {
+          expect(tester.widget<EditionTag>(editionTags).label, pair.$2);
+        }
       }
       expect(order(), ['a', 'b', 'd', 'c', 'e']);
       await tester.tap(find.byTooltip('卷册排序'));
@@ -1082,10 +1093,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置文件版本'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(CNDropdownButtonFormField<String>));
-    await tester.pumpAndSettle();
-    expect(find.text('民间版'), findsOneWidget);
-    await tester.tap(find.text('连载版').last);
+    expect(find.byKey(const ValueKey('edition-preset-民间')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('edition-preset-台版')));
+    await tester.tap(find.byKey(const ValueKey('edition-preset-连载版')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();

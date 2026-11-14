@@ -26,6 +26,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
   }
 
   private let channel: FlutterMethodChannel
+  private static let categoriesItem = NSToolbarItem.Identifier("manjian.settings.categories")
   private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 620),
     styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
   private let search = NSSearchField()
@@ -33,6 +34,9 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
   private let errorLabel = NSTextField(wrappingLabelWithString: "")
   private var snapshot: [String: Any] = [:]
   private var category = Category.general
+  private weak var categoriesControl: NSToolbarItemGroup?
+  private weak var solidCategoriesControl: NSSegmentedControl?
+  private var categoriesUseGlass = false
   private var controls: [String: NSControl] = [:]
   private var brightnessLabel: NSTextField?
   private var systemLabel: NSTextField?
@@ -44,6 +48,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
   private var requestGeneration = 0
   private var hasShown = false
   private var observer: NSObjectProtocol?
+  private var glassObserver: NSObjectProtocol?
 
   var visibleWindow: NSWindow? { window.isVisible ? window : nil }
 
@@ -58,11 +63,19 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     window.setFrameAutosaveName("ManjianSettingsWindow")
     let toolbar = NSToolbar(identifier: "ManjianSettingsToolbar")
     toolbar.delegate = self
-    toolbar.displayMode = .iconAndLabel
     toolbar.allowsUserCustomization = false
-    toolbar.selectedItemIdentifier = category.identifier
+    if #available(macOS 26.0, *) {
+      categoriesUseGlass = ManjianGlassPolicy.usesGlass
+      toolbar.displayMode = .iconOnly
+      toolbar.allowsDisplayModeCustomization = false
+      toolbar.centeredItemIdentifiers = [Self.categoriesItem]
+      window.toolbarStyle = .unifiedCompact
+    } else {
+      toolbar.displayMode = .iconAndLabel
+      toolbar.selectedItemIdentifier = category.identifier
+      window.toolbarStyle = .preference
+    }
     window.toolbar = toolbar
-    window.toolbarStyle = .preference
     let root = NSView()
     window.contentView = root
     search.placeholderString = "搜索外观、阅读、账号或数据设置"
@@ -95,24 +108,28 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     observer = NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
       object: nil, queue: .main) { [weak self] _ in self?.refreshSystemLabel() }
+    glassObserver = NotificationCenter.default.addObserver(
+      forName: ManjianGlassPolicy.didChange, object: nil, queue: .main
+    ) { [weak self] _ in self?.refreshGlass() }
   }
 
   deinit {
     if let observer { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+    if let glassObserver { NotificationCenter.default.removeObserver(glassObserver) }
   }
 
   func show(_ arguments: [String: Any]) {
     accept(arguments, opening: true)
     if let name = arguments["initialCategory"] as? String, let next = Category(rawValue: name) {
       category = next
-      window.toolbar?.selectedItemIdentifier = next.identifier
+      updateCategorySelection()
       search.stringValue = ""
     }
     errorLabel.stringValue = ""
     render()
     if !hasShown { window.center(); hasShown = true }
-    window.makeKeyAndOrderFront(nil)
-    NSApp.activate(ignoringOtherApps: true)
+    if NSApp.isActive { window.makeKeyAndOrderFront(nil) }
+    else { window.orderFront(nil) }
   }
 
   func update(_ arguments: [String: Any]) {
@@ -125,6 +142,22 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     } else {
       applyValues()
     }
+  }
+
+  private func refreshGlass() {
+    let next = ManjianGlassPolicy.usesGlass
+    guard #available(macOS 26.0, *), categoriesUseGlass != next else { return }
+    categoriesUseGlass = next
+    guard let toolbar = window.toolbar,
+          let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == Self.categoriesItem }) else { return }
+    let focused = window.firstResponder as? NSView
+    let control = categoriesControl?.view ?? solidCategoriesControl
+    let focusCategory = focused.flatMap { focus in
+      control.map { focus === $0 || focus.isDescendant(of: $0) }
+    } ?? false
+    toolbar.removeItem(at: index)
+    toolbar.insertItem(withItemIdentifier: Self.categoriesItem, at: index)
+    if focusCategory { window.makeFirstResponder(categoriesControl?.view ?? solidCategoriesControl) }
   }
 
   /// Reject late responses from a closed bridge or an older request. Device
@@ -158,16 +191,45 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
   func controlTextDidChange(_ obj: Notification) { render() }
 
   func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    Category.allCases.map(\.identifier)
+    if #available(macOS 26.0, *) { return [Self.categoriesItem] }
+    return Category.allCases.map(\.identifier)
   }
   func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    Category.allCases.map(\.identifier)
+    toolbarAllowedItemIdentifiers(toolbar)
   }
   func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    Category.allCases.map(\.identifier)
+    if #available(macOS 26.0, *) { return [] }
+    return Category.allCases.map(\.identifier)
   }
   func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
                willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+    if identifier == Self.categoriesItem {
+      if !categoriesUseGlass {
+        let control = NSSegmentedControl(labels: Category.allCases.map(\.title),
+          trackingMode: .selectOne, target: self, action: #selector(selectSolidCategory(_:)))
+        control.segmentStyle = .rounded
+        control.selectedSegment = Category.allCases.firstIndex(of: category) ?? 0
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = "设置分类"
+        item.paletteLabel = item.label
+        item.autovalidates = false
+        item.view = control
+        item.isBordered = false
+        solidCategoriesControl = control
+        categoriesControl = nil
+        return item
+      }
+      let item = NSToolbarItemGroup(itemIdentifier: identifier,
+        titles: Category.allCases.map(\.title), selectionMode: .selectOne,
+        labels: Category.allCases.map(\.title), target: self, action: #selector(selectGroupedCategory(_:)))
+      item.label = "设置分类"
+      item.paletteLabel = item.label
+      item.autovalidates = false
+      item.selectedIndex = Category.allCases.firstIndex(of: category) ?? 0
+      categoriesControl = item
+      solidCategoriesControl = nil
+      return item
+    }
     guard let value = Category.allCases.first(where: { $0.identifier == identifier }) else { return nil }
     let item = NSToolbarItem(itemIdentifier: identifier)
     item.label = value.title
@@ -179,10 +241,36 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
   }
   @objc private func selectCategory(_ sender: NSToolbarItem) {
     guard let next = Category.allCases.first(where: { $0.identifier == sender.itemIdentifier }) else { return }
+    select(next)
+  }
+
+  @objc private func selectGroupedCategory(_ sender: NSToolbarItemGroup) {
+    let index = sender.selectedIndex
+    guard Category.allCases.indices.contains(index) else { return }
+    select(Category.allCases[index])
+  }
+
+  @objc private func selectSolidCategory(_ sender: NSSegmentedControl) {
+    let index = sender.selectedSegment
+    guard Category.allCases.indices.contains(index) else { return }
+    select(Category.allCases[index])
+  }
+
+  private func select(_ next: Category) {
     category = next
-    window.toolbar?.selectedItemIdentifier = next.identifier
+    updateCategorySelection()
     search.stringValue = ""
     render()
+  }
+
+  private func updateCategorySelection() {
+    if let categoriesControl {
+      categoriesControl.selectedIndex = Category.allCases.firstIndex(of: category) ?? 0
+    } else if let solidCategoriesControl {
+      solidCategoriesControl.selectedSegment = Category.allCases.firstIndex(of: category) ?? 0
+    } else {
+      window.toolbar?.selectedItemIdentifier = category.identifier
+    }
   }
 
   private func label(_ text: String, small: Bool = false) -> NSTextField {
@@ -244,11 +332,17 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       }
       if system {
         let status = label("", small: true)
+        status.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         systemLabel = status
         let open = NSButton(title: "打开 macOS 系统设置…", target: self, action: #selector(openSystemSettings))
         open.bezelStyle = .rounded
+        open.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        open.setContentCompressionResistancePriority(.required, for: .horizontal)
         let row = NSStackView(views: [status, open])
         row.orientation = .horizontal
+        row.distribution = .fill
+        row.alignment = .centerY
         row.spacing = 12
         rows.append(row)
       }
@@ -295,6 +389,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     image.heightAnchor.constraint(equalToConstant: 20).isActive = true
     let name = label(title)
     name.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     let control: NSControl
     switch kind {
     case "choice":
@@ -321,6 +416,8 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     }
     control.identifier = .init(id)
     control.setAccessibilityLabel(title)
+    control.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+    control.setContentCompressionResistancePriority(.required, for: .horizontal)
     control.target = self
     control.action = kind == "action" ? #selector(action(_:)) : #selector(change(_:))
     controls[id] = control
@@ -347,6 +444,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     }
     let row = NSStackView(views: rowViews)
     row.orientation = .horizontal
+    row.distribution = .fill
     row.alignment = .centerY
     row.spacing = 12
     var contents: [NSView] = [row]
@@ -363,6 +461,8 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       } else {
         for status in statuses { contents.append(statusRow(status)) }
       }
+    } else if let detail = item["detail"] as? String, !detail.isEmpty {
+      contents.append(label(detail, small: true))
     }
     return vertical(contents, spacing: 8)
   }
@@ -554,7 +654,8 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
   private func refreshSystemLabel() {
     let motion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? "开启" : "关闭"
     let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? "开启" : "关闭"
-    systemLabel?.stringValue = "系统辅助功能：减少动态效果 \(motion) · 高对比度 \(contrast)"
+    let transparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? "开启" : "关闭"
+    systemLabel?.stringValue = "减少动态效果：\(motion) · 减少透明度：\(transparency) · 高对比度：\(contrast)"
   }
   @objc private func openSystemSettings() {
     guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.systempreferences"),

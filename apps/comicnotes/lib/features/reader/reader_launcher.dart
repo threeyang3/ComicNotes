@@ -30,6 +30,7 @@ import '../library/document_edition_editor.dart' show fileEdition;
 import '../library/library_file_locations.dart';
 import '../reading_stats/reading_activity_scope.dart';
 import '../reading_stats/reading_statistics_store.dart';
+import '../settings/app_preferences.dart';
 
 class ReaderLauncher {
   const ReaderLauncher({
@@ -39,10 +40,12 @@ class ReaderLauncher {
     this.openVolumeDocument,
     this.openMobiByPage,
     this.preferences,
+    this.appPreferences,
     this.attachments,
     this.readingStatistics,
   });
   final ReaderPreferencesStore? preferences;
+  final AppPreferencesStore? appPreferences;
   final NoteAttachments? attachments;
   final ReadingStatisticsStore? readingStatistics;
   final LibraryCatalog catalog;
@@ -1003,6 +1006,7 @@ class ReaderLauncher {
 
     Widget buildScreen(
       ReadingActivityTracker? activity,
+      int controlsAutoHideSeconds,
     ) => NoteCapturePromptHost(
       key: volume.capturePromptKey,
       onInputFocusChanged: (focused) {
@@ -1048,6 +1052,7 @@ class ReaderLauncher {
             : null,
         fullscreenSession: fullscreenSession,
         preferences: volume.preferences,
+        controlsAutoHideSeconds: controlsAutoHideSeconds,
         pageRotations:
             preferences?.rotationsForDocument(entry.document.id.value) ??
             const {},
@@ -1206,8 +1211,23 @@ class ReaderLauncher {
             : null,
       ),
     );
+    Widget buildWithPreferences(ReadingActivityTracker? activity) {
+      final store = appPreferences;
+      if (store == null) {
+        return buildScreen(
+          activity,
+          AppPreferences.defaultReaderControlsAutoHideSeconds,
+        );
+      }
+      return ListenableBuilder(
+        listenable: store,
+        builder: (context, _) =>
+            buildScreen(activity, store.value.readerControlsAutoHideSeconds),
+      );
+    }
+
     final statistics = readingStatistics;
-    if (statistics == null) return buildScreen(null);
+    if (statistics == null) return buildWithPreferences(null);
     return ReadingActivityScope(
       key: ValueKey('reading-activity-${entry.document.id.value}'),
       store: statistics,
@@ -1220,7 +1240,7 @@ class ReaderLauncher {
       ),
       readingEnabled: volume.recordProgress,
       loading: loadingLabel != null,
-      builder: (_, activity) => buildScreen(activity),
+      builder: (_, activity) => buildWithPreferences(activity),
     );
   }
 

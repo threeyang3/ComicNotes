@@ -110,6 +110,7 @@ class _SettingsPageState extends State<SettingsPage>
         final compact = bounds.maxWidth < 560;
         final query = _search.text.trim().toLowerCase();
         final category = SettingsCategory.values[_tabs.index];
+        final macOS = Theme.of(context).platform == TargetPlatform.macOS;
         final statuses =
             widget.readStatuses?.call() ??
             const <String, List<SettingsStatus>>{};
@@ -117,6 +118,9 @@ class _SettingsPageState extends State<SettingsPage>
         for (final section in settingsSections) {
           if (query.isEmpty && section.category != category) continue;
           final items = section.items.where((item) {
+            if (!item.available || (item.id == 'liquidGlass' && !macOS)) {
+              return false;
+            }
             if (item.control == SettingsControl.action &&
                 actions[item.id] == null &&
                 !const {
@@ -454,7 +458,21 @@ class _SettingsPageState extends State<SettingsPage>
       children: [
         Icon(_symbol(item.symbol), size: 18),
         const SizedBox(width: 10),
-        Expanded(child: Text(item.title)),
+        Expanded(
+          child: item.detail.isEmpty
+              ? Text(item.title)
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 3,
+                  children: [
+                    Text(item.title),
+                    Text(
+                      item.detail,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+        ),
       ],
     );
     return Padding(
@@ -523,6 +541,9 @@ class _SettingsPageState extends State<SettingsPage>
     'icloud.and.arrow.up' => Icons.cloud_upload_outlined,
     'externaldrive' => Icons.storage_outlined,
     'circle.lefthalf.filled' => Icons.contrast,
+    'rectangle.on.rectangle' => CupertinoIcons.rectangle_on_rectangle,
+    'sidebar.left' => CupertinoIcons.sidebar_left,
+    'timer' => Icons.timer_outlined,
     'house' => Icons.home_outlined,
     'star' => Icons.star_border,
     'tag' => Icons.label_outline,
@@ -548,6 +569,7 @@ class _SettingsPageState extends State<SettingsPage>
         'seriesDescriptionPosition': 'series-description-position',
         'seriesResourceOverviewPosition': 'series-resource-overview-position',
         'communityTagVisibility': 'community-tag-visibility',
+        'communityTagLimit': 'community-tag-limit',
         'seriesReadingStatusSource': 'series-reading-status-source',
         'showPublicationStatusOnCovers': 'cover-publication-status',
         'reader.doublePage': 'double-page',

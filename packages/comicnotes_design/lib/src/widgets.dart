@@ -13,21 +13,33 @@ class CNSidebar extends StatelessWidget {
   final double width;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: width,
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(8, 8, 0, 8),
-      child: Material(
-        color: CNPalette.of(context).sidebar,
-        borderRadius: BorderRadius.circular(18),
-        clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 18, 10, 12),
-          child: child,
+  Widget build(BuildContext context) {
+    const radius = 18.0;
+    const borderRadius = BorderRadius.all(Radius.circular(radius));
+    return SizedBox(
+      width: width,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 8, 0, 8),
+        child: CNLiquidGlass(
+          radius: radius,
+          fallbackDecoration: BoxDecoration(
+            color: CNPalette.of(context).sidebar,
+            borderRadius: borderRadius,
+          ),
+          // The navigation scrolls in front of one backdrop over the canvas.
+          child: Material(
+            type: MaterialType.transparency,
+            borderRadius: borderRadius,
+            clipBehavior: Clip.antiAlias,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 18, 10, 12),
+              child: child,
+            ),
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class CNSidebarSection extends StatelessWidget {
@@ -35,31 +47,39 @@ class CNSidebarSection extends StatelessWidget {
     super.key,
     required this.title,
     required this.children,
+    this.compact = false,
   });
   final String title;
   final List<Widget> children;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(
-          CNSpace.xs,
-          CNSpace.sm,
-          CNSpace.xs,
-          CNSpace.xxs,
-        ),
-        child: Text(
-          title,
-          style: Theme.of(context).textTheme.labelSmall!.copyWith(
-            color: CNPalette.of(context).textTertiary,
-            fontWeight: FontWeight.w600,
-            fontSize: 11,
-            letterSpacing: 0,
+      if (compact)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+          child: Divider(height: 1, color: CNPalette.of(context).separator),
+        )
+      else
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            CNSpace.xs,
+            CNSpace.sm,
+            CNSpace.xs,
+            CNSpace.xxs,
+          ),
+          child: Text(
+            title,
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(
+              color: CNPalette.of(context).textTertiary,
+              fontWeight: FontWeight.w600,
+              fontSize: 11,
+              letterSpacing: 0,
+            ),
           ),
         ),
-      ),
       ...children,
     ],
   );
@@ -93,17 +113,18 @@ class CNSidebarItem extends StatelessWidget {
       color: selected ? palette.textPrimary : palette.textSecondary,
     );
     if (compact) {
-      return Padding(
+      final button = Padding(
         padding: const EdgeInsets.only(bottom: 3),
-        child: Semantics(
-          button: true,
-          selected: selected,
-          label: label,
-          child: Tooltip(
-            message: label,
-            child: Material(
-              color: selected ? palette.selected : Colors.transparent,
-              borderRadius: CNRadius.item,
+        child: Tooltip(
+          message: label,
+          excludeFromSemantics: true,
+          child: Material(
+            color: selected ? palette.selected : Colors.transparent,
+            borderRadius: CNRadius.item,
+            child: Semantics(
+              button: true,
+              selected: selected,
+              label: label,
               child: InkWell(
                 key: ValueKey('compact-sidebar-$label'),
                 borderRadius: CNRadius.item,
@@ -115,6 +136,16 @@ class CNSidebarItem extends StatelessWidget {
           ),
         ),
       );
+      return trailing == null
+          ? button
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                button,
+                Center(child: trailing),
+                const SizedBox(height: 3),
+              ],
+            );
     }
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
@@ -282,6 +313,7 @@ class CNPosterCard extends StatefulWidget {
     super.key,
     required this.title,
     this.subtitle,
+    this.metadata,
     this.alignMetadata = false,
     this.revealTitleOnCover = false,
     this.cover,
@@ -298,6 +330,7 @@ class CNPosterCard extends StatefulWidget {
   final bool revealTitleOnCover;
   final String title;
   final String? subtitle;
+  final Widget? metadata;
   final Widget? cover;
   final Widget? trailing;
   final double? progress;
@@ -422,6 +455,10 @@ class _CNPosterCardState extends State<CNPosterCard> {
               style: titleStyle,
             ),
           ),
+        ],
+        if (card.metadata case final metadata?) ...[
+          const SizedBox(height: CNSpace.xxs),
+          metadata,
         ],
         if (card.subtitle != null) ...[
           SizedBox(height: card.revealTitleOnCover ? CNSpace.xs : CNSpace.xxs),

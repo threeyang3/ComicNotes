@@ -100,7 +100,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(opened.last, 'https://example.invalid/4');
 
-    await tester.tap(find.text('单本'));
+    await tester.tap(find.byTooltip('切换到单本'));
     await tester.pumpAndSettle();
     expect(find.byKey(header), findsOneWidget);
     await tester.tap(firstLink);
@@ -249,6 +249,61 @@ void main() {
     expect(icons.attempts, hasLength(2));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'macOS bookmark sheet retries invalid URLs and can manage saved links',
+    (tester) async {
+      const channel = MethodChannel('comicnotes/forms');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final requests = <Map<dynamic, dynamic>>[];
+      final responses = <Map<String, Object?>?>[
+        {'url': 'https://name@example.invalid', 'label': '台版'},
+        {'url': _firstUrl, 'label': '台版'},
+        null,
+        {'_secondary': true},
+      ];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'show');
+        requests.add(call.arguments as Map);
+        return responses.removeAt(0);
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: bar(_series))));
+
+      final add = find.byTooltip('添加网页书签');
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      expect(requests, hasLength(2));
+      expect(requests.first['title'], '添加网页书签');
+      expect(requests.last['message'], '请输入完整的 HTTP 或 HTTPS 网页地址。');
+      expect((requests.last['fields'] as List).last['value'], '台版');
+      expect(store.linksFor(_series).single.url, _firstUrl);
+      expect(find.byType(TextFormField), findsNothing);
+
+      await tester.tap(
+        find.byTooltip('台版\nexample.invalid'),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('编辑书签…'));
+      await tester.pumpAndSettle();
+      expect(requests.last['title'], '编辑网页书签');
+      expect((requests.last['fields'] as List).first['value'], _firstUrl);
+      expect(store.linksFor(_series).single.url, _firstUrl);
+
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      expect(requests.last['secondaryAction'], '管理书签…');
+      expect(find.text('管理网页书签'), findsOneWidget);
+      expect(store.linksFor(_series), hasLength(1));
+      expect(responses, isEmpty);
+      icons.pending.complete(false);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   testWidgets('site icons wrap without replacing the reading action', (
     tester,

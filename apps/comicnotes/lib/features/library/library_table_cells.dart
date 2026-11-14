@@ -1,6 +1,7 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
+import 'edition_tags.dart';
 import 'library_columns.dart';
 
 enum _Tone {
@@ -53,6 +54,9 @@ Widget libraryTableCell(
   if (value == '—' || value.trim().isEmpty) return plain();
   if (customTemplate) {
     return Tooltip(message: value, excludeFromSemantics: true, child: plain());
+  }
+  if (column == LibraryListColumn.edition) {
+    return EditionTags(edition: value, compact: !wrapText);
   }
   if (column == LibraryListColumn.tags) {
     final tags = value.split('、');
@@ -133,7 +137,6 @@ Widget libraryTableCell(
       '暂停' || '休刊' || '停更' => _Tone.amber,
       _ => _Tone.slate,
     },
-    LibraryListColumn.edition => _tagTone(value),
     LibraryListColumn.format => _Tone.violet,
     LibraryListColumn.file => switch (value) {
       '已下载' || '本机' || '本地导入' => _Tone.green,

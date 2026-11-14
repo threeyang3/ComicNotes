@@ -56,6 +56,7 @@ class _AppBootstrapState extends State<AppBootstrap> {
     if (_app case final app?) return app;
     final progress = _progress;
     return MaterialApp(
+      debugShowCheckedModeBanner: false,
       home: Scaffold(
         body: Center(
           child: Padding(

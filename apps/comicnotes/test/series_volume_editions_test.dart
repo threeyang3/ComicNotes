@@ -1,4 +1,5 @@
 import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/library/edition_tags.dart';
 import 'package:comicnotes/features/library/series_volume_editions.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -10,65 +11,71 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test(
-    'version identity follows file labels and preserves compound editions',
-    () {
-      final entries = [
-        _entry('taiwan', 1, edition: '臺版'),
-        _entry('japan', 1, edition: '日版'),
-        _entry('color', 1, edition: '彩版 / 臺版 / 彩版'),
-        _entry('legacy', 2, fileName: '版本测试 台版第2卷', manual: false),
-        _entry('cleared', 3, fileName: '版本测试 台版第3卷'),
-        _entry('unknown', 4, fileName: '講談社 日本語 原文第4卷'),
-        _entry('custom', 5, edition: '台版 · 首刷特装'),
-      ];
-      final options = seriesEditionOptions(entries);
-      expect(
-        {for (final option in options) option.filter.label: option.count},
-        {'全部版本': 7, '台版': 2, '日版': 1, '台版 · 彩版': 1, '台版 · 首刷特装': 1, '未标注': 2},
-      );
-      expect(
-        SeriesEditionFilter.only('臺版 · 彩版'),
-        SeriesEditionFilter.only('彩版 / 台版'),
-      );
-      expect(
-        entries
-            .where(SeriesEditionFilter.only('台版').matches)
-            .map((entry) => entry.document.id.value),
-        ['taiwan', 'legacy'],
-      );
-      expect(
-        entries
-            .where(SeriesEditionFilter.only(null).matches)
-            .map((entry) => entry.document.id.value),
-        ['cleared', 'unknown'],
-      );
-      expect(
-        SeriesEditionFilter.only(null),
-        isNot(const SeriesEditionFilter.all()),
-      );
-      final selected = SeriesEditionFilter.only('港版');
-      final missing = seriesEditionOptions(
-        entries,
-        selected: selected,
-      ).singleWhere((option) => option.filter == selected);
-      expect(missing.count, 0);
-      expect(
-        filterSeriesEdition(
-          summarizeSeries(entries).single,
-          selected,
-        ).documents,
-        isEmpty,
-      );
-    },
-  );
+  test('counts each visible tag once per file and matches all chosen tags', () {
+    final entries = [
+      _entry('taiwan', 1, edition: '臺版'),
+      _entry('japan', 1, edition: '日版'),
+      _entry('color', 1, edition: '彩版 / 臺版 / 彩版'),
+      _entry('legacy', 2, fileName: '版本测试 台版第2卷 [4K].cbz', manual: false),
+      _entry('cleared', 3, fileName: '版本测试 台版第3卷 [4K].cbz'),
+      _entry('unknown', 4, fileName: '講談社 日本語 原文第4卷'),
+      _entry('custom', 5, edition: '台版 · 首刷特装'),
+    ];
+    final options = seriesEditionOptions([...entries, entries[2]]);
+    expect(
+      {for (final option in options) option.label: option.count},
+      {'台版': 4, '日版': 1, '彩版': 1, '4K': 1, '首刷特装': 1, null: 2},
+    );
+    final combination = SeriesEditionFilter.byTags(['台版', '彩版', '台版']);
+    final reordered = SeriesEditionFilter.byTags(['彩版', '台版']);
+    expect(combination.tags, {'台版', '彩版'});
+    expect(combination, reordered);
+    expect(combination.hashCode, reordered.hashCode);
+    expect(SeriesEditionFilter.byTags([]), const SeriesEditionFilter.all());
+    expect(
+      const SeriesEditionFilter.untagged(),
+      isNot(const SeriesEditionFilter.all()),
+    );
+    Iterable<String> matching(SeriesEditionFilter filter) =>
+        entries.where(filter.matches).map((entry) => entry.document.id.value);
+    expect(matching(SeriesEditionFilter.byTags(['台版'])), [
+      'taiwan',
+      'color',
+      'legacy',
+      'custom',
+    ]);
+    expect(matching(combination), ['color']);
+    expect(matching(SeriesEditionFilter.byTags(['4K'])), ['legacy']);
+    expect(matching(const SeriesEditionFilter.untagged()), [
+      'cleared',
+      'unknown',
+    ]);
+
+    final selected = SeriesEditionFilter.byTags(['港版', '4K']);
+    final missing = seriesEditionOptions(
+      entries,
+      selected: selected,
+    ).singleWhere((option) => option.label == '港版');
+    expect(missing.count, 0);
+    expect(
+      seriesEditionOptions(
+        entries.take(2),
+        selected: const SeriesEditionFilter.untagged(),
+      ).singleWhere((option) => option.label == null).count,
+      0,
+    );
+    expect(
+      filterSeriesEdition(summarizeSeries(entries).single, selected).documents,
+      isEmpty,
+    );
+  });
 
   testWidgets('version selector matches the icon-only volume tools', (
     tester,
   ) async {
     _viewport(tester, const Size(280, 640));
     final edition = '自定义版本${'长名称' * 22}';
-    final selected = SeriesEditionFilter.only(edition);
+    final selected = SeriesEditionFilter.byTags([edition]);
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -101,12 +108,15 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('version menu changes the current version', (tester) async {
+  testWidgets('version dialog applies a draft and discards cancelled changes', (
+    tester,
+  ) async {
     _viewport(tester, const Size(360, 640));
     final options = seriesEditionOptions([
       _entry('taiwan-1', 1, edition: '台版'),
-      _entry('taiwan-2', 2, edition: '台版'),
+      _entry('color', 2, edition: '台版 · 彩版'),
       _entry('japan-1', 1, edition: '日版'),
+      _entry('unknown', 3),
     ]);
     var selected = const SeriesEditionFilter.all();
     await tester.pumpWidget(
@@ -123,12 +133,34 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('series-edition-filter-menu')));
+    await _openFilter(tester);
+    expect(find.text('按版本标签筛选'), findsOneWidget);
+    expect(find.text('台版 · 彩版'), findsNothing);
+    expect(_tagOption('台版'), findsOneWidget);
+    expect(_tagOption('彩版'), findsOneWidget);
+    await tester.tap(_tagOption('台版'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('台版 · 2 个文件'));
+    await tester.tap(_tagOption('彩版'));
     await tester.pumpAndSettle();
-    expect(selected, SeriesEditionFilter.only('台版'));
-    expect(_filter('台版'), findsOneWidget);
+    expect(selected.isAll, isTrue);
+    await tester.tap(find.text('应用'));
+    await tester.pumpAndSettle();
+    expect(selected, SeriesEditionFilter.byTags(['彩版', '台版']));
+    expect(_tagFilter(['台版', '彩版']), findsOneWidget);
+
+    await _openFilter(tester);
+    await tester.tap(find.text('清除筛选'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(_tagFilter(['台版', '彩版']), findsOneWidget);
+    await _openFilter(tester);
+    await tester.tap(_tagOption(null));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('应用'));
+    await tester.pumpAndSettle();
+    expect(selected.isUntagged, isTrue);
+    expect(_filter(null), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -148,7 +180,8 @@ void main() {
       await _chooseFilter(tester, '台版');
       expect(_row('taiwan-1'), findsOneWidget);
       expect(_row('taiwan-2'), findsOneWidget);
-      for (final id in ['japan', 'color', 'unknown']) {
+      expect(_row('color'), findsOneWidget);
+      for (final id in ['japan', 'unknown']) {
         expect(_row(id), findsNothing);
       }
       expect(_filter('台版'), findsOneWidget);
@@ -161,6 +194,48 @@ void main() {
       await _enterDetail(tester);
       expect(_filter('台版'), findsOneWidget);
       expect(_row('japan'), findsNothing);
+
+      await _openFilter(tester);
+      await tester.tap(_tagOption('彩版'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('应用'));
+      await tester.pumpAndSettle();
+      expect(_tagFilter(['台版', '彩版']), findsOneWidget);
+      expect(_row('color'), findsOneWidget);
+      expect(_row('taiwan-1'), findsNothing);
+      expect(_row('japan'), findsNothing);
+
+      await _openFilter(tester);
+      await tester.tap(_tagOption('日版'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('应用'));
+      await tester.pumpAndSettle();
+      expect(_tagFilter(['台版', '彩版', '日版']), findsOneWidget);
+      expect(find.text('没有同时符合所选标签的卷册。'), findsOneWidget);
+      expect(_row('color'), findsNothing);
+      final toolbar = find
+          .ancestor(
+            of: find.byKey(const ValueKey('series-volume-tools')),
+            matching: find.byType(Column),
+          )
+          .first;
+      expect(
+        tester
+            .widgetList<EditionTag>(
+              find.descendant(of: toolbar, matching: find.byType(EditionTag)),
+            )
+            .map((tag) => tag.label),
+        unorderedEquals(['台版', '彩版', '日版']),
+      );
+      await tester.tap(find.text('显示全部版本'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey(SeriesEditionFilter.all())),
+        findsOneWidget,
+      );
+      expect(_row('color'), findsOneWidget);
+      expect(_row('japan'), findsOneWidget);
+
       await _chooseFilter(tester, null);
       expect(_row('unknown'), findsOneWidget);
       expect(_row('taiwan-1'), findsNothing);
@@ -168,6 +243,70 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
+  );
+
+  testWidgets(
+    'macOS keeps the volume actions usable in a narrow series window',
+    (tester) async {
+      final previousToolbar = CNCompactWindowToolbar.available;
+      final previousGlass = CNNativeGlass.available;
+      CNCompactWindowToolbar.available = true;
+      CNNativeGlass.available = true;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (_) async => null,
+      );
+      addTearDown(() {
+        CNCompactWindowToolbar.available = previousToolbar;
+        CNNativeGlass.available = previousGlass;
+        messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      });
+      final catalog = MemoryLibraryCatalog([
+        for (var number = 1; number <= 21; number++)
+          _entry('volume-$number', number, edition: '日版'),
+      ]);
+      final preferences = AppPreferencesStore()
+        ..setStartupPage(AppStartupPage.library)
+        ..setSeriesVolumesPerPage(20);
+      addTearDown(preferences.dispose);
+      await _open(tester, catalog, preferences: preferences);
+      tester.view.physicalSize = const Size(350, 1000);
+      await tester.pumpAndSettle();
+
+      final heading = find.byKey(const ValueKey('series-volume-list-heading'));
+      final tools = find.byKey(const ValueKey('series-volume-tools'));
+      expect(
+        tester.getRect(heading).bottom,
+        lessThan(tester.getRect(tools).top),
+      );
+      final toolbar = find.ancestor(
+        of: tools,
+        matching: find.byType(CNMacControlGroup),
+      );
+      final glass = find.descendant(
+        of: toolbar,
+        matching: find.byType(AppKitView),
+      );
+      final toolBounds = tester.getRect(tools);
+      expect(glass, findsNothing);
+      preferences.setLiquidGlass(true);
+      await tester.pumpAndSettle();
+      expect(glass, findsOneWidget);
+      expect(tester.getRect(tools), toolBounds);
+      for (final action in ['下一组卷册', '卷册显示设置', '版本筛选', '卷册排序']) {
+        final button = find.byTooltip(action);
+        await tester.ensureVisible(button);
+        expect(button.hitTestable(), findsOneWidget);
+      }
+
+      await tester.tap(find.byTooltip('下一组卷册'));
+      await tester.pumpAndSettle();
+      expect(_row('volume-21'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
   testWidgets('series detail scrollbar hugs the viewport right edge', (
@@ -269,7 +408,7 @@ void main() {
       );
       await tester.tap(find.byTooltip('多选'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('全选此版本'));
+      await tester.tap(find.text('全选筛选结果'));
       await tester.pumpAndSettle();
       expect(find.text('已选 3 项'), findsOneWidget);
       await _chooseFilter(tester, '日版');
@@ -278,7 +417,7 @@ void main() {
       await tester.tap(find.byTooltip('多选'));
       await tester.pumpAndSettle();
       expect(find.text('已选 0 项'), findsOneWidget);
-      await tester.tap(find.text('全选此版本'));
+      await tester.tap(find.text('全选筛选结果'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('批量修改卷名'));
       await tester.pumpAndSettle();
@@ -299,9 +438,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('下一步'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(CNDropdownButtonFormField<String>));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('港版').last);
+      await tester.tap(find.byKey(const ValueKey('edition-preset-港版')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
@@ -403,8 +540,18 @@ LibraryEntry _entry(
   edition: edition,
   editionIsManual: manual,
 );
-Finder _filter(String? edition) =>
-    find.byKey(ValueKey(SeriesEditionFilter.only(edition)));
+Finder _tagFilter(Iterable<String> tags) =>
+    find.byKey(ValueKey(SeriesEditionFilter.byTags(tags)));
+
+Finder _filter(String? edition) => edition == null
+    ? find.byKey(const ValueKey(SeriesEditionFilter.untagged()))
+    : _tagFilter([edition]);
+
+Finder _tagOption(String? label) => find.byKey(
+  ValueKey(
+    label == null ? 'series-edition-untagged' : 'series-edition-tag-$label',
+  ),
+);
 Finder _row(String id) => find.byKey(ValueKey(DocumentId(id)));
 void _viewport(WidgetTester tester, Size size) {
   tester.view.physicalSize = size;
@@ -445,17 +592,28 @@ Future<void> _enterDetail(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> _chooseFilter(WidgetTester tester, String? edition) async {
+Future<void> _openFilter(WidgetTester tester) async {
   final menu = find.byKey(const ValueKey('series-edition-filter-menu'));
   await tester.ensureVisible(menu);
   await tester.tap(menu);
   await tester.pumpAndSettle();
-  final label = RegExp('^${RegExp.escape(edition ?? '未标注')} · \\d+ 个文件\$');
-  await tester.tap(
-    find.byWidgetPredicate(
-      (widget) => widget is Text && label.hasMatch(widget.data ?? ''),
-    ),
+}
+
+Future<void> _chooseFilter(WidgetTester tester, String? edition) async {
+  await _openFilter(tester);
+  final clear = find.descendant(
+    of: find.byType(CNDialog),
+    matching: find.widgetWithText(TextButton, '清除筛选'),
   );
+  if (tester.widget<TextButton>(clear).onPressed != null) {
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+  }
+  final option = _tagOption(edition);
+  await tester.ensureVisible(option);
+  await tester.tap(option);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('应用'));
   await tester.pumpAndSettle();
 }
 

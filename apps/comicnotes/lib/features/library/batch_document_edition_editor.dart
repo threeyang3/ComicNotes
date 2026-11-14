@@ -6,6 +6,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
 import 'document_edition_editor.dart';
+import 'edition_tags.dart';
 import 'volume_display_name.dart';
 
 Future<bool> editDocumentEditions(
@@ -145,14 +146,20 @@ class _BatchEditionPickerState extends State<_BatchEditionPicker> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    subtitle: Text(
-                      [
-                        fileEdition(entry) ?? '未指定版本',
-                        entry.document.format.name.toUpperCase(),
-                        if (original != title) original,
-                      ].join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        EditionTags.fromEntry(entry, compact: true),
+                        Text(
+                          [
+                            entry.document.format.name.toUpperCase(),
+                            if (original != title) original,
+                          ].join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
                     ),
                   );
                 },

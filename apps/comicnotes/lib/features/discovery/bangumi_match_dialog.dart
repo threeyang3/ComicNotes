@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator;
 import 'package:flutter/material.dart';
 
 import 'series_metadata.dart';
@@ -111,6 +112,7 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
+    final mac = Theme.of(context).platform == TargetPlatform.macOS;
     final results = _results;
     final selected = _selected;
     final resultHeight = (MediaQuery.sizeOf(context).height - 280)
@@ -118,10 +120,12 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
         .toDouble();
     return CNDialog(
       maxWidth: 660,
-      title: Text(
-        '匹配 Bangumi 漫画',
-        style: CNTypography.title.copyWith(color: palette.textPrimary),
-      ),
+      title: mac
+          ? const Text('匹配 Bangumi 漫画')
+          : Text(
+              '匹配 Bangumi 漫画',
+              style: CNTypography.title.copyWith(color: palette.textPrimary),
+            ),
       content: SizedBox(
         width: 600,
         child: Column(
@@ -226,6 +230,7 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
 
   Widget _searchStatus(BuildContext context) {
     final palette = CNPalette.of(context);
+    final mac = Theme.of(context).platform == TargetPlatform.macOS;
     final error = _error;
     final (title, detail) = switch ((_loading, error, _results)) {
       (true, _, _) => ('正在搜索 Bangumi', null),
@@ -236,6 +241,24 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
       ),
       _ => ('查找漫画条目', '输入作品名、Bangumi 条目链接或 ID。'),
     };
+    if (mac && !_loading) {
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(CNSpace.md),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: Semantics(
+              liveRegion: true,
+              child: CNNotice(
+                title: title,
+                detail: detail,
+                kind: error == null ? CNNoticeKind.info : CNNoticeKind.error,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(CNSpace.md),
@@ -243,10 +266,13 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (_loading) ...[
-              const SizedBox.square(
-                dimension: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
+              if (mac)
+                const CupertinoActivityIndicator(radius: 9)
+              else
+                const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
               const SizedBox(height: CNSpace.xs),
             ],
             Text(

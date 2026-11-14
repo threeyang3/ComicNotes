@@ -7,6 +7,7 @@ import 'package:comicnotes/features/library/library_table.dart';
 import 'package:comicnotes/features/library/library_table_filters.dart';
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 typedef _Book = ({String id, String title, double? progress});
@@ -24,6 +25,7 @@ const _progressDivider = ValueKey('library-column-resize-progress');
 
 Widget _app({
   Object? sortResetKey,
+  ValueChanged<_Book>? onOpen,
   Map<String, double> widths = const {},
   ValueChanged<Map<String, double>>? onWidthsChanged,
   ValueChanged<double>? onPreviewWidthChanged,
@@ -69,7 +71,7 @@ Widget _app({
         actions: const [],
         relatedLinks: const Text('Bangumi 相关链接'),
       ),
-      onOpen: (_) {},
+      onOpen: onOpen ?? (_) {},
     ),
   ),
 );
@@ -112,6 +114,40 @@ void main() {
     expect(rowOrder(), ['ten', 'two', 'one', 'unread']);
     expect(find.text('预览 卷 10'), findsOneWidget);
   });
+
+  testWidgets(
+    'macOS list can select and open a row with the keyboard',
+    (tester) async {
+      final opened = <String>[];
+      await tester.pumpWidget(_app(onOpen: (book) => opened.add(book.id)));
+
+      final firstRow = find.byKey(const ValueKey<Object>('ten'));
+      final rowText = find.descendant(
+        of: firstRow,
+        matching: find.text('卷 10'),
+      );
+
+      for (
+        var i = 0;
+        i < 10 && !Focus.of(tester.element(rowText)).hasPrimaryFocus;
+        i++
+      ) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+      }
+      expect(Focus.of(tester.element(rowText)).hasPrimaryFocus, isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(find.text('预览 卷 10'), findsOneWidget);
+      expect(opened, isEmpty);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(opened, ['ten']);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   testWidgets('conditions combine and clearing them restores the rows', (
     tester,

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -117,9 +118,10 @@ Future<EditorialResult?> openLibraryEditorial(
     );
   } catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(
+      cnShowNotice(
         context,
-      ).showSnackBar(SnackBar(content: Text('无法打开整理工具：$error')));
+        CNNotice(title: '无法打开整理工具：$error', kind: CNNoticeKind.error),
+      );
     }
     return null;
   } finally {
@@ -127,9 +129,13 @@ Future<EditorialResult?> openLibraryEditorial(
       await opened?.close();
     } catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(
+        cnShowNotice(
           context,
-        ).showSnackBar(SnackBar(content: Text('整理已结束，但文件资源未能正常关闭：$error')));
+          CNNotice(
+            title: '整理已结束，但文件资源未能正常关闭：$error',
+            kind: CNNoticeKind.warning,
+          ),
+        );
       }
     }
   }

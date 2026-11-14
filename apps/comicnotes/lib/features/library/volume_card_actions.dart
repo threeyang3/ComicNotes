@@ -15,6 +15,7 @@ class VolumeCardActions extends StatelessWidget {
 
   final bool horizontal, anchored;
   final Widget? details, readStatus, storage, selection, local;
+  static const anchoredHeight = 72.0;
 
   @override
   Widget build(BuildContext context) {
@@ -24,10 +25,9 @@ class VolumeCardActions extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           ?readStatus,
-          if (readStatus != null) const SizedBox(width: 2),
           SizedBox(
-            width: 32,
-            height: 72,
+            width: 30,
+            height: anchoredHeight,
             child: Stack(
               alignment: Alignment.center,
               clipBehavior: Clip.none,

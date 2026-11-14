@@ -602,7 +602,7 @@ void main() {
         await tester.tap(find.text('全部').first);
         await tester.pumpAndSettle();
         if (singleBooks) {
-          await tester.tap(find.text('单本'));
+          await tester.tap(find.byTooltip('切换到单本'));
           await tester.pumpAndSettle();
         }
         await tester.tap(find.byKey(const ValueKey('library-table-filters')));
@@ -645,7 +645,7 @@ void main() {
         await tester.tap(find.text('Favorite'));
         await tester.pumpAndSettle();
         if (!singleBooks) {
-          await tester.tap(find.text('单本'));
+          await tester.tap(find.byTooltip('切换到单本'));
           await tester.pumpAndSettle();
         }
         expect(find.byType(CNPosterCard), findsNWidgets(singleBooks ? 1 : 3));

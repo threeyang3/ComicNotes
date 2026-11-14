@@ -16,6 +16,45 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('Liquid Glass can be toggled in supported macOS settings', (
+    tester,
+  ) async {
+    final previousCapability = CNNativeGlass.available;
+    addTearDown(() => CNNativeGlass.available = previousCapability);
+    _viewport(tester, const Size(720, 660));
+    final app = AppPreferencesStore();
+    final reader = ReaderPreferencesStore();
+    addTearDown(app.dispose);
+    addTearDown(reader.dispose);
+    Widget settingsFor(TargetPlatform platform) => MaterialApp(
+      key: ValueKey(platform),
+      theme: CNTheme.light().copyWith(platform: platform),
+      home: Scaffold(
+        body: SettingsPage(appPreferences: app, readerPreferences: reader),
+      ),
+    );
+    final toggle = find.byKey(const ValueKey('setting-liquidGlass'));
+    CNNativeGlass.available = false;
+    await tester.pumpWidget(settingsFor(TargetPlatform.macOS));
+    expect(toggle, findsNothing);
+    CNNativeGlass.available = true;
+    await tester.pumpWidget(settingsFor(TargetPlatform.iOS));
+    expect(toggle, findsNothing);
+    await tester.pumpWidget(settingsFor(TargetPlatform.macOS));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    expect(find.text('液态玻璃'), findsOneWidget);
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    expect(app.value.liquidGlass, isTrue);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(app.value.liquidGlass, isFalse);
+  });
+
   testWidgets('narrow settings show live summaries without opening a panel', (
     tester,
   ) async {
@@ -301,6 +340,8 @@ void main() {
         app.value.communityTagVisibility,
         CommunityTagVisibility.alwaysHide,
       );
+      await _choose(tester, 'community-tag-limit', '15 个');
+      expect(app.value.communityTagLimit, CommunityTagLimit.fifteen);
       await _choose(tester, 'series-reading-status-source', 'Bangumi 收藏');
       expect(
         app.value.seriesReadingStatusSource,

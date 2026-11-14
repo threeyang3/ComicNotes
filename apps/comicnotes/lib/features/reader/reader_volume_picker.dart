@@ -2,6 +2,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
+import '../library/edition_tags.dart';
 import 'reader_volume_sequence.dart';
 
 typedef ReaderVolumeSelection = ({
@@ -55,6 +56,7 @@ Future<ReaderVolumeSelection?> showReaderVolumePicker(
         }
 
         final palette = CNPalette.of(context);
+        final mac = Theme.of(context).platform == TargetPlatform.macOS;
         return CNDialog(
           insetPadding: const EdgeInsets.all(CNSpace.md),
           constraints: BoxConstraints(
@@ -89,11 +91,7 @@ Future<ReaderVolumeSelection?> showReaderVolumePicker(
                     CNCheckedMenuItem(
                       value: filter,
                       checked: filter == selected,
-                      child: Text(
-                        _editionLabel(filter),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                      child: _EditionFilterLabel(filter),
                     ),
                 ],
                 onSelected: (filter) => setState(() => selected = filter),
@@ -110,16 +108,7 @@ Future<ReaderVolumeSelection?> showReaderVolumePicker(
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Flexible(
-                        child: Text(
-                          _editionLabel(selected),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: CNTypography.bodySecondary.copyWith(
-                            color: palette.textPrimary,
-                          ),
-                        ),
-                      ),
+                      Flexible(child: _EditionFilterLabel(selected)),
                       const SizedBox(width: 6),
                       const Icon(CupertinoIcons.chevron_down, size: 11),
                     ],
@@ -129,6 +118,7 @@ Future<ReaderVolumeSelection?> showReaderVolumePicker(
               const SizedBox(width: 4),
               IconButton(
                 tooltip: '取消换卷',
+                style: mac ? CNCompactWindowToolbar.buttonStyle(context) : null,
                 onPressed: () => Navigator.pop(context),
                 icon: const Icon(CupertinoIcons.xmark, size: 14),
               ),
@@ -184,8 +174,26 @@ Future<ReaderVolumeSelection?> showReaderVolumePicker(
   );
 }
 
-String _editionLabel(_EditionFilter filter) =>
-    filter.all ? '全部版别' : filter.edition ?? '未标注版别';
+class _EditionFilterLabel extends StatelessWidget {
+  const _EditionFilterLabel(this.filter);
+
+  final _EditionFilter filter;
+
+  @override
+  Widget build(BuildContext context) {
+    if (filter.edition case final edition?) {
+      return EditionTags(edition: edition);
+    }
+    return Text(
+      filter.all ? '全部版别' : '未标注版别',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: CNTypography.bodySecondary.copyWith(
+        color: CNPalette.of(context).textPrimary,
+      ),
+    );
+  }
+}
 
 class _VolumeRow extends StatelessWidget {
   const _VolumeRow({required this.candidate, required this.isCurrent});
@@ -196,13 +204,17 @@ class _VolumeRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
+    final mac = Theme.of(context).platform == TargetPlatform.macOS;
     final entry = candidate.entry;
-    final title = readerVolumeTitle(entry);
+    final title = readerVolumeTitle(entry, includeEdition: false);
+    final edition = readerVolumeEdition(entry);
+    final editionTags = editionLabelsForEntry(entry);
     final filename = entry.document.title?.trim();
     final hasSimilarFile = candidate.target.candidates.any(
       (other) =>
           other.document.id != entry.document.id &&
-          readerVolumeTitle(other) == title,
+          readerVolumeTitle(other, includeEdition: false) == title &&
+          readerVolumeEdition(other) == edition,
     );
     final includeTitle =
         filename != null &&
@@ -222,7 +234,11 @@ class _VolumeRow extends StatelessWidget {
       contentPadding: const EdgeInsets.symmetric(horizontal: 8),
       shape: const RoundedRectangleBorder(borderRadius: CNRadius.item),
       selected: isCurrent,
-      selectedTileColor: palette.accent.withValues(alpha: .10),
+      selectedTileColor: mac
+          ? palette.selected
+          : palette.accent.withValues(alpha: .10),
+      focusColor: mac ? palette.accent.withValues(alpha: .18) : null,
+      hoverColor: mac ? palette.hover : null,
       title: Text(
         title,
         maxLines: 1,
@@ -232,14 +248,25 @@ class _VolumeRow extends StatelessWidget {
           fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w400,
         ),
       ),
-      subtitle: Text(
-        needsNumberConfirmation ? '卷号待确认 · $details' : details,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: CNTypography.bodySecondary.copyWith(
-          color: palette.textSecondary,
-          fontSize: 12,
-        ),
+      subtitle: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (editionTags.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: EditionTags.labels(editionTags),
+            ),
+          Text(
+            needsNumberConfirmation ? '卷号待确认 · $details' : details,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: CNTypography.bodySecondary.copyWith(
+              color: palette.textSecondary,
+              fontSize: 12,
+            ),
+          ),
+        ],
       ),
       trailing: isCurrent
           ? Text(

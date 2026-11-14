@@ -8,6 +8,7 @@ import 'package:comicnotes/features/reviews/personal_review_store.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -335,6 +336,69 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'macOS review sheet keeps invalid drafts, decimals and clearing',
+    (tester) async {
+      final store = createStore(true);
+      const channel = MethodChannel('comicnotes/forms');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final requests = <Map<dynamic, dynamic>>[];
+      final responses = <Map<String, Object?>?>[
+        {'rating': '11', 'comment': '保留的草稿'},
+        {'rating': '8.25', 'comment': '第一卷的结尾很好。'},
+        {'rating': '7.5', 'comment': '含有\u0000空字符'},
+        null,
+        {'_secondary': true},
+      ];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'show');
+        requests.add(call.arguments as Map);
+        return responses.removeAt(0);
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PersonalReviewCard(
+              store: store,
+              target: volume,
+              title: '第一卷',
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('写评价'));
+      await tester.pumpAndSettle();
+      expect(requests, hasLength(2));
+      expect(requests.first['title'], '评价《第一卷》');
+      expect(requests.first['submit'], '保存评价');
+      expect(requests.last['message'], '请输入 0–10 之间的数值。');
+      final fields = requests.last['fields'] as List;
+      expect(fields.first['value'], '11');
+      expect(fields.last['value'], '保留的草稿');
+      expect(fields.last['maxLength'], 10000);
+      expect(fields.last['multiline'], isTrue);
+      expect(store.get(volume)?.rating, 8.25);
+      expect(find.byType(TextFormField), findsNothing);
+
+      await tester.tap(find.text('编辑我的评价'));
+      await tester.pumpAndSettle();
+      expect(requests.last['message'], '短评最多 10000 字，不能包含空字符。');
+      expect(store.get(volume)?.comment, '第一卷的结尾很好。');
+
+      await tester.tap(find.text('编辑我的评价'));
+      await tester.pumpAndSettle();
+      expect(requests.last['secondaryAction'], '清除评价');
+      expect((requests.last['fields'] as List).first['value'], '8.25');
+      expect(store.get(volume)?.deleted, isTrue);
+      expect(responses, isEmpty);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   testWidgets(
     'source fetch needs explicit adoption and stale drafts are preserved',

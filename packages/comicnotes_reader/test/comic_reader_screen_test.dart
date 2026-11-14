@@ -1347,14 +1347,18 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byTooltip('下一页'), findsNothing);
 
-      // A center click still pins the controls; later mouse movement does not
-      // silently turn that explicit choice back into temporary hover mode.
+      // A center tap uses the longer inactivity timeout, not the edge delay.
       await tester.tapAt(bounds.center);
       await tester.pump(kDoubleTapTimeout);
       await tester.pumpAndSettle();
       await pointer.moveTo(Offset(200, bounds.top + 2));
       await pointer.moveTo(bounds.center);
       await tester.pump(const Duration(seconds: 1));
+      expect(find.byTooltip('下一页'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.byTooltip('下一页'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.pumpAndSettle();
       expect(find.byTooltip('下一页'), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
       await tester.pumpAndSettle();
@@ -1367,6 +1371,56 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('center tap auto-hides after the selected inactivity delay', (
+    tester,
+  ) async {
+    await _setViewport(tester);
+    final delay = ValueNotifier(5);
+    addTearDown(delay.dispose);
+    final document = _TestDocument(12);
+    final changed = <int>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ValueListenableBuilder(
+          valueListenable: delay,
+          builder: (context, value, child) => ComicReaderScreen(
+            document: document,
+            controlsAutoHideSeconds: value,
+            onPageChanged: changed.add,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final bounds = tester.getRect(
+      find.byKey(const ValueKey('reader-trackpad')),
+    );
+    final slider = find.byType(CNPreviewSlider);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.pump();
+    await tester.tapAt(bounds.center);
+    await tester.pump(kDoubleTapTimeout);
+    expect(slider, findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    expect(slider, findsOneWidget);
+
+    final dock = tester.getRect(slider);
+    final pointer = await tester.startGesture(dock.center);
+    await pointer.moveBy(const Offset(32, -45));
+    await tester.pump(const Duration(seconds: 6));
+    expect(slider, findsOneWidget);
+    await pointer.up();
+    await tester.pumpAndSettle();
+    expect(changed, hasLength(1));
+    expect(slider, findsOneWidget);
+    delay.value = 2;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1800));
+    expect(slider, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(slider, findsNothing);
+  });
 
   testWidgets('hover controls survive popup selection and slider dragging', (
     tester,
@@ -1491,31 +1545,217 @@ void main() {
   });
 
   testWidgets(
-    'macOS center tap reveals controls and Escape exits fullscreen',
+    'macOS opening plate follows glass availability without moving Cancel',
+    (tester) async {
+      final available = CNNativeGlass.available;
+      final systemAllows = CNNativeGlass.systemAllowsGlass.value;
+      final enabled = ValueNotifier(true);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      CNNativeGlass.available = true;
+      CNNativeGlass.systemAllowsGlass.value = true;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (_) async => null,
+      );
+      addTearDown(() {
+        CNNativeGlass.available = available;
+        CNNativeGlass.systemAllowsGlass.value = systemAllows;
+        messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+        enabled.dispose();
+      });
+      var cancellations = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.dark().copyWith(platform: TargetPlatform.macOS),
+          builder: (_, child) => ValueListenableBuilder(
+            valueListenable: enabled,
+            child: child,
+            builder: (_, value, child) =>
+                CNLiquidGlassScope(enabled: value, child: child!),
+          ),
+          home: Scaffold(
+            body: ReaderOpeningIndicator(
+              title: '验收漫画',
+              onCancel: () => cancellations++,
+              blockBackground: true,
+            ),
+          ),
+        ),
+      );
+      final material = find.byWidgetPredicate(
+        (widget) =>
+            widget is AppKitView &&
+            widget.viewType == 'comicnotes/glass-backdrop',
+      );
+      final cancel = find.byKey(const ValueKey('reader-cancel-opening'));
+      expect(material, findsOneWidget);
+      final bounds = tester.getRect(cancel);
+      expect(tester.getRect(material).contains(bounds.center), isTrue);
+
+      enabled.value = false;
+      await tester.pump();
+      expect(material, findsNothing);
+      expect(tester.getRect(cancel), bounds);
+
+      CNNativeGlass.systemAllowsGlass.value = false;
+      enabled.value = true;
+      await tester.pump();
+      expect(material, findsNothing);
+      expect(tester.getRect(cancel), bounds);
+
+      CNNativeGlass.systemAllowsGlass.value = true;
+      await tester.pump();
+      expect(material, findsOneWidget);
+      await tester.tap(cancel);
+      expect(cancellations, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'macOS reader lends its glass backdrop to the active menu and preview',
+    (tester) async {
+      await _setViewport(tester);
+      final toolbarAvailable = CNCompactWindowToolbar.available;
+      final glassAvailable = CNNativeGlass.available;
+      final systemAllows = CNNativeGlass.systemAllowsGlass.value;
+      final enabled = ValueNotifier(true);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      CNCompactWindowToolbar.available = true;
+      CNNativeGlass.available = true;
+      CNNativeGlass.systemAllowsGlass.value = true;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (_) async => null,
+      );
+      addTearDown(() {
+        CNCompactWindowToolbar.available = toolbarAvailable;
+        CNNativeGlass.available = glassAvailable;
+        CNNativeGlass.systemAllowsGlass.value = systemAllows;
+        messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+        enabled.dispose();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.dark().copyWith(platform: TargetPlatform.macOS),
+          builder: (_, child) => ValueListenableBuilder(
+            valueListenable: enabled,
+            child: child,
+            builder: (_, value, child) =>
+                CNLiquidGlassScope(enabled: value, child: child!),
+          ),
+          home: ComicReaderScreen(
+            document: _TestDocument(3),
+            preferences: const ReaderPreferences(layout: 'continuous'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final material = find.byWidgetPredicate(
+        (widget) =>
+            widget is AppKitView &&
+            widget.viewType == 'comicnotes/glass-backdrop',
+      );
+      final share = find.byTooltip('分享');
+      expect(material, findsOneWidget);
+      expect(
+        tester.getRect(material).contains(tester.getCenter(share)),
+        isTrue,
+      );
+
+      await tester.tap(share);
+      await tester.pumpAndSettle();
+      final view = find.text('仅放大查看');
+      expect(material, findsOneWidget);
+      expect(tester.getRect(material).contains(tester.getCenter(view)), isTrue);
+      await tester.tap(view);
+      // The preview awaits an asynchronously decoded image.
+      await tester.pump();
+      await _decodeVisibleImages(tester);
+      await tester.pumpAndSettle();
+      final close = find.byTooltip('关闭整页预览');
+      expect(material, findsOneWidget);
+      expect(
+        tester.getRect(material).contains(tester.getCenter(close)),
+        isTrue,
+      );
+
+      final bounds = tester.getRect(close);
+      enabled.value = false;
+      await tester.pumpAndSettle();
+      expect(material, findsNothing);
+      expect(tester.getRect(close), bounds);
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      expect(close, findsNothing);
+      expect(material, findsNothing);
+      enabled.value = true;
+      await tester.pumpAndSettle();
+      expect(material, findsOneWidget);
+      expect(
+        tester.getRect(material).contains(tester.getCenter(share)),
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'macOS fullscreen hides the glass backdrop with the reader controls',
     (tester) async {
       await _setViewport(tester);
       CNCompactWindowToolbar.available = true;
-      addTearDown(() => CNCompactWindowToolbar.available = false);
+      CNNativeGlass.available = true;
       const channel = MethodChannel('comicnotes/reader-window');
       final methods = <String>[];
       var entered = true;
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (_) async => null,
+      );
       messenger.setMockMethodCallHandler(channel, (call) async {
         methods.add(call.method);
         return call.method == 'enterFullscreen' ? entered : true;
       });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      addTearDown(() {
+        CNNativeGlass.available = false;
+        CNCompactWindowToolbar.available = false;
+        messenger
+          ..setMockMethodCallHandler(channel, null)
+          ..setMockMethodCallHandler(SystemChannels.platform_views, null);
+      });
       await tester.pumpWidget(
-        MaterialApp(home: ComicReaderScreen(document: _TestDocument(3))),
+        MaterialApp(
+          home: CNLiquidGlassScope(
+            enabled: true,
+            child: ComicReaderScreen(document: _TestDocument(3)),
+          ),
+        ),
       );
       await tester.pumpAndSettle();
 
       expect(find.byType(CNCompactWindowToolbar), findsOneWidget);
+      final material = find.byWidgetPredicate(
+        (widget) =>
+            widget is AppKitView &&
+            widget.viewType == 'comicnotes/glass-backdrop',
+      );
+      final slider = find.byType(CNPreviewSlider);
+      expect(material, findsOneWidget);
+      expect(
+        tester.getRect(material).contains(tester.getCenter(slider)),
+        isTrue,
+      );
       await tester.tap(find.byTooltip('全屏沉浸'));
       await tester.pumpAndSettle();
       expect(find.byType(AppBar), findsNothing);
       expect(find.byTooltip('下一页'), findsNothing);
+      expect(material, findsNothing);
       final canvas = find.byKey(const ValueKey('reader-trackpad'));
       final bounds = tester.getRect(canvas);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -1523,10 +1763,12 @@ void main() {
       await mouse.moveTo(Offset(200, bounds.top + 2));
       await tester.pumpAndSettle();
       expect(find.byType(CNCompactWindowToolbar), findsOneWidget);
+      expect(material, findsOneWidget);
       expect(methods, ['enterFullscreen']);
       await mouse.moveTo(bounds.center);
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byType(CNCompactWindowToolbar), findsNothing);
+      expect(material, findsNothing);
       await mouse.removePointer();
       await tester.tapAt(bounds.center);
       await tester.pump(kDoubleTapTimeout);
@@ -1553,6 +1795,13 @@ void main() {
         'enterFullscreen',
         'exitFullscreen',
       ]);
+
+      await _choose(tester, '连续滚动');
+      expect(material, findsOneWidget);
+      expect(tester.getBottomLeft(material).dy, lessThan(80));
+      expect(slider, findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
     },
     variant: TargetPlatformVariant({TargetPlatform.macOS}),
   );
@@ -1877,58 +2126,125 @@ void main() {
     },
   );
 
-  testWidgets('right-to-left progress previews and seeks from right to left', (
-    tester,
-  ) async {
-    await _setViewport(tester);
-    final changed = <int>[];
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ComicReaderScreen(
-          document: _TestDocument(5),
-          initialPage: 2,
-          preferences: const ReaderPreferences(direction: 'rightToLeft'),
-          onPageChanged: changed.add,
+  testWidgets(
+    'right-to-left progress previews and seeks from right to left',
+    (tester) async {
+      await _setViewport(tester);
+      final available = CNNativeGlass.available;
+      CNNativeGlass.available = true;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (_) async => null,
+      );
+      addTearDown(() {
+        CNNativeGlass.available = available;
+        messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      });
+      final changed = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CNLiquidGlassScope(
+            enabled: true,
+            child: ComicReaderScreen(
+              document: _TestDocument(5),
+              initialPage: 2,
+              preferences: const ReaderPreferences(direction: 'rightToLeft'),
+              onPageChanged: changed.add,
+            ),
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    final track = tester.getRect(find.byType(CNPreviewSlider));
-    final right = Offset(track.right - 12, track.center.dy);
-    final left = Offset(track.left + 12, track.center.dy);
-    final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await pointer.addPointer(location: Offset.zero);
-    await pointer.moveTo(right);
-    await tester.pump();
-    final first = find.text('第 1 / 5 页');
-    expect(first, findsOneWidget);
-    expect(tester.getCenter(first).dx, greaterThan(track.center.dx));
+      final slider = find.byType(CNPreviewSlider);
+      final track = tester.getRect(slider);
+      final right = Offset(track.right - 12, track.center.dy);
+      final left = Offset(track.left + 12, track.center.dy);
+      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await pointer.addPointer(location: Offset.zero);
+      await pointer.moveTo(right);
+      await tester.pump();
+      final first = find.text('第 1 / 5 页');
+      expect(first, findsOneWidget);
+      expect(tester.getCenter(first).dx, greaterThan(track.center.dx));
 
-    await pointer.moveTo(left);
-    await tester.pump();
-    final last = find.text('第 5 / 5 页');
-    expect(last, findsOneWidget);
-    expect(tester.getCenter(last).dx, lessThan(track.center.dx));
-    expect(changed, isEmpty);
-    expect(find.text('3 / 5'), findsOneWidget);
+      await pointer.moveTo(left);
+      await tester.pump();
+      final last = find.text('第 5 / 5 页');
+      expect(last, findsOneWidget);
+      expect(tester.getCenter(last).dx, lessThan(track.center.dx));
+      expect(changed, isEmpty);
+      expect(find.text('3 / 5'), findsOneWidget);
 
-    await pointer.down(right);
-    await pointer.moveTo(left);
-    await tester.pump();
-    expect(last, findsOneWidget);
-    expect(changed, isEmpty);
-    await pointer.up();
-    await pointer.removePointer();
-    await tester.pumpAndSettle();
-    expect(changed, [4]);
-    expect(find.text('5 / 5'), findsOneWidget);
+      await pointer.down(track.center);
+      await tester.pump(const Duration(milliseconds: 160));
+      await pointer.moveTo(left);
+      await tester.pump(const Duration(milliseconds: 160));
+      expect(tester.getRect(slider), track);
+      expect(last, findsOneWidget);
+      expect(changed, isEmpty);
+      await pointer.up();
+      await pointer.removePointer();
+      await tester.pumpAndSettle();
+      expect(changed, [4]);
+      expect(find.text('5 / 5'), findsOneWidget);
 
-    await tester.tapAt(right);
-    await tester.pumpAndSettle();
-    expect(changed, [4, 0]);
-    expect(find.text('1 / 5'), findsOneWidget);
-  });
+      await tester.tapAt(right);
+      await tester.pumpAndSettle();
+      expect(changed, [4, 0]);
+      expect(find.text('1 / 5'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'macOS double-page drag keeps its track and moves between page ticks',
+    (tester) async {
+      await _setViewport(tester);
+      final available = CNNativeGlass.available;
+      CNNativeGlass.available = true;
+      addTearDown(() => CNNativeGlass.available = available);
+      final changed = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TestDocument(192, portrait: true),
+            initialPage: 91,
+            preferences: const ReaderPreferences(
+              doublePage: true,
+              direction: 'rightToLeft',
+            ),
+            onPageChanged: changed.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final slider = find.byType(CNPreviewSlider);
+      final track = tester.getRect(slider);
+      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await pointer.addPointer(location: track.center);
+      await pointer.down(track.center);
+      await pointer.moveBy(const Offset(-20.35, 0));
+      await tester.pump();
+      await pointer.moveBy(const Offset(-8.15, 0));
+      await tester.pump(const Duration(milliseconds: 180));
+      final duringDrag = tester.widget<CNPreviewSlider>(slider);
+      expect(tester.getRect(slider), track);
+      expect(duringDrag.value, isNot(duringDrag.value.roundToDouble()));
+      expect(duringDrag.divisions, isNull);
+      expect(changed, isEmpty);
+      await pointer.up();
+      await pointer.removePointer();
+      await tester.pumpAndSettle();
+      expect(changed.single, duringDrag.value.round());
+      expect(tester.getRect(slider), track);
+      await tester.pumpWidget(const SizedBox());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   testWidgets('toolbar brightness dims only the page and can be reset', (
     tester,

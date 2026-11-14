@@ -487,7 +487,7 @@ void main() {
       expect(find.textContaining('Series'), findsOneWidget);
       await tester.tap(find.text('全部'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('系列'));
+      await tester.tap(find.byTooltip('切换到系列'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Series'));
       await tester.pumpAndSettle();
@@ -530,7 +530,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('系列'));
+      await tester.tap(find.byTooltip('切换到系列'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Series'));
       await tester.pumpAndSettle();

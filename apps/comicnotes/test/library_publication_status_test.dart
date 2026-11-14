@@ -86,7 +86,7 @@ void main() {
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
       expect(find.byType(PublicationStatusBadge), findsNothing);
-      await tester.tap(find.text('单本'));
+      await tester.tap(find.byTooltip('切换到单本'));
       await tester.pumpAndSettle();
       expect(find.byType(PublicationStatusBadge), findsNothing);
       app.setShowPublicationStatusOnCovers(true);
@@ -96,7 +96,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(PublicationStatusBadge), findsNothing);
 
-      await tester.tap(find.text('系列'));
+      await tester.tap(find.byTooltip('切换到系列'));
       await tester.pumpAndSettle();
       await _selectFilter(tester, '筛选连载状态', '连载中');
       expect(find.byType(PublicationStatusBadge), findsNothing);
@@ -217,7 +217,7 @@ void main() {
         await tester.tap(find.text('全部').first);
         await tester.pumpAndSettle();
         if (singleBooks) {
-          await tester.tap(find.text('单本'));
+          await tester.tap(find.byTooltip('切换到单本'));
           await tester.pumpAndSettle();
         }
         await tester.tap(find.byTooltip('切换到列表视图'));

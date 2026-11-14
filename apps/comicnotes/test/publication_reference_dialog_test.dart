@@ -193,6 +193,56 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'macOS retries an invalid publication link in the native form',
+    (tester) async {
+      final fixture = _Fixture();
+      addTearDown(fixture.dispose);
+      const forms = MethodChannel('comicnotes/forms');
+      const invalidLink = 'https://example.org/wiki/漫画';
+      const previous = 'https://zh.moegirl.org.cn/Old_title';
+      final saved = Uri.https('zh.moegirl.org.cn', '/New_title');
+      final attempts = [
+        {'link': invalidLink},
+        {'link': 'https://zh.moegirl.org.cn/zh-cn/New_title'},
+        null,
+      ];
+      final calls = <Map<Object?, Object?>>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(forms, (call) async {
+        expect(call.method, 'show');
+        calls.add(call.arguments as Map<Object?, Object?>);
+        return attempts.removeAt(0);
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(forms, null));
+
+      fixture.service.setMoegirlLink('work', Uri.parse(previous));
+      await _open(tester, fixture, size: const Size(880, 800));
+      await tester.tap(find.text('补充链接'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('编辑萌娘百科链接…'));
+      await tester.pumpAndSettle();
+
+      expect(calls, hasLength(2));
+      expect(calls.first['title'], '萌娘百科原文链接');
+      expect((calls.first['fields'] as List).single['value'], previous);
+      expect(calls.last['message'], '请输入萌娘百科的官方条目链接。');
+      expect((calls.last['fields'] as List).single['value'], invalidLink);
+      expect(fixture.service.moegirlLink('work'), saved);
+      expect(find.byType(TextFormField), findsNothing);
+
+      await tester.tap(find.text('编辑萌娘百科链接…'));
+      await tester.pumpAndSettle();
+      expect(calls, hasLength(3));
+      expect((calls.last['fields'] as List).single['value'], saved.toString());
+      expect(fixture.service.moegirlLink('work'), saved);
+      expect(CNModalActivity.active.value, isFalse);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 }
 
 Future<GlobalKey> _open(

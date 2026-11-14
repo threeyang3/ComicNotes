@@ -147,12 +147,12 @@ int? readerVolumeSuggestedNumber(LibraryEntry entry) =>
     ? volumeNumber(entry)
     : null;
 
-String readerVolumeTitle(LibraryEntry entry) {
+String readerVolumeTitle(LibraryEntry entry, {bool includeEdition = true}) {
   final suggestedNumber = readerVolumeSuggestedNumber(entry);
   final title = suggestedNumber == null
       ? _volumeTitle(entry.publication)
       : ImportTitle.volumeLabel(suggestedNumber);
-  final edition = readerVolumeEdition(entry);
+  final edition = includeEdition ? readerVolumeEdition(entry) : null;
   return edition == null ? title : '$title · $edition';
 }
 
