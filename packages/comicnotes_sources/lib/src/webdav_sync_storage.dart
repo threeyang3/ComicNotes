@@ -7,7 +7,9 @@ final class WebDavSyncStorage {
     this._source,
     List<String> parent, {
     required this.incremental,
-  }) : _directory = [
+    required PersistentRangeCache? basesCache,
+  }) : _basesCache = basesCache,
+       _directory = [
          ...parent,
          incremental ? incrementalDirectoryName : compatibleDirectoryName,
        ];
@@ -48,6 +50,7 @@ final class WebDavSyncStorage {
   static final _imageHash = RegExp(r'^[a-f0-9]{64}$');
 
   final WebDavStorageSource _source;
+  final PersistentRangeCache? _basesCache;
   final List<String> _directory;
   List<String> get _images => [..._directory, 'images'];
   List<String> get _bases => [..._directory, 'bases'];
@@ -424,20 +427,46 @@ final class WebDavSyncStorage {
       _baseCache[digest] = cached;
       return cached;
     }
-    final bytes = await _read(
-      _bases,
-      '$digest.json',
-      maximumManifestBytes,
-      cancellation,
-    );
-    if (bytes == null ||
-        bytes.isEmpty ||
-        sha256.convert(bytes).toString() != digest) {
-      throw _invalidDelta;
+    final disk = await _openBaseCache(digest);
+    try {
+      final local = await disk?.read(0);
+      _source.session.check();
+      cancellation?.throwIfCancelled();
+      if (local != null && _validBase(digest, local)) {
+        _rememberBase(digest, local);
+        return local;
+      }
+      final bytes = await _read(
+        _bases,
+        '$digest.json',
+        maximumManifestBytes,
+        cancellation,
+      );
+      if (bytes == null || !_validBase(digest, bytes)) throw _invalidDelta;
+      _rememberBase(digest, bytes);
+      disk?.write(0, bytes);
+      return bytes;
+    } finally {
+      await disk?.close();
     }
-    _rememberBase(digest, bytes);
-    return bytes;
   }
+
+  bool _validBase(String digest, Uint8List bytes) =>
+      bytes.isNotEmpty &&
+      bytes.length <= maximumManifestBytes &&
+      sha256.convert(bytes).toString() == digest;
+
+  Future<PersistentRangeCacheSession?> _openBaseCache(String digest) async =>
+      _basesCache?.open(
+        identity: jsonEncode([
+          _source.endpoint.toString(),
+          _source.id.value,
+          _directory,
+        ]),
+        revision: digest,
+        length: null,
+        blockSize: maximumManifestBytes,
+      );
 
   void _rememberBase(String digest, Uint8List bytes) {
     _baseCacheBytes -= _baseCache.remove(digest)?.length ?? 0;
@@ -481,6 +510,9 @@ final class WebDavSyncStorage {
       await _readBase(digest, cancellation);
     } else {
       _rememberBase(digest, bytes);
+      final disk = await _openBaseCache(digest);
+      disk?.write(0, bytes);
+      await disk?.close();
     }
   }
 

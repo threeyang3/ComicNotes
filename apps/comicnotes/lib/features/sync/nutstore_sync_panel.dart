@@ -18,6 +18,7 @@ const _help = '选择坚果云中的专用文件夹。要在多台设备间同�
 enum _SyncAction {
   chooseDirectory,
   chooseIncrementalDirectory,
+  migrateToIncremental,
   reviewNoteConflicts,
   reviewOrganizationConflicts,
 }
@@ -48,6 +49,24 @@ Future<void> showNutstoreSyncPanel(
       await _reviewOrganizationConflicts(context, model);
       continue;
     }
+    if (action == _SyncAction.migrateToIncremental) {
+      final target = model.target;
+      if (target == null || !model.canMigrateToIncremental) continue;
+      final confirmed = await cnConfirm(
+        context,
+        title: '迁移到增量同步？',
+        message:
+            '漫笺会读取「${target.displayPath}」下的兼容同步资料，建立增量基准后再切换。'
+            '原同步目录会保留。\n\n'
+            '请先让其他设备上传完兼容模式里的本机改动，再逐台迁移。'
+            '各设备切换到增量模式后，就能继续互相同步。',
+        confirm: '开始迁移',
+      );
+      if (confirmed && context.mounted && identical(model.target, target)) {
+        await model.migrateToIncremental();
+      }
+      continue;
+    }
     final destination = await chooseRemoteFolder(
       context,
       sources: sources,
@@ -66,7 +85,7 @@ Future<void> showNutstoreSyncPanel(
       title: incremental ? '启用增量同步？' : '使用此目录同步？',
       message:
           '同步数据将写入「${destination.displayPath}」下的 $directoryName 文件夹。'
-          '${incremental ? '\n\n请先在各设备用原模式完成一次同步，再把需要互通的设备切到此模式。旧版设备仍使用原同步目录，切换后不会收到这里的新改动。' : ''}',
+          '${incremental ? '\n\n其他设备需要使用同一个目录和增量模式。已有兼容同步的设备可使用「迁移到增量同步」。' : ''}',
       confirm: '启用同步',
     );
     if (!confirmed || !context.mounted) continue;
@@ -132,8 +151,8 @@ Future<_SyncAction?> _showOptions(
       },
       {
         'type': 'button',
-        'id': 'chooseIncremental',
-        'label': '选择增量同步目录…',
+        'id': model.canMigrateToIncremental ? 'migrate' : 'chooseIncremental',
+        'label': model.canMigrateToIncremental ? '迁移到增量同步…' : '选择增量同步目录…',
         'enabled': !model.busy,
       },
       if (model.target != null)
@@ -156,6 +175,8 @@ Future<_SyncAction?> _showOptions(
             await panel.close(_SyncAction.chooseDirectory.name);
           case 'chooseIncremental':
             await panel.close(_SyncAction.chooseIncrementalDirectory.name);
+          case 'migrate':
+            await panel.close(_SyncAction.migrateToIncremental.name);
           case 'reviewNoteConflicts':
             await panel.close(_SyncAction.reviewNoteConflicts.name);
           case 'reviewOrganizationConflicts':
@@ -255,9 +276,11 @@ Future<_SyncAction?> _showOptions(
                 ? null
                 : () => Navigator.pop(
                     context,
-                    _SyncAction.chooseIncrementalDirectory,
+                    model.canMigrateToIncremental
+                        ? _SyncAction.migrateToIncremental
+                        : _SyncAction.chooseIncrementalDirectory,
                   ),
-            child: const Text('增量同步…'),
+            child: Text(model.canMigrateToIncremental ? '迁移到增量同步…' : '增量同步…'),
           ),
         ],
       ),

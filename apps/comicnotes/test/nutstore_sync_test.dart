@@ -35,6 +35,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'remote_fixture.dart';
 
 const _directory = '/dav/Sync/Manjian Sync/';
+const _incrementalDirectory = '/dav/Sync/Manjian Sync Incremental/';
 final _target = SourceLocator('webdav:/Sync/');
 const _document = DocumentId('volume-1');
 const _series = SeriesId('series-1');
@@ -81,6 +82,260 @@ const _oldFile =
     '${_directory}manjian-progress-00000000-0000-4000-8000-000000000001.json';
 
 void main() {
+  test(
+    'migrates two existing devices and downloads small edits after restart',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('nutstore-migration-');
+      addTearDown(() => temp.delete(recursive: true));
+      final dav =
+          await _DavFixture.start(); // No ETag in either listings or GET.
+      const sourceA = SourceId('migration-a');
+      const sourceB = SourceId('migration-b');
+      var a = _device(temp, dav.endpoint, sourceA.value);
+      var b = _device(temp, dav.endpoint, sourceB.value);
+      final when = DateTime.utc(2026, 11, 13);
+      final book = _editorialBook();
+      a.catalog.add(book);
+
+      Annotation bookmark(int index, String body, DateTime updatedAt) =>
+          Annotation(
+            id: 'migration-note-${index.toString().padLeft(3, '0')}',
+            documentId: _document.value,
+            publicationId: _publication.value,
+            pageId: book.document.pages.first.id.value,
+            pageIndex: 0,
+            kind: AnnotationKind.bookmark,
+            body: body,
+            createdAt: when,
+            updatedAt: updatedAt,
+          );
+      for (var index = 0; index < 80; index++) {
+        final owner = index.isEven ? a : b;
+        owner.notes.store.save(
+          bookmark(index, '原有笔记 $index ${'x' * 160}', when),
+        );
+      }
+      void updateProgress(NutstoreSyncController device, int page) {
+        device.catalog.updateProgress(
+          DocumentProgress(
+            documentId: _document,
+            pageId: book.document.pages[page].id,
+            pageIndex: page,
+            updatedAt: when.add(Duration(minutes: page)),
+          ),
+        );
+      }
+
+      updateProgress(a, 1);
+      final coverDirectory = await Directory(
+        '${temp.path}/migration-a/metadata-covers',
+      ).create();
+      final png = image.encodePng(image.Image(width: 8, height: 8));
+      final excerptPng = image.encodePng(image.Image(width: 9, height: 9));
+      final cover = await File(
+        '${coverDirectory.path}/migration.png',
+      ).writeAsBytes(png);
+      a.catalog.saveSeries(
+        Series(id: _series, title: '保留书目', coverUri: cover.uri),
+      );
+      final excerpt = Annotation(
+        id: 'migration-excerpt',
+        documentId: _document.value,
+        publicationId: _publication.value,
+        pageId: book.document.pages.first.id.value,
+        pageIndex: 0,
+        kind: AnnotationKind.region,
+        region: NormalizedRect(.1, .1, .5, .5),
+        body: '带截图的旧笔记',
+        createdAt: when,
+        updatedAt: when,
+      );
+      await b.notes.attachments.restoreExact(
+        excerpt,
+        ResolvedAnnotationImage(
+          bytes: excerptPng,
+          quality: AnnotationImageQuality.original,
+          alreadyCropped: true,
+        ),
+      );
+      b.notes.store.save(excerpt);
+      const baiduId = SourceId('migration-baidu');
+      b.accounts.save(
+        SourceAccount(
+          id: baiduId,
+          provider: 'baidu',
+          accountId: '123456',
+          authProfileId: 'development:fixture',
+          displayName: '保留来源配置',
+          credentialRef: _baiduCredentialRef,
+          createdAt: when,
+          updatedAt: when,
+          lifecycle: SourceLifecycle.configured,
+          enabled: true,
+        ),
+      );
+
+      // B has published changes A has not read yet.
+      _saveEditorial(a, _editorialContent('旧目录里的第一话'));
+      await a.chooseFolder(sourceA, _target);
+      await b.chooseFolder(sourceB, _target);
+      expect(a.message, isNull);
+      expect(b.message, isNull);
+      expect(a.notes.store.readAllForSync(), hasLength(40));
+      final ids = [a.target!.deviceId, b.target!.deviceId];
+      final oldFiles = {
+        for (final entry in dav.files.entries)
+          if (entry.key.startsWith(_directory)) entry.key: entry.value.toList(),
+      };
+      final compatB = '${_directory}manjian-progress-${ids[1]}.json';
+      final incrementalA =
+          '${_incrementalDirectory}manjian-progress-${ids[0]}.json';
+      final incrementalB =
+          '${_incrementalDirectory}manjian-progress-${ids[1]}.json';
+
+      // A failed read of the old data and a failed publish both retain the setup.
+      dav.transfers.clear();
+      dav.forbiddenPath = compatB;
+      await a.migrateToIncremental();
+      expect(a.message, contains('HTTP 403'));
+      expect(a.target!.incremental, isFalse);
+      expect(
+        dav.files.keys.where((p) => p.startsWith(_incrementalDirectory)),
+        isEmpty,
+      );
+      dav.forbiddenPath = null;
+      dav.failMoveOnce = incrementalA;
+      await a.migrateToIncremental();
+      expect(a.target!.incremental, isFalse);
+      expect(a.message, contains('仍使用兼容同步'));
+      expect(
+        (jsonDecode(await a.settings.readAsString()) as Map)['incremental'],
+        isNull,
+      );
+      expect(a.notes.store.readAllForSync(), hasLength(81));
+      expect(dav.files.containsKey(incrementalA), isFalse);
+
+      await a.migrateToIncremental();
+      await b.migrateToIncremental();
+      for (final (index, device) in [a, b].indexed) {
+        expect(device.message, isNull);
+        expect(device.target!.incremental, isTrue);
+        expect(device.target!.deviceId, ids[index]);
+        expect(device.target!.sourceId, [sourceA, sourceB][index]);
+        expect(device.target!.directory, _target);
+        expect(device.catalog.entries.single.series.title, '保留书目');
+        expect(device.catalog.entries.single.progress?.pageIndex, 1);
+        expect(
+          device.catalog.editorialContent(_document)!.chapters.single.title,
+          '旧目录里的第一话',
+        );
+        expect(device.notes.store.readAllForSync(), hasLength(81));
+        expect(
+          (await device.notes.attachments.read(excerpt))?.bytes,
+          excerptPng,
+        );
+        expect(
+          await File.fromUri(
+            device.catalog.entries.single.series.coverUri!,
+          ).readAsBytes(),
+          png,
+        );
+        final account = device.accounts.all().singleWhere(
+          (row) => row.provider == 'baidu',
+        );
+        expect(account.accountId, '123456');
+        if (index == 1) expect(account.credentialRef, _baiduCredentialRef);
+      }
+      expect({
+        for (final entry in dav.files.entries)
+          if (entry.key.startsWith(_directory)) entry.key: entry.value,
+      }, oldFiles);
+      expect(
+        dav.transfers.where(
+          (r) => r.method == 'PUT' && r.path.startsWith(_directory),
+        ),
+        isEmpty,
+      );
+
+      Future<void> sync(NutstoreSyncController device) async {
+        await device.syncNow();
+        expect(device.message, isNull);
+      }
+
+      await sync(a);
+      await sync(b);
+      final bases = {
+        for (final entry in dav.files.entries)
+          if (entry.key.startsWith('${_incrementalDirectory}bases/'))
+            entry.key: entry.value.length,
+      };
+      final mainBaseSizes = [
+        for (final path in [incrementalA, incrementalB])
+          bases['${_incrementalDirectory}bases/${(jsonDecode(utf8.decode(dav.files[path]!)) as Map)['base']}.json']!,
+      ];
+      expect(mainBaseSizes, everyElement(greaterThan(15000)));
+
+      Future<void> measure(
+        String label,
+        NutstoreSyncController receiver,
+        String changedPath,
+        int baseSize,
+      ) async {
+        dav.transfers.clear();
+        await sync(receiver);
+        final reads = dav.transfers
+            .where((r) => r.method == 'GET' && r.bytes > 0)
+            .toList();
+        expect(
+          reads.any(
+            (r) => r.path.startsWith(_directory) || r.path.contains('/bases/'),
+          ),
+          isFalse,
+        );
+        final changed = reads.singleWhere((r) => r.path == changedPath);
+        final total = reads.fold<int>(0, (bytes, read) => bytes + read.bytes);
+        expect(changed.bytes, lessThan(baseSize ~/ 10));
+        expect(total, lessThan(baseSize ~/ 10));
+        final writes = dav.transfers.where((r) => r.method == 'PUT');
+        expect(writes.every((r) => !r.path.contains('/bases/')), isTrue);
+        debugPrint(
+          'NUTSTORE MIGRATION $label: base $baseSize B, changed index ${changed.bytes} B, all file downloads $total B',
+        );
+      }
+
+      final changedNote = bookmark(
+        20,
+        '只改一条笔记',
+        when.add(const Duration(seconds: 1)),
+      );
+      a.notes.store.save(changedNote);
+      await sync(a);
+      b = await _restartDevice(temp, b, dav.endpoint, sourceB.value);
+      await measure(
+        'one note after restart',
+        b,
+        incrementalA,
+        mainBaseSizes[0],
+      );
+      expect(b.notes.store.noteForSync(changedNote.id)?.body, changedNote.body);
+
+      await sync(
+        a,
+      ); // Both devices have observed the note before changing progress.
+      updateProgress(b, 2);
+      await sync(b);
+      a = await _restartDevice(temp, a, dav.endpoint, sourceA.value);
+      await measure(
+        'one progress after restart',
+        a,
+        incrementalB,
+        mainBaseSizes[1],
+      );
+      expect(a.catalog.entries.single.progress?.pageIndex, 2);
+      expect(a.notes.store.readAllForSync(), hasLength(81));
+    },
+  );
+
   test(
     'incremental WebDAV sends a small patch and exchanges offline edits',
     () async {
@@ -2925,15 +3180,15 @@ NutstoreSyncController _device(
   String name, {
   bool quarkAccounts = false,
   bool inMemory = false,
+  bool reopen = false,
   void Function()? onAccountsMerged,
 }) {
   final path = '${temp.path}/$name';
-  Directory(path).createSync();
+  if (!reopen) Directory(path).createSync();
   final database = inMemory
       ? sqlite3.openInMemory()
       : sqlite3.open('$path/library.sqlite3');
   final catalog = SqliteLibraryCatalog(database);
-  addTearDown(catalog.close);
   final source = WebDavStorageSource(
     id: SourceId(name),
     displayName: 'Fixture Nutstore',
@@ -2942,10 +3197,10 @@ NutstoreSyncController _device(
     password: _davPassword,
     allowInsecureLoopback: true,
   );
-  addTearDown(source.dispose);
   final now = DateTime.utc(2026, 11, 1);
-  final accounts = SqliteSourceAccountStore(database)
-    ..save(
+  final accounts = SqliteSourceAccountStore(database);
+  if (!reopen) {
+    accounts.save(
       SourceAccount(
         id: source.id,
         provider: 'nutstore',
@@ -2959,6 +3214,7 @@ NutstoreSyncController _device(
         enabled: true,
       ),
     );
+  }
   final controller = NutstoreSyncController(
     settings: File('$path/sync.json'),
     notes: NotesSyncData(
@@ -2971,8 +3227,31 @@ NutstoreSyncController _device(
     onAccountsMerged: onAccountsMerged,
     quarkAccountSyncEnabled: quarkAccounts,
   );
-  addTearDown(controller.dispose);
+  addTearDown(() {
+    // An explicit restart may already have closed this instance.
+    if (source.session.active) {
+      controller.dispose();
+      source.dispose();
+      catalog.close();
+    }
+  });
   return controller;
+}
+
+Future<NutstoreSyncController> _restartDevice(
+  Directory temp,
+  NutstoreSyncController device,
+  Uri endpoint,
+  String name,
+) async {
+  device.dispose();
+  (device.registry.require(SourceId(name)) as WebDavStorageSource).dispose();
+  device.catalog.close();
+  final restarted = _device(temp, endpoint, name, reopen: true);
+  restarted.setPollingPaused(true);
+  await restarted.restore();
+  expect(restarted.target!.incremental, isTrue);
+  return restarted;
 }
 
 final class _DavFixture {
@@ -2983,6 +3262,7 @@ final class _DavFixture {
   int moves = 0;
   String? failPutOnce;
   String? forbiddenPath;
+  String? failMoveOnce;
   bool listingTags = false, responseTags = false;
   final transfers = <({String method, String path, int bytes})>[];
 
@@ -3112,6 +3392,11 @@ final class _DavFixture {
       case 'MOVE':
         final destination = Uri.parse(request.headers.value('Destination')!);
         final target = Uri.decodeComponent(destination.path);
+        if (target == failMoveOnce) {
+          failMoveOnce = null;
+          response.statusCode = HttpStatus.serviceUnavailable;
+          break;
+        }
         expect(
           target,
           anyOf(
