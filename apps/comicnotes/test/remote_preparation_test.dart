@@ -34,6 +34,58 @@ void main() {
   );
 
   test(
+    'series cover repair retries failed entries once and reuses thumbnails',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'manjian-cover-repair-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final catalog = SqliteLibraryCatalog(db);
+      final remote = RemoteFixture(remoteArchive(count: 2));
+      final registry = SourceRegistry([remote]);
+      final importer = AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: checkImage,
+      );
+      final book = await register(importer, registry, remote, 'retry');
+      final id = book.entry.document.id;
+      catalog.setPreparationError(id, 'previous PDF preparation failure');
+      late final RemotePreparationController controller;
+      final covers = CoverCache(
+        directory: directory.path,
+        openDocument: (_) =>
+            throw StateError('already-open cover should be reused'),
+        prepareDocument: (id) => controller.prepareForCover(id),
+      );
+      controller = RemotePreparationController(
+        catalog: catalog,
+        registry: registry,
+        importer: importer,
+        covers: covers,
+        openRaw: (_) =>
+            throw StateError('cover retry must not open the reader'),
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await covers.dispose();
+      });
+      expect(await controller.prepareForCover(id), isNull);
+      expect(remote.opens, 0);
+      expect(await controller.repairCovers([id, id]), (ready: 1, failed: 0));
+      expect(remote.opens, 1);
+      expect(remote.closes, 1);
+      final document = catalog.browseDocument(id)!.document;
+      expect(document.needsPreparation, isFalse);
+      expect(document.preparationError, isNull);
+      expect(await covers.load(document, cachedOnly: true), isNotNull);
+      expect(await controller.repairCovers([id]), (ready: 1, failed: 0));
+      expect(remote.opens, 1);
+    },
+  );
+
+  test(
     'foreground preparation opens once and hands off its first page',
     () async {
       final db = sqlite3.openInMemory();

@@ -58,6 +58,36 @@ void main() {
     },
   );
 
+  test('cancelling the owner interrupts its remote range read', () async {
+    final source = _CancellableSource()..lengthGate.complete(8);
+    final owner = CancellationController();
+    final cache = CachedRandomAccessDataSource(
+      source,
+      blockSize: 4,
+      maxCachedBytes: 8,
+      ownerCancellation: owner.token,
+    );
+    addTearDown(cache.close);
+
+    final rejected = expectLater(
+      cache.read(0, 4),
+      throwsA(
+        isA<SourceException>().having(
+          (error) => error.kind,
+          'kind',
+          SourceErrorKind.cancelled,
+        ),
+      ),
+    );
+    await source.readStarted.future;
+    owner.cancel();
+    await rejected;
+    await cache.close();
+    expect(source.readGate.isCompleted, isFalse);
+    expect(source.closes, 1);
+    source.readGate.complete(Uint8List(4));
+  });
+
   test('cleanup error is shared and does not repeat upstream close', () async {
     final source = _Source()..failClose = true;
     final cache = CachedRandomAccessDataSource(
@@ -102,5 +132,18 @@ class _Source implements RandomAccessDataSource {
   Future<void> close() async {
     closes++;
     if (failClose) throw StateError('Synthetic upstream close failure');
+  }
+}
+
+class _CancellableSource extends _Source
+    implements CancellableRandomAccessDataSource {
+  @override
+  Future<Uint8List> readCancellable(
+    int offset,
+    int maxLength, {
+    CancellationToken? cancellation,
+  }) {
+    final reading = read(offset, maxLength);
+    return cancellation?.wait(reading) ?? reading;
   }
 }

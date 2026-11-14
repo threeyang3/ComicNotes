@@ -142,6 +142,36 @@ class EditorialAccessScope extends InheritedWidget {
     }
   }
 
+  Future<void> openSeries(BuildContext context, SeriesId seriesId) async {
+    final library = catalog;
+    if (library is! SqliteLibraryCatalog) return;
+    final choice = await showDialog<EditorialVolumeChoice>(
+      context: context,
+      builder: (_) =>
+          EditorialVolumePicker(catalog: library, seriesId: seriesId),
+    );
+    if (!context.mounted || choice == null) return;
+    if (choice.batch.isNotEmpty) {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => BatchChapterReviewDialog(
+          catalog: library,
+          ids: choice.batch,
+          openDocument: openDocument,
+          native: native ?? NativeEditorial(),
+          onSaved: _notifySaved,
+        ),
+      );
+    } else if (choice.id case final id?) {
+      if (choice.online) {
+        await match(context, id);
+      } else {
+        await edit(context, id);
+      }
+    }
+  }
+
   @override
   bool updateShouldNotify(EditorialAccessScope old) =>
       old.catalog != catalog ||
@@ -163,35 +193,10 @@ class _SeriesEditorialButtonState extends State<SeriesEditorialButton> {
   bool _busy = false;
 
   Future<void> _open(EditorialAccessScope access) async {
-    final catalog = access.catalog;
-    if (_busy || catalog is! SqliteLibraryCatalog) return;
+    if (_busy || !access.supported) return;
     setState(() => _busy = true);
     try {
-      final choice = await showDialog<EditorialVolumeChoice>(
-        context: context,
-        builder: (_) =>
-            EditorialVolumePicker(catalog: catalog, seriesId: widget.seriesId),
-      );
-      if (!mounted || choice == null) return;
-      if (choice.batch.isNotEmpty) {
-        await showDialog<void>(
-          context: context,
-          barrierDismissible: false,
-          builder: (_) => BatchChapterReviewDialog(
-            catalog: catalog,
-            ids: choice.batch,
-            openDocument: access.openDocument,
-            native: access.native ?? NativeEditorial(),
-            onSaved: access._notifySaved,
-          ),
-        );
-      } else if (choice.id case final id?) {
-        if (choice.online) {
-          await access.match(context, id);
-        } else {
-          await access.edit(context, id);
-        }
-      }
+      await access.openSeries(context, widget.seriesId);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

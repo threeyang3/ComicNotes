@@ -23,6 +23,50 @@ import 'package:image/image.dart' as img;
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  for (final stage in ['opening document', 'rendering first page']) {
+    testWidgets('cancel quietly while $stage and release the document', (
+      tester,
+    ) async {
+      _viewport(tester);
+      final fixture = _Fixture();
+      final opening = Completer<ComicDocument>();
+      final reading = Completer<void>();
+      final document = _Document(beforeRead: () => reading.future);
+      final cancel = CancellationController();
+      await _launcher(
+        tester,
+        fixture,
+        page: null,
+        lookupOnly: false,
+        openingCancellation: cancel,
+        openDocument: () => opening.future,
+      );
+      await tester.tap(find.text('查阅'));
+      await tester.pump();
+      if (stage == 'rendering first page') {
+        opening.complete(document);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(document.readPages, isNotEmpty);
+      }
+      await tester.tap(find.byKey(const ValueKey('reader-cancel-opening')));
+      await tester.pumpAndSettle();
+      expect(cancel.token.isCancelled, isTrue);
+      expect(find.byType(ReaderOpeningIndicator), findsNothing);
+      expect(find.byType(ComicReaderScreen), findsNothing);
+      if (!opening.isCompleted) opening.complete(document);
+      reading.complete();
+      await tester.pumpAndSettle();
+      expect(document.closed, isTrue);
+      expect(
+        fixture.catalog.browseDocument(document.id)?.progress?.updatedAt,
+        fixture.progress.updatedAt,
+      );
+      expect(find.byType(SnackBar), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final outcome in ['ready', 'page error', 'close', 'open error']) {
     testWidgets('opening feedback follows the first screen: $outcome', (
       tester,
@@ -340,6 +384,10 @@ void main() {
       _sendSourceLink(tester, documentLink);
       await tester.pumpAndSettle();
       expect(fixture.opens, 1);
+      await _pumpExternalWork(
+        tester,
+        () => find.byType(ReaderOpeningIndicator).evaluate().isEmpty,
+      );
       await tester.tap(find.byTooltip('下一页'));
       await tester.pumpAndSettle();
       expect(find.text('2 / 3'), findsOneWidget);
@@ -347,6 +395,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('1 / 3'), findsOneWidget);
       expect(fixture.opens, 2);
+      await _pumpExternalWork(
+        tester,
+        () => find.byType(ReaderOpeningIndicator).evaluate().isEmpty,
+      );
       await tester.tap(find.byTooltip('添加笔记'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('整页笔记'));
@@ -406,7 +458,12 @@ void main() {
       );
       expect(openedIds, List.filled(5, documentId));
 
+      await _pumpExternalWork(
+        tester,
+        () => find.byType(ReaderOpeningIndicator).evaluate().isEmpty,
+      );
       await tester.pageBack();
+      await tester.pumpAndSettle();
       _sendSourceLink(tester, seriesLink);
       await tester.pumpAndSettle();
       expect(find.text('作品详情'), findsOneWidget);
@@ -1152,6 +1209,7 @@ Future<void> _launcher(
   ComicDocument? openedDocument,
   Future<ComicDocument> Function()? openDocument,
   ValueChanged<bool>? onLoading,
+  CancellationController? openingCancellation,
   bool lookupOnly = true,
 }) async {
   final launcher = ReaderLauncher(
@@ -1177,6 +1235,7 @@ Future<void> _launcher(
                   targetPageId: page,
                   targetAnnotation: note,
                   lookupOnly: lookupOnly,
+                  openingCancellation: openingCancellation,
                   onLoading: (value) {
                     onLoading?.call(value);
                     if (context.mounted) refresh(() => opening = value);
@@ -1184,7 +1243,15 @@ Future<void> _launcher(
                 ),
                 child: const Text('查阅'),
               ),
-              if (opening) const ReaderOpeningIndicator(),
+              if (opening)
+                ReaderOpeningIndicator(
+                  onCancel: openingCancellation == null
+                      ? null
+                      : () {
+                          openingCancellation.cancel();
+                          refresh(() => opening = false);
+                        },
+                ),
             ],
           ),
         ),

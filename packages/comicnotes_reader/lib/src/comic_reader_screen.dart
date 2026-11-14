@@ -79,6 +79,7 @@ class ComicReaderScreen extends StatefulWidget {
     this.onPageChanged,
     this.onPageFrameReady,
     this.showOpeningIndicator = false,
+    this.onCancelOpening,
     this.openPageClock,
     this.onProgressChanged,
     this.annotations = const [],
@@ -134,6 +135,7 @@ class ComicReaderScreen extends StatefulWidget {
 
   /// Show opening feedback until the initial viewport renders or fails.
   final bool showOpeningIndicator;
+  final VoidCallback? onCancelOpening;
   final String? title;
   final String? subtitle;
   final int initialPage;
@@ -244,13 +246,19 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         lifecycle == null || lifecycle == AppLifecycleState.resumed;
     _updateReadAheadPause();
     _pageCache.focus(_pagesFor(_page));
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _lookupOnly) return;
-      widget.onProgressChanged?.call(
-        _page,
-        _pagesFor(_page).contains(widget.document.pageCount - 1),
+    if (!_canCancelOpening) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _reportInitialProgress(),
       );
-    });
+    }
+  }
+
+  void _reportInitialProgress() {
+    if (!mounted || _lookupOnly || _leavingReader) return;
+    widget.onProgressChanged?.call(
+      _page,
+      _pagesFor(_page).contains(widget.document.pageCount - 1),
+    );
   }
 
   @override
@@ -397,6 +405,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   }
 
   void _reportPage(int page) {
+    if (_canCancelOpening || _leavingReader) return;
     if (_lookupOnly) {
       widget.onLookupPageChanged?.call();
       return;
@@ -494,7 +503,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   }
 
   Future<void> _closeReader({VoidCallback? onClose}) async {
-    if (_savingCapture) return;
+    if (_savingCapture || _leavingReader) return;
     final route = ModalRoute.of(context);
     if (_volumeBusy) widget.onCancelVolume?.call();
     if (_draft != null &&
@@ -503,6 +512,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     }
     if (!mounted || route?.isCurrent == false) return;
     _pauseReadAheadForExit();
+    if (_canCancelOpening) widget.onCancelOpening?.call();
     setState(() => _allowClose = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || route?.isCurrent == false) return;
@@ -654,6 +664,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   final _transform = TransformationController();
   Size _viewportSize = Size.zero;
   double _zoomScale = 1, _brightness = 1;
+  late ReaderTone _tone;
   bool _focusMode = false;
   bool _hoverControls = false;
   bool _pointerInControls = false;
@@ -680,6 +691,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     swapSplitHalves: _swapSplitHalves,
     coverAlone: _coverAlone,
     brightness: _brightness,
+    tone: _tone,
     turnEffect: _turnEffect.name,
   );
   void _applyPreferences(ReaderPreferences value) {
@@ -695,6 +707,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _swapSplitHalves = value.swapSplitHalves;
     _coverAlone = value.coverAlone;
     _brightness = value.brightness;
+    _tone = value.tone;
     _turnEffect = ReaderTurnEffect.values.byName(value.turnEffect);
   }
 
@@ -1144,7 +1157,16 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         'max': 1.0,
         'value': _brightness,
       },
-      {'label': '仅调整阅读画面，不改变系统亮度。'},
+      {
+        'type': 'choice',
+        'id': 'tone',
+        'label': '页面色调',
+        'value': _tone.name,
+        'options': [
+          for (final tone in ReaderTone.values)
+            {'value': tone.name, 'label': tone.label},
+        ],
+      },
       {'label': 'G 章节目录 · ＋ / － 缩放 · 0 重置 · F 沉浸阅读'},
     ];
     panel = CNNativePanel(
@@ -1165,6 +1187,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             _zoom(1);
           case 'brightness':
             _setReadingBrightness((value as num).toDouble());
+          case 'tone':
+            _setReadingTone(ReaderTone.values.byName(value as String));
         }
         await panel.update(items());
       },
@@ -1177,6 +1201,93 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     setState(() => _brightness = value.clamp(.2, 1));
     _savePreferences();
   }
+
+  void _setReadingTone(ReaderTone tone) {
+    if (_tone == tone) return;
+    setState(() {
+      _stopPageTurn();
+      _tone = tone;
+    });
+    _savePreferences();
+  }
+
+  ColorFilter? get _toneFilter => switch (_tone) {
+    ReaderTone.original => null,
+    ReaderTone.paper => const ColorFilter.matrix([
+      0.96,
+      0,
+      0,
+      0,
+      6,
+      0,
+      0.91,
+      0,
+      0,
+      5,
+      0,
+      0,
+      0.83,
+      0,
+      3,
+      0,
+      0,
+      0,
+      1,
+      0,
+    ]),
+    ReaderTone.kindle => const ColorFilter.matrix([
+      0.205,
+      0.689,
+      0.070,
+      0,
+      8,
+      0.203,
+      0.682,
+      0.069,
+      0,
+      7,
+      0.195,
+      0.656,
+      0.066,
+      0,
+      6,
+      0,
+      0,
+      0,
+      1,
+      0,
+    ]),
+  };
+
+  Widget _tonePage(Widget page) => switch (_toneFilter) {
+    final filter? => ColorFiltered(colorFilter: filter, child: page),
+    null => page,
+  };
+
+  Widget _toneChoices(VoidCallback refresh) => Wrap(
+    spacing: 8,
+    runSpacing: 4,
+    children: [
+      for (final tone in ReaderTone.values)
+        ChoiceChip(
+          avatar: CircleAvatar(
+            radius: 7,
+            backgroundColor: switch (tone) {
+              ReaderTone.original => Colors.white,
+              ReaderTone.paper => const Color(0xFFFAEDD7),
+              ReaderTone.kindle => const Color(0xFFFEFAF0),
+            },
+          ),
+          label: Text(tone.label),
+          selected: _tone == tone,
+          showCheckmark: false,
+          onSelected: (_) {
+            _setReadingTone(tone);
+            refresh();
+          },
+        ),
+    ],
+  );
 
   Widget _readingBrightnessSlider(VoidCallback refresh) => _readerSliderOverlay(
     Slider(
@@ -1199,7 +1310,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       builder: (context) => StatefulBuilder(
         builder: (context, refresh) => CNDialog(
           maxWidth: 340,
-          title: const Text('阅读亮度'),
+          title: const Text('亮度与色调'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1212,7 +1323,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                 ],
               ),
               _readingBrightnessSlider(() => refresh(() {})),
-              const Text('只调整漫画画面，不改变系统亮度。', style: TextStyle(fontSize: 12)),
+              const Divider(height: 24),
+              const Text('页面色调', style: TextStyle(fontSize: 13)),
+              const SizedBox(height: 6),
+              _toneChoices(() => refresh(() {})),
             ],
           ),
           actions: [
@@ -1310,10 +1424,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                         style: const TextStyle(fontSize: 13),
                       ),
                       _readingBrightnessSlider(() => refresh(() {})),
-                      const Text(
-                        '只调整阅读画面，不改变系统亮度。',
-                        style: TextStyle(fontSize: 11),
-                      ),
+                      const Divider(),
+                      const Text('页面色调', style: TextStyle(fontSize: 13)),
+                      _toneChoices(() => refresh(() {})),
                       const Divider(),
                       const Text('''G  章节目录
 ＋ / －  缩放    0  重置
@@ -2118,6 +2231,7 @@ Shift + ↑ / ↓  左转／右转当前页
             image: image,
             half: split.half,
             rotation: split.rotation,
+            colorFilter: _toneFilter,
           ).paint(canvas, source.box.size);
         } else {
           final box = source.box as RenderImage;
@@ -2128,6 +2242,7 @@ Shift + ↑ / ↓  左转／右转当前页
             scale: box.scale,
             fit: box.fit,
             alignment: box.alignment.resolve(box.textDirection),
+            colorFilter: _toneFilter,
             filterQuality: FilterQuality.low,
           );
         }
@@ -2841,6 +2956,11 @@ Shift + ↑ / ↓  左转／右转当前页
         return;
       }
     }
+    if (_canCancelOpening) {
+      if (event.logicalKey == LogicalKeyboardKey.escape)
+        unawaited(_closeReader());
+      return;
+    }
     switch (event.logicalKey) {
       case LogicalKeyboardKey.keyG:
         if (!_volumeBusy) unawaited(_openNavigator());
@@ -2907,6 +3027,7 @@ Shift + ↑ / ↓  左转／右转当前页
     _sourceHighlightTimer?.cancel();
     _hoverHideTimer?.cancel();
     _leavingReader = true;
+    if (_canCancelOpening) widget.onCancelOpening?.call();
     _releasePageTurn();
     _pageReveal.dispose();
     _transform.dispose();
@@ -2964,7 +3085,7 @@ Shift + ↑ / ↓  左转／右转当前页
       ),
       _readingLayoutMenu(toolbarButton),
       IconButton(
-        tooltip: '阅读亮度',
+        tooltip: '亮度与色调',
         onPressed: _volumeBusy ? null : _openReadingBrightness,
         style: toolbarButton,
         icon: Icon(CupertinoIcons.sun_max, size: iconSize),
@@ -3287,7 +3408,11 @@ Shift + ↑ / ↓  左转／右转当前页
                   ),
                 ],
                 if (_openingPagePending && !_volumeBusy)
-                  ReaderOpeningIndicator(title: widget.title),
+                  ReaderOpeningIndicator(
+                    title: widget.title,
+                    onCancel: _canCancelOpening ? _closeReader : null,
+                    blockBackground: _canCancelOpening,
+                  ),
                 if (_lookupOnly || _annotationMode || _volumeBusy)
                   Positioned(
                     top: 0,
@@ -3984,36 +4109,40 @@ Shift + ↑ / ↓  左转／右转当前页
         !_usesSpreads &&
         pageCount == 1 &&
         _layout != ReaderLayout.continuous) {
-      return _SplitWidePageImage(
-        imageKey: _pagedImages.putIfAbsent(pageIndex, GlobalKey.new),
-        imageProvider: _readerImages.image(bytes, width: cacheWidth),
-        rotation: rotation,
-        fit: _fit.boxFit,
-        direction: _direction,
-        swapHalves: _swapSplitHalves,
-        half: _interactivePageTurn && pageIndex == _interactivePreviewPage
-            ? (_interactivePreviewHalf ?? _splitHalf)
-            : _splitHalf,
-        onAspectRatioChanged: (ratio) =>
-            _onPageAspectRatioDetected(pageIndex, ratio),
-        onPaintReady: () => _onPagePaintReady(pageIndex),
-        onPaintFailed: () => _settleOpening([pageIndex], failed: true),
-        showLoadingIndicator: !_openingPagePending,
+      return _tonePage(
+        _SplitWidePageImage(
+          imageKey: _pagedImages.putIfAbsent(pageIndex, GlobalKey.new),
+          imageProvider: _readerImages.image(bytes, width: cacheWidth),
+          rotation: rotation,
+          fit: _fit.boxFit,
+          direction: _direction,
+          swapHalves: _swapSplitHalves,
+          half: _interactivePageTurn && pageIndex == _interactivePreviewPage
+              ? (_interactivePreviewHalf ?? _splitHalf)
+              : _splitHalf,
+          onAspectRatioChanged: (ratio) =>
+              _onPageAspectRatioDetected(pageIndex, ratio),
+          onPaintReady: () => _onPagePaintReady(pageIndex),
+          onPaintFailed: () => _settleOpening([pageIndex], failed: true),
+          showLoadingIndicator: !_openingPagePending,
+        ),
       );
     }
-    return RotatedBox(
-      quarterTurns: rotation.quarterTurns,
-      child: Image(
-        image: _readerImages.image(bytes, width: cacheWidth),
-        key: _pagedImages.putIfAbsent(pageIndex, GlobalKey.new),
-        fit: _fitForRotation(_fit.boxFit, rotation.quarterTurns),
-        excludeFromSemantics: true,
-        filterQuality: FilterQuality.medium,
-        errorBuilder: (_, error, _) => _pageImageFailure(pageIndex, error),
-        frameBuilder: (_, child, frame, _) {
-          if (frame != null) _onPagePaintReady(pageIndex);
-          return child;
-        },
+    return _tonePage(
+      RotatedBox(
+        quarterTurns: rotation.quarterTurns,
+        child: Image(
+          image: _readerImages.image(bytes, width: cacheWidth),
+          key: _pagedImages.putIfAbsent(pageIndex, GlobalKey.new),
+          fit: _fitForRotation(_fit.boxFit, rotation.quarterTurns),
+          excludeFromSemantics: true,
+          filterQuality: FilterQuality.medium,
+          errorBuilder: (_, error, _) => _pageImageFailure(pageIndex, error),
+          frameBuilder: (_, child, frame, _) {
+            if (frame != null) _onPagePaintReady(pageIndex);
+            return child;
+          },
+        ),
       ),
     );
   }
@@ -4028,11 +4157,13 @@ Shift + ↑ / ↓  左转／右转当前页
 
   late bool _openingPagePending;
   final _openingPainted = <int>{};
+  bool get _canCancelOpening =>
+      _openingPagePending && widget.onCancelOpening != null;
 
   void _settleOpening(List<int> pages, {bool failed = false}) {
     if (!_openingPagePending) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_openingPagePending) return;
+      if (!mounted || !_openingPagePending || _leavingReader) return;
       final visible = _layout == ReaderLayout.continuous
           ? [_page]
           : _pagesFor(_page);
@@ -4041,6 +4172,7 @@ Shift + ↑ / ↓  左转／右转当前页
           !(failed && pages.any(visible.contains))) {
         return;
       }
+      if (!failed && _canCancelOpening) _reportInitialProgress();
       setState(() => _openingPagePending = false);
     });
   }
@@ -4079,6 +4211,7 @@ Shift + ↑ / ↓  左转／右转当前页
     if (timing == null || timing.page != page || _page != page) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
+          _leavingReader ||
           _page != page ||
           !identical(_pageTiming?.clock, timing.clock)) {
         return;
@@ -4188,42 +4321,44 @@ Shift + ↑ / ↓  左转／右转当前页
             final rotation = _rotationFor(page);
             return Stack(
               children: [
-                RotatedBox(
-                  quarterTurns: rotation.quarterTurns,
-                  child: Image(
-                    image: _readerImages.image(
-                      bytes,
-                      width: _cacheWidth(context),
+                _tonePage(
+                  RotatedBox(
+                    quarterTurns: rotation.quarterTurns,
+                    child: Image(
+                      image: _readerImages.image(
+                        bytes,
+                        width: _cacheWidth(context),
+                      ),
+                      key: _continuousImages.putIfAbsent(page, GlobalKey.new),
+                      fit: _fitForRotation(
+                        BoxFit.fitWidth,
+                        rotation.quarterTurns,
+                      ),
+                      excludeFromSemantics: true,
+                      width: rotation.quarterTurns.isEven
+                          ? double.infinity
+                          : null,
+                      height: rotation.quarterTurns.isOdd
+                          ? constraints.maxWidth
+                          : null,
+                      filterQuality: FilterQuality.medium,
+                      errorBuilder: (_, error, _) =>
+                          _pageImageFailure(page, error),
+                      frameBuilder: (context, child, frame, synchronous) {
+                        final ready = frame != null;
+                        if (page == widget.document.pageCount - 1 &&
+                            _hasVolumeEnd &&
+                            ready != _continuousLastImageReady) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted && ready != _continuousLastImageReady) {
+                              setState(() => _continuousLastImageReady = ready);
+                            }
+                          });
+                        }
+                        if (ready) _onPagePaintReady(page);
+                        return child;
+                      },
                     ),
-                    key: _continuousImages.putIfAbsent(page, GlobalKey.new),
-                    fit: _fitForRotation(
-                      BoxFit.fitWidth,
-                      rotation.quarterTurns,
-                    ),
-                    excludeFromSemantics: true,
-                    width: rotation.quarterTurns.isEven
-                        ? double.infinity
-                        : null,
-                    height: rotation.quarterTurns.isOdd
-                        ? constraints.maxWidth
-                        : null,
-                    filterQuality: FilterQuality.medium,
-                    errorBuilder: (_, error, _) =>
-                        _pageImageFailure(page, error),
-                    frameBuilder: (context, child, frame, synchronous) {
-                      final ready = frame != null;
-                      if (page == widget.document.pageCount - 1 &&
-                          _hasVolumeEnd &&
-                          ready != _continuousLastImageReady) {
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (mounted && ready != _continuousLastImageReady) {
-                            setState(() => _continuousLastImageReady = ready);
-                          }
-                        });
-                      }
-                      if (ready) _onPagePaintReady(page);
-                      return child;
-                    },
                   ),
                 ),
                 Positioned.fill(
@@ -4641,7 +4776,10 @@ class _SplitHalfPainter extends CustomPainter {
     required this.image,
     required this.half,
     required this.rotation,
+    this.colorFilter,
   });
+
+  final ColorFilter? colorFilter;
 
   final ui.Image image;
   final int half;
@@ -4670,7 +4808,9 @@ class _SplitHalfPainter extends CustomPainter {
     canvas.drawImage(
       image,
       Offset.zero,
-      Paint()..filterQuality = FilterQuality.medium,
+      Paint()
+        ..filterQuality = FilterQuality.medium
+        ..colorFilter = colorFilter,
     );
     canvas.restore();
   }
@@ -4679,6 +4819,7 @@ class _SplitHalfPainter extends CustomPainter {
   bool shouldRepaint(_SplitHalfPainter oldDelegate) =>
       oldDelegate.image != image ||
       oldDelegate.half != half ||
+      oldDelegate.colorFilter != colorFilter ||
       oldDelegate.rotation.quarterTurns != rotation.quarterTurns;
 }
 

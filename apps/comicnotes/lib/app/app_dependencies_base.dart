@@ -23,10 +23,15 @@ import '../features/covers/cover_cache.dart';
 import '../features/documents/local_document_factory.dart';
 import '../features/documents/document_capabilities.dart';
 import '../features/documents/quark_reader_preview.dart';
+import '../features/editorial/editorial_session.dart'
+    show fillComicSourceMetadata;
+import '../features/library/local_comic_import.dart';
 import '../features/library/series_link_icons.dart';
 import '../features/library/series_related_links_store.dart';
 import '../features/settings/account_settings_status.dart';
 import '../features/settings/local_storage_service.dart';
+import '../features/settings/app_preferences.dart';
+import '../features/reader/reader_preferences_store.dart';
 import 'dart:ui' as ui;
 import 'dart:io';
 import 'dart:convert';
@@ -68,11 +73,14 @@ class AppDependencies {
     required this.nutstoreSync,
     required this.seriesRelatedLinks,
     required this.seriesLinkIcons,
+    required this.agent,
     required this.agentSettings,
     required this.agentResourceLinks,
     required this.localStorage,
     required this.readingStatistics,
     required this.personalReviews,
+    required this.appPreferences,
+    required this.readerPreferences,
   });
 
   final RemotePreparationController preparations;
@@ -90,11 +98,14 @@ class AppDependencies {
   final NutstoreSyncController nutstoreSync;
   final SeriesRelatedLinksStore seriesRelatedLinks;
   final SeriesLinkIcons seriesLinkIcons;
+  final AgentLibraryService agent;
   final AgentSettings agentSettings;
   final Stream<Uri> agentResourceLinks;
   final LocalStorageService localStorage;
   final ReadingStatisticsStore readingStatistics;
   final PersonalReviewStore personalReviews;
+  final AppPreferencesStore appPreferences;
+  final ReaderPreferencesStore readerPreferences;
 }
 
 Future<AppDependencies> openAppDependencies({
@@ -185,12 +196,12 @@ Future<AppDependencies> openAppDependencies({
     enabled: !isolated && Platform.isMacOS,
     onLibraryMerged: baiduImportUpload.reconcile,
   );
+  final noteAttachments = NoteAttachments(
+    p.join(directory.path, 'note-attachments'),
+  );
   final nutstoreSync = NutstoreSyncController(
     settings: File(p.join(directory.path, 'nutstore-sync.json')),
-    notes: NotesSyncData(
-      store: annotationStore,
-      attachments: NoteAttachments(p.join(directory.path, 'note-attachments')),
-    ),
+    notes: NotesSyncData(store: annotationStore, attachments: noteAttachments),
     catalog: catalog,
     accounts: accounts.accounts.records,
     registry: sources,
@@ -267,6 +278,9 @@ Future<AppDependencies> openAppDependencies({
     validateFirstPage: validatePageImage,
     inspector: factory,
     persistentCache: persistentCache,
+    onPreparedMetadata: (id, fingerprint, info) {
+      fillComicSourceMetadata(catalog, id, fingerprint, info);
+    },
   );
   late final RemotePreparationController preparations;
   final covers = CoverCache(
@@ -283,6 +297,7 @@ Future<AppDependencies> openAppDependencies({
     importer: importer,
     openRaw: opener.execute,
     openRawCancellable: opener.execute,
+    readMangaTagMetadata: opener.readMangaTagMetadata,
     openPreview: quarkEnabled
         ? (id, {cancellation, required readMobiByPage}) =>
               openLibraryQuarkPreview(
@@ -395,6 +410,28 @@ Future<AppDependencies> openAppDependencies({
     onChanged: catalog.organizationDidChange,
   );
   final agentLinks = StreamController<Uri>.broadcast();
+  final appPreferences = AppPreferencesStore(
+    file: File(p.join(directory.path, 'app-preferences.json')),
+  );
+  final readerPreferences = ReaderPreferencesStore(
+    file: File(p.join(directory.path, 'reader-preferences.json')),
+  );
+  Future<void> dispatchAgentLink(Uri uri) async {
+    if (!agentLinks.hasListener) {
+      throw const AgentToolException(
+        'ui_not_ready',
+        'Wait for the Manjian library window to open, then retry.',
+        statusCode: 503,
+      );
+    }
+    if (Platform.isMacOS) {
+      await const MethodChannel(
+        'comicnotes/platform',
+      ).invokeMethod<void>('showLibraryWindow');
+    }
+    agentLinks.add(uri);
+  }
+
   final agent = AgentLibraryService(
     personalReviews: personalReviews,
     readingStatistics: readingStatistics,
@@ -409,21 +446,42 @@ Future<AppDependencies> openAppDependencies({
     links: seriesRelatedLinks,
     syncConfigured: () => nutstoreSync.wasConfigured,
     lastSyncSnapshotAt: () => nutstoreSync.lastPublishedSnapshotAt,
-    openResource: (uri) async {
-      if (!agentLinks.hasListener) {
-        throw const AgentToolException(
-          'ui_not_ready',
-          'Wait for the Manjian library window to open, then retry.',
-          statusCode: 503,
-        );
-      }
-      if (Platform.isMacOS) {
-        await const MethodChannel(
-          'comicnotes/platform',
-        ).invokeMethod<void>('showLibraryWindow');
-      }
-      agentLinks.add(uri);
-    },
+    nutstoreSync: nutstoreSync,
+    browseSources: () => browsing.sources,
+    appPreferences: appPreferences,
+    readerPreferences: readerPreferences,
+    localStorage: localStorage,
+    fileWorkflows: AgentFileWorkflows(
+      inbox: Directory(p.join(directory.path, 'agent-inbox')),
+      output: Directory(
+        p.join(
+          directory.parent.path,
+          '${p.basename(directory.path)} Agent Exports',
+        ),
+      ),
+      attachments: noteAttachments,
+      libraryBackup: LibraryBackup(directory.path),
+      localImporter: () => LocalComicImporter(
+        catalog: catalog,
+        directory: documentsDirectory,
+        capabilities: capabilities,
+        covers: covers,
+      ),
+    ),
+    onAnnotationsChanged: () => agentLinks.add(
+      Uri(scheme: 'manjian-agent', host: 'annotations-changed'),
+    ),
+    openResource: dispatchAgentLink,
+    openWorkflow: (workflow, documentId) => dispatchAgentLink(
+      Uri(
+        scheme: 'manjian-agent',
+        host: 'workflow',
+        path: '/${workflow.name}',
+        queryParameters: documentId == null
+            ? null
+            : {'document': documentId.value},
+      ),
+    ),
   );
   const credentials = KeychainCredentialStore();
   final agentKey =
@@ -462,11 +520,14 @@ Future<AppDependencies> openAppDependencies({
       Directory(cachePath(StorageCacheKind.linkIcons)),
       cacheActivity: cacheActivities[StorageCacheKind.linkIcons],
     ),
+    agent: agent,
     agentSettings: agentSettings,
     agentResourceLinks: agentLinks.stream,
     localStorage: localStorage,
     readingStatistics: readingStatistics,
     personalReviews: personalReviews,
+    appPreferences: appPreferences,
+    readerPreferences: readerPreferences,
   );
 }
 

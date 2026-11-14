@@ -27,6 +27,7 @@ class _CommittedImporter extends AddRemotePublication {
     String? newSeriesTitle,
     Future<void> Function(Document document, Uint8List bytes)? onCoverPrepared,
     required CancellationToken cancellation,
+    bool manualTitle = false,
   }) async {
     final result = await super.execute(
       binding: binding,
@@ -38,6 +39,7 @@ class _CommittedImporter extends AddRemotePublication {
       newSeriesTitle: newSeriesTitle,
       onCoverPrepared: onCoverPrepared,
       cancellation: cancellation,
+      manualTitle: manualTitle,
     );
     reached.complete();
     await release.future;

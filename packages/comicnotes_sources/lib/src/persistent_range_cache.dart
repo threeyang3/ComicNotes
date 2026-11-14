@@ -42,16 +42,16 @@ final class PersistentRangeCache {
 
   static final _blockName = RegExp(r'^[a-f0-9]{64}\.[0-9]+\.block$');
 
-  /// Includes representation, version, size and block layout in the key. Only
-  /// this digest and block numbers reach disk; account identifiers and URLs do
-  /// not appear in filenames or cache metadata.
+  /// Includes representation, version, known size and block layout in the key.
+  /// Use an unknown size only with a content digest as the revision. Only this
+  /// key and block numbers reach disk.
   Future<PersistentRangeCacheSession> open({
     required String identity,
     required String revision,
-    required int length,
+    required int? length,
     required int blockSize,
   }) async {
-    if (revision.isEmpty || length < 0 || blockSize <= 0) {
+    if (revision.isEmpty || (length != null && length < 0) || blockSize <= 0) {
       throw ArgumentError('A versioned cache requires a valid source');
     }
     final release = await acquire?.call() ?? () {};
@@ -138,19 +138,19 @@ final class PersistentRangeCache {
     }
   }
 
-  Future<Uint8List?> _read(String key, int block, int expectedLength) async {
+  Future<Uint8List?> _read(String key, int block, int? expectedLength) async {
     final name = '$key.$block.block';
     final entry = _entries.remove(name);
     if (entry == null) return null;
     _entries[name] = entry;
     final file = File(p.join(directory.path, name));
     try {
-      if (entry.size != expectedLength + 32) {
+      if (expectedLength != null && entry.size != expectedLength + 32) {
         await _discard(name, entry);
         return null;
       }
       final bytes = await file.readAsBytes();
-      if (bytes.length != expectedLength + 32) {
+      if (bytes.length != entry.size) {
         await _discard(name, entry);
         return null;
       }
@@ -264,7 +264,7 @@ final class PersistentRangeCacheSession {
   Future<void>? _closing;
   int hitBytes = 0, hitBlocks = 0, missBlocks = 0;
 
-  Future<Uint8List?> read(int block, int expectedLength) async {
+  Future<Uint8List?> read(int block, [int? expectedLength]) async {
     if (_closing != null) return null;
     final bytes = await _cache._read(_key, block, expectedLength);
     if (bytes == null) {

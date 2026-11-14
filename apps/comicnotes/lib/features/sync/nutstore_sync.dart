@@ -41,6 +41,11 @@ class NutstoreSyncTarget {
 }
 
 class NutstoreSyncController extends ChangeNotifier {
+  static const _forbiddenRetryDelay = Duration(hours: 6);
+  static const _forbiddenMessage =
+      '坚果云拒绝同步（HTTP 403）。请检查账户流量额度和目录权限。'
+      '自动重试已推迟 6 小时，恢复后可点「立即同步」。';
+
   NutstoreSyncController({
     required this.settings,
     required this.notes,
@@ -67,6 +72,11 @@ class NutstoreSyncController extends ChangeNotifier {
 
   final File settings;
   late final _covers = OrganizationCoverAssets(settings.parent);
+  late final _incrementalBases = PersistentRangeCache(
+    Directory('${settings.parent.path}/nutstore-bases-cache'),
+    maxBytes: 64 * 1024 * 1024,
+    maxPendingBytes: WebDavSyncStorage.maximumManifestBytes + 32,
+  );
 
   List<OrganizationConflict> get organizationConflicts => [
     ...catalog.organization.conflicts,
@@ -191,6 +201,7 @@ class NutstoreSyncController extends ChangeNotifier {
   NutstoreSyncTarget? target;
   DateTime? lastSyncedAt;
   DateTime? _lastSuccessfulSyncAt;
+  DateTime? _automaticRetryAfter;
 
   /// The most recent run for this target without errors or partial results.
   DateTime? get lastSuccessfulSyncAt => _lastSuccessfulSyncAt;
@@ -204,6 +215,16 @@ class NutstoreSyncController extends ChangeNotifier {
   bool get busy => _operation != null || _configuring;
   bool get syncing => _operation != null;
   bool get wasConfigured => _lastTarget != null;
+
+  bool get _automaticRetryDeferred =>
+      _automaticRetryAfter?.isAfter(DateTime.now()) ?? false;
+
+  bool get canMigrateToIncremental {
+    final current = target;
+    return current != null &&
+        !current.incremental &&
+        canChooseFolder(current.sourceId);
+  }
 
   bool canChooseFolder(SourceId id) =>
       registry.contains(id) &&
@@ -233,6 +254,11 @@ class NutstoreSyncController extends ChangeNotifier {
             : null;
         if (value['enabled'] != false) {
           target = _lastTarget;
+          final savedRetry = value['automaticRetryAfter'];
+          _automaticRetryAfter = savedRetry is String
+              ? DateTime.tryParse(savedRetry)
+              : null;
+          if (_automaticRetryDeferred) message = _forbiddenMessage;
           _startPolling();
         }
         notifyListeners();
@@ -253,6 +279,15 @@ class NutstoreSyncController extends ChangeNotifier {
     bool incremental = false,
   }) async {
     if (busy || _disposed || !canChooseFolder(source)) return;
+    final current = target;
+    if (incremental &&
+        current != null &&
+        !current.incremental &&
+        current.sourceId == source &&
+        current.directory == directory) {
+      await migrateToIncremental();
+      return;
+    }
     _configuring = true;
     notifyListeners();
     try {
@@ -277,6 +312,7 @@ class NutstoreSyncController extends ChangeNotifier {
       _syncStorage = null;
       _lastTarget = target = selected;
       _lastSuccessfulSyncAt = lastSuccess;
+      _automaticRetryAfter = null;
       lastSyncedAt = null;
       lastPublishedSnapshotAt = null;
       message = null;
@@ -307,6 +343,7 @@ class NutstoreSyncController extends ChangeNotifier {
       _poll?.cancel();
       target = null;
       _syncStorage = null;
+      _automaticRetryAfter = null;
       message = null;
       lastSyncedAt = null;
       lastPublishedSnapshotAt = null;
@@ -322,6 +359,7 @@ class NutstoreSyncController extends ChangeNotifier {
     NutstoreSyncTarget value, {
     required bool enabled,
     required DateTime? lastSuccessfulSyncAt,
+    DateTime? automaticRetryAfter,
   }) async {
     final temp = File('${settings.path}.tmp');
     await temp.parent.create(recursive: true);
@@ -337,10 +375,25 @@ class NutstoreSyncController extends ChangeNotifier {
           'lastSuccessfulSyncAt': lastSuccessfulSyncAt
               .toUtc()
               .toIso8601String(),
+        if (automaticRetryAfter != null)
+          'automaticRetryAfter': automaticRetryAfter.toUtc().toIso8601String(),
       }),
       flush: true,
     );
     await temp.rename(settings.path);
+  }
+
+  Future<void> _saveSyncStatus(NutstoreSyncTarget current) async {
+    try {
+      await _saveTarget(
+        current,
+        enabled: true,
+        lastSuccessfulSyncAt: _lastSuccessfulSyncAt,
+        automaticRetryAfter: _automaticRetryAfter,
+      );
+    } on FileSystemException {
+      // Keep the status available in this session if persistence fails.
+    }
   }
 
   /// Pauses periodic sync while keeping manual and change-driven sync available.
@@ -356,7 +409,7 @@ class NutstoreSyncController extends ChangeNotifier {
     if (_disposed || _pollingPaused || target == null) return;
     _poll = Timer.periodic(
       const Duration(minutes: 2),
-      (_) => unawaited(syncNow()),
+      (_) => unawaited(_syncNow(automatic: true)),
     );
   }
 
@@ -369,18 +422,33 @@ class NutstoreSyncController extends ChangeNotifier {
       _scheduleAfterSync = true;
       return;
     }
+    if (_automaticRetryDeferred) return;
     _outbound?.cancel();
-    _outbound = Timer(const Duration(seconds: 8), () => unawaited(syncNow()));
+    _outbound = Timer(
+      const Duration(seconds: 8),
+      () => unawaited(_syncNow(automatic: true)),
+    );
   }
 
-  Future<void> syncNow() async {
+  Future<void> syncNow() => _syncNow(automatic: false);
+
+  Future<void> migrateToIncremental() =>
+      _syncNow(automatic: false, migrate: true);
+
+  Future<void> _syncNow({required bool automatic, bool migrate = false}) async {
     final current = target;
-    if (_disposed || busy || current == null) return;
+    if (_disposed ||
+        busy ||
+        current == null ||
+        (automatic && _automaticRetryDeferred)) {
+      return;
+    }
     if (!canChooseFolder(current.sourceId)) {
       message = '等待连接原来的坚果云账号。';
       notifyListeners();
       return;
     }
+    if (migrate && current.incremental) return;
     final source = registry.require(current.sourceId) as WebDavStorageSource;
     final operation = _operation = CancellationController();
     final token = operation.token;
@@ -388,58 +456,62 @@ class NutstoreSyncController extends ChangeNotifier {
       operation.cancel,
     );
     message = null;
+    final oldPublishedAt = lastPublishedSnapshotAt;
     notifyListeners();
     try {
       final previous = _syncStorage;
       final store =
           previous != null &&
               identical(previous.source, source) &&
-              previous.directory == current.directory
+              previous.directory == current.directory &&
+              previous.store.incremental == current.incremental
           ? previous.store
           : source.syncStorage(
               current.directory,
               incremental: current.incremental,
+              basesCache: current.incremental ? _incrementalBases : null,
             );
       _syncStorage = (
         source: source,
         directory: current.directory,
         store: store,
       );
+      if (migrate) {
+        await _migrate(store, source, current, token);
+        return;
+      }
       await store.ensureDirectories(cancellation: token);
-      await _exchange(
-        store,
-        'manjian-progress-${current.deviceId}.json',
-        current.deviceId,
-        token,
-      );
+      await _exchange(store, current.deviceId, token);
       token.throwIfCancelled();
       final completedAt = lastSyncedAt = DateTime.now();
-      if (message == null) {
-        _lastSuccessfulSyncAt = completedAt;
-        try {
-          await _saveTarget(
-            current,
-            enabled: true,
-            lastSuccessfulSyncAt: completedAt,
-          );
-        } on FileSystemException {
-          // The sync succeeded. Keep its time available in this session.
-        }
-      }
+      final hadRetryDelay = _automaticRetryAfter != null;
+      _automaticRetryAfter = null;
+      if (message == null) _lastSuccessfulSyncAt = completedAt;
+      if (message == null || hadRetryDelay) await _saveSyncStatus(current);
     } on SourceException catch (error) {
-      message = switch (error.kind) {
-        SourceErrorKind.unauthorized => '坚果云连接已失效，请重新连接。',
-        SourceErrorKind.forbidden => '无法写入该目录，请选择你可编辑的坚果云文件夹。',
-        SourceErrorKind.offline => '当前离线，本机改动会保留。',
-        SourceErrorKind.timeout => '坚果云响应超时，请稍后重试。',
-        SourceErrorKind.cancelled => '同步已中断，请确认坚果云连接。',
-        _ => '坚果云未能完成读写，请稍后重试。',
-      };
+      if (_isForbidden(error)) {
+        _automaticRetryAfter = DateTime.now().add(_forbiddenRetryDelay);
+        _outbound?.cancel();
+        message = _forbiddenMessage;
+        await _saveSyncStatus(current);
+      } else {
+        message = switch (error.kind) {
+          SourceErrorKind.unauthorized => '坚果云连接已失效，请重新连接。',
+          SourceErrorKind.offline => '当前离线，本机改动会保留。',
+          SourceErrorKind.timeout => '坚果云响应超时，请稍后重试。',
+          SourceErrorKind.cancelled => '同步已中断，请确认坚果云连接。',
+          _ => '坚果云未能完成读写，请稍后重试。',
+        };
+      }
     } on FormatException {
       message = '同步已暂停。目录中有无法识别或已损坏的同步文件，原文件已保留。';
     } catch (_) {
       message = '同步未完成，本机资料可继续使用。';
     } finally {
+      if (migrate && identical(target, current)) {
+        lastPublishedSnapshotAt = oldPublishedAt;
+        message = '迁移未完成，仍使用兼容同步。\n${message ?? ''}'.trimRight();
+      }
       removeSession();
       _operation = null;
       if (_scheduleAfterSync) {
@@ -450,19 +522,88 @@ class NutstoreSyncController extends ChangeNotifier {
     }
   }
 
-  Future<void> _exchange(
-    WebDavSyncStorage store,
-    String ownName,
-    String device,
+  Future<void> _migrate(
+    WebDavSyncStorage compatible,
+    WebDavStorageSource source,
+    NutstoreSyncTarget current,
     CancellationToken token,
   ) async {
+    final imported = await _exchange(
+      compatible,
+      current.deviceId,
+      token,
+      publish: false,
+    );
+    if (!imported) {
+      message ??= '兼容目录的资料未能完整读取。';
+      return;
+    }
+    final incremental = source.syncStorage(
+      current.directory,
+      incremental: true,
+      basesCache: _incrementalBases,
+    );
+    message = null;
+    await incremental.ensureDirectories(cancellation: token);
+    final published = await _exchange(
+      incremental,
+      current.deviceId,
+      token,
+      migrationSource: compatible,
+    );
+    if (!published) {
+      message ??= '增量基准未能完整发布。';
+      return;
+    }
+    token.throwIfCancelled();
+    final selected = NutstoreSyncTarget(
+      current.sourceId,
+      current.directory,
+      current.deviceId,
+      incremental: true,
+    );
+    final completedAt = DateTime.now();
+    final lastSuccess = message == null ? completedAt : _lastSuccessfulSyncAt;
+    // Commit the mode only after both directories have been handled.
+    await _saveTarget(
+      selected,
+      enabled: true,
+      lastSuccessfulSyncAt: lastSuccess,
+    );
+    if (_disposed) return;
+    _syncStorage = (
+      source: source,
+      directory: current.directory,
+      store: incremental,
+    );
+    _lastTarget = target = selected;
+    _lastSuccessfulSyncAt = lastSuccess;
+    _automaticRetryAfter = null;
+    lastSyncedAt = completedAt;
+  }
+
+  Future<bool> _exchange(
+    WebDavSyncStorage store,
+    String device,
+    CancellationToken token, {
+    bool publish = true,
+    WebDavSyncStorage? migrationSource,
+  }) async {
+    final ownName = 'manjian-progress-$device.json';
     final names = await store.listSyncManifests(cancellation: token);
     final snapshotsByName = <String, _NutstoreSnapshot>{};
     String? ownText;
     // Validate the complete input before applying any record or publishing.
     for (final name in {...names.library, ownName}) {
       final bytes = await store.readManifest(name, cancellation: token);
-      if (bytes == null) continue;
+      if (bytes == null) {
+        if ((!publish || migrationSource != null) &&
+            names.library.contains(name)) {
+          message = '同步清单在迁移期间发生变化，请重试。';
+          return false;
+        }
+        continue;
+      }
       final text = utf8.decode(bytes);
       snapshotsByName[name] = _NutstoreSnapshot.decode(text);
       if (name == ownName) ownText = text;
@@ -513,6 +654,10 @@ class NutstoreSyncController extends ChangeNotifier {
     );
     token.throwIfCancelled();
 
+    Future<Uint8List?> fetchAsset(String digest) async =>
+        await store.readImage(digest, cancellation: token) ??
+        await migrationSource?.readImage(digest, cancellation: token);
+
     final coverDigests = {
       for (final snapshot in snapshots) ...snapshot.organization.coverDigests,
     };
@@ -521,7 +666,7 @@ class NutstoreSyncController extends ChangeNotifier {
     for (final digest in coverDigests) {
       if (_covers.read(digest) != null) continue;
       try {
-        final bytes = await store.readImage(digest, cancellation: token);
+        final bytes = await fetchAsset(digest);
         if (bytes != null && _covers.write(digest, bytes)) {
           restoredCovers++;
         } else {
@@ -538,7 +683,7 @@ class NutstoreSyncController extends ChangeNotifier {
     final previousNotes = [for (final snapshot in snapshots) snapshot.notes];
     final noteChanges = await notes.merge(
       previousNotes,
-      fetchAsset: (digest) => store.readImage(digest, cancellation: token),
+      fetchAsset: fetchAsset,
       onCommittedChange: () => notesRevision++,
     );
     token.throwIfCancelled();
@@ -657,71 +802,81 @@ class NutstoreSyncController extends ChangeNotifier {
     }
     if (result.library > 0) onLibraryMerged?.call();
     if (configChanges > 0) onAccountsMerged?.call();
-    for (final digest in result.outgoing.coverDigests.toSet()) {
-      final bytes = _covers.read(digest);
-      if (bytes == null) continue;
-      try {
-        await store.writeImage(digest, bytes, cancellation: token);
-      } on SourceException catch (error) {
-        if (error.kind != SourceErrorKind.integrity) rethrow;
-        missingCovers++;
+    var missingLocalAttachments = 0;
+    if (publish) {
+      for (final digest in result.outgoing.coverDigests.toSet()) {
+        final bytes = _covers.read(digest);
+        if (bytes == null) continue;
+        try {
+          await store.writeImage(digest, bytes, cancellation: token);
+        } on SourceException catch (error) {
+          if (error.kind != SourceErrorKind.integrity) rethrow;
+          missingCovers++;
+        }
       }
-    }
 
-    final outgoingNotes = await notes.snapshot(
-      previous: previousNotes,
-      uploadAsset: (digest, bytes) =>
-          store.writeImage(digest, bytes, cancellation: token),
-    );
-    token.throwIfCancelled();
-    final text = jsonEncode({
-      'version': 2,
-      'organization': result.outgoing.toJson(),
-      'remoteReferences': result.remoteReferences
-          .where((link) => _v2RemoteProvider(link.provider))
-          .map((link) => link.toJson())
-          .toList(),
-      'notes': outgoingNotes.toJson(),
-      'reading': jsonDecode(result.reading),
-      'accounts': result.accounts,
-    });
-    if (text != ownText) {
-      _NutstoreSnapshot.decode(text);
-      await store.writeManifest(
-        ownName,
-        utf8.encode(text),
-        replaceExisting: ownText != null,
-        cancellation: token,
+      final outgoingNotes = await notes.snapshot(
+        previous: previousNotes,
+        uploadAsset: (digest, bytes) =>
+            store.writeImage(digest, bytes, cancellation: token),
+        recoverConflictAsset: migrationSource == null
+            ? null
+            : (digest) =>
+                  migrationSource.readImage(digest, cancellation: token),
       );
+      missingLocalAttachments = outgoingNotes.missingAttachments;
+      token.throwIfCancelled();
+      final text = jsonEncode({
+        'version': 2,
+        'organization': result.outgoing.toJson(),
+        'remoteReferences': result.remoteReferences
+            .where((link) => _v2RemoteProvider(link.provider))
+            .map((link) => link.toJson())
+            .toList(),
+        'notes': outgoingNotes.toJson(),
+        'reading': jsonDecode(result.reading),
+        'accounts': result.accounts,
+      });
+      if (text != ownText) {
+        _NutstoreSnapshot.decode(text);
+        await store.writeManifest(
+          ownName,
+          utf8.encode(text),
+          replaceExisting: ownText != null,
+          cancellation: token,
+        );
+      }
+      lastPublishedSnapshotAt = capturedAt;
     }
-    lastPublishedSnapshotAt = capturedAt;
+    final allRemoteAssetsAvailable =
+        noteChanges.pendingAttachments + missingCovers == 0;
     if (noteChanges.conflicts > 0 || notes.conflicts.isNotEmpty) {
       message = '检测到笔记编辑冲突，可在同步设置中选择版本。';
     } else if (organizationConflicts.isNotEmpty) {
       message = '检测到书库整理冲突，可在同步设置中选择版本。';
-    } else if (noteChanges.pendingAttachments +
-            outgoingNotes.missingAttachments +
-            missingCovers >
-        0) {
+    } else if (!allRemoteAssetsAvailable || missingLocalAttachments > 0) {
       message = '部分笔记图片或封面暂不可用，稍后会再次检查。';
     }
     var pan115SyncComplete = false;
     try {
-      await _publishReferenceSidecar(
-        store,
-        pan115Name,
-        (
-          references: result.remoteReferences
-              .where((link) => link.provider == '115')
-              .toList(),
-          relocations: const <LibraryRemoteRelocation>[],
-        ),
-        pan115,
-        token,
-        provider: '115',
-      );
+      if (publish) {
+        await _publishReferenceSidecar(
+          store,
+          pan115Name,
+          (
+            references: result.remoteReferences
+                .where((link) => link.provider == '115')
+                .toList(),
+            relocations: const <LibraryRemoteRelocation>[],
+          ),
+          pan115,
+          token,
+          provider: '115',
+        );
+      }
       pan115SyncComplete = !pan115.incomplete;
-    } catch (_) {
+    } catch (error) {
+      if (_isForbidden(error)) rethrow;
       token.throwIfCancelled();
     }
     if (!pan115SyncComplete) {
@@ -730,59 +885,67 @@ class NutstoreSyncController extends ChangeNotifier {
     }
     var quarkSyncComplete = false;
     try {
-      await _publishReferenceSidecar(
-        store,
-        quarkName,
-        (
-          references: result.remoteReferences
-              .where((link) => link.provider == 'quark' && !link.isQuarkLocal)
-              .toList(),
-          relocations: catalog.exportRemoteRelocations(provider: 'quark'),
-        ),
-        quark,
-        token,
-      );
+      if (publish) {
+        await _publishReferenceSidecar(
+          store,
+          quarkName,
+          (
+            references: result.remoteReferences
+                .where((link) => link.provider == 'quark' && !link.isQuarkLocal)
+                .toList(),
+            relocations: catalog.exportRemoteRelocations(provider: 'quark'),
+          ),
+          quark,
+          token,
+        );
+      }
       quarkSyncComplete = !quark.incomplete;
-    } catch (_) {
+    } catch (error) {
+      if (_isForbidden(error)) rethrow;
       token.throwIfCancelled();
     }
     if (!quarkSyncComplete) {
       const warning = '部分夸克网盘来源未能同步。可稍后点「立即同步」重试。';
       message = message == null ? warning : '$message\n$warning';
     }
+    var accountSyncComplete = !quarkAccountSyncEnabled;
+    var localSyncComplete = !quarkAccountSyncEnabled;
     if (quarkAccountSyncEnabled) {
-      var accountSyncComplete = false;
       try {
         accountSyncComplete = await _exchangeQuarkAccountConfigs(
           store,
           names.quarkAccounts,
           'manjian-quark-accounts-$device.json',
           token,
+          publish: publish,
         );
-      } catch (_) {
+      } catch (error) {
+        if (_isForbidden(error)) rethrow;
         token.throwIfCancelled();
       }
       if (!accountSyncComplete) {
         const warning = '部分夸克账号配置未能同步。可稍后点「立即同步」重试。';
         message = message == null ? warning : '$message\n$warning';
       }
-      var localSyncComplete = false;
       try {
-        await _publishReferenceSidecar(
-          store,
-          quarkLocalName,
-          (
-            references: result.remoteReferences
-                .where((link) => link.isQuarkLocal)
-                .toList(),
-            relocations: const <LibraryRemoteRelocation>[],
-          ),
-          quarkLocal,
-          token,
-          local: true,
-        );
+        if (publish) {
+          await _publishReferenceSidecar(
+            store,
+            quarkLocalName,
+            (
+              references: result.remoteReferences
+                  .where((link) => link.isQuarkLocal)
+                  .toList(),
+              relocations: const <LibraryRemoteRelocation>[],
+            ),
+            quarkLocal,
+            token,
+            local: true,
+          );
+        }
         localSyncComplete = !quarkLocal.incomplete;
-      } catch (_) {
+      } catch (error) {
+        if (_isForbidden(error)) rethrow;
         token.throwIfCancelled();
       }
       if (!localSyncComplete) {
@@ -792,14 +955,17 @@ class NutstoreSyncController extends ChangeNotifier {
     }
     var relocationSyncComplete = false;
     try {
-      await _publishRemoteRelocations(
-        store,
-        relocationName,
-        relocations,
-        token,
-      );
+      if (publish) {
+        await _publishRemoteRelocations(
+          store,
+          relocationName,
+          relocations,
+          token,
+        );
+      }
       relocationSyncComplete = !relocations.incomplete;
-    } catch (_) {
+    } catch (error) {
+      if (_isForbidden(error)) rethrow;
       token.throwIfCancelled();
     }
     if (!relocationSyncComplete) {
@@ -815,8 +981,10 @@ class NutstoreSyncController extends ChangeNotifier {
         token,
         editorialNames: names.chapterEdits,
         ownEditorialName: 'manjian-chapter-edits-$device.json',
+        publish: publish,
       );
-    } catch (_) {
+    } catch (error) {
+      if (_isForbidden(error)) rethrow;
       token.throwIfCancelled();
     }
     if (!chapterSyncComplete) {
@@ -832,8 +1000,10 @@ class NutstoreSyncController extends ChangeNotifier {
         device,
         snapshotsByName,
         token,
+        publish: publish,
       );
-    } catch (_) {
+    } catch (error) {
+      if (_isForbidden(error)) rethrow;
       token.throwIfCancelled();
     }
     if (!remarkSyncComplete) {
@@ -843,6 +1013,14 @@ class NutstoreSyncController extends ChangeNotifier {
       const warning = '检测到备注编辑冲突，可在同步设置的「检查书库整理冲突」中选择版本。';
       message = message == null ? warning : '$message\n$warning';
     }
+    return allRemoteAssetsAvailable &&
+        pan115SyncComplete &&
+        quarkSyncComplete &&
+        accountSyncComplete &&
+        localSyncComplete &&
+        relocationSyncComplete &&
+        chapterSyncComplete &&
+        remarkSyncComplete;
   }
 
   Future<bool> _exchangeRemarks(
@@ -851,8 +1029,9 @@ class NutstoreSyncController extends ChangeNotifier {
     String ownName,
     String device,
     Map<String, _NutstoreSnapshot> librarySnapshots,
-    CancellationToken token,
-  ) async {
+    CancellationToken token, {
+    required bool publish,
+  }) async {
     // Separate from V2: older clients strictly validate organization fields.
     final organization = catalog.remarkOrganization;
     final local = organization.capture(device, encodeCover: _covers.encode);
@@ -892,7 +1071,8 @@ class NutstoreSyncController extends ChangeNotifier {
       } on FormatException {
         pending = true;
         if (name == ownName) canPublish = false;
-      } on SourceException {
+      } on SourceException catch (error) {
+        if (_isForbidden(error)) rethrow;
         token.throwIfCancelled();
         pending = true;
         if (name == ownName) canPublish = false;
@@ -911,6 +1091,7 @@ class NutstoreSyncController extends ChangeNotifier {
       catalog.organizationDidMerge();
       onLibraryMerged?.call();
     }
+    if (!publish) return !pending;
     final outgoing = organization.capture(device, encodeCover: _covers.encode);
     if (canPublish && (!outgoing.isEmpty || ownText != null)) {
       final text = jsonEncode({'version': 1, 'remarks': outgoing.toJson()});
@@ -931,8 +1112,9 @@ class NutstoreSyncController extends ChangeNotifier {
     WebDavSyncStorage store,
     List<String> names,
     String ownName,
-    CancellationToken token,
-  ) async {
+    CancellationToken token, {
+    required bool publish,
+  }) async {
     if (names.isEmpty && exportQuarkSourceSyncConfigs(accounts).isEmpty) {
       return true;
     }
@@ -969,7 +1151,8 @@ class NutstoreSyncController extends ChangeNotifier {
       } on FormatException {
         complete = false;
         if (name == ownName) canPublish = false;
-      } on SourceException {
+      } on SourceException catch (error) {
+        if (_isForbidden(error)) rethrow;
         token.throwIfCancelled();
         complete = false;
         if (name == ownName) canPublish = false;
@@ -982,6 +1165,7 @@ class NutstoreSyncController extends ChangeNotifier {
       merged += mergeQuarkSourceSyncConfigs(accounts, rows);
     }
     if (merged > 0) onAccountsMerged?.call();
+    if (!publish) return complete;
     final outgoing = exportQuarkSourceSyncConfigs(accounts);
     if (!canPublish || (outgoing.isEmpty && ownText == null)) return complete;
     final text = jsonEncode({'version': 1, 'accounts': outgoing});
@@ -1057,7 +1241,8 @@ class NutstoreSyncController extends ChangeNotifier {
       } on FormatException {
         incomplete = true;
         if (name == ownName) canPublish = false;
-      } on SourceException {
+      } on SourceException catch (error) {
+        if (_isForbidden(error)) rethrow;
         token.throwIfCancelled();
         incomplete = true;
         if (name == ownName) canPublish = false;
@@ -1149,7 +1334,8 @@ class NutstoreSyncController extends ChangeNotifier {
       } on FormatException {
         incomplete = true;
         if (name == ownName) canPublish = false;
-      } on SourceException {
+      } on SourceException catch (error) {
+        if (_isForbidden(error)) rethrow;
         token.throwIfCancelled();
         incomplete = true;
         if (name == ownName) canPublish = false;
@@ -1195,6 +1381,7 @@ class NutstoreSyncController extends ChangeNotifier {
     CancellationToken token, {
     required List<String> editorialNames,
     required String ownEditorialName,
+    required bool publish,
   }) async {
     // Both existing formats are strict: the V2 library manifest and the
     // six-element chapter tuples must remain readable by older clients. The
@@ -1229,7 +1416,8 @@ class NutstoreSyncController extends ChangeNotifier {
         } on FormatException {
           pending = true;
           if (name == own) canPublish = false;
-        } on SourceException {
+        } on SourceException catch (error) {
+          if (_isForbidden(error)) rethrow;
           token.throwIfCancelled();
           pending = true;
           if (name == own) canPublish = false;
@@ -1250,7 +1438,9 @@ class NutstoreSyncController extends ChangeNotifier {
       catalog.organizationDidMerge();
     }
     final outgoing = catalog.exportChapterDirectories();
-    if (legacy.canPublish && (outgoing.isNotEmpty || legacy.ownText != null)) {
+    if (publish &&
+        legacy.canPublish &&
+        (outgoing.isNotEmpty || legacy.ownText != null)) {
       final text = jsonEncode({
         'version': 1,
         'directories': outgoing.map((directory) => directory.toJson()).toList(),
@@ -1268,7 +1458,9 @@ class NutstoreSyncController extends ChangeNotifier {
     final editorial = [
       for (final directory in outgoing) ?directory.toEditorialJson(),
     ];
-    if (edits.canPublish && (editorial.isNotEmpty || edits.ownText != null)) {
+    if (publish &&
+        edits.canPublish &&
+        (editorial.isNotEmpty || edits.ownText != null)) {
       final text = jsonEncode({'version': 1, 'directories': editorial});
       if (text != edits.ownText) {
         _decodeChapterEditsManifest(text);
@@ -1307,6 +1499,9 @@ class NutstoreSyncController extends ChangeNotifier {
     super.dispose();
   }
 }
+
+bool _isForbidden(Object error) =>
+    error is SourceException && error.kind == SourceErrorKind.forbidden;
 
 bool _v2RemoteProvider(String provider) =>
     provider == 'baidu' || provider == 'onedrive';

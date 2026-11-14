@@ -4,11 +4,13 @@ import 'dart:io';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'app/app_bootstrap.dart';
 import 'app/app_dependencies.dart';
 import 'app/comicnotes_app.dart';
 import 'app/ipad_comicnotes_app.dart';
+import 'app/local_error_log.dart';
 import 'features/accounts/cloud_accounts.dart';
 import 'features/documents/quark_pdf_preview_probe.dart';
 import 'features/library/series_related_links_bar.dart';
@@ -18,6 +20,7 @@ export 'app/comicnotes_app.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  unawaited(LocalErrorLog().install(getApplicationCacheDirectory()));
   runApp(
     AppBootstrap(initialize: _initializeApp, errorMessage: _startupError()),
   );
@@ -42,6 +45,8 @@ Future<Widget> _initializeApp(
   }
   return ComicNotesApp(
     catalog: dependencies.catalog,
+    appPreferences: dependencies.appPreferences,
+    readerPreferences: dependencies.readerPreferences,
     readingStatistics: dependencies.readingStatistics,
     personalReviews: dependencies.personalReviews,
     accounts: dependencies.accounts,

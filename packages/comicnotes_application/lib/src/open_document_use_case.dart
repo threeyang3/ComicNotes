@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
@@ -48,6 +51,105 @@ final class OpenDocumentUseCase {
     cancellation: cancellation,
     includeSidecar: includeSidecar,
   )).$1;
+
+  /// Reads a same-name companion without requesting any remote comic bytes.
+  Future<ComicInfo?> readMangaTagMetadata(
+    DocumentId id, {
+    CancellationToken? cancellation,
+  }) async {
+    final document = _document(id);
+    final format = document.format;
+    final candidates = _candidates(id);
+    while (_hasAvailable(candidates)) {
+      cancellation?.throwIfCancelled();
+      final replica = resolver.resolve(candidates);
+      candidates.remove(replica);
+      if (!sources.contains(replica.sourceId)) continue;
+      final source = _storage(replica);
+      try {
+        if (source is LocalStorageSource) {
+          for (final path in localMangaTagCompanionBases(
+            replica.location,
+            format: format.name,
+            origins: _origins(id, source),
+          )) {
+            final json = await readLocalMangaTagSidecar(
+              path,
+              requireRead: true,
+            );
+            if (json == null) continue;
+            // Check original-location companions against the managed copy.
+            final digest = path == replica.location
+                ? null
+                : (await sha256.bind(File(replica.location).openRead()).first)
+                      .toString();
+            final info = parseMangaTagMetadata(
+              json,
+              format: format.name,
+              fileSha256: digest,
+            );
+            cancellation?.throwIfCancelled();
+            if (info != null) return info;
+          }
+        } else {
+          SourceLocator? companion;
+          final stat = await source.stat(
+            replica.locator,
+            cancellation: cancellation,
+          );
+          final fingerprint = document.fingerprint;
+          final parts = fingerprint?.split(':');
+          if (parts != null &&
+              parts.length == 3 &&
+              parts.first == 'pdf-range-v1' &&
+              stat.revision != null &&
+              sha256.convert(utf8.encode(stat.revision!)).toString() !=
+                  parts.last) {
+            throw const SourceException(
+              kind: SourceErrorKind.integrity,
+              message: 'The registered remote PDF was replaced',
+              retryable: false,
+            );
+          }
+          final before = await chapterSourceVersionForReplica(
+            source,
+            replica.locator,
+            format: format,
+            comicStat: stat,
+            cancellation: cancellation,
+            onRemoteCompanionLocated: (locator) => companion = locator,
+          );
+          if (before == null || companion == null) continue;
+          final json = await readRemoteMangaTagSidecar(
+            source,
+            replica.locator,
+            cancellation: cancellation,
+            requireRead: true,
+            locatedCompanion: (locator: companion),
+          );
+          final after = await chapterSourceVersionForReplica(
+            source,
+            replica.locator,
+            format: format,
+            cancellation: cancellation,
+          );
+          _checkSource(source, cancellation);
+          if (before != after) {
+            throw const SourceException(
+              kind: SourceErrorKind.integrity,
+              message: 'Comic or companion changed while reading metadata',
+              retryable: true,
+            );
+          }
+          if (json != null)
+            return parseMangaTagMetadata(json, format: format.name);
+        }
+      } on SourceException catch (error) {
+        if (error.kind != SourceErrorKind.notFound) rethrow;
+      }
+    }
+    return null;
+  }
 
   /// Stat the first readable replica without opening the comic or companion.
   Future<String?> chapterSourceVersion(
@@ -315,6 +417,7 @@ final class OpenDocumentUseCase {
           raw,
           blockSize: remoteCacheBlockSize,
           maxCachedBytes: remoteCacheMaxBytes,
+          ownerCancellation: cancellation,
           persistentCache: persistentCache,
           persistentIdentity: jsonEncode([
             storage.id.value,

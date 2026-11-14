@@ -1442,6 +1442,66 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'series cover picker applies an alternate edition and restores automatic art',
+    (tester) async {
+      final original = entry();
+      final catalog = MemoryLibraryCatalog([
+        original,
+        LibraryEntry(
+          series: original.series,
+          publication: original.publication,
+          document: Document(
+            id: const DocumentId('alternate'),
+            format: DocumentFormat.cbz,
+            pageCount: 2,
+          ),
+          edition: '台版',
+        ),
+      ]);
+      await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('旧系列'));
+      await tester.pumpAndSettle();
+
+      Future<void> openPicker() async {
+        await tester.tap(find.byTooltip('作品更多操作'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('选择系列封面…'));
+        await tester.pumpAndSettle();
+      }
+
+      await openPicker();
+      final alternate = find.byKey(const ValueKey('series-cover:alternate'));
+      await tester.tap(alternate);
+      await tester.pumpAndSettle();
+      final selected = catalog.seriesSummaries.single;
+      expect(selected.series.coverUri, seriesCoverUri('alternate'));
+      expect(seriesCoverEntry(selected).document.id.value, 'alternate');
+      expect(firstSeriesEntry(selected).document.id.value, 'book');
+
+      await tester.tap(find.byTooltip('编辑系列'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(
+        catalog.findSeries(original.series.id)?.coverUri,
+        seriesCoverUri('alternate'),
+      );
+
+      await openPicker();
+      await tester.tap(find.text('恢复自动'));
+      await tester.pumpAndSettle();
+      expect(catalog.findSeries(original.series.id)?.coverUri, isNull);
+      expect(
+        seriesCoverEntry(catalog.seriesSummaries.single).document.id.value,
+        'book',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   test(
     'chosen cover persists and missing volume falls back without changing reading order',
     () {

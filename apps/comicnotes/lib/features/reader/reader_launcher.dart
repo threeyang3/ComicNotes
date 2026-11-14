@@ -60,6 +60,7 @@ class ReaderLauncher {
     DocumentId id, {
     bool Function()? isCurrent,
     ValueChanged<bool>? onLoading,
+    CancellationController? openingCancellation,
     Annotation? targetAnnotation,
     PageId? targetPageId,
     int? targetPageIndex,
@@ -78,7 +79,10 @@ class ReaderLauncher {
       targetPageIndex == null ||
           (!fromStart && targetAnnotation == null && targetPageId == null),
     );
-    bool active() => context.mounted && (isCurrent?.call() ?? true);
+    bool active() =>
+        context.mounted &&
+        !(openingCancellation?.token.isCancelled ?? false) &&
+        (isCurrent?.call() ?? true);
     final entry = _entry(id);
     if (entry == null) {
       if (active() && (targetPageId != null || targetAnnotation != null)) {
@@ -363,6 +367,8 @@ class ReaderLauncher {
           targetPageIndex: targetPageIndex,
           restart: fromStart,
           viewport: viewport,
+          cancellation: openingCancellation?.token,
+          preflight: false,
         ),
         isActive: active,
         beforeRecovery: finishLoading,
@@ -404,6 +410,7 @@ class ReaderLauncher {
               readerContext,
               current,
               showOpeningIndicator: identical(current, initialVolume),
+              onCancelOpening: openingCancellation?.cancel,
               isCurrentVolume: () =>
                   identical(volume, current) &&
                   !switching &&
@@ -628,6 +635,7 @@ class ReaderLauncher {
     bool allowAliasedAnnotation = false,
     bool restart = false,
     CancellationToken? cancellation,
+    bool preflight = true,
   }) async {
     final id = entry.document.id;
     final openClock = Stopwatch()..start();
@@ -644,6 +652,7 @@ class ReaderLauncher {
     }
 
     try {
+      ensureActive();
       final alias =
           targetAnnotation != null &&
           targetAnnotation.documentId != id &&
@@ -745,7 +754,7 @@ class ReaderLauncher {
               for (final page in document.documentPages)
                 if (pageRotations[page.id]?.isWide ?? false) page.pageIndex,
             ]..sort());
-      if (cancellation != null) {
+      if (cancellation != null && preflight) {
         final bytes = await prepareVolumeFirstScreen(
           document,
           page: page,
@@ -941,6 +950,7 @@ class ReaderLauncher {
     required List<ReaderNavigatorAnnotation> Function() navigatorAnnotations,
     required Future<int?> Function(Annotation) onNavigateToAnnotation,
     required bool showOpeningIndicator,
+    VoidCallback? onCancelOpening,
     String? previousTitle,
     String? nextTitle,
     String? nextWarning,
@@ -1003,6 +1013,7 @@ class ReaderLauncher {
         key: ValueKey(entry.document.id),
         document: opened,
         showOpeningIndicator: showOpeningIndicator,
+        onCancelOpening: onCancelOpening,
         chapterProvider: catalog is SqliteLibraryCatalog
             ? () => editorialReaderChapters(
                 catalog as SqliteLibraryCatalog,

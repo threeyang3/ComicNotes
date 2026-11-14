@@ -1,4 +1,23 @@
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+
+void saveSeriesCover(LibraryCatalog catalog, SeriesId id, Uri? coverUri) {
+  final current = catalog.findSeries(id);
+  if (current == null) return;
+  catalog.saveSeries(
+    Series(
+      id: current.id,
+      title: current.title,
+      sortTitle: current.sortTitle,
+      originalTitle: current.originalTitle,
+      author: current.author,
+      description: current.description,
+      publicationStatus: current.publicationStatus,
+      coverUri: coverUri,
+      createdAt: current.createdAt,
+    ),
+  );
+}
 
 Uri seriesCoverUri(String documentId) =>
     Uri(scheme: 'comicnotes-document', path: documentId);
@@ -13,8 +32,10 @@ Uri? seriesArtworkUri(SeriesSummary summary) =>
 
 LibraryEntry seriesCoverEntry(SeriesSummary summary) {
   final selected = seriesCoverDocumentId(summary.series.coverUri);
-  for (final entry in summary.publications) {
-    if (entry.document.id.value == selected) return entry;
+  if (selected != null) {
+    for (final entry in summary.documents) {
+      if (entry.document.id.value == selected) return entry;
+    }
   }
   return firstSeriesEntry(summary);
 }

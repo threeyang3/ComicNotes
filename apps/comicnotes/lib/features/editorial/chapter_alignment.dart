@@ -276,10 +276,19 @@ Future<ChapterTocScan> scanChapterToc({
   required NativeEditorial native,
   required String language,
   int? tocIndex,
+  bool Function()? isCancelled,
 }) async {
+  void check() {
+    if (isCancelled?.call() == true) throw StateError('目录扫描已取消。');
+  }
+
   Future<List<OcrLine>> read(int page) async {
+    check();
     final image = await document.readPage(page);
-    return (await native.recognize(bytes: image, language: language)).lines;
+    check();
+    final result = await native.recognize(bytes: image, language: language);
+    check();
+    return result.lines;
   }
 
   final pages = tocIndex == null

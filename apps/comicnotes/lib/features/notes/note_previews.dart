@@ -32,6 +32,47 @@ int notePageIndex(ComicDocument document, Annotation note) {
   throw StateError('笔记对应页面已不可用');
 }
 
+Future<ResolvedAnnotationImage> resolveNoteExportImage(
+  Annotation note, {
+  required NoteAttachments? attachments,
+  required LibraryEntry? Function(DocumentId) lookup,
+  required Future<ComicDocument> Function(DocumentId) openDocument,
+}) async {
+  final saved = await attachments?.read(note);
+  if (saved != null) return saved;
+  final entry = lookup(note.documentId);
+  if (entry == null) {
+    throw StateError('原作不可用，且没有可读取的持久摘录图片');
+  }
+  final document = await openDocument(note.documentId);
+  try {
+    final captured = note.source?.fingerprint;
+    if (captured != null && captured != document.fingerprint) {
+      throw StateError('当前文件与收藏时的版本不一致，未重新生成摘录');
+    }
+    final page = notePageIndex(document, note);
+    final pdf = entry.document.format == DocumentFormat.pdf;
+    final resolved = ResolvedAnnotationImage(
+      bytes: await document.readPage(page),
+      quality: pdf
+          ? AnnotationImageQuality.displayCache
+          : AnnotationImageQuality.original,
+      warning: pdf ? '图片来自 PDF 页面渲染' : null,
+      provenance: {
+        'documentId': document.id.value,
+        'pageId': note.pageId.value,
+        'pageIndex': page,
+        'fingerprint': document.fingerprint,
+      },
+    );
+    return attachments == null
+        ? resolved
+        : await attachments.save(note, resolved);
+  } finally {
+    await document.close();
+  }
+}
+
 enum NoteSourceState {
   notChecked,
   verified,

@@ -4,13 +4,19 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:comicnotes/features/editorial/editorial_session.dart';
 import 'package:comicnotes/features/library/import_title.dart';
 import 'package:comicnotes/features/library/local_comic_import.dart';
 import 'package:comicnotes/features/library/local_import_dialog.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart'
-    show CbzDocument, ComicDocument, ComicPage, ImportedComicDocument;
+    show
+        CbzDocument,
+        ComicDocument,
+        ComicInfo,
+        ComicPage,
+        ImportedComicDocument;
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:crypto/crypto.dart';
@@ -331,6 +337,133 @@ void main() {
       expect(manual.entry.publication.number, 3);
     },
   );
+
+  test(
+    'same-name sidecar fills library and editorial fields on import',
+    () async {
+      final root = await _workspace();
+      final catalog = _catalog();
+      final source = await _comic(p.join(root.path, '灌篮高手 第01卷 桜木君[台版].cbz'));
+      final sidecar = File('${source.path}.mangatag.json');
+      final metadata = {
+        'title': '灌籃高手 第1卷',
+        'series': '灌籃高手',
+        'volume': '1',
+        'publisher': '大然文化',
+        'edition': '大然台灣中文版 單行本掃描',
+        'language': 'zh-Hant-TW',
+        'original_language': 'ja',
+        'isbn': '9577252273',
+        'publication_date': '1992-12-15',
+      };
+      Future<void> writeSidecar(String digest) => sidecar.writeAsString(
+        jsonEncode({
+          'version': 1,
+          'format': 'cbz',
+          'sha256': digest,
+          'metadata': metadata,
+        }),
+      );
+
+      await writeSidecar(sha256.convert(await source.readAsBytes()).toString());
+      final result = await LocalComicImporter(
+        catalog: catalog,
+        directory: p.join(root.path, 'managed'),
+      ).importFile(source.path);
+      final id = result.entry.document.id;
+      expect(result.entry.publication.title, '第 1 卷 · 桜木君');
+      expect(result.entry.publication.number, 1);
+      expect(result.entry.publication.releaseDate, DateTime.utc(1992, 12, 15));
+      expect(result.entry.edition, metadata['edition']);
+      expect(result.entry.editionIsManual, isFalse);
+      expect(
+        catalog.editorialContent(id)?.metadata,
+        containsPair(EditorialField.publisher, '大然文化'),
+      );
+      expect(
+        catalog.editorialContent(id)?.metadata,
+        containsPair(EditorialField.isbn, '9577252273'),
+      );
+
+      await writeSidecar('0' * 64);
+      final mismatchCatalog = _catalog();
+      final mismatch = await LocalComicImporter(
+        catalog: mismatchCatalog,
+        directory: p.join(root.path, 'managed-mismatch'),
+      ).importFile(source.path);
+      expect(
+        mismatchCatalog.editorialContent(mismatch.entry.document.id),
+        isNull,
+      );
+      expect(mismatch.entry.edition, '台版');
+    },
+  );
+
+  test('backfill preserves explicit values and explicit clears', () async {
+    final root = await _workspace();
+    final catalog = _catalog();
+    final source = await _comic(p.join(root.path, '未整理.cbz'));
+    final result = await LocalComicImporter(
+      catalog: catalog,
+      directory: p.join(root.path, 'managed'),
+    ).importFile(source.path);
+    final entry = result.entry;
+    final id = entry.document.id;
+    catalog.savePublicationTitles({
+      entry.publication.id: (
+        title: '我的卷名',
+        expectedTitle: entry.publication.title,
+      ),
+    }, useAsDisplayTitles: true);
+    catalog.saveDocumentEdition(id, null);
+    catalog.saveEditorial(
+      id,
+      EditorialContent(metadata: {EditorialField.publisher: null}),
+      actor: 'test-user',
+      expectedRevision: catalog.editorialState(id).revision,
+    );
+    const sidecar = ComicInfo(
+      title: '侧车标题',
+      number: '7',
+      edition: '台版',
+      publisher: '大然文化',
+      languageIso: 'zh-TW',
+    );
+    expect(
+      fillComicSourceMetadata(
+        catalog,
+        id,
+        entry.document.fingerprint!,
+        sidecar,
+      ),
+      isTrue,
+    );
+    final after = catalog.browseDocument(id)!;
+    expect(after.publication.title, '我的卷名');
+    expect(after.publication.number, 7);
+    expect(after.publication.sortOrder, 7);
+    expect(after.edition, isNull);
+    expect(after.editionIsManual, isTrue);
+    expect(
+      catalog.editorialContent(id)?.metadata,
+      containsPair(EditorialField.publisher, null),
+    );
+    expect(
+      catalog.editorialContent(id)?.metadata,
+      containsPair(EditorialField.language, 'zh-TW'),
+    );
+    final revision = catalog.editorialState(id).revision;
+    expect(
+      fillComicSourceMetadata(
+        catalog,
+        id,
+        entry.document.fingerprint!,
+        sidecar,
+      ),
+      isFalse,
+    );
+    expect(catalog.editorialState(id).revision, revision);
+  });
 
   test(
     'Taiwan locale is an edition fallback, not a generic Chinese tag',

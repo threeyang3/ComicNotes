@@ -9,6 +9,7 @@ import 'package:crypto/crypto.dart';
 import 'package:xml/xml.dart';
 
 import 'cancellation.dart';
+import 'persistent_range_cache.dart';
 import 'random_access_data_source.dart';
 import 'source_account.dart';
 import 'source_exception.dart';
@@ -112,6 +113,7 @@ final class WebDavStorageSource
   WebDavSyncStorage syncStorage(
     SourceLocator parent, {
     bool incremental = false,
+    PersistentRangeCache? basesCache,
   }) {
     session.check();
     if (!parent.value.endsWith('/')) throw _notDirectory;
@@ -119,6 +121,7 @@ final class WebDavStorageSource
       this,
       _relativeLocator(parent),
       incremental: incremental,
+      basesCache: basesCache,
     );
   }
 

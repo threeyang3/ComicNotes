@@ -235,6 +235,7 @@ class NotesSyncData {
   Future<NotesSyncManifest> snapshot({
     Iterable<NotesSyncManifest> previous = const [],
     required Future<void> Function(String sha256, Uint8List png) uploadAsset,
+    Future<Uint8List?> Function(String sha256)? recoverConflictAsset,
   }) async {
     final published = <String>{};
     final earlier = <AnnotationId, List<NotesSyncRecord>>{};
@@ -296,10 +297,21 @@ class NotesSyncData {
       // A conflict may have come from a previously selected sync directory.
       // Carry its content forward, and only publish an image that exists here.
       final image = await _readLocalAttachment(variant.note);
-      if (image != null &&
-          _isPng(image.bytes) &&
-          sha256.convert(image.bytes).toString() == asset.digest) {
-        await uploadAsset(asset.digest, image.bytes);
+      final local = image?.bytes;
+      var bytes =
+          local != null &&
+              _isPng(local) &&
+              sha256.convert(local).toString() == asset.digest
+          ? local
+          : null;
+      if (bytes == null && recoverConflictAsset != null) {
+        bytes = await recoverConflictAsset(asset.digest);
+        if (bytes == null) {
+          throw StateError('Missing saved conflict attachment');
+        }
+      }
+      if (bytes != null) {
+        await uploadAsset(asset.digest, bytes);
         published.add(asset.digest);
         outgoingVariants[variant.key] = variant;
       } else {

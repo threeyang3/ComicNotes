@@ -288,7 +288,6 @@ class SeriesDetailCoverRail extends StatelessWidget {
     required this.compact,
     this.readingEditions = const [],
     this.covers,
-    this.cachedCoversOnly = false,
     this.discovery,
     this.appPreferences,
     this.onBrowseAuthor,
@@ -301,7 +300,6 @@ class SeriesDetailCoverRail extends StatelessWidget {
   final bool compact;
   final List<SeriesResourceEdition> readingEditions;
   final CoverCache? covers;
-  final bool cachedCoversOnly;
   final ComicDiscovery? discovery;
   final AppPreferencesStore? appPreferences;
   final ValueChanged<String>? onBrowseAuthor;
@@ -376,7 +374,6 @@ class SeriesDetailCoverRail extends StatelessWidget {
                 applyFolderCover: summary.series.coverUri == null,
                 document: seriesCoverEntry(summary).document,
                 cache: covers,
-                cachedOnly: cachedCoversOnly,
                 priority: CoverPriority.foreground,
                 adaptiveHeight: true,
               ),

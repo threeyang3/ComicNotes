@@ -1951,7 +1951,7 @@ void main() {
         .foregroundColor;
     expect(dimmer, findsNothing);
 
-    await tester.tap(find.byTooltip('阅读亮度'));
+    await tester.tap(find.byTooltip('亮度与色调'));
     await tester.pumpAndSettle();
     expect(find.text('100%'), findsOneWidget);
     tester.widget<Slider>(find.byType(Slider)).onChanged!(.55);
@@ -1972,6 +1972,54 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(Slider), findsNothing);
     expect(document.readPages.where((page) => page == 0), hasLength(1));
+  });
+
+  testWidgets('page tone changes live and is saved without moving the reader', (
+    tester,
+  ) async {
+    await _setViewport(tester);
+    final document = _TestDocument(3);
+    ReaderPreferences? saved;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: document,
+          initialPage: 1,
+          onPreferencesChanged: (value) => saved = value,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final initialReads = document.readPages.where((page) => page == 1).length;
+    await tester.tap(find.byTooltip('亮度与色调'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, '暖纸'));
+    await tester.pumpAndSettle();
+    final page = find.ancestor(
+      of: find.byType(Image),
+      matching: find.byType(ColorFiltered),
+    );
+    final paper = tester.widgetList<ColorFiltered>(page).first.colorFilter;
+    expect(saved!.tone, ReaderTone.paper);
+    await tester.tap(find.widgetWithText(ChoiceChip, '仿 Kindle'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widgetList<ColorFiltered>(page).first.colorFilter,
+      isNot(paper),
+    );
+    expect(ReaderPreferences.fromJson(saved!.toJson()).tone, ReaderTone.kindle);
+    await tester.tap(find.widgetWithText(ChoiceChip, '原色'));
+    await tester.pumpAndSettle();
+    expect(page, findsNothing);
+    expect(saved!.tone, ReaderTone.original);
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 3'), findsOneWidget);
+    expect(
+      document.readPages.where((page) => page == 1),
+      hasLength(initialReads),
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('reader controls follow brightness without changing artwork', (

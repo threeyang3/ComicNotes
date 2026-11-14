@@ -104,8 +104,13 @@ class LibraryHome extends StatelessWidget {
       showPublicationStatusOnCovers: showPublicationStatusOnCovers,
       showComicTitle: showComicTitles,
       progressStyle: progressStyle,
-      onRead: () =>
-          onRead(readingEntry ?? _resumeEntry(summary) ?? _coverEntry(summary)),
+      onRead: () => onRead(
+        readingEntry ??
+            _resumeEntry(summary) ??
+            (summary.publications.isEmpty
+                ? summary.documents.first
+                : firstSeriesEntry(summary)),
+      ),
       onShowSeries: () => onShowSeries(summary),
       onToggleWantToRead: () => onToggleWantToRead(summary),
     );

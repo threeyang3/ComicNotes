@@ -86,6 +86,52 @@ void main() {
     },
   );
 
+  test(
+    'background remote import passes the companion fields after preparation',
+    () async {
+      final observed = <(DocumentId, String, ComicInfo)>[];
+      final fixture = _Fixture(
+        withChapterCache: false,
+        onPreparedMetadata: (id, fingerprint, info) =>
+            observed.add((id, fingerprint, info)),
+      );
+      final pending = await fixture.register();
+      expect(observed, isEmpty);
+      final result = await fixture.importer.execute(
+        binding: fixture.binding,
+        entry: fixture.entry,
+        title: 'Volume',
+        newSeriesTitle: 'Series',
+        cancellation: fixture.cancellation.token,
+      );
+      expect(observed.single.$1, pending.entry.document.id);
+      expect(observed.single.$2, result.entry.document.fingerprint);
+      expect(observed.single.$3.writer, 'Sidecar author');
+      expect(fixture.source.archiveOpens, 1);
+      expect(fixture.source.sidecarOpens, 1);
+    },
+  );
+
+  test('reading a sidecar for backfill never opens the remote comic', () async {
+    final fixture = _Fixture();
+    fixture.source.versioned = true;
+    final pending = await fixture.register();
+    final stored = MemoryDocumentStore(
+      documents: [pending.entry.document],
+      replicas: [pending.entry.replica!],
+    );
+    final opener = OpenDocumentUseCase(
+      documents: stored,
+      replicas: stored,
+      pageMaps: fixture.memory,
+      sources: fixture.binding.registry,
+    );
+    final info = await opener.readMangaTagMetadata(pending.entry.document.id);
+    expect(info?.writer, 'Sidecar author');
+    expect(fixture.source.sidecarOpens, 1);
+    expect(fixture.source.archiveOpens, 0);
+  });
+
   test('revoking the source also rejects the retained first page', () async {
     final fixture = _Fixture();
     final prepared = await fixture.prepare();
@@ -257,13 +303,18 @@ void main() {
 final _locator = SourceLocator('/books/volume.cbz');
 
 class _Fixture {
-  _Fixture({bool withChapterCache = true, bool withSidecar = true}) {
+  _Fixture({
+    bool withChapterCache = true,
+    bool withSidecar = true,
+    void Function(DocumentId, String, ComicInfo)? onPreparedMetadata,
+  }) {
     remote.addFile(_locator, bytes);
     if (withSidecar) addSidecar();
     catalog = withChapterCache ? memory : _BareCatalog(memory);
     importer = AddRemotePublication(
       catalog: catalog,
       inspector: inspector,
+      onPreparedMetadata: onPreparedMetadata,
       validateFirstPage: (_) async {
         onValidate?.call();
       },
