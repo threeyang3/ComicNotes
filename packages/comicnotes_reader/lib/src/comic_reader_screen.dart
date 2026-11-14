@@ -94,6 +94,7 @@ class ComicReaderScreen extends StatefulWidget {
     this.annotationEditorBuilder,
     this.confirmDiscardAnnotation,
     this.preferences = const ReaderPreferences(),
+    this.controlsAutoHideSeconds = 3,
     this.onPreferencesChanged,
     this.onSetDefaults,
     this.onResetPreferences,
@@ -115,6 +116,9 @@ class ComicReaderScreen extends StatefulWidget {
   });
 
   final ReaderPreferences preferences;
+
+  /// Inactivity before controls revealed by tapping the page are hidden.
+  final int controlsAutoHideSeconds;
   final ValueChanged<ReaderPreferences>? onPreferencesChanged, onSetDefaults;
   final ReaderPreferences Function()? onResetPreferences;
   final Map<PageId, ReaderPageRotation> pageRotations;
@@ -226,7 +230,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   void initState() {
     super.initState();
     _openingPagePending = widget.showOpeningIndicator;
-    CNModalActivity.active.addListener(_publishReadingPause);
+    CNModalActivity.active.addListener(_modalActivityChanged);
     _pageReveal = AnimationController(
       vsync: this,
       value: 1,
@@ -271,8 +275,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             _pageReveal.isAnimating)) {
       _stopPageTurn();
     }
-    // Resume after a popup closes even if the pointer has stopped moving.
-    if (ModalRoute.isCurrentOf(context) != false) _scheduleHoverHide();
+    _scheduleControlsHide();
   }
 
   @override
@@ -286,6 +289,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   @override
   void didUpdateWidget(covariant ComicReaderScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_tapRevealedControls &&
+        oldWidget.controlsAutoHideSeconds != widget.controlsAutoHideSeconds) {
+      _cancelControlsHide();
+    }
     if ((oldWidget.volumeLoadingLabel != null) != _volumeBusy) {
       if (_volumeBusy) _stopPageTurn();
       _updateReadAheadPause();
@@ -309,6 +316,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _applicationActive = state == AppLifecycleState.resumed;
     if (!_applicationActive && mounted) setState(_stopPageTurn);
+    _scheduleControlsHide();
     _updateReadAheadPause();
   }
 
@@ -455,9 +463,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     } catch (_) {
       if (!mounted) return;
       setState(() => _savingCapture = false);
-      ScaffoldMessenger.of(
+      cnShowNotice(
         context,
-      ).showSnackBar(const SnackBar(content: Text('未能保存，已保留选区。请在侧栏重试。')));
+        const CNNotice(title: '未能保存，已保留选区。请在侧栏重试。', kind: CNNoticeKind.error),
+      );
       return;
     }
     if (!mounted) return;
@@ -483,11 +492,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       );
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(kind == AnnotationKind.bookmark ? '已添加页面书签' : '已收藏画面'),
-        duration: const Duration(seconds: 2),
+    cnShowNotice(
+      context,
+      CNNotice(
+        title: kind == AnnotationKind.bookmark ? '已添加页面书签' : '已收藏画面',
+        kind: CNNoticeKind.success,
       ),
+      fallbackDuration: const Duration(seconds: 2),
     );
   }
 
@@ -560,6 +571,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (!mounted || _reportedReadingPaused == _readingPaused) return;
     _reportedReadingPaused = _readingPaused;
     widget.onReadingPausedChanged?.call(_readingPaused);
+  }
+
+  void _modalActivityChanged() {
+    _publishReadingPause();
+    if (mounted) _scheduleControlsHide();
   }
 
   Future<String?> _showNativePanel(CNNativePanel panel) async {
@@ -667,10 +683,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   late ReaderTone _tone;
   bool _focusMode = false;
   bool _hoverControls = false;
-  bool _pointerInControls = false;
-  bool _mouseDown = false;
-  Timer? _hoverHideTimer;
-  bool get _controlsVisible => !_focusMode || _hoverControls;
+  bool _tapRevealedControls = false;
+  bool _pointerAtEdge = false;
+  final _hoveredControlRegions = <bool>{};
+  final _pointersDown = <int>{};
+  Timer? _controlsHideTimer;
+  bool get _controlsVisible =>
+      !_focusMode || _hoverControls || _tapRevealedControls;
   bool _sharingPage = false;
   final _shareToolbar = GlobalKey();
   late final _fullscreen =
@@ -1580,9 +1599,10 @@ Shift + ↑ / ↓  左转／右转当前页
         return;
       case 'defaults':
         widget.onSetDefaults?.call(_preferences);
-        ScaffoldMessenger.of(
+        cnShowNotice(
           context,
-        ).showSnackBar(const SnackBar(content: Text('已设为全局默认')));
+          const CNNotice(title: '已设为全局默认', kind: CNNoticeKind.success),
+        );
         return;
       case 'reset':
         if (widget.onResetPreferences?.call() case final defaults?) {
@@ -2756,7 +2776,13 @@ Shift + ↑ / ↓  左转／右转当前页
       includeEdges: details.kind == PointerDeviceKind.mouse,
     ))
       return;
-    _setFocusMode(!_focusMode);
+    if (!_focusMode || _tapRevealedControls) {
+      _setFocusMode(true);
+    } else {
+      setState(() => _tapRevealedControls = true);
+      _cancelControlsHide();
+      _scheduleControlsHide();
+    }
   }
 
   void _finishPageTap(PointerUpEvent event) {
@@ -2801,68 +2827,85 @@ Shift + ↑ / ↓  左转／右转当前页
   }
 
   void _setFocusMode(bool active) {
-    if (active == _focusMode) return;
-    _hoverHideTimer?.cancel();
+    if (active == _focusMode && !_tapRevealedControls) return;
+    _cancelControlsHide();
     setState(() {
       _focusMode = active;
       _hoverControls = false;
-      _pointerInControls = false;
+      _tapRevealedControls = false;
+      _hoveredControlRegions.clear();
       _scrubPage = null;
     });
     _focusNode.requestFocus();
   }
 
-  void _scheduleHoverHide() {
-    if (!_hoverControls ||
-        _pointerInControls ||
-        _mouseDown ||
-        (_hoverHideTimer?.isActive ?? false)) {
+  bool get _controlsHideBlocked =>
+      !_applicationActive ||
+      _pointerAtEdge ||
+      _hoveredControlRegions.isNotEmpty ||
+      _pointersDown.isNotEmpty ||
+      _annotationMode ||
+      !_canCapture ||
+      _sharingPage ||
+      _editorialOpen ||
+      _nativePanelDepth > 0 ||
+      CNModalActivity.active.value ||
+      ModalRoute.isCurrentOf(context) == false;
+
+  void _cancelControlsHide() {
+    _controlsHideTimer?.cancel();
+    _controlsHideTimer = null;
+  }
+
+  void _scheduleControlsHide() {
+    if (!_hoverControls && !_tapRevealedControls) return;
+    if (_controlsHideBlocked) {
+      _cancelControlsHide();
       return;
     }
-    _hoverHideTimer = Timer(const Duration(milliseconds: 350), () {
-      _hoverHideTimer = null;
-      // A menu/dialog still needs the toolbar that owns its pending action.
-      if (!mounted ||
-          _pointerInControls ||
-          _mouseDown ||
-          CNModalActivity.active.value ||
-          ModalRoute.isCurrentOf(context) == false) {
-        return;
-      }
+    if (_controlsHideTimer != null) return;
+    final delay = _tapRevealedControls
+        ? Duration(seconds: widget.controlsAutoHideSeconds)
+        : const Duration(milliseconds: 350);
+    _controlsHideTimer = Timer(delay, () {
+      _controlsHideTimer = null;
+      if (!mounted || _controlsHideBlocked) return;
       setState(() {
         _hoverControls = false;
+        _tapRevealedControls = false;
         _scrubPage = null;
       });
     });
   }
 
   void _hoverAtReaderEdge(PointerEvent event, Size size) {
-    if (event.kind != PointerDeviceKind.mouse || event.buttons != 0) return;
-    _mouseDown = false;
-    if (!_focusMode) return;
+    if (event.kind != PointerDeviceKind.mouse) return;
     final y = event.localPosition.dy;
-    if (_canTapForFocusMode && (y <= 24 || y >= size.height - 24)) {
-      _hoverHideTimer?.cancel();
+    _pointerAtEdge =
+        event.buttons == 0 &&
+        _canTapForFocusMode &&
+        (y <= 24 || y >= size.height - 24);
+    if (_focusMode && _pointerAtEdge) {
       // Mouse movement within an edge must not rebuild the reader per pixel.
       if (!_hoverControls) setState(() => _hoverControls = true);
-    } else {
-      _scheduleHoverHide();
     }
+    _scheduleControlsHide();
   }
 
-  Widget _hoverControlsSurface(Widget child) => MouseRegion(
-    onEnter: (event) {
-      if (event.kind != PointerDeviceKind.mouse) return;
-      _pointerInControls = true;
-      _hoverHideTimer?.cancel();
-    },
-    onExit: (event) {
-      if (event.kind != PointerDeviceKind.mouse) return;
-      _pointerInControls = false;
-      _scheduleHoverHide();
-    },
-    child: child,
-  );
+  Widget _hoverControlsSurface(Widget child, {required bool top}) =>
+      MouseRegion(
+        onEnter: (event) {
+          if (event.kind != PointerDeviceKind.mouse) return;
+          _hoveredControlRegions.add(top);
+          _cancelControlsHide();
+        },
+        onExit: (event) {
+          if (event.kind != PointerDeviceKind.mouse) return;
+          _hoveredControlRegions.remove(top);
+          _scheduleControlsHide();
+        },
+        child: child,
+      );
 
   Widget _readerMouseRegion(Widget child) => KeyboardListener(
     focusNode: _focusNode,
@@ -2872,19 +2915,23 @@ Shift + ↑ / ↓  左转／右转当前页
       builder: (context, constraints) => MouseRegion(
         onEnter: (event) => _hoverAtReaderEdge(event, constraints.biggest),
         onHover: (event) => _hoverAtReaderEdge(event, constraints.biggest),
-        onExit: (_) => _scheduleHoverHide(),
+        onExit: (_) {
+          _pointerAtEdge = false;
+          _scheduleControlsHide();
+        },
         child: Listener(
           onPointerDown: (event) {
-            if (event.kind != PointerDeviceKind.mouse) return;
-            _mouseDown = true;
-            _hoverHideTimer?.cancel();
+            _pointersDown.add(event.pointer);
+            _cancelControlsHide();
           },
-          onPointerUp: (event) =>
-              _hoverAtReaderEdge(event, constraints.biggest),
+          onPointerUp: (event) {
+            _pointersDown.remove(event.pointer);
+            _hoverAtReaderEdge(event, constraints.biggest);
+            _scheduleControlsHide();
+          },
           onPointerCancel: (event) {
-            if (event.kind != PointerDeviceKind.mouse) return;
-            _mouseDown = false;
-            _scheduleHoverHide();
+            _pointersDown.remove(event.pointer);
+            _scheduleControlsHide();
           },
           child: child,
         ),
@@ -2913,9 +2960,10 @@ Shift + ↑ / ↓  左转／右转当前页
     } catch (_) {
       if (!mounted || intent != fullscreen._intent) return;
       _setFocusMode(false);
-      ScaffoldMessenger.of(
+      cnShowNotice(
         context,
-      ).showSnackBar(const SnackBar(content: Text('无法进入全屏，请重试。')));
+        const CNNotice(title: '无法进入全屏，请重试。', kind: CNNoticeKind.error),
+      );
     } finally {
       fullscreen._opening = false;
     }
@@ -2926,9 +2974,10 @@ Shift + ↑ / ↓  左转／右转当前页
       await _fullscreen._exit();
     } catch (_) {
       if (!mounted || _leavingReader) return;
-      ScaffoldMessenger.of(
+      cnShowNotice(
         context,
-      ).showSnackBar(const SnackBar(content: Text('无法退出全屏，请使用系统全屏按钮。')));
+        const CNNotice(title: '无法退出全屏，请使用系统全屏按钮。', kind: CNNoticeKind.error),
+      );
     }
   }
 
@@ -2966,7 +3015,7 @@ Shift + ↑ / ↓  左转／右转当前页
         if (!_volumeBusy) unawaited(_openNavigator());
         return;
       case LogicalKeyboardKey.keyF:
-        if (!_volumeBusy) _setFocusMode(!_focusMode);
+        if (!_volumeBusy) _setFocusMode(!_focusMode || _tapRevealedControls);
         return;
       case LogicalKeyboardKey.keyN:
         if (widget.createAnnotation != null) {
@@ -3021,11 +3070,11 @@ Shift + ↑ / ↓  左转／右转当前页
 
   @override
   void dispose() {
-    CNModalActivity.active.removeListener(_publishReadingPause);
+    CNModalActivity.active.removeListener(_modalActivityChanged);
     WidgetsBinding.instance.removeObserver(this);
     if (widget.fullscreenSession == null) _fullscreen.close();
     _sourceHighlightTimer?.cancel();
-    _hoverHideTimer?.cancel();
+    _cancelControlsHide();
     _leavingReader = true;
     if (_canCancelOpening) widget.onCancelOpening?.call();
     _releasePageTurn();
@@ -3057,7 +3106,11 @@ Shift + ↑ / ↓  左转／右转当前页
     super.dispose();
   }
 
-  PreferredSizeWidget _readerToolbar(String title, bool compact) {
+  PreferredSizeWidget _readerToolbar(
+    String title,
+    bool compact, {
+    required bool liveGlass,
+  }) {
     final palette = CNPalette.of(context);
     final toolbarButton = compact
         ? CNCompactWindowToolbar.buttonStyle(
@@ -3112,6 +3165,9 @@ Shift + ↑ / ↓  左转／右转当前页
         title: heading,
         actions: actions,
         foregroundColor: palette.textPrimary,
+        // Paged reading reserves its live material for the scrubber.
+        glassActionsEnabled: liveGlass,
+        liveGlassActions: _layout == ReaderLayout.continuous,
       );
     } else {
       toolbar = CNGlassAppBar(
@@ -3145,16 +3201,20 @@ Shift + ↑ / ↓  左转／右转当前页
     }
     return PreferredSize(
       preferredSize: toolbar.preferredSize,
-      child: _hoverControlsSurface(toolbar),
+      child: _hoverControlsSurface(toolbar, top: true),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     _reportReadingPause();
+    _scheduleControlsHide();
     final current = widget.document.pages[_page];
     final compactToolbar = CNCompactWindowToolbar.available;
     final background = _readerBackground;
+    // The foreground menu or sheet can use the glass surface while it is open.
+    final liveGlass =
+        ModalRoute.isCurrentOf(context) != false && _nativePanelDepth == 0;
     // Continuous pages are built lazily; group regions by stable identity once
     // instead of matching every annotation against every page in the book.
     final pageRegions = <PageId, List<NormalizedRect>>{};
@@ -3178,7 +3238,11 @@ Shift + ↑ / ↓  左转／右转当前页
           extendBodyBehindAppBar: true,
           backgroundColor: background,
           appBar: _controlsVisible
-              ? _readerToolbar(widget.title ?? current.name, compactToolbar)
+              ? _readerToolbar(
+                  widget.title ?? current.name,
+                  compactToolbar,
+                  liveGlass: liveGlass,
+                )
               : null,
           body: _withAnnotationEditor(
             Stack(
@@ -3365,6 +3429,8 @@ Shift + ↑ / ↓  左转／右转当前页
                               child: _volumeEnd(),
                             ),
                           _PageScrubber(
+                            glass:
+                                liveGlass && _layout != ReaderLayout.continuous,
                             previews: _previewCache,
                             rotationFor: (page) =>
                                 _rotationFor(page).quarterTurns,
@@ -3372,6 +3438,8 @@ Shift + ↑ / ↓  左转／右转当前页
                             pageLabel: _scrubPage == null
                                 ? _pageLabel
                                 : '${_scrubPage! + 1} / ${widget.document.pages.length}',
+                            doublePage: _usesSpreads,
+                            splitWidePages: _splitWidePages,
                             direction: _direction,
                             showVolumeControls:
                                 widget.onPreviousVolume != null ||
@@ -3404,6 +3472,7 @@ Shift + ↑ / ↓  左转／右转当前页
                           ),
                         ],
                       ),
+                      top: false,
                     ),
                   ),
                 ],
@@ -3684,7 +3753,7 @@ Shift + ↑ / ↓  左转／右转当前页
           ? _shareNotes(pages)
           : null;
       if (text == '') {
-        _shareMessage('所选页面没有可分享的文字笔记。');
+        _shareMessage('所选页面没有可分享的文字笔记。', CNNoticeKind.info);
         return;
       }
       final bytes = await Future.wait(pages.map(_bytesForPage));
@@ -3722,17 +3791,17 @@ Shift + ↑ / ↓  左转／右转当前页
           });
         case _ReaderShareAction.photos:
           await _readerShare.invokeMethod<void>('saveToPhotos', {'png': png});
-          _shareMessage('已存入相册。');
+          _shareMessage('已存入相册。', CNNoticeKind.success);
         case _ReaderShareAction.copy:
           await _imageClipboard.invokeMethod<void>('writeImage', {'png': png});
-          _shareMessage('已复制漫画图片。');
+          _shareMessage('已复制漫画图片。', CNNoticeKind.success);
         case _ReaderShareAction.preview:
           break;
       }
     } on PlatformException catch (error) {
-      _shareMessage(error.message ?? '无法完成此操作，请重试。');
+      _shareMessage(error.message ?? '无法完成此操作，请重试。', CNNoticeKind.error);
     } catch (_) {
-      _shareMessage('无法处理漫画图片，请重试。');
+      _shareMessage('无法处理漫画图片，请重试。', CNNoticeKind.error);
     } finally {
       if (mounted) setState(() => _sharingPage = false);
     }
@@ -3771,11 +3840,9 @@ Shift + ↑ / ↓  左转／右转当前页
     return sections.join('\n\n');
   }
 
-  void _shareMessage(String message) {
+  void _shareMessage(String message, CNNoticeKind kind) {
     if (!mounted || _leavingReader) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    cnShowNotice(context, CNNotice(title: message, kind: kind));
   }
 
   Future<void> _viewFullPage(List<int> pages) async {
@@ -3791,10 +3858,13 @@ Shift + ↑ / ↓  左转／右转当前页
           children: [
             Align(
               alignment: Alignment.centerRight,
-              child: IconButton(
-                tooltip: '关闭整页预览',
-                onPressed: () => Navigator.pop(context),
-                icon: const Icon(Icons.close),
+              child: CNLiquidGlass(
+                radius: 20,
+                child: IconButton(
+                  tooltip: '关闭整页预览',
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close),
+                ),
               ),
             ),
             Expanded(
@@ -4824,11 +4894,13 @@ class _SplitHalfPainter extends CustomPainter {
 }
 
 class _PageScrubber extends StatefulWidget {
-  static const barHeight = 38.0;
+  static const barHeight = 42.0;
+  static const cornerRadius = 22.0;
   static const barPadding = EdgeInsets.fromLTRB(16, 10, 16, 16);
   static double get overlayHeight => barHeight + barPadding.vertical;
 
   const _PageScrubber({
+    required this.glass,
     required this.previews,
     required this.rotationFor,
     required this.page,
@@ -4836,6 +4908,8 @@ class _PageScrubber extends StatefulWidget {
     required this.onChanged,
     required this.onChangeEnd,
     required this.pageLabel,
+    required this.doublePage,
+    required this.splitWidePages,
     required this.direction,
     required this.onPrevious,
     required this.onNext,
@@ -4847,9 +4921,11 @@ class _PageScrubber extends StatefulWidget {
     this.nextVolumeTitle,
   });
 
+  final bool glass;
   final ReaderPreviewCache previews;
   final int Function(int page) rotationFor;
   final String pageLabel;
+  final bool doublePage, splitWidePages;
   final ComicReadingDirection direction;
   final VoidCallback? onPrevious, onNext;
   final bool showVolumeControls;
@@ -4881,9 +4957,47 @@ class _PageScrubberState extends State<_PageScrubber> {
   ReaderPreviewRequest? _request;
   bool _previewFailed = false;
   bool _dragging = false;
+  double? _dragValue;
+  (String, TextStyle, TextScaler, TextDirection)? _pageLabelMeasurement;
+  double _pageLabelWidth = 0;
 
   bool get _rightToLeft =>
       widget.direction == ComicReadingDirection.rightToLeft;
+
+  bool get _usesMacSlider =>
+      !kIsWeb &&
+      CNNativeGlass.available &&
+      Theme.of(context).platform == TargetPlatform.macOS;
+
+  double _trackInset(double width) => _usesMacSlider
+      ? _MacPageTrackShape.insetFor(width)
+      : math.min(width / 2, 24);
+
+  void _setDragging(bool dragging) {
+    if (_dragging != dragging) setState(() => _dragging = dragging);
+  }
+
+  BoxDecoration _barBackground(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final highContrast = MediaQuery.highContrastOf(context);
+    return BoxDecoration(
+      color: palette.surfaceElevated,
+      borderRadius: BorderRadius.circular(_PageScrubber.cornerRadius),
+      border: Border.all(
+        color: palette.separator,
+        width: highContrast ? 1 : .7,
+      ),
+      boxShadow: highContrast
+          ? const []
+          : [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: palette.dark ? .14 : .06),
+                blurRadius: 12,
+                offset: const Offset(0, 3),
+              ),
+            ],
+    );
+  }
 
   double _trackFraction(double fraction) =>
       _rightToLeft ? 1 - fraction : fraction;
@@ -4950,7 +5064,7 @@ class _PageScrubberState extends State<_PageScrubber> {
     final fraction = widget.pageCount > 1
         ? (_previewPage ?? 0) / (widget.pageCount - 1)
         : 0.0;
-    final trackInset = (box.size.width / 2).clamp(0.0, 24.0);
+    final trackInset = _trackInset(box.size.width);
     final left =
         (origin.dx +
                 trackInset +
@@ -5032,6 +5146,141 @@ class _PageScrubberState extends State<_PageScrubber> {
     ),
   );
 
+  Widget _buildSlider(BuildContext context) {
+    final slider = Directionality(
+      textDirection: _rightToLeft ? TextDirection.rtl : TextDirection.ltr,
+      child: _readerSliderOverlay(
+        CNPreviewSlider(
+          key: _slider,
+          onPreview: _preview,
+          min: 0,
+          max: (widget.pageCount - 1).toDouble(),
+          divisions: widget.pageCount > 1 && (!_usesMacSlider || !_dragging)
+              ? widget.pageCount - 1
+              : null,
+          value: (_dragValue ?? widget.page.toDouble()).clamp(
+            0,
+            (widget.pageCount - 1).toDouble(),
+          ),
+          label: '${widget.page + 1} / ${widget.pageCount}',
+          onChangeStart: _usesMacSlider ? (_) => _setDragging(true) : null,
+          onChanged: (value) {
+            if (_usesMacSlider) {
+              setState(() {
+                _dragValue = value;
+                _dragging = true;
+              });
+            } else {
+              _dragging = true;
+            }
+            _preview(value);
+            widget.onChanged(value.round());
+          },
+          onChangeEnd: (value) {
+            setState(() {
+              _dragging = false;
+              _dragValue = null;
+            });
+            _preview(null);
+            widget.onChangeEnd(value.round());
+          },
+        ),
+      ),
+    );
+    if (!_usesMacSlider) return slider;
+
+    final palette = CNPalette.of(context);
+    final highContrast = MediaQuery.highContrastOf(context);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final glass = widget.glass && CNLiquidGlassScope.isEnabled(context);
+    final track = highContrast
+        ? palette.textSecondary
+        : Colors.black.withValues(alpha: palette.dark ? .58 : .24);
+    return ValueListenableBuilder<bool>(
+      valueListenable: CNNativeGlass.systemAllowsGlass,
+      child: SizedBox(height: _PageScrubber.barHeight, child: slider),
+      builder: (context, allowed, child) => TweenAnimationBuilder<double>(
+        tween: Tween<double>(
+          begin: 0,
+          end: glass && allowed && _dragging ? 1 : 0,
+        ),
+        duration: reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 130),
+        curve: Curves.easeOutCubic,
+        child: child,
+        builder: (context, press, child) => SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: highContrast ? 5 : 4,
+            trackShape: const _MacPageTrackShape(),
+            activeTrackColor: palette.accent,
+            inactiveTrackColor: track,
+            disabledActiveTrackColor: track,
+            disabledInactiveTrackColor: track,
+            thumbColor: palette.dark ? const Color(0xFFE6E7EB) : Colors.white,
+            disabledThumbColor: palette.dark
+                ? const Color(0xFF929299)
+                : const Color(0xFFBCBDC3),
+            thumbShape: _MacPageThumbShape(
+              press: glass && allowed ? press : 0,
+              highContrast: highContrast,
+            ),
+            overlayShape: SliderComponentShape.noOverlay,
+            overlayColor: WidgetStateColor.resolveWith(
+              (states) => states.contains(WidgetState.focused)
+                  ? palette.accent
+                  : Colors.transparent,
+            ),
+            tickMarkShape: SliderTickMarkShape.noTickMark,
+            showValueIndicator: ShowValueIndicator.never,
+          ),
+          child: child!,
+        ),
+      ),
+    );
+  }
+
+  Widget _pageCountLabel(BuildContext context) {
+    final style = Theme.of(context).textTheme.labelMedium!.copyWith(
+      fontFeatures: const [FontFeature.tabularFigures()],
+      color: CNPalette.of(context).textSecondary,
+    );
+    final lastPage = widget.pageCount.toString();
+    final widest = widget.doublePage
+        ? '$lastPage-$lastPage / $lastPage'
+        : widget.splitWidePages
+        ? '${lastPage}b / $lastPage'
+        : '$lastPage / $lastPage';
+    // Reserve label width so a spread, split page or extra digit cannot move
+    // the track under the pointer. Only remeasure when the label style changes.
+    final measurement = (
+      widest,
+      style,
+      MediaQuery.textScalerOf(context),
+      Directionality.of(context),
+    );
+    if (measurement != _pageLabelMeasurement) {
+      _pageLabelMeasurement = measurement;
+      final label = TextPainter(
+        text: TextSpan(text: widest, style: style),
+        textDirection: measurement.$4,
+        textScaler: measurement.$3,
+        maxLines: 1,
+      )..layout();
+      _pageLabelWidth = label.width.ceilToDouble();
+      label.dispose();
+    }
+    return SizedBox(
+      width: _pageLabelWidth,
+      child: Text(
+        widget.pageLabel,
+        style: style,
+        textAlign: TextAlign.center,
+        maxLines: 1,
+      ),
+    );
+  }
+
   // The hover preview can paint above the bar without joining the route overlay.
   @override
   Widget build(BuildContext context) => Stack(
@@ -5051,9 +5300,9 @@ class _PageScrubberState extends State<_PageScrubber> {
             _preview(null);
             return;
           }
+          final inset = _trackInset(box.size.width);
           final fraction =
-              ((local.dx - 24) /
-                      (box.size.width - 48).clamp(1, double.infinity))
+              ((local.dx - inset) / math.max(1.0, box.size.width - 2 * inset))
                   .clamp(0.0, 1.0);
           _preview(_trackFraction(fraction) * (widget.pageCount - 1));
         },
@@ -5066,8 +5315,10 @@ class _PageScrubberState extends State<_PageScrubber> {
               ),
               child: Padding(
                 padding: _PageScrubber.barPadding,
-                child: CNGlass(
-                  useNative: false,
+                child: CNLiquidGlass(
+                  enabled: widget.glass,
+                  radius: _PageScrubber.cornerRadius,
+                  fallbackDecoration: _barBackground(context),
                   child: SizedBox(
                     height: _PageScrubber.barHeight,
                     child: Row(
@@ -5100,48 +5351,8 @@ class _PageScrubberState extends State<_PageScrubber> {
                                 : CupertinoIcons.chevron_right,
                           ),
                         ),
-                        Expanded(
-                          child: Directionality(
-                            textDirection: _rightToLeft
-                                ? TextDirection.rtl
-                                : TextDirection.ltr,
-                            child: _readerSliderOverlay(
-                              CNPreviewSlider(
-                                key: _slider,
-                                onPreview: _preview,
-                                min: 0,
-                                max: (widget.pageCount - 1).toDouble(),
-                                divisions: widget.pageCount > 1
-                                    ? widget.pageCount - 1
-                                    : null,
-                                value: widget.page.toDouble().clamp(
-                                  0,
-                                  (widget.pageCount - 1).toDouble(),
-                                ),
-                                label:
-                                    '${widget.page + 1} / ${widget.pageCount}',
-                                onChanged: (value) {
-                                  _dragging = true;
-                                  _preview(value);
-                                  widget.onChanged(value.round());
-                                },
-                                onChangeEnd: (value) {
-                                  _dragging = false;
-                                  _preview(null);
-                                  widget.onChangeEnd(value.round());
-                                },
-                              ),
-                            ),
-                          ),
-                        ),
-                        Text(
-                          widget.pageLabel,
-                          style: Theme.of(context).textTheme.labelMedium!
-                              .copyWith(
-                                fontFeatures: [FontFeature.tabularFigures()],
-                                color: CNPalette.of(context).textSecondary,
-                              ),
-                        ),
+                        Expanded(child: _buildSlider(context)),
+                        _pageCountLabel(context),
                         IconButton(
                           tooltip: '下一页',
                           onPressed: widget.onNext,
@@ -5177,6 +5388,136 @@ class _PageScrubberState extends State<_PageScrubber> {
       if (_previewPage != null) _buildPreview(context),
     ],
   );
+}
+
+class _MacPageTrackShape extends SliderTrackShape {
+  const _MacPageTrackShape();
+
+  static double insetFor(double width) =>
+      math.min(18, math.max(0.0, (width - 1) / 2));
+
+  @override
+  Rect getPreferredRect({
+    required RenderBox parentBox,
+    Offset offset = Offset.zero,
+    required SliderThemeData sliderTheme,
+    bool isEnabled = false,
+    bool isDiscrete = false,
+  }) {
+    final width = parentBox.size.width;
+    return Rect.fromCenter(
+      center: offset + Offset(width / 2, parentBox.size.height / 2),
+      width: width - 2 * insetFor(width),
+      height: sliderTheme.trackHeight!,
+    );
+  }
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset offset, {
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required Animation<double> enableAnimation,
+    required TextDirection textDirection,
+    required Offset thumbCenter,
+    Offset? secondaryOffset,
+    bool isEnabled = false,
+    bool isDiscrete = false,
+  }) {
+    final track = getPreferredRect(
+      parentBox: parentBox,
+      offset: offset,
+      sliderTheme: sliderTheme,
+    );
+    final radius = Radius.circular(track.height / 2);
+    final paint = Paint()
+      ..color = Color.lerp(
+        sliderTheme.disabledInactiveTrackColor,
+        sliderTheme.inactiveTrackColor,
+        enableAnimation.value,
+      )!;
+    context.canvas.drawRRect(RRect.fromRectAndRadius(track, radius), paint);
+    final fill = textDirection == TextDirection.ltr
+        ? Rect.fromLTRB(track.left, track.top, thumbCenter.dx, track.bottom)
+        : Rect.fromLTRB(thumbCenter.dx, track.top, track.right, track.bottom);
+    paint.color = Color.lerp(
+      sliderTheme.disabledActiveTrackColor,
+      sliderTheme.activeTrackColor,
+      enableAnimation.value,
+    )!;
+    context.canvas.drawRRect(RRect.fromRectAndRadius(fill, radius), paint);
+  }
+}
+
+class _MacPageThumbShape extends SliderComponentShape {
+  const _MacPageThumbShape({required this.press, required this.highContrast});
+
+  final double press;
+  final bool highContrast;
+
+  static const _rest = Size(18, 12);
+  static const _pressed = Size(32, 17);
+
+  @override
+  Size getPreferredSize(bool isEnabled, bool isDiscrete) => _pressed;
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset center, {
+    required Animation<double> activationAnimation,
+    required Animation<double> enableAnimation,
+    required bool isDiscrete,
+    required TextPainter labelPainter,
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required TextDirection textDirection,
+    required double value,
+    required double textScaleFactor,
+    required Size sizeWithOverflow,
+  }) {
+    final size = Size.lerp(_rest, _pressed, press)!;
+    final rect = Rect.fromCenter(
+      center: center,
+      width: size.width,
+      height: size.height,
+    );
+    final radius = Radius.circular(size.height / 2);
+    final thumb = RRect.fromRectAndRadius(rect, radius);
+    final canvas = context.canvas;
+    final border = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = highContrast ? 1.25 : .65
+      ..color = highContrast ? Colors.black : const Color(0x34000000);
+    final fill = Paint()
+      ..color = Color.lerp(
+        sliderTheme.disabledThumbColor,
+        sliderTheme.thumbColor,
+        enableAnimation.value,
+      )!;
+    if (press > 0) {
+      fill.shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          Color.lerp(fill.color, Colors.white, press * .8)!,
+          fill.color.withValues(alpha: 1 - .29 * press),
+        ],
+      ).createShader(rect);
+    }
+    canvas.drawRRect(thumb, fill);
+    canvas.drawRRect(thumb.deflate(border.strokeWidth / 2), border);
+    if (sliderTheme.overlayColor case final focus? when focus.a > 0) {
+      canvas.drawRRect(
+        thumb.inflate(2),
+        Paint()
+          ..color = focus
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = highContrast ? 2 : 1.5,
+      );
+    }
+  }
 }
 
 class _InteractivePageFramePreview extends StatelessWidget {

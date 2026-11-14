@@ -8,6 +8,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'shelf_contents_test.dart' show book;
@@ -155,6 +156,154 @@ void main() {
   });
 
   testWidgets(
+    'home sidebar follows Liquid Glass while keeping navigation and sizing',
+    (tester) async {
+      _viewport(tester);
+      final previous = CNNativeGlass.available;
+      final allowed = CNNativeGlass.systemAllowsGlass;
+      final previousAllowed = allowed.value;
+      CNNativeGlass.available = true;
+      allowed.value = true;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (_) async => null,
+      );
+      addTearDown(() {
+        CNNativeGlass.available = previous;
+        allowed.value = previousAllowed;
+        messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      });
+      final preferences = AppPreferencesStore()..setLiquidGlass(false);
+      addTearDown(preferences.dispose);
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: MemoryLibraryCatalog([book('a')]),
+          appPreferences: preferences,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final sidebar = find.byType(CNSidebar);
+      final glass = find.descendant(
+        of: sidebar,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is AppKitView &&
+              widget.viewType == 'comicnotes/glass-backdrop',
+        ),
+      );
+      final sidebarColor = CNPalette.of(tester.element(sidebar)).sidebar;
+      final solid = find.descendant(
+        of: sidebar,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).color == sidebarColor,
+        ),
+      );
+      expect(solid, findsOneWidget);
+      expect(glass, findsNothing);
+      final backgroundBounds = tester.getRect(solid);
+
+      preferences.setLiquidGlass(true);
+      await tester.pumpAndSettle();
+      expect(glass, findsOneWidget);
+      expect(tester.getRect(glass), backgroundBounds);
+      expect(solid, findsNothing);
+      await _section(tester, '全部');
+      expect(find.byType(LibraryHome), findsNothing);
+      expect(glass, findsOneWidget);
+
+      allowed.value = false;
+      await tester.pumpAndSettle();
+      expect(glass, findsNothing);
+      expect(tester.getRect(solid), backgroundBounds);
+      await _section(tester, '主页');
+      expect(find.byType(LibraryHome), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'icon-only sidebar keeps destinations and shelf actions usable',
+    (tester) async {
+      _viewport(tester);
+      const shelfId = ShelfId('favorite');
+      final catalog = MemoryLibraryCatalog([book('a')]);
+      catalog.saveShelf(Shelf(id: shelfId, title: 'Favorite'));
+      final preferences = AppPreferencesStore()
+        ..setShelfIcon(shelfId.value, ShelfGlyph.star);
+      addTearDown(preferences.dispose);
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: catalog, appPreferences: preferences),
+      );
+      await tester.pumpAndSettle();
+
+      final rail = find.byType(CNSidebar);
+      final resizeHandle = find.byKey(const ValueKey('sidebar-resize-handle'));
+      await tester.drag(resizeHandle, const Offset(80, 0));
+      await tester.pumpAndSettle();
+      final expandedWidth = tester.getSize(rail).width;
+      preferences.setSidebarIconsOnly(true);
+      await tester.pumpAndSettle();
+
+      final compactWidth = tester.getSize(rail).width;
+      expect(compactWidth, lessThan(expandedWidth / 2));
+      expect(resizeHandle, findsNothing);
+      expect(
+        find.descendant(of: rail, matching: find.byType(Text)),
+        findsNothing,
+      );
+      final favorite = find.descendant(
+        of: rail,
+        matching: find.byTooltip('Favorite'),
+      );
+      expect(
+        find.descendant(
+          of: favorite,
+          matching: find.byIcon(CupertinoIcons.star),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(favorite);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widgetList<CNSidebarItem>(find.byType(CNSidebarItem))
+            .where((item) => item.selected)
+            .single
+            .label,
+        'Favorite',
+      );
+
+      await tester.tap(find.byTooltip('管理书架'));
+      await tester.pumpAndSettle();
+      expect(find.text('重命名书架'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('收起侧栏'));
+      await tester.pumpAndSettle();
+      expect(rail, findsNothing);
+      await tester.tap(find.byTooltip('展开侧栏'));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(rail).width, compactWidth);
+      await tester.tap(find.byTooltip('主页'));
+      await tester.pumpAndSettle();
+      expect(find.byType(LibraryHome), findsOneWidget);
+
+      preferences.setSidebarIconsOnly(false);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(rail).width, expandedWidth);
+      expect(resizeHandle, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
     'manual series list adds and removes from menus; progress does not remove it',
     (tester) async {
       _viewport(tester);
@@ -183,7 +332,7 @@ void main() {
       await _section(tester, '欲读清单');
       expect(catalog.wantToReadSeriesIds, {selected});
       expect(find.byType(CNPosterCard), findsOneWidget);
-      await tester.tap(find.text('单本'));
+      await tester.tap(find.byTooltip('切换到单本'));
       await tester.pumpAndSettle();
       final files = tester
           .widget<SingleBookView>(find.byType(SingleBookView))
@@ -265,7 +414,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('应用筛选'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('系列'));
+      await tester.tap(find.byTooltip('切换到系列'));
       await tester.pumpAndSettle();
       expect(find.byType(CNPosterCard), findsOneWidget);
       await tester.tap(find.text('Series s'));

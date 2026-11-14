@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+
+import 'edition_tags.dart';
 import 'import_title.dart';
 
 String? fileEdition(LibraryEntry entry) => entry.editionIsManual
@@ -17,128 +19,211 @@ Future<({String? edition})?> chooseDocumentEdition(
   required String message,
   String? current,
   bool requireChoice = false,
-}) async {
-  const presets = [
-    '未指定',
-    '台版',
-    '日版',
-    '港版',
-    '彩版',
-    '黑白版',
-    '简体版',
-    '繁体版',
-    '连载版',
-    '民间版',
-    '自定义',
-  ];
-  var preset = requireChoice
-      ? ''
-      : current == null
-      ? '未指定'
-      : presets.contains(current)
-      ? current
-      : '自定义';
-  var custom = current ?? '';
-  if (CNNativeForms.available) {
-    final values = await CNNativeForms.show(
-      title: title,
-      message: message,
-      fields: [
-        {
-          'id': 'preset',
-          'label': '版本',
-          'value': preset,
-          'required': requireChoice,
-          'options': [
-            if (requireChoice) {'value': '', 'label': '请选择版本'},
-            for (final p in presets) {'value': p, 'label': p},
-          ],
-        },
-        {'id': 'custom', 'label': '自定义 / 组合（例：台版 · 彩版）', 'value': custom},
-      ],
-    );
-    if (values == null || !context.mounted) return null;
-    preset = values['preset'] as String;
-    custom = values['custom'] as String;
-  } else {
-    final form = GlobalKey<FormState>();
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (context) => CNDialog(
-        title: Text(title),
-        content: SizedBox(
-          width: 420,
-          child: Form(
-            key: form,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (requireChoice) ...[
-                  Text(message),
-                  const SizedBox(height: 16),
-                ],
-                CNDropdownButtonFormField<String>(
-                  initialValue: preset,
-                  decoration: const InputDecoration(labelText: '版本'),
-                  items: [
-                    if (requireChoice)
-                      const DropdownMenuItem(value: '', child: Text('请选择版本')),
-                    for (final p in presets)
-                      DropdownMenuItem(value: p, child: Text(p)),
-                  ],
-                  validator: (value) => value == '' ? '请选择版本' : null,
-                  onChanged: (value) => preset = value ?? '',
-                ),
-                const SizedBox(height: 16),
-                TextFormField(
-                  initialValue: custom,
-                  maxLength: 80,
-                  decoration: const InputDecoration(
-                    labelText: '自定义 / 组合（例：台版 · 彩版）',
-                  ),
-                  onChanged: (v) => custom = v,
-                ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (form.currentState!.validate()) Navigator.pop(context, true);
-            },
-            child: const Text('保存'),
-          ),
-        ],
-      ),
-    );
-    if (result != true || !context.mounted) return null;
-  }
-  if (preset.isEmpty) return null;
-  if (requireChoice && preset == '自定义') {
-    try {
-      if (normalizeDocumentEdition(custom) == null) {
-        throw ArgumentError('请输入自定义版本');
+}) => showDialog<({String? edition})>(
+  context: context,
+  builder: (_) => _EditionEditor(
+    title: title,
+    message: message,
+    current: current,
+    requireChoice: requireChoice,
+  ),
+);
+
+const _publicationPresets = [
+  '台版',
+  '日版',
+  '港版',
+  '简体版',
+  '繁体版',
+  '民间',
+  '连载版',
+  '东立',
+  '尖端',
+];
+const _filePresets = ['彩版', '黑白', '单页', '双页', '4K'];
+const _presetValues = {'黑白': '黑白版', '民间': '民间版'};
+
+class _EditionEditor extends StatefulWidget {
+  const _EditionEditor({
+    required this.title,
+    required this.message,
+    required this.current,
+    required this.requireChoice,
+  });
+
+  final String title, message;
+  final String? current;
+  final bool requireChoice;
+
+  @override
+  State<_EditionEditor> createState() => _EditionEditorState();
+}
+
+class _EditionEditorState extends State<_EditionEditor> {
+  final _originalPresets = <String, List<String>>{};
+  final _selected = <String>{};
+  late final String _originalCustom;
+  late final TextEditingController _custom;
+  bool _clearRequested = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final presets = {..._publicationPresets, ..._filePresets};
+    final custom = <String>[];
+    for (final original in splitEditionValue(widget.current)) {
+      final label = buildEditionLabels(original).single;
+      if (presets.contains(label)) {
+        _originalPresets.putIfAbsent(label, () => []).add(original);
+      } else {
+        custom.add(original);
       }
-    } on ArgumentError catch (error) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error.message.toString())));
-      return null;
+    }
+    _selected.addAll(_originalPresets.keys);
+    _originalCustom = custom.join(' · ');
+    _custom = TextEditingController(text: _originalCustom);
+  }
+
+  @override
+  void dispose() {
+    _custom.dispose();
+    super.dispose();
+  }
+
+  void _toggle(String label) => setState(() {
+    if (!_selected.remove(label)) _selected.add(label);
+    _clearRequested = false;
+    _error = null;
+  });
+
+  void _clear() => setState(() {
+    _selected.clear();
+    _custom.clear();
+    _clearRequested = true;
+    _error = null;
+  });
+
+  void _customChanged(String _) {
+    if (_clearRequested || _error != null) {
+      setState(() {
+        _clearRequested = false;
+        _error = null;
+      });
     }
   }
-  return (
-    edition: preset == '未指定'
-        ? null
-        : preset == '自定义'
-        ? custom
-        : preset,
-  );
+
+  void _save() {
+    final custom = _custom.text.trim();
+    final unchanged =
+        widget.current != null &&
+        !_clearRequested &&
+        custom == _originalCustom &&
+        _selected.length == _originalPresets.length &&
+        _selected.containsAll(_originalPresets.keys);
+    final fields = [
+      for (final label in _selected)
+        ..._originalPresets[label] ?? [_presetValues[label] ?? label],
+      for (final field in splitEditionValue(custom))
+        if (!_selected.contains(buildEditionLabels(field).single)) field,
+    ];
+    try {
+      final edition = normalizeDocumentEdition(
+        unchanged ? widget.current : fields.join(' · '),
+      );
+      if (edition == null && widget.requireChoice && !_clearRequested) {
+        setState(() => _error = '请选择或输入版本标签，或选择未指定。');
+        return;
+      }
+      Navigator.pop(context, (edition: edition));
+    } on ArgumentError catch (error) {
+      setState(() => _error = error.message.toString());
+    }
+  }
+
+  Widget _presets(String title, List<String> labels, TextStyle headingStyle) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: headingStyle),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 5,
+            runSpacing: 5,
+            children: [
+              for (final label in labels)
+                EditionTag(
+                  key: ValueKey('edition-preset-$label'),
+                  label: label,
+                  selected: _selected.contains(label),
+                  onPressed: () => _toggle(label),
+                ),
+            ],
+          ),
+        ],
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final headingStyle = TextStyle(
+      color: palette.textPrimary,
+      fontSize: 12,
+      fontWeight: FontWeight.w600,
+    );
+    return CNDialog(
+      title: Text(widget.title),
+      maxWidth: 460,
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (widget.message.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: Text(
+                  widget.message,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: palette.textSecondary),
+                ),
+              ),
+            _presets('版本与出版方', _publicationPresets, headingStyle),
+            const SizedBox(height: 14),
+            _presets('文件特征', _filePresets, headingStyle),
+            const SizedBox(height: 14),
+            TextField(
+              key: const ValueKey('edition-custom-tags'),
+              controller: _custom,
+              decoration: InputDecoration(
+                labelText: '自定义标签',
+                hintText: '例：特装版 · 修订版',
+                helperText: '多个标签可用间隔号或逗号分隔。',
+                errorText: _error,
+              ),
+              onChanged: _customChanged,
+            ),
+            const SizedBox(height: 8),
+            EditionTag(
+              key: const ValueKey('edition-clear'),
+              label: '未指定',
+              selected: _clearRequested,
+              onPressed: _clear,
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('保存')),
+      ],
+    );
+  }
 }
 
 Future<bool> editDocumentEdition(
@@ -146,14 +231,25 @@ Future<bool> editDocumentEdition(
   LibraryCatalog catalog,
   LibraryEntry entry,
 ) async {
+  final stored = fileEdition(entry);
+  final extraLabels = editionLabelsForEntry(entry).toSet()
+    ..removeAll(buildEditionLabels(stored));
+  final initial = extraLabels.isEmpty
+      ? stored
+      : [?stored, ...extraLabels].join(' · ');
   final choice = await chooseDocumentEdition(
     context,
     title: '设置文件版本',
     message: entry.document.title ?? entry.publication.title,
-    current: fileEdition(entry),
+    current: initial,
   );
   if (choice == null || !context.mounted) return false;
   try {
+    if (choice.edition != null &&
+        extraLabels.isNotEmpty &&
+        choice.edition == normalizeDocumentEdition(initial)) {
+      return false;
+    }
     catalog.saveDocumentEdition(entry.document.id, choice.edition);
     return true;
   } on ArgumentError catch (e) {

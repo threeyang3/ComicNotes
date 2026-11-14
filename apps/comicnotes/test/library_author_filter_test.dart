@@ -180,7 +180,7 @@ void main() {
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
       if (singleBooks) {
-        await tester.tap(find.text('单本'));
+        await tester.tap(find.byTooltip('切换到单本'));
         await tester.pumpAndSettle();
       }
       await tester.tap(find.byTooltip('切换到列表视图'));
@@ -304,7 +304,7 @@ void main() {
       await tester.tap(find.byTooltip('切换到列表视图'));
       await tester.pumpAndSettle();
       _expectDocuments(tester, false, ['book-4', 'book-6']);
-      await tester.tap(find.text('单本'));
+      await tester.tap(find.byTooltip('切换到单本'));
       await tester.pumpAndSettle();
       _expectDocuments(tester, true, ['book-4', 'book-6']);
       await tester.tap(find.byTooltip('切换到画廊视图'));

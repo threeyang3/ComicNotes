@@ -3,6 +3,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
+import 'edition_tags.dart';
 import 'import_title.dart';
 import 'series_resource_overview.dart';
 import 'volume_display_name.dart';
@@ -120,7 +121,9 @@ class _SeriesResourceOverviewPanelState
                       CNCheckedMenuItem(
                         value: scope,
                         checked: scope == selected,
-                        child: Text(scope.edition ?? '版本未标记'),
+                        child: scope.edition == null
+                            ? const Text('版本未标记')
+                            : EditionTags(edition: scope.edition),
                       ),
                   ],
                   child: Padding(
@@ -131,28 +134,25 @@ class _SeriesResourceOverviewPanelState
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 110),
-                          child: Text(
+                        if (selected.edition == null)
+                          Text(
                             scopeLabel,
-                            overflow: TextOverflow.ellipsis,
-                            maxLines: 1,
                             style: TextStyle(
                               fontSize: 12,
                               color: palette.textSecondary,
                             ),
+                          )
+                        else
+                          Flexible(
+                            child: EditionTags(edition: selected.edition),
                           ),
-                        ),
                         const Icon(Icons.arrow_drop_down, size: 15),
                       ],
                     ),
                   ),
                 )
               else if (selected.edition != null)
-                Text(
-                  scopeLabel,
-                  style: TextStyle(fontSize: 12, color: palette.textSecondary),
-                ),
+                EditionTags(edition: selected.edition),
             ],
           ),
           if (_expanded)

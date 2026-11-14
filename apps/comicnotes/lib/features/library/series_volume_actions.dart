@@ -1,6 +1,8 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
+import 'library_macos_chrome.dart';
+
 // These identities are already emitted by the series-detail toolbar. Keeping
 // the compatibility boundary here avoids interpreting enum names or translated
 // labels, and preserves the exact current-edition callback from the parent.
@@ -51,6 +53,7 @@ class SeriesVolumeActionButtons<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final mac = usesMacLibraryChrome(context);
     final split = partitionSeriesVolumeActions(entries);
     final navigation = split.chapters;
     void openChapters() {
@@ -78,7 +81,13 @@ class SeriesVolumeActionButtons<T> extends StatelessWidget {
                 minimumSize: const Size(0, 32),
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
+                textStyle: mac ? const TextStyle(fontSize: 13) : null,
+                shape: mac ? macLibraryControlShape : null,
+                splashFactory: mac ? NoSplash.splashFactory : null,
+                foregroundColor: mac
+                    ? CNPalette.of(context).textSecondary
+                    : null,
+              ).copyWith(side: mac ? macLibraryFocusSide(context) : null),
               icon: const Icon(CupertinoIcons.book, size: 16),
               label: const Text('聚合目录'),
             )
@@ -87,7 +96,9 @@ class SeriesVolumeActionButtons<T> extends StatelessWidget {
               key: const ValueKey('series-chapters-action'),
               tooltip: '聚合目录',
               onPressed: enabled && navigation.enabled ? openChapters : null,
-              style: CNCompactWindowToolbar.buttonStyle(context),
+              style: mac
+                  ? macLibraryIconStyle(context, size: const Size.square(32))
+                  : CNCompactWindowToolbar.buttonStyle(context),
               icon: const Icon(CupertinoIcons.book, size: 17),
             ),
           const SizedBox(width: 4),

@@ -406,6 +406,9 @@ class _CompanionDialogState extends State<CompanionDialog> {
     final current = session.documentIsCurrent;
     final disabled = busy || !current || !_supported;
     final targets = env.targets(session);
+    final fileActionsMenu = Theme.of(context).platform == TargetPlatform.macOS
+        ? CNPopupMenuButton<String>.new
+        : PopupMenuButton<String>.new;
     return PopScope(
       canPop: !busy,
       onPopInvokedWithResult: (didPop, _) {
@@ -439,7 +442,7 @@ class _CompanionDialogState extends State<CompanionDialog> {
                     icon: const Icon(Icons.link),
                     label: const Text('关联本地副本'),
                   ),
-                  PopupMenuButton<String>(
+                  fileActionsMenu(
                     tooltip: '更多文件操作',
                     enabled: !disabled,
                     onSelected: (value) => value == 'authorize'

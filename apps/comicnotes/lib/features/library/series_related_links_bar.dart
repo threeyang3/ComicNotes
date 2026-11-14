@@ -39,6 +39,12 @@ enum _LinkAction { edit, copy, remove, manage }
 
 typedef _LinkDraft = ({String url, String label});
 
+String _linkEditorTitle(SeriesRelatedLink? link) =>
+    link == null ? '添加网页书签' : '编辑网页书签';
+
+String? _webAddressError(String? input) =>
+    parseSeriesWebUrl(input ?? '') == null ? '请输入完整的 HTTP 或 HTTPS 网页地址。' : null;
+
 class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
   List<SeriesRelatedLink> get _links => widget.store.linksFor(widget.seriesId);
 
@@ -193,24 +199,73 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
 
   Future<void> _open(SeriesRelatedLink link) async {
     if (await openSeriesWebLink(link.url)) return;
-    _notify('无法打开网页。可从书签菜单复制网址。');
+    _notify('无法打开网页。可从书签菜单复制网址。', kind: CNNoticeKind.error);
   }
 
-  void _notify(String message) {
+  void _notify(String message, {CNNoticeKind kind = CNNoticeKind.success}) {
     if (mounted) {
-      ScaffoldMessenger.maybeOf(
-        context,
-      )?.showSnackBar(SnackBar(content: Text(message)));
+      cnShowNotice(context, CNNotice(title: message, kind: kind));
     }
   }
 
-  Future<void> _edit([SeriesRelatedLink? link]) async {
-    final result = await showDialog<Object>(
+  Future<Object?> _showEditor(SeriesRelatedLink? link) async {
+    final canManage = link == null && _links.isNotEmpty;
+    if (CNNativeForms.available) {
+      try {
+        var url = link?.url ?? '';
+        var label = link?.label ?? '';
+        var validation = '';
+        while (mounted) {
+          final values = await CNNativeForms.show(
+            title: _linkEditorTitle(link),
+            message: validation,
+            secondaryAction: canManage ? '管理书签…' : null,
+            fields: [
+              {
+                'id': 'url',
+                'label': '网页地址',
+                'placeholder': 'https://…',
+                'value': url,
+                'required': true,
+              },
+              {'id': 'label', 'label': '名称／备注（可选）', 'value': label},
+            ],
+          );
+          if (values == null || !mounted) return null;
+          if (canManage && values['_secondary'] == true) {
+            return _LinkAction.manage;
+          }
+          url = values['url'] as String? ?? '';
+          label = values['label'] as String? ?? '';
+          final error = _webAddressError(url);
+          if (error == null) return (url: url, label: label);
+          validation = error;
+        }
+        return null;
+      } on MissingPluginException {
+        // A preview or older host can still use the in-app editor.
+      } on PlatformException catch (error) {
+        _notify(error.message ?? '书签编辑窗口未能打开。', kind: CNNoticeKind.error);
+        return null;
+      }
+    }
+    if (!mounted) return null;
+    return showDialog<Object>(
       context: context,
-      builder: (_) =>
-          _LinkEditor(link: link, canManage: link == null && _links.isNotEmpty),
+      builder: (_) => _LinkEditor(link: link, canManage: canManage),
     );
-    if (!mounted || result == null) return;
+  }
+
+  Future<void> _edit([SeriesRelatedLink? link]) async {
+    final seriesId = widget.seriesId;
+    final store = widget.store;
+    final result = await _showEditor(link);
+    if (!mounted ||
+        result == null ||
+        widget.seriesId != seriesId ||
+        widget.store != store) {
+      return;
+    }
     if (result == _LinkAction.manage) {
       await _manage();
       return;
@@ -218,21 +273,12 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
     final draft = result as _LinkDraft;
     try {
       final saved = link == null
-          ? widget.store.add(
-              widget.seriesId,
-              url: draft.url,
-              label: draft.label,
-            )
-          : widget.store.edit(
-              widget.seriesId,
-              link.id,
-              url: draft.url,
-              label: draft.label,
-            );
+          ? store.add(seriesId, url: draft.url, label: draft.label)
+          : store.edit(seriesId, link.id, url: draft.url, label: draft.label);
       setState(() {});
       if (saved.url != link?.url) unawaited(_fetchIcon(saved.uri));
     } catch (_) {
-      _notify('书签未能保存。');
+      _notify('书签未能保存。', kind: CNNoticeKind.error);
     }
   }
 
@@ -278,7 +324,7 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
       operation();
       setState(() {});
     } catch (_) {
-      _notify('书签未能更新。');
+      _notify('书签未能更新。', kind: CNNoticeKind.error);
     }
   }
 
@@ -394,7 +440,7 @@ class _LinkEditorState extends State<_LinkEditor> {
 
   @override
   Widget build(BuildContext context) => CNDialog(
-    title: Text(widget.link == null ? '添加网页书签' : '编辑网页书签'),
+    title: Text(_linkEditorTitle(widget.link)),
     scrollable: true,
     content: SizedBox(
       width: 390,
@@ -412,9 +458,7 @@ class _LinkEditorState extends State<_LinkEditor> {
                 labelText: '网页地址',
                 hintText: 'https://…',
               ),
-              validator: (value) => parseSeriesWebUrl(value ?? '') == null
-                  ? '请输入完整的 HTTP 或 HTTPS 网页地址。'
-                  : null,
+              validator: _webAddressError,
             ),
             const SizedBox(height: 8),
             TextField(

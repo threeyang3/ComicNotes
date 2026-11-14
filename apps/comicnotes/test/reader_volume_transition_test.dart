@@ -742,8 +742,8 @@ void main() {
   testWidgets('volume picker defaults to the reading edition and changes it', (
     tester,
   ) async {
-    final first = _VolumeDocument('Volume 1', 1, edition: '台版');
-    final taiwanese = _VolumeDocument('taiwanese', 2, edition: '台版');
+    final first = _VolumeDocument('Volume 1', 1, edition: '台版 · 4K');
+    final taiwanese = _VolumeDocument('taiwanese', 2, edition: '台版 · 4K');
     final japanese = _VolumeDocument('japanese', 2, edition: '日版');
     final third = _VolumeDocument('third', 3, edition: '日版');
     final fixture = _Fixture([first, taiwanese, japanese, third]);
@@ -759,6 +759,9 @@ void main() {
     await tester.tap(find.byTooltip('选择卷册'));
     await tester.pumpAndSettle();
     final panel = find.byKey(const ValueKey('reader-volume-picker-panel'));
+    Finder row(_VolumeDocument book) => find.byKey(ValueKey(book.id));
+    Finder rowText(_VolumeDocument book, String text) =>
+        find.descendant(of: row(book), matching: find.text(text));
     expect(find.text('选择卷册'), findsOneWidget);
     expect(tester.getSize(panel).height, lessThan(340));
     expect(find.text('当前阅读'), findsOneWidget);
@@ -766,16 +769,26 @@ void main() {
       find.descendant(of: panel, matching: find.textContaining('Volume 1')),
       findsNothing,
     );
-    expect(find.text('第 2 卷 · 台版'), findsOneWidget);
     expect(find.text('其他版别'), findsOneWidget);
-    expect(find.text('第 3 卷 · 日版'), findsOneWidget);
-    expect(find.text('第 2 卷 · 日版'), findsNothing);
+    expect(rowText(taiwanese, '第 2 卷'), findsOneWidget);
+    expect(rowText(taiwanese, '台版'), findsOneWidget);
+    expect(rowText(taiwanese, '4K'), findsOneWidget);
+    expect(rowText(third, '第 3 卷'), findsOneWidget);
+    expect(rowText(third, '日版'), findsOneWidget);
+    expect(row(japanese), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('reader-volume-edition')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('日版').last);
+    await tester.tap(
+      find.descendant(
+        of: find.byWidgetPredicate((widget) => widget is CNCheckedMenuItem),
+        matching: find.text('日版'),
+      ),
+    );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('第 2 卷 · 日版'));
+    expect(rowText(japanese, '第 2 卷'), findsOneWidget);
+    expect(rowText(japanese, '日版'), findsOneWidget);
+    await tester.tap(rowText(japanese, '第 2 卷'));
     await _waitForDocument(tester, japanese);
     expect(opened, [japanese.id]);
   });

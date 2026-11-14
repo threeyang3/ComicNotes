@@ -79,10 +79,15 @@ class NativeSettingsController with WidgetsBindingObserver {
     return {
       'appearance': appPreferences.value.theme.name,
       'skin': appPreferences.value.skin.name,
+      'liquidGlass': appPreferences.value.liquidGlass,
+      'sidebarIconsOnly': appPreferences.value.sidebarIconsOnly,
+      'readerControlsAutoHideSeconds':
+          appPreferences.value.readerControlsAutoHideSeconds,
       'volumeReadingStyle': appPreferences.value.volumeReadingStyle.name,
       'startupPage': appPreferences.value.startupPage.name,
       'communityTagVisibility':
           appPreferences.value.communityTagVisibility.name,
+      'communityTagLimit': appPreferences.value.communityTagLimit.name,
       'libraryCoverWidth': appPreferences.value.libraryCoverWidth,
       'homeCoverWidth': appPreferences.value.homeCoverWidth,
       'showHomeComicTitles': appPreferences.value.showHomeComicTitles,

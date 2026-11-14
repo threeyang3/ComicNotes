@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'publication_status.dart';
 import 'author_filter.dart';
 import 'author_filter_button.dart';
+import 'edition_tags.dart';
 import 'shelf_filter.dart';
 import 'volume_display_name.dart';
 
@@ -372,24 +373,30 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                                 _includedBooks.contains(entry.document.id),
                           )
                           .length;
+                      final editionTags = _singleBooks
+                          ? editionLabelsForEntry(row.entries.single)
+                          : const <String>[];
+                      final caption = [
+                        if (!_singleBooks) '${row.entries.length} 个文件',
+                        if (included)
+                          '已在书架'
+                        else if (count > 0)
+                          '已有 $count 个文件在书架',
+                      ].join(' · ');
                       return CNCheckboxListTile(
                         key: ValueKey(
                           'shelf-add-row:${row.identity(_singleBooks)}',
                         ),
                         title: Text(row.title(_singleBooks)),
-                        subtitle: Text(
-                          [
-                            if (_singleBooks &&
-                                row.entries.single.edition != null)
-                              row.entries.single.edition!
-                            else if (!_singleBooks)
-                              '${row.entries.length} 个文件',
-                            if (included)
-                              '已在书架'
-                            else if (count > 0)
-                              '已有 $count 个文件在书架',
-                          ].join(' · '),
-                        ),
+                        subtitle: editionTags.isEmpty
+                            ? (caption.isEmpty ? null : Text(caption))
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  EditionTags.labels(editionTags),
+                                  if (caption.isNotEmpty) Text(caption),
+                                ],
+                              ),
                         secondary: PublicationStatusBadge(
                           status: row.series.publicationStatus,
                         ),

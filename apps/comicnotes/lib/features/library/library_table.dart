@@ -3,10 +3,12 @@ import 'dart:math' as math;
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../settings/app_preferences.dart';
 import 'library_columns.dart';
 import 'library_context_menu.dart';
+import 'library_macos_chrome.dart';
 import 'library_table_filters.dart';
 import 'library_table_cells.dart';
 
@@ -19,6 +21,7 @@ class LibraryTableColumn<T> {
     this.fields,
     this.label,
     this.sortValue,
+    this.buildValue,
   }) : buildCell = null;
 
   LibraryTableColumn.links(Widget Function(T) cell)
@@ -29,6 +32,7 @@ class LibraryTableColumn<T> {
       fields = null,
       label = null,
       sortValue = null,
+      buildValue = null,
       buildCell = cell;
 
   final LibraryListColumn column;
@@ -37,6 +41,7 @@ class LibraryTableColumn<T> {
   final Map<String, String> Function(T)? fields;
   final String? label;
   final Comparable? Function(T)? sortValue;
+  final Widget? Function(T)? buildValue;
   final Widget Function(T)? buildCell;
 
   String formatValue(T item, String? template) {
@@ -337,6 +342,7 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
     final id = column.column;
     final isTitle = id == LibraryListColumn.title;
     final palette = CNPalette.of(context);
+    final mac = usesMacLibraryChrome(context);
     final label = _label(column);
     final sortable = column.buildCell == null;
     final sorted = _sortColumn == id;
@@ -403,6 +409,9 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
                   : '按此列排序',
               child: InkWell(
                 key: ValueKey('library-column-header-${id.name}'),
+                canRequestFocus: !mac || sortable,
+                splashFactory: mac ? NoSplash.splashFactory : null,
+                focusColor: mac ? palette.accent.withValues(alpha: .24) : null,
                 mouseCursor: sortable
                     ? SystemMouseCursors.click
                     : SystemMouseCursors.basic,
@@ -418,7 +427,12 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
                           label,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: _tableTextStyle(palette, header: true),
+                          style: _tableTextStyle(palette, header: true)
+                              .copyWith(
+                                color: mac && sorted
+                                    ? palette.textPrimary
+                                    : null,
+                              ),
                         ),
                       ),
                       if (sorted) ...[
@@ -429,7 +443,7 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
                               : CupertinoIcons.chevron_down,
                           key: const ValueKey('library-column-sort-direction'),
                           size: 10,
-                          color: palette.textSecondary,
+                          color: mac ? palette.accent : palette.textSecondary,
                         ),
                       ],
                     ],
@@ -668,6 +682,7 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
   Widget _table(BuildContext context, List<T> filtered) => LayoutBuilder(
     builder: (context, constraints) {
       final palette = CNPalette.of(context);
+      final mac = usesMacLibraryChrome(context);
       final visibleColumns = widget.visibleColumns;
       final styles = widget.columnStyles;
       const leadingInset = 12.0;
@@ -714,6 +729,7 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
       };
       Widget cell(T item, int index, {required bool selecting}) {
         final column = columns[index];
+        final template = styles[column.column.name]?.template;
         return SizedBox(
           width: widths[index],
           child: Padding(
@@ -723,20 +739,20 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
                 : column.buildCell?.call(item) ??
                       Align(
                         alignment: Alignment.centerLeft,
-                        child: libraryTableCell(
-                          column.column,
-                          column.formatValue(
-                            item,
-                            styles[column.column.name]?.template,
-                          ),
-                          palette,
-                          textStyle: _tableTextStyle(
-                            palette,
-                            primary: index == 0,
-                          ),
-                          customTemplate:
-                              styles[column.column.name]?.template != null,
-                        ),
+                        child:
+                            (template == null
+                                ? column.buildValue?.call(item)
+                                : null) ??
+                            libraryTableCell(
+                              column.column,
+                              column.formatValue(item, template),
+                              palette,
+                              textStyle: _tableTextStyle(
+                                palette,
+                                primary: index == 0,
+                              ),
+                              customTemplate: template != null,
+                            ),
                       ),
           ),
         );
@@ -746,10 +762,26 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
         (column) => column.buildCell != null,
       );
 
+      final rowBackground = mac ? palette.canvas : palette.surfaceElevated;
+      final evenRow = rowBackground;
+      final oddRow = Color.lerp(
+        rowBackground,
+        palette.sidebar,
+        mac ? .48 : .30,
+      );
+      final selectionTint = palette.accent.withValues(
+        alpha: mac ? (palette.dark ? .30 : .18) : (palette.dark ? .22 : .13),
+      );
+      final selectedRow = mac
+          ? Color.alphaBlend(selectionTint, rowBackground)
+          : selectionTint;
+
       final table = Column(
         children: [
           Material(
-            color: Color.lerp(palette.surfaceElevated, palette.sidebar, .68),
+            color: mac
+                ? palette.sidebar
+                : Color.lerp(palette.surfaceElevated, palette.sidebar, .68),
             child: SizedBox(
               height: 32,
               child: Padding(
@@ -784,26 +816,47 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
                         widget.onContextMenu?.call(context, item, point);
                       }
 
-                      Widget rowArea(Widget child) => GestureDetector(
-                        onLongPressStart:
-                            selecting || widget.onContextMenu == null
-                            ? null
-                            : (details) => showMenuAt(details.globalPosition),
-                        child: InkWell(
-                          onTapDown: selecting ? null : (_) => _select(item),
-                          onTap: selecting
-                              ? () => widget.onToggleBatchItem?.call(id)
-                              : () => _select(item),
-                          onDoubleTap: selecting
-                              ? null
-                              : () => widget.onOpen(item),
-                          onSecondaryTapDown:
+                      Widget rowArea(Widget child, {bool primary = true}) {
+                        final area = GestureDetector(
+                          onLongPressStart:
                               selecting || widget.onContextMenu == null
                               ? null
                               : (details) => showMenuAt(details.globalPosition),
-                          child: child,
-                        ),
-                      );
+                          child: InkWell(
+                            canRequestFocus: !mac || primary,
+                            splashFactory: mac ? NoSplash.splashFactory : null,
+                            hoverColor: mac
+                                ? palette.textPrimary.withValues(alpha: .05)
+                                : null,
+                            focusColor: mac
+                                ? palette.accent.withValues(alpha: .24)
+                                : null,
+                            onTapDown: selecting ? null : (_) => _select(item),
+                            onTap: selecting
+                                ? () => widget.onToggleBatchItem?.call(id)
+                                : () => _select(item),
+                            onDoubleTap: selecting
+                                ? null
+                                : () => widget.onOpen(item),
+                            onSecondaryTapDown:
+                                selecting || widget.onContextMenu == null
+                                ? null
+                                : (details) =>
+                                      showMenuAt(details.globalPosition),
+                            child: child,
+                          ),
+                        );
+                        if (!mac || !primary || selecting) return area;
+                        return CallbackShortcuts(
+                          bindings: {
+                            const SingleActivator(
+                              LogicalKeyboardKey.enter,
+                            ): () =>
+                                widget.onOpen(item),
+                          },
+                          child: area,
+                        );
+                      }
 
                       Widget cells(int start, int end) => Row(
                         children: [
@@ -818,16 +871,10 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
                         selected: selected,
                         child: Material(
                           color: selected
-                              ? palette.accent.withValues(
-                                  alpha: palette.dark ? .22 : .13,
-                                )
+                              ? selectedRow
                               : index.isOdd
-                              ? Color.lerp(
-                                  palette.surfaceElevated,
-                                  palette.sidebar,
-                                  .30,
-                                )
-                              : palette.surfaceElevated,
+                              ? oddRow
+                              : evenRow,
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
@@ -857,6 +904,7 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
                                 Expanded(
                                   child: rowArea(
                                     cells(linksIndex + 1, columns.length),
+                                    primary: false,
                                   ),
                                 ),
                               ],

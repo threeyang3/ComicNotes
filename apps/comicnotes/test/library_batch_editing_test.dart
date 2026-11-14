@@ -153,7 +153,7 @@ void main() {
       );
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('单本'));
+      await tester.tap(find.byTooltip('切换到单本'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('开启多选'));
       await tester.pumpAndSettle();

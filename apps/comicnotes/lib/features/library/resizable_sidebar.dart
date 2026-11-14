@@ -14,10 +14,12 @@ class ResizableSidebar extends StatefulWidget {
     required this.builder,
     this.preferencesFile,
     this.collapsed = false,
+    this.iconsOnly = false,
   });
   final ResizableSidebarBuilder builder;
   final File? preferencesFile;
   final bool collapsed;
+  final bool iconsOnly;
   @override
   State<ResizableSidebar> createState() => _ResizableSidebarState();
 }
@@ -25,6 +27,7 @@ class ResizableSidebar extends StatefulWidget {
 class _ResizableSidebarState extends State<ResizableSidebar> {
   static const _minimumWidth = 136.0;
   static const _maximumWidth = 360.0;
+  static const _iconsOnlyWidth = 64.0;
   double _width = CNLayout.sidebarWidth;
   bool _hovering = false, _dragging = false;
 
@@ -47,7 +50,7 @@ class _ResizableSidebarState extends State<ResizableSidebar> {
   @override
   void didUpdateWidget(covariant ResizableSidebar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.collapsed && !oldWidget.collapsed) {
+    if (widget.collapsed || widget.iconsOnly) {
       _hovering = false;
       _dragging = false;
     }
@@ -72,7 +75,9 @@ class _ResizableSidebarState extends State<ResizableSidebar> {
       _minimumWidth,
       math.min(_maximumWidth, MediaQuery.sizeOf(context).width - 320),
     );
-    final width = _width.clamp(_minimumWidth, maximum);
+    final width = widget.iconsOnly
+        ? _iconsOnlyWidth
+        : _width.clamp(_minimumWidth, maximum);
     final reducedMotion =
         MediaQuery.disableAnimationsOf(context) ||
         WidgetsBinding
@@ -111,76 +116,83 @@ class _ResizableSidebarState extends State<ResizableSidebar> {
                           width: width,
                           child: widget.builder(width, false),
                         ),
-                        Semantics(
-                          label: '侧栏宽度',
-                          value: '${width.round()}',
-                          increasedValue:
-                              '${(width + 20).clamp(_minimumWidth, maximum).round()}',
-                          decreasedValue:
-                              '${(width - 20).clamp(_minimumWidth, maximum).round()}',
-                          onIncrease: () {
-                            setState(
-                              () => _width = (width + 20).clamp(
-                                _minimumWidth,
-                                maximum,
-                              ),
-                            );
-                            _save();
-                          },
-                          onDecrease: () {
-                            setState(
-                              () => _width = (width - 20).clamp(
-                                _minimumWidth,
-                                maximum,
-                              ),
-                            );
-                            _save();
-                          },
-                          child: MouseRegion(
-                            cursor: SystemMouseCursors.resizeLeftRight,
-                            onEnter: (_) => setState(() => _hovering = true),
-                            onExit: (_) => setState(() => _hovering = false),
-                            child: GestureDetector(
-                              key: const ValueKey('sidebar-resize-handle'),
-                              behavior: HitTestBehavior.opaque,
-                              onDoubleTap: () {
-                                setState(() => _width = CNLayout.sidebarWidth);
-                                _save();
-                              },
-                              onHorizontalDragStart: (_) =>
-                                  setState(() => _dragging = true),
-                              onHorizontalDragUpdate: (event) => setState(
-                                () => _width = (width + event.delta.dx).clamp(
+                        if (widget.iconsOnly)
+                          const SizedBox(width: 8)
+                        else
+                          Semantics(
+                            label: '侧栏宽度',
+                            value: '${width.round()}',
+                            increasedValue:
+                                '${(width + 20).clamp(_minimumWidth, maximum).round()}',
+                            decreasedValue:
+                                '${(width - 20).clamp(_minimumWidth, maximum).round()}',
+                            onIncrease: () {
+                              setState(
+                                () => _width = (width + 20).clamp(
                                   _minimumWidth,
                                   maximum,
                                 ),
-                              ),
-                              onHorizontalDragEnd: (_) {
-                                setState(() => _dragging = false);
-                                _save();
-                              },
-                              onHorizontalDragCancel: () =>
-                                  setState(() => _dragging = false),
-                              child: SizedBox(
-                                width: 8,
-                                height: double.infinity,
-                                child: Center(
-                                  child: AnimatedContainer(
-                                    duration: duration,
-                                    width: 2,
-                                    margin: const EdgeInsets.symmetric(
-                                      vertical: 20,
+                              );
+                              _save();
+                            },
+                            onDecrease: () {
+                              setState(
+                                () => _width = (width - 20).clamp(
+                                  _minimumWidth,
+                                  maximum,
+                                ),
+                              );
+                              _save();
+                            },
+                            child: MouseRegion(
+                              cursor: SystemMouseCursors.resizeLeftRight,
+                              onEnter: (_) => setState(() => _hovering = true),
+                              onExit: (_) => setState(() => _hovering = false),
+                              child: GestureDetector(
+                                key: const ValueKey('sidebar-resize-handle'),
+                                behavior: HitTestBehavior.opaque,
+                                onDoubleTap: () {
+                                  setState(
+                                    () => _width = CNLayout.sidebarWidth,
+                                  );
+                                  _save();
+                                },
+                                onHorizontalDragStart: (_) =>
+                                    setState(() => _dragging = true),
+                                onHorizontalDragUpdate: (event) => setState(
+                                  () => _width = (width + event.delta.dx).clamp(
+                                    _minimumWidth,
+                                    maximum,
+                                  ),
+                                ),
+                                onHorizontalDragEnd: (_) {
+                                  setState(() => _dragging = false);
+                                  _save();
+                                },
+                                onHorizontalDragCancel: () =>
+                                    setState(() => _dragging = false),
+                                child: SizedBox(
+                                  width: 8,
+                                  height: double.infinity,
+                                  child: Center(
+                                    child: AnimatedContainer(
+                                      duration: duration,
+                                      width: 2,
+                                      margin: const EdgeInsets.symmetric(
+                                        vertical: 20,
+                                      ),
+                                      color: _hovering || _dragging
+                                          ? Theme.of(context)
+                                                .colorScheme
+                                                .primary
+                                                .withValues(alpha: .4)
+                                          : Colors.transparent,
                                     ),
-                                    color: _hovering || _dragging
-                                        ? Theme.of(context).colorScheme.primary
-                                              .withValues(alpha: .4)
-                                        : Colors.transparent,
                                   ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
                       ],
                     ),
                   ),

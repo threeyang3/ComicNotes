@@ -62,6 +62,7 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
     footer.translatesAutoresizingMaskIntoConstraints = false
     content.addSubview(webView)
     content.addSubview(footer)
+    ManjianGlassPlate.place(in: content, firstControl: cancel, lastControl: verifyButton)
     NSLayoutConstraint.activate([
       webView.topAnchor.constraint(equalTo: content.topAnchor),
       webView.leadingAnchor.constraint(equalTo: content.leadingAnchor),

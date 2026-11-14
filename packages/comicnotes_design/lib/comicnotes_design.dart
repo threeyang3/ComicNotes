@@ -16,3 +16,4 @@ export 'src/native_panel.dart';
 export 'src/modal_activity.dart';
 export 'src/adaptive_menu.dart';
 export 'src/adaptive_controls.dart';
+export 'src/notice.dart';

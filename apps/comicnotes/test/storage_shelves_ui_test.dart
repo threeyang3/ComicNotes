@@ -176,7 +176,7 @@ void main() {
       await _mount(tester, fixture);
       await _goShelf(tester, '已下载');
       expect(_visibleFiles(tester), [fixture.entry.document.id]);
-      await tester.tap(find.text('系列'));
+      await tester.tap(find.byTooltip('切换到系列'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Series'));
       await tester.pumpAndSettle();

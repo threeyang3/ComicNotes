@@ -1,6 +1,8 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
+import 'library_macos_chrome.dart';
+
 /// One permanent row for window controls, sidebar, import and search.
 /// Native traffic lights are real AppKit buttons, never painted duplicates.
 class LibraryWindowToolbar extends StatelessWidget
@@ -30,20 +32,33 @@ class LibraryWindowToolbar extends StatelessWidget
   @override
   Widget build(BuildContext context) {
     final native = CNCompactWindowToolbar.available;
+    final mac = usesMacLibraryChrome(context);
     final palette = CNPalette.of(context);
     const buttonWidth = 27.0;
-    final style = IconButton.styleFrom(
-      foregroundColor: palette.textSecondary,
-      fixedSize: const Size(buttonWidth, 28),
-      minimumSize: const Size(buttonWidth, 28),
-      padding: EdgeInsets.zero,
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    );
-    final cluster = BoxDecoration(
-      color: palette.textPrimary.withValues(alpha: palette.dark ? .05 : .04),
-      border: Border.all(color: palette.separator.withValues(alpha: .58)),
-      borderRadius: CNRadius.control,
-    );
+    const buttonSize = Size(buttonWidth, 28);
+    final style = mac
+        ? macLibraryIconStyle(context, size: buttonSize)
+        : IconButton.styleFrom(
+            foregroundColor: palette.textSecondary,
+            fixedSize: buttonSize,
+            minimumSize: buttonSize,
+            padding: EdgeInsets.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          );
+    Widget actionGroup(Widget child) => mac
+        ? CNMacControlGroup(padding: EdgeInsets.zero, child: child)
+        : DecoratedBox(
+            decoration: BoxDecoration(
+              color: palette.textPrimary.withValues(
+                alpha: palette.dark ? .05 : .04,
+              ),
+              border: Border.all(
+                color: palette.separator.withValues(alpha: .58),
+              ),
+              borderRadius: CNRadius.control,
+            ),
+            child: child,
+          );
     return Padding(
       key: const ValueKey('library-window-toolbar'),
       padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
@@ -56,9 +71,8 @@ class LibraryWindowToolbar extends StatelessWidget
                 key: ValueKey('library-native-window-controls-space'),
                 width: 65,
               ),
-            DecoratedBox(
-              decoration: cluster,
-              child: Padding(
+            actionGroup(
+              Padding(
                 padding: const EdgeInsets.all(2),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -77,6 +91,7 @@ class LibraryWindowToolbar extends StatelessWidget
                       tooltip: '导入漫画',
                       style: style,
                       icon: const Icon(CupertinoIcons.plus, size: 17),
+                      position: mac ? PopupMenuPosition.under : null,
                       onSelected: (value) {
                         switch (value) {
                           case 'local':

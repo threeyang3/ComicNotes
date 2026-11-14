@@ -26,12 +26,15 @@ class BangumiCollectionPanel extends StatelessWidget {
       final account = this.account;
       final profile = account?.profile;
       final subjectId = this.subjectId;
-      final visibility =
-          appPreferences?.value.communityTagVisibility ??
-          CommunityTagVisibility.automatic;
+      final preferences = appPreferences?.value ?? const AppPreferences();
+      final visibility = preferences.communityTagVisibility;
+      final limit = preferences.communityTagLimit.maximum;
+      final displayedCommunityTags =
+          limit == null || communityTags.length <= limit
+          ? communityTags
+          : communityTags.take(limit).toList(growable: false);
       final showStatus =
-          (appPreferences?.value.seriesReadingStatusSource ??
-              SeriesReadingStatusSource.local) ==
+          preferences.seriesReadingStatusSource ==
           SeriesReadingStatusSource.bangumi;
       final Widget content;
       if (account != null && profile != null && subjectId != null) {
@@ -39,7 +42,7 @@ class BangumiCollectionPanel extends StatelessWidget {
           key: ValueKey((account, profile, subjectId)),
           account: account,
           subjectId: subjectId,
-          communityTags: communityTags,
+          communityTags: displayedCommunityTags,
           visibility: visibility,
           showStatus: showStatus,
         );
@@ -47,7 +50,7 @@ class BangumiCollectionPanel extends StatelessWidget {
         final canConnect =
             account != null && subjectId != null && !account.busy;
         final showCommunity =
-            communityTags.isNotEmpty &&
+            displayedCommunityTags.isNotEmpty &&
             visibility.shows(hasPersonalTags: false);
         if (!canConnect && !showCommunity) {
           return const SizedBox.shrink();
@@ -64,7 +67,7 @@ class BangumiCollectionPanel extends StatelessWidget {
                       : '重新连接 Bangumi 账号…',
                 ),
               ),
-            if (showCommunity) _CommunityTags(tags: communityTags),
+            if (showCommunity) _CommunityTags(tags: displayedCommunityTags),
           ],
         );
       }

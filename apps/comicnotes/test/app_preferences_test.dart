@@ -11,6 +11,8 @@ void main() {
     final file = File('${directory.path}/app-preferences.json');
     final preferences = AppPreferencesStore(file: file);
     addTearDown(preferences.dispose);
+    preferences.setLiquidGlass(true);
+    preferences.setCommunityTagLimit(CommunityTagLimit.twenty);
     preferences.setSeriesReadingStatusSource(SeriesReadingStatusSource.bangumi);
     preferences.setShowPublicationStatusOnCovers(false);
     preferences.setLibraryCoverWidth(240);
@@ -19,6 +21,8 @@ void main() {
     preferences.setSeriesDescriptionPosition(SeriesInfoPosition.belowVolumes);
     preferences.setSeriesResourceOverviewPosition(SeriesInfoPosition.hidden);
     preferences.setSidebarCollapsed(true);
+    preferences.setSidebarIconsOnly(true);
+    preferences.setReaderControlsAutoHideSeconds(10);
     preferences.setNoteGalleryLayout(NoteGalleryLayout.masonry);
     preferences.setNoteGalleryCardWidth(220);
     final widths = {'title': 280.0, 'author': 124.5};
@@ -55,6 +59,7 @@ void main() {
     final reopened = AppPreferencesStore(file: file);
     addTearDown(reopened.dispose);
     expect(reopened.value.theme, ThemeMode.dark);
+    expect(reopened.value.liquidGlass, isTrue);
     expect(reopened.value.startupPage, AppStartupPage.lastRead);
     expect(reopened.value.showPublicationStatusOnCovers, isFalse);
     expect(reopened.value.libraryCoverWidth, 240);
@@ -71,6 +76,8 @@ void main() {
       SeriesInfoPosition.hidden,
     );
     expect(reopened.value.sidebarCollapsed, isTrue);
+    expect(reopened.value.sidebarIconsOnly, isTrue);
+    expect(reopened.value.readerControlsAutoHideSeconds, 10);
     expect(
       reopened.value.seriesReadingStatusSource,
       SeriesReadingStatusSource.bangumi,
@@ -79,6 +86,7 @@ void main() {
       reopened.value.communityTagVisibility,
       CommunityTagVisibility.alwaysHide,
     );
+    expect(reopened.value.communityTagLimit, CommunityTagLimit.twenty);
     expect(reopened.value.visibleSeriesColumns, {'author', 'progress'});
     expect(reopened.value.visibleSingleBookColumns, isEmpty);
     expect(reopened.value.seriesColumnOrder, ['progress', 'author']);
@@ -107,6 +115,7 @@ void main() {
     addTearDown(reset.dispose);
     expect(reset.value.visibleSeriesColumns, {'author', 'progress'});
     expect(reset.value.visibleSingleBookColumns, isNull);
+    expect(reset.value.communityTagLimit, CommunityTagLimit.twenty);
     expect(reset.value.showPublicationStatusOnCovers, isFalse);
     expect(reset.value.libraryCoverWidth, 240);
     expect(reset.value.seriesVolumesPerPage, 50);
@@ -140,7 +149,10 @@ void main() {
       '{',
       '[]',
       '{"theme":"unknown","startupPage":"unknown"}',
+      '{"liquidGlass":"true"}',
+      '{"sidebarIconsOnly":"true","readerControlsAutoHideSeconds":0}',
       '{"seriesReadingStatusSource":"unknown"}',
+      '{"communityTagLimit":"unknown"}',
       '{"noteGalleryLayout":"unknown","noteGalleryCardWidth":-1}',
       '{"noteGalleryLayout":null,"noteGalleryCardWidth":"220"}',
       '{"visibleSeriesColumns":false,"visibleSingleBookColumns":[1]}',
@@ -149,6 +161,7 @@ void main() {
       file.writeAsStringSync(text);
       final preferences = AppPreferencesStore(file: file);
       expect(preferences.value.theme, ThemeMode.system);
+      expect(preferences.value.liquidGlass, isFalse);
       expect(preferences.value.startupPage, AppStartupPage.home);
       expect(preferences.value.showPublicationStatusOnCovers, isTrue);
       expect(preferences.value.libraryCoverWidth, 160);
@@ -165,6 +178,8 @@ void main() {
         SeriesInfoPosition.aboveVolumes,
       );
       expect(preferences.value.sidebarCollapsed, isFalse);
+      expect(preferences.value.sidebarIconsOnly, isFalse);
+      expect(preferences.value.readerControlsAutoHideSeconds, 3);
       expect(
         preferences.value.seriesReadingStatusSource,
         SeriesReadingStatusSource.local,
@@ -173,6 +188,7 @@ void main() {
         preferences.value.communityTagVisibility,
         CommunityTagVisibility.automatic,
       );
+      expect(preferences.value.communityTagLimit, CommunityTagLimit.five);
       expect(preferences.value.visibleSeriesColumns, isNull);
       expect(preferences.value.visibleSingleBookColumns, isNull);
       expect(preferences.value.seriesColumnStyles, isEmpty);

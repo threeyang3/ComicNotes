@@ -8,7 +8,7 @@ import 'package:flutter/material.dart';
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import '../covers/cover_crop_dialog.dart';
-import 'document_edition_editor.dart';
+import 'edition_tags.dart';
 import 'volume_display_name.dart';
 import 'series_cover.dart';
 
@@ -53,7 +53,7 @@ Future<SeriesCoverChoice?> chooseSeriesCover(
             final uri = seriesCoverUri(entry.document.id.value);
             final selected = summary.series.coverUri == uri;
             final title = volumeDisplayName(entry, includeVolumeTitle: true);
-            final edition = fileEdition(entry);
+            final editionTags = editionLabelsForEntry(entry);
             final palette = CNPalette.of(context);
             return Semantics(
               key: ValueKey('series-cover:${entry.document.id.value}'),
@@ -98,13 +98,10 @@ Future<SeriesCoverChoice?> chooseSeriesCover(
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        if (edition != null && edition.isNotEmpty)
-                          Text(
-                            edition,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
+                        if (editionTags.isNotEmpty) ...[
+                          const SizedBox(height: 3),
+                          EditionTags.labels(editionTags, compact: true),
+                        ],
                       ],
                     ),
                   ),

@@ -5,6 +5,7 @@ import 'package:comicnotes_application/comicnotes_application.dart'
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import '../library/edition_tags.dart';
 import '../library/import_title.dart';
 import 'bangumi_match_dialog.dart';
 import 'comic_discovery.dart';
@@ -156,9 +157,10 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
       final rawNumber = (result['number'] as String).trim();
       final number = int.tryParse(rawNumber);
       if (rawNumber.isNotEmpty && (number == null || number < 0)) {
-        ScaffoldMessenger.of(
+        cnShowNotice(
           context,
-        ).showSnackBar(const SnackBar(content: Text('卷号应为非负整数，也可留空。')));
+          const CNNotice(title: '卷号应为非负整数，也可留空。', kind: CNNoticeKind.warning),
+        );
         return;
       }
       result['number'] = number;
@@ -167,9 +169,10 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
           result['edition'] as String?,
         );
       } on ArgumentError catch (e) {
-        ScaffoldMessenger.of(
+        cnShowNotice(
           context,
-        ).showSnackBar(SnackBar(content: Text(e.message.toString())));
+          CNNotice(title: e.message.toString(), kind: CNNoticeKind.warning),
+        );
         return;
       }
     }
@@ -613,6 +616,10 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     final series = seriesTitles[target] ?? item.series;
     final change = showChange ? item.sourceChange : null;
     final missing = item.isMissing && item.state != 'excluded';
+    final editionTags = buildEditionLabels(
+      item.edition,
+      fileName: item.data['editionManual'] == true ? null : item.name,
+    );
     final actions = [
       if (item.pending)
         IconButton(
@@ -655,9 +662,14 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (editionTags.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 3, bottom: 3),
+              child: EditionTags.labels(editionTags),
+            ),
           Text(
             [
-              item.edition ?? '版本未指定',
+              if (editionTags.isEmpty) '版本未指定',
               if (remoteDocumentFormat(item.name) case final format?)
                 format.name.toUpperCase(),
               if (item.pending && item.number == null) '卷号待确认',

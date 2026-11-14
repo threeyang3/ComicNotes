@@ -282,7 +282,7 @@ class DiscoveryStore {
     'INSERT OR REPLACE INTO metadata_cache VALUES (?,?,?)',
     [key, jsonEncode(data), DateTime.now().toUtc().toIso8601String()],
   );
-  void applyMetadata(
+  bool applyMetadata(
     String series,
     Map<String, dynamic> data, {
     bool freshSeries = false,
@@ -290,7 +290,7 @@ class DiscoveryStore {
     final row = db.select('SELECT * FROM series WHERE id=?', [
       series,
     ]).firstOrNull;
-    if (row == null) return;
+    if (row == null) return false;
     db.execute('SAVEPOINT adopt_series_metadata');
     try {
       final old = metadata(series);
@@ -350,6 +350,7 @@ class DiscoveryStore {
       rethrow;
     }
     onOrganizationChanged?.call();
+    return true;
   }
 
   /// Restores the adopted Bangumi summary to a blank series description.

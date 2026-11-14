@@ -678,8 +678,10 @@ class ComicDiscovery extends ChangeNotifier {
     }
   }
 
-  Future<void> bindMetadata(String series, SeriesMetadata selected) async {
-    if (busy) return;
+  /// True when written, false on failure, and null when another operation owns
+  /// the discovery controller.
+  Future<bool?> bindMetadata(String series, SeriesMetadata selected) async {
+    if (busy) return null;
     _cancelInitialMatch(series);
     final op = _operation = CancellationController();
     error = null;
@@ -688,9 +690,10 @@ class ComicDiscovery extends ChangeNotifier {
       await _yield(op.token);
       final value = await _completeMetadata(selected, op.token);
       op.token.throwIfCancelled();
-      store.applyMetadata(series, value.data);
+      return store.applyMetadata(series, value.data);
     } catch (e) {
       error = '匹配未完成，请重试。';
+      return false;
     } finally {
       _operation = null;
       changed();
@@ -708,9 +711,9 @@ class ComicDiscovery extends ChangeNotifier {
     if (!busy && store.restoreOnlineDescription(series)) changed();
   }
 
-  Future<void> refreshMetadata(String series) async {
+  Future<bool?> refreshMetadata(String series) async {
     final old = store.metadata(series);
-    if (old == null || busy) return;
+    if (old == null || busy) return null;
     _cancelInitialMatch(series);
     final op = _operation = CancellationController();
     error = null;
@@ -721,7 +724,7 @@ class ComicDiscovery extends ChangeNotifier {
       final value = await _completeMetadata(updated, op.token);
       op.token.throwIfCancelled();
       final previousCount = old['legacyVolumeCount'] ?? old['volumeCount'];
-      store.applyMetadata(series, {
+      return store.applyMetadata(series, {
         ...value.data,
         if (old['id'] == value.id) ...{
           if (old['latestVerifiedVolume'] case final int number)
@@ -733,6 +736,7 @@ class ComicDiscovery extends ChangeNotifier {
       });
     } catch (e) {
       error = '在线资料刷新失败，请稍后重试。';
+      return false;
     } finally {
       _operation = null;
       changed();

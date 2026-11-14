@@ -1,5 +1,6 @@
 import 'package:comicnotes/features/offline/download_queue.dart';
 import 'package:comicnotes/features/offline/download_queue_panel.dart';
+import 'package:comicnotes/features/offline/download_queue_ui.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -91,6 +92,92 @@ void main() {
     await tester.pump();
     expect(find.text('队列为空。可以从作品详情选择文件加入队列。'), findsOneWidget);
     expect(catalog.documentQueries, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('macOS enqueue feedback distinguishes added and missing files', (
+    tester,
+  ) async {
+    final id = fixture.entry.document.id;
+    final results = [
+      queue.enqueue(id),
+      queue.enqueue(const DocumentId('missing')),
+    ];
+    expect(results, [
+      DownloadEnqueueResult.added,
+      DownloadEnqueueResult.missingDocument,
+    ]);
+    var started = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CNTheme.light().copyWith(platform: TargetPlatform.macOS),
+        builder: (context, child) => CNNoticeTheme(child: child!),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () {
+                finishDownloadEnqueue(context, queue, results);
+                started = queue.running;
+                queue.stop();
+              },
+              child: const Text('离线下载'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('离线下载'));
+    await tester.pumpAndSettle();
+    expect(started, isTrue);
+    expect(queue.itemFor(id)?.state, DownloadQueueState.waiting);
+    expect(find.text('部分文件需要检查'), findsOneWidget);
+    expect(find.text('已排队 1 个，文件不可用 1 个。'), findsOneWidget);
+    expect(find.text('已加入下载队列'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('macOS reports a successful enqueue on one line', (tester) async {
+    final first = fixture.entry.document.id;
+    final second = (await tester.runAsync(
+      () => _register(fixture, 'Second volume'),
+    ))!.document.id;
+    late BuildContext downloadContext;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CNTheme.light().copyWith(platform: TargetPlatform.macOS),
+        builder: (context, child) => CNNoticeTheme(child: child!),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) {
+              downloadContext = context;
+              return const SizedBox();
+            },
+          ),
+        ),
+      ),
+    );
+    void enqueue(List<DocumentId> ids) {
+      final results = ids.map(queue.enqueue).toList();
+      expect(results, everyElement(DownloadEnqueueResult.added));
+      finishDownloadEnqueue(downloadContext, queue, results);
+      queue.stop();
+    }
+
+    enqueue([first]);
+    await tester.pumpAndSettle();
+    expect(find.text('已加入下载队列'), findsOneWidget);
+    expect(find.textContaining('所选'), findsNothing);
+    expect(find.textContaining('排队 1 个'), findsNothing);
+
+    queue.remove(first);
+    enqueue([first, second]);
+    await tester.pumpAndSettle();
+    expect(find.text('已将 2 个文件加入下载队列'), findsOneWidget);
+    expect(find.text('已加入下载队列'), findsNothing);
+    expect(find.textContaining('所选'), findsNothing);
+    expect(find.textContaining('排队 2 个'), findsNothing);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
 }

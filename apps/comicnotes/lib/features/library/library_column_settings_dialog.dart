@@ -37,30 +37,32 @@ Future<LibraryColumnSettings?> showLibraryColumnSettings(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, refresh) {
-        Widget styleButton(LibraryListColumn column, String label) =>
-            IconButton(
-              tooltip: '自定义$label',
-              icon: const Icon(CupertinoIcons.pencil, size: 15),
-              style: CNCompactWindowToolbar.buttonStyle(context),
-              onPressed: () async {
-                final style = await showDialog<LibraryColumnStyle>(
-                  context: context,
-                  builder: (_) => _ColumnStyleDialog(
-                    column: column,
-                    label: label,
-                    initial: styles[column.name],
-                  ),
-                );
-                if (!context.mounted || style == null) return;
-                refresh(() {
-                  if (style.title == null && style.template == null) {
-                    styles.remove(column.name);
-                  } else {
-                    styles[column.name] = style;
-                  }
-                });
-              },
-            );
+        Widget styleButton(LibraryListColumn column, String label) => Semantics(
+          label: '自定义$label',
+          child: IconButton(
+            key: ValueKey('library-column-style-${column.name}'),
+            icon: const Icon(CupertinoIcons.pencil, size: 15),
+            style: CNCompactWindowToolbar.buttonStyle(context),
+            onPressed: () async {
+              final style = await showDialog<LibraryColumnStyle>(
+                context: context,
+                builder: (_) => _ColumnStyleDialog(
+                  column: column,
+                  label: label,
+                  initial: styles[column.name],
+                ),
+              );
+              if (!context.mounted || style == null) return;
+              refresh(() {
+                if (style.title == null && style.template == null) {
+                  styles.remove(column.name);
+                } else {
+                  styles[column.name] = style;
+                }
+              });
+            },
+          ),
+        );
 
         void apply({required bool auto}) => Navigator.pop(context, (
           columns: auto ? null : selected,
@@ -229,9 +231,11 @@ Future<LibraryColumnSettings?> showLibraryColumnSettings(
                                         'library-column-reorder-${column.name}',
                                       ),
                                       index: index,
-                                      child: Tooltip(
-                                        message:
-                                            '拖动调整${columnLabel(column)}的位置',
+                                      // The dragged row is rebuilt in an Overlay.
+                                      // Flutter tooltips in a reparented row can
+                                      // mutate that Overlay during layout.
+                                      child: Semantics(
+                                        label: '拖动调整${columnLabel(column)}的位置',
                                         child: MouseRegion(
                                           cursor: SystemMouseCursors.grab,
                                           child: SizedBox(

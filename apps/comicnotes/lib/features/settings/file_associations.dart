@@ -63,7 +63,8 @@ class _FileAssociationsState extends State<_FileAssociations> {
       ],
     ),
     actions: [
-      TextButton(
+      CNDialogAction.primary(
+        autofocus: true,
         onPressed: _busy == null ? () => Navigator.pop(context) : null,
         child: const Text('完成'),
       ),

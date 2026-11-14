@@ -1,4 +1,5 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -89,15 +90,16 @@ Future<void> copyLibraryResourceLink(
   final text = markdownLabel == null
       ? link.uri.toString()
       : link.markdown(markdownLabel);
-  String message;
+  CNNotice notice;
   try {
     await Clipboard.setData(ClipboardData(text: text));
-    message = markdownLabel == null ? '已复制链接' : '已复制 Markdown 链接';
+    notice = CNNotice(
+      title: markdownLabel == null ? '已复制链接' : '已复制 Markdown 链接',
+      kind: CNNoticeKind.success,
+    );
   } catch (_) {
-    message = '复制链接失败，请重试。';
+    notice = const CNNotice(title: '复制链接失败，请重试。', kind: CNNoticeKind.error);
   }
   if (!context.mounted) return;
-  ScaffoldMessenger.maybeOf(context)
-    ?..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(message)));
+  cnShowNotice(context, notice, replaceCurrent: true);
 }

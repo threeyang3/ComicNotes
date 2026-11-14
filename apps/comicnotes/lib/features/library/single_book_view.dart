@@ -9,6 +9,7 @@ import '../covers/cover_cache.dart';
 import '../settings/app_preferences.dart';
 import 'book_metadata.dart';
 import 'document_edition_editor.dart';
+import 'edition_tags.dart';
 import 'library_context_menu.dart';
 import 'library_file_locations.dart';
 import 'library_resource_link_menu.dart';
@@ -166,7 +167,8 @@ class SingleBookView extends StatelessWidget {
         facts: [
           if (entry.series.author case final author? when author.isNotEmpty)
             ('作者', author),
-          if (fileEdition(entry) case final edition?) ('版本', edition),
+          if (editionLabelsForEntry(entry) case final tags when tags.isNotEmpty)
+            ('版本', tags.join(' · ')),
           if (entry.document.pageCount > 0)
             ('页数', '${entry.document.pageCount} 页'),
           ('进度', _progress(entry)),
@@ -243,9 +245,15 @@ class SingleBookView extends StatelessWidget {
           ),
           LibraryTableColumn(
             column: LibraryListColumn.edition,
-            width: 66,
+            width: 112,
             minTableWidth: 460,
             value: (entry) => fileEdition(entry) ?? '—',
+            buildValue: (entry) {
+              final tags = editionLabelsForEntry(entry);
+              return tags.isEmpty
+                  ? null
+                  : EditionTags.labels(tags, compact: true);
+            },
           ),
           LibraryTableColumn(
             column: LibraryListColumn.format,
@@ -282,9 +290,9 @@ class SingleBookView extends StatelessWidget {
 
     Widget item(BuildContext context, int index) {
       final entry = entries[index];
+      final editionTags = editionLabelsForEntry(entry);
       final selected = batchSelection?.contains(entry.document.id);
       final subtitle = [
-        ?fileEdition(entry),
         _progress(entry),
         if (downloaded.contains(entry.document.id)) '已下载',
         if (imported.contains(entry.document.id)) '本地导入',
@@ -320,6 +328,9 @@ class SingleBookView extends StatelessWidget {
             ),
             title: _title(entry),
             subtitle: subtitle,
+            metadata: editionTags.isEmpty
+                ? null
+                : EditionTags.labels(editionTags, compact: true),
             placeholderSeed: entry.document.id.value,
             onTap: selected == null
                 ? () => onDetails(entry)
@@ -332,8 +343,16 @@ class SingleBookView extends StatelessWidget {
     final indices = {
       for (final (index, entry) in entries.indexed) entry.document.id: index,
     };
+    final textScaler = MediaQuery.textScalerOf(context);
+    final tagStyle = EditionTag.textStyle(context);
     return ShelfGrid(
       coverWidth: coverWidth,
+      metadataMinHeight:
+          entries.any((entry) => editionLabelsForEntry(entry).isNotEmpty)
+          ? 16 +
+                textScaler.scale(tagStyle.fontSize!) * tagStyle.height! +
+                textScaler.scale(12) * 1.5
+          : 24,
       itemCount: entries.length,
       findChildIndexCallback: (key) =>
           key is ValueKey<DocumentId> ? indices[key.value] : null,

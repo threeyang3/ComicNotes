@@ -25,6 +25,7 @@ void main() {
       ),
     );
     expect(starts, 1);
+    expect(find.byType(CheckedModeBanner), findsNothing);
     expect(find.text('资料库已打开'), findsNothing);
     report(
       const OfflineRecoveryProgress(
@@ -59,6 +60,7 @@ void main() {
     ready.completeError(StateError('storage unavailable'));
     await tester.pumpAndSettle();
     expect(find.text('无法打开资料库'), findsOneWidget);
+    expect(find.byType(CheckedModeBanner), findsNothing);
     expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(tester.takeException(), isNull);
   });

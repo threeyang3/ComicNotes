@@ -1,6 +1,6 @@
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:comicnotes_design/comicnotes_design.dart'
-    show CNPalette, CNSkin;
+    show CNNativeGlass, CNPalette, CNSkin;
 import 'package:flutter/material.dart';
 
 import '../reader/reader_preferences_store.dart';
@@ -34,6 +34,8 @@ class SettingsItem {
   final String id, title, symbol, detail, button;
   final SettingsControl control;
   final Map<String, String> options;
+  bool get available => id != 'liquidGlass' || CNNativeGlass.available;
+
   Map<String, Object?> toMessage() => {
     'id': id,
     'title': title,
@@ -87,7 +89,10 @@ class SettingsSection {
     'category': category.name,
     'title': title,
     'description': description,
-    'items': items.map((item) => item.toMessage()).toList(),
+    'items': [
+      for (final item in items)
+        if (item.available) item.toMessage(),
+    ],
   };
 }
 
@@ -120,6 +125,13 @@ const settingsSections = <SettingsSection>[
           'lagoon': '青瓷',
           'persimmon': '柿红',
         },
+      ),
+      SettingsItem(
+        'liquidGlass',
+        '液态玻璃',
+        'rectangle.on.rectangle',
+        SettingsControl.toggle,
+        detail: '为浮动工具栏、阅读控件和短通知使用液态玻璃。',
       ),
       SettingsItem(
         'startupPage',
@@ -166,6 +178,12 @@ const settingsSections = <SettingsSection>[
         options: {'128': '小', '160': '中', '200': '大', '240': '特大'},
       ),
       SettingsItem(
+        'sidebarIconsOnly',
+        '侧栏只显示图标',
+        'sidebar.left',
+        SettingsControl.toggle,
+      ),
+      SettingsItem(
         'homeCoverWidth',
         '主页封面尺寸',
         'rectangle.portrait',
@@ -208,6 +226,21 @@ const settingsSections = <SettingsSection>[
           'alwaysShow': '始终显示',
           'alwaysHide': '始终隐藏',
         },
+      ),
+      SettingsItem(
+        'communityTagLimit',
+        'Bangumi 社区标签数量',
+        'tag',
+        SettingsControl.choice,
+        options: {
+          'five': '5 个',
+          'eight': '8 个',
+          'ten': '10 个',
+          'fifteen': '15 个',
+          'twenty': '20 个',
+          'all': '全部',
+        },
+        detail: '限制作品详情中显示的 Bangumi 社区标签数量。',
       ),
     ],
     description: '主页和书库共用封面尺寸，修改后立即生效并在下次启动时保留。',
@@ -314,6 +347,16 @@ const settingsSections = <SettingsSection>[
     ],
     description: '默认值只用于未单独设置偏好的作品；系列与文件夹的专属设置继续优先。',
   ),
+  SettingsSection('readerControls', SettingsCategory.reading, '阅读工具栏', [
+    SettingsItem(
+      'readerControlsAutoHideSeconds',
+      '工具栏自动隐藏',
+      'timer',
+      SettingsControl.choice,
+      options: {'2': '2 秒', '3': '3 秒', '5': '5 秒', '10': '10 秒'},
+      detail: '点击画面中央显示工具栏后，经过这段空闲时间自动隐藏。',
+    ),
+  ]),
   SettingsSection(
     'pages',
     SettingsCategory.reading,
@@ -488,9 +531,14 @@ class SettingsMutations {
     return switch (id) {
       'appearance' => app.value.theme.name,
       'skin' => app.value.skin.name,
+      'liquidGlass' => app.value.liquidGlass,
+      'sidebarIconsOnly' => app.value.sidebarIconsOnly,
+      'readerControlsAutoHideSeconds' =>
+        app.value.readerControlsAutoHideSeconds.toString(),
       'volumeReadingStyle' => app.value.volumeReadingStyle.name,
       'startupPage' => app.value.startupPage.name,
       'communityTagVisibility' => app.value.communityTagVisibility.name,
+      'communityTagLimit' => app.value.communityTagLimit.name,
       'libraryCoverWidth' => app.value.libraryCoverWidth.toInt().toString(),
       'homeCoverWidth' => app.value.homeCoverWidth.toInt().toString(),
       'showHomeComicTitles' => app.value.showHomeComicTitles,
@@ -509,7 +557,9 @@ class SettingsMutations {
 
   void change(String id, Object? value) {
     final spec = settingFor(id);
-    if (spec == null || spec.control == SettingsControl.action) {
+    if (spec == null ||
+        !spec.available ||
+        spec.control == SettingsControl.action) {
       throw const FormatException('无法识别的设置');
     }
     Object? normalized = value;
@@ -554,6 +604,12 @@ class SettingsMutations {
         app.setTheme(ThemeMode.values.byName(normalized as String));
       case 'skin':
         app.setSkin(CNSkin.values.byName(normalized as String));
+      case 'liquidGlass':
+        app.setLiquidGlass(normalized as bool);
+      case 'sidebarIconsOnly':
+        app.setSidebarIconsOnly(normalized as bool);
+      case 'readerControlsAutoHideSeconds':
+        app.setReaderControlsAutoHideSeconds(int.parse(normalized as String));
       case 'volumeReadingStyle':
         app.setVolumeReadingStyle(
           VolumeReadingStyle.values.byName(normalized as String),
@@ -563,6 +619,10 @@ class SettingsMutations {
       case 'communityTagVisibility':
         app.setCommunityTagVisibility(
           CommunityTagVisibility.values.byName(normalized as String),
+        );
+      case 'communityTagLimit':
+        app.setCommunityTagLimit(
+          CommunityTagLimit.values.byName(normalized as String),
         );
       case 'libraryCoverWidth':
         app.setLibraryCoverWidth(double.parse(normalized as String));

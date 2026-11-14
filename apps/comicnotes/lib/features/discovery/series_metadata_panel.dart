@@ -181,10 +181,26 @@ enum SeriesMetadataAction {
               : null,
         );
         if (selected != null && context.mounted) {
-          await model.bindMetadata(seriesId, selected);
+          final applied = await model.bindMetadata(seriesId, selected);
+          if (!context.mounted || applied == null) return;
+          _showResult(
+            context,
+            applied: applied,
+            title: '已匹配 Bangumi 资料',
+            detail: selected.title,
+            error: model.error ?? '匹配未完成，请重试。',
+          );
         }
       case refresh:
-        await model.refreshMetadata(seriesId);
+        final applied = await model.refreshMetadata(seriesId);
+        if (!context.mounted || applied == null) return;
+        _showResult(
+          context,
+          applied: applied,
+          title: '在线资料已刷新',
+          detail: title,
+          error: model.error ?? '在线资料刷新失败，请稍后重试。',
+        );
       case restoreDescription:
         model.restoreOnlineDescription(seriesId);
       case unlink:
@@ -196,6 +212,24 @@ enum SeriesMetadataAction {
         );
         if (confirmed && context.mounted) model.removeMetadata(seriesId);
     }
+  }
+
+  void _showResult(
+    BuildContext context, {
+    required bool applied,
+    required String title,
+    required String detail,
+    required String error,
+  }) {
+    if (Theme.of(context).platform != TargetPlatform.macOS) return;
+    cnShowNotice(
+      context,
+      CNNotice(
+        title: applied ? title : error,
+        detail: applied ? detail : null,
+        kind: applied ? CNNoticeKind.success : CNNoticeKind.error,
+      ),
+    );
   }
 }
 
@@ -544,7 +578,7 @@ class SeriesMetadataTagsPanel extends StatelessWidget {
         account: model.bangumiAccount,
         subjectId: subjectId is int ? subjectId : null,
         communityTags: tags is List
-            ? tags.whereType<String>().take(8).toList(growable: false)
+            ? tags.whereType<String>().toList(growable: false)
             : const [],
         appPreferences: appPreferences,
       );
