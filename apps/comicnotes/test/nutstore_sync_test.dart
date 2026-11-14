@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -741,6 +742,112 @@ void main() {
       await stopped.restore();
       expect(nutstoreSettingsStatus(stopped).label, '已停用');
       expect(nutstoreSettingsStatus(stopped).details, successfulStatus.details);
+    },
+  );
+
+  test(
+    '403 pauses automatic sync across restart; manual sync can recover',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('nutstore-quota-');
+      addTearDown(() => temp.delete(recursive: true));
+      final dav = await _DavFixture.start();
+      const id = 'quota';
+      final first = _device(temp, dav.endpoint, id, inMemory: true);
+      late void Function(Timer) poll;
+      late Timer pollTimer;
+      var scheduledEdits = 0;
+      final interceptTimers = ZoneSpecification(
+        createTimer: (self, parent, zone, duration, callback) {
+          if (duration == const Duration(seconds: 8)) scheduledEdits++;
+          return parent.createTimer(zone, duration, callback);
+        },
+        createPeriodicTimer: (self, parent, zone, duration, callback) {
+          final timer = parent.createPeriodicTimer(zone, duration, callback);
+          if (duration == const Duration(minutes: 2)) {
+            poll = callback;
+            pollTimer = timer;
+          }
+          return timer;
+        },
+      );
+
+      await runZoned(
+        () => first.chooseFolder(const SourceId(id), _target),
+        zoneSpecification: interceptTimers,
+      );
+      final successfulAt = first.lastSuccessfulSyncAt!;
+      final selected = first.target!;
+      // A 403 on an optional companion should pause the entire sync.
+      dav.files[_chapterPath(first)] = utf8.encode(
+        '{"version":1,"directories":[]}',
+      );
+      dav.forbiddenPath = _chapterPath(first);
+      await first.syncNow();
+      expect(first.message, contains('HTTP 403'));
+      expect(first.lastSuccessfulSyncAt, successfulAt);
+      final saved = jsonDecode(await first.settings.readAsString()) as Map;
+      final retryAfter = DateTime.parse(saved['automaticRetryAfter'] as String);
+      expect(
+        retryAfter.difference(DateTime.now()).inMinutes,
+        inInclusiveRange(350, 360),
+      );
+      expect(saved['enabled'], isTrue);
+
+      dav.transfers.clear();
+      runZoned(first.schedule, zoneSpecification: interceptTimers);
+      poll(pollTimer);
+      expect(first.syncing, isFalse);
+      expect(scheduledEdits, 0);
+      expect(dav.transfers, isEmpty);
+      first.setPollingPaused(true);
+
+      final restarted = _device(temp, dav.endpoint, id, inMemory: true);
+      await runZoned(restarted.restore, zoneSpecification: interceptTimers);
+      poll(pollTimer);
+      expect(restarted.target!.deviceId, selected.deviceId);
+      expect(restarted.target!.directory, selected.directory);
+      expect(
+        restarted.lastSuccessfulSyncAt!.isAtSameMomentAs(successfulAt),
+        isTrue,
+      );
+      expect(restarted.message, contains('自动重试已推迟'));
+      expect(restarted.syncing, isFalse);
+      expect(scheduledEdits, 0);
+      expect(dav.transfers, isEmpty);
+
+      dav.forbiddenPath = null;
+      await restarted.syncNow();
+      expect(dav.transfers, isNotEmpty);
+      expect(restarted.message, isNull);
+      final resumed =
+          jsonDecode(await restarted.settings.readAsString()) as Map;
+      expect(resumed.containsKey('automaticRetryAfter'), isFalse);
+
+      dav.forbiddenPath = _directory;
+      await restarted.syncNow();
+      expect(restarted.message, contains('HTTP 403'));
+      restarted.setPollingPaused(true);
+      final expired =
+          jsonDecode(await restarted.settings.readAsString()) as Map;
+      expired['automaticRetryAfter'] = DateTime.now()
+          .subtract(const Duration(minutes: 1))
+          .toIso8601String();
+      await restarted.settings.writeAsString(jsonEncode(expired));
+      dav.forbiddenPath = null;
+      dav.transfers.clear();
+
+      final afterExpiry = _device(temp, dav.endpoint, id, inMemory: true);
+      await runZoned(afterExpiry.restore, zoneSpecification: interceptTimers);
+      expect(afterExpiry.message, isNull);
+      final idle = Completer<void>();
+      afterExpiry.addListener(() {
+        if (!afterExpiry.busy && !idle.isCompleted) idle.complete();
+      });
+      poll(pollTimer);
+      expect(afterExpiry.syncing, isTrue);
+      await idle.future;
+      expect(afterExpiry.message, isNull);
+      expect(dav.transfers, isNotEmpty);
     },
   );
 
@@ -2875,6 +2982,7 @@ final class _DavFixture {
   final files = <String, List<int>>{};
   int moves = 0;
   String? failPutOnce;
+  String? forbiddenPath;
   bool listingTags = false, responseTags = false;
   final transfers = <({String method, String path, int bytes})>[];
 
@@ -2907,6 +3015,12 @@ final class _DavFixture {
         startsWith('/dav/Sync/Manjian Sync Incremental/'),
       ),
     );
+    if (path == forbiddenPath) {
+      transfers.add((method: request.method, path: path, bytes: 0));
+      response.statusCode = HttpStatus.forbidden;
+      await response.close();
+      return;
+    }
     switch (request.method) {
       case 'PROPFIND':
         if (files[path] case final bytes?) {

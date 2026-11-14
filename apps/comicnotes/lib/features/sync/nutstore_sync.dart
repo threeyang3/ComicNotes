@@ -41,6 +41,11 @@ class NutstoreSyncTarget {
 }
 
 class NutstoreSyncController extends ChangeNotifier {
+  static const _forbiddenRetryDelay = Duration(hours: 6);
+  static const _forbiddenMessage =
+      '坚果云拒绝同步（HTTP 403）。请检查账户流量额度和目录权限。'
+      '自动重试已推迟 6 小时，恢复后可点「立即同步」。';
+
   NutstoreSyncController({
     required this.settings,
     required this.notes,
@@ -191,6 +196,7 @@ class NutstoreSyncController extends ChangeNotifier {
   NutstoreSyncTarget? target;
   DateTime? lastSyncedAt;
   DateTime? _lastSuccessfulSyncAt;
+  DateTime? _automaticRetryAfter;
 
   /// The most recent run for this target without errors or partial results.
   DateTime? get lastSuccessfulSyncAt => _lastSuccessfulSyncAt;
@@ -204,6 +210,9 @@ class NutstoreSyncController extends ChangeNotifier {
   bool get busy => _operation != null || _configuring;
   bool get syncing => _operation != null;
   bool get wasConfigured => _lastTarget != null;
+
+  bool get _automaticRetryDeferred =>
+      _automaticRetryAfter?.isAfter(DateTime.now()) ?? false;
 
   bool canChooseFolder(SourceId id) =>
       registry.contains(id) &&
@@ -233,6 +242,11 @@ class NutstoreSyncController extends ChangeNotifier {
             : null;
         if (value['enabled'] != false) {
           target = _lastTarget;
+          final savedRetry = value['automaticRetryAfter'];
+          _automaticRetryAfter = savedRetry is String
+              ? DateTime.tryParse(savedRetry)
+              : null;
+          if (_automaticRetryDeferred) message = _forbiddenMessage;
           _startPolling();
         }
         notifyListeners();
@@ -277,6 +291,7 @@ class NutstoreSyncController extends ChangeNotifier {
       _syncStorage = null;
       _lastTarget = target = selected;
       _lastSuccessfulSyncAt = lastSuccess;
+      _automaticRetryAfter = null;
       lastSyncedAt = null;
       lastPublishedSnapshotAt = null;
       message = null;
@@ -307,6 +322,7 @@ class NutstoreSyncController extends ChangeNotifier {
       _poll?.cancel();
       target = null;
       _syncStorage = null;
+      _automaticRetryAfter = null;
       message = null;
       lastSyncedAt = null;
       lastPublishedSnapshotAt = null;
@@ -322,6 +338,7 @@ class NutstoreSyncController extends ChangeNotifier {
     NutstoreSyncTarget value, {
     required bool enabled,
     required DateTime? lastSuccessfulSyncAt,
+    DateTime? automaticRetryAfter,
   }) async {
     final temp = File('${settings.path}.tmp');
     await temp.parent.create(recursive: true);
@@ -337,10 +354,25 @@ class NutstoreSyncController extends ChangeNotifier {
           'lastSuccessfulSyncAt': lastSuccessfulSyncAt
               .toUtc()
               .toIso8601String(),
+        if (automaticRetryAfter != null)
+          'automaticRetryAfter': automaticRetryAfter.toUtc().toIso8601String(),
       }),
       flush: true,
     );
     await temp.rename(settings.path);
+  }
+
+  Future<void> _saveSyncStatus(NutstoreSyncTarget current) async {
+    try {
+      await _saveTarget(
+        current,
+        enabled: true,
+        lastSuccessfulSyncAt: _lastSuccessfulSyncAt,
+        automaticRetryAfter: _automaticRetryAfter,
+      );
+    } on FileSystemException {
+      // Keep the status available in this session if persistence fails.
+    }
   }
 
   /// Pauses periodic sync while keeping manual and change-driven sync available.
@@ -356,7 +388,7 @@ class NutstoreSyncController extends ChangeNotifier {
     if (_disposed || _pollingPaused || target == null) return;
     _poll = Timer.periodic(
       const Duration(minutes: 2),
-      (_) => unawaited(syncNow()),
+      (_) => unawaited(_syncNow(automatic: true)),
     );
   }
 
@@ -369,13 +401,24 @@ class NutstoreSyncController extends ChangeNotifier {
       _scheduleAfterSync = true;
       return;
     }
+    if (_automaticRetryDeferred) return;
     _outbound?.cancel();
-    _outbound = Timer(const Duration(seconds: 8), () => unawaited(syncNow()));
+    _outbound = Timer(
+      const Duration(seconds: 8),
+      () => unawaited(_syncNow(automatic: true)),
+    );
   }
 
-  Future<void> syncNow() async {
+  Future<void> syncNow() => _syncNow(automatic: false);
+
+  Future<void> _syncNow({required bool automatic}) async {
     final current = target;
-    if (_disposed || busy || current == null) return;
+    if (_disposed ||
+        busy ||
+        current == null ||
+        (automatic && _automaticRetryDeferred)) {
+      return;
+    }
     if (!canChooseFolder(current.sourceId)) {
       message = '等待连接原来的坚果云账号。';
       notifyListeners();
@@ -414,27 +457,25 @@ class NutstoreSyncController extends ChangeNotifier {
       );
       token.throwIfCancelled();
       final completedAt = lastSyncedAt = DateTime.now();
-      if (message == null) {
-        _lastSuccessfulSyncAt = completedAt;
-        try {
-          await _saveTarget(
-            current,
-            enabled: true,
-            lastSuccessfulSyncAt: completedAt,
-          );
-        } on FileSystemException {
-          // The sync succeeded. Keep its time available in this session.
-        }
-      }
+      final hadRetryDelay = _automaticRetryAfter != null;
+      _automaticRetryAfter = null;
+      if (message == null) _lastSuccessfulSyncAt = completedAt;
+      if (message == null || hadRetryDelay) await _saveSyncStatus(current);
     } on SourceException catch (error) {
-      message = switch (error.kind) {
-        SourceErrorKind.unauthorized => '坚果云连接已失效，请重新连接。',
-        SourceErrorKind.forbidden => '无法写入该目录，请选择你可编辑的坚果云文件夹。',
-        SourceErrorKind.offline => '当前离线，本机改动会保留。',
-        SourceErrorKind.timeout => '坚果云响应超时，请稍后重试。',
-        SourceErrorKind.cancelled => '同步已中断，请确认坚果云连接。',
-        _ => '坚果云未能完成读写，请稍后重试。',
-      };
+      if (_isForbidden(error)) {
+        _automaticRetryAfter = DateTime.now().add(_forbiddenRetryDelay);
+        _outbound?.cancel();
+        message = _forbiddenMessage;
+        await _saveSyncStatus(current);
+      } else {
+        message = switch (error.kind) {
+          SourceErrorKind.unauthorized => '坚果云连接已失效，请重新连接。',
+          SourceErrorKind.offline => '当前离线，本机改动会保留。',
+          SourceErrorKind.timeout => '坚果云响应超时，请稍后重试。',
+          SourceErrorKind.cancelled => '同步已中断，请确认坚果云连接。',
+          _ => '坚果云未能完成读写，请稍后重试。',
+        };
+      }
     } on FormatException {
       message = '同步已暂停。目录中有无法识别或已损坏的同步文件，原文件已保留。';
     } catch (_) {
@@ -721,7 +762,8 @@ class NutstoreSyncController extends ChangeNotifier {
         provider: '115',
       );
       pan115SyncComplete = !pan115.incomplete;
-    } catch (_) {
+    } catch (error) {
+      if (_isForbidden(error)) rethrow;
       token.throwIfCancelled();
     }
     if (!pan115SyncComplete) {
@@ -743,7 +785,8 @@ class NutstoreSyncController extends ChangeNotifier {
         token,
       );
       quarkSyncComplete = !quark.incomplete;
-    } catch (_) {
+    } catch (error) {
+      if (_isForbidden(error)) rethrow;
       token.throwIfCancelled();
     }
     if (!quarkSyncComplete) {
@@ -759,7 +802,8 @@ class NutstoreSyncController extends ChangeNotifier {
           'manjian-quark-accounts-$device.json',
           token,
         );
-      } catch (_) {
+      } catch (error) {
+        if (_isForbidden(error)) rethrow;
         token.throwIfCancelled();
       }
       if (!accountSyncComplete) {
@@ -782,7 +826,8 @@ class NutstoreSyncController extends ChangeNotifier {
           local: true,
         );
         localSyncComplete = !quarkLocal.incomplete;
-      } catch (_) {
+      } catch (error) {
+        if (_isForbidden(error)) rethrow;
         token.throwIfCancelled();
       }
       if (!localSyncComplete) {
@@ -799,7 +844,8 @@ class NutstoreSyncController extends ChangeNotifier {
         token,
       );
       relocationSyncComplete = !relocations.incomplete;
-    } catch (_) {
+    } catch (error) {
+      if (_isForbidden(error)) rethrow;
       token.throwIfCancelled();
     }
     if (!relocationSyncComplete) {
@@ -816,7 +862,8 @@ class NutstoreSyncController extends ChangeNotifier {
         editorialNames: names.chapterEdits,
         ownEditorialName: 'manjian-chapter-edits-$device.json',
       );
-    } catch (_) {
+    } catch (error) {
+      if (_isForbidden(error)) rethrow;
       token.throwIfCancelled();
     }
     if (!chapterSyncComplete) {
@@ -833,7 +880,8 @@ class NutstoreSyncController extends ChangeNotifier {
         snapshotsByName,
         token,
       );
-    } catch (_) {
+    } catch (error) {
+      if (_isForbidden(error)) rethrow;
       token.throwIfCancelled();
     }
     if (!remarkSyncComplete) {
@@ -892,7 +940,8 @@ class NutstoreSyncController extends ChangeNotifier {
       } on FormatException {
         pending = true;
         if (name == ownName) canPublish = false;
-      } on SourceException {
+      } on SourceException catch (error) {
+        if (_isForbidden(error)) rethrow;
         token.throwIfCancelled();
         pending = true;
         if (name == ownName) canPublish = false;
@@ -969,7 +1018,8 @@ class NutstoreSyncController extends ChangeNotifier {
       } on FormatException {
         complete = false;
         if (name == ownName) canPublish = false;
-      } on SourceException {
+      } on SourceException catch (error) {
+        if (_isForbidden(error)) rethrow;
         token.throwIfCancelled();
         complete = false;
         if (name == ownName) canPublish = false;
@@ -1057,7 +1107,8 @@ class NutstoreSyncController extends ChangeNotifier {
       } on FormatException {
         incomplete = true;
         if (name == ownName) canPublish = false;
-      } on SourceException {
+      } on SourceException catch (error) {
+        if (_isForbidden(error)) rethrow;
         token.throwIfCancelled();
         incomplete = true;
         if (name == ownName) canPublish = false;
@@ -1149,7 +1200,8 @@ class NutstoreSyncController extends ChangeNotifier {
       } on FormatException {
         incomplete = true;
         if (name == ownName) canPublish = false;
-      } on SourceException {
+      } on SourceException catch (error) {
+        if (_isForbidden(error)) rethrow;
         token.throwIfCancelled();
         incomplete = true;
         if (name == ownName) canPublish = false;
@@ -1229,7 +1281,8 @@ class NutstoreSyncController extends ChangeNotifier {
         } on FormatException {
           pending = true;
           if (name == own) canPublish = false;
-        } on SourceException {
+        } on SourceException catch (error) {
+          if (_isForbidden(error)) rethrow;
           token.throwIfCancelled();
           pending = true;
           if (name == own) canPublish = false;
@@ -1307,6 +1360,9 @@ class NutstoreSyncController extends ChangeNotifier {
     super.dispose();
   }
 }
+
+bool _isForbidden(Object error) =>
+    error is SourceException && error.kind == SourceErrorKind.forbidden;
 
 bool _v2RemoteProvider(String provider) =>
     provider == 'baidu' || provider == 'onedrive';
