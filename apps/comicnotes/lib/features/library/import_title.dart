@@ -105,7 +105,7 @@ class ImportTitle {
     if (result.number == null && isKnownSeries?.call(result.series) == true) {
       return result;
     }
-    final stem = fileStem(filename);
+    final stem = fileStem(_withoutFileLayoutTag(filename));
     final fileEditions = <String>[];
     final unlabelledStem = _stripEditions(stem, fileEditions);
     final remainder = _withoutSeriesPrefix(unlabelledStem, folder.series);
@@ -169,12 +169,17 @@ class ImportTitle {
         : result;
   }
 
+  static String _withoutFileLayoutTag(String name) => name.replaceFirst(
+    RegExp(r'\s*\[(?:单页|單頁|双页|雙頁)\](?=\.[a-zA-Z0-9]+$|$)'),
+    '',
+  );
+
   static ImportTitle parse(
     String filename, {
     bool Function(String)? isKnownSeries,
   }) {
     final original = filename.trim();
-    var title = fileStem(original);
+    var title = fileStem(_withoutFileLayoutTag(original));
     final stem = title;
     final labels = <String>[];
 
@@ -227,7 +232,7 @@ class ImportTitle {
   static final _explicitVolume = RegExp(
     r'(?:(?:第\s*|^|[\s._·-])([0-9０-９一二三四五六七八九十百零〇两]+)\s*[卷巻册冊]|'
     r'(?:^|[\s._·-])(?:vol(?:ume)?\.?|v)\s*([0-9０-９]+))'
-    r'(?:\s*(?:[·：:—–]|\s-\s)\s*(\S.*?))?\s*$',
+    r'(?:(?:\s*[·：:—–]\s*|\s+-\s+|(?<=[卷巻册冊])\s+)(\S.*?))?\s*$',
     caseSensitive: false,
   );
   static final _partAndVolume = RegExp(

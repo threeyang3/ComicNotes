@@ -56,12 +56,15 @@ class AddRemotePublication {
     this.cacheBlockSize = 256 * 1024,
     this.cacheMaxBytes = 32 * 1024 * 1024,
     this.persistentCache,
+    this.onPreparedMetadata,
   });
   final LibraryCatalog catalog;
   final DocumentInspector inspector;
   final Future<void> Function(Uint8List) validateFirstPage;
   final int cacheBlockSize, cacheMaxBytes;
   final PersistentRangeCache? persistentCache;
+  final void Function(DocumentId, String fingerprint, ComicInfo)?
+  onPreparedMetadata;
 
   /// Registration is local-only: no stat, link, archive or image reads.
   Future<RemoteImportResult> register({
@@ -70,6 +73,7 @@ class AddRemotePublication {
     required String title,
     String? originalTitle,
     int? volumeNumber,
+    bool manualTitle = false,
     SeriesId? seriesId,
     String? newSeriesTitle,
     SeriesId? newSeriesId,
@@ -108,6 +112,7 @@ class AddRemotePublication {
         pages: const [],
         title: title,
         volumeNumber: volumeNumber,
+        manualTitle: manualTitle,
         seriesId: seriesId,
         newSeriesTitle: newSeriesTitle,
         newSeriesId: newSeriesId,
@@ -124,6 +129,7 @@ class AddRemotePublication {
     required String title,
     String? originalTitle,
     int? volumeNumber,
+    bool manualTitle = false,
     SeriesId? seriesId,
     String? newSeriesTitle,
     Future<void> Function(Document document, Uint8List bytes)? onCoverPrepared,
@@ -134,6 +140,7 @@ class AddRemotePublication {
     title: title,
     originalTitle: originalTitle,
     volumeNumber: volumeNumber,
+    manualTitle: manualTitle,
     seriesId: seriesId,
     newSeriesTitle: newSeriesTitle,
     onCoverPrepared: onCoverPrepared,
@@ -186,6 +193,7 @@ class AddRemotePublication {
     Future<void> Function(Document document, Uint8List bytes)? onCoverPrepared,
     ReplicaUsage? usage,
     required CancellationToken cancellation,
+    bool manualTitle = false,
     required bool keepOpen,
   }) async {
     void check() => binding.check(cancellation);
@@ -243,6 +251,7 @@ class AddRemotePublication {
         raw,
         blockSize: cacheBlockSize,
         maxCachedBytes: cacheMaxBytes,
+        ownerCancellation: cancellation,
         persistentCache: persistentCache,
         persistentIdentity: jsonEncode([
           binding.source.id.value,
@@ -301,9 +310,9 @@ class AddRemotePublication {
           chapterCache = chapters.cache;
           preparedDocument = chapters.document;
           check();
-        } else if (keepOpen) {
-          // The foreground path must have the same companion metadata as a
-          // normal open, even when this catalog cannot persist a chapter cache.
+        } else if (keepOpen || onPreparedMetadata != null) {
+          // PDF and MOBI do not use the chapter cache but can carry MangaTag
+          // companions with the same bibliographic fields.
           preparedDocument = await attachRemoteMangaTagSidecar(
             document,
             binding.source,
@@ -333,6 +342,7 @@ class AddRemotePublication {
           pages: document.documentPages,
           title: title,
           volumeNumber: volumeNumber,
+          manualTitle: manualTitle,
           seriesId: seriesId,
           newSeriesTitle: newSeriesTitle,
         );
@@ -362,6 +372,7 @@ class AddRemotePublication {
           // handoff must not expose companion metadata from a changed version.
           if (keepOpen) throw const RemoteImportException('versionChanged');
           chapterCache = null;
+          preparedDocument = document;
         }
       }
       check();
@@ -382,6 +393,20 @@ class AddRemotePublication {
           result.entry.document.fingerprint == data.document.fingerprint) {
         cache.saveChapterCache(result.entry.document.id, chapterCache);
       }
+      final info = preparedDocument.embeddedComicInfo;
+      if ((prior?.document.needsPreparation == true || result.created) &&
+          result.entry.document.fingerprint == data.document.fingerprint &&
+          info != null) {
+        try {
+          onPreparedMetadata?.call(
+            result.entry.document.id,
+            document.fingerprint,
+            info,
+          );
+        } on StateError {
+          // A stale draft or replaced catalog entry cannot block reading.
+        }
+      }
       if (preparedCover != null &&
           onCoverPrepared != null &&
           result.entry.document.fingerprint == data.document.fingerprint) {
@@ -391,7 +416,15 @@ class AddRemotePublication {
           await onCoverPrepared(result.entry.document, preparedCover);
         } catch (_) {}
       }
-      if (!keepOpen) return (result: result, document: null);
+      if (!keepOpen) {
+        final current = catalog.findRemote(binding.source.id, entry.locator);
+        return (
+          result: current == null
+              ? result
+              : RemoteImportResult(current, created: result.created),
+          document: null,
+        );
+      }
       check();
       final replica = result.entry.replica;
       final savedPages = catalog.pagesForDocument(result.entry.document.id);

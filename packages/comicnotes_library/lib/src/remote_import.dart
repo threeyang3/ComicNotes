@@ -14,6 +14,7 @@ class RemoteImport {
     this.newSeriesTitle,
     this.newSeriesId,
     this.volumeNumber,
+    this.manualTitle = false,
     this.notifyNewSeries = true,
     this.onRegistered,
   }) : pages = List.unmodifiable(pages);
@@ -26,6 +27,7 @@ class RemoteImport {
   final String? newSeriesTitle;
   final SeriesId? newSeriesId;
   final int? volumeNumber;
+  final bool manualTitle;
   final bool notifyNewSeries;
   final void Function(RemoteImportResult)? onRegistered;
 
@@ -37,6 +39,7 @@ class RemoteImport {
       title: title.trim(),
       number: volumeNumber,
       sortOrder: volumeNumber ?? 0,
+      hasDisplayTitle: manualTitle,
     ),
     document: document,
     replica: replica,

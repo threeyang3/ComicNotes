@@ -705,12 +705,31 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
 private final class ManjianPDFRangeReader {
   let channel: FlutterMethodChannel
   let source: String
+  let originalSize: Int64
+  private var tail = Data()
+  private var appendedTable = Data()
   var failed = false // accessed only on the serial PDF queue
-  init(_ channel: FlutterMethodChannel, _ source: String) {
-    self.channel = channel; self.source = source
+
+  init(_ channel: FlutterMethodChannel, _ source: String, size: Int64) {
+    self.channel = channel; self.source = source; self.originalSize = size
   }
-  func read(_ buffer: UnsafeMutableRawPointer, _ offset: Int64, _ count: Int) -> Int {
-    if failed { return 0 }
+
+  var size: Int64 { originalSize + Int64(appendedTable.count) }
+
+  func prepareIndex() {
+    let count = Int(min(originalSize, 65_536))
+    guard let bytes = fetch(originalSize - Int64(count), count) else {
+      failed = true
+      return
+    }
+    tail = bytes
+    appendedTable = PDFIncrementalOutline.remoteTableAppend(
+      tail: bytes, fileSize: Int(originalSize), read: { offset, length in
+        self.fetch(Int64(offset), length)
+      }) ?? Data()
+  }
+
+  private func fetch(_ offset: Int64, _ count: Int) -> Data? {
     let response = ManjianPDFRangeResponse()
     DispatchQueue.main.async {
       self.channel.invokeMethod("readRange", arguments: ["source": self.source,
@@ -721,15 +740,36 @@ private final class ManjianPDFRangeReader {
         response.ready.signal()
       }
     }
-    guard response.ready.wait(timeout: .now() + 60) == .success else {
-      failed = true; return 0
-    }
+    guard response.ready.wait(timeout: .now() + 60) == .success else { return nil }
     response.lock.lock()
-    let data = response.bytes
-    response.lock.unlock()
-    guard let data = data, data.count == count else { failed = true; return 0 }
-    data.copyBytes(to: buffer.assumingMemoryBound(to: UInt8.self), count: count)
-    return count
+    defer { response.lock.unlock() }
+    guard let data = response.bytes, data.count == count else { return nil }
+    return data
+  }
+
+  func read(_ buffer: UnsafeMutableRawPointer, _ offset: Int64, _ count: Int) -> Int {
+    guard !failed, count > 0, offset >= 0, offset < size else { return 0 }
+    let target = buffer.assumingMemoryBound(to: UInt8.self)
+    let wanted = Int(min(size - offset, Int64(count)))
+    let tailStart = originalSize - Int64(tail.count)
+    let remoteCount = Int(max(0, min(Int64(wanted), tailStart - offset)))
+    if remoteCount > 0 {
+      guard let data = fetch(offset, remoteCount) else { failed = true; return 0 }
+      data.copyBytes(to: target, count: remoteCount)
+    }
+    var copied = remoteCount
+    let tailOffset = offset + Int64(copied)
+    if copied < wanted, tailOffset < originalSize {
+      let start = Int(tailOffset - tailStart)
+      let amount = min(wanted - copied, tail.count - start)
+      tail.copyBytes(to: target.advanced(by: copied), from: start..<(start + amount))
+      copied += amount
+    }
+    if copied < wanted {
+      let start = Int(offset + Int64(copied) - originalSize)
+      appendedTable.copyBytes(to: target.advanced(by: copied), from: start..<(start + wanted - copied))
+    }
+    return wanted
   }
   func provider(size: Int64) -> CGDataProvider? {
     var callbacks = CGDataProviderDirectCallbacks(version: 0,
@@ -775,9 +815,10 @@ private final class ComicNotesPDFService {
         size > 0 else {
         return FlutterError(code: "invalid_pdf", message: "PDF 数据源无效。", details: nil)
       }
-      let reader = ManjianPDFRangeReader(channel, source)
-      guard let provider = reader.provider(size: size), let document = CGPDFDocument(provider),
-        !reader.failed else {
+      let reader = ManjianPDFRangeReader(channel, source, size: size)
+      reader.prepareIndex()
+      guard !reader.failed, let provider = reader.provider(size: reader.size),
+        let document = CGPDFDocument(provider), !reader.failed else {
         return FlutterError(code: "invalid_pdf", message: "无法读取远程 PDF，请检查网络后重试。", details: nil)
       }
       guard document.isUnlocked, document.numberOfPages > 0, !reader.failed else {
@@ -817,7 +858,7 @@ private final class ComicNotesPDFService {
         let page = document.page(at: index + 1) else {
         return FlutterError(code: "invalid_page", message: "PDF 页面不可用，请重新打开。", details: nil)
       }
-      let box = page.getBoxRect(.cropBox)
+      let box = page.getBoxRect(.cropBox).intersection(page.getBoxRect(.mediaBox))
       let rotated = abs(page.rotationAngle) % 180 == 90
       let width = rotated ? box.height : box.width
       let height = rotated ? box.width : box.height
@@ -833,7 +874,13 @@ private final class ComicNotesPDFService {
       }
       let rect = CGRect(x: 0, y: 0, width: w, height: h)
       context.setFillColor(NSColor.white.cgColor); context.fill(rect)
-      context.concatenate(page.getDrawingTransform(.cropBox, rect: rect, rotate: 0, preserveAspectRatio: true))
+      // Core Graphics centers small pages but does not enlarge them. Apply
+      // fit explicitly, while its page transform handles the box and rotation.
+      let fit = min(CGFloat(w) / width, CGFloat(h) / height)
+      context.scaleBy(x: fit, y: fit)
+      let viewport = CGRect(x: 0, y: 0, width: CGFloat(w) / fit, height: CGFloat(h) / fit)
+      context.concatenate(page.getDrawingTransform(.cropBox, rect: viewport, rotate: 0, preserveAspectRatio: true))
+      context.clip(to: box)
       context.drawPDFPage(page)
       guard !reader.failed, let image = context.makeImage(),
         let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {

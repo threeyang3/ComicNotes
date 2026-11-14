@@ -64,6 +64,108 @@ extension EditorialCatalog on SqliteLibraryCatalog {
     };
   }
 
+  /// Fill source-backed fields without claiming manual ownership of them.
+  /// Explicit clears, conflicts, and unpublished drafts remain authoritative.
+  bool fillSourceEditorial(
+    DocumentId id,
+    Map<EditorialField, String?> source, {
+    required String fingerprint,
+    required bool replaceInferredTitle,
+  }) {
+    final entry = summaryForDocument(id);
+    if (entry == null ||
+        entry.document.fingerprint != fingerprint ||
+        entry.document.needsPreparation) {
+      throw StateError('漫画文件已发生变化。');
+    }
+    final state = editorialState(id);
+    if (state.hasConflicts || editorialDraft(id) != null) return false;
+    final current = editorialContent(id) ?? EditorialContent();
+    final fields = libraryEditorialFields(id);
+    final locks = _database
+        .select('SELECT field FROM series_field_locks WHERE series_id=?', [
+          entry.series.id.value,
+        ])
+        .map((row) => row['field'])
+        .toSet();
+    final inferredTitle =
+        replaceInferredTitle &&
+        !entry.publication.hasDisplayTitle &&
+        !_hasEditorialPublicationField(
+          entry.publication.id,
+          EditorialField.title,
+        );
+    final sourceNumber = int.tryParse(source[EditorialField.number] ?? '');
+    final sameNumber =
+        sourceNumber == null ||
+        entry.publication.number == null ||
+        sourceNumber == entry.publication.number;
+    final added = <EditorialField, String>{};
+    for (final item in source.entries) {
+      final field = item.key;
+      if (current.metadata.containsKey(field)) continue;
+      final eligible = switch (field) {
+        EditorialField.seriesTitle || EditorialField.seriesSummary => false,
+        EditorialField.title => inferredTitle && sameNumber,
+        EditorialField.number =>
+          fields[field] == null &&
+              !_hasEditorialPublicationField(entry.publication.id, field),
+        EditorialField.edition => !entry.editionIsManual,
+        EditorialField.writer =>
+          fields[field] == null && !locks.contains('author'),
+        EditorialField.originalTitle =>
+          fields[field] == null && !locks.contains('original_title'),
+        EditorialField.releaseDate =>
+          entry.publication.releaseDate == null ||
+              entry.publication.releaseDate!
+                      .toIso8601String()
+                      .split('T')
+                      .first ==
+                  item.value,
+        _ => true,
+      };
+      if (!eligible) continue;
+      try {
+        final value = normalizeEditorialValue(field, item.value);
+        if (value != null) added[field] = value;
+      } on FormatException {
+        // Optional fields from independent sources can use unsupported formats.
+      } on ArgumentError {
+        // For example, a third-party edition label over the catalog limit.
+      }
+    }
+    if (added.isEmpty) return false;
+    saveEditorial(
+      id,
+      current.copyWith(
+        metadata: {
+          ...current.metadata,
+          for (final field in current.metadata.keys)
+            if (field.hasLibraryField) field: fields[field],
+          ...added,
+        },
+        provenance: {
+          ...current.provenance,
+          for (final field in added.keys) field: '文件资料',
+        },
+      ),
+      actor:
+          state.heads.singleOrNull?.clock.keys
+              .where((actor) => actor.startsWith('file-metadata-'))
+              .firstOrNull ??
+          _sourceMetadataActor,
+      expectedRevision: state.revision,
+      libraryChanges: {
+        for (final item in added.entries)
+          if (item.key.hasLibraryField && item.value != fields[item.key])
+            item.key: item.value,
+      },
+      expectedLibraryFields: fields,
+      automaticMetadata: true,
+    );
+    return true;
+  }
+
   EditorialState saveEditorial(
     DocumentId id,
     EditorialContent content, {
@@ -72,6 +174,7 @@ extension EditorialCatalog on SqliteLibraryCatalog {
     Map<EditorialField, String?> libraryChanges = const {},
     Map<EditorialField, String?> expectedLibraryFields = const {},
     bool resolveConflicts = false,
+    bool automaticMetadata = false,
   }) {
     final updated = commitOrganizationChanges(() {
       final current = editorialState(id);
@@ -143,7 +246,18 @@ extension EditorialCatalog on SqliteLibraryCatalog {
         resolveConflicts: resolveConflicts,
       );
       _writeEditorialState(id, updated, updated.heads.single.id);
-      _applyEditorialLibraryFields(id, libraryChanges);
+      _applyEditorialLibraryFields(
+        id,
+        libraryChanges,
+        automaticMetadata: automaticMetadata,
+      );
+      final releaseDate = anchored.metadata[EditorialField.releaseDate];
+      if (automaticMetadata && releaseDate != null) {
+        _database.execute(
+          'UPDATE publications SET release_date=? WHERE id=(SELECT publication_id FROM publication_documents WHERE document_id=? LIMIT 1) AND release_date IS NULL',
+          ['${releaseDate}T00:00:00.000Z', id.value],
+        );
+      }
       _projectEditorial(id, updated);
       _database.execute(
         'DELETE FROM document_editorial_drafts WHERE document_id=? AND fingerprint=?',
@@ -226,8 +340,9 @@ extension EditorialCatalog on SqliteLibraryCatalog {
 
   void _applyEditorialLibraryFields(
     DocumentId id,
-    Map<EditorialField, String?> changes,
-  ) {
+    Map<EditorialField, String?> changes, {
+    required bool automaticMetadata,
+  }) {
     if (changes.isEmpty) return;
     final entry = summaryForDocument(id)!;
     final old = entry.series;
@@ -282,11 +397,18 @@ extension EditorialCatalog on SqliteLibraryCatalog {
       );
     }
     if (changes.containsKey(EditorialField.edition)) {
-      saveDocumentEdition(id, value(EditorialField.edition, null));
+      saveDocumentEdition(
+        id,
+        value(EditorialField.edition, null),
+        manual: !automaticMetadata,
+      );
     }
   }
 
-  bool _hasEditorialPublicationNumber(PublicationId id) {
+  bool _hasEditorialPublicationNumber(PublicationId id) =>
+      _hasEditorialPublicationField(id, EditorialField.number);
+
+  bool _hasEditorialPublicationField(PublicationId id, EditorialField field) {
     for (final row in _database.select(
       '''SELECT e.state,e.selected_head FROM document_editorial_state e
         JOIN publication_documents pd ON pd.document_id=e.document_id
@@ -298,7 +420,7 @@ extension EditorialCatalog on SqliteLibraryCatalog {
               .selected(row['selected_head'] as String?)
               ?.content
               .metadata
-              .containsKey(EditorialField.number) ==
+              .containsKey(field) ==
           true)
         return true;
     }

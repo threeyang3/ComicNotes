@@ -30,6 +30,77 @@ extension _AgentLibraryChanges on AgentLibraryService {
     };
   }
 
+  _Json _previewVolumeNames(_Json args) {
+    _checkLibrary(args);
+    final ids = _fileArguments(args, 'documentIds', 100);
+    final rule = args['numberFormat'] == null
+        ? null
+        : _object(args['numberFormat']);
+    final prefix = rule == null
+        ? null
+        : _text(rule, 'prefix', max: 64, allowEmpty: true) ?? '第 ';
+    final suffix = rule == null
+        ? null
+        : _text(rule, 'suffix', max: 64, allowEmpty: true) ?? ' 卷';
+    final digits = rule == null
+        ? 1
+        : _integer(rule, 'digits', min: 1, max: 6) ?? 1;
+    final seen = <PublicationId>{};
+    final items = <_Json>[];
+    final changes = <_Json>[];
+    for (final id in ids) {
+      final entry = _document({'documentId': id});
+      final publication = entry.publication;
+      final original = originalVolumeFilename(entry);
+      if (!seen.add(publication.id)) {
+        items.add({
+          'documentId': id,
+          'publicationId': publication.id.value,
+          'status': 'samePublication',
+        });
+        continue;
+      }
+      final hint = volumeNameFromFilename(entry);
+      final number = hint?.number?.toString().padLeft(digits, '0');
+      final next = rule == null
+          ? hint?.publication.trim()
+          : number == null
+          ? null
+          : '$prefix$number$suffix'.trim();
+      final current = volumeDisplayName(entry, includeVolumeTitle: true);
+      final changed = next != null && next.isNotEmpty && next != current;
+      items.add({
+        'documentId': id,
+        'publicationId': publication.id.value,
+        'fileName': original,
+        'displayName': current,
+        'fullName': publicationFullName(entry),
+        'proposedDisplayName': next,
+        'status': next == null || next.isEmpty
+            ? 'unrecognized'
+            : changed
+            ? 'proposed'
+            : 'unchanged',
+      });
+      if (changed) {
+        changes.add({
+          'kind': 'publication',
+          'id': publication.id.value,
+          'patch': {'title': next},
+        });
+      }
+    }
+    return {
+      if (changes.isNotEmpty)
+        ..._previewChanges({'changes': changes})
+      else ...{
+        'libraryId': _libraryId,
+        'changed': false,
+      },
+      'items': items,
+    };
+  }
+
   _Json _applyChanges(_Json args) {
     final planId = _requiredText(args, 'planId', max: 128);
     final requestId = _requiredText(args, 'requestId', max: 128);

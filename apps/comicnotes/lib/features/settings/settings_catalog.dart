@@ -339,6 +339,13 @@ const settingsSections = <SettingsSection>[
         SettingsControl.toggle,
       ),
       SettingsItem(
+        'reader.tone',
+        '页面色调',
+        'paintpalette',
+        SettingsControl.choice,
+        options: {'original': '原色', 'paper': '暖纸', 'kindle': '仿 Kindle'},
+      ),
+      SettingsItem(
         'reader.brightness',
         '画面亮度',
         'sun.max',

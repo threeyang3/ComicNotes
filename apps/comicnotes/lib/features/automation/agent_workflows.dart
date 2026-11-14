@@ -539,6 +539,75 @@ extension _AgentWorkflows on AgentLibraryService {
     };
   }
 
+  _Json _fillMangaTagMetadata(_Json args) {
+    _checkLibrary(args);
+    final series = _series(_requiredText(args, 'seriesId', max: 256));
+    final ids = catalog.browseEntries
+        .where((entry) => entry.series.id == series.id)
+        .map((entry) => entry.document.id)
+        .toSet();
+    return _startFileJob('fill_mangatag_metadata', (job) async {
+      job.total = ids.length;
+      job.completed = 0;
+      final result = await preparations.fillMangaTagMetadata(
+        ids,
+        cancellation: job.cancellation.token,
+        onProgress: (completed) => job.completed = completed,
+      );
+      return {
+        'updated': result.updated,
+        'unchanged': result.unchanged,
+        'missing': result.missing,
+        'failed': result.failed,
+        'cancelled': job.cancellation.token.isCancelled,
+      };
+    });
+  }
+
+  Future<_Json> _getEditorialWithSource(_Json args) async {
+    final saved = _getEditorial(args);
+    if (_boolean(args, 'includeSourceMetadata') != true) return saved;
+    final id = DocumentId(saved['documentId'] as String);
+    final fingerprint = (saved['state'] as _Json)['fingerprint'];
+    final cancellation = CancellationController();
+    final timer = Timer(const Duration(seconds: 35), cancellation.cancel);
+    try {
+      final open = preparations.openRawCancellable;
+      final document = await (open == null
+          ? preparations.openRaw(id)
+          : open(id, cancellation: cancellation.token));
+      try {
+        if (document.fingerprint != fingerprint ||
+            _getEditorial(args)['revision'] != saved['revision']) {
+          throw _stale('The file or editorial data changed during the read.');
+        }
+        return {
+          ...saved,
+          'sourceMetadata': {
+            for (final field in documentEditorialFields(document).entries)
+              if (field.value != null) field.key.name: field.value,
+          },
+        };
+      } finally {
+        await document.close();
+      }
+    } on SourceException {
+      throw const AgentToolException(
+        'source_metadata_unavailable',
+        'Manjian could not open the file or its metadata.',
+        statusCode: 409,
+      );
+    } on ComicDocumentException {
+      throw const AgentToolException(
+        'source_metadata_unavailable',
+        'Manjian could not verify the file and read its metadata.',
+        statusCode: 409,
+      );
+    } finally {
+      timer.cancel();
+    }
+  }
+
   _Json _getEditorial(_Json args) {
     _checkLibrary(args);
     final id = _document(args).document.id;

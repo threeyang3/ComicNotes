@@ -2,10 +2,12 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import '../covers/cover_cache.dart';
 import '../documents/document_capabilities.dart';
+import '../editorial/editorial_session.dart' show fillComicSourceMetadata;
 import 'source_errors.dart';
 
 /// One background inspection at a time. Foreground opens bypass that queue;
@@ -17,6 +19,7 @@ class RemotePreparationController extends ChangeNotifier {
     required this.importer,
     required this.openRaw,
     this.openRawCancellable,
+    this.readMangaTagMetadata,
     this.openPreview,
     this.usage,
     this.covers,
@@ -40,6 +43,11 @@ class RemotePreparationController extends ChangeNotifier {
     required bool readMobiByPage,
   })?
   openPreview;
+  final Future<ComicInfo?> Function(
+    DocumentId, {
+    CancellationToken? cancellation,
+  })?
+  readMangaTagMetadata;
   final CoverCache? covers;
   final DocumentCapabilities capabilities;
   final ReplicaUsage? usage;
@@ -176,11 +184,22 @@ class RemotePreparationController extends ChangeNotifier {
     done.ignore();
     _inFlight[id] = (source: replica.id, done: done);
     _changed();
+    var handedOff = false;
     try {
-      return await pending;
+      final document = await pending;
+      if (document == null) return null;
+      // The first requested page can still be a remote read. Keep the
+      // preparation token connected until that same reader closes.
+      handedOff = true;
+      return LeasedDocument(document, () {
+        stopOnCancel?.call();
+        stopOnDispose();
+      });
     } finally {
-      stopOnCancel?.call();
-      stopOnDispose();
+      if (!handedOff) {
+        stopOnCancel?.call();
+        stopOnDispose();
+      }
       _inFlight.remove(id);
       _changed();
     }
@@ -267,14 +286,17 @@ class RemotePreparationController extends ChangeNotifier {
   /// Prepare only the book whose detail cover is being requested. CoverCache
   /// serializes these requests and promotes them ahead of queued thumbnails;
   /// the same inspection is shared with readers, downloads and background work.
-  Future<Document?> prepareForCover(DocumentId id) async {
+  Future<Document?> prepareForCover(
+    DocumentId id, {
+    bool retryFailed = false,
+  }) async {
     if (_disposed) return null;
     final entry = _entry(id);
     if (entry == null || !entry.document.needsPreparation) {
       return entry?.document;
     }
     // Opening a detail page is not an explicit retry of a failed source.
-    if (entry.document.preparationError != null) return null;
+    if (!retryFailed && entry.document.preparationError != null) return null;
     _foreground++;
     _changed();
     try {
@@ -284,6 +306,97 @@ class RemotePreparationController extends ChangeNotifier {
       _foreground--;
       schedule();
     }
+  }
+
+  /// Refill a series' derived thumbnails in the cover lane. Failed initial
+  /// inspections are explicitly retried, and existing thumbnails can be reused.
+  Future<({int ready, int failed})> repairCovers(
+    Iterable<DocumentId> documents,
+  ) async {
+    final cache = covers;
+    if (_disposed || cache == null) return (ready: 0, failed: 0);
+    var ready = 0;
+    var failed = 0;
+    for (final id in documents.toSet()) {
+      if (_disposed) break;
+      try {
+        final entry = _entry(id);
+        final explicitRetry = entry?.document.preparationError != null;
+        final document = explicitRetry
+            ? await prepareForCover(id, retryFailed: true)
+            : entry?.document;
+        final file = document == null
+            ? null
+            : await cache.load(document, priority: CoverPriority.foreground);
+        if (file == null) {
+          failed++;
+        } else {
+          ready++;
+        }
+      } catch (_) {
+        failed++;
+      }
+    }
+    return (ready: ready, failed: failed);
+  }
+
+  Future<({int updated, int unchanged, int missing, int failed})>
+  fillMangaTagMetadata(
+    Iterable<DocumentId> documents, {
+    CancellationToken? cancellation,
+    void Function(int completed)? onProgress,
+  }) async {
+    final read = readMangaTagMetadata;
+    final store = catalog;
+    if (read == null || store is! SqliteLibraryCatalog) {
+      throw StateError('当前资料库无法补齐 MangaTag 资料。');
+    }
+    var updated = 0, unchanged = 0, missing = 0, failed = 0;
+    for (final id in documents.toSet()) {
+      if (_disposed || cancellation?.isCancelled == true) break;
+      final operation = CancellationController();
+      final stop = _lifetime.token.onCancel(operation.cancel);
+      final stopExternal = cancellation?.onCancel(operation.cancel);
+      final timer = Timer(const Duration(seconds: 35), operation.cancel);
+      try {
+        final entry = _entry(id);
+        if (entry == null) {
+          failed++;
+          continue;
+        }
+        if (entry.document.needsPreparation) {
+          // New and deferred imports use the same normal preparation flow.
+          await _prepare(id, cancellation: operation.token);
+        }
+        final fingerprint = _entry(id)?.document.fingerprint;
+        if (fingerprint == null) {
+          failed++;
+          continue;
+        }
+        final info = await read(id, cancellation: operation.token);
+        operation.token.throwIfCancelled();
+        if (info == null) {
+          missing++;
+        } else if (fillComicSourceMetadata(store, id, fingerprint, info)) {
+          updated++;
+        } else {
+          unchanged++;
+        }
+      } catch (_) {
+        failed++;
+      } finally {
+        timer.cancel();
+        stopExternal?.call();
+        stop();
+        onProgress?.call(updated + unchanged + missing + failed);
+      }
+    }
+    return (
+      updated: updated,
+      unchanged: unchanged,
+      missing: missing,
+      failed: failed,
+    );
   }
 
   /// Pause new background work for the entire reader lifetime. An in-flight

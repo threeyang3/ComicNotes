@@ -19,10 +19,13 @@ import 'package:path/path.dart' as p;
 
 import '../features/accounts/account_sheet.dart';
 import '../features/documents/document_capabilities.dart';
+import '../features/covers/comic_cover.dart';
 import '../features/library/author_filter.dart';
 import '../features/library/author_filter_button.dart';
 import '../features/library/publication_status.dart';
 import '../features/library/shelf_filter.dart';
+import '../features/library/series_cover.dart';
+import '../features/library/series_cover_picker.dart';
 import '../features/notes/note_attachments.dart';
 import '../features/offline/download_queue_panel.dart';
 import '../features/offline/offline_actions.dart';
@@ -94,6 +97,7 @@ class _IPadLibraryState extends State<_IPadLibrary>
   Future<bool> Function()? _closeReader;
   int _tab = 0;
   String? _openingTitle;
+  CancellationController? _openingRequest;
   bool get _opening => _openingTitle != null;
   LibraryAuthorFilter _authorFilter = const LibraryAuthorFilter.all();
   LibraryReadingFilter _readingFilter = LibraryReadingFilter.all;
@@ -118,6 +122,7 @@ class _IPadLibraryState extends State<_IPadLibrary>
 
   @override
   void dispose() {
+    _openingRequest?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _localFiles.dispose();
     super.dispose();
@@ -126,9 +131,17 @@ class _IPadLibraryState extends State<_IPadLibrary>
   Future<void> _accounts() =>
       showAccountPanel(context, deps.accounts, cloud: deps.accounts.cloud);
 
+  void _cancelReaderOpening() {
+    final request = _openingRequest;
+    if (request == null) return;
+    _openingRequest = null;
+    request.cancel();
+    if (_opening) setState(() => _openingTitle = null);
+  }
+
   Future<void> _read(LibraryEntry entry, {VoidCallback? onReaderShown}) async {
-    if (_opening) return;
-    if (!_canUse(entry)) return;
+    if (_openingRequest != null || !_canUse(entry)) return;
+    final request = _openingRequest = CancellationController();
     Future<bool> Function()? closeThisReader;
     await ReaderLauncher(
       catalog: deps.catalog,
@@ -144,17 +157,22 @@ class _IPadLibraryState extends State<_IPadLibrary>
     ).open(
       context,
       entry.document.id,
-      onReaderShown: onReaderShown,
+      openingCancellation: request,
+      onReaderShown: () {
+        if (identical(_openingRequest, request)) _openingRequest = null;
+        onReaderShown?.call();
+      },
       onSourceCloseAvailable: (close) => _closeReader = closeThisReader = close,
       onReturnHome: () {
         if (mounted) setState(() => _tab = 0);
       },
       onLoading: (loading) {
-        if (mounted) {
+        if (mounted && identical(_openingRequest, request)) {
           setState(() => _openingTitle = loading ? entry.series.title : null);
         }
       },
     );
+    if (identical(_openingRequest, request)) _openingRequest = null;
     if (identical(_closeReader, closeThisReader)) _closeReader = null;
     if (mounted) setState(() {});
   }
@@ -474,7 +492,10 @@ class _IPadLibraryState extends State<_IPadLibrary>
             ],
           ),
           if (_openingTitle case final title?)
-            ReaderOpeningIndicator(title: title),
+            ReaderOpeningIndicator(
+              title: title,
+              onCancel: _cancelReaderOpening,
+            ),
         ],
       ),
     ),
@@ -489,6 +510,23 @@ class _IPadLibraryState extends State<_IPadLibrary>
     ),
   );
 
+  Future<void> _chooseCover(LibraryEntry entry) async {
+    final summary = deps.catalog.seriesSummaries
+        .where((summary) => summary.series.id == entry.series.id)
+        .firstOrNull;
+    if (summary == null) return;
+    final choice = await chooseSeriesCover(
+      context,
+      summary: summary,
+      covers: deps.preparations.covers,
+      applicationSupport: Directory(p.dirname(deps.documentsDirectory)),
+    );
+    if (mounted && choice != null) {
+      saveSeriesCover(deps.catalog, summary.series.id, choice.uri);
+      setState(() {});
+    }
+  }
+
   Widget _library() {
     final allEntries = deps.catalog.browseEntries;
     if (allEntries.isEmpty) {
@@ -501,6 +539,10 @@ class _IPadLibraryState extends State<_IPadLibrary>
         ),
       );
     }
+    final customCovers = {
+      for (final summary in summarizeSeries(allEntries))
+        if (summary.series.coverUri != null) summary.series.id: summary,
+    };
     final entries = filterLibraryEntries(
       allEntries,
       '全部',
@@ -588,8 +630,22 @@ class _IPadLibraryState extends State<_IPadLibrary>
               final unavailable = _capabilities.unavailableReason(
                 entry.document.format,
               );
+              final cover = customCovers[entry.series.id];
               return ListTile(
-                leading: const Icon(Icons.auto_stories_outlined),
+                leading: cover == null
+                    ? const Icon(Icons.auto_stories_outlined)
+                    : SizedBox(
+                        width: 30,
+                        height: 44,
+                        child: ComicCover(
+                          document: seriesCoverEntry(cover).document,
+                          title: cover.series.title,
+                          cache: deps.preparations.covers,
+                          seriesCover: seriesArtworkUri(cover),
+                          applyFolderCover: false,
+                          centerInFrame: true,
+                        ),
+                      ),
                 title: Text(entry.publication.title),
                 subtitle: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -635,6 +691,10 @@ class _IPadLibraryState extends State<_IPadLibrary>
                       tooltip: '作品操作',
                       itemBuilder: (_) => const [
                         PopupMenuItem(
+                          value: 'seriesCover',
+                          child: Text('选择系列封面…'),
+                        ),
+                        PopupMenuItem(
                           value: 'volumeRemark',
                           child: Text('卷册备注…'),
                         ),
@@ -672,6 +732,8 @@ class _IPadLibraryState extends State<_IPadLibrary>
                               const SnackBar(content: Text('请在网盘中打开所属目录后设置。')),
                             );
                           }
+                        } else if (value == 'seriesCover') {
+                          unawaited(_chooseCover(entry));
                         } else if (value == 'statistics') {
                           _statistics(entry);
                         } else {

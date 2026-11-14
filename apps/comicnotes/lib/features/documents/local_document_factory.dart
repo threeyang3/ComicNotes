@@ -354,9 +354,23 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
       // A transient sidecar error must not be saved as a verified empty result.
       return imported;
     }
+    final String? digest;
+    try {
+      digest = json == null
+          ? null
+          : (await sha256.bind(File(imported.replicaLocation).openRead()).first)
+                .toString();
+    } on FileSystemException {
+      return imported;
+    }
     final document = json == null
         ? imported.document
-        : withMangaTagSidecar(imported.document, json, format: format.name);
+        : withMangaTagSidecar(
+            imported.document,
+            json,
+            format: format.name,
+            fileSha256: digest,
+          );
     if (identical(document, imported.document)) {
       if (before != null && before == await version()) {
         onChapterVersion!(before);

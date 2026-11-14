@@ -41,6 +41,23 @@ void main() {
       pages: const [0, 1],
     );
   });
+  testWidgets('PDF accepts the free object zero generation sentinel', (
+    tester,
+  ) async {
+    final directory = await _exportWorkspace();
+    final pdf = latin1.decode(_pdf());
+    const standard = '0000000000 65535 f';
+    expect(pdf, contains(standard));
+    final source = await File('${directory.path}/free-zero.pdf').writeAsBytes(
+      latin1.encode(pdf.replaceFirst(standard, '0000000000 65536 f')),
+    );
+    await _verifyOutlineExport(
+      directory,
+      source,
+      titles: const ['第二页'],
+      pages: const [1],
+    );
+  });
   testWidgets(
     'Chainsaw Man volume 11 preserves all 183 pages when exporting bookmarks',
     (tester) async {
@@ -67,6 +84,34 @@ void main() {
     skip: acceptanceWorkspacePath.isEmpty,
     timeout: const Timeout(Duration(minutes: 5)),
   );
+  testWidgets('remote PDF reads the newest index without scanning image data', (
+    tester,
+  ) async {
+    final bytes = Uint8List.fromList(
+      _withXrefStreamRevision(
+        _pdf(large: true, cropped: true),
+        omitStreamEntry: true,
+      ),
+    );
+    final remote = RemoteFixture(bytes);
+    final doc = await const LocalDocumentFactory().inspect(
+      id: const DocumentId('streamed-revised'),
+      format: DocumentFormat.pdf,
+      source: await remote.openRandomAccess(SourceLocator('pdf')),
+    );
+    addTearDown(doc.close);
+    expect(doc.pageCount, 2);
+    expect(remote.transferred, lessThan(512 * 1024));
+    // The incremental revision put the landscape (rotated) page first.
+    final landscape = img.decodePng(await doc.readPage(0))!;
+    expect(landscape.width, greaterThan(landscape.height));
+    // The full-bleed blue rectangle fills the offset CropBox after rotation.
+    _expectPageFillsCanvas(landscape, (p) => p.b > 200 && p.r < 60);
+    final portrait = img.decodePng(await doc.readPage(1))!;
+    expect(portrait.height, greaterThan(portrait.width));
+    _expectPageFillsCanvas(portrait, (p) => p.r > 200 && p.b < 60);
+  });
+
   testWidgets('remote PDF opens and renders first page without full body', (
     tester,
   ) async {
@@ -78,20 +123,14 @@ void main() {
     );
     expect(streamed.pageCount, 2);
     final first = img.decodePng(await streamed.readPage(0))!;
-    expect(
-      first.getPixel(first.width ~/ 2, first.height ~/ 2).r,
-      greaterThan(200),
-    );
+    _expectPageFillsCanvas(first, (p) => p.r > 200 && p.b < 60);
     debugPrint(
       'PDF range first-page bytes: ${remote.transferred}/${remote.bytes.length}',
     );
     expect(remote.transferred, lessThan(remote.bytes.length ~/ 4));
     final second = img.decodePng(await streamed.readPage(1))!;
     expect(second.width, greaterThan(second.height));
-    expect(
-      second.getPixel(second.width ~/ 2, second.height ~/ 2).b,
-      greaterThan(200),
-    );
+    _expectPageFillsCanvas(second, (p) => p.b > 200 && p.r < 60);
     final reads = remote.reads;
     await streamed.readPage(1);
     expect(remote.reads, reads);
@@ -302,7 +341,10 @@ Future<void> _verifyOutlineExport(
 
 /// A later revision updates the page order through a Flate xref stream. This
 /// also tests that the old table cannot shadow objects in the newer revision.
-List<int> _withXrefStreamRevision(List<int> original) {
+List<int> _withXrefStreamRevision(
+  List<int> original, {
+  bool omitStreamEntry = false,
+}) {
   final previous = int.parse(
     RegExp(r'startxref\s+(\d+)').firstMatch(ascii.decode(original))![1]!,
   );
@@ -312,16 +354,19 @@ List<int> _withXrefStreamRevision(List<int> original) {
   write('2 0 obj\n<< /Type /Pages /Kids [5 0 R 3 0 R] /Count 2 >>\nendobj\n');
   final xref = result.length;
   final rows = BytesBuilder();
-  for (final offset in [pages, xref]) {
-    final data = ByteData(7)
+  for (final offset in [pages, if (!omitStreamEntry) xref]) {
+    final data = ByteData(omitStreamEntry ? 6 : 7)
       ..setUint8(0, 1)
       ..setUint32(1, offset);
     rows.add(data.buffer.asUint8List());
   }
   final compressed = zlib.encode(rows.takeBytes());
+  final layout = omitStreamEntry
+      ? '/Index [2 1] /W [1 4 1]'
+      : '/Index [2 1 7 1] /W [1 4 2]';
   write(
     '7 0 obj\n<< /Type /XRef /Size 8 /Root 1 0 R /Prev $previous '
-    '/Index [2 1 7 1] /W [1 4 2] /Filter /FlateDecode '
+    '$layout /Filter /FlateDecode '
     '/Length ${compressed.length} >>\nstream\n',
   );
   result.add(compressed);
@@ -329,16 +374,25 @@ List<int> _withXrefStreamRevision(List<int> original) {
   return result.takeBytes();
 }
 
-List<int> _pdf({bool large = false}) {
+void _expectPageFillsCanvas(img.Image page, bool Function(img.Pixel) matches) {
+  for (final x in [page.width ~/ 10, page.width * 9 ~/ 10]) {
+    for (final y in [page.height ~/ 10, page.height * 9 ~/ 10]) {
+      expect(matches(page.getPixel(x, y)), isTrue, reason: 'Page pixel $x,$y');
+    }
+  }
+}
+
+List<int> _pdf({bool large = false, bool cropped = false}) {
+  final crop = cropped ? '/CropBox [10 20 190 280] ' : '';
   const red = '1 0 0 rg 0 0 200 300 re f';
   final blue =
       '${large ? ' ' * (8 * 1024 * 1024) : ''}0 0 1 rg 0 0 200 300 re f';
   final objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Resources << >> /Contents 4 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] $crop/Resources << >> /Contents 4 0 R >>',
     '<< /Length ${red.length} >>\nstream\n$red\nendstream',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Rotate 90 /Resources << >> /Contents 6 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] $crop/Rotate 90 /Resources << >> /Contents 6 0 R >>',
     '<< /Length ${blue.length} >>\nstream\n$blue\nendstream',
   ];
   var text = '%PDF-1.4\n';

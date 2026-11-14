@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'cancellation.dart';
 import 'persistent_range_cache.dart';
 import 'random_access_data_source.dart';
+import 'source_exception.dart';
 
 /// Bounded LRU block cache with shared loads and contiguous-miss coalescing.
 /// Only blocks intersecting the requested range are loaded. Batches remain at
@@ -21,6 +22,7 @@ final class CachedRandomAccessDataSource
     this.maxCachedBytes = 32 * 1024 * 1024,
     this.persistentCache,
     this.persistentIdentity,
+    CancellationToken? ownerCancellation,
   }) {
     if (blockSize <= 0) throw ArgumentError.value(blockSize, 'blockSize');
     if (maxCachedBytes < blockSize) {
@@ -30,6 +32,7 @@ final class CachedRandomAccessDataSource
         'Must hold at least one cache block',
       );
     }
+    _stopOnOwnerCancel = ownerCancellation?.onCancel(_lifetime.cancel);
   }
 
   final RandomAccessDataSource _upstream;
@@ -40,6 +43,7 @@ final class CachedRandomAccessDataSource
   final LinkedHashMap<int, Uint8List> _blocks = LinkedHashMap();
   final Map<int, Future<Uint8List>> _inFlight = {};
   final _lifetime = CancellationController();
+  late final void Function()? _stopOnOwnerCancel;
   int _cachedBytes = 0;
   int? _length;
   Future<int>? _lengthInFlight;
@@ -235,7 +239,11 @@ final class CachedRandomAccessDataSource
         final start = beginBlock * blockSize;
         final count = math.min(index * blockSize, sourceLength) - start;
         _ensureOpen();
-        final bytes = await _upstream.readExact(start, count);
+        final bytes = await _upstream.readExact(
+          start,
+          count,
+          cancellation: _lifetime.token,
+        );
         upstreamReadRequests++;
         upstreamReadBytes += bytes.length;
         for (var block = beginBlock; block < index; block++) {
@@ -250,8 +258,14 @@ final class CachedRandomAccessDataSource
         }
       }
     } catch (error, stack) {
+      final failure =
+          _closed &&
+              error is SourceException &&
+              error.kind == SourceErrorKind.cancelled
+          ? StateError('Data source is closed')
+          : error;
       for (final completion in loads.values) {
-        if (!completion.isCompleted) completion.completeError(error, stack);
+        if (!completion.isCompleted) completion.completeError(failure, stack);
       }
     } finally {
       for (final entry in loads.entries) {
@@ -283,6 +297,7 @@ final class CachedRandomAccessDataSource
     _closed = true;
     // Version initialization may be fetching a link. Stop this wait first so
     // close reaches the owner transport instead of waiting for its timeout.
+    _stopOnOwnerCancel?.call();
     _lifetime.cancel();
     unawaited(_finishClose(completion));
     return completion.future;
@@ -325,5 +340,6 @@ final class CachedRandomAccessDataSource
 
   void _ensureOpen() {
     if (_closed) throw StateError('Data source is closed');
+    _lifetime.token.throwIfCancelled();
   }
 }

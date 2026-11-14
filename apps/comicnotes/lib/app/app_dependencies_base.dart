@@ -23,6 +23,9 @@ import '../features/covers/cover_cache.dart';
 import '../features/documents/local_document_factory.dart';
 import '../features/documents/document_capabilities.dart';
 import '../features/documents/quark_reader_preview.dart';
+import '../features/editorial/editorial_session.dart'
+    show fillComicSourceMetadata;
+import '../features/library/local_comic_import.dart';
 import '../features/library/series_link_icons.dart';
 import '../features/library/series_related_links_store.dart';
 import '../features/settings/account_settings_status.dart';
@@ -70,6 +73,7 @@ class AppDependencies {
     required this.nutstoreSync,
     required this.seriesRelatedLinks,
     required this.seriesLinkIcons,
+    required this.agent,
     required this.agentSettings,
     required this.agentResourceLinks,
     required this.localStorage,
@@ -94,6 +98,7 @@ class AppDependencies {
   final NutstoreSyncController nutstoreSync;
   final SeriesRelatedLinksStore seriesRelatedLinks;
   final SeriesLinkIcons seriesLinkIcons;
+  final AgentLibraryService agent;
   final AgentSettings agentSettings;
   final Stream<Uri> agentResourceLinks;
   final LocalStorageService localStorage;
@@ -191,12 +196,12 @@ Future<AppDependencies> openAppDependencies({
     enabled: !isolated && Platform.isMacOS,
     onLibraryMerged: baiduImportUpload.reconcile,
   );
+  final noteAttachments = NoteAttachments(
+    p.join(directory.path, 'note-attachments'),
+  );
   final nutstoreSync = NutstoreSyncController(
     settings: File(p.join(directory.path, 'nutstore-sync.json')),
-    notes: NotesSyncData(
-      store: annotationStore,
-      attachments: NoteAttachments(p.join(directory.path, 'note-attachments')),
-    ),
+    notes: NotesSyncData(store: annotationStore, attachments: noteAttachments),
     catalog: catalog,
     accounts: accounts.accounts.records,
     registry: sources,
@@ -273,6 +278,9 @@ Future<AppDependencies> openAppDependencies({
     validateFirstPage: validatePageImage,
     inspector: factory,
     persistentCache: persistentCache,
+    onPreparedMetadata: (id, fingerprint, info) {
+      fillComicSourceMetadata(catalog, id, fingerprint, info);
+    },
   );
   late final RemotePreparationController preparations;
   final covers = CoverCache(
@@ -289,6 +297,7 @@ Future<AppDependencies> openAppDependencies({
     importer: importer,
     openRaw: opener.execute,
     openRawCancellable: opener.execute,
+    readMangaTagMetadata: opener.readMangaTagMetadata,
     openPreview: quarkEnabled
         ? (id, {cancellation, required readMobiByPage}) =>
               openLibraryQuarkPreview(
@@ -441,6 +450,24 @@ Future<AppDependencies> openAppDependencies({
     browseSources: () => browsing.sources,
     appPreferences: appPreferences,
     readerPreferences: readerPreferences,
+    localStorage: localStorage,
+    fileWorkflows: AgentFileWorkflows(
+      inbox: Directory(p.join(directory.path, 'agent-inbox')),
+      output: Directory(
+        p.join(
+          directory.parent.path,
+          '${p.basename(directory.path)} Agent Exports',
+        ),
+      ),
+      attachments: noteAttachments,
+      libraryBackup: LibraryBackup(directory.path),
+      localImporter: () => LocalComicImporter(
+        catalog: catalog,
+        directory: documentsDirectory,
+        capabilities: capabilities,
+        covers: covers,
+      ),
+    ),
     onAnnotationsChanged: () => agentLinks.add(
       Uri(scheme: 'manjian-agent', host: 'annotations-changed'),
     ),
@@ -493,6 +520,7 @@ Future<AppDependencies> openAppDependencies({
       Directory(cachePath(StorageCacheKind.linkIcons)),
       cacheActivity: cacheActivities[StorageCacheKind.linkIcons],
     ),
+    agent: agent,
     agentSettings: agentSettings,
     agentResourceLinks: agentLinks.stream,
     localStorage: localStorage,

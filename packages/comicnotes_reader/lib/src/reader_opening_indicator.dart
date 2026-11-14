@@ -5,76 +5,99 @@ import 'package:flutter/material.dart';
 
 /// The same opening feedback in the library and while the first page renders.
 class ReaderOpeningIndicator extends StatelessWidget {
-  const ReaderOpeningIndicator({super.key, this.title});
+  const ReaderOpeningIndicator({
+    super.key,
+    this.title,
+    this.onCancel,
+    this.blockBackground = false,
+  });
 
   final String? title;
+  final VoidCallback? onCancel;
+  final bool blockBackground;
 
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    return IgnorePointer(
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Semantics(
-            liveRegion: true,
-            child: Material(
-              color: palette.surfaceElevated,
-              elevation: 6,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-                side: BorderSide(
-                  color: Theme.of(context).colorScheme.outlineVariant,
-                  width: .5,
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (onCancel != null)
+          if (blockBackground)
+            const ModalBarrier(dismissible: false, color: Color(0x24000000))
+          else
+            const IgnorePointer(child: ColoredBox(color: Color(0x24000000))),
+        Center(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Semantics(
+              liveRegion: true,
+              child: Material(
+                color: palette.surfaceElevated,
+                elevation: 6,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(
+                    color: Theme.of(context).colorScheme.outlineVariant,
+                    width: .5,
+                  ),
                 ),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 12,
-                ),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 240),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _OpeningPulse(color: palette.accent),
-                      const SizedBox(width: 12),
-                      Flexible(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '正在打开漫画…',
-                              style: TextStyle(
-                                color: palette.textPrimary,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            if (title case final String name
-                                when name.isNotEmpty)
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 12,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 300),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _OpeningPulse(color: palette.accent),
+                        const SizedBox(width: 12),
+                        Flexible(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
                               Text(
-                                name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                                '正在打开漫画…',
                                 style: TextStyle(
-                                  color: palette.textSecondary,
-                                  fontSize: 12,
+                                  color: palette.textPrimary,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
-                          ],
+                              if (title case final String name
+                                  when name.isNotEmpty)
+                                Text(
+                                  name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: palette.textSecondary,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
+                        if (onCancel != null) ...[
+                          const SizedBox(width: 12),
+                          TextButton(
+                            key: const ValueKey('reader-cancel-opening'),
+                            onPressed: onCancel,
+                            child: const Text('取消'),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
           ),
         ),
-      ),
+      ],
     );
   }
 }

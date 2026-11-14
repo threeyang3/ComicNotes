@@ -6,6 +6,10 @@ import 'dart:typed_data';
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/automation/agent_library_service.dart';
 import 'package:comicnotes/features/automation/agent_server.dart';
+import 'package:comicnotes/features/backup/library_backup.dart';
+import 'package:comicnotes/features/library/local_comic_import.dart';
+import 'package:comicnotes/features/notes/note_attachments.dart';
+import 'package:comicnotes/features/settings/local_storage_service.dart';
 import 'package:comicnotes/features/editorial/online_metadata_client.dart';
 import 'package:comicnotes/features/editorial/online_metadata_match.dart';
 import 'package:comicnotes/features/library/series_related_links_store.dart';
@@ -40,7 +44,6 @@ void main() {
   late _Library library;
   final bytes = remoteArchive(count: 2);
   setUp(() async => library = await _Library.create(bytes));
-  tearDown(() async => library.close());
 
   test(
     'cloud locator imports revalidate the frozen version on commit',
@@ -285,6 +288,40 @@ void main() {
     },
   );
 
+  test(
+    'editorial source fields are opt-in and do not alter the catalog',
+    () async {
+      library.remote.bytes = remoteArchive(
+        count: 2,
+        comicInfo:
+            '<ComicInfo><Title>Source title</Title><Publisher>Source press</Publisher>'
+            '<LanguageISO>zh-TW</LanguageISO></ComicInfo>',
+      );
+      final preview = await library.preview(_fsid);
+      final job = await library.service.call('commit_imports', {
+        'planId': preview['planId'],
+        'requestId': 'editorial-source-metadata',
+      });
+      final finished = await library.waitForJob(job['jobId']);
+      final id = (finished['items'] as List).single['documentId'] as String;
+      final args = {'documentId': id};
+      final saved = await library.service.call('get_editorial', args);
+      expect(saved, isNot(contains('sourceMetadata')));
+      final source = await library.service.call('get_editorial', {
+        ...args,
+        'includeSourceMetadata': true,
+      });
+      expect(
+        source['sourceMetadata'],
+        containsPair('publisher', 'Source press'),
+      );
+      expect(source['sourceMetadata'], containsPair('language', 'zh-TW'));
+      expect(source['sourceMetadata'], containsPair('title', 'Source title'));
+      expect(source['revision'], saved['revision']);
+      expect(await library.service.call('get_editorial', args), saved);
+    },
+  );
+
   test('annotation pages use stable source identities and only read', () async {
     const seriesId = SeriesId('noted-series');
     const publicationId = PublicationId('noted-volume');
@@ -443,7 +480,7 @@ void main() {
       library.db.execute('PRAGMA query_only=ON');
       final service = library.service;
       final info = await service.call('get_library_info', {});
-      expect(info['capabilityVersion'], 4);
+      expect(info['capabilityVersion'], 5);
       final libraryId = info['libraryId'] as String;
       final volumeArgs = {
         'targetType': 'publication',
@@ -749,6 +786,148 @@ void main() {
         'planId': metadata['planId'],
         'requestId': 'sdk-edit',
       });
+      final inbox = await call('get_local_import_inbox', {});
+      final source = File('${inbox['directory']}/本地验收 第 4 卷.cbz');
+      await source.writeAsBytes(bytes);
+      final staged = await call('get_local_import_inbox', {});
+      expect(staged['fileNames'], ['本地验收 第 4 卷.cbz']);
+
+      Future<Map<String, dynamic>> finishedFileJob(
+        Map<String, dynamic> pending,
+      ) async {
+        for (var i = 0; i < 100; i++) {
+          final job = await library.service.call('get_job', {
+            'jobId': pending['jobId'],
+          });
+          if (job['state'] != 'running') {
+            expect(job['state'], 'finished', reason: job.toString());
+            return Map<String, dynamic>.from(job['result'] as Map);
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+        }
+        fail('File job did not finish');
+      }
+
+      final local = await finishedFileJob(
+        await call('import_local_files', {
+          'fileNames': ['本地验收 第 4 卷.cbz'],
+        }),
+      );
+      final localItem = (local['items'] as List).single as Map;
+      expect(localItem['state'], 'registered');
+      final localId = localItem['documentId'] as String;
+      expect(await source.readAsBytes(), bytes);
+      final localEntry = library.catalog.browseDocument(DocumentId(localId))!;
+      expect(localEntry.publication.number, 4);
+      final namePlan = await call('preview_volume_names', {
+        'documentIds': [localId],
+        'numberFormat': {'prefix': 'Vol. ', 'suffix': '', 'digits': 2},
+      });
+      final nameCandidate = (namePlan['items'] as List).single as Map;
+      expect(nameCandidate['proposedDisplayName'], 'Vol. 04');
+      expect(nameCandidate['fullName'], source.uri.pathSegments.last);
+      expect(
+        library.catalog.browseDocument(DocumentId(localId))!.publication.title,
+        localEntry.publication.title,
+      );
+      await call('apply_library_changes', {
+        'planId': namePlan['planId'],
+        'requestId': 'regenerate-volume-title',
+      });
+      expect(
+        library.catalog.browseDocument(DocumentId(localId))!.publication.title,
+        'Vol. 04',
+      );
+
+      final again = await finishedFileJob(
+        await call('import_local_files', {
+          'fileNames': ['本地验收 第 4 卷.cbz'],
+        }),
+      );
+      expect((again['items'] as List).single['state'], 'already_registered');
+      final json = await finishedFileJob(
+        await call('export_volume', {
+          'documentId': localId,
+          'format': 'editorialJson',
+        }),
+      );
+      final exported =
+          jsonDecode(await File(json['path'] as String).readAsString()) as Map;
+      expect(exported['documentId'], localId);
+      expect(exported['pageCount'], 2);
+
+      final scan = await finishedFileJob(
+        await call('scan_volume_chapters', {
+          'documentIds': [localId, item['documentId']],
+        }),
+      );
+      expect(
+        (scan['items'] as List).first['requiresReview'],
+        isTrue,
+        reason: scan.toString(),
+      );
+      expect(
+        (scan['items'] as List).last['error']['code'],
+        'local_copy_required',
+      );
+
+      final seq = await call('list_document_pages', {
+        'documentId': localId,
+        'limit': 1,
+      });
+      final firstPage = (seq['items'] as List).single as Map;
+      final bookmark = await call('create_annotation', {
+        'documentId': localId,
+        'pageId': firstPage['pageId'],
+        'kind': 'bookmark',
+        'title': 'Fixture bookmark',
+        'tags': ['旧标签'],
+      });
+      final bookmarkId = (bookmark['annotation'] as Map)['id'];
+      final tags = await call('merge_annotation_tags', {
+        'sources': ['旧标签'],
+        'target': '新标签',
+      });
+      expect(tags['changedCount'], 1);
+      final counts = await call('list_annotation_tags', {});
+      expect((counts['items'] as List).single['name'], '新标签');
+      for (final format in ['markdown', 'html']) {
+        final output = await finishedFileJob(
+          await call('export_annotations', {
+            'annotationIds': [bookmarkId],
+            'format': format,
+            'title': 'Fixture notes',
+          }),
+        );
+        expect(output['annotationCount'], 1);
+        final exported = await File(output['path'] as String).readAsString();
+        expect(exported, contains('Fixture bookmark'));
+        expect(exported, contains('manjian://note'));
+      }
+      for (final scope in ['notes', 'library']) {
+        final output = await finishedFileJob(
+          await call('create_backup', {'scope': scope}),
+        );
+        final manifest =
+            jsonDecode(
+                  await File(output['manifestPath'] as String).readAsString(),
+                )
+                as Map;
+        expect(manifest['format'], 'manjian-$scope-backup');
+      }
+      await File(
+        '${library.directory.path}/data/covers/fixture-image',
+      ).create(recursive: true).then((file) => file.writeAsString('preview'));
+      final usageBefore = await call('get_storage_usage', {});
+      expect((usageBefore['cacheBytes'] as Map)['covers'], 7);
+      expect(
+        (await call('clear_cache', {'kind': 'covers'}))['state'],
+        'cleared',
+      );
+      final usageAfter = await call('get_storage_usage', {});
+      expect((usageAfter['cacheBytes'] as Map)['covers'], 0);
+      expect(usageAfter['importedBytes'], usageBefore['importedBytes']);
+
       final edited = await call('get_series', {'seriesId': item['seriesId']});
       expect(edited['author'], 'SDK Edit');
       await call('open_resource', {'documentId': item['documentId']});
@@ -1074,7 +1253,10 @@ class _Library {
 
   static Future<_Library> create(Uint8List bytes) async {
     final root = await Directory.systemTemp.createTemp('manjian-agent-test-');
-    return _Library(root, _Baidu(bytes))..initialize();
+    addTearDown(() => root.delete(recursive: true));
+    final library = _Library(root, _Baidu(bytes))..initialize();
+    addTearDown(library.close);
+    return library;
   }
 
   Map<String, Object?> get binding => {
@@ -1083,12 +1265,17 @@ class _Library {
   };
 
   void initialize() {
-    db = sqlite3.open('${directory.path}/library.sqlite');
+    final data = Directory('${directory.path}/data')
+      ..createSync(recursive: true);
+    db = sqlite3.open('${data.path}/comicnotes.sqlite');
     catalog = SqliteLibraryCatalog(db);
     annotations = SqliteAnnotationStore(db);
     accounts = SqliteSourceAccountStore(db);
     saveAccount(_accountId);
-    registry = SourceRegistry([SessionStorageSource(remote, SourceSession())]);
+    registry = SourceRegistry([
+      const LocalStorageSource(),
+      SessionStorageSource(remote, SourceSession()),
+    ]);
     final documents = SqliteDocumentStore(db);
     final offline = OfflineCoordinator(
       store: SqliteOfflineStore(db),
@@ -1148,6 +1335,22 @@ class _Library {
       createMetadataSearcher: _MetadataFixture.new,
       appPreferences: appearance,
       readerPreferences: readingPreferences,
+      localStorage: LocalStorageService(
+        supportDirectory: data,
+        activities: {
+          for (final kind in StorageCacheKind.values) kind: DiskCacheActivity(),
+        },
+      ),
+      fileWorkflows: AgentFileWorkflows(
+        inbox: Directory('${directory.path}/inbox'),
+        output: Directory('${directory.path}/out'),
+        attachments: NoteAttachments('${data.path}/note-attachments'),
+        libraryBackup: LibraryBackup(data.path),
+        localImporter: () => LocalComicImporter(
+          catalog: catalog,
+          directory: '${data.path}/documents',
+        ),
+      ),
     );
   }
 
@@ -1203,7 +1406,6 @@ class _Library {
     preparations.dispose();
     queue.dispose();
     catalog.close();
-    await directory.delete(recursive: true);
   }
 }
 

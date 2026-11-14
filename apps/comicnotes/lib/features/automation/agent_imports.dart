@@ -382,6 +382,7 @@ extension _AgentImports on AgentLibraryService {
           ? null
           : newSeries.putIfAbsent(newTitle, generateUuidV4),
       'volumeNumber': _integer(input, 'volumeNumber', min: 0, max: 1000000),
+      if (input.containsKey('title')) 'manualTitle': true,
       if (input.containsKey('edition'))
         'edition': _text(input, 'edition', max: 200),
       'shelfIds': shelves,
@@ -727,6 +728,7 @@ extension _AgentImports on AgentLibraryService {
       title: organization['title'] as String,
       originalTitle: evidence['name'] as String,
       volumeNumber: organization['volumeNumber'] as int?,
+      manualTitle: organization['manualTitle'] == true,
       seriesId: series == null ? null : SeriesId(series),
       newSeriesTitle: organization['newSeriesTitle'] as String?,
       newSeriesId: newSeriesId == null ? null : SeriesId(newSeriesId),

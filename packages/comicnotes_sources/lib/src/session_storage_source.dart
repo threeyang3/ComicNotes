@@ -115,16 +115,31 @@ class _SessionData
     session.check();
     cancellation?.throwIfCancelled();
     final data = inner;
-    final bytes = data is CancellableRandomAccessDataSource
-        ? await data.readCancellable(
-            offset,
-            maxLength,
-            cancellation: cancellation ?? session.cancellation,
-          )
-        : await data.read(offset, maxLength);
-    session.check();
-    cancellation?.throwIfCancelled();
-    return bytes;
+    final operation =
+        data is CancellableRandomAccessDataSource && cancellation != null
+        ? CancellationController()
+        : null;
+    final stopOnSession = operation == null
+        ? null
+        : session.cancellation.onCancel(operation.cancel);
+    final stopOnCaller = operation == null
+        ? null
+        : cancellation!.onCancel(operation.cancel);
+    try {
+      final bytes = data is CancellableRandomAccessDataSource
+          ? await data.readCancellable(
+              offset,
+              maxLength,
+              cancellation: operation?.token ?? session.cancellation,
+            )
+          : await data.read(offset, maxLength);
+      session.check();
+      cancellation?.throwIfCancelled();
+      return bytes;
+    } finally {
+      stopOnSession?.call();
+      stopOnCaller?.call();
+    }
   }
 
   @override

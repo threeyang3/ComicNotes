@@ -4,7 +4,7 @@ import zlib
 
 /// Appends a new catalog revision and outline objects to a PDF.
 /// No page, content stream, or image object is serialized again.
-enum PDFIncrementalOutline {
+public enum PDFIncrementalOutline {
     private enum Unsupported: Error { case layout }
     private static let objectLimit = 2_000_000
     private static let xrefByteLimit = 32 * 1024 * 1024
@@ -19,6 +19,12 @@ enum PDFIncrementalOutline {
         let offset: Int
         let generation: Int
         let inUse: Bool
+        var compressed = false
+    }
+
+    private struct XrefSection {
+        let reference: Ref
+        let trailer: DictionaryView
     }
 
     private struct DictionaryView {
@@ -190,18 +196,24 @@ enum PDFIncrementalOutline {
                 let location = try cursor.integer()
                 let generation = try cursor.integer()
                 let status = try cursor.word()
-                guard status == "n" || status == "f", generation <= 65535 else { throw Unsupported.layout }
+                guard status == "n" || status == "f" else { throw Unsupported.layout }
+                // Some producers write 65536 on the permanently free object
+                // zero. It can never be referenced or reallocated.
+                let freeZero = index == 0 && status == "f" && generation == 65536
+                guard generation <= 65535 || freeZero else { throw Unsupported.layout }
                 if entries[index] == nil {
-                    entries[index] = Entry(offset: location, generation: generation, inUse: status == "n")
+                    entries[index] = Entry(offset: location, generation: min(generation, 65535),
+                                           inUse: status == "n")
                 }
             }
         }
     }
 
     private static func readXrefStream(_ cursor: inout Cursor, entries: inout [Int: Entry],
-                                       check: () throws -> Void) throws -> DictionaryView {
-        let ref = try cursor.integer()
-        guard ref > 0, ref < objectLimit, try cursor.integer() <= 65535,
+                                       fileSize: Int, maxDecodedBytes: Int = xrefByteLimit,
+                                       check: () throws -> Void) throws -> XrefSection {
+        let ref = Ref(number: try cursor.integer(), generation: try cursor.integer())
+        guard ref.number > 0, ref.number < objectLimit, ref.generation <= 65535,
               try cursor.word() == "obj" else { throw Unsupported.layout }
         let trailer = try cursor.dictionary()
         func value(_ name: String) throws -> Cursor {
@@ -233,7 +245,7 @@ enum PDFIncrementalOutline {
             rowCount += count
         }
         let expectedBytes = rowCount * rowWidth
-        guard expectedBytes <= xrefByteLimit else { throw Unsupported.layout }
+        guard expectedBytes <= maxDecodedBytes else { throw Unsupported.layout }
         let encoded = try cursor.stream(length: length)
         let rows: Data
         if trailer.fields["/Filter"] != nil {
@@ -262,16 +274,17 @@ enum PDFIncrementalOutline {
                 let third = unsigned(widths[2])
                 guard kind <= 2 else { throw Unsupported.layout }
                 if entries[number] != nil { continue }
-                if kind == 1 {
-                    guard location < UInt64(cursor.bytes.count), third <= 65535 else { throw Unsupported.layout }
-                    entries[number] = Entry(offset: Int(location), generation: Int(third), inUse: true)
-                } else {
-                    // Free and compressed objects both shadow older direct entries.
-                    entries[number] = Entry(offset: 0, generation: 0, inUse: false)
+                if kind == 2 {
+                    // A compressed entry shadows any older direct entry.
+                    entries[number] = Entry(offset: 0, generation: 0, inUse: false, compressed: true)
+                    continue
                 }
+                let limit = kind == 0 ? UInt64(objectLimit) : UInt64(fileSize)
+                guard location < limit, third <= 65535 else { throw Unsupported.layout }
+                entries[number] = Entry(offset: Int(location), generation: Int(third), inUse: kind == 1)
             }
         }
-        return trailer
+        return XrefSection(reference: ref, trailer: trailer)
     }
 
     private static func inflateXref(_ encoded: Data, expectedBytes: Int) throws -> Data {
@@ -295,6 +308,88 @@ enum PDFIncrementalOutline {
         }
         rows.removeLast()
         return rows
+    }
+
+    /// Build an equivalent terminal table for an incremental stream over a
+    /// classic table. This is a virtual append for Core Graphics only. The
+    /// original bytes, object offsets and incremental metadata stay intact.
+    public static func remoteTableAppend(tail: Data, fileSize: Int,
+                                         read: (Int, Int) -> Data?) -> Data? {
+        try? makeRemoteTableAppend(tail: tail, fileSize: fileSize, read: read)
+    }
+
+    private static func makeRemoteTableAppend(tail: Data, fileSize: Int,
+                                              read: (Int, Int) -> Data?) throws -> Data {
+        let tailOffset = fileSize - tail.count
+        guard tailOffset >= 0, fileSize < 9_999_999_000,
+              let last = tail.range(of: Data("startxref".utf8), options: .backwards),
+              let eof = tail.range(of: Data("%%EOF".utf8), options: .backwards),
+              eof.lowerBound > last.upperBound,
+              tail[eof.upperBound...].allSatisfy({ $0 == 10 || $0 == 13 || $0 == 32 || $0 == 9 })
+        else { throw Unsupported.layout }
+        var end = Cursor(tail, at: last.upperBound, limit: eof.lowerBound)
+        let offset = try end.integer()
+        guard (try? end.word()) == nil, offset >= tailOffset,
+              offset < tailOffset + last.lowerBound else { throw Unsupported.layout }
+        var stream = Cursor(tail, at: offset - tailOffset, limit: last.lowerBound)
+        // A normal terminal table (or an unsupported stream) needs no append.
+        var entries: [Int: Entry] = [:]
+        let section = try readXrefStream(&stream, entries: &entries, fileSize: fileSize,
+                                         maxDecodedBytes: 1024 * 1024, check: {})
+        let trailer = section.trailer
+        let streamRef = section.reference.number
+        let generation = section.reference.generation
+        guard trailer.fields["/XRefStm"] == nil, trailer.fields["/Encrypt"] == nil,
+              let previousField = trailer.fields["/Prev"],
+              let sizeField = trailer.fields["/Size"],
+              entries.values.allSatisfy({ !$0.compressed })
+        else { throw Unsupported.layout }
+        var previousValue = Cursor(tail, at: previousField.lowerBound, limit: previousField.upperBound)
+        var sizeValue = Cursor(tail, at: sizeField.lowerBound, limit: sizeField.upperBound)
+        let previous = try previousValue.integer()
+        let size = try sizeValue.integer()
+        guard previous > 0, previous <= offset - 5, streamRef < size,
+              entries.values.allSatisfy({ !$0.inUse || $0.offset > 0 && $0.offset <= offset })
+        else { throw Unsupported.layout }
+        let classic: Data?
+        if previous >= tailOffset {
+            classic = Data(tail[(previous - tailOffset)..<(previous - tailOffset + 5)])
+        } else {
+            classic = read(previous, 5)
+        }
+        guard let classic, classic.prefix(4) == Data("xref".utf8),
+              let separator = classic.last, [9, 10, 12, 13, 32].contains(separator)
+        else { throw Unsupported.layout }
+        if let current = entries[streamRef] {
+            guard current.inUse, current.offset == offset, current.generation == generation else {
+                throw Unsupported.layout
+            }
+        }
+        entries[streamRef] = Entry(offset: offset, generation: generation, inUse: true)
+
+        var result = Data("\nxref\n".utf8)
+        let ids = entries.keys.sorted()
+        var start = 0
+        while start < ids.count {
+            var end = start + 1
+            while end < ids.count && ids[end] == ids[end - 1] + 1 { end += 1 }
+            result.append(Data("\(ids[start]) \(end - start)\n".utf8))
+            for id in ids[start..<end] {
+                let entry = entries[id]!
+                result.append(Data(String(format: "%010lld %05d %@ \n",
+                    Int64(entry.offset), entry.generation, entry.inUse ? "n" : "f").utf8))
+            }
+            start = end
+        }
+        result.append(Data("trailer\n<<".utf8))
+        let streamKeys: Set<String> = ["/Type", "/W", "/Index", "/Length", "/Filter", "/DecodeParms"]
+        for (key, entry) in trailer.entries.sorted(by: { $0.value.lowerBound < $1.value.lowerBound })
+            where !streamKeys.contains(key) {
+            result.append(10)
+            result.append(tail[entry])
+        }
+        result.append(Data("\n>>\nstartxref\n\(fileSize + 1)\n%%EOF\n".utf8))
+        return result
     }
 
     /// Returns false for an unsupported cross-reference layout; the caller can
@@ -340,7 +435,7 @@ enum PDFIncrementalOutline {
             let trailer: DictionaryView
             if usesStream {
                 cursor.offset = offset
-                trailer = try readXrefStream(&cursor, entries: &xref, check: check)
+                trailer = try readXrefStream(&cursor, entries: &xref, fileSize: bytes.count, check: check).trailer
             } else {
                 trailer = try readTable(&cursor, entries: &xref, check: check)
             }

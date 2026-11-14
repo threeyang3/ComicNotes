@@ -1,10 +1,10 @@
 # 用 MCP 操作漫笺
 
-漫笺通过本机 MCP 让 Codex 等客户端查询和整理资料库、导入网盘漫画、编辑笔记与卷册资料、管理下载及同步。通过 `open_workflow` 可以打开导出、备份、账号管理、发送 Kindle 等原生窗口。
+漫笺通过本机 MCP 让 Codex 等客户端查询和整理资料库、导入本地或网盘漫画、编辑和导出笔记与卷册资料、管理下载及同步。账号授权、恢复书库等需要交互的操作可通过 `open_workflow` 打开漫笺窗口。
 
 ## 新版功能
 
-运行支持 `capabilityVersion: 4` 的漫笺，并让客户端重新载入新版适配器。当前有 38 个工具。已有调用可以继续使用原来的工具名。
+运行支持 `capabilityVersion: 5` 的漫笺，并让客户端重新载入新版适配器。当前有 50 个工具。已有调用可以继续使用原来的工具名。
 
 | 要做的事 | 工具 |
 | --- | --- |
@@ -14,7 +14,13 @@
 | 整理卷册资料和目录 | `get_editorial`、`save_editorial`、`search_volume_metadata`，包含台版与日版检索范围及出版社补充资料 |
 | 浏览网盘和登记远程漫画 | `list_sources`、`browse_source`、`preview_imports`、`commit_imports`，使用漫笺已连接的账号 |
 | 管理离线下载、坚果云同步和本机偏好 | `list_downloads`、`manage_downloads`、`get_sync_status`、`sync_now`、`get_preferences`、`set_preferences` |
-| 打开需要交互的功能 | `open_workflow`，支持本地导入、批量命名与裁封面、卷册资料、笔记导出与发布、备份恢复、账号及同步配置、发送 Kindle |
+| 导入本地文件 | `get_local_import_inbox`、`import_local_files` |
+| 按原文件名批量重算显示名称 | `preview_volume_names`、`apply_library_changes` |
+| 批量扫描目录、导出卷册 | `scan_volume_chapters`、`export_volume` |
+| 转换及发送 Kindle EPUB | `export_volume` 的 `kindleEpub` 格式、`send_kindle_epub` |
+| 导出笔记、合并标签 | `export_annotations`、`list_annotation_tags`、`merge_annotation_tags` |
+| 创建备份、管理缓存 | `create_backup`、`get_storage_usage`、`clear_cache` |
+| 打开需要交互的功能 | `open_workflow`，支持原生文件选择、裁封面、卷册资料、笔记发布、备份恢复、账号及同步配置 |
 
 新增写入工具建议传入 `get_library_info` 返回的 `libraryId`。笔记、书目资料、阅读进度、评价和备注的写入接口使用当前修订或原值核对变更。下载工具支持选择 `replicaId`。除百度可使用 fsid 或精确路径，其他网盘使用 `browse_source` 返回的 locator，导入提交时重新核对文件版本。
 
@@ -24,7 +30,16 @@
 {"workflow":"kindleSend","documentId":"document-from-get-document"}
 ```
 
-`dispatched: true` 表示漫笺已接收打开请求。账号授权、选择本机文件和目录、备份恢复、发送以及文件删除由用户在窗口内完成。笔记截图取自阅读器。凭据由系统钥匙串及应用管理。
+`dispatched: true` 表示漫笺已接收打开请求。账号授权、系统文件选择、备份恢复及原文件删除可在窗口内完成。笔记截图取自阅读器。凭据由系统钥匙串及应用管理。
+
+## 直接操作本机文件
+
+- `get_local_import_inbox` 返回本机导入目录。把漫画文件复制到该目录，再用 `import_local_files` 传入明确的文件名。漫笺读取内嵌资料和文件名，使用与界面导入相同的卷号、语言版别和入库规则。
+- `scan_volume_chapters` 可检查最多 20 册本机漫画。EPUB 优先读取原生目录，CBZ 和 PDF 可传 `ocrLanguage` 扫描印刷目录。返回的 `pageIndex` 从 0 起算，无法确定时为空。先核对候选，再用 `get_editorial`、`list_document_pages` 和 `save_editorial` 保存已确认的页锚点。随后用 `export_volume` 的 `nativeCopy` 格式导出含原生目录的副本和匹配侧车。导出使用漫笺已有原页及摘要校验。
+- `export_volume` 也支持 `editorialJson`、`mangaTag` 和 `kindleEpub`。Kindle 文件默认采用 Paperwhite 3／4 尺寸，单册 EPUB 上限为 49,999,999 字节，可按邮件附件限额调低 `byteLimit`。收到明确发送请求后，把已完成的导出任务 ID 传给 `send_kindle_epub`。发件和收件地址取自漫笺已配置的账号。成功状态表示 SMTP 接受了附件，Kindle 到达和转换由设备端确认。
+- `export_annotations` 按笔记 ID 导出 Markdown 或独立 HTML。`create_backup` 支持 `notes` 和 `library` 两种范围，返回备份文件夹及清单路径。
+
+长操作返回 `jobId`。用 `get_job` 查看进度、结果、失败原因和本地输出路径。进程内保留最近 50 个文件任务，生成的文件留在本机导出目录。支持取消的任务可以调用 `cancel_job`。云端导入仍使用原有持久任务。
 
 ## 在 Codex 中启用
 
@@ -108,6 +123,8 @@ HTTP 成功响应为 `{"result":{...}}`，失败响应为 `{"error":{"code":"...
 | `open_resource` | `seriesId`、`documentId` 或 `annotationId` 三选一。返回派发状态，界面按现有深链流程处理并保护未保存工作。 |
 
 `list_annotations` 自 `capabilityVersion: 2` 可用。结果含 `libraryId`、`documentId`、`items` 和 `nextOffset`。每项含 `documentId`、`annotationId`、`pageId`、`kind`（`region`、`pageNote` 或 `bookmark`）及漫笺原生笔记 `link`。若已有页序，`pageIndex` 从 0 起算。标题或无标题时的正文摘要最多 160 个字符，截图、附件和完整正文留在漫笺。可使用原样 `link` 回到笔记。书库切换时若提供旧 `libraryId`，返回 `library_mismatch`。当前库找不到指定单本时，返回 `document_not_found`。
+
+`get_editorial` 默认读取已保存的卷册资料。传入 `includeSourceMetadata: true` 可读取漫画和同名 MangaTag 侧车，并将原资料单独返回在 `sourceMetadata` 中。此操作可能访问网盘。对已入库的系列，可调用 `fill_mangatag_metadata` 并传入 `seriesId`。用 `get_job` 查看补齐、无需更新、无可用侧车和失败卷数。批量补齐保留人工字段和草稿。
 
 ### 个人评价与阅读时间的只读接口
 

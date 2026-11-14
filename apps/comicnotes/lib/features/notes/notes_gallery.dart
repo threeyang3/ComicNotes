@@ -3143,42 +3143,15 @@ class NotesGalleryState extends State<NotesGallery> {
         .toList();
   }
 
-  Future<ResolvedAnnotationImage> _resolveImage(Annotation note) async {
-    final saved = await widget.attachments?.read(note);
-    if (saved != null) return saved;
-    if (!_availableSources.containsKey(note.documentId)) {
-      throw StateError('原作不可用，且没有可读取的持久摘录图片');
-    }
-    final entry = _entries.firstWhere((e) => e.document.id == note.documentId);
-    final document = await widget.openDocument(note.documentId);
-    try {
-      final captured = note.source?.fingerprint;
-      if (captured != null && captured != document.fingerprint) {
-        throw StateError('当前文件与收藏时的版本不一致，未重新生成摘录');
-      }
-      final page = notePageIndex(document, note);
-      final resolved = ResolvedAnnotationImage(
-        bytes: await document.readPage(page),
-        quality: entry.document.format == DocumentFormat.pdf
-            ? AnnotationImageQuality.displayCache
-            : AnnotationImageQuality.original,
-        warning: entry.document.format == DocumentFormat.pdf
-            ? '图片来自 PDF 页面渲染'
+  Future<ResolvedAnnotationImage> _resolveImage(Annotation note) =>
+      resolveNoteExportImage(
+        note,
+        attachments: widget.attachments,
+        lookup: (id) => _availableSources.containsKey(id)
+            ? _entries.firstWhere((entry) => entry.document.id == id)
             : null,
-        provenance: {
-          'documentId': document.id.value,
-          'pageId': note.pageId.value,
-          'pageIndex': page,
-          'fingerprint': document.fingerprint,
-        },
+        openDocument: widget.openDocument,
       );
-      return widget.attachments == null
-          ? resolved
-          : await widget.attachments!.save(note, resolved);
-    } finally {
-      await document.close();
-    }
-  }
 
   Future<void> _publishWorkNote() async {
     final publications = widget.publications;

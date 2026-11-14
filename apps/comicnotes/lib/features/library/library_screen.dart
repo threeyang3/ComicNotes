@@ -47,6 +47,7 @@ import 'series_volume_groups.dart';
 import 'series_volume_editions.dart';
 import 'shelf_grid.dart';
 import 'series_cover.dart';
+import 'series_cover_picker.dart';
 import 'resizable_sidebar.dart';
 import 'genre_tags_page.dart';
 import 'library_storage.dart';
@@ -371,6 +372,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   LibraryAuthorFilter _authorFilter = const LibraryAuthorFilter.all();
   final _notesKey = GlobalKey<NotesGalleryState>();
   String? _openingTitle;
+  CancellationController? _openingRequest;
   bool get _opening => _openingTitle != null;
   final _seriesTable = GlobalKey<LibraryTableState<SeriesSummary>>();
   final _singleBookTable = GlobalKey<LibraryTableState<LibraryEntry>>();
@@ -565,8 +567,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (_startupRestoreNavigation == _navigation) {
       _startupRestoreNavigation = null;
       ++_navigation;
-      if (_opening) setState(() => _openingTitle = null);
+      _cancelReaderOpening();
     }
+  }
+
+  void _cancelReaderOpening() {
+    final request = _openingRequest;
+    if (request == null) return;
+    _openingRequest = null;
+    request.cancel();
+    if (_opening) setState(() => _openingTitle = null);
   }
 
   void _refreshPreparation() {
@@ -632,6 +642,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   void dispose() {
+    _openingRequest?.cancel();
     _appPreferences.removeListener(_refreshDisplayPreferences);
     _sourceLinks.dispose();
     _localFiles.dispose();
@@ -822,6 +833,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     // Navigation intent is synchronous; disposal happens in a later frame.
     ++_navigation;
+    _cancelReaderOpening();
     if (_filter == '网盘来源') widget.sources?.leave();
     if (_filter == '搜索' && value != '搜索') {
       if (value == '主页') _globalSearch.clear();
@@ -841,7 +853,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
       if (value == '欲读清单') _singleBooks = false;
       if (value == '已下载' || value == '本地导入') _singleBooks = true;
-      _openingTitle = null;
     });
     if (value == '搜索') {
       await WidgetsBinding.instance.endOfFrame;
@@ -1105,6 +1116,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
           body: _LibraryOpeningRow(
             openingTitle: _openingTitle,
+            onCancel: _cancelReaderOpening,
             children: [
               ResizableSidebar(
                 collapsed: _appPreferences.value.sidebarCollapsed,
@@ -2240,21 +2252,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
 
   void _saveSeriesCover(SeriesId id, Uri? coverUri) {
-    final current = _catalog.findSeries(id);
-    if (current == null) return;
-    _catalog.saveSeries(
-      Series(
-        id: current.id,
-        title: current.title,
-        sortTitle: current.sortTitle,
-        originalTitle: current.originalTitle,
-        author: current.author,
-        description: current.description,
-        publicationStatus: current.publicationStatus,
-        coverUri: coverUri,
-        createdAt: current.createdAt,
-      ),
-    );
+    saveSeriesCover(_catalog, id, coverUri);
     _refreshStorage();
   }
 
@@ -2307,7 +2305,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _cancelStartupRestore();
     final navigation = ++_navigation;
     final storageScope = !fullSeries && _storageShelf ? _filter : null;
-    if (_opening) setState(() => _openingTitle = null);
+    var repairingCovers = false;
+    var fillingMangaTag = false;
+    var coverRefresh = 0;
+    _cancelReaderOpening();
     final route = PageRouteBuilder<({LibraryEntry entry, int? pageIndex})>(
       transitionDuration: Duration.zero,
       reverseTransitionDuration: Duration.zero,
@@ -2449,6 +2450,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     )
                   : null,
               loadFilePaths: _loadFilePaths,
+              onChooseSeriesCover: fullSummary.documents.isEmpty
+                  ? null
+                  : () async {
+                      final choice = await chooseSeriesCover(
+                        context,
+                        summary: fullSummary,
+                        covers: _covers,
+                        applicationSupport: switch (widget.documentsDirectory) {
+                          final directory? => Directory(p.dirname(directory)),
+                          null => null,
+                        },
+                      );
+                      if (context.mounted && choice != null) {
+                        _saveSeriesCover(fullSummary.series.id, choice.uri);
+                      }
+                    },
               onCropSeriesCover:
                   _canCropCovers && fullSummary.publications.isNotEmpty
                   ? () => _cropCover(
@@ -2578,6 +2595,51 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 }
               },
               covers: _covers,
+              coverRefresh: coverRefresh,
+              repairingCovers: repairingCovers,
+              onRepairCovers: widget.preparations?.covers == null
+                  ? null
+                  : () async {
+                      if (repairingCovers) return;
+                      refresh(() => repairingCovers = true);
+                      final result = await widget.preparations!.repairCovers(
+                        fullSummary.documents.map((entry) => entry.document.id),
+                      );
+                      if (!context.mounted) return;
+                      refresh(() {
+                        repairingCovers = false;
+                        coverRefresh++;
+                      });
+                      _showMessage(
+                        '卷册封面已就绪 ${result.ready} 张'
+                        '${result.failed == 0 ? '' : ' · ${result.failed} 张未能取得'}',
+                      );
+                    },
+              fillingMangaTag: fillingMangaTag,
+              onFillMangaTag: widget.preparations?.readMangaTagMetadata == null
+                  ? null
+                  : () async {
+                      if (fillingMangaTag) return;
+                      refresh(() => fillingMangaTag = true);
+                      try {
+                        final result = await widget.preparations!
+                            .fillMangaTagMetadata(
+                              fullSummary.documents.map(
+                                (entry) => entry.document.id,
+                              ),
+                            );
+                        if (context.mounted) {
+                          _showMessage(
+                            '补齐 ${result.updated} 卷 · 无需更新 ${result.unchanged} 卷'
+                            ' · 无可用侧车 ${result.missing} 卷 · 失败 ${result.failed} 卷',
+                          );
+                        }
+                      } finally {
+                        if (context.mounted) {
+                          refresh(() => fillingMangaTag = false);
+                        }
+                      }
+                    },
               fullSeries: fullSeries,
               offline: widget.offline,
               downloadQueue: widget.downloadQueue,
@@ -3291,6 +3353,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (!await _showFileLocations(entry) || !mounted) return;
     }
     final navigation = ++_navigation;
+    _cancelReaderOpening();
+    final request = _openingRequest = CancellationController();
     if (restoreAtStartup) _startupRestoreNavigation = navigation;
     Future<bool> Function()? closeForSource;
     final preparations = widget.preparations;
@@ -3312,7 +3376,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     ).open(
       context,
       entry.document.id,
-      onReaderShown: onReaderShown,
+      openingCancellation: request,
+      onReaderShown: () {
+        if (identical(_openingRequest, request)) _openingRequest = null;
+        onReaderShown?.call();
+      },
       targetAnnotation: targetAnnotation,
       targetPageId: targetPageId,
       targetPageIndex: targetPageIndex,
@@ -3430,11 +3498,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
           (_startupRestoreNavigation != navigation ||
               ModalRoute.of(context)?.isCurrent == true),
       onLoading: (loading) {
-        if (mounted && navigation == _navigation) {
+        if (mounted && identical(_openingRequest, request)) {
           setState(() => _openingTitle = loading ? entry.series.title : null);
         }
       },
     );
+    if (identical(_openingRequest, request)) _openingRequest = null;
     if (_startupRestoreNavigation == navigation) {
       _startupRestoreNavigation = null;
     }
@@ -4894,6 +4963,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     required this.onToggleShelf,
     required this.onCreateShelf,
     required this.onEdit,
+    this.onChooseSeriesCover,
     this.onCropSeriesCover,
     this.onResetSeriesCover,
     this.onCropBookCover,
@@ -4904,6 +4974,11 @@ class _SeriesDetailScreen extends StatelessWidget {
     required this.onBookShelves,
     required this.onToggleRead,
     this.fullSeries = false,
+    this.coverRefresh = 0,
+    this.repairingCovers = false,
+    this.onRepairCovers,
+    this.fillingMangaTag = false,
+    this.onFillMangaTag,
     this.storageScope,
     required this.storage,
     this.onUpload,
@@ -4931,7 +5006,9 @@ class _SeriesDetailScreen extends StatelessWidget {
   final ValueChanged<SeriesEditionFilter> onEditionFilterChanged;
   final Set<PublicationId> hiddenVersionPublications;
   final VoidCallback onEdit;
-  final VoidCallback? onCropSeriesCover, onResetSeriesCover;
+  final VoidCallback? onChooseSeriesCover,
+      onCropSeriesCover,
+      onResetSeriesCover;
   final ValueChanged<LibraryEntry>? onCropBookCover, onResetBookCover;
   final ValueChanged<LibraryEntry>? onRenameVolume;
   final ValueChanged<LibraryEntry>? onEditEditorial;
@@ -4952,7 +5029,10 @@ class _SeriesDetailScreen extends StatelessWidget {
   final List<ShelfId> seriesShelves;
   final ValueChanged<ShelfId> onToggleShelf;
   final VoidCallback onCreateShelf;
-  final bool fullSeries;
+  final bool fullSeries, repairingCovers;
+  final int coverRefresh;
+  final bool fillingMangaTag;
+  final VoidCallback? onRepairCovers, onFillMangaTag;
   final String? storageScope;
   final LibraryStorage storage;
   final void Function(LibraryEntry, DocumentReplica)? onUpload;
@@ -4990,6 +5070,26 @@ class _SeriesDetailScreen extends StatelessWidget {
         entry.document.id: index,
     };
     List<PopupMenuEntry<Object>> menuItems(BuildContext _) => [
+      if (onFillMangaTag != null && summary.documents.isNotEmpty)
+        libraryContextMenuItem(
+          value: 'fill-mangatag',
+          enabled: !fillingMangaTag,
+          icon: CupertinoIcons.doc_text,
+          label: fillingMangaTag ? '正在读取 MangaTag 侧车…' : '从 MangaTag 批量补齐资料',
+        ),
+      if (onRepairCovers != null && summary.documents.isNotEmpty)
+        libraryContextMenuItem(
+          value: 'repair-volume-covers',
+          enabled: !repairingCovers,
+          icon: CupertinoIcons.arrow_clockwise,
+          label: repairingCovers ? '正在补齐卷册封面…' : '补齐卷册封面',
+        ),
+      if (onChooseSeriesCover != null)
+        libraryContextMenuItem(
+          value: 'choose-cover',
+          icon: CupertinoIcons.photo,
+          label: '选择系列封面…',
+        ),
       if (onCropSeriesCover != null)
         libraryContextMenuItem(
           value: 'crop-cover',
@@ -5040,7 +5140,13 @@ class _SeriesDetailScreen extends StatelessWidget {
     ];
 
     void selectAction(Object value) {
-      if (value == 'crop-cover') {
+      if (value == 'fill-mangatag') {
+        onFillMangaTag?.call();
+      } else if (value == 'repair-volume-covers') {
+        onRepairCovers?.call();
+      } else if (value == 'choose-cover') {
+        onChooseSeriesCover?.call();
+      } else if (value == 'crop-cover') {
         onCropSeriesCover?.call();
       } else if (value == 'reset-cover') {
         onResetSeriesCover?.call();
@@ -5191,7 +5297,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                   compact: compact,
                   readingEditions: resourceOverview.editions,
                   covers: covers,
-                  cachedCoversOnly: fullSeries,
+                  key: ValueKey(coverRefresh),
                   discovery: discovery,
                   appPreferences: appPreferences,
                   relatedLinks: relatedLinks,
@@ -5497,7 +5603,7 @@ class _SeriesDetailScreen extends StatelessWidget {
       entry: entry,
       availability: fileAvailability(entry),
       covers: covers,
-      cachedCoversOnly: fullSeries,
+      coverRefresh: coverRefresh,
       offline: offline,
       downloadQueue: downloadQueue,
       onOpen: () => onOpen(entry),
@@ -6159,7 +6265,7 @@ class _SeriesVolumeRow extends StatelessWidget {
     required this.entry,
     required this.availability,
     this.covers,
-    this.cachedCoversOnly = false,
+    this.coverRefresh = 0,
     this.onCropCover,
     this.onResetCover,
     this.offline,
@@ -6193,7 +6299,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   final VoidCallback? onCropCover, onResetCover;
   final LibraryFileAvailability availability;
   final CoverCache? covers;
-  final bool cachedCoversOnly;
+  final int coverRefresh;
   final OfflineCoordinator? offline;
   final DownloadQueue? downloadQueue;
   final VoidCallback onOpen;
@@ -6382,7 +6488,7 @@ class _SeriesVolumeRow extends StatelessWidget {
       document: entry.document,
       seriesCover: entry.publication.coverUri,
       cache: covers,
-      cachedOnly: cachedCoversOnly,
+      key: ValueKey(coverRefresh),
       centerInFrame: true,
     );
     final gallery = layout.galleryCoverWidth != null;
@@ -6903,10 +7009,12 @@ class _AddPublicationDialogState extends State<_AddPublicationDialog> {
 class _LibraryOpeningRow extends StatelessWidget {
   const _LibraryOpeningRow({
     required this.openingTitle,
+    required this.onCancel,
     required this.children,
   });
 
   final String? openingTitle;
+  final VoidCallback onCancel;
   final List<Widget> children;
 
   @override
@@ -6914,7 +7022,8 @@ class _LibraryOpeningRow extends StatelessWidget {
     fit: StackFit.expand,
     children: [
       Row(children: children),
-      if (openingTitle case final title?) ReaderOpeningIndicator(title: title),
+      if (openingTitle case final title?)
+        ReaderOpeningIndicator(title: title, onCancel: onCancel),
     ],
   );
 }

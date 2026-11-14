@@ -205,12 +205,12 @@ export const tools = {
     annotations: { destructiveHint: false, idempotentHint: true },
   },
   get_job: {
-    description: 'Read durable import job and per-item registration, preparation, download and sync state.',
+    description: 'Read durable cloud import or app-session file job status. A finished file job returns its result and output paths.',
     inputSchema: job,
     annotations: { readOnlyHint: true },
   },
   cancel_job: {
-    description: 'Cancel remaining import work. Committed items are retained.',
+    description: 'Request cancellation of remaining import or export work. Existing results are retained.',
     inputSchema: job,
     annotations: { destructiveHint: false, idempotentHint: true },
   },
@@ -222,6 +222,17 @@ export const tools = {
   preview_library_changes: {
     description: 'Preview explicit library metadata patches. Omit unchanged fields. Use null to clear nullable fields. Returns a plan tied to the current revisions.',
     inputSchema: z.strictObject({ changes: z.array(change).min(1).max(100) }),
+  },
+  preview_volume_names: {
+    description: 'Regenerate display-name proposals from original filenames using Manjian’s naming rules. Specify numberFormat to format recognized volume numbers. Full names and source files are retained. Apply a returned plan with apply_library_changes.',
+    inputSchema: z.strictObject({
+      ...library, documentIds: z.array(id).min(1).max(100),
+      numberFormat: z.strictObject({
+        prefix: z.string().max(64).optional(), suffix: z.string().max(64).optional(),
+        digits: z.int().min(1).max(6).optional(),
+      }).optional(),
+    }),
+    annotations: { destructiveHint: false, openWorldHint: false },
   },
   apply_library_changes: {
     description: 'Apply an authorized library changes plan if its revision checks still pass. Reuse requestId to recover a lost response.',
@@ -313,9 +324,14 @@ export const tools = {
     }),
   },
   get_editorial: {
-    description: 'Read metadata, chapter anchors, saved revisions and library fields for a verified document.',
-    inputSchema: z.strictObject(document),
+    description: 'Read saved metadata, chapter anchors and library fields. Set includeSourceMetadata to read the file and its MangaTag companion and return their metadata separately.',
+    inputSchema: z.strictObject({ ...document, includeSourceMetadata: z.boolean().optional() }),
     annotations: { readOnlyHint: true },
+  },
+  fill_mangatag_metadata: {
+    description: 'Fill missing series-volume fields from matching MangaTag companions while preserving manual edits. Poll get_job for counts.',
+    inputSchema: z.strictObject({ ...library, seriesId: id }),
+    annotations: { destructiveHint: false, openWorldHint: true },
   },
   search_volume_metadata: {
     description: 'Query one catalogue for the selected volume, rank evidence and return suggested fields without saving. To request verified publisher metadata, pass a candidate ID from the same query.',
@@ -378,6 +394,84 @@ export const tools = {
     description: 'Start an explicitly requested sync with the currently configured Nutstore account and directory. May transfer user data.',
     inputSchema: z.strictObject(library),
     annotations: { openWorldHint: true, destructiveHint: false },
+  },
+  export_annotations: {
+    description: 'Export explicitly selected active Manjian notes as Markdown or standalone HTML. Poll get_job for the output path and warnings.',
+    inputSchema: z.strictObject({
+      ...library, annotationIds: z.array(id).min(1).max(100),
+      format: z.enum(['markdown', 'html']), title: title.max(300).optional(),
+    }),
+    annotations: { destructiveHint: false },
+  },
+  export_volume: {
+    description: 'Export saved editorial JSON, an exact-file MangaTag sidecar, a verified CBZ/PDF/EPUB copy and sidecar, or a Kindle EPUB file. Poll get_job for paths. Native copy and MangaTag need a local copy. Kindle export may read the connected source.',
+    inputSchema: z.strictObject({
+      ...library, documentId: id,
+      format: z.enum(['editorialJson', 'mangaTag', 'nativeCopy', 'kindleEpub']),
+      expectedRevision: z.string().length(64).optional(),
+      size: z.enum(['compact', 'kindle', 'paperwhite', 'colorsoft', 'scribe', 'scribeColorsoft']).optional(),
+      spread: z.enum(['automatic', 'split', 'rotate', 'both']).optional(),
+      cover: z.enum(['smart', 'fill', 'left', 'right', 'fit']).optional(),
+      title: title.max(300).optional(),
+      byteLimit: z.int().min(1).max(49_999_999).optional(),
+    }),
+    annotations: { destructiveHint: false, openWorldHint: true },
+  },
+  scan_volume_chapters: {
+    description: 'Scan 1–20 local volumes for native EPUB navigation or OCR chapter alignment. Returns suggestions and uncertain pages for review without writing editorial revisions. Poll get_job.',
+    inputSchema: z.strictObject({
+      ...library, documentIds: z.array(id).min(1).max(20),
+      ocrLanguage: z.string().min(1).max(32).optional(), tocPageIndex: nonnegative.max(1_000_000).optional(),
+    }),
+    annotations: { destructiveHint: false, openWorldHint: false },
+  },
+  send_kindle_epub: {
+    description: 'Send one completed Kindle EPUB export to the Kindle address already configured in Manjian, only when the user explicitly requests delivery. Poll get_job. A reused exportJobId returns the same send attempt.',
+    inputSchema: z.strictObject({ ...library, exportJobId: id }),
+    annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  },
+  create_backup: {
+    description: 'Create a Manjian notes backup or a same-Mac library backup using the app backup format. Poll get_job for the local directory and manifest.',
+    inputSchema: z.strictObject({ ...library, scope: z.enum(['notes', 'library']) }),
+    annotations: { destructiveHint: false, openWorldHint: false },
+  },
+  get_storage_usage: {
+    description: 'Measure local app, library, imported comics, offline comics, note attachments and cache sizes in bytes.',
+    inputSchema: z.strictObject(library),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  clear_cache: {
+    description: 'Clear exactly one named, rebuildable local cache. Report busy if it is in use. Comic files, notes and account state are outside the cache.',
+    inputSchema: z.strictObject({
+      ...library, kind: z.enum(['covers', 'remoteDocuments', 'remoteRanges', 'linkIcons']),
+    }),
+    annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  get_local_import_inbox: {
+    description: 'Get the local staging directory for comic imports and list compatible file names. Copy local files into this directory before calling import_local_files.',
+    inputSchema: z.strictObject({ ...library, ...page }),
+    annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  import_local_files: {
+    description: 'Import explicit file names in the Manjian inbox using the normal local importer. Keeps originals and uses embedded metadata and filename rules. Poll get_job for per-file results.',
+    inputSchema: z.strictObject({ ...library, fileNames: z.array(id).min(1).max(100) }),
+    annotations: { destructiveHint: false, openWorldHint: false },
+  },
+  list_annotation_tags: {
+    description: 'List tags and counts for active annotations. Optionally filter by annotation kind.',
+    inputSchema: z.strictObject({
+      ...library, ...page, kind: z.enum(['bookmark', 'pageNote', 'region']).optional(),
+    }),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  merge_annotation_tags: {
+    description: 'Rename or merge the given tags into one target tag using the normal note service. Affects active annotations of the requested kind, or all kinds if omitted.',
+    inputSchema: z.strictObject({
+      ...library, sources: z.array(z.string().min(1).max(128)).min(1).max(50),
+      target: z.string().min(1).max(128),
+      kind: z.enum(['bookmark', 'pageNote', 'region']).optional(),
+    }),
+    annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
   },
   open_workflow: {
     description: 'Open an existing Manjian screen or interactive workflow. The user completes native selection, review or confirmation. Returns dispatch status.',

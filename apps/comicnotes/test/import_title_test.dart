@@ -10,6 +10,18 @@ void main() {
     expect(ImportTitle.parse('电锯人 第1部.pdf').number, isNull);
   });
 
+  test(
+    'distinguishes a CJK volume subtitle from a free-form English title',
+    () {
+      final cjk = ImportTitle.parse('作品 第02卷 风之声[单页].cbz');
+      expect(cjk.number, 2);
+      expect(cjk.publication, '第 2 卷 · 风之声');
+      final english = ImportTitle.parse('Volume 1 Japanese edition.cbz');
+      expect(english.number, isNull);
+      expect(english.series, 'Volume 1 Japanese edition');
+    },
+  );
+
   test('local paths and scans use the catalog beyond the immediate folder', () {
     final known = {'风之谷'}.contains;
     for (final title in [

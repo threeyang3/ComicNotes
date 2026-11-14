@@ -9,12 +9,14 @@ class ReaderPreferences {
     this.swapSplitHalves = false,
     this.coverAlone = true,
     this.brightness = 1,
+    this.tone = ReaderTone.original,
     this.turnEffect = 'slide',
   });
   final String fit, layout;
   final String? direction;
   final bool doublePage, splitWide, coverAlone, swapSplitHalves;
   final double brightness;
+  final ReaderTone tone;
   final String turnEffect;
   Map<String, Object?> toJson() => {
     'fit': fit,
@@ -25,6 +27,7 @@ class ReaderPreferences {
     'swapSplitHalves': swapSplitHalves,
     'coverAlone': coverAlone,
     'brightness': brightness,
+    'tone': tone.name,
     'turnEffect': turnEffect,
   };
   factory ReaderPreferences.fromJson(
@@ -46,10 +49,24 @@ class ReaderPreferences {
     brightness: json['brightness'] is num
         ? (json['brightness'] as num).toDouble().clamp(.2, 1)
         : 1,
+    tone:
+        ReaderTone.values
+            .where((tone) => tone.name == json['tone'])
+            .firstOrNull ??
+        ReaderTone.original,
     turnEffect: ['none', 'slide', 'fade', 'curl'].contains(json['turnEffect'])
         ? json['turnEffect'] as String
         : 'slide',
   );
+}
+
+enum ReaderTone {
+  original('原色'),
+  paper('暖纸'),
+  kindle('仿 Kindle');
+
+  const ReaderTone(this.label);
+  final String label;
 }
 
 enum ReaderTurnEffect {
@@ -80,6 +97,7 @@ enum ReaderPreset {
     splitWide: current.splitWide,
     swapSplitHalves: current.swapSplitHalves,
     brightness: current.brightness,
+    tone: current.tone,
     turnEffect: current.turnEffect,
   );
 

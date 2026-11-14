@@ -44,6 +44,7 @@ class SqliteLibraryCatalog
   }
 
   final Database _database;
+  late final _sourceMetadataActor = 'file-metadata-${generateUuidV4()}';
   late final organization = SqliteLibraryOrganization(_database);
   late final remarkOrganization = SqliteLibraryOrganization.remarks(_database);
   final _organizationChanges = StreamController<void>.broadcast(sync: true);
@@ -1204,10 +1205,8 @@ class SqliteLibraryCatalog
 
   @override
   void add(LibraryEntry entry) {
-    _database.execute('BEGIN IMMEDIATE');
-    late final bool newSeries;
-    try {
-      newSeries =
+    commitOrganizationChanges(() {
+      final newSeries =
           onNewSeriesImported != null && findSeries(entry.series.id) == null;
       _writeEntry(entry);
       if (entry.edition != null || entry.editionIsManual)
@@ -1219,13 +1218,8 @@ class SqliteLibraryCatalog
       if (entry.readOverride case final isRead?) {
         setDocumentRead(entry.document.id, isRead);
       }
-      _database.execute('COMMIT');
-    } catch (_) {
-      _database.execute('ROLLBACK');
-      rethrow;
-    }
-    organizationDidChange();
-    if (newSeries) _reportNewSeries(entry.series);
+      if (newSeries) _pendingNewSeries.add(entry.series);
+    });
   }
 
   Iterable<DocumentId> exportLibraryDeletions() => [
@@ -2638,9 +2632,7 @@ class SqliteLibraryCatalog
       return null;
     }
 
-    late final DocumentId id;
-    _database.execute('BEGIN IMMEDIATE');
-    try {
+    return commitOrganizationChanges(() {
       final candidates = _database.select(
         '''SELECT d.id FROM documents d WHERE d.format=? AND d.fingerprint=? AND d.page_count=?
         AND EXISTS (SELECT 1 FROM publication_documents pd WHERE pd.document_id=d.id)
@@ -2653,11 +2645,8 @@ class SqliteLibraryCatalog
           if (target != null) target.value,
         ],
       );
-      if (candidates.length != 1) {
-        _database.execute('COMMIT');
-        return null;
-      }
-      id = DocumentId(candidates.single['id'] as String);
+      if (candidates.length != 1) return null;
+      final id = DocumentId(candidates.single['id'] as String);
       if (_pagesForDocument(id.value).isEmpty) {
         _replaceDocumentPages(id, pages);
         _database.execute(
@@ -2696,13 +2685,9 @@ class SqliteLibraryCatalog
         [id.value],
       );
       _reprojectEditorial(id);
-      _database.execute('COMMIT');
-    } catch (_) {
-      _database.execute('ROLLBACK');
-      rethrow;
-    }
-    organizationDidChange();
-    return id;
+      organizationDidChange();
+      return id;
+    }, notify: false);
   }
 
   void _writeEntry(LibraryEntry entry, {bool existingSeries = false}) {

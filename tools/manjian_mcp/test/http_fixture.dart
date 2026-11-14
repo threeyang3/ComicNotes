@@ -8,7 +8,7 @@ Future<void> main() async {
     return switch (tool) {
       'get_library_info' => {
         'apiVersion': 1,
-        'capabilityVersion': 4,
+        'capabilityVersion': 5,
         'libraryId': 'fixture-library',
       },
       'preview_imports' ||

@@ -8,6 +8,7 @@ import 'dart:ui' as ui;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../settings/local_storage_service.dart';
@@ -217,7 +218,14 @@ class CoverCache {
     final revision = base64Url.encode(
       utf8.encode(document.fingerprint ?? 'v1'),
     );
-    final key = 'cover-v2-$identity-$revision';
+    final oldKey = 'cover-v2-$identity-$revision';
+    // Keep short existing keys. Long fingerprints can exceed the filesystem
+    // name limit when '.png.part' is added for the atomic write. Remote PDF
+    // thumbnails also need regeneration after the native viewport fit fix.
+    final remotePdf = document.fingerprint?.startsWith('pdf-range-v1:') == true;
+    final key = remotePdf || oldKey.length + '.png.part'.length > 255
+        ? 'cover-v3-${sha256.convert(utf8.encode(oldKey))}'
+        : oldKey;
     return File(p.join(directory, '$key.png'));
   }
 
