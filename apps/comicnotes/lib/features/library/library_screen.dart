@@ -1,3 +1,4 @@
+import '../../app/local_error_log.dart';
 import 'library_window_toolbar.dart';
 import 'volume_card_actions.dart';
 import '../../platform/local_file_access.dart';
@@ -864,6 +865,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _openAuthor(String author) async {
     if (!await _returnToLibrary('作者作品')) return;
     await _selectSection('全部', author: LibraryAuthorFilter([author]));
+    _noteLibraryAction('authorFromDetails');
   }
 
   Future<void> _openDownloadQueue() async {
@@ -1299,17 +1301,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 _tableFilters.length,
                             onFilter: _openLibraryFilters,
                             singleBooks: _singleBooks,
-                            onToggleUnit: () => setState(() {
-                              _singleBooks = !_singleBooks;
-                              _tableFilters = const [];
-                            }),
+                            onToggleUnit: () {
+                              setState(() {
+                                _singleBooks = !_singleBooks;
+                                _tableFilters = const [];
+                              });
+                              _noteLibraryAction('changeUnit');
+                            },
                             listView: _listView,
                             sort: _sort,
                             coverWidth: _coverWidth,
-                            onToggleView: () => setState(() {
-                              _listView = !_listView;
-                              _tableFilters = const [];
-                            }),
+                            onToggleView: () {
+                              setState(() {
+                                _listView = !_listView;
+                                _tableFilters = const [];
+                              });
+                              _noteLibraryAction('changeView');
+                            },
                             onChooseColumns: _chooseListColumns,
                             onSort: (value) => setState(() {
                               _sort = value;
@@ -1677,6 +1685,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     author: _authorFilter,
   );
 
+  void _noteLibraryAction(String action) => LocalErrorLog.noteLibraryAction(
+    action,
+    listView: _listView,
+    singleBooks: _singleBooks,
+    authorCount: _authorFilter.keys.length,
+    filterCount: libraryQuickFilterCount(_quickFilters) + _tableFilters.length,
+  );
+
   Future<void> _openLibraryFilters([LibraryListColumn? initialColumn]) async {
     final tableColumns = _singleBooks
         ? _singleBookTable.currentState?.filterColumns()
@@ -1706,6 +1722,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       values: const <String>[],
                     ),
               ];
+    _noteLibraryAction('openFilters');
     final result = await showLibraryFilters(
       context,
       initialQuick: _quickFilters,
@@ -1723,6 +1740,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _authorFilter = result.quick.author;
       _tableFilters = result.fields;
     });
+    _noteLibraryAction(
+      libraryQuickFilterCount(_quickFilters) + _tableFilters.length == 0
+          ? 'clearFilters'
+          : 'applyFilters',
+    );
   }
 
   Future<void> _chooseListColumns() async {
