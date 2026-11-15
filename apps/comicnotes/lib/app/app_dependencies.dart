@@ -13,6 +13,7 @@ export 'app_dependencies_base.dart' hide openAppDependencies;
 /// Attach companions without changing library identities or account stores.
 Future<base.AppDependencies> openAppDependencies({
   Directory? isolatedTestDirectory,
+  bool enableICloudDriveSyncForTesting = false,
   ValueChanged<OfflineRecoveryProgress>? onOfflineRecovery,
 }) async {
   if (Platform.isIOS && isolatedTestDirectory == null) {
@@ -24,6 +25,7 @@ Future<base.AppDependencies> openAppDependencies({
   }
   final dependencies = await base.openAppDependencies(
     isolatedTestDirectory: isolatedTestDirectory,
+    enableICloudDriveSyncForTesting: enableICloudDriveSyncForTesting,
     onOfflineRecovery: onOfflineRecovery,
   );
   final catalog = dependencies.catalog;

@@ -20,6 +20,7 @@ Widget buildComicNotesWorkspace(
   readingProgressSync: dependencies.readingProgressSync,
   baiduImportUpload: dependencies.baiduImportUpload,
   nutstoreSync: dependencies.nutstoreSync,
+  icloudDriveSync: dependencies.icloudDriveSync,
   agentSettings: iPad ? null : dependencies.agentSettings,
   agentResourceLinks: iPad ? null : dependencies.agentResourceLinks,
   annotationStore: dependencies.annotationStore,

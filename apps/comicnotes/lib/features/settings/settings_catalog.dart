@@ -432,6 +432,14 @@ const settingsSections = <SettingsSection>[
   ]),
   SettingsSection('sync', SettingsCategory.data, '同步与迁移', [
     SettingsItem(
+      'icloudDriveSync',
+      'iCloud Drive 同步',
+      'icloud',
+      SettingsControl.action,
+      detail: '同步 Mac 和 iPad 的书库、阅读进度、图文笔记。',
+      button: '管理 iCloud Drive 同步…',
+    ),
+    SettingsItem(
       'nutstoreSync',
       '坚果云同步',
       'arrow.triangle.2.circlepath',

@@ -13,6 +13,7 @@ import '../features/sources/remote_preparation_controller.dart';
 import '../features/accounts/cloud_accounts.dart';
 import '../features/sync/reading_progress_sync.dart';
 import '../features/sync/notes_sync_data.dart';
+import '../features/sync/icloud_drive_sync.dart';
 import '../features/sync/nutstore_sync.dart';
 import '../features/notes/note_attachments.dart';
 import '../features/upload/baidu_import_upload.dart';
@@ -72,6 +73,7 @@ class AppDependencies {
     required this.readingProgressSync,
     required this.baiduImportUpload,
     required this.nutstoreSync,
+    this.icloudDriveSync,
     required this.seriesRelatedLinks,
     required this.seriesLinkIcons,
     required this.agent,
@@ -97,6 +99,7 @@ class AppDependencies {
   final ReadingProgressSyncController readingProgressSync;
   final BaiduImportUploadController baiduImportUpload;
   final NutstoreSyncController nutstoreSync;
+  final ICloudDriveSyncController? icloudDriveSync;
   final SeriesRelatedLinksStore seriesRelatedLinks;
   final SeriesLinkIcons seriesLinkIcons;
   final AgentLibraryService agent;
@@ -111,6 +114,7 @@ class AppDependencies {
 
 Future<AppDependencies> openAppDependencies({
   Directory? isolatedTestDirectory,
+  bool enableICloudDriveSyncForTesting = false,
   ValueChanged<OfflineRecoveryProgress>? onOfflineRecovery,
 }) async {
   final cloudPreview = OpenListWebAuthorization.enabled;
@@ -216,9 +220,15 @@ Future<AppDependencies> openAppDependencies({
   final noteAttachments = NoteAttachments(
     p.join(directory.path, 'note-attachments'),
   );
+  final notesSync = NotesSyncData(
+    store: annotationStore,
+    attachments: noteAttachments,
+  );
+  ICloudDriveSyncController? icloudDriveSync;
   final nutstoreSync = NutstoreSyncController(
     settings: File(p.join(directory.path, 'nutstore-sync.json')),
-    notes: NotesSyncData(store: annotationStore, attachments: noteAttachments),
+    notes: notesSync,
+    canUseBackend: () => icloudDriveSync?.blocksNutstore != true,
     catalog: catalog,
     accounts: accounts.accounts.records,
     registry: sources,
@@ -226,27 +236,52 @@ Future<AppDependencies> openAppDependencies({
     onAccountsMerged: accounts.cloud.runtimeChanged,
     quarkAccountSyncEnabled: quarkEnabled,
   );
+  if ((!isolated || enableICloudDriveSyncForTesting) &&
+      (Platform.isMacOS || Platform.isIOS)) {
+    icloudDriveSync = ICloudDriveSyncController(
+      settings: File(
+        p.join(directory.path, ICloudDriveSyncController.settingsFileName),
+      ),
+      notes: notesSync,
+      catalog: catalog,
+      accounts: accounts.accounts.records,
+      registry: sources,
+      nutstore: nutstoreSync,
+      onLibraryMerged: baiduImportUpload.reconcile,
+      onAccountsMerged: accounts.cloud.runtimeChanged,
+      quarkAccountSyncEnabled: quarkEnabled,
+    );
+  }
+  void scheduleSync() {
+    nutstoreSync.schedule();
+    icloudDriveSync?.schedule();
+  }
+
+  if (icloudDriveSync != null) annotationStore.onChanged = scheduleSync;
   final progressChanged = catalog.onLocalProgressChanged;
   final libraryChanged = catalog.onLocalLibraryChanged;
   catalog.onLocalProgressChanged = () {
     progressChanged?.call();
-    nutstoreSync.schedule();
+    scheduleSync();
   };
   catalog.onLocalLibraryChanged = () {
     libraryChanged?.call();
-    nutstoreSync.schedule();
+    scheduleSync();
   };
-  nutstoreSync.addListener(
-    () => readingProgressSync.setNutstoreActive(nutstoreSync.wasConfigured),
+  void protectLegacySync() => readingProgressSync.setNutstoreActive(
+    nutstoreSync.wasConfigured || icloudDriveSync?.enabled == true,
   );
+  nutstoreSync.addListener(protectLegacySync);
+  icloudDriveSync?.addListener(protectLegacySync);
   var iCloudRevision = readingProgressSync.revision;
   readingProgressSync.addListener(() {
     if (iCloudRevision == readingProgressSync.revision) return;
     iCloudRevision = readingProgressSync.revision;
-    nutstoreSync.schedule();
+    scheduleSync();
   });
-  accounts.addListener(nutstoreSync.schedule);
+  accounts.addListener(scheduleSync);
   await nutstoreSync.restore();
+  await icloudDriveSync?.restore();
   final accountActivity = Listenable.merge([accounts, accounts.cloud]);
   bool requiresReauthorization(SourceAccount row) =>
       row.provider == '115' &&
@@ -531,6 +566,7 @@ Future<AppDependencies> openAppDependencies({
     readingProgressSync: readingProgressSync,
     baiduImportUpload: baiduImportUpload,
     nutstoreSync: nutstoreSync,
+    icloudDriveSync: icloudDriveSync,
     seriesRelatedLinks: seriesRelatedLinks,
     seriesLinkIcons: SeriesLinkIcons(
       Directory(cachePath(StorageCacheKind.linkIcons)),

@@ -30,6 +30,7 @@ import '../features/reader/reader_preferences_store.dart';
 import '../features/reading_stats/reading_statistics_store.dart';
 import '../features/reviews/personal_review_store.dart';
 import '../features/sync/reading_progress_sync.dart';
+import '../features/sync/icloud_drive_sync.dart';
 import '../features/sync/nutstore_sync.dart';
 import '../features/upload/baidu_import_upload.dart';
 
@@ -58,6 +59,7 @@ class ComicNotesApp extends StatefulWidget {
     this.readingProgressSync,
     this.baiduImportUpload,
     this.nutstoreSync,
+    this.icloudDriveSync,
     this.agentSettings,
     this.agentResourceLinks,
     this.buildSeriesRelatedLinks,
@@ -87,6 +89,7 @@ class ComicNotesApp extends StatefulWidget {
   final ReadingProgressSyncController? readingProgressSync;
   final BaiduImportUploadController? baiduImportUpload;
   final NutstoreSyncController? nutstoreSync;
+  final ICloudDriveSyncController? icloudDriveSync;
   final AgentSettings? agentSettings;
   final Stream<Uri>? agentResourceLinks;
   final SeriesRelatedLinksBuilder? buildSeriesRelatedLinks;
@@ -137,6 +140,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
     widget.preparations?.setWindowHidden(hidden);
     widget.readingProgressSync?.setPollingPaused(hidden);
     widget.nutstoreSync?.setPollingPaused(hidden);
+    widget.icloudDriveSync?.setPollingPaused(hidden);
     if (hidden) PaintingBinding.instance.imageCache.clear();
   }
 
@@ -304,6 +308,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
               readingProgressSync: widget.readingProgressSync,
               baiduImportUpload: widget.baiduImportUpload,
               nutstoreSync: widget.nutstoreSync,
+              icloudDriveSync: widget.icloudDriveSync,
               agentSettings: widget.agentSettings,
               agentResourceLinks: widget.agentResourceLinks,
               buildSeriesRelatedLinks: widget.buildSeriesRelatedLinks,

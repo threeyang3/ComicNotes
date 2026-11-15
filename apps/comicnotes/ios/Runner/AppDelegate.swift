@@ -6,6 +6,7 @@ import UIKit
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate,
   SFSafariViewControllerDelegate {
   private var localFileAccess: IPadFileAccess?
+  private var iCloudDriveSync: ICloudDriveSync?
   private var authorization: IPadWebAuthorization?
   private var quarkAuthorization: IPadQuarkAuthorization?
   private var oneDriveAuthorization: SFSafariViewController?
@@ -15,6 +16,9 @@ import UIKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
     localFileAccess = IPadFileAccess(messenger: messenger)
+    iCloudDriveSync = ICloudDriveSync(messenger: messenger) { [weak self] in
+      self?.authorizationPresenter()
+    }
     quarkVerificationChannel = FlutterMethodChannel(
       name: "comicnotes/quark-authorization", binaryMessenger: messenger)
     FlutterMethodChannel(name: "comicnotes/platform", binaryMessenger: messenger)

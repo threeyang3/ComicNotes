@@ -1,3 +1,4 @@
+import '../sync/icloud_drive_sync.dart';
 import '../sync/nutstore_sync.dart';
 import '../sync/reading_progress_sync.dart';
 import 'settings_status.dart';
@@ -29,7 +30,28 @@ SettingsStatus nutstoreSettingsStatus(NutstoreSyncController model) {
         : '未启用',
     text: text,
     tone: tone,
-    details: [_lastSuccess(model.lastSuccessfulSyncAt)],
+    details: [lastSyncSuccessText(model.lastSuccessfulSyncAt)],
+  );
+}
+
+SettingsStatus iCloudDriveSyncSettingsStatus(ICloudDriveSyncController model) {
+  final (text, tone) = switch (model.enabled) {
+    _ when model.syncing => ('同步中', SettingsStatusTone.busy),
+    _ when model.busy => ('处理中', SettingsStatusTone.busy),
+    _ when model.blockedByNutstore => ('坚果云同步已启用', SettingsStatusTone.caution),
+    _ when model.message != null => ('同步需查看', SettingsStatusTone.caution),
+    false => ('待配置', SettingsStatusTone.neutral),
+    true when model.lastSuccessfulSyncAt == null => (
+      '等待首次同步',
+      SettingsStatusTone.neutral,
+    ),
+    true => ('已就绪', SettingsStatusTone.good),
+  };
+  return SettingsStatus(
+    label: model.enabled ? '已启用' : '未启用',
+    text: text,
+    tone: tone,
+    details: [lastSyncSuccessText(model.lastSuccessfulSyncAt)],
   );
 }
 
@@ -58,12 +80,12 @@ SettingsStatus readingSyncSettingsStatus(ReadingProgressSyncController model) {
     tone: tone,
     details: [
       if (configured) model.librarySyncEnabled ? '含书库与阅读进度' : '仅阅读进度',
-      _lastSuccess(model.lastSuccessfulSyncAt),
+      lastSyncSuccessText(model.lastSuccessfulSyncAt),
     ],
   );
 }
 
-String _lastSuccess(DateTime? value) {
+String lastSyncSuccessText(DateTime? value) {
   if (value == null) return '上次成功：暂无记录';
   final local = value.toLocal();
   String two(int part) => part.toString().padLeft(2, '0');

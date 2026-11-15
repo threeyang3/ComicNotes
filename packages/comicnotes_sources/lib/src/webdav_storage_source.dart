@@ -15,6 +15,7 @@ import 'source_account.dart';
 import 'source_exception.dart';
 import 'storage_source.dart';
 
+part 'folder_sync_access.dart';
 part 'webdav_sync_storage.dart';
 part 'webdav_sync_delta.dart';
 
@@ -32,9 +33,24 @@ final class WebDavStorageSource
     bool allowInsecureLoopback = false,
   }) : endpoint = _canonicalEndpoint(endpoint, allowInsecureLoopback),
        _authorization = _basicAuthorization(username, password),
+       _folder = null,
        session = session ?? SourceSession() {
     _rootPath = _path(this.endpoint);
     this.session.cancellation.onCancel(() => _client.close(force: true));
+  }
+
+  /// Uses the sync storage format in a user-authorized Files directory.
+  /// This source does not connect to a server or require credentials.
+  WebDavStorageSource.forFolderSync({
+    required this.id,
+    required SyncFolderAccess folder,
+    this.displayName = 'iCloud Drive',
+    SourceSession? session,
+  }) : endpoint = Uri(scheme: 'sync-folder', host: 'selected', path: '/'),
+       _authorization = null,
+       _folder = folder,
+       session = session ?? SourceSession() {
+    _rootPath = const [];
   }
 
   static final root = SourceLocator('webdav:/');
@@ -99,13 +115,15 @@ final class WebDavStorageSource
   @override
   final SourceSession session;
   final Uri endpoint;
-  final String _authorization;
-  final _client = HttpClient()..autoUncompress = false;
+  final String? _authorization;
+  final SyncFolderAccess? _folder;
+  late final _client = HttpClient()..autoUncompress = false;
   late final List<String> _rootPath;
 
   @override
-  SourceCapabilities get capabilities =>
-      const SourceCapabilities(browse: true, stat: true, randomAccess: true);
+  SourceCapabilities get capabilities => _folder == null
+      ? const SourceCapabilities(browse: true, stat: true, randomAccess: true)
+      : const SourceCapabilities(browse: true, stat: true, randomAccess: false);
 
   void dispose() => session.revoke();
 
@@ -173,8 +191,9 @@ final class WebDavStorageSource
     bool allowRedirects = true,
   }) async {
     if (!locator.value.endsWith('/')) throw _notDirectory;
-    final directory = _resourceUri(locator);
     final directoryPath = _relativeLocator(locator);
+    if (_folder != null) return _folderEntries(directoryPath, cancellation);
+    final directory = _resourceUri(locator);
     final children = <SourceLocator, SourceEntry>{};
     final pages = <Uri>{};
     Uri? page = directory;
@@ -243,8 +262,9 @@ final class WebDavStorageSource
     CancellationToken? cancellation, {
     bool allowRedirects = true,
   }) async {
-    final resource = _resourceUri(locator);
     final target = _relativeLocator(locator);
+    if (_folder != null) return _folderMetadata(target, cancellation);
+    final resource = _resourceUri(locator);
     final response = await _properties(
       resource,
       0,
@@ -280,6 +300,7 @@ final class WebDavStorageSource
     SourceLocator locator, {
     CancellationToken? cancellation,
   }) async {
+    if (_folder != null) throw _folderRangeUnsupported;
     final metadata = await _stat(locator, cancellation);
     if (metadata.kind != SourceEntryKind.file || metadata.size == null) {
       throw _protocol;
@@ -369,6 +390,19 @@ final class WebDavStorageSource
     session.check();
     cancellation?.throwIfCancelled();
     if (!_insideRoot(uri)) throw _protocol;
+    final authorization = _authorization;
+    if (authorization == null) {
+      return _folderRequest(
+        method,
+        uri,
+        headers: headers,
+        body: body,
+        expectedStatus: expectedStatus,
+        alternateStatuses: alternateStatuses,
+        maxBytes: maxBytes,
+        cancellation: cancellation,
+      );
+    }
     final stop = CancellationController();
     final unregisterSession = session.cancellation.onCancel(stop.cancel);
     final unregisterCaller = cancellation?.onCancel(stop.cancel);
@@ -395,7 +429,7 @@ final class WebDavStorageSource
         request = opened;
         opened.followRedirects = false;
         if (authenticated) {
-          opened.headers.set(HttpHeaders.authorizationHeader, _authorization);
+          opened.headers.set(HttpHeaders.authorizationHeader, authorization);
           headers.forEach(opened.headers.set);
         } else {
           // The redirect target can use a signed URL and receives only Range.

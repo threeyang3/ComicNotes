@@ -55,12 +55,14 @@ class NutstoreSyncController extends ChangeNotifier {
     this.onLibraryMerged,
     this.onAccountsMerged,
     this.quarkAccountSyncEnabled = false,
+    this.folderSource,
+    this.canUseBackend,
   }) {
-    notes.store.onChanged = schedule;
+    if (folderSource == null) notes.store.onChanged = schedule;
     _chapterChanges = catalog.chapterDirectoryChanges.listen((_) => schedule());
     _changes = registry.changes.listen((_) {
       if (_disposed) return;
-      if (reconcileRemoteReferences() > 0) {
+      if (folderSource == null && reconcileRemoteReferences() > 0) {
         libraryRevision++;
         catalog.organizationDidMerge();
       }
@@ -71,6 +73,9 @@ class NutstoreSyncController extends ChangeNotifier {
   }
 
   final File settings;
+  final WebDavStorageSource? folderSource;
+  final bool Function()? canUseBackend;
+  String get _service => folderSource == null ? '坚果云' : 'iCloud Drive';
   late final _covers = OrganizationCoverAssets(settings.parent);
   late final _incrementalBases = PersistentRangeCache(
     Directory('${settings.parent.path}/nutstore-bases-cache'),
@@ -116,12 +121,14 @@ class NutstoreSyncController extends ChangeNotifier {
   }) async {
     final current = target;
     if (busy || current == null || !canChooseFolder(current.sourceId)) {
-      throw StateError('请先连接坚果云同步账号');
+      throw StateError(
+        folderSource == null ? '请先连接坚果云同步账号' : '请先启用 iCloud Drive 同步',
+      );
     }
     _configuring = true;
     notifyListeners();
     try {
-      final source = registry.require(current.sourceId) as WebDavStorageSource;
+      final source = _syncSource(current.sourceId);
       final storage = source.syncStorage(
         current.directory,
         incremental: current.incremental,
@@ -221,15 +228,24 @@ class NutstoreSyncController extends ChangeNotifier {
 
   bool get canMigrateToIncremental {
     final current = target;
-    return current != null &&
+    return folderSource == null &&
+        current != null &&
         !current.incremental &&
         canChooseFolder(current.sourceId);
   }
 
-  bool canChooseFolder(SourceId id) =>
-      registry.contains(id) &&
-      accounts.all().any((row) => row.id == id && row.provider == 'nutstore') &&
-      registry.require(id) is WebDavStorageSource;
+  bool canChooseFolder(SourceId id) {
+    if (canUseBackend?.call() == false) return false;
+    if (folderSource case final source?) return id == source.id;
+    return registry.contains(id) &&
+        accounts.all().any(
+          (row) => row.id == id && row.provider == 'nutstore',
+        ) &&
+        registry.require(id) is WebDavStorageSource;
+  }
+
+  WebDavStorageSource _syncSource(SourceId id) =>
+      folderSource ?? registry.require(id) as WebDavStorageSource;
 
   Future<void> restore() async {
     if (!settings.existsSync()) return;
@@ -268,7 +284,7 @@ class NutstoreSyncController extends ChangeNotifier {
       throw const FormatException('Invalid Nutstore sync setting');
     } catch (_) {
       if (_disposed) return;
-      message = '坚果云同步设置无法读取，请重新选择目录。';
+      message = '$_service同步设置无法读取，请重新选择目录。';
       notifyListeners();
     }
   }
@@ -277,6 +293,7 @@ class NutstoreSyncController extends ChangeNotifier {
     SourceId source,
     SourceLocator directory, {
     bool incremental = false,
+    bool resetSyncHistory = false,
   }) async {
     if (busy || _disposed || !canChooseFolder(source)) return;
     final current = target;
@@ -298,7 +315,8 @@ class NutstoreSyncController extends ChangeNotifier {
         incremental: incremental,
       );
       final lastSuccess =
-          _lastTarget?.sourceId == source &&
+          !resetSyncHistory &&
+              _lastTarget?.sourceId == source &&
               _lastTarget?.directory == directory &&
               _lastTarget?.incremental == incremental
           ? _lastSuccessfulSyncAt
@@ -318,7 +336,7 @@ class NutstoreSyncController extends ChangeNotifier {
       message = null;
       _startPolling();
     } on FileSystemException {
-      message = '无法保存坚果云同步设置，请检查本机资料库权限。';
+      message = '无法保存$_service同步设置，请检查本机资料库权限。';
       return;
     } finally {
       _configuring = false;
@@ -348,7 +366,7 @@ class NutstoreSyncController extends ChangeNotifier {
       lastSyncedAt = null;
       lastPublishedSnapshotAt = null;
     } on FileSystemException {
-      message = '无法停用坚果云同步，请检查本机资料库权限。';
+      message = '无法停用$_service同步，请检查本机资料库权限。';
     } finally {
       _configuring = false;
       if (!_disposed) notifyListeners();
@@ -444,12 +462,14 @@ class NutstoreSyncController extends ChangeNotifier {
       return;
     }
     if (!canChooseFolder(current.sourceId)) {
-      message = '等待连接原来的坚果云账号。';
+      message = folderSource == null
+          ? '等待连接原来的坚果云账号。'
+          : '请重新授权访问原来的 iCloud Drive 文件夹。';
       notifyListeners();
       return;
     }
     if (migrate && current.incremental) return;
-    final source = registry.require(current.sourceId) as WebDavStorageSource;
+    final source = _syncSource(current.sourceId);
     final operation = _operation = CancellationController();
     final token = operation.token;
     final removeSession = source.session.cancellation.onCancel(
@@ -496,11 +516,17 @@ class NutstoreSyncController extends ChangeNotifier {
         await _saveSyncStatus(current);
       } else {
         message = switch (error.kind) {
-          SourceErrorKind.unauthorized => '坚果云连接已失效，请重新连接。',
+          SourceErrorKind.unauthorized =>
+            folderSource == null
+                ? '坚果云连接已失效，请重新连接。'
+                : 'iCloud Drive 授权已失效，请重新选择文件夹。',
           SourceErrorKind.offline => '当前离线，本机改动会保留。',
-          SourceErrorKind.timeout => '坚果云响应超时，请稍后重试。',
-          SourceErrorKind.cancelled => '同步已中断，请确认坚果云连接。',
-          _ => '坚果云未能完成读写，请稍后重试。',
+          SourceErrorKind.timeout => '$_service响应超时，请稍后重试。',
+          SourceErrorKind.cancelled =>
+            folderSource == null
+                ? '同步已中断，请确认坚果云连接。'
+                : '同步已中断，请确认 iCloud Drive 访问状态。',
+          _ => '$_service未能完成读写，请稍后重试。',
         };
       }
     } on FormatException {
