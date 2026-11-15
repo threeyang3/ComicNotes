@@ -33,6 +33,14 @@ class DownloadQueueItem {
       state == DownloadQueueState.completed ||
       state == DownloadQueueState.cancelled;
 
+  bool get canRetry =>
+      state == DownloadQueueState.needsAttention ||
+      state == DownloadQueueState.cancelled;
+
+  bool get canRemove =>
+      state == DownloadQueueState.waiting ||
+      state == DownloadQueueState.needsAttention;
+
   DownloadQueueItem change(
     DownloadQueueState state, {
     String? reason,

@@ -871,6 +871,70 @@ void main() {
   );
 
   test(
+    'first reader and companion lookup share a restored session verification',
+    () async {
+      final fixture = _Fixture(requireVerifiedSession: true);
+      addTearDown(fixture.close);
+      final locator = QuarkLocator.file(_fid);
+      final started = Completer<void>();
+      final release = Completer<void>();
+      fixture.accountReply = () {
+        if (!started.isCompleted) started.complete();
+        return _heldJson({
+          'success': true,
+          'data': {'uid': fixture.uid},
+        }, release.future);
+      };
+
+      final cancel = CancellationController();
+      final abandoned = expectLater(
+        fixture.source.openRandomAccess(locator, cancellation: cancel.token),
+        _sourceFailure(SourceErrorKind.cancelled),
+      );
+      final opening = fixture.source.openRandomAccess(locator);
+      final companion = fixture.source.siblingWithSuffix(
+        locator,
+        '.mangatag.json',
+      );
+      await started.future;
+      await Future<void>.delayed(Duration.zero);
+      final profileRequests = fixture.requests
+          .where((request) => request.uri.path == '/account/info')
+          .toList();
+      cancel.cancel();
+      await abandoned;
+      final activeProfiles = profileRequests
+          .where((request) => !request.cancellation.isCancelled)
+          .length;
+      release.complete();
+
+      final document = await opening;
+      addTearDown(document.close);
+      expect(await companion, isNull);
+      expect(await document.length(), fixture.content.length);
+      expect(profileRequests, hasLength(1));
+      expect(activeProfiles, 1);
+      expect(
+        fixture.requests.where(
+          (request) =>
+              request.uri.path.endsWith('/file/sort') &&
+              request.uri.queryParameters['_size'] == '1',
+        ),
+        hasLength(1),
+      );
+
+      await fixture.api.verifySession();
+      expect(
+        fixture.requests.where(
+          (request) => request.uri.path == '/account/info',
+        ),
+        hasLength(2),
+        reason: 'Explicit verification still checks the provider',
+      );
+    },
+  );
+
+  test(
     'parallel open and companion lookup share only in-flight metadata',
     () async {
       final fixture = _Fixture();

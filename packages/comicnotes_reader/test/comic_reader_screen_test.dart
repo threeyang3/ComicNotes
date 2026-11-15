@@ -491,6 +491,26 @@ void main() {
     expect(drafts.single.region, isNull);
   });
 
+  testWidgets('opening a paged reader accesses only nearby page metadata', (
+    tester,
+  ) async {
+    await _setViewport(tester);
+    final document = _CountingMetadataDocument(1000);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(document: document, initialPage: 499),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _decodeVisibleImages(tester);
+    await tester.pumpAndSettle();
+
+    expect(document.readPages, contains(499));
+    expect(find.text('500 / 1000'), findsOneWidget);
+    expect(document.pageLookups, greaterThan(0));
+    expect(document.pageLookups, lessThan(100));
+  });
+
   testWidgets('continuous region overlays avoid full-book scans on rebuild', (
     tester,
   ) async {

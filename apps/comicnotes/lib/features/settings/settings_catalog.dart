@@ -531,37 +531,70 @@ class SettingsMutations {
 
   Object? value(String id) {
     if (id.startsWith('reader.')) {
-      final key = id.substring(7);
-      return reader.defaults.toJson()[key] ??
-          (key == 'direction' ? 'document' : null);
+      return _readerValues()[id.substring(7)];
     }
-    return switch (id) {
-      'appearance' => app.value.theme.name,
-      'skin' => app.value.skin.name,
-      'liquidGlass' => app.value.liquidGlass,
-      'sidebarIconsOnly' => app.value.sidebarIconsOnly,
-      'readerControlsAutoHideSeconds' =>
-        app.value.readerControlsAutoHideSeconds.toString(),
-      'volumeReadingStyle' => app.value.volumeReadingStyle.name,
-      'startupPage' => app.value.startupPage.name,
-      'communityTagVisibility' => app.value.communityTagVisibility.name,
-      'communityTagLimit' => app.value.communityTagLimit.name,
-      'libraryCoverWidth' => app.value.libraryCoverWidth.toInt().toString(),
-      'homeCoverWidth' => app.value.homeCoverWidth.toInt().toString(),
-      'showHomeComicTitles' => app.value.showHomeComicTitles,
-      'homeProgressStyle' => app.value.homeProgressStyle.name,
-      'seriesVolumeCountMode' => app.value.seriesVolumeCountMode.name,
-      'seriesVolumesPerPage' => app.value.seriesVolumesPerPage.toString(),
-      'seriesVolumeLayout' => app.value.seriesVolumeLayout.name,
-      'seriesDescriptionPosition' => app.value.seriesDescriptionPosition.name,
-      'seriesResourceOverviewPosition' =>
-        app.value.seriesResourceOverviewPosition.name,
-      'seriesReadingStatusSource' => app.value.seriesReadingStatusSource.name,
-      'showPublicationStatusOnCovers' =>
-        app.value.showPublicationStatusOnCovers,
-      _ => null,
+    // Choice widgets use string keys, including options with numeric values.
+    return switch ((id, _appValue(app.value, id))) {
+      ('libraryCoverWidth' || 'homeCoverWidth', final double width) =>
+        width.toInt().toString(),
+      (
+        'readerControlsAutoHideSeconds' || 'seriesVolumesPerPage',
+        final int count,
+      ) =>
+        count.toString(),
+      (_, final value) => value,
     };
   }
+
+  Map<String, Object?> snapshotValues() {
+    final preferences = app.value;
+    return {
+      for (final section in settingsSections)
+        for (final item in section.items)
+          if (item.control != SettingsControl.action &&
+              !item.id.startsWith('reader.'))
+            item.id: _appValue(preferences, item.id),
+      'reader': _readerValues(),
+    };
+  }
+
+  Map<String, Object?> _readerValues() {
+    final defaults = reader.defaults;
+    return {
+      ...defaults.toJson(),
+      'direction': defaults.direction ?? 'document',
+    };
+  }
+
+  static Object? _appValue(
+    AppPreferences preferences,
+    String id,
+  ) => switch (id) {
+    'appearance' => preferences.theme.name,
+    'skin' => preferences.skin.name,
+    'liquidGlass' => preferences.liquidGlass,
+    'sidebarIconsOnly' => preferences.sidebarIconsOnly,
+    'readerControlsAutoHideSeconds' =>
+      preferences.readerControlsAutoHideSeconds,
+    'volumeReadingStyle' => preferences.volumeReadingStyle.name,
+    'startupPage' => preferences.startupPage.name,
+    'communityTagVisibility' => preferences.communityTagVisibility.name,
+    'communityTagLimit' => preferences.communityTagLimit.name,
+    'libraryCoverWidth' => preferences.libraryCoverWidth,
+    'homeCoverWidth' => preferences.homeCoverWidth,
+    'showHomeComicTitles' => preferences.showHomeComicTitles,
+    'homeProgressStyle' => preferences.homeProgressStyle.name,
+    'seriesVolumeCountMode' => preferences.seriesVolumeCountMode.name,
+    'seriesVolumesPerPage' => preferences.seriesVolumesPerPage,
+    'seriesVolumeLayout' => preferences.seriesVolumeLayout.name,
+    'seriesDescriptionPosition' => preferences.seriesDescriptionPosition.name,
+    'seriesResourceOverviewPosition' =>
+      preferences.seriesResourceOverviewPosition.name,
+    'seriesReadingStatusSource' => preferences.seriesReadingStatusSource.name,
+    'showPublicationStatusOnCovers' =>
+      preferences.showPublicationStatusOnCovers,
+    _ => null,
+  };
 
   void change(String id, Object? value) {
     final spec = settingFor(id);

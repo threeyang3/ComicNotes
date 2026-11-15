@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -7,6 +6,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 
 import 'chapter_source_version.dart';
 import 'document_factory.dart';
+import 'remote_document_cache.dart';
 import 'replica_usage.dart';
 import 'session_document.dart';
 import 'source_registry.dart';
@@ -53,8 +53,8 @@ class AddRemotePublication {
     required this.catalog,
     required this.validateFirstPage,
     this.inspector = const DefaultDocumentFactory(),
-    this.cacheBlockSize = 256 * 1024,
-    this.cacheMaxBytes = 32 * 1024 * 1024,
+    this.cacheBlockSize = defaultRemoteCacheBlockSize,
+    this.cacheMaxBytes = defaultRemoteCacheMaxBytes,
     this.persistentCache,
     this.onPreparedMetadata,
   });
@@ -247,16 +247,14 @@ class AddRemotePublication {
         }
         check();
       }
-      input = CachedRandomAccessDataSource(
+      input = cacheRemoteDocumentSource(
         raw,
+        sourceId: binding.source.id,
+        locator: entry.locator,
         blockSize: cacheBlockSize,
         maxCachedBytes: cacheMaxBytes,
-        ownerCancellation: cancellation,
+        cancellation: cancellation,
         persistentCache: persistentCache,
-        persistentIdentity: jsonEncode([
-          binding.source.id.value,
-          entry.locator.value,
-        ]),
       );
     } catch (_) {
       try {

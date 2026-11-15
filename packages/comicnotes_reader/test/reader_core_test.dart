@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -148,4 +150,72 @@ void main() {
     expect(engine.pageAtPosition(2), 3);
     expect(engine.positionForPage(4), 2);
   });
+
+  test('finding a spread near the end reads only nearby layout boundaries', () {
+    final wide = _CountingPageIndices([
+      for (var page = 3; page < 4000; page += 4) page,
+    ]);
+    final engine = ReaderLayoutEngine(
+      mode: ReaderPageMode.double,
+      standalonePages: wide,
+    );
+
+    expect(engine.pageIndicesFor(3997, pageCount: 4000), [3996, 3997]);
+    expect(wide.reads, lessThanOrEqualTo(16));
+  });
+
+  test('indexed spread positions preserve cover and wide-page boundaries', () {
+    const pageCount = 17;
+    for (final coverAlone in [false, true]) {
+      for (final wide in <List<int>>[
+        [],
+        [0, 1, 4, 8, 9, 13, 16],
+        [for (var page = 0; page < pageCount; page++) page],
+      ]) {
+        final direct = ReaderLayoutEngine(
+          mode: ReaderPageMode.double,
+          coverAlone: coverAlone,
+          standalonePages: wide,
+        );
+        final indexed = ReaderLayoutEngine.indexedSpreads(
+          coverAlone: coverAlone,
+          standalonePages: wide,
+        );
+        final displayCount = direct.displayCount(pageCount);
+        expect(indexed.displayCount(pageCount), displayCount);
+        for (var page = 0; page < pageCount; page++) {
+          expect(indexed.positionForPage(page), direct.positionForPage(page));
+        }
+        for (var position = 0; position < displayCount; position++) {
+          expect(
+            indexed.pageAtPosition(position),
+            direct.pageAtPosition(position),
+          );
+        }
+      }
+    }
+  });
+}
+
+class _CountingPageIndices extends ListBase<int> {
+  _CountingPageIndices(this._pages);
+
+  final List<int> _pages;
+  int reads = 0;
+
+  @override
+  int get length => _pages.length;
+
+  @override
+  set length(int value) => throw UnsupportedError('Read-only page indices');
+
+  @override
+  int operator [](int index) {
+    reads++;
+    return _pages[index];
+  }
+
+  @override
+  void operator []=(int index, int value) =>
+      throw UnsupportedError('Read-only page indices');
 }

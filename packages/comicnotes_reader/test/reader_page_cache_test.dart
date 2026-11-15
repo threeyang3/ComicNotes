@@ -556,6 +556,35 @@ void main() {
     },
   );
 
+  test('turning pages retains an in-flight read still ahead', () async {
+    final reads = <int>[];
+    final slowPage = Completer<void>();
+    final cache = ReaderPageCache(
+      pageCount: 5,
+      ahead: 2,
+      behind: 0,
+      readPage: (page) async {
+        reads.add(page);
+        if (page == 2) await slowPage.future;
+        return Uint8List.fromList([page]);
+      },
+    );
+    addTearDown(cache.dispose);
+    cache.focus([0]);
+    await flush();
+    expect(reads, [0, 1, 2]);
+
+    cache.focus([1]);
+    await flush();
+    slowPage.complete();
+    await flush();
+
+    cache.focus([2]);
+    await flush();
+    expect(await cache.get(2), [2]);
+    expect(reads, [0, 1, 2, 3, 4]);
+  });
+
   test('jump replaces speculative queue and foreground bypasses it', () async {
     final reads = <int>[];
     final slow = Completer<Uint8List>();

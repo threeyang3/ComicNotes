@@ -413,6 +413,99 @@ void main() {
     expect(source.closed, isTrue);
   });
 
+  test('remote CBZ opens with one range for ComicInfo across blocks', () async {
+    const blockSize = 256 * 1024;
+    const pageName = '1.png';
+    // Place the ComicInfo local header in the first block and its XML across
+    // the boundary. Padding keeps both metadata blocks out of the ZIP tail.
+    final page = Uint8List(blockSize - 56 - 30 - pageName.length);
+    final metadata = utf8.encode('''
+<ComicInfo>
+  <Title>Cross block metadata</Title>
+  <Manga>YesAndRightToLeft</Manga>
+</ComicInfo>''');
+    final archive = Archive()
+      ..addFile(ArchiveFile.noCompress(pageName, page.length, page))
+      ..addFile(
+        ArchiveFile.noCompress('ComicInfo.xml', metadata.length, metadata),
+      )
+      ..addFile(
+        ArchiveFile.noCompress(
+          'padding.bin',
+          4 * blockSize,
+          Uint8List(4 * blockSize),
+        ),
+      );
+    final bytes = ZipEncoder().encodeBytes(archive);
+    final upstream = _MemoryDataSource(bytes);
+    final document = await CbzDocument.openSource(
+      CachedRandomAccessDataSource(upstream),
+      id: const DocumentId('remote-comic-info'),
+    );
+    addTearDown(document.close);
+    expect(document.pageCount, 1);
+    expect(document.embeddedComicInfo?.title, 'Cross block metadata');
+    expect(document.rightToLeft, isTrue);
+    expect(upstream.ranges, [
+      (5 * blockSize, bytes.length - 5 * blockSize),
+      (0, 2 * blockSize),
+    ]);
+  });
+
+  test(
+    'a long ZIP comment fills the missing tail prefix without rereading the final block',
+    () async {
+      const blockSize = 256 * 1024;
+      const lastBlockStart = 4 * blockSize;
+      const commentLength = 32 * 1024;
+      final page = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGP4DwQACfsD/fteaysAAAAASUVORK5CYII=',
+      );
+      final padding = Uint8List(lastBlockStart - 16 * 1024);
+      final archive = Archive()
+        ..addFile(ArchiveFile.noCompress('1.png', page.length, page))
+        ..addFile(
+          ArchiveFile.noCompress('padding.bin', padding.length, padding),
+        );
+      final bytes = ZipEncoder().encodeBytes(archive);
+      final withComment = Uint8List(bytes.length + commentLength)
+        ..setAll(0, bytes)
+        ..fillRange(bytes.length, bytes.length + commentLength, 0x61);
+      final data = ByteData.sublistView(withComment);
+      data.setUint16(bytes.length - 2, commentLength, Endian.little);
+      // This apparent end record is inside the comment. Its claimed comment
+      // length exceeds EOF, so the scan must keep looking for the real record.
+      final fakeEnd = withComment.length - 22;
+      data.setUint32(fakeEnd, 0x06054b50, Endian.little);
+      data.setUint16(fakeEnd + 20, 0xffff, Endian.little);
+
+      expect(bytes.length, lessThan(lastBlockStart));
+      expect(withComment.length - lastBlockStart, inInclusiveRange(22, 65556));
+
+      const id = DocumentId('remote-zip-comment');
+      final original = await CbzDocument.openSource(
+        _MemoryDataSource(bytes),
+        id: id,
+      );
+      addTearDown(original.close);
+      final upstream = _MemoryDataSource(withComment);
+      final document = await CbzDocument.openSource(
+        CachedRandomAccessDataSource(upstream),
+        id: id,
+        expectedFingerprint: original.fingerprint,
+        pageMap: original.documentPages,
+      );
+      addTearDown(document.close);
+      expect(upstream.ranges, [
+        (lastBlockStart, withComment.length - lastBlockStart),
+        (lastBlockStart - blockSize, blockSize),
+      ]);
+      expect(document.fingerprint, original.fingerprint);
+      expect(document.pages.single.id, original.pages.single.id);
+      expect(await document.readPage(0), page);
+    },
+  );
+
   for (final withExtra in [false, true]) {
     test(
       withExtra
@@ -455,14 +548,14 @@ void main() {
     );
   }
 
-  for (final offset in [0, 123]) {
+  for (final (blocks, offset) in [(8, 0), (8, 123), (12, 123)]) {
     test(
-      'large remote page combines its header with the first bounded batch at $offset',
+      'remote page of $blocks blocks at $offset coalesces up to 2 MiB',
       () async {
         const blockSize = 256 * 1024;
         const name = '1.png';
         // End at a cache boundary to isolate the avoidable header round trip.
-        final page = Uint8List(8 * blockSize - offset - 30 - name.length);
+        final page = Uint8List(blocks * blockSize - offset - 30 - name.length);
         for (var i = 0; i < page.length; i++) {
           page[i] = i % 251;
         }
@@ -493,13 +586,9 @@ void main() {
 
         expect(await document.readPage(0), page);
         expect(upstream.ranges, [
-          (0, 4 * blockSize),
-          (4 * blockSize, 4 * blockSize),
+          (0, 8 * blockSize),
+          if (blocks > 8) (8 * blockSize, (blocks - 8) * blockSize),
         ]);
-        expect(
-          upstream.ranges.every((range) => range.$2 <= 4 * blockSize),
-          isTrue,
-        );
       },
     );
   }

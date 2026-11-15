@@ -10,8 +10,8 @@ import 'random_access_data_source.dart';
 import 'source_exception.dart';
 
 /// Bounded LRU block cache with shared loads and contiguous-miss coalescing.
-/// Only blocks intersecting the requested range are loaded. Batches remain at
-/// most four blocks and within cache capacity; cancellation is caller-local.
+/// Requests load only intersecting blocks. Batches fit within cache capacity,
+/// with at most four blocks per batch by default.
 final class CachedRandomAccessDataSource
     implements
         CancellableRandomAccessDataSource,
@@ -126,9 +126,13 @@ final class CachedRandomAccessDataSource
     int offset,
     int maxLength, {
     CancellationToken? cancellation,
+    int maxBlocksPerBatch = 4,
   }) async {
     _ensureOpen();
     cancellation?.throwIfCancelled();
+    if (maxBlocksPerBatch <= 0) {
+      throw ArgumentError.value(maxBlocksPerBatch, 'maxBlocksPerBatch');
+    }
     if (offset < 0 || maxLength < 0) {
       throw RangeError('Negative read range: offset=$offset length=$maxLength');
     }
@@ -146,12 +150,15 @@ final class CachedRandomAccessDataSource
     final output = Uint8List(targetLength);
     var written = 0;
     final lastBlock = (offset + targetLength - 1) ~/ blockSize;
+    final batchBlocks = math.min(
+      maxBlocksPerBatch,
+      maxCachedBytes ~/ blockSize,
+    );
     while (written < targetLength) {
       _ensureOpen();
       cancellation?.throwIfCancelled();
       final firstBlock = (offset + written) ~/ blockSize;
-      final count = math.min(4, maxCachedBytes ~/ blockSize);
-      final endBlock = math.min(lastBlock, firstBlock + count - 1);
+      final endBlock = math.min(lastBlock, firstBlock + batchBlocks - 1);
       final blocks = await _batch(firstBlock, endBlock, sourceLength);
       _ensureOpen();
       cancellation?.throwIfCancelled();
@@ -246,12 +253,14 @@ final class CachedRandomAccessDataSource
         );
         upstreamReadRequests++;
         upstreamReadBytes += bytes.length;
+        final singleBlock = index == beginBlock + 1;
         for (var block = beginBlock; block < index; block++) {
           final begin = (block - beginBlock) * blockSize;
-          final bytesForBlock = bytes.sublist(
-            begin,
-            math.min(begin + blockSize, bytes.length),
-          );
+          // readExact returns an owned buffer. Split larger reads so each
+          // cached block can be evicted without retaining the other blocks.
+          final bytesForBlock = singleBlock
+              ? bytes
+              : bytes.sublist(begin, math.min(begin + blockSize, bytes.length));
           _insert(block, bytesForBlock);
           if (!_closed) disk?.write(block, bytesForBlock);
           loads[block]!.complete(bytesForBlock);

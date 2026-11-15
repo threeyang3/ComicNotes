@@ -8,7 +8,7 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../app/app_dependencies.dart';
-import 'local_document_factory.dart';
+import 'pdf_comic_document.dart';
 
 /// Opt-in macOS acceptance for one already registered PDF in the test library.
 Future<void> runQuarkPdfPreviewProbe(
@@ -69,17 +69,20 @@ Future<void> runQuarkPdfPreviewProbe(
     final total = await input.length();
     final bounded = _PreviewBudget(input, total, cancellation.token);
     phase = 'header';
-    final header = await bounded.read(0, min(1024, total));
-    if (!String.fromCharCodes(header).contains('%PDF-')) {
-      debugPrint(
-        'Quark PDF probe result=notPdf bytes=$bytes requests=$requests',
-      );
-      return;
-    }
-    phase = 'open';
+    input = null; // openRemote owns the bounded source from this point.
     pdf = await PdfComicDocument.openRemote(
       bounded,
       id: DocumentId(row['id'] as String),
+      preflight: (
+        cancellation: cancellation.token,
+        validate: (cached) async {
+          final header = await cached.readExact(0, min(1024, total));
+          if (!String.fromCharCodes(header).contains('%PDF-')) {
+            throw const _PreviewNotPdf();
+          }
+          phase = 'open';
+        },
+      ),
     );
     final count = pdf.pageCount;
     if (count < 3 ||
@@ -111,6 +114,8 @@ Future<void> runQuarkPdfPreviewProbe(
     debugPrint(
       'Quark PDF probe result=success size=$total bytes=$bytes requests=$requests',
     );
+  } on _PreviewNotPdf {
+    debugPrint('Quark PDF probe result=notPdf bytes=$bytes requests=$requests');
   } on SourceException catch (error) {
     debugPrint(
       'Quark PDF probe result=${error.kind.name} phase=$phase '
@@ -132,6 +137,10 @@ Future<void> runQuarkPdfPreviewProbe(
       await input?.close();
     }
   }
+}
+
+final class _PreviewNotPdf implements Exception {
+  const _PreviewNotPdf();
 }
 
 final class _PreviewBudget implements RandomAccessDataSource {

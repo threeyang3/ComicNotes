@@ -7,7 +7,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 
-import 'local_document_factory.dart';
+import 'pdf_comic_document.dart';
 
 final class QuarkReaderPreviewDocument extends LeasedDocument {
   QuarkReaderPreviewDocument(
@@ -127,18 +127,23 @@ Future<QuarkReaderPreviewDocument?> openLibraryQuarkPreview(
         cancellation: cancellation,
         onReadSample: observe,
       );
-      input = preview.source;
-      total = await input.length();
-      final header = await input.readExact(
-        0,
-        min(1024, total),
-        cancellation: cancellation,
+      final pdfSource = input = preview.source;
+      total = await pdfSource.length();
+      input = null; // openRemote now owns the PDF source, including preflight.
+      opened = await PdfComicDocument.openRemote(
+        pdfSource,
+        id: id,
+        preflight: (
+          cancellation: cancellation,
+          validate: (cached) async {
+            final header = await cached.readExact(0, min(1024, total));
+            if (!String.fromCharCodes(header).contains('%PDF-')) {
+              throw const ComicDocumentException('夸克未返回可阅读的 PDF 预览。');
+            }
+            binding.check(cancellation);
+          },
+        ),
       );
-      if (!String.fromCharCodes(header).contains('%PDF-')) {
-        throw const ComicDocumentException('夸克未返回可阅读的 PDF 预览。');
-      }
-      binding.check(cancellation);
-      opened = await PdfComicDocument.openRemote(input, id: id);
       if (opened.pageCount == 0 ||
           (preview.pageCount != null &&
               opened.pageCount != preview.pageCount)) {

@@ -14,9 +14,11 @@ List<int> _firstScreenPages(
   required ReaderPreferences preferences,
   List<int> standalonePages = const [],
 }) {
-  if (page < 0 || page >= document.pageCount) {
-    throw RangeError.range(page, 0, document.pageCount - 1, 'page');
+  final pageCount = document.pageCount;
+  if (page < 0 || page >= pageCount) {
+    throw RangeError.range(page, 0, pageCount - 1, 'page');
   }
+  // Start source reads in page order regardless of the visual reading direction.
   final layout = ReaderLayoutEngine(
     mode: preferences.doublePage && preferences.layout != 'continuous'
         ? ReaderPageMode.double
@@ -24,15 +26,7 @@ List<int> _firstScreenPages(
     coverAlone: preferences.coverAlone,
     standalonePages: standalonePages,
   );
-  final position = layout.positionForPage(page);
-  final start = layout.pageAtPosition(position);
-  return [
-    start,
-    if (layout.mode == ReaderPageMode.double &&
-        layout.pageAtPosition(position + 1) > start + 1 &&
-        start + 1 < document.pageCount)
-      start + 1,
-  ];
+  return layout.pageIndicesFor(page, pageCount: pageCount);
 }
 
 /// Prepare only the visible spread, with at most two operations in flight.

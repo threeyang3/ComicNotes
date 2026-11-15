@@ -4,6 +4,7 @@ export 'src/cached_random_access_data_source.dart';
 export 'src/disk_cache_budget.dart';
 export 'src/persistent_range_cache.dart';
 export 'src/cancellation.dart';
+export 'src/in_flight_source_requests.dart';
 export 'src/local_file_data_source.dart';
 export 'src/local_storage_source.dart';
 export 'src/onedrive_auth.dart';

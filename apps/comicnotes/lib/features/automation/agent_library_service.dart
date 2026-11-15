@@ -7,14 +7,14 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
-import 'package:comicnotes_reader/comicnotes_reader.dart'
-    show ReaderPreferences;
-import 'package:comicnotes_library/comicnotes_library.dart';
-import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
-import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart'
     show ComicChapter, ComicDocument, ComicDocumentException;
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart'
+    show ReaderPreferences;
+import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:path/path.dart' as p;
@@ -25,19 +25,19 @@ import '../editorial/chapter_alignment.dart';
 import '../editorial/editorial_catalog_document.dart';
 import '../editorial/editorial_entry.dart' show editorialLocalPath;
 import '../editorial/editorial_session.dart';
-import '../kindle/kindle_epub.dart';
-import '../kindle/kindle_options.dart';
-import '../kindle/kindle_mail.dart';
-import '../folders/folder_settings.dart';
-import '../library/local_comic_import.dart';
-import '../library/publication_names.dart';
-import '../library/volume_display_name.dart';
-import '../library/library_resource_link.dart';
-import '../library/library_storage.dart';
-import '../library/series_related_links_store.dart';
-import '../library/series_resource_overview.dart';
 import '../editorial/online_metadata_client.dart';
 import '../editorial/online_metadata_match.dart';
+import '../folders/folder_settings.dart';
+import '../kindle/kindle_epub.dart';
+import '../kindle/kindle_mail.dart';
+import '../kindle/kindle_options.dart';
+import '../library/library_resource_link.dart';
+import '../library/library_storage.dart';
+import '../library/local_comic_import.dart';
+import '../library/publication_names.dart';
+import '../library/series_related_links_store.dart';
+import '../library/series_resource_overview.dart';
+import '../library/volume_display_name.dart';
 import '../notes/note_attachments.dart';
 import '../notes/note_backup.dart';
 import '../notes/note_export_service.dart';
@@ -49,17 +49,18 @@ import '../reading_stats/reading_statistics_store.dart';
 import '../reader/reader_preferences_store.dart';
 import '../reviews/personal_review.dart';
 import '../reviews/personal_review_store.dart';
-import '../sources/remote_preparation_controller.dart';
 import '../settings/app_preferences.dart';
 import '../settings/local_storage_service.dart';
+import '../sources/remote_preparation_controller.dart';
 import '../sources/sources_controller.dart' show BrowseSourceInfo;
 import '../sync/nutstore_sync.dart';
 import 'agent_server.dart';
 
+part 'agent_annotations.dart';
+part 'agent_file_workflows.dart';
 part 'agent_imports.dart';
 part 'agent_library_changes.dart';
 part 'agent_workflows.dart';
-part 'agent_file_workflows.dart';
 
 typedef _Json = Map<String, Object?>;
 const _agentCloudProviders = {
@@ -404,27 +405,6 @@ class AgentLibraryService {
     };
   }
 
-  _Json _listAnnotations(_Json args) {
-    final documentId = DocumentId(_requiredText(args, 'documentId', max: 256));
-    final limit = _integer(args, 'limit', min: 1, max: 100) ?? 30;
-    final offset = _integer(args, 'offset', min: 0, max: 1000000) ?? 0;
-    _checkLibrary(args);
-    if (catalog.browseDocument(documentId) == null) throw _missing('document');
-    final notes = annotations.query(
-      AnnotationQuery(
-        documentIds: [documentId],
-        limit: limit + 1,
-        offset: offset,
-      ),
-    );
-    return {
-      'libraryId': _libraryId,
-      'documentId': documentId.value,
-      'items': notes.take(limit).map(_describeAnnotation).toList(),
-      'nextOffset': notes.length > limit ? offset + limit : null,
-    };
-  }
-
   void _checkLibrary(_Json args) {
     final libraryId = _text(args, 'libraryId', max: 256);
     if (libraryId != null && libraryId != _libraryId) {
@@ -479,29 +459,6 @@ class AgentLibraryService {
       'year': summary.year,
       'total': summary.total,
     };
-  }
-
-  _Json _describeAnnotation(Annotation note) {
-    final title = _annotationExcerpt(note.title);
-    final summary = title.isEmpty ? _annotationExcerpt(note.body) : '';
-    return {
-      'documentId': note.documentId.value,
-      'annotationId': note.id.value,
-      'pageId': note.pageId.value,
-      'kind': note.kind.name,
-      if (note.pageIndex case final index? when index >= 0) 'pageIndex': index,
-      if (title.isNotEmpty) 'title': title,
-      if (summary.isNotEmpty) 'summary': summary,
-      'link': NoteSourceLink.fromAnnotation(note).uri.toString(),
-    };
-  }
-
-  String _annotationExcerpt(String text) {
-    const maxLength = 160;
-    final excerpt = text.trim().runes.take(maxLength + 1).toList();
-    return excerpt.length > maxLength
-        ? '${String.fromCharCodes(excerpt.take(maxLength - 1))}…'
-        : String.fromCharCodes(excerpt);
   }
 
   _Json _describe(LibraryEntry entry, {LibraryStorage? storage}) {
@@ -692,6 +649,18 @@ bool? _boolean(_Json args, String key) {
   return value;
 }
 
+T? _enumArg<T extends Enum>(_Json args, String key, List<T> values) {
+  final name = _text(args, key, max: 64);
+  if (name == null) return null;
+  return values.where((value) => value.name == name).firstOrNull ??
+      (throw _invalid('Invalid $key.'));
+}
+
+(int, int) _page(_Json args) => (
+  _integer(args, 'offset', min: 0, max: 1000000) ?? 0,
+  _integer(args, 'limit', min: 1, max: 100) ?? 30,
+);
+
 List<Object?> _array(_Json args, String key, {int max = 500}) {
   final value = args[key];
   if (value is! List || value.length > max) {
@@ -699,3 +668,17 @@ List<Object?> _array(_Json args, String key, {int max = 500}) {
   }
   return value.cast<Object?>();
 }
+
+List<String> _distinctStringArguments(_Json args, String key, int limit) {
+  final items = _array(args, key, max: limit);
+  final result = [
+    for (final item in items) _requiredText({key: item}, key, max: 256),
+  ];
+  if (result.isEmpty || result.toSet().length != result.length) {
+    throw _invalid('$key must contain distinct values.');
+  }
+  return result;
+}
+
+String _digest(Object? value) =>
+    sha256.convert(utf8.encode(jsonEncode(value))).toString();

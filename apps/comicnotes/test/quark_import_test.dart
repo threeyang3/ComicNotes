@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:archive/archive.dart';
@@ -13,6 +14,7 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -284,6 +286,12 @@ void main() {
       try {
         expect(opened.id, original.id);
         expect(opened.pageCount, 3);
+        final digest = sha256.convert([
+          ...ascii.encode('${previewBytes.length}:'),
+          ...previewBytes.take(65536),
+          ...previewBytes.skip(previewBytes.length - 65536),
+        ]);
+        expect(opened.fingerprint, startsWith('pdf-range-v1:$digest:'));
         expect(await opened.readPage(1), [1]);
         expect(preparation.isReading, isTrue);
         expect(
@@ -298,6 +306,8 @@ void main() {
       expect(nativeCalls, ['openRemote', 'render', 'close']);
       expect(transport.originalLinks, 1);
       expect(transport.previewLinks, 1);
+      expect(transport.ranges, [(0, 65535), (196608, 262143)]);
+      expect(transport.contentBytes, 131072);
       expect(
         transport.contentBytes,
         inInclusiveRange(1, previewBytes.length - 1),
@@ -309,6 +319,50 @@ void main() {
       expect(retained.document.expectedRemoteSize, original.expectedRemoteSize);
       expect(retained.document.fingerprint, original.fingerprint);
       expect(catalog.pagesForDocument(original.id), isEmpty);
+
+      // A signature beyond the original sniff window cannot authorize parsing.
+      previewBytes.fillRange(0, 1024, 0);
+      previewBytes.setAll(1024, ascii.encode('%PDF-1.4\n'));
+      await expectLater(
+        openLibraryQuarkPreview(opener, original.id),
+        throwsA(
+          isA<ComicDocumentException>().having(
+            (error) => error.message,
+            'message',
+            '夸克未返回可阅读的 PDF 预览。',
+          ),
+        ),
+      );
+      expect(nativeCalls, ['openRemote', 'render', 'close']);
+      expect(transport.ranges.skip(2), [(0, 65535)]);
+
+      final rangeStarted = Completer<void>();
+      final releaseRange = Completer<void>();
+      transport.beforeRange = (token) async {
+        rangeStarted.complete();
+        await token.wait(releaseRange.future);
+      };
+      final stop = CancellationController();
+      final cancelled = expectLater(
+        openLibraryQuarkPreview(opener, original.id, cancellation: stop.token),
+        throwsA(
+          isA<SourceException>().having(
+            (error) => error.kind,
+            'kind',
+            SourceErrorKind.cancelled,
+          ),
+        ),
+      );
+      try {
+        await rangeStarted.future;
+        stop.cancel();
+        await cancelled.timeout(const Duration(seconds: 2));
+      } finally {
+        releaseRange.complete();
+        transport.beforeRange = null;
+      }
+      expect(nativeCalls, ['openRemote', 'render', 'close']);
+      usage.deleting(replica.id)();
 
       catalog.completePreparation(
         Document(
@@ -333,7 +387,7 @@ void main() {
         ],
       );
       expect(await openLibraryQuarkPreview(opener, original.id), isNull);
-      expect(transport.previewLinks, 1);
+      expect(transport.previewLinks, 3);
     },
   );
 
@@ -481,6 +535,7 @@ final class _FixtureTransport implements QuarkTransport {
   int contentBytes = 0;
   int originalLinks = 0;
   int previewLinks = 0;
+  Future<void> Function(CancellationToken)? beforeRange;
   bool _closed = false;
 
   Map<String, Object> get _item => {
@@ -515,6 +570,7 @@ final class _FixtureTransport implements QuarkTransport {
       );
       final start = int.parse(range![1]!);
       final end = int.parse(range[2]!);
+      if (beforeRange case final check?) await check(cancellation);
       ranges.add((start, end));
       contentBytes += end - start + 1;
       return QuarkResponse(

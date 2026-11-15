@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 
 import 'edition_tags.dart';
 import 'library_macos_chrome.dart';
-import 'series_volume_actions.dart';
 
 /// The labels shown on a file are also its searchable version attributes.
 class SeriesEditionFilter {
@@ -225,72 +224,5 @@ class SeriesEditionFilterMenu extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-class SeriesVolumeMenuButton<T> extends StatelessWidget {
-  const SeriesVolumeMenuButton({
-    super.key,
-    required this.tooltip,
-    required this.icon,
-    required this.itemBuilder,
-    required this.onSelected,
-    this.initialValue,
-    this.active = false,
-    this.enabled = true,
-  });
-  final String tooltip;
-  final IconData icon;
-  final PopupMenuItemBuilder<T> itemBuilder;
-  final PopupMenuItemSelected<T> onSelected;
-  final T? initialValue;
-  final bool active, enabled;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = CNPalette.of(context);
-    final mac = usesMacLibraryChrome(context);
-    Widget menu({
-      required String label,
-      required PopupMenuItemBuilder<T> builder,
-      Key? menuKey,
-    }) => CNPopupMenuButton<T>(
-      key: menuKey,
-      tooltip: label,
-      initialValue: initialValue,
-      enabled: enabled,
-      padding: EdgeInsets.zero,
-      position: mac ? PopupMenuPosition.under : null,
-      style: mac
-          ? macLibraryIconStyle(
-              context,
-              size: const Size.square(32),
-              active: active,
-            )
-          : IconButton.styleFrom(
-              fixedSize: const Size.square(32),
-              minimumSize: const Size.square(32),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              backgroundColor: active ? palette.selected : Colors.transparent,
-              foregroundColor: active ? palette.accent : palette.textSecondary,
-              hoverColor: palette.hover,
-            ),
-      icon: Icon(icon, size: 16),
-      onSelected: onSelected,
-      itemBuilder: builder,
-    );
-    if (key == seriesVolumeActionsKey) {
-      return SeriesVolumeActionButtons<T>(
-        entries: itemBuilder(context),
-        enabled: enabled,
-        onSelected: onSelected,
-        sortButton: (items) => menu(
-          label: '卷册排序',
-          menuKey: const ValueKey('series-volume-sort-menu'),
-          builder: (_) => items,
-        ),
-      );
-    }
-    return menu(label: tooltip, builder: itemBuilder);
   }
 }
